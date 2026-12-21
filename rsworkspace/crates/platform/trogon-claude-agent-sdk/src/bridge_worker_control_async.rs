@@ -249,7 +249,6 @@ impl AsyncControl {
     }
 
     /// Writes the reply to a `set_model` or `set_max_thinking_tokens` request once its promise settles.
-    #[must_use]
     pub fn finish_pending(&self, request: &Value, pending: PendingControl) -> ControlTask {
         let shared = Arc::clone(&self.shared);
         let id = request.get("request_id").cloned();

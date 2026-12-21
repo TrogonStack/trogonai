@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_sandbox_observability::ObservabilityArgs;
 
 use crate::constants::{DEFAULT_API_URL, DEFAULT_SNAPSHOT_POLL_INTERVAL_SECS, DEFAULT_SNAPSHOT_TIMEOUT_SECS};
@@ -26,6 +27,10 @@ pub struct WorkerArgs {
 
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<std::path::PathBuf>,
 
     /// The Daytona API key. Read from the environment; never printed.
     #[arg(long, env = "DAYTONA_API_KEY", hide_env_values = true)]
@@ -86,6 +91,12 @@ pub struct WorkerArgs {
     /// worker offers no region choice, so a lease naming a region never reaches it.
     #[arg(long, env = "SANDBOX_DAYTONA_REGIONS", value_delimiter = ',')]
     pub regions: Vec<String>,
+
+    /// The architecture of every snapshot and region this worker uses, `arm64` or `amd64`. Advertises that guest
+    /// platform, so leases that name it are placed here. Unset advertises none. The Daytona API this worker calls takes
+    /// no architecture on create, so the worker cannot enforce it.
+    #[arg(long, env = "SANDBOX_DAYTONA_GUEST_ARCHITECTURE")]
+    pub guest_architecture: Option<GuestArchitecture>,
 
     /// A command supervisor artifact the sandboxes run ordinary commands through. Needs its digest.
     #[arg(

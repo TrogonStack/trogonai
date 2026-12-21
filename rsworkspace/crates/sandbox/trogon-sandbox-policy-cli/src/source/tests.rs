@@ -15,7 +15,7 @@ fn default_source(home: &tempfile::TempDir) -> SettingsSource {
 }
 
 fn refusal_of(source: &SettingsSource) -> Result<Refusal, Box<dyn std::error::Error>> {
-    match source.load(None) {
+    match source.load(None, UnknownSettingsKeys::Refuse) {
         Err(refusal) => Ok(refusal),
         Ok(_) => Err("the settings loaded".into()),
     }
@@ -24,8 +24,12 @@ fn refusal_of(source: &SettingsSource) -> Result<Refusal, Box<dyn std::error::Er
 #[test]
 fn an_absent_default_file_means_the_built_in_settings() -> TestResult {
     let home = home_with(None)?;
-    assert!(default_source(&home).load(None).is_ok());
-    assert!(SettingsSource::choose(None, None).load(None).is_ok());
+    assert!(default_source(&home).load(None, UnknownSettingsKeys::Refuse).is_ok());
+    assert!(
+        SettingsSource::choose(None, None)
+            .load(None, UnknownSettingsKeys::Refuse)
+            .is_ok()
+    );
     Ok(())
 }
 
@@ -91,5 +95,48 @@ fn a_default_path_that_is_a_directory_is_refused_not_skipped() -> TestResult {
     let refusal = refusal_of(&default_source(&home))?;
     assert!(refusal.reason.contains("could not be read"));
     assert!(refusal.reason.contains("EISDIR"));
+    Ok(())
+}
+
+const STRAY_KEY: &str = r#"{"network": {"allowedDomains": [], "deniedDomains": []},
+    "filesystem": {"denyRead": [], "allowWrite": [], "denyWrite": []}, "strayKey": true}"#;
+
+#[test]
+fn an_unknown_key_in_a_default_file_is_refused_by_name() -> TestResult {
+    let home = home_with(Some(STRAY_KEY))?;
+    let refusal = refusal_of(&default_source(&home))?;
+    assert!(refusal.reason.contains("strayKey"), "{refusal:?}");
+    Ok(())
+}
+
+#[test]
+fn an_unknown_key_in_a_requested_file_is_refused_by_name() -> TestResult {
+    let home = home_with(Some(STRAY_KEY))?;
+    let source = SettingsSource::Requested(home.path().join(DEFAULT_FILE_NAME));
+    let refusal = refusal_of(&source)?;
+    assert!(refusal.reason.contains("strayKey"), "{refusal:?}");
+    Ok(())
+}
+
+#[test]
+fn the_opt_in_drops_an_unknown_key_with_a_warning() -> TestResult {
+    let home = home_with(Some(STRAY_KEY))?;
+    let settings = default_source(&home)
+        .load(None, UnknownSettingsKeys::Allow)
+        .map_err(|refusal| refusal.to_string())?;
+    assert!(settings.warnings().iter().any(|warning| warning.contains("strayKey")));
+    Ok(())
+}
+
+#[test]
+fn an_unknown_key_in_an_update_is_refused_unless_allowed() -> TestResult {
+    let refused = UnknownSettingsKeys::Refuse
+        .parse(STRAY_KEY, None)
+        .err()
+        .ok_or("the unknown key was accepted")?;
+    assert_eq!(refused.path(), "(root)");
+    assert!(refused.message().contains("strayKey"), "{refused:?}");
+    let allowed = UnknownSettingsKeys::Allow.parse(STRAY_KEY, None)?;
+    assert!(allowed.warnings().iter().any(|warning| warning.contains("strayKey")));
     Ok(())
 }

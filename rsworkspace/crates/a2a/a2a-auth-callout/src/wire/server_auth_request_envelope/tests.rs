@@ -1,4 +1,3 @@
-use base64::Engine as _;
 use nkeys::{KeyPair, XKey};
 use serde_json::json;
 

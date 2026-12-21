@@ -3,8 +3,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use chrono::{Datelike, Utc};
 use trogon_sandbox_contract::{AttemptQuotaReservation, LeaseAccounting, LeaseError};
 
-use super::attempt_quota_limits::AttemptQuotaLimits;
 use super::attempt_quota_receipt::AttemptQuotaPhase;
+use super::quota_limits::QuotaLimits;
 use super::quota_record::QuotaRecord;
 use super::quota_store_error::QuotaStoreError;
 use crate::constants::{ATTEMPT_CLOCK_SKEW_TOLERANCE, MAX_LEASE_TTL_SECONDS, QUOTA_RETENTION};
@@ -38,12 +38,6 @@ pub(super) fn attempt_month_key(reservation: &AttemptQuotaReservation) -> Result
     Ok(format!("{}:{year:04}-{month:02}", reservation.tenant.as_str()))
 }
 
-pub(super) fn new_attempt_record(limits: &AttemptQuotaLimits) -> QuotaRecord {
-    let mut record = QuotaRecord::new(limits.cpu, limits.wall);
-    record.active_lease_cap = limits.active;
-    record
-}
-
 fn unseen_attempt_age(reservation: &AttemptQuotaReservation) -> Result<Duration, LeaseError> {
     match SystemTime::now().duration_since(reservation.created_at) {
         Ok(age) => Ok(age),
@@ -55,7 +49,7 @@ fn unseen_attempt_age(reservation: &AttemptQuotaReservation) -> Result<Duration,
 pub(super) fn validate_unseen_attempt(
     reservation: &AttemptQuotaReservation,
     phase: AttemptQuotaPhase,
-    limits: &AttemptQuotaLimits,
+    limits: &QuotaLimits,
 ) -> Result<(), LeaseError> {
     let age = unseen_attempt_age(reservation)?;
     let limit = match phase {
@@ -75,26 +69,27 @@ pub(super) fn validate_unseen_attempt(
 pub(super) fn reserve_attempt_budget(
     record: &mut QuotaRecord,
     reservation: &AttemptQuotaReservation,
+    limits: &QuotaLimits,
 ) -> Result<(), LeaseError> {
     match reservation.accounting {
         LeaseAccounting::Tenant => {
             let cpu = record
                 .cpu_seconds_used
                 .checked_add(reservation.cpu_seconds)
-                .filter(|value| *value <= record.cap_cpu_seconds);
+                .filter(|value| *value <= limits.cpu);
             let wall = record
                 .wall_seconds_used
                 .checked_add(reservation.wall_seconds)
-                .filter(|value| *value <= record.cap_wall_seconds);
+                .filter(|value| *value <= limits.wall);
             let (Some(cpu), Some(wall)) = (cpu, wall) else {
                 return Err(LeaseError::QuotaExceeded {
                     tenant: reservation.tenant.clone(),
                 });
             };
-            if record.active_leases >= record.active_lease_cap {
+            if record.at_active_lease_cap(limits) {
                 return Err(LeaseError::TooManyActiveLeases {
                     tenant: reservation.tenant.clone(),
-                    cap: record.active_lease_cap,
+                    cap: limits.active,
                 });
             }
             record.cpu_seconds_used = cpu;
@@ -106,13 +101,13 @@ pub(super) fn reserve_attempt_budget(
                 .prewarm
                 .total_cpu_seconds
                 .checked_add(u64::from(reservation.cpu_seconds))
-                .filter(|value| *value <= record.prewarm.cpu_cap);
+                .filter(|value| *value <= limits.prewarm_cpu);
             let Some(cpu) = cpu else {
                 return Err(LeaseError::PrewarmQuotaExceeded {
                     tenant: reservation.tenant.clone(),
                 });
             };
-            if record.prewarm.active_count >= record.prewarm.count_cap {
+            if record.prewarm.active_count >= limits.prewarm_count {
                 return Err(LeaseError::PrewarmQuotaExceeded {
                     tenant: reservation.tenant.clone(),
                 });

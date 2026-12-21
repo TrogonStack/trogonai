@@ -19,6 +19,7 @@ use crate::image_policy::{InMemoryImageAllowList, TenantImagePolicy};
 use crate::limits::{InMemoryTenantLimits, TenantLimit};
 use crate::metrics::BrokerMetrics;
 use crate::quota::InMemoryQuotaStore;
+use crate::quota::QuotaLimits;
 use crate::worker_registry::InMemoryWorkerRegistry;
 
 use trogon_sandbox_contract::{
@@ -171,11 +172,10 @@ impl QuotaStore for CountingQuotaStore {
         tenant: &TenantId,
         cpu: u32,
         ttl: u32,
-        cpu_cap: u32,
-        wall_cap: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         self.count.fetch_add(1, Ordering::SeqCst);
-        self.inner.check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap).await
+        self.inner.check_and_reserve(tenant, cpu, ttl, limits).await
     }
 
     async fn release(&self, tenant: &TenantId, cpu: u32, ttl: u32) -> Result<(), crate::quota::QuotaStoreError> {
@@ -186,8 +186,8 @@ impl QuotaStore for CountingQuotaStore {
         self.inner.active_lease_count(tenant).await
     }
 
-    async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError> {
-        self.inner.check_active_lease_cap(tenant).await
+    async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError> {
+        self.inner.check_active_lease_cap(tenant, limits).await
     }
 
     async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
@@ -198,27 +198,13 @@ impl QuotaStore for CountingQuotaStore {
         self.inner.decrement_active_leases(tenant).await
     }
 
-    async fn record_snapshot_published(
+    async fn check_prewarm_dispatch(
         &self,
         tenant: &TenantId,
-        bytes: u64,
-        default_snapshot: crate::quota::SnapshotQuota,
+        cpu_seconds: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
-        self.inner
-            .record_snapshot_published(tenant, bytes, default_snapshot)
-            .await
-    }
-
-    async fn record_snapshot_deleted(
-        &self,
-        tenant: &TenantId,
-        bytes: u64,
-    ) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.record_snapshot_deleted(tenant, bytes).await
-    }
-
-    async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError> {
-        self.inner.check_prewarm_dispatch(tenant, cpu_seconds).await
+        self.inner.check_prewarm_dispatch(tenant, cpu_seconds, limits).await
     }
 
     async fn record_prewarm_dispatch(
@@ -287,8 +273,12 @@ fn default_config() -> BrokerConfig {
         default_max_cpu_per_request: 3600,
         default_max_memory_mib_per_request: 8192,
         default_active_lease_cap: 50,
+        default_snapshot_caps: crate::quota::SnapshotCaps::default(),
+        default_prewarm_count_cap: crate::constants::DEFAULT_PREWARM_COUNT_CAP,
+        default_prewarm_cpu_cap: crate::constants::DEFAULT_PREWARM_CPU_CAP,
         snapshot_registry: "snapshots.trogon.internal".to_string(),
         provider_dispatch_timeout: Duration::from_secs(600),
+        lease_acquire_wait: Duration::from_secs(600),
     }
 }
 
@@ -499,6 +489,7 @@ fn running_source_record(tenant: &TenantId, lease_id: &LeaseId) -> anyhow::Resul
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,
@@ -645,6 +636,12 @@ mod credential_policy_flow;
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
+mod git_credentials;
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod entity_intent_flow;
 
 #[cfg_attr(
@@ -658,8 +655,13 @@ mod reconcile_flow;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod local_checkpoints;
-mod rollback_flow;
+mod rollback_flow_tests;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
+mod cleanup_refusal;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
@@ -720,6 +722,8 @@ mod idle_policy;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod lease_admission;
+mod lease_grants_tests;
+mod lease_launching_tests;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
@@ -740,6 +744,11 @@ mod lifetime_and_reap;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod logs_stdin_files;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
+mod lost_lease_reports;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
@@ -834,9 +843,23 @@ mod terminal_and_profile_gates;
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
+mod worker_refusals;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod worker_replies_and_delete;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod worker_requirements;
+mod worker_spread_tests;
+
+mod provider_fit_order_tests;
+
+mod terminal_receipts_tests;
+
+mod guest_modes_tests;
+
+mod cpu_admission_tests;

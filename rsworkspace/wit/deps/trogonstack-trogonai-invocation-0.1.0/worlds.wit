@@ -1,0 +1,10 @@
+package trogonstack:trogonai-invocation@0.1.0;
+
+/// Call resources for a role guest. The production host adapter is
+/// `invocation_adapter`; active embed worlds import capability discovery only.
+/// Tool and provider roles stay contract-only, so this world is not linked
+/// into `core` or `terminal`.
+world agent-invocation-client {
+  import invocation-context;
+  import interaction;
+}

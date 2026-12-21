@@ -1007,8 +1007,6 @@ pub mod exchange_authorization_code_response {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::exchange_authorization_code_response::Result;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::exchange_authorization_code_response::Result as ResultView;
 }
 /// The bundle is staged under the attempt and not yet usable. The connections
 /// service records staged_bundle_ref on the attempt and the executor runs the

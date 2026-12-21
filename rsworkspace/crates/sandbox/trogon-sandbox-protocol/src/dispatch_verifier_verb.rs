@@ -19,8 +19,8 @@ use crate::constants::{AUTH_HEADER, CLOCK_SKEW, TRANSFER_HEADER};
 use crate::dispatch_envelope::{pointer_str, sha256_hex, unix};
 use crate::subjects::provider_token;
 use crate::{
-    DispatchAuthError, DispatchMalformedError, DispatchVerifier, EnforcementMode, SignedSubject, VerbScope,
-    VerifiedVerbScope, classify_subject,
+    DispatchAuthError, DispatchAuthRefusal, DispatchMalformedError, DispatchVerifier, EnforcementMode, SignedSubject,
+    VerbScope, VerifiedVerbScope, classify_subject,
 };
 
 fn json_error(error: serde_json::Error) -> DispatchAuthError {
@@ -175,6 +175,24 @@ impl DispatchVerifier {
                 }
                 self.check_verb_fence(lease, auth)
             }
+            SignedSubject::TerminalStatus { worker } => {
+                let request: crate::terminal_receipt::TerminalQuery =
+                    serde_json::from_slice(payload).map_err(json_error)?;
+                let target = &request.identity.target;
+                if transferred
+                    || request.identity.provider != trogon_sandbox_contract::ProviderKind::DarwinVm
+                    || &target.worker_id != worker
+                    || auth.worker_id.as_ref() != Some(worker)
+                    || auth.lease_id != request.identity.lease_id
+                    || auth.tenant != request.tenant
+                    || auth.attempt_id.as_ref() != Some(&target.attempt_id)
+                    || target.epoch.is_none()
+                    || auth.epoch != target.epoch
+                {
+                    return Err(DispatchAuthError::StaleAttempt);
+                }
+                Ok(())
+            }
             SignedSubject::Cleanup => {
                 let body = body_value(payload)?;
                 if pointer_str(&body, "/identity/lease_id") != Some(auth.lease_id.as_str()) {
@@ -298,6 +316,54 @@ impl DispatchVerifier {
             }
             Ok(()) => Ok(()),
         }
+    }
+
+    /// What a worker's subscription does with one received message: `Ok` to hand it to the worker, with its
+    /// verified scope if it was verified, `Err` to drop it, with the refusal to answer its sender with, `None` when
+    /// the worker stays silent (see [`answers_refusal`](Self::answers_refusal)).
+    pub(crate) fn screen_message(
+        &self,
+        subject: &str,
+        headers: Option<&HeaderMap>,
+        payload: &[u8],
+    ) -> Result<Option<VerifiedVerbScope>, Option<DispatchAuthRefusal>> {
+        self.admit_message_scope(subject, headers, payload).map_err(|error| {
+            self.answers_refusal(subject, headers, &error)
+                .then(|| DispatchAuthRefusal::new(error.to_string()))
+        })
+    }
+
+    /// Whether this worker answers a refused request on `subject` with a refusal. Every worker for a provider hears
+    /// a per-lease verb, and the sender takes the first reply, so a worker that is not the lease's owner stays
+    /// silent: its refusal could otherwise win the race against the owner's real reply. A worker stays silent when
+    /// it recorded the lease as dispatched to itself and the envelope names a different worker, and on a stale
+    /// attempt unless the envelope names the worker it recorded itself as. The broker only sends a lease's live
+    /// attempt, so a worker holding another attempt is not its owner, even when the lease was dispatched without
+    /// naming a worker. The trade-off: an outdated attempt sent to the real owner with no worker named now times
+    /// out at the sender instead of being refused. The envelope is read unverified, which is safe because it only
+    /// decides whether a refused request gets an answer.
+    fn answers_refusal(&self, subject: &str, headers: Option<&HeaderMap>, error: &DispatchAuthError) -> bool {
+        let Some(SignedSubject::LeaseVerb { lease }) = classify_subject(subject) else {
+            return true;
+        };
+        let named = headers
+            .and_then(|headers| headers.get(AUTH_HEADER))
+            .and_then(|value| serde_json::from_str::<DispatchAuth>(value.as_str()).ok())
+            .and_then(|auth| auth.worker_id);
+        let fence = self.fence();
+        let held = fence.dispatched_worker(&lease);
+        if let (Some(held), Some(named)) = (held, named.as_ref()) {
+            if held != named.as_str() {
+                tracing::debug!(%lease, held, %named, %error, "not answering a refused verb addressed to another worker");
+                return false;
+            }
+            return true;
+        }
+        if matches!(error, DispatchAuthError::StaleAttempt) {
+            tracing::debug!(%lease, held, named = ?named, %error, "not answering a stale attempt that names no worker it owns");
+            return false;
+        }
+        true
     }
 
     /// Applies the enforcement mode to one received message. `Ok` means the message may be handled; `Err` is only

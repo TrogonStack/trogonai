@@ -18,6 +18,8 @@ pub enum ModelRecoveryCause {
     ConnectivityLost,
     /// The stream ended before the model said it was done.
     ResponseInterrupted,
+    /// The whole response arrived and what the model wrote cannot be used.
+    ResponseMalformed,
     /// The gateway held the stream open without sending anything.
     ///
     /// Distinct from [`Self::ResponseInterrupted`]: a stream that ended early
@@ -155,6 +157,7 @@ impl ModelFailureDiagnostic {
             ModelRecoveryCause::NetworkInterrupted => "NetworkInterrupted",
             ModelRecoveryCause::ConnectivityLost => "ConnectionUnavailable",
             ModelRecoveryCause::ResponseInterrupted => "StreamInterrupted",
+            ModelRecoveryCause::ResponseMalformed => "MalformedResponse",
             ModelRecoveryCause::ProviderStreamTimeout => "gateway_stream_timeout",
             ModelRecoveryCause::ProviderUnavailable => "provider_error",
             ModelRecoveryCause::RateLimited => "HTTP 429",
@@ -441,6 +444,7 @@ fn retry_label(progress: &RetryProgress) -> String {
         ModelRecoveryCause::NetworkInterrupted => "Network interrupted",
         ModelRecoveryCause::ConnectivityLost => "Connection lost",
         ModelRecoveryCause::ResponseInterrupted => "Response ended early",
+        ModelRecoveryCause::ResponseMalformed => "Malformed response",
         ModelRecoveryCause::ProviderStreamTimeout => "Gateway stream timed out",
         ModelRecoveryCause::ProviderUnavailable => "Provider unavailable",
         ModelRecoveryCause::RateLimited => "Rate limited",
@@ -498,6 +502,7 @@ fn paused_cause_display_name(cause: ModelRecoveryCause) -> &'static str {
         ModelRecoveryCause::NetworkInterrupted => "Network interrupted",
         ModelRecoveryCause::ConnectivityLost => "Connection lost",
         ModelRecoveryCause::ResponseInterrupted => "Response ended early",
+        ModelRecoveryCause::ResponseMalformed => "Malformed response",
         ModelRecoveryCause::ProviderStreamTimeout => "Gateway stream timed out",
         ModelRecoveryCause::ProviderUnavailable => "Provider unavailable",
         ModelRecoveryCause::RateLimited => "Rate limited",
@@ -553,6 +558,9 @@ fn paused_label(paused: &PausedRecovery) -> String {
         ModelRecoveryCause::ConnectivityLost => exhausted_label(diagnostic, "Connection lost", attempt, paused.action),
         ModelRecoveryCause::ResponseInterrupted => {
             exhausted_label(diagnostic, "Response ended early", attempt, paused.action)
+        }
+        ModelRecoveryCause::ResponseMalformed => {
+            exhausted_label(diagnostic, "Malformed response", attempt, paused.action)
         }
         ModelRecoveryCause::ProviderUnavailable => {
             exhausted_label(diagnostic, "Provider unavailable", attempt, paused.action)

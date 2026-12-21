@@ -37,8 +37,10 @@ fn expected_schedule(id: &str) -> Schedule {
         completed: false,
         next_occurrence_at: None,
         last_occurrence_at: None,
+        catchup_window: None,
         schedule: ScheduleEventSchedule::Every {
             every: std::time::Duration::from_secs(30),
+            starts_at: None,
         },
         delivery: ScheduleEventDelivery::NatsMessage {
             subject: "agent.run".to_string(),
@@ -55,6 +57,7 @@ fn expected_schedule(id: &str) -> Schedule {
 
 fn command_base_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: command_schedule_id(id),
         status: command_domain::ScheduleEventStatus::Scheduled,
         schedule: command_domain::Schedule::every(std::time::Duration::from_secs(30)).unwrap(),

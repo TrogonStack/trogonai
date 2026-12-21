@@ -1,7 +1,8 @@
 use trogon_sandbox_contract::{
-    DriveMountMode, LeasePersistence, LeasePrewarm, LeaseRequest, NetworkPolicy, PrivilegedAccess, ProviderKind,
-    SandboxImage, WorkspaceSource,
+    DriveMountMode, LeasePersistence, LeasePrewarm, LeaseRequest, NetworkPolicy, ProviderKind, SandboxImage,
+    WorkspaceSource,
 };
+use trogon_sandbox_protocol::reject_unsupported_privileged;
 
 use crate::check::ensure;
 use crate::{FlyProvider, FlyProviderError, FlySnapshotRef, FlyVolumeBinding};
@@ -11,10 +12,10 @@ impl FlyProvider {
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<Option<&FlyVolumeBinding>, FlyProviderError> {
         let spec = &request.spec;
         self.restore_source(spec.image())?;
-        ensure(
-            spec.privileged() == PrivilegedAccess::Denied,
-            FlyProviderError::Rejected("privileged access is unavailable on Fly"),
-        )?;
+        let profile = self.profile();
+        reject_unsupported_privileged(spec, &profile)?;
+        trogon_sandbox_protocol::reject_unsupported_resources(spec, &profile)?;
+        trogon_sandbox_protocol::reject_unsupported_guest(spec, profile.placement.guest)?;
         ensure(
             matches!(spec.workspace(), WorkspaceSource::Empty(_)) && spec.mounts().is_empty(),
             FlyProviderError::Rejected("workspace sources and remote mounts are unavailable on Fly"),
@@ -23,12 +24,16 @@ impl FlyProvider {
             matches!(spec.network_policy(), None | Some(NetworkPolicy::AllowAll)),
             FlyProviderError::Rejected("network policy is unavailable on Fly"),
         )?;
+        let mut platform = spec.platform().clone();
+        platform.guest = None;
         ensure(
             spec.fs_policy().is_none_or(|policy| policy.is_empty())
                 && spec.secret_bindings().is_empty()
-                && spec.platform().is_default()
+                && platform.is_default()
                 && spec.user().is_none(),
-            FlyProviderError::Rejected("filesystem policy, secret bindings, platform and user options are unavailable"),
+            FlyProviderError::Rejected(
+                "filesystem policy, secret bindings, other platform options and user are unavailable",
+            ),
         )?;
         ensure(
             request.ttl_seconds > 0

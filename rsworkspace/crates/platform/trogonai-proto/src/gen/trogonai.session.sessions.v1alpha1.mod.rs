@@ -3,6 +3,7 @@
 include!("trogonai.session.sessions.v1alpha1.session_id.rs");
 include!("trogonai.session.sessions.v1alpha1.session_ordinal.rs");
 include!("trogonai.session.sessions.v1alpha1.session_position_ref.rs");
+include!("trogonai.session.sessions.v1alpha1.token_usage.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -17,31 +18,16 @@ include!("trogonai.session.sessions.v1alpha1.session_position_ref.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.session.sessions.v1alpha1.session_id.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_ordinal.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_position_ref.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__SESSION_ID_JSON_ANY);
         reg.register_json_any(super::__SESSION_ORDINAL_JSON_ANY);
         reg.register_json_any(super::__SESSION_POSITION_REF_JSON_ANY);
+        reg.register_json_any(super::__TOKEN_USAGE_JSON_ANY);
+        reg.register_json_any(super::__MODALITY_TOKEN_COUNT_JSON_ANY);
+        reg.register_json_any(super::__PRICE_RATE_ID_JSON_ANY);
+        reg.register_json_any(super::__COST_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::SessionIdView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionOrdinalView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionOrdinalOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionPositionRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionPositionRefOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

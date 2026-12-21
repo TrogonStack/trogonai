@@ -105,3 +105,24 @@ async fn endless_pagination_is_cut_off() -> TestResult {
     assert!(matches!(error, Some(OciError::RegistryRejected(message)) if message.contains("page budget")));
     Ok(())
 }
+
+#[tokio::test]
+async fn loopback_http_is_used_only_when_the_client_opts_in() -> TestResult {
+    let server = MockServer::start().await;
+    mount_page(
+        &server,
+        None,
+        serde_json::json!({"name": "acme/app", "tags": ["a"]}),
+        None,
+    )
+    .await;
+    let config = trogon_sandbox_oci::OciClientConfig {
+        docker_config: trogon_sandbox_oci::DockerConfigSource::Disabled,
+        ..Default::default()
+    };
+    let opted_in = trogon_sandbox_oci::OciClient::new(config.clone())?.allow_loopback_http();
+    assert_eq!(opted_in.list_tags(&host(&server)?, "acme/app").await?, vec!["a"]);
+    let strict = trogon_sandbox_oci::OciClient::new(config)?;
+    assert!(strict.list_tags(&host(&server)?, "acme/app").await.is_err());
+    Ok(())
+}

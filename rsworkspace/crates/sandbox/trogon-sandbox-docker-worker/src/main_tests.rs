@@ -3,7 +3,7 @@ fn browser_image_is_an_explicit_operator_option() -> anyhow::Result<()> {
     let args = <super::Args as clap::Parser>::try_parse_from([
         "trogon-sandbox-docker-worker",
         "--egress-proxy-image",
-        "sandbox-egress-proxyd:dev",
+        "trogon-sandbox-egress-proxy:dev",
         "--browser-image",
         "registry.example.test/sandbox/browser:node22",
     ])?;
@@ -20,7 +20,7 @@ fn default_args_parse_successfully() -> anyhow::Result<()> {
     let args = <super::Args as clap::Parser>::try_parse_from([
         "trogon-sandbox-docker-worker",
         "--egress-proxy-image",
-        "sandbox-egress-proxyd:dev",
+        "trogon-sandbox-egress-proxy:dev",
     ])?;
     assert_eq!(args.nats_url, "nats://127.0.0.1:4222");
     assert_eq!(args.image, "sandbox-agent:dev");
@@ -42,7 +42,7 @@ fn explicit_args_parse_successfully() -> anyhow::Result<()> {
         "--max-concurrent-leases",
         "8",
         "--egress-proxy-image",
-        "sandbox-egress-proxyd:dev",
+        "trogon-sandbox-egress-proxy:dev",
     ])?;
     assert_eq!(args.nats_url, "nats://broker:4222");
     assert_eq!(args.image, "my-registry/agent:v1");

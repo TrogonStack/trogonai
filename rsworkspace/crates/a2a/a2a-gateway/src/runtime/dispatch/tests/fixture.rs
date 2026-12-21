@@ -297,7 +297,7 @@ pub fn request(method: &str, params: Value) -> Message {
         subject: format!("a2a.v1.gateway.bot.person.alice.{method}").into(),
         reply: Some("_INBOX.dispatch".into()),
         payload: serde_json::to_vec(&json!({
-            "jsonrpc": "2.0", "id": "request-7", "method": method.replace('.', "/"), "params": params,
+            "jsonrpc": "2.0", "id": "request-7", "method": a2a_nats::A2aMethod::from_dotted_suffix(method).map_or(method, |m| m.as_str()), "params": params,
         }))
         .expect("JSON value serializes")
         .into(),

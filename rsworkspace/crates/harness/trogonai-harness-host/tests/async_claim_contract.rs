@@ -1,5 +1,6 @@
 //! Additive asynchronous claim capabilities refuse unsupported backends.
 
+#![allow(clippy::unwrap_used)]
 #![cfg(feature = "memory")]
 
 use futures_executor::block_on;

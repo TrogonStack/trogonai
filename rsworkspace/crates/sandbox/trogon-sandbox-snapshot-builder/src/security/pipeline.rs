@@ -11,7 +11,7 @@ use super::prepare_scan_input::prepare_scan_input_async;
 use super::signed_annotations::{manifest_env_digest, signed_annotations};
 use super::syft::generate_sbom;
 use super::trivy::scan_path;
-use super::{SecurityConfig, SecurityError};
+use super::{SbomRequirement, SecurityConfig, SecurityError, SyftError};
 use crate::constants::FIRECRACKER_LAYER_COUNT;
 
 /// Pulls the exported snapshot back, gates it on a scan, attaches a bill of materials, and signs it. Returns the
@@ -31,7 +31,7 @@ pub async fn run_security_pipeline(
     let oci = OciClient::new(OciClientConfig {
         insecure_registries: config.insecure_registries.clone(),
         ..Default::default()
-    });
+    })?;
 
     let pulled = if subject.artifact_type == ArtifactType::FirecrackerSnapshotV1 {
         let limit = config.preparation.limits.max_compressed_bytes;
@@ -48,22 +48,27 @@ pub async fn run_security_pipeline(
     } else {
         oci.pull_artifact(&subject).await?
     };
+    let env_digest = manifest_env_digest(&pulled.annotations)?;
     let temp = TempDir::new()?;
     let scan_input =
         prepare_scan_input_async(temp.path(), subject.artifact_type, &pulled.layers, &config.preparation).await?;
 
     if config.require_scan_pass {
-        let report = scan_path(&scan_input, config.scan_cvss_threshold, config.require_scan_pass).await?;
+        let report = scan_path(
+            &scan_input,
+            config.scan_cvss_threshold,
+            config.require_scan_pass,
+            config.unscored_findings,
+        )
+        .await?;
 
         attach_scan_report(&oci, &subject, &report).await?;
         info!(digest = %subject.digest, "trivy scan passed");
     }
 
-    if let Ok(sbom) = generate_sbom(&scan_input).await {
+    if let Some(sbom) = sbom_or_skip(generate_sbom(&scan_input).await, config.sbom)? {
         attach_sbom(&oci, &subject, &sbom).await?;
         info!(digest = %subject.digest, bytes = sbom.len(), "sbom attached");
-    } else if config.require_scan_pass {
-        warn!(digest = %subject.digest, "syft unavailable; skipping sbom attachment");
     }
 
     if let Some(kms_uri) = &config.cosign_kms_uri {
@@ -84,5 +89,23 @@ pub async fn run_security_pipeline(
         info!(digest = %subject.digest, "cosign signature attached via kms");
     }
 
-    Ok(manifest_env_digest(&pulled.annotations))
+    Ok(env_digest)
 }
+
+/// The bill of materials to attach, or none when generation failed and the operator made it optional.
+fn sbom_or_skip(
+    generated: Result<Vec<u8>, SyftError>,
+    requirement: SbomRequirement,
+) -> Result<Option<Vec<u8>>, SecurityError> {
+    match (generated, requirement) {
+        (Ok(sbom), _) => Ok(Some(sbom)),
+        (Err(error), SbomRequirement::Required) => Err(error.into()),
+        (Err(error), SbomRequirement::Optional) => {
+            warn!(%error, "sbom generation failed; publishing without a bill of materials");
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

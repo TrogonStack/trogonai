@@ -29,12 +29,14 @@ fn proto_job_created(id: &str) -> v1::ScheduleCreated {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: MessageField::some(Duration {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -117,6 +119,7 @@ fn occurrence_recorded_event(id: &str, sequence: u64, at: &str) -> v1::ScheduleE
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: id.to_string(),
                 occurrence_sequence: Some(sequence),
                 occurrence_at: MessageField::some(timestamp_from_str(at)),
@@ -401,6 +404,7 @@ fn event_replay_consumer_config_filters_to_schedule_events() {
 #[test]
 fn twin_converts_every_schedule_kind() {
     let at = twin::schedule_to_projection(v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::At {
                 at: MessageField::some(Timestamp {
@@ -414,6 +418,7 @@ fn twin_converts_every_schedule_kind() {
     assert!(matches!(at.kind, Some(ViewScheduleKind::At(_))));
 
     let cron = twin::schedule_to_projection(v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::Cron {
                 expr: "0 * * * *".to_string(),
@@ -425,6 +430,7 @@ fn twin_converts_every_schedule_kind() {
     assert!(matches!(cron.kind, Some(ViewScheduleKind::Cron(_))));
 
     let rrule = twin::schedule_to_projection(v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::RRule {
                 dtstart: MessageField::some(Timestamp {

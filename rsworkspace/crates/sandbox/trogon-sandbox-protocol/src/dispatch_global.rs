@@ -40,8 +40,9 @@ pub fn announced_dispatch_protocol(has_ledger: bool) -> WorkerDispatchProtocol {
     let protocol = global_verifier().dispatch_protocol(has_ledger);
     if has_ledger && protocol == WorkerDispatchProtocol::Legacy && !WARNED_LEGACY.swap(true, Ordering::Relaxed) {
         tracing::warn!(
-            "a dispatch ledger is configured but dispatch signatures are not required; staying on legacy dispatch, \
-             because a targeted cleanup needs a signature"
+            "a dispatch ledger is configured but this worker cannot verify dispatch signatures (verification is not \
+             required, or its keys or fence journal failed to load); staying on legacy dispatch, because a targeted \
+             cleanup needs a signature"
         );
     }
     protocol

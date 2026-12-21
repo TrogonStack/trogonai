@@ -178,16 +178,6 @@ fn image_policy_patterns_are_validated() {
 }
 
 #[test]
-fn credential_provider_all_selects_every_provider() -> TestResult {
-    let selection: ProviderSelection = "all".parse()?;
-    assert!(selection.0.is_none());
-    let selection: ProviderSelection = "docker".parse()?;
-    assert!(selection.0.is_some());
-    assert!("nonsense".parse::<ProviderSelection>().is_err());
-    Ok(())
-}
-
-#[test]
 fn tenant_limit_per_tag_flags_need_each_other() {
     let base = [
         "trogon-sandbox-admin",

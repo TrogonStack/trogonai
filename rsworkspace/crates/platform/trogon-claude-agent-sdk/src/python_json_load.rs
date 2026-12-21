@@ -145,13 +145,13 @@ fn utf16(data: &[u8], big_endian: bool) -> Option<Vec<PythonCodePoint>> {
 
 /// The `utf-32` codecs with `surrogatepass`: anything past U+10FFFF or a truncated unit raises.
 fn utf32(data: &[u8], big_endian: bool) -> Option<Vec<PythonCodePoint>> {
-    let units = data.chunks_exact(4);
-    if !units.remainder().is_empty() {
+    let (units, rest) = data.as_chunks::<4>();
+    if !rest.is_empty() {
         return None;
     }
     units
-        .map(|unit| {
-            let bytes: [u8; 4] = unit.try_into().ok()?;
+        .iter()
+        .map(|&bytes| {
             let value = if big_endian {
                 u32::from_be_bytes(bytes)
             } else {

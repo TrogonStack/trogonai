@@ -4,6 +4,8 @@ use std::num::NonZeroUsize;
 use super::*;
 use crate::config::SnapshotDir;
 
+mod process_crash_tests;
+
 fn store(dir: &Path, keep: usize) -> anyhow::Result<SnapshotStore> {
     Ok(SnapshotStore::new(SnapshotConfig {
         dir: SnapshotDir::new(dir),

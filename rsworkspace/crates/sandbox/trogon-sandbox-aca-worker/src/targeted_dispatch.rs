@@ -2,10 +2,13 @@ use std::sync::Arc;
 
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease, SandboxId, TenantId,
+    ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
-use trogon_sandbox_protocol::{AttemptLedger, reject_unsupported_privileged};
+use trogon_sandbox_protocol::{
+    AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, reject_unsupported_guest,
+    reject_unsupported_privileged,
+};
 
 use crate::constants::CLEANUP_CREDENTIAL_TTL_SECONDS;
 use crate::{AcaDispatchError, AcaWorkerProvider, PROFILE, SessionIdentifier};
@@ -16,6 +19,17 @@ impl AcaWorkerProvider {
     pub fn configure_dispatch_ledger(&self, ledger: Arc<AttemptLedger>) -> Result<(), AcaDispatchError> {
         self.bind_worker(ledger.worker_id())?;
         self.ledger.set(ledger).map_err(|_| AcaDispatchError::AlreadyConfigured)
+    }
+
+    /// The authority guard for this provider as `worker_id`. With a dispatch ledger it also reports the attempts the
+    /// ledger queued for cleanup, so the broker ends the leases a restart lost.
+    pub fn authority_guard(
+        self: &Arc<Self>,
+        config: AuthorityConfig,
+        worker_id: WorkerId,
+        oracle: Arc<dyn AuthorityOracle>,
+    ) -> AuthorityGuard {
+        AuthorityGuard::new(config, worker_id, oracle, self.clone())
     }
 
     /// The ledger targeted dispatches are kept in, when the worker keeps one.
@@ -35,13 +49,14 @@ impl AcaWorkerProvider {
             return Err(AcaDispatchError::TargetMismatch);
         }
         reject_unsupported_privileged(&dispatch.request.spec, &PROFILE)?;
+        reject_unsupported_guest(&dispatch.request.spec, PROFILE.placement.guest)?;
         let identity = LeaseAttemptIdentity {
             lease_id: dispatch.lease_id.clone(),
             provider: ProviderKind::AzureContainerApps,
             target,
         };
-        let receipt = ledger
-            .dispatch(&identity, || async {
+        ledger
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let session = SessionIdentifier::generate();
                 let planned = ProviderLease {
                     epoch: identity.target.epoch,
@@ -55,8 +70,7 @@ impl AcaWorkerProvider {
                 lease.epoch = identity.target.epoch;
                 Ok::<_, AcaDispatchError>(lease)
             })
-            .await?;
-        Ok(receipt)
+            .await
     }
 
     /// Deletes the session a targeted cleanup names, with a credential for `tenant`, and records the result. The
@@ -80,11 +94,15 @@ impl AcaWorkerProvider {
             return failed(AcaDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, Some(tenant), |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }
-                let receipt = state.receipt.ok_or(AcaDispatchError::CleanupWithoutReceipt)?;
+                // The session is recorded before any call names it, so an attempt without one never reached the
+                // data plane and has nothing to delete.
+                let Some(receipt) = state.receipt else {
+                    return Ok(());
+                };
                 let session = SessionIdentifier::new(receipt.sandbox_id.as_str());
                 self.release_exact(&state.identity.lease_id, &session, tenant).await
             })

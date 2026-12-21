@@ -88,7 +88,7 @@ fn meta(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> 
     }
 }
 
-/// What a client such as fx's host-tools bridge sends: capabilities with
+/// What a client such as trogonai-agent's host-tools bridge sends: capabilities with
 /// `_meta`, its own `clientInfo`, and `_meta` on the request.
 fn discord(version: &str) -> InitializeRequest {
     InitializeRequest::new(ProtocolVersion::V1)

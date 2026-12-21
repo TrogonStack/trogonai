@@ -269,8 +269,6 @@ pub mod delegation_target {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::delegation_target::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::delegation_target::Target as TargetView;
 }
 /// A permission widens; it is the grant that lets a Session of the subject
 /// dispatch a delegation to a target Agent. Absence is deny: an Agent with no

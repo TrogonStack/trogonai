@@ -56,12 +56,15 @@ pub fn encode_success<Res: Serialize>(id: ResponseId, result: &Res) -> Result<En
 }
 
 /// Encode an error response (complete body; code projected to `Jsonrpc-Error-Code`).
+///
+/// An A2A-specific error given no `data` gets the `google.rpc.ErrorInfo` detail
+/// the v1.0 JSON-RPC binding names it with.
 pub fn encode_error(id: ResponseId, code: i32, message: impl Into<String>, data: Option<serde_json::Value>) -> Encoded {
     Encoded::from(&Message::Error {
         id,
         code,
         message: message.into(),
-        data,
+        data: data.or_else(|| crate::error::jsonrpc_error_data(code)),
     })
 }
 

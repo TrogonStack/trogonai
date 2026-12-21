@@ -9,10 +9,6 @@ pub(crate) const PROCESS_OUTPUT_TAIL: usize = 256 * 1024;
 /// How often a readiness wait re-evaluates its probe.
 pub(crate) const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// How long stop waits, after SIGKILL, for the execution to be recorded as
-/// finished.
-pub(crate) const STOP_KILL_SETTLE: Duration = Duration::from_secs(5);
-
 pub(crate) const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Succeeds when something listens on the TCP port `$1` (four hex digits)
@@ -28,9 +24,6 @@ pub(crate) const STDIN_WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// stdin is declared broken.
 pub(crate) const STDIN_STARTED_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long kill waits for a just-started exec to record its Docker exec id.
-pub(crate) const EXEC_ID_WAIT: Duration = Duration::from_secs(2);
-
 pub(crate) const EXEC_ID_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Writes queued toward the exec's stdin before callers see backpressure.
@@ -44,9 +37,61 @@ pub(crate) const EXECUTION_ID_ENV: &str = trogon_sandbox_contract::CommandEnv::R
 
 pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
+/// The first pause between scans for a command whose process does not exist
+/// yet. Each scan is an exec of its own, so the pause doubles up to
+/// [`SIGNAL_RESCAN_MAX`] to spare an engine that is already slow.
+pub(crate) const SIGNAL_RESCAN_INTERVAL: Duration = Duration::from_millis(250);
+
+pub(crate) const SIGNAL_RESCAN_MAX: Duration = Duration::from_secs(2);
+
+/// How long a caller's signal waits for the command's process to appear. It
+/// ends before the client's 10 s request timeout, so the caller still gets the
+/// answer.
+pub(crate) const KILL_APPEAR_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long a passed deadline waits for the command's process to appear, so
+/// the command cannot outlive its deadline by starting late. First output on a
+/// loaded rootless Podman engine took up to 44 s (#3123).
+pub(crate) const DEADLINE_APPEAR_LIMIT: Duration = Duration::from_secs(60);
+
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a wait outside a targeted cleanup gives a killed container to
+/// disappear while the engine removes no container at all. Removal of a single
+/// container on a loaded rootless Podman engine took up to 7 s.
+pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The longest a removal wait outside a targeted cleanup runs, however much
+/// progress the engine makes removing other containers.
+pub(crate) const REMOVAL_WAIT_CEILING: Duration = Duration::from_secs(300);
+
+/// How long removal waits pause before subscribing again to the engine's
+/// removal events after the subscription ends or fails.
+pub(crate) const ENGINE_EVENTS_RETRY: Duration = Duration::from_secs(1);
+
+/// The longest break in following the engine's events that still counts as
+/// following them: the next wait takes over within one [`ENGINE_EVENTS_RETRY`].
+pub(crate) const ENGINE_EVENTS_HANDOVER: Duration = ENGINE_EVENTS_RETRY.saturating_mul(2);
+
+/// How much of the broker's reply window a targeted cleanup may spend on
+/// removal waits. The rest covers the reply itself and the ledger write after
+/// the teardown.
+pub(crate) const TARGETED_CLEANUP_BUDGET: Duration =
+    Duration::from_secs(trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT.as_secs() - 5);
+
+/// The least time a removal wait gets once [`TARGETED_CLEANUP_BUDGET`] is
+/// spent, enough for a check to see a container that is already gone. A cleanup
+/// makes at most three waits, so the minimums fit the rest of the reply window.
+pub(crate) const MIN_REMOVAL_WAIT: Duration = Duration::from_secs(1);
+
+/// How long a deferred removal waits, after a targeted cleanup has answered,
+/// for the stopped container to disappear.
+pub(crate) const DEFERRED_REMOVAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) const DEFERRED_REMOVAL_POLL: Duration = Duration::from_millis(250);
+
+/// How often a targeted cleanup checks whether its killed container has stopped.
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(50);
 
 pub(crate) const OP_QUEUED: u8 = 0;
 
@@ -70,3 +115,9 @@ pub(crate) const RUNTIME_FILE_NAME: &str = "supervisor";
 
 /// Region an S3 volume uses when the worker is not configured with one.
 pub(crate) const DEFAULT_VOLUME_REGION: &str = "us-east-1";
+
+/// How many times a checkpoint tries to unpause its source before retiring the lease.
+pub(crate) const THAW_ATTEMPTS: u32 = 3;
+
+/// How long a failed command launch waits for its supervisor to end before its outcome stays unproven.
+pub(crate) const WITHDRAW_LIMIT: Duration = Duration::from_secs(10);

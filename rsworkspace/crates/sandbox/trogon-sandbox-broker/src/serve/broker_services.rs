@@ -59,10 +59,13 @@ impl BrokerServices {
         let live_snapshots: Arc<dyn LiveSnapshotStore> = NatsKvLiveSnapshotStore::open(jetstream.clone())
             .await
             .map_err(ServeError::opening("live snapshot store"))?;
-        let oci = Arc::new(OciClient::new(OciClientConfig {
-            insecure_registries: vec![],
-            ..Default::default()
-        }));
+        let oci = Arc::new(
+            OciClient::new(OciClientConfig {
+                insecure_registries: vec![],
+                ..Default::default()
+            })
+            .map_err(ServeError::opening("OCI client"))?,
+        );
         let durable = DurableStores::open(&jetstream, cli.jetstream_replicas).await?;
         let committed_policies = cli
             .committed_policies

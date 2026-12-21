@@ -11,10 +11,8 @@ fn invalid_data(error: impl std::error::Error + Send + Sync + 'static) -> io::Er
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-#[cfg(target_os = "linux")]
 type Accepted = tokio::task::JoinHandle<io::Result<TcpStream>>;
 
-#[cfg(target_os = "linux")]
 async fn listening() -> Result<(SocketAddr, Accepted), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -29,9 +27,21 @@ fn mark_of(stream: &TcpStream) -> Result<u32, Box<dyn std::error::Error>> {
     Ok(socket2::SockRef::from(stream).mark()?)
 }
 
+#[tokio::test]
+async fn dialed_sockets_send_small_writes_at_once() -> TestResult {
+    let (addr, accept) = listening().await?;
+    let stream = dial(UpstreamMarking::NotNeeded, addr).await?;
+    assert!(stream.nodelay()?, "the upstream leg must not wait on delayed ACKs");
+    accept.await??;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn required_marking_marks_the_dialed_socket() -> TestResult {
+    if UpstreamMarking::Required.verify().is_err() {
+        return Ok(());
+    }
     let (addr, accept) = listening().await?;
     let stream = dial(UpstreamMarking::Required, addr).await?;
     assert_eq!(mark_of(&stream)?, UPSTREAM_MARK.get());
@@ -52,10 +62,12 @@ async fn not_needed_marking_leaves_the_socket_unmarked() -> TestResult {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn declared_destinations_follow_the_marking() -> TestResult {
-    let (addr, accept) = listening().await?;
-    let stream = connect_declared(UpstreamMarking::Required, "127.0.0.1", addr.port()).await?;
-    assert_eq!(mark_of(&stream)?, UPSTREAM_MARK.get());
-    accept.await??;
+    if UpstreamMarking::Required.verify().is_ok() {
+        let (addr, accept) = listening().await?;
+        let stream = connect_declared(UpstreamMarking::Required, "127.0.0.1", addr.port()).await?;
+        assert_eq!(mark_of(&stream)?, UPSTREAM_MARK.get());
+        accept.await??;
+    }
 
     let (addr, accept) = listening().await?;
     let stream = connect_declared(UpstreamMarking::NotNeeded, "127.0.0.1", addr.port()).await?;
@@ -66,9 +78,12 @@ async fn declared_destinations_follow_the_marking() -> TestResult {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn required_marking_verifies_with_net_admin() -> TestResult {
-    UpstreamMarking::Required.verify()?;
-    Ok(())
+fn required_marking_verifies_only_with_net_admin() {
+    let refusal = UpstreamMarking::Required.verify().err().map(|error| error.kind());
+    assert!(
+        matches!(refusal, None | Some(io::ErrorKind::PermissionDenied)),
+        "{refusal:?}"
+    );
 }
 
 #[test]

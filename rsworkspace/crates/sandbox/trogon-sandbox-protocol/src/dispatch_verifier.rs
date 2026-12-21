@@ -212,7 +212,9 @@ impl DispatchVerifier {
         now: SystemTime,
     ) -> Result<(), DispatchAuthError> {
         let object = value.as_object_mut().ok_or(DispatchMalformedError::NotAnObject)?;
-        let auth = object.remove(AUTH_FIELD).ok_or(DispatchAuthError::Missing)?;
+        // Preserve the original body order, including v1 envelopes produced before
+        // signers normalized their keys. A swap removal changes the signed bytes.
+        let auth = object.shift_remove(AUTH_FIELD).ok_or(DispatchAuthError::Missing)?;
         let auth: DispatchAuth = serde_json::from_value(auth).map_err(DispatchMalformedError::Json)?;
         self.check_envelope(&auth, now)?;
         if auth.operation != operation {

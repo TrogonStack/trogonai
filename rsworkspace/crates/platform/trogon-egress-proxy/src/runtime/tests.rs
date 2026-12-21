@@ -109,7 +109,6 @@ async fn direct_workload_runtime_configuration_cannot_select_static_policy_or_an
         crate::workload_identity_config::WorkloadIdentityConfig::new(
             "unix:///run/identity/api.sock",
             "spiffe://trogon.example/service/egress",
-            "REGISTRATIONS",
             std::num::NonZeroU64::MIN,
             &configured.trust_domain,
             &configured.audit,

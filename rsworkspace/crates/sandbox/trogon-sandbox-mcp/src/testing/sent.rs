@@ -3,6 +3,7 @@ use bytes::Bytes;
 /// One request the client sent through the bus.
 #[derive(Debug, Clone)]
 pub(crate) struct Sent {
+    pub(crate) timeout: std::time::Duration,
     pub subject: String,
     pub payload: Bytes,
 }

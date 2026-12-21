@@ -1,13 +1,13 @@
 # Connector HTTP Transport
 
 `FINITE_BUFFERED_HTTPS_V1` is the ordinary connection relay's transport profile.
-The immutable ConnectorRelease and every admitted `ProxyBinding` name it
-explicitly. These contracts specify implementation requirements; they do not
-claim a running transport. The [relay reference](./connection-http-proxy.md)
+For personal model requests, the Session host can also select the
+[model SSE profile](#model-sse-profile). The immutable ConnectorRelease
+and the admitted `ProxyBinding` must select the same profile. The [relay reference](./connection-http-proxy.md)
 defines request proof and provenance, while [binding integration](./connector-binding-integration.md)
 defines destination selection.
 
-## Supported traffic
+## Finite buffered traffic
 
 The profile carries finite HTTPS requests and responses, fully buffered within
 the configured bounds. HTTP/1.1 or HTTP/2 may frame that traffic; a streaming
@@ -21,6 +21,77 @@ resolution or upstream dispatch. A response is completely received and checked
 before any headers or body are released to the workload. Exceeding a limit aborts
 the operation; a partial provider response is never returned as a successful
 empty response. No request or response body is persisted for recovery.
+
+## Model SSE profile
+
+The `MODEL_SSE_HTTPS_V1` profile requires an OAuth authorization code
+connection with bearer injection. A Session attempt can use the routes below.
+The [standalone LLM Gateway](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#run-the-standalone-llm-gateway)
+uses an `LLM_GATEWAY` workload grant for `MODEL_INFERENCE`. Its permit and
+release must each authorize every Messages path explicitly. Permission for
+generation does not include counting. File imports and buffered response
+policies cannot select this profile. Each request is a signed JSON POST to
+an approved destination.
+
+| Path | Body | Signed Accept |
+| --- | --- | --- |
+| `/v1/responses` | `stream: true` | `text/event-stream` |
+| `/v1/messages` | `stream: true` | `text/event-stream` |
+| `/v1/messages` | `stream` absent or false | `application/json` |
+| `/v1/messages/count_tokens` | `stream` absent | `application/json` |
+
+Messages paths require a model, a nonempty messages array and signed
+`anthropic-version: 2023-06-01`. They permit the exact query `?beta=true`
+and a signed `anthropic-beta` list when allowed by policy. Responses accepts
+no query. Finite replies use the bounded JSON path. The
+[native endpoint](../../rsworkspace/crates/provider/trogon-model-access/README.md#native-passthrough)
+preserves the JSON body and successful reply bytes. The Session adapter
+additionally enforces its text and usage contract.
+
+For streaming, the relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
+charset. It checks complete lines for literal credential echoes before
+forwarding them. A bounded queue applies backpressure. Streaming requests
+have up to 60 seconds from ingress, including request upload and admission.
+The relay selects this deadline only for a verified model binding with a
+streaming request. Finite requests, including token counting and model
+discovery, retain the 30-second deadline. Both paths share the same byte,
+concurrency and content coding limits. The relay emits fixed HTTP/1.1 headers
+and chunked data. By default, provider error bodies stay inside the relay.
+
+The local Provider Settings demo enables native replies on `/v1/responses`.
+For HTTP 200 with a missing media type, `text/plain` or
+`application/octet-stream`, the relay checks the first complete event
+within 64 KiB, skipping blank lines and comments. It recognizes a single
+`data:` line carrying a JSON object of type `response.*` or `error`. An
+optional `event:` name must match that type. The relay sends the original
+bytes, including the prefix, through the same checked streaming path as
+`text/event-stream`. Other generic replies stay buffered.
+
+If a streaming request returns a finite reply with status 200, 4xx or 5xx,
+the relay preserves the status and body bytes. It accepts JSON, including
+`application/*+json`, plain text and octet streams. A missing content type
+becomes `application/octet-stream`. The relay checks framing, size, coding and
+credential echoes before releasing the buffered data. Error bodies have a
+16 KiB limit. Redirects, HTML and ambiguous framing are refused.
+
+If the relay identifies a finite reply before the ordinary deadline, delivery
+must finish by that deadline or the stream deadline, whichever comes first.
+If a verified stream only proves to be finite after the ordinary deadline,
+the relay can deliver the reply in the remaining stream time. Neither timer
+restarts. When delivery times out early, the relay closes the socket and can
+use the remaining stream time to record the outcome without sending again.
+
+The LLM Gateway forwards verified upstream replies to the authenticated
+client. The Console interprets the result for display and keeps private
+provider diagnostics out of the browser and traces. Messages and the default
+streaming profile retain their original media type requirements.
+
+Text is provisional. After the upstream transfer, the relay writes the
+zero-length HTTP chunk only if its journal confirms the terminal result
+and the byte counts match. A failure after the first chunk interrupts the
+response. Native clients must read through clean EOF. The Session adapter
+also requires a valid provider terminal event before sealing an answer. See the
+[personal OAuth setup](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#enable-personal-oauth).
 
 ## Bounds and accounting
 
@@ -38,15 +109,18 @@ within the absolute ceiling and does not widen any origin or permission.
 | Header fields per message | 128 | 128 |
 | Request target, path and query | 8 KiB | 8 KiB |
 | DNS, TCP and TLS connection establishment combined | 5 seconds | 5 seconds |
-| Entire relay operation | 30 seconds | 30 seconds |
+| Finite relay operation | 30 seconds | 30 seconds |
+| Streaming model request | 60 seconds | 60 seconds |
 | Concurrent operations per grant | 4 | 4 |
 
 A release's `ProxyLimits` may only lower the current platform value. Omitted
 fields inherit it; supplying a value below an absolute schema ceiling does not
-authorize exceeding the current platform value. The effective deadline is the
-earliest of the selected total deadline, proof expiry, grant expiry, Session or
-attempt end, and cancellation. The total timer starts at relay ingress and
-includes upload, queues, name resolution, custody, upstream transfer and checks.
+authorize exceeding the current platform value. An explicit release
+`total_deadline` caps both finite and streaming requests. The effective
+deadline is the earliest of the selected total deadline, proof expiry, grant
+expiry, credential expiry, Session or attempt end, and cancellation. The
+total timer starts at relay ingress and includes upload, queues, name
+resolution, custody, upstream transfer, checks and writes to the client.
 The connection timer is also bounded by the remaining total deadline.
 
 Content bytes are counted after HTTP transfer framing is removed. Header bytes
@@ -97,7 +171,7 @@ GET and HEAD request bodies are refused. The supervisor handles `100 Continue`
 locally and does not forward a workload `Expect` field. Upstream informational
 responses are consumed locally, never treated as completion, and limited to four
 within the same aggregate header/deadline budget. `101 Switching Protocols` is
-unsupported. SSE is refused by its parsed `text/event-stream` media type before
+unsupported. The finite profile refuses SSE by its parsed `text/event-stream` media type before
 reading a body. Request `Range` and `If-Range`, upstream `206`, Content-Range and
 `multipart/byteranges` are unsupported; version 1 provides no range assembly.
 

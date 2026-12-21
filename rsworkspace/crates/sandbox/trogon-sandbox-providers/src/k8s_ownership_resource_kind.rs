@@ -1,7 +1,7 @@
 use kube::core::{ApiResource, GroupVersionKind};
 
 /// The kinds of Kubernetes object the provider creates and holds receipts for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum K8sResourceKind {
     Job,
     Pod,

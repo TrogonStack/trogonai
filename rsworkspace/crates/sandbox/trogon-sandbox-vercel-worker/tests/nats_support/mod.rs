@@ -57,10 +57,13 @@ fn answer(state: &State, request: &Request) -> Reply {
         "POST" if route.ends_with("/v2/sandboxes") || route.ends_with("/v3/sandboxes") => {
             std::thread::sleep(Duration::from_millis(state.create_delay_ms.load(Ordering::SeqCst)));
             let number = state.creates.fetch_add(1, Ordering::SeqCst) + 1;
-            Reply::json(
-                state.create_status.load(Ordering::SeqCst),
-                sbx_json(&format!("sbx-{number}")),
-            )
+            // Vercel keeps a name the caller chose and picks one otherwise.
+            let name = request
+                .json()
+                .ok()
+                .and_then(|body| body.get("name").and_then(Value::as_str).map(str::to_owned))
+                .unwrap_or_else(|| format!("sbx-{number}"));
+            Reply::json(state.create_status.load(Ordering::SeqCst), sbx_json(&name))
         }
         "DELETE" => Reply::json(state.delete_status.load(Ordering::SeqCst), json!({})),
         "GET" => Reply::json(state.get_status.load(Ordering::SeqCst), sbx_json("sbx-1")),
@@ -120,8 +123,9 @@ impl Fake {
         self.count("POST", "/sandboxes")
     }
 
+    /// Sandbox deletes of any name: a targeted sandbox is named after its attempt, a legacy one by the fake.
     pub fn deletes(&self) -> usize {
-        self.count("DELETE", "/sbx-1")
+        self.count("DELETE", "")
     }
 
     pub fn create_status(&self, status: u16) {

@@ -1,8 +1,8 @@
 use trogon_sandbox_contract::{
-    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IngressCapability,
-    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
-    ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange, SandboxSpec,
-    SnapshotCapability, VolumeCapability, VolumeMode,
+    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, GuestArchitecture, GuestRuntime,
+    IngressCapability, IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile,
+    PlacementCapability, ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism,
+    ResourceRange, SandboxSpec, SnapshotCapability, VolumeCapability, VolumeMode,
 };
 
 use crate::ModalConfig;
@@ -96,8 +96,11 @@ pub(crate) fn for_config(config: &ModalConfig) -> ProviderCapabilityProfile {
             ..ResourceCapability::default()
         },
         placement: PlacementCapability {
+            // Modal builds and runs images for linux/amd64 unless the caller passes another `platform`, which the
+            // bridge never does: https://modal.com/docs/sdk/py/latest/Image
+            guest: Some(GuestRuntime::native_linux(GuestArchitecture::Amd64)),
             regions: config.regions.clone(),
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

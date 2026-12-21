@@ -1,5 +1,6 @@
 use clap::Parser;
 use trogon_sandbox_actor_agent::MIN_AGENT_PROTOCOL_VERSION_ENV;
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_std::env::InMemoryEnv;
 
 use super::super::{ServeError, WorkerArgs};
@@ -115,6 +116,19 @@ fn the_arguments_describe_a_valid_provider_configuration() -> TestResult {
 }
 
 #[test]
+fn the_guest_architecture_is_unset_by_default_and_must_be_known() -> TestResult {
+    let env = InMemoryEnv::new();
+    let unset = parse(&["--allow-insecure-router"])?.substrate_config(&env)?;
+    assert_eq!(unset.guest_architecture, None);
+    for (name, architecture) in [("arm64", GuestArchitecture::Arm64), ("amd64", GuestArchitecture::Amd64)] {
+        let args = parse(&["--allow-insecure-router", "--guest-architecture", name])?;
+        assert_eq!(args.substrate_config(&env)?.guest_architecture, Some(architecture));
+    }
+    assert!(parse(&["--allow-insecure-router", "--guest-architecture", "riscv64"]).is_err());
+    Ok(())
+}
+
+#[test]
 fn an_invalid_configuration_is_refused() -> TestResult {
     let args = parse(&["--allow-insecure-router", "--agent-port", "0"])?;
 
@@ -201,6 +215,23 @@ fn the_minimum_protocol_override_is_parsed_once_into_the_configuration() -> Test
     assert!(
         matches!(&error, ServeError::MinProtocolVersion(source) if source.name == MIN_AGENT_PROTOCOL_VERSION_ENV),
         "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_nats_creds_file_is_optional() -> TestResult {
+    let args = parse(&["--allow-insecure-router"])?;
+    assert_eq!(args.nats_creds_file, None);
+
+    let args = parse(&[
+        "--allow-insecure-router",
+        "--nats-creds-file",
+        "/var/run/nats/user.creds",
+    ])?;
+    assert_eq!(
+        args.nats_creds_file.as_deref(),
+        Some(std::path::Path::new("/var/run/nats/user.creds"))
     );
     Ok(())
 }

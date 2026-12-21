@@ -6,17 +6,16 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{AttemptQuotaReservation, DispatchAttemptId, LeaseError, LeaseId, TenantId};
 
 use super::attempt_budget::{
-    attempt_error, attempt_month_key, month_of, new_attempt_record, release_attempt_budget, reserve_attempt_budget,
-    validate_unseen_attempt,
+    attempt_error, attempt_month_key, month_of, release_attempt_budget, reserve_attempt_budget, validate_unseen_attempt,
 };
-use super::attempt_quota_limits::AttemptQuotaLimits;
 use super::attempt_quota_receipt::{AttemptQuotaPhase, AttemptQuotaReceipt};
-use super::prewarm_quota::PrewarmQuota;
+use super::prewarm_usage::PrewarmUsage;
 use super::quota_keys::quota_key;
+use super::quota_limits::QuotaLimits;
 use super::quota_record::{QuotaRecord, unix_seconds};
 use super::quota_store::QuotaStore;
 use super::quota_store_error::QuotaStoreError;
-use super::snapshot_quota::SnapshotQuota;
+use super::snapshot_usage::SnapshotUsage;
 use crate::snapshot_accounting::SnapshotAccountingStore;
 
 pub struct InMemoryQuotaStore {
@@ -24,21 +23,15 @@ pub struct InMemoryQuotaStore {
     pub(super) attempts: tokio::sync::Mutex<HashMap<DispatchAttemptId, AttemptQuotaReceipt>>,
     snapshots: Arc<SnapshotAccountingStore>,
     snapshot_live: Arc<crate::snapshot_live::InMemoryLiveSnapshotStore>,
-    snapshot_defaults: SnapshotQuota,
 }
 
 impl InMemoryQuotaStore {
-    pub fn with_snapshot_defaults(mut self, defaults: SnapshotQuota) -> Self {
-        self.snapshot_defaults = defaults;
-        self
-    }
     pub fn new() -> Self {
         Self {
             records: tokio::sync::Mutex::new(HashMap::new()),
             attempts: tokio::sync::Mutex::new(HashMap::new()),
             snapshots: SnapshotAccountingStore::memory(),
             snapshot_live: crate::snapshot_live::InMemoryLiveSnapshotStore::new(),
-            snapshot_defaults: SnapshotQuota::default(),
         }
     }
 
@@ -47,15 +40,31 @@ impl InMemoryQuotaStore {
         self.records.lock().await.insert(quota_key(tenant), record);
     }
 
-    pub async fn seed_prewarm_quota(&self, tenant: &TenantId, prewarm: PrewarmQuota) {
+    pub async fn seed_prewarm_usage(&self, tenant: &TenantId, prewarm: PrewarmUsage) {
         self.records.lock().await.insert(
             quota_key(tenant),
             QuotaRecord {
                 prewarm,
-                ..QuotaRecord::on_demand()
+                ..QuotaRecord::default()
             },
         );
     }
+}
+
+/// Charges the record at `key`, starting from an empty one when there is none. A refused charge leaves no record, as
+/// in the NATS store.
+fn charge(
+    records: &mut HashMap<String, QuotaRecord>,
+    key: String,
+    apply: impl FnOnce(&mut QuotaRecord) -> Result<(), LeaseError>,
+) -> Result<(), LeaseError> {
+    if let Some(record) = records.get_mut(&key) {
+        return apply(record);
+    }
+    let mut record = QuotaRecord::default();
+    apply(&mut record)?;
+    records.insert(key, record);
+    Ok(())
 }
 
 impl Default for InMemoryQuotaStore {
@@ -66,9 +75,6 @@ impl Default for InMemoryQuotaStore {
 
 #[async_trait]
 impl QuotaStore for InMemoryQuotaStore {
-    fn snapshot_defaults(&self) -> SnapshotQuota {
-        self.snapshot_defaults.clone()
-    }
     fn snapshot_live_store(&self) -> Option<Arc<dyn crate::snapshot_live::LiveSnapshotStore>> {
         Some(self.snapshot_live.clone())
     }
@@ -76,7 +82,7 @@ impl QuotaStore for InMemoryQuotaStore {
         Some(self.snapshots.clone())
     }
 
-    async fn legacy_snapshot_quota(&self, tenant: &TenantId) -> Result<Option<SnapshotQuota>, QuotaStoreError> {
+    async fn legacy_snapshot_usage(&self, tenant: &TenantId) -> Result<Option<SnapshotUsage>, QuotaStoreError> {
         if let Some(observed) = self
             .snapshots
             .legacy_observation(tenant)
@@ -91,7 +97,7 @@ impl QuotaStore for InMemoryQuotaStore {
                 .iter()
                 .find(|(key, record)| {
                     key.rsplit_once(':').is_some_and(|(owner, _)| owner == tenant.as_str())
-                        && (record.snapshot.count_used != 0 || record.snapshot.bytes_used != 0)
+                        && !record.snapshot.is_empty()
                 })
                 .map(|(_, record)| record.snapshot.clone())
                 .or_else(|| records.get(&quota_key(tenant)).map(|record| record.snapshot.clone()))
@@ -107,7 +113,7 @@ impl QuotaStore for InMemoryQuotaStore {
     async fn reserve_attempt(
         &self,
         reservation: &AttemptQuotaReservation,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         let key = attempt_month_key(reservation)?;
         let mut records = self.records.lock().await;
@@ -123,8 +129,9 @@ impl QuotaStore for InMemoryQuotaStore {
             };
         }
         validate_unseen_attempt(reservation, AttemptQuotaPhase::Held, limits)?;
-        let record = records.entry(key).or_insert_with(|| new_attempt_record(limits));
-        reserve_attempt_budget(record, reservation)?;
+        charge(&mut records, key, |record| {
+            reserve_attempt_budget(record, reservation, limits)
+        })?;
         attempts.insert(
             reservation.attempt_id.clone(),
             AttemptQuotaReceipt {
@@ -138,7 +145,7 @@ impl QuotaStore for InMemoryQuotaStore {
     async fn release_attempt(
         &self,
         reservation: &AttemptQuotaReservation,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         let key = attempt_month_key(reservation)?;
         let mut records = self.records.lock().await;
@@ -150,17 +157,16 @@ impl QuotaStore for InMemoryQuotaStore {
             if receipt.phase == AttemptQuotaPhase::Released {
                 return Ok(false);
             }
-            true
-        } else {
-            validate_unseen_attempt(reservation, AttemptQuotaPhase::Released, limits)?;
-            false
-        };
-        if held {
             release_attempt_budget(
                 records.get_mut(&key).ok_or(QuotaStoreError::HeldRecordMissing)?,
                 reservation,
             )?;
-        }
+            true
+        } else {
+            validate_unseen_attempt(reservation, AttemptQuotaPhase::Released, limits)?;
+            records.entry(key).or_default();
+            false
+        };
         attempts.insert(
             reservation.attempt_id.clone(),
             AttemptQuotaReceipt {
@@ -175,20 +181,17 @@ impl QuotaStore for InMemoryQuotaStore {
         tenant: &TenantId,
         cpu_seconds: u32,
         ttl_seconds: u32,
-        default_cpu_cap: u32,
-        default_wall_cap: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records
-            .entry(key)
-            .or_insert_with(|| QuotaRecord::new(default_cpu_cap, default_wall_cap));
-
-        if record.would_exceed(cpu_seconds, ttl_seconds) {
-            return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
-        }
-        record.consume(cpu_seconds, ttl_seconds);
-        Ok(())
+        charge(&mut records, key, |record| {
+            if record.would_exceed(cpu_seconds, ttl_seconds, limits) {
+                return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
+            }
+            record.consume(cpu_seconds, ttl_seconds);
+            Ok(())
+        })
     }
 
     async fn release(&self, tenant: &TenantId, cpu_seconds: u32, ttl_seconds: u32) -> Result<(), QuotaStoreError> {
@@ -211,14 +214,14 @@ impl QuotaStore for InMemoryQuotaStore {
         let (year, month) = month_of(month_of_refund)?;
         let key = format!("{}:{year:04}-{month:02}", tenant.as_str());
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(QuotaRecord::on_demand);
+        let record = records.entry(key).or_default();
         Ok(record.refund_release_once(release_id.as_str(), unix_seconds(), cpu_seconds, wall_seconds))
     }
 
     async fn quota_record(&self, tenant: &TenantId) -> Result<Option<QuotaRecord>, QuotaStoreError> {
         let current = self.records.lock().await.get(&quota_key(tenant)).cloned();
         if let Some(record) = current.as_ref()
-            && (record.snapshot.count_used != 0 || record.snapshot.bytes_used != 0)
+            && !record.snapshot.is_empty()
         {
             self.snapshots
                 .quarantine_legacy(tenant, &record.snapshot)
@@ -232,15 +235,15 @@ impl QuotaStore for InMemoryQuotaStore {
             .map_err(QuotaStoreError::SnapshotAccounting)?
         {
             Some(snapshot) => {
-                let mut record = current.unwrap_or_else(QuotaRecord::on_demand);
+                let mut record = current.unwrap_or_default();
                 record.snapshot = snapshot;
                 Ok(Some(record))
             }
             None => {
                 if self
-                    .legacy_snapshot_quota(tenant)
+                    .legacy_snapshot_usage(tenant)
                     .await?
-                    .is_some_and(|quota| quota.count_used != 0 || quota.bytes_used != 0)
+                    .is_some_and(|usage| !usage.is_empty())
                 {
                     return Err(QuotaStoreError::LegacyUsageRequiresReconciliation);
                 }
@@ -255,15 +258,15 @@ impl QuotaStore for InMemoryQuotaStore {
         Ok(records.get(&key).map(|r| r.active_lease_count()).unwrap_or(0))
     }
 
-    async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError> {
+    async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError> {
         let key = quota_key(tenant);
         let records = self.records.lock().await;
-        if let Some(record) = records.get(&key)
-            && record.at_active_lease_cap()
-        {
+        // A tenant with no record this month holds nothing, which the caps still judge.
+        let empty = QuotaRecord::default();
+        if records.get(&key).unwrap_or(&empty).at_active_lease_cap(limits) {
             return Err(LeaseError::TooManyActiveLeases {
                 tenant: tenant.clone(),
-                cap: record.active_lease_cap,
+                cap: limits.active,
             });
         }
         Ok(())
@@ -272,8 +275,7 @@ impl QuotaStore for InMemoryQuotaStore {
     async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(QuotaRecord::on_demand);
-        record.increment_active_leases();
+        records.entry(key).or_default().increment_active_leases();
         Ok(())
     }
 
@@ -286,40 +288,20 @@ impl QuotaStore for InMemoryQuotaStore {
         Ok(())
     }
 
-    async fn record_snapshot_published(
+    async fn check_prewarm_dispatch(
         &self,
         tenant: &TenantId,
-        bytes: u64,
-        default_snapshot: SnapshotQuota,
+        cpu_seconds: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         let key = quota_key(tenant);
-        let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(|| {
-            let mut r = QuotaRecord::on_demand();
-            r.snapshot = default_snapshot.clone();
-            r
-        });
-        if record.snapshot.would_exceed_publish(bytes) {
-            return Err(LeaseError::SnapshotQuotaExceeded { tenant: tenant.clone() });
-        }
-        record.snapshot.record_publish(bytes);
-        Ok(())
-    }
-
-    async fn record_snapshot_deleted(&self, tenant: &TenantId, bytes: u64) -> Result<(), QuotaStoreError> {
-        let key = quota_key(tenant);
-        let mut records = self.records.lock().await;
-        if let Some(record) = records.get_mut(&key) {
-            record.snapshot.record_delete(bytes);
-        }
-        Ok(())
-    }
-
-    async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError> {
-        let key = quota_key(tenant);
         let records = self.records.lock().await;
-        if let Some(record) = records.get(&key)
-            && record.prewarm.would_exceed_dispatch(cpu_seconds)
+        let empty = QuotaRecord::default();
+        if records
+            .get(&key)
+            .unwrap_or(&empty)
+            .prewarm
+            .would_exceed_dispatch(cpu_seconds, limits)
         {
             return Err(LeaseError::PrewarmQuotaExceeded { tenant: tenant.clone() });
         }
@@ -329,8 +311,7 @@ impl QuotaStore for InMemoryQuotaStore {
     async fn record_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(QuotaRecord::on_demand);
-        record.prewarm.record_dispatch(cpu_seconds);
+        records.entry(key).or_default().prewarm.record_dispatch(cpu_seconds);
         Ok(())
     }
 

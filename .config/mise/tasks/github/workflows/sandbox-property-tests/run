@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Run the broker property tests with PROPTEST_CASES generated sequences"
+set -euo pipefail
+
+: "${PROPTEST_CASES:?PROPTEST_CASES is required}"
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
+
+# proptest ignores a value it cannot parse and runs its default instead.
+case "$PROPTEST_CASES" in
+    0 | *[!0-9]*) echo "PROPTEST_CASES must be a positive whole number, got: ${PROPTEST_CASES}" >&2; exit 1 ;;
+esac
+
+cargo test --locked --no-fail-fast -p trogon-sandbox-broker --test quota_accounting_properties --test store_parity

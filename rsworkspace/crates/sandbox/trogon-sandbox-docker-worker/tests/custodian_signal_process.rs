@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -20,6 +21,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
 
 mod command_readiness_support;
+mod image_support;
 mod targeted_process_support;
 
 use command_readiness_support::{Supervisor, sealed_runtime};
@@ -27,7 +29,7 @@ use targeted_process_support::{IMAGE, Native, Nats, fresh_id};
 
 const WAIT: Duration = Duration::from_secs(15);
 const IDENTITY: &str = r#"
-const fs=require('node:fs');
+import fs from 'node:fs';
 function identity(pid){
   const stat=fs.readFileSync('/proc/'+pid+'/stat','utf8');
   const fields=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\s+/);
@@ -47,10 +49,10 @@ setInterval(()=>{
 },20);
 "#;
 const ATTACK: &str = r#"
-const cp=require('node:child_process');
+import cp from 'node:child_process';
 const status=fs.readFileSync('/proc/self/status','utf8');
 const root=identity(process.pid),helper=identity(process.ppid);
-const child=cp.spawn(process.execPath,['-e',__CHILD_CODE__],{detached:true,stdio:'ignore'});
+const child=cp.spawn(process.execPath,['--input-type=module','-e',__CHILD_CODE__],{detached:true,stdio:'ignore'});
 child.unref();
 fs.writeFileSync('/tmp/custodian-root.json',JSON.stringify({root,helper,
   cap_eff:status.match(/^CapEff:\s*([0-9a-f]+)$/m)[1]}));
@@ -191,7 +193,7 @@ async fn rpc<T: Serialize, R: DeserializeOwned>(
 
 fn command(lease: &Lease, code: String, strong: bool, key: &str) -> anyhow::Result<RunCommandRequest> {
     Ok(serde_json::from_value(json!({
-        "lease_id":lease.dispatch.lease_id,"command":["node","-e",code],
+        "lease_id":lease.dispatch.lease_id,"command":["node","--input-type=module","-e",code],
         "cwd":"/tmp","run_as_user":"root","detached":true,"stdin":"closed",
         "timeout_seconds":120,"launch_key":if strong {Some(key)} else {None},
         "require_launch_cancellation":strong,
@@ -216,7 +218,7 @@ async fn native_json(docker: &Docker, lease: &Lease, source: &str) -> anyhow::Re
         .create_exec(
             lease.native(),
             CreateExecOptions {
-                cmd: Some(vec!["node", "-e", source]),
+                cmd: Some(vec!["node", "--input-type=module", "-e", source]),
                 user: Some("0"),
                 attach_stdout: Some(true),
                 attach_stderr: Some(true),
@@ -285,7 +287,7 @@ async fn barrier(docker: &Docker, lease: &Lease, barrier: Barrier) -> anyhow::Re
         Barrier::Attack => "/tmp/custodian-attack-go",
     };
     let source = format!(
-        "require('node:fs').writeFileSync({},'go');process.stdout.write('true');",
+        "import fs from 'node:fs';fs.writeFileSync({},'go');process.stdout.write('true');",
         serde_json::to_string(path)?
     );
     ensure!(
@@ -404,7 +406,7 @@ fn dispatch(worker_id: &trogon_sandbox_contract::WorkerId) -> anyhow::Result<Pro
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached Node22, nats-server and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached Node22 and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_kill() -> anyhow::Result<()> {
     let supervisor = Supervisor::configured()?;
     ensure!(
@@ -419,7 +421,7 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker_with_supervisor(
         &nats,
         &directory.path().join("worker"),

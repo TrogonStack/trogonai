@@ -52,7 +52,7 @@ impl OciClient {
 
     async fn pull_artifact_inner(&self, target: &OciArtifactRef) -> Result<PulledArtifact, OciError> {
         let reference = digest_reference(target)?;
-        let auth = self.auth().auth_for(target)?;
+        let auth = self.registry_auth(&target.registry)?;
         self.inner()
             .store_auth_if_needed(reference.resolve_registry(), &auth)
             .await;
@@ -100,7 +100,7 @@ impl OciClient {
     ) -> Result<PulledArtifact, OciError> {
         tokio::time::timeout(limits.timeout, self.pull_artifact_bounded_inner(target, limits))
             .await
-            .map_err(|_| OciError::RegistryRejected("bounded OCI artifact pull timed out".into()))?
+            .map_err(|_| OciError::Unreachable("bounded OCI artifact pull timed out".into()))?
     }
 
     async fn pull_artifact_bounded_inner(
@@ -109,7 +109,7 @@ impl OciClient {
         limits: ArtifactPullLimits,
     ) -> Result<PulledArtifact, OciError> {
         let reference = digest_reference(target)?;
-        let auth = self.auth().auth_for(target)?;
+        let auth = self.registry_auth(&target.registry)?;
         let mut transport = self.transport(&reference, auth, tokio::time::Instant::now() + limits.timeout)?;
         let (raw, _) = transport.manifest(target.digest.as_str()).await?;
         let manifest: OciImageManifest =
@@ -124,6 +124,7 @@ impl OciClient {
         check_layer_budget(&manifest, limits)?;
         let layers = pull_layers(&mut transport, &manifest, limits).await?;
         let annotations = manifest.annotations.clone().unwrap_or_default();
+        let layer_annotations = layer_annotations(&manifest);
         Ok(PulledArtifact {
             reference: target.clone(),
             layers,
@@ -134,6 +135,7 @@ impl OciClient {
                 media_type: manifest.media_type.unwrap_or_else(|| OCI_IMAGE_MEDIA_TYPE.into()),
                 size: raw.len() as u64,
                 annotations,
+                layer_annotations,
             },
         })
     }
@@ -144,7 +146,7 @@ impl OciClient {
         let reference = digest_reference(target)?;
         let mut transport = self.transport(
             &reference,
-            self.auth().auth_for(target)?,
+            self.registry_auth(&target.registry)?,
             crate::client::metadata_deadline(),
         )?;
         let (raw, digest) = transport.manifest(target.digest.as_str()).await?;
@@ -155,7 +157,7 @@ impl OciClient {
     }
 }
 
-fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -> Result<(), OciError> {
+pub(crate) fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -> Result<(), OciError> {
     if manifest.layers.len() > limits.max_layers {
         return Err(OciError::Config("OCI artifact exceeds layer-count limit".into()));
     }
@@ -179,7 +181,7 @@ fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -
     Ok(())
 }
 
-async fn pull_layers(
+pub(crate) async fn pull_layers(
     transport: &mut BoundedRegistry,
     manifest: &OciImageManifest,
     limits: ArtifactPullLimits,
@@ -231,5 +233,14 @@ fn manifest_summary_from(
             .unwrap_or_else(|| IMAGE_MANIFEST_MEDIA_TYPE.to_string()),
         size: descriptor_size(&manifest.config)?,
         annotations: manifest.annotations.clone().unwrap_or_default(),
+        layer_annotations: layer_annotations(manifest),
     })
+}
+
+fn layer_annotations(manifest: &OciImageManifest) -> Vec<crate::Annotations> {
+    manifest
+        .layers
+        .iter()
+        .map(|layer| layer.annotations.clone().unwrap_or_default())
+        .collect()
 }

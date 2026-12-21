@@ -102,11 +102,10 @@ impl FaultStore {
             maximum,
             injected: ordinal == 2,
         };
-        let mut read = match maximum {
+        let Ok(mut read) = match maximum {
             Some(maximum) => self.inner.read_stream_bounded(request, maximum).await,
             None => self.inner.read_stream(request).await,
-        }
-        .map_err(|error| InjectedStoreError::Fixture(Box::new(error)))?;
+        };
         if ordinal == 1 {
             assert_eq!(self.injected.load(Ordering::SeqCst), 0);
             let mut history = trogon_peer::PeerHistory::initial();
@@ -172,11 +171,10 @@ impl FaultStore {
             captured.response.clone()
         } else {
             let started = std::time::SystemTime::now();
-            let read = match max {
+            let Ok(read) = match max {
                 Some(max) => self.inner.read_stream_bounded(request, max).await,
                 None => self.inner.read_stream(request).await,
-            }
-            .map_err(|error| InjectedStoreError::Fixture(Box::new(error)))?;
+            };
             assert_current_read_timestamps(&read, started, std::time::SystemTime::now());
             read
         };
@@ -209,11 +207,7 @@ impl StreamRead<PeerId> for FaultStore {
             self.injected.fetch_add(1, Ordering::SeqCst);
             return Err(InjectedStoreError::Unavailable);
         }
-        let mut read = self
-            .inner
-            .read_stream(request)
-            .await
-            .map_err(|e| InjectedStoreError::Fixture(Box::new(e)))?;
+        let Ok(mut read) = self.inner.read_stream(request).await;
         let first = read.events.first().cloned().ok_or(InjectedStoreError::Unavailable)?;
         if matches!(
             self.failure,

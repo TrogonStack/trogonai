@@ -30,7 +30,8 @@ export function resolveConnection(global: GlobalOptions): ResolvedConnection {
   const profile = resolveProfile(global);
   const gatewayHttp = global.gatewayHttp ?? profile.gatewayHttp;
   const gatewayWs = global.gatewayWs ?? profile.gatewayWs;
-  const apiKey = global.apiKey ?? profile.apiKey;
+  const apiKey =
+    global.apiKey ?? (profile.apiKeyFromEnvironment === true ? process.env.SANDBOX_API_KEY : profile.apiKey);
   const tenant = global.tenant ?? profile.tenant;
 
   if (!gatewayHttp) {
@@ -40,7 +41,11 @@ export function resolveConnection(global: GlobalOptions): ResolvedConnection {
     throw new Error('missing gateway WS URL: pass --gateway-ws or run `sandbox login`');
   }
   if (!apiKey) {
-    throw new Error('missing API key: pass --api-key or run `sandbox login`');
+    throw new Error(
+      profile.apiKeyFromEnvironment === true
+        ? 'missing SANDBOX_API_KEY for the selected profile'
+        : 'missing API key: pass --api-key or run `sandbox login`',
+    );
   }
 
   return { gatewayHttp, gatewayWs, apiKey, tenant, sshGateway: profile.sshGateway };

@@ -1,0 +1,17 @@
+[package]
+name = "trogon-sandbox-wasmcloud-guest-bulk"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Test guest for the wasmCloud sandbox: bulk output, memory growth, CPU spin and egress probes selected by GUEST_MODE"
+
+[lib]
+name = "trogon_sandbox_wasmcloud_guest_bulk"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::isolation::BubblewrapBackend;
 use crate::isolation::PassthroughBackend;
 use crate::isolation::resource_limits::ResourceLimits;
 use crate::launch::EgressPolicy;
@@ -6,12 +8,13 @@ use crate::port_forward::{Connector, PortForwardRegistry, Reach};
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures::FutureExt as _;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::time::Duration;
 use trogon_sandbox_contract::PlatformOptions;
+use trogon_sandbox_protocol::TerminalReplayRing;
 use trogon_sandbox_protocol::{terminal_output_bytes, terminal_output_seq};
-use trogon_std::env::SystemEnv;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -96,7 +99,9 @@ struct Fixture {
 }
 
 fn fixture(leases: &[&str]) -> Result<Fixture, Box<dyn std::error::Error>> {
-    build_fixture(leases, |sink| SubprocessTerminals::new(sink, &SystemEnv))
+    build_fixture(leases, |sink| {
+        SubprocessTerminals::with_replay_bytes(sink, TerminalReplayRing::DEFAULT_CAPACITY)
+    })
 }
 
 fn fixture_with_replay(leases: &[&str], replay_bytes: usize) -> Result<Fixture, Box<dyn std::error::Error>> {
@@ -306,7 +311,7 @@ impl IsolationBackend for FirstReapBackend {
 async fn a_closed_terminals_late_reaper_preserves_the_reopened_id() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(sink.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(sink.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let reaped = Arc::new(tokio::sync::Notify::new());
     terminals.register_lease(
         &LeaseId::new("l1"),
@@ -408,7 +413,7 @@ impl std::task::Wake for PauseRevocation {
 async fn forgetting_an_old_lease_registration_preserves_its_same_id_replacement() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(sink.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(sink.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let lease = LeaseId::new("reused-lease");
     let unrelated = LeaseId::new("unrelated-lease");
     let forwards = PortForwardRegistry::new();
@@ -555,9 +560,10 @@ impl IsolationBackend for HeldLaunchBackend {
 }
 
 #[tokio::test]
-async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admission() -> anyhow::Result<()> {
+async fn forgetting_a_lease_drains_a_terminal_launch_before_confirming_teardown() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
-    let terminals = SubprocessTerminals::new(Arc::new(Collect::default()), &SystemEnv);
+    let terminals =
+        SubprocessTerminals::with_replay_bytes(Arc::new(Collect::default()), TerminalReplayRing::DEFAULT_CAPACITY);
     let backend = Arc::new(HeldLaunchBackend {
         started: Arc::new(tokio::sync::Notify::new()),
         release: Arc::new(tokio::sync::Notify::new()),
@@ -569,14 +575,22 @@ async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admiss
         let terminals = terminals.clone();
         async move { terminals.handle(&request("late-open", "terminal", open(&[]))).await }
     });
-    let started = tokio::time::timeout(Duration::from_secs(5), backend.started.notified()).await;
-    terminals.forget_lease(&lease).await;
+    tokio::time::timeout(Duration::from_secs(5), backend.started.notified()).await?;
+    let mut forgetting = Box::pin(terminals.forget_lease(&lease));
+    let pending = futures::poll!(&mut forgetting).is_pending();
+    let closed_admission = !terminals.holds(&lease);
     backend.release.notify_one();
     let response = tokio::time::timeout(Duration::from_secs(5), opening).await??;
     let admitted = terminals.open_count(&lease);
-    terminals.forget_lease(&lease).await;
-    tokio::time::timeout(Duration::from_secs(5), backend.reaped.notified()).await?;
-    started?;
+    if pending {
+        tokio::time::timeout(Duration::from_secs(5), forgetting).await?;
+    }
+    let reaped = backend.reaped.notified().now_or_never().is_some();
+    anyhow::ensure!(
+        pending && closed_admission,
+        "forget must close admission and wait for the pending launch"
+    );
+    anyhow::ensure!(reaped, "forget returned before the pending child reaper finished");
     anyhow::ensure!(
         admitted == 0
             && matches!(
@@ -658,12 +672,29 @@ fn the_spec_runs_the_shell_by_default_and_overrides_lease_env() -> TestResult {
         &[],
         &BTreeMap::from([("TERM".to_string(), "vt100".to_string())]),
         None,
+        false,
     );
     assert_eq!(spec.binary, PathBuf::from(DEFAULT_SHELL));
     assert!(spec.args.is_empty());
     let terms: Vec<_> = spec.env.iter().filter(|(k, _)| k == "TERM").collect();
     assert_eq!(terms, vec![&("TERM".to_string(), "vt100".to_string())]);
     Ok(())
+}
+
+#[test]
+fn job_control_is_off_only_in_a_pid_namespace_of_its_own() -> TestResult {
+    let lease = lease_spec(std::path::Path::new("/w"));
+    let shell_args = |own_pid_namespace| terminal_spec(&lease, &[], &BTreeMap::new(), None, own_pid_namespace).args;
+    assert_eq!(shell_args(true), PID_NAMESPACE_SHELL_ARGS);
+    assert!(shell_args(false).is_empty());
+    assert!(!PassthroughBackend::default().runs_in_own_pid_namespace());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bubblewrap_backend_runs_in_its_own_pid_namespace() {
+    assert!(BubblewrapBackend::new(PathBuf::from("/nonexistent/bwrap")).runs_in_own_pid_namespace());
 }
 
 fn reopen(resume_from: Option<u64>) -> Value {
@@ -756,5 +787,26 @@ async fn with_replay_off_a_reattach_that_missed_output_must_resync() -> TestResu
     f.terminals.handle(&request("l1", "t1", reopen(Some(seqs[2])))).await;
     assert_eq!(f.sink.output("t1").len(), live + 1);
     f.terminals.handle(&request("l1", "t1", close())).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn attach_requires_a_live_pty_and_does_not_launch_a_replacement() -> TestResult {
+    let f = fixture_with_replay(&["l1"], 0)?;
+    let attach = || request("l1", "t1", json!({"op":"attach"}));
+    let missing = Some(TerminalResponse::Failed(TerminalError::NotFound));
+    assert_eq!(f.terminals.handle(&attach()).await, missing);
+    f.terminals
+        .handle(&request("l1", "t1", open(&["/bin/sh", "-c", "printf hello; sleep 30"])))
+        .await;
+    f.sink.wait_until("prompt", |s| s.text("t1").contains("hello")).await?;
+    let next = data_seqs(&f.sink, "t1").len() as u64;
+    assert_eq!(f.terminals.handle(&attach()).await, opened("t1"));
+    assert_eq!(
+        f.sink.output("t1").last(),
+        Some(&TerminalOutput::Resync { from_seq: next })
+    );
+    f.terminals.handle(&request("l1", "t1", close())).await;
+    assert_eq!(f.terminals.handle(&attach()).await, missing);
     Ok(())
 }

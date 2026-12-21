@@ -36,6 +36,12 @@ pub enum AttemptLedgerError {
     /// The database belongs to another provider.
     #[error("dispatch database provider mismatch")]
     ProviderMismatch,
+    /// A cleanup was signed for a tenant other than the one the attempt was dispatched for.
+    #[error("the cleanup is signed for another tenant than the attempt's")]
+    CleanupTenantMismatch,
+    /// A stored tenant is not a valid tenant id.
+    #[error("invalid stored tenant: {0}")]
+    InvalidTenant(trogon_sandbox_contract::TenantIdError),
     /// The database holds attempts but no metadata.
     #[error("dispatch database metadata is missing")]
     MetadataMissing,
@@ -120,4 +126,56 @@ pub enum AttemptLedgerError {
     /// The backend teardown failed.
     #[error("{0}")]
     Teardown(Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl AttemptLedgerError {
+    /// Whether this failure is the attempt's own outcome: its allocation failed, or started earlier and never
+    /// finished (`AlreadyStarted`, which the per-lease gate makes impossible while an allocation runs), it was
+    /// cancelled, or its identity cannot be served. Any other failure is the ledger's and leaves the attempt as it
+    /// was. Every variant is placed here on purpose, so a new one has to be too.
+    pub fn is_attempt_outcome(&self) -> bool {
+        match self {
+            Self::Allocation(_)
+            | Self::Cancelled
+            | Self::CancelledDuringAllocation
+            | Self::AttemptIdentityReused
+            | Self::ForeignIdentity
+            | Self::EmptyLease
+            | Self::BackendIdentityChanged
+            | Self::AlreadyStarted
+            | Self::CleanupTenantMismatch => true,
+            Self::Io(_)
+            | Self::Sqlite(_)
+            | Self::Json(_)
+            | Self::NoParent
+            | Self::Locked
+            | Self::LegacyTooLarge
+            | Self::LegacyInvalid(_)
+            | Self::LegacyIdentityMismatch
+            | Self::LegacyAttemptMismatch
+            | Self::FormatMismatch
+            | Self::ProviderMismatch
+            | Self::MetadataMissing
+            | Self::WorkerIdentityMismatch
+            | Self::InvalidWorkerId(_)
+            | Self::InvalidAttemptId(_)
+            | Self::InvalidPhase
+            | Self::InvalidIntent
+            | Self::InvalidEpoch
+            | Self::InvalidTenant(_)
+            | Self::RecoveredAttemptDisappeared
+            | Self::ReceiptTooLarge
+            | Self::PathUnavailable(_)
+            | Self::PathNotFile
+            | Self::PathReplaced
+            | Self::ReceiptWithoutAttempt
+            | Self::ReceiptMismatch
+            | Self::ReadyWithoutReceipt
+            | Self::AttemptDisappeared
+            | Self::CleanupIdentityReused
+            | Self::CleanupAttemptDisappeared
+            | Self::IntentEscalated
+            | Self::Teardown(_) => false,
+        }
+    }
 }

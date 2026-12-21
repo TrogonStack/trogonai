@@ -33,7 +33,7 @@ fn params() -> Result<IssueParams, Box<dyn std::error::Error>> {
             repository_glob: "acme/*".to_owned(),
         },
         ttl_seconds: NonZeroU32::new(60).ok_or("zero ttl")?,
-        requester: Some(ServiceAccountId::new("svc")),
+        requester: ServiceAccountId::new("svc"),
     })
 }
 
@@ -57,7 +57,7 @@ async fn issue_returns_the_token_and_sends_the_request_without_a_fence() -> Test
     let sent: CredentialIssueRequest = serde_json::from_slice(&mock.requested_payloads()[0])?;
     assert_eq!(sent.pull_secret_id, PullSecretId::new("pull-1"));
     assert_eq!(sent.ttl_seconds.get(), 60);
-    assert_eq!(sent.requester, Some(ServiceAccountId::new("svc")));
+    assert_eq!(sent.requester, ServiceAccountId::new("svc"));
     assert_eq!(sent.fence, None);
     Ok(())
 }

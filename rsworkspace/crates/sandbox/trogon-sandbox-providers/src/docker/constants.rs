@@ -2,6 +2,8 @@
 pub const DOCKER_LABEL_OWNER: &str = "sandbox.trogon.live/owner";
 /// Label naming the lease a container serves. Absent on warm-pool containers.
 pub const DOCKER_LABEL_LEASE_ID: &str = "sandbox.trogon.live/lease-id";
+/// Label naming the targeted dispatch attempt that launched a container. Absent on untargeted and warm-pool containers.
+pub const DOCKER_LABEL_ATTEMPT_ID: &str = "sandbox.trogon.live/attempt-id";
 /// Label naming what a container is for: `workload`, `egress-sidecar`, `warm` or `restored`.
 pub const DOCKER_LABEL_ROLE: &str = "sandbox.trogon.live/role";
 
@@ -58,9 +60,6 @@ pub const SIDECAR_READY_POLL: std::time::Duration = std::time::Duration::from_mi
 /// Host name the sidecar resolves to reach a loopback NATS server on the Docker host.
 pub const DOCKER_HOST_ALIAS: &str = "host.docker.internal";
 
-/// Docker Engine API version used for requests bollard does not model.
-pub const ENGINE_API_VERSION: &str = "v1.43";
-
 /// Socket the Docker daemon listens on unless told otherwise.
 pub const DEFAULT_DOCKER_SOCKET: &str = "/var/run/docker.sock";
 
@@ -79,3 +78,10 @@ pub const PROXY_BINARY: &str = "sandbox-egress-proxyd";
 
 /// Seconds bollard waits on one request to the daemon.
 pub const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+/// How long to wait before asking again for a removal the daemon is already doing.
+pub const REMOVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The image the CPU limit probe names. It must not exist, so the probe pulls nothing and creates nothing: Docker
+/// validates the limit before it looks up the image, and "no such image" means it accepted the limit.
+pub const CPU_LIMIT_PROBE_IMAGE: &str = "cpu-limit-probe.invalid/absent:none";

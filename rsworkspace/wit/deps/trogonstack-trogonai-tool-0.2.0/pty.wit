@@ -1,0 +1,42 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Host-owned PTY session. Custom because WASI 0.3 has no PTY package and
+/// `wasi:cli/terminal-*` streams are the guest's own stdio, not a second
+/// process attached to a pty. Transport and job control stay in the host.
+interface pty {
+  use execution-values.{command, execution-error, exit-status, terminal-size};
+
+  record launch {
+    command: command,
+    size: terminal-size,
+    bootstrap: option<list<u8>>,
+  }
+
+  variant lifecycle {
+    prepared,
+    shell-ready,
+    command-started,
+    startup-failed(string),
+  }
+
+  variant event {
+    output(list<u8>),
+    lifecycle(lifecycle),
+    ended(exit-status),
+  }
+
+  resource session {
+    write: async func(bytes: list<u8>) -> result<_, execution-error>;
+    close-input: async func() -> result<_, execution-error>;
+    resize: async func(size: terminal-size) -> result<_, execution-error>;
+    /// Under a host grant, `denied` means the output ceiling ended the
+    /// session and `timed-out` means its wall-time ceiling did; the host has
+    /// already killed the child.
+    next-event: async func() -> result<option<event>, execution-error>;
+    /// Cancels and reaps the child after restoring terminal ownership.
+    close: async func() -> result<_, execution-error>;
+  }
+
+  open: async func(launch: launch) -> result<session, execution-error>;
+}
+//@ async = true

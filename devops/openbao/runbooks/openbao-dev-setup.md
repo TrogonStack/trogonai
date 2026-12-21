@@ -108,6 +108,6 @@ OPENBAO_ADDR=http://openbao.trogonai.orb.local:8200 OPENBAO_TOKEN=local-dev-root
   is OrbStack-managed.
 - **Gateway healthcheck failing but OpenBao healthy.** The gateway waits on
   the OpenBao healthcheck, so this is the gateway's own problem. Check
-  `docker compose logs trogon-gateway`.
+  `docker compose logs trogonai-gateway`.
 - **Reads return 403 with a non-root token.** Almost certainly the policy
   path shape, not the token. See [../policies/README.md](../policies/README.md).

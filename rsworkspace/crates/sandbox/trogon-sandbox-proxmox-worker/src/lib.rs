@@ -33,6 +33,7 @@ mod proxmox_config_error;
 mod proxmox_config_parts;
 mod proxmox_provider;
 mod proxmox_provider_error;
+mod proxmox_targeted_host;
 mod proxmox_worker;
 mod proxmox_worker_error;
 mod proxy_network;

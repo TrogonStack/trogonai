@@ -70,7 +70,7 @@ impl Registry {
         let client = Arc::new(OciClient::new(OciClientConfig {
             insecure_registries: vec![trogon_sandbox_oci::RegistryHost::new(registry.clone())?],
             ..Default::default()
-        }));
+        })?);
         Ok(Self {
             _server: server,
             client,

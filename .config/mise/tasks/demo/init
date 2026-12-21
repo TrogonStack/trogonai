@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Build what the end-to-end demo runs: the harness file-tool components, then the demo's binaries"
+# The agent embeds its file tools from rsworkspace/target/components when it is
+# built, so the components come first. Set TROGONAI_COMPONENT_CACHE to reuse a
+# component build whose inputs match (see harness:components).
+set -euo pipefail
+
+mise run harness:components
+exec mise run demo:build

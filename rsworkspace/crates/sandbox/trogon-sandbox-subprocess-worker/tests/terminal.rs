@@ -3,10 +3,13 @@
 //! A terminal opened through the platform's sandboxing backend, so the
 //! pseudo-terminal survives whatever that backend does to the payload.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use trogon_sandbox_protocol::TerminalReplayRing;
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -19,7 +22,6 @@ use trogon_sandbox_subprocess_worker::isolation::IsolationBackend;
 use trogon_sandbox_subprocess_worker::isolation::resource_limits::ResourceLimits;
 use trogon_sandbox_subprocess_worker::terminal::{FrameSink, SubprocessTerminals};
 use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
-use trogon_std::env::SystemEnv;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -97,7 +99,7 @@ fn backend() -> Option<Arc<dyn IsolationBackend>> {
 
 #[cfg(target_os = "linux")]
 fn backend() -> Option<Arc<dyn IsolationBackend>> {
-    let bwrap = which::which("bwrap").ok()?;
+    let bwrap = support::bwrap()?;
     Some(Arc::new(
         trogon_sandbox_subprocess_worker::isolation::BubblewrapBackend::new(bwrap),
     ))
@@ -151,7 +153,10 @@ async fn a_sandboxed_shell_runs_interactively_on_its_terminal() -> TestResult {
     let workspace = tempfile::tempdir()?;
     let root = workspace.path().canonicalize()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(Arc::clone(&sink) as Arc<dyn FrameSink>, &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(
+        Arc::clone(&sink) as Arc<dyn FrameSink>,
+        TerminalReplayRing::DEFAULT_CAPACITY,
+    );
     terminals.register_lease(&LeaseId::new("l1"), spec_in(&root), backend);
 
     assert_eq!(
@@ -186,7 +191,7 @@ async fn a_terminal_payload_cannot_inject_input_with_tiocsti() -> TestResult {
     let Some(backend) = backend() else {
         return Ok(());
     };
-    if which::which("python3").is_err() {
+    if support::python3().is_none() {
         return Ok(());
     }
     let workspace = tempfile::tempdir()?;
@@ -196,7 +201,10 @@ async fn a_terminal_payload_cannot_inject_input_with_tiocsti() -> TestResult {
         "import fcntl, termios\ntry:\n    fcntl.ioctl(0, termios.TIOCSTI, b'x')\n    print('sti-ok')\nexcept OSError as e:\n    print('sti-errno', e.errno)\n",
     )?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(Arc::clone(&sink) as Arc<dyn FrameSink>, &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(
+        Arc::clone(&sink) as Arc<dyn FrameSink>,
+        TerminalReplayRing::DEFAULT_CAPACITY,
+    );
     terminals.register_lease(&LeaseId::new("l1"), spec_in(&root), backend);
     terminals.handle(&request(open())).await;
     terminals.handle(&request(input("python3 /workspace/sti.py\r"))).await;

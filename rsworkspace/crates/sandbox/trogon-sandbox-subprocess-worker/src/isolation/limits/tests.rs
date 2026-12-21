@@ -46,18 +46,15 @@ fn rlimit_only_reports_rlimit_mechanism() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn rlimit_plan_covers_cpu_memory_and_processes() -> Result<(), Box<dyn std::error::Error>> {
+fn rlimit_plan_covers_cpu_and_memory_and_defers_processes() -> Result<(), Box<dyn std::error::Error>> {
     let limits = ResourceLimits::from_spec(3, 16);
     let prepared = ResourceEnforcer::rlimit_only().prepare(&limits)?;
     let resources: Vec<libc::c_int> = prepared.rlimits.iter().map(|s| s.resource).collect();
     assert_eq!(
         resources,
-        vec![
-            libc::RLIMIT_CPU as libc::c_int,
-            libc::RLIMIT_DATA as libc::c_int,
-            libc::RLIMIT_NPROC as libc::c_int,
-        ]
+        vec![libc::RLIMIT_CPU as libc::c_int, libc::RLIMIT_DATA as libc::c_int,]
     );
+    assert_eq!(prepared.rlimit_processes(), Some(u64::from(limits.processes.count())));
     Ok(())
 }
 
@@ -100,6 +97,50 @@ async fn releasing_a_joined_cgroup_leaves_it_to_its_owner() -> Result<(), Box<dy
 
     assert!(shared.is_dir());
     assert!(!shared.join("cgroup.kill").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cleanup_refuses_a_cgroup_path_replaced_by_another_directory() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let mut limits = delegation_in(dir.path())
+        .prepare(&ResourceLimits::from_spec(0, 0))?
+        .into_guard();
+    let owned = limits.cgroup_path().ok_or("owned cgroup")?;
+    let moved = dir.path().join("original");
+    fs::rename(&owned, &moved)?;
+    fs::create_dir(&owned)?;
+    fs::write(owned.join("cgroup.kill"), "replacement")?;
+
+    let Err(error) = limits.try_release().await else {
+        return Err("retired a different directory".into());
+    };
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(limits.cgroup_path(), Some(owned.clone()));
+    drop(limits);
+    assert_eq!(fs::read_to_string(owned.join("cgroup.kill"))?, "replacement");
+    assert!(moved.is_dir());
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_cgroup_kill_does_not_acknowledge_cleanup() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let mut limits = delegation_in(dir.path())
+        .prepare(&ResourceLimits::from_spec(0, 0))?
+        .into_guard();
+    let owned = limits.cgroup_path().ok_or("owned cgroup")?;
+
+    let Err(error) = limits.try_release().await else {
+        return Err("retired a busy cgroup without kill control".into());
+    };
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert_eq!(limits.cgroup_path(), Some(owned.clone()));
+
+    fs::remove_file(owned.join("pids.max"))?;
+    limits.try_release().await?;
+    assert_eq!(limits.cgroup_path(), None);
+    assert!(!owned.exists());
     Ok(())
 }
 

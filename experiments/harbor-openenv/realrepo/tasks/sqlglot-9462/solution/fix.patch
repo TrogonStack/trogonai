@@ -1,0 +1,15 @@
+diff --git a/sqlglot/optimizer/scope.py b/sqlglot/optimizer/scope.py
+index 2f5022920472424b854e97a28bf05c73d43deacc..ff7942b42f915ce1b61bf5fb2c11a7d082e0b1f7 100644
+--- a/sqlglot/optimizer/scope.py
++++ b/sqlglot/optimizer/scope.py
+@@ -1129,7 +1129,9 @@ def walk_in_scope(
+             and (
+                 isinstance(node, exp.CTE)
+                 or (isinstance(node.parent, (exp.From, exp.Join)) and _is_derived_table(node))
+-                or isinstance(node.parent, exp.UDTF)
++                # _traverse_udtfs handles direct subqueries of LATERAL and FROM/JOIN UNNEST.
++                or isinstance(node.parent, exp.Lateral)
++                or (isinstance(node.parent, exp.Unnest) and _is_from_or_join(node.parent))
+                 or isinstance(node, exp.UNWRAPPED_QUERIES)
+             )
+         ):

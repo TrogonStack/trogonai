@@ -225,7 +225,7 @@ fn exited(stat: &str) -> bool {
 /// Leases one microVM, prints its VMM pid, and exits without running any cleanup, so the
 /// VMM outlives the worker that started it.
 async fn leave_an_orphan(config: FirecrackerConfig) -> anyhow::Result<()> {
-    let provider = FirecrackerProvider::new(config.clone(), launcher(&config)?);
+    let provider = FirecrackerProvider::new(config.clone(), launcher(&config)?)?;
     let lease = LeaseId::new("orphan");
     provider.lease(&request()?, &lease).await?;
     writeln!(std::io::stdout(), "{}", pid(&config, &lease).await?)?;
@@ -245,7 +245,7 @@ struct Summary {
 
 #[cfg(target_os = "linux")]
 async fn exercise(config: &FirecrackerConfig) -> anyhow::Result<()> {
-    let provider = FirecrackerProvider::new(config.clone(), launcher(config)?);
+    let provider = FirecrackerProvider::new(config.clone(), launcher(config)?)?;
     ensure!(
         provider.recover_stale().await? == 0,
         "use an empty dedicated E2E_STATE_DIR"
@@ -288,7 +288,7 @@ async fn exercise(config: &FirecrackerConfig) -> anyhow::Result<()> {
     let mut unresponsive = config.clone();
     unresponsive.agent_port = VsockPort::new(65535)?;
     unresponsive.boot_timeout = Duration::from_secs(3);
-    let unresponsive = FirecrackerProvider::new(unresponsive.clone(), launcher(&unresponsive)?);
+    let unresponsive = FirecrackerProvider::new(unresponsive.clone(), launcher(&unresponsive)?)?;
     match unresponsive
         .lease_inner(&request()?, &LeaseId::new("unresponsive"))
         .await
@@ -317,7 +317,7 @@ async fn exercise(config: &FirecrackerConfig) -> anyhow::Result<()> {
         tokio::fs::try_exists(format!("/proc/{orphan_pid}")).await?,
         "worker exit did not leave a live orphan"
     );
-    let restarted = FirecrackerProvider::new(config.clone(), launcher(config)?);
+    let restarted = FirecrackerProvider::new(config.clone(), launcher(config)?)?;
     ensure!(
         restarted.recover_stale().await? == 1,
         "restart did not clean its live orphan"
@@ -367,7 +367,7 @@ async fn run() -> anyhow::Result<()> {
     }
 
     let result = tokio::time::timeout(Duration::from_secs(90), exercise(&config)).await;
-    FirecrackerProvider::new(config.clone(), launcher(&config)?)
+    FirecrackerProvider::new(config.clone(), launcher(&config)?)?
         .recover_stale()
         .await
         .context("post-test recovery failed")?;

@@ -55,7 +55,7 @@ fn issue_payload(secret: &str) -> Result<Vec<u8>, Box<dyn Error>> {
             repository_glob: "r/*".to_string(),
         },
         ttl_seconds: NonZeroU32::new(60).ok_or("ttl")?,
-        requester: None,
+        requester: trogon_sandbox_contract::ServiceAccountId::new("client"),
         fence: None,
     })?)
 }
@@ -147,9 +147,8 @@ impl TokenStore for RefusingTokens {
         &self,
         _credential_id: &CredentialId,
         _scope: &CredentialScope,
-        _token_value: trogon_sandbox_contract::ShortLivedToken,
         _ttl_seconds: NonZeroU32,
-    ) -> Result<trogon_sandbox_contract::CredentialIssueResponse, TokenStoreError> {
+    ) -> Result<trogon_sandbox_credential_broker::IssuedToken, TokenStoreError> {
         Err(BackendError::new(std::io::Error::other("down")).into())
     }
 

@@ -32,6 +32,9 @@ pub(crate) const MAX_TERMINALS_PER_SOCKET: usize = 32;
 /// How long closing a terminal on socket drop may take.
 pub(crate) const TERMINAL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub(crate) const TERMINAL_CLAIM_RENEW: Duration = Duration::from_secs(2);
+pub(crate) const TERMINAL_CLAIM_HOLD: Duration = Duration::from_secs(8);
+
 /// How long a worker heartbeat keeps a provider counted as live.
 pub(crate) const HEARTBEAT_FRESHNESS: Duration = Duration::from_secs(30);
 
@@ -162,6 +165,7 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::K8sMicroVm,
     ProviderKind::Hyperlight,
     ProviderKind::V8Wasm,
+    ProviderKind::DarwinVm,
     ProviderKind::KubeVirt,
     ProviderKind::AzureContainerApps,
     ProviderKind::Substrate,
@@ -171,5 +175,16 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::E2b,
     ProviderKind::Vercel,
     ProviderKind::Space,
+    ProviderKind::Agent37,
+    ProviderKind::Instabox,
+    ProviderKind::Celesto,
+    ProviderKind::Virtax,
+    ProviderKind::DockerSandboxes,
+    ProviderKind::Wasmcloud,
     ProviderKind::Mock,
 ];
+
+pub(crate) const DETACHED_TTL: Duration = Duration::from_secs(300);
+pub(crate) const MAX_PERSISTENT: usize = 1024;
+pub(crate) const MAX_FRAMES: usize = 64;
+pub(crate) const MAX_BYTES: usize = 8192;

@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 buffa-types = { workspace = true }
-schemars = "=1.2.1"
+schemars = { workspace = true }
 rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -42,4 +42,4 @@ async-nats = { workspace = true }
 futures = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.4", features = ["fs"] }
+rustix = { workspace = true }

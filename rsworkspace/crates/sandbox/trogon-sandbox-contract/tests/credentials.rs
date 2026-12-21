@@ -101,6 +101,7 @@ fn credential_providers_parse_their_wire_names() -> TestResult {
         (CredentialProvider::Azure, "azure"),
         (CredentialProvider::Docker, "docker"),
         (CredentialProvider::Ssh, "ssh"),
+        (CredentialProvider::ApiKey, "api_key"),
     ] {
         assert_eq!(provider.as_str(), name);
         assert_eq!(provider.to_string(), name);
@@ -155,6 +156,12 @@ fn credential_scopes_are_tagged_by_kind() -> TestResult {
             json!({ "kind": "daytona_api", "workspace_id": "ws-1" }),
         ),
         (
+            CredentialScope::ApiKey {
+                host: "api.example.com".to_owned(),
+            },
+            json!({ "kind": "api_key", "host": "api.example.com" }),
+        ),
+        (
             CredentialScope::AzureServicePrincipal {
                 resource_id: "rg/app".to_owned(),
             },
@@ -175,7 +182,7 @@ fn credential_scopes_are_tagged_by_kind() -> TestResult {
 }
 
 #[test]
-fn issue_requests_carry_an_optional_fence_and_a_nonzero_ttl() -> TestResult {
+fn issue_requests_carry_a_requester_an_optional_fence_and_a_nonzero_ttl() -> TestResult {
     let ttl = NonZeroU32::new(300).ok_or("ttl is nonzero")?;
     let mut request = CredentialIssueRequest {
         pull_secret_id: PullSecretId::new("registry-main"),
@@ -183,7 +190,7 @@ fn issue_requests_carry_an_optional_fence_and_a_nonzero_ttl() -> TestResult {
             repository_glob: "team/*".to_owned(),
         },
         ttl_seconds: ttl,
-        requester: Some(ServiceAccountId::new("builder")),
+        requester: ServiceAccountId::new("builder"),
         fence: Some(PolicyFence {
             lease_id: LeaseId::new("lease-1"),
             policy_revision: 4,
@@ -199,15 +206,22 @@ fn issue_requests_carry_an_optional_fence_and_a_nonzero_ttl() -> TestResult {
     assert_eq!(serde_json::to_value(&request)?, encoded);
     assert_eq!(serde_json::from_value::<CredentialIssueRequest>(encoded)?, request);
 
-    request.requester = None;
     request.fence = None;
     let bare = json!({
         "pull_secret_id": "registry-main",
         "scope": { "kind": "registry_pull", "repository_glob": "team/*" },
         "ttl_seconds": 300,
+        "requester": "builder",
     });
     assert_eq!(serde_json::to_value(&request)?, bare);
     assert_eq!(serde_json::from_value::<CredentialIssueRequest>(bare.clone())?, request);
+
+    let mut anonymous = bare.clone();
+    anonymous
+        .as_object_mut()
+        .ok_or("request is an object")?
+        .remove("requester");
+    assert!(serde_json::from_value::<CredentialIssueRequest>(anonymous).is_err());
 
     let mut zero = bare;
     zero["ttl_seconds"] = json!(0);

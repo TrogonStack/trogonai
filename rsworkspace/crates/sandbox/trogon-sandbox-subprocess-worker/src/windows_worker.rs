@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{
     LeaseId, LeaseRequest, NetworkPolicy, ProviderCapabilityProfile, ProviderKind, ProviderLease, SandboxId,
 };
-use trogon_sandbox_protocol::{Provider, ProviderError, subjects};
+use trogon_sandbox_protocol::{Provider, ProviderError, ResourceUnsupportedError, subjects};
 use trogon_sandbox_windows_fence::{
     FenceHelper, FsAccessSet, InstallContext, ProxyPortRange, SandboxStatus, WindowsFence, check_capabilities,
     check_dependencies,
@@ -244,8 +244,9 @@ impl WindowsWorker {
         };
         let process = Arc::new(process);
         locked(&self.active).insert(lease_id.to_string(), Arc::clone(&process));
-        self.workspaces
-            .insert(lease_id, workspace.host_path.clone(), workspace.readonly);
+        let registration = self
+            .workspaces
+            .register(lease_id, workspace.host_path.clone(), workspace.readonly);
 
         let lease_key = lease_id.to_string();
         let lease_id_owned = lease_id.clone();
@@ -255,8 +256,17 @@ impl WindowsWorker {
             if let Err(error) = process.wait().await {
                 tracing::warn!(lease_id = %lease_key, %error, "waiting for the lease failed");
             }
-            locked(&active).remove(&lease_key);
-            workspaces.remove(&lease_id_owned);
+            workspaces.retire(&lease_id_owned, &registration).await;
+            {
+                let mut active = locked(&active);
+                if active
+                    .get(&lease_key)
+                    .is_some_and(|current| Arc::ptr_eq(current, &process))
+                {
+                    active.remove(&lease_key);
+                }
+            }
+            drop(registration);
             drop(process);
             drop(proxy);
             drop(workspace);
@@ -349,7 +359,12 @@ impl Provider for WindowsWorker {
     }
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        let pid = self.launch_lease(req, lease_id).await.map_err(ProviderError::backend)?;
+        let pid = self.launch_lease(req, lease_id).await.map_err(|error| {
+            match error.downcast::<ResourceUnsupportedError>() {
+                Ok(refusal) => ProviderError::ResourceUnsupported(refusal),
+                Err(error) => ProviderError::backend(error),
+            }
+        })?;
         Ok(ProviderLease {
             epoch: None,
             sandbox_id: SandboxId::new(pid.to_string()).map_err(ProviderError::backend)?,

@@ -252,6 +252,7 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
         .into(),
         "every" => projections_v1::schedule::Every {
             every: optional_duration(col(row, "every_seconds")?),
+            starts_at: optional_timestamp(col(row, "every_starts_at")?),
         }
         .into(),
         "cron" => projections_v1::schedule::Cron {
@@ -311,7 +312,14 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
         completed: Some(col(row, "completed")?),
         next_occurrence_at: optional_timestamp(col(row, "next_occurrence_at")?),
         last_occurrence_at: optional_timestamp(col(row, "last_occurrence_at")?),
-        schedule: MessageField::some(projections_v1::Schedule { kind: Some(schedule) }),
+        schedule: MessageField::some(projections_v1::Schedule {
+            kind: Some(schedule),
+            catchup_window: match (col(row, "catchup_window_seconds")?, col(row, "catchup_window_nanos")?) {
+                (None, None) => MessageField::none(),
+                (Some(seconds), Some(nanos)) => MessageField::some(Duration::from_secs_nanos(seconds, nanos)),
+                _ => return Err(malformed("incomplete catch-up window")),
+            },
+        }),
         delivery: MessageField::some(projections_v1::Delivery { kind: Some(delivery) }),
         message: MessageField::some(projections_v1::Message {
             content,
@@ -337,7 +345,15 @@ impl PostgresSchedulesProjection {
     }
 
     pub async fn list_projections(&self) -> Result<Vec<projections_v1::ScheduleProjection>, SchedulerError> {
+        self.list_projections_in(None).await
+    }
+
+    pub(crate) async fn list_projections_in(
+        &self,
+        owner: Option<crate::ScheduleOwner>,
+    ) -> Result<Vec<projections_v1::ScheduleProjection>, SchedulerError> {
         let rows = sqlx::query(SELECT_ALL_PROJECTIONS)
+            .bind(owner.map(crate::ScheduleOwner::key_prefix))
             .fetch_all(&self.pool)
             .await
             .map_err(|source| SchedulerError::kv_source("failed to list projected schedules", source))?;
@@ -359,11 +375,19 @@ impl PostgresSchedulesProjection {
         &self,
         projection: &projections_v1::ScheduleProjection,
     ) -> Result<(), SchedulerError> {
-        let schedule = projection
+        let definition = projection
             .schedule
             .as_option()
-            .and_then(|schedule| schedule.kind.as_ref())
             .ok_or_else(|| malformed("missing schedule"))?;
+        let catchup_window = definition.catchup_window.as_option();
+        let schedule = definition
+            .kind
+            .as_ref()
+            .ok_or_else(|| malformed("missing schedule kind"))?;
+        let every_starts_at = match schedule {
+            ScheduleKind::Every(inner) => optional_datetime(&inner.starts_at)?,
+            _ => None,
+        };
         #[allow(clippy::type_complexity)]
         let (schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate): (
             &str,
@@ -441,8 +465,8 @@ impl PostgresSchedulesProjection {
                  schedule_id, status, completed, next_occurrence_at, last_occurrence_at, \
                  schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate, \
                  delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_source_subject, \
-                 message_content_type, message_body, message_headers \
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) \
+                 message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos, every_starts_at \
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) \
              ON CONFLICT (schedule_id) DO UPDATE SET \
                  status = EXCLUDED.status, \
                  completed = EXCLUDED.completed, \
@@ -464,6 +488,9 @@ impl PostgresSchedulesProjection {
                  message_content_type = EXCLUDED.message_content_type, \
                  message_body = EXCLUDED.message_body, \
                  message_headers = EXCLUDED.message_headers, \
+                 catchup_window_seconds = EXCLUDED.catchup_window_seconds, \
+                 catchup_window_nanos = EXCLUDED.catchup_window_nanos, \
+                 every_starts_at = EXCLUDED.every_starts_at, \
                  updated_at = now()",
         )
         .bind(&projection.schedule_id)
@@ -487,6 +514,9 @@ impl PostgresSchedulesProjection {
         .bind(message_content_type)
         .bind(message_body)
         .bind(message_headers)
+        .bind(catchup_window.map(|window| window.seconds))
+        .bind(catchup_window.map(|window| window.nanos))
+        .bind(every_starts_at)
         .execute(&self.pool)
         .await
         .map(|_| ())

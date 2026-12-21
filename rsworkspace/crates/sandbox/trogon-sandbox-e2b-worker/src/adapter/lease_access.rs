@@ -4,4 +4,6 @@ pub(crate) enum LeaseAccess {
     Ready,
     /// The lease only awaits cleanup; no verb may reach its sandbox.
     CleanupOnly,
+    /// A native request outlived its caller. Retain custody for exact cleanup.
+    UnsettledTransition,
 }

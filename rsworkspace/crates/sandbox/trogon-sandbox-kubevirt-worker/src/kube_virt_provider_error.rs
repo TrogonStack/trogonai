@@ -6,6 +6,8 @@ use crate::{CustodyError, KubeVirtOpsError, WarmDiskSourceError};
 /// A [`crate::KubeVirtProvider`] operation failed or refused to act.
 #[derive(Debug, thiserror::Error)]
 pub enum KubeVirtProviderError {
+    #[error("could not open the dispatch ledger: {0}")]
+    Ledger(#[from] trogon_sandbox_protocol::AttemptLedgerError),
     #[error("durable custody failed: {0}")]
     Custody(#[from] CustodyError),
     #[error("the Kubernetes operation failed: {0}")]

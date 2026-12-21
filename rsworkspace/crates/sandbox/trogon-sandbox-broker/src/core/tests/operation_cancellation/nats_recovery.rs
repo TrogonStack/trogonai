@@ -19,7 +19,7 @@ async fn operation_cancel_precancel_survives_real_nats_client_and_store_reconstr
     let server = crate::test_support::LocalNats::start().await;
     let bus = LaunchBus::new(false);
     let first_store = fresh_nats_operation_store(&server).await?;
-    let first = durable_core(bus.clone(), first_store.clone(), "broker-a")?;
+    let first = durable_core(bus.clone(), first_store.clone(), "broker-a/1")?;
     let request = create_with(ProviderKind::Mock, "real-nats-precancel")?;
     assert_eq!(
         first
@@ -30,7 +30,7 @@ async fn operation_cancel_precancel_survives_real_nats_client_and_store_reconstr
     drop(first);
     drop(first_store);
     let reopened_store = fresh_nats_operation_store(&server).await?;
-    let second = durable_core(bus.clone(), reopened_store.clone(), "broker-b")?;
+    let second = durable_core(bus.clone(), reopened_store.clone(), "broker-a/2")?;
     assert!(matches!(
         second.handle_lease_request(request.clone()).await,
         LeaseResponse::Denied(LeaseError::OperationCanceled { .. })
@@ -54,7 +54,7 @@ async fn operation_cancel_compensation_recovers_automatically_from_reopened_real
     let bus = CancelableLaunchBus::new();
     bus.release.notify_one();
     let first_store = fresh_nats_operation_store(&server).await?;
-    let first = durable_core(bus.clone(), first_store.clone(), "broker-a")?;
+    let first = durable_core(bus.clone(), first_store.clone(), "broker-a/1")?;
     let request = create_with(ProviderKind::E2b, "real-nats-compensation")?;
     let tenant = request.tenant.clone();
     let LeaseResponse::Granted(grant) = first.handle_lease_request(request).await else {

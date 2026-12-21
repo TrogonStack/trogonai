@@ -1,0 +1,96 @@
+package trogonstack:trogonai-contract@0.1.0;
+
+/// Task contracts as the checker is handed them. Records rather than a JSON
+/// document, because their structure is the product's and a checker that
+/// could misread it would judge a different contract than the one the run
+/// is held to.
+interface types {
+  /// One program whose exit status says whether part of the goal holds. An
+  /// argument vector, never a shell string.
+  record acceptance-check {
+    id: string,
+    program: string,
+    args: list<string>,
+    timeout-millis: u64,
+  }
+
+  record contract {
+    id: string,
+    goal: string,
+    checks: list<acceptance-check>,
+    /// Workspace-relative globs. `*` and `?` match within one path segment;
+    /// `**` matches any number of segments.
+    protected: list<string>,
+    max-attempts: u8,
+  }
+
+  /// Where checks run and protected files are read. `id` names the root to
+  /// `workspace-read`; `root` is the same directory as the host spells it,
+  /// for a check's working directory.
+  record workspace {
+    id: string,
+    root: string,
+  }
+
+  record protected-file {
+    /// Workspace-relative, `/`-separated.
+    path: string,
+    /// Lowercase hex SHA-256 of the file's content.
+    sha256: string,
+  }
+
+  record baseline {
+    files: list<protected-file>,
+  }
+
+  record failed-check {
+    code: option<s32>,
+    /// The end of what the check printed, trimmed for the model.
+    tail: string,
+  }
+
+  variant check-outcome {
+    passed,
+    failed(failed-check),
+    /// The tail printed before the check was stopped.
+    timed-out(string),
+    /// Why the check could not start.
+    unavailable(string),
+  }
+
+  record check-report {
+    id: string,
+    outcome: check-outcome,
+  }
+
+  enum path-change-kind {
+    added,
+    modified,
+    removed,
+  }
+
+  record path-change {
+    path: string,
+    kind: path-change-kind,
+  }
+
+  variant verdict {
+    /// Every check passed; the ids in the order they ran.
+    met(list<string>),
+    /// At least one check did not pass; every report in the order they ran.
+    unmet(list<check-report>),
+    /// A protected file changed, so no check ran.
+    tampered(list<path-change>),
+  }
+
+  record unreadable-file {
+    path: string,
+    reason: string,
+  }
+
+  variant checker-error {
+    failed(string),
+    unreadable(unreadable-file),
+    cancelled,
+  }
+}

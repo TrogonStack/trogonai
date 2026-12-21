@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "release": "nightly-2026.10.13-73b7cf9",
+  "aeneas_revision": "73b7cf9f7442c5aba550c224bd7fd212d39ba32f",
+  "charon_revision": "798016509139eb51f0d764645f76d068d34ba5f6",
+  "lean_version": "4.35.0-rc4",
+  "rust_toolchain": "nightly-2026-09-17",
+  "platforms": {
+    "Darwin-arm64": {
+      "bundle": {
+        "file": "aeneas-macos-aarch64.tar.gz",
+        "sha256": "88446faf8bdd7bcefcc3ddaab74cdb487c387dad7bceed8d8919148cdbe10fa6"
+      }
+    },
+    "Linux-x86_64": {
+      "bundle": {
+        "file": "aeneas-linux-x86_64.tar.gz",
+        "sha256": "89af369c3c27cbe2b0dbf7599a09e945aceb3a65532cc7875213a53f95272a83"
+      }
+    }
+  }
+}

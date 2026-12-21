@@ -1,10 +1,11 @@
 use base64::Engine;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, Port, ProviderKind, TenantId,
-    WorkerId,
+    DispatchAttemptId, DispatchTarget, FreezeAction, LeaseAttemptIdentity, LeaseEpoch, LeaseId, Port, ProviderKind,
+    TenantId, WorkerId,
 };
 
+use super::stored::Stored;
 use super::*;
 use crate::assignments::constants::MAX_RECORD_BYTES;
 
@@ -214,4 +215,37 @@ fn a_record_that_outgrows_its_limit_is_refused() -> TestResult {
 fn a_sandbox_identity_must_be_canonical() {
     assert!(validate_sandbox_id("sbx-1").is_ok());
     assert!(validate_sandbox_id("").is_err());
+}
+
+#[tokio::test]
+async fn only_the_claimed_revision_can_release_a_native_transition() -> TestResult {
+    let (_server, store) = configured().await?;
+    let tenant = TenantId::new("tenant")?;
+    let one = exact("one")?;
+    let two = exact("two")?;
+    for (id, native) in [(&one, "vm-one"), (&two, "vm-two")] {
+        store.reserve(&tenant, id, Some(recovery(600, None)?)).await?;
+        store.bind_native(id, native).await?;
+    }
+    let pause = store.begin_transition(&one, "vm-one", FreezeAction::Pause).await?;
+    let stale = Stored {
+        assignment: pause.assignment.clone(),
+        revision: pause.revision,
+    };
+    assert!(matches!(
+        store.begin_transition(&one, "vm-one", FreezeAction::Resume).await,
+        Err(AssignmentsError::TransitionPending)
+    ));
+    let other = store.begin_transition(&two, "vm-two", FreezeAction::Pause).await?;
+    store.finish_transition(other).await?;
+    store.finish_transition(pause).await?;
+    let resume = store.begin_transition(&one, "vm-one", FreezeAction::Resume).await?;
+    assert!(store.finish_transition(stale).await.is_err());
+    assert_eq!(
+        store.load(&one).await?.ok_or("assignment")?.transition,
+        Some(FreezeAction::Resume)
+    );
+    store.finish_transition(resume).await?;
+    assert!(store.load(&one).await?.ok_or("assignment")?.transition.is_none());
+    Ok(())
 }

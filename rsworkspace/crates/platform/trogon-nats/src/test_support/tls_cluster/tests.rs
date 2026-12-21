@@ -5,9 +5,11 @@ use async_nats::jetstream::{
     context::RequestErrorKind,
     stream::{ClusterInfo, InfoError, PeerInfo},
 };
+use serde_json::json;
 use tokio::time::{Instant, timeout};
 
-use super::{WAIT, quorum::wait_for_quorum, quorum_observation};
+use super::{TlsJetStreamCluster, WAIT, quorum::wait_for_quorum, quorum_observation};
+use crate::{NatsToken, connect_once};
 
 fn observation_error(wire: &str) -> InfoError {
     serde_json::from_str::<JetStreamError>(wire)
@@ -95,4 +97,15 @@ fn quorum_observation_rejects_no_responders() {
 #[should_panic(expected = "inspect quorum probe stream")]
 fn quorum_observation_rejects_unknown_request_failures() {
     let _ = quorum_observation(Err(InfoError::new(RequestErrorKind::Other)));
+}
+
+/// The servers only know their container network addresses, which a test host may not reach. A client that learned them
+/// could spend its whole connect timeout on one when it reconnects.
+#[tokio::test]
+async fn cluster_servers_advertise_no_address_for_a_client_to_discover() {
+    let user = NatsToken::new("reader").unwrap();
+    let cluster = TlsJetStreamCluster::start(&[(user.clone(), json!({"publish": [">"], "subscribe": [">"]}))]).await;
+    let config = cluster.config(&user).unwrap();
+    let client = connect_once(&config, config.auth.clone(), WAIT).await.unwrap();
+    assert_eq!(client.server_info().connect_urls, Vec::<String>::new());
 }

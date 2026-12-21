@@ -15,6 +15,16 @@ pub struct ActiveLease {
 
 impl ActiveLease {
     pub fn sandbox_id(&self) -> String {
-        format!("{}/{}", self.atespace.as_str(), self.actor.as_str())
+        actor_sandbox_id(&self.atespace, &self.actor)
     }
+}
+
+/// The sandbox id the broker knows an actor by: its atespace and name.
+pub(crate) fn actor_sandbox_id(atespace: &Atespace, actor: &ActorName) -> String {
+    format!("{}/{}", atespace.as_str(), actor.as_str())
+}
+
+/// The atespace and actor name an [`actor_sandbox_id`] names.
+pub(crate) fn split_actor_sandbox_id(sandbox_id: &str) -> Option<(&str, &str)> {
+    sandbox_id.split_once('/')
 }

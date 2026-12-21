@@ -314,6 +314,16 @@ impl RequestClient for MockNatsClient {
     ) -> Result<async_nats::Message, MockError> {
         Err(MockError("mock: request not implemented".to_string()))
     }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: bytes::Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, MockError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 impl PublishClient for MockNatsClient {
@@ -403,6 +413,16 @@ impl RequestClient for AdvancedMockNatsClient {
         } else {
             Err(MockError(format!("no response configured for subject: {}", subject)))
         }
+    }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: bytes::Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, MockError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
     }
 }
 

@@ -2,7 +2,6 @@
 
 use axum::body::Body;
 use axum::http::Request;
-use buffa::Message as _;
 use tower::ServiceExt as _;
 use trogon_nats::jetstream::{ClaimBucket, ClaimBucketBinding, MaxPayload, MockJetStreamPublisher, MockObjectStore};
 use trogon_std::SecretString;

@@ -22,9 +22,12 @@ async fn a_non_zero_exit_keeps_its_code_and_trimmed_stderr() -> Result<(), Box<d
 }
 
 #[tokio::test]
-async fn a_signal_death_reports_a_synthetic_code() -> Result<(), Box<dyn Error>> {
+async fn a_sigkill_reports_exit_137() -> Result<(), Box<dyn Error>> {
     let outcome = ProcessScriptRunner.run("sh", "kill -9 $$").await?;
-    assert!(matches!(outcome, ScriptOutcome::Failed { code: -1, .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, ScriptOutcome::Failed { code: 137, .. }),
+        "{outcome:?}"
+    );
     Ok(())
 }
 

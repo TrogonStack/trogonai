@@ -9,11 +9,28 @@ use support::{
     MockSandboxBackend, TestResult, api_key, call, call_err, call_ok, connect_with_token, lease_request, open_socket,
     read_event, read_response, send, serve, session_token, test_state,
 };
-use trogon_sandbox_contract::{LeaseId, LogChunk, OutputStream};
-use trogon_sandbox_ws_gateway::API_KEY_HEADER;
+use trogon_sandbox_contract::{IsolationTier, LeaseId, LogChunk, OutputStream, ProviderKind};
+use trogon_sandbox_ws_gateway::{API_KEY_HEADER, CapabilityRegistry};
 
 fn digest(fill: &str) -> String {
     format!("sha256:{}", fill.repeat(64))
+}
+
+#[tokio::test]
+async fn explicit_providers_are_discovered_with_their_isolation_tiers() -> TestResult {
+    let capabilities = CapabilityRegistry::new().snapshot().await;
+    for (kind, tier) in [
+        (ProviderKind::Celesto, IsolationTier::MicroVm),
+        (ProviderKind::Virtax, IsolationTier::FullVm),
+    ] {
+        let entry = capabilities
+            .providers
+            .iter()
+            .find(|entry| entry.kind == kind)
+            .ok_or_else(|| format!("{kind:?} missing from gateway discovery"))?;
+        assert_eq!(entry.isolation_tiers, vec![tier]);
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -56,6 +73,18 @@ async fn sessions_and_lease_tools_round_trip() -> TestResult {
     let cases: Vec<(&str, Value, &str, Value)> = vec![
         ("sandbox_stop_lease", lease.clone(), "/outcome", json!("stopped")),
         ("sandbox_delete_lease", lease.clone(), "/outcome", json!("deleted")),
+        (
+            "sandbox_delete_lease",
+            json!({"lease_id": "lease-evidence-1", "creation_key": "workspace-create"}),
+            "/lease_id",
+            json!("lease-evidence-1"),
+        ),
+        (
+            "sandbox_delete_lease",
+            json!({"creation_key": "workspace-create", "workspace_path": "/srv/workspaces/slot"}),
+            "/lease_id",
+            json!("lease-evidence-1"),
+        ),
         ("sandbox_cancel", lease.clone(), "/cancelled", json!(true)),
         (
             "sandbox_pause_lease",

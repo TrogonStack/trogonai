@@ -418,8 +418,8 @@ async fn run() -> anyhow::Result<()> {
     let oci = Arc::new(OciClient::new(OciClientConfig {
         insecure_registries: vec![RegistryHost::new(registry.clone())?],
         ..Default::default()
-    }));
-    let provider = FirecrackerProvider::new(config.clone(), launcher(&config)?).with_oci_client(Arc::clone(&oci));
+    })?);
+    let provider = FirecrackerProvider::new(config.clone(), launcher(&config)?)?.with_oci_client(Arc::clone(&oci));
     provider.clean_stale().await;
 
     let mut published = Vec::new();

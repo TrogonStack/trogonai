@@ -1,11 +1,12 @@
-use super::constants::{FREEZE_SETTLE_BACKOFF_BASE, FREEZE_SETTLE_BACKOFF_MAX};
+use super::constants::{FREEZE_SETTLE_BACKOFF_BASE, FREEZE_SETTLE_BACKOFF_MAX, LAUNCH_KEY_LOST_GRACE};
 use super::region_error::RegionError;
 use super::spec_validation_error::SpecValidationError;
 use super::*;
 
 /// `Nats-Msg-Id` of a lease's `lease_released` event. A lease is released
 /// once, so every publish of its event, a retry or a reconciler's re-announce
-/// included, carries the same id and dedupes as one message.
+/// included, carries the same id, and the lease release stream keeps one
+/// within its duplicate window.
 pub fn lease_released_msg_id(lease_id: &LeaseId) -> String {
     format!("lease_released.{}", lease_id.as_str())
 }
@@ -20,6 +21,48 @@ pub(super) fn freeze_settle_backoff(attempts: u32) -> Duration {
 }
 
 /// Wraps any displayable failure as a backend lease error.
+/// The answer of a lease request task; a task that panicked is a backend
+/// failure.
+pub(super) fn joined(finished: Result<LeaseResponse, tokio::task::JoinError>) -> LeaseResponse {
+    finished.unwrap_or_else(|error| {
+        LeaseResponse::Denied(LeaseError::Backend {
+            message: format!("lease request task failed: {error}"),
+        })
+    })
+}
+
+/// Whether `record`'s dispatch is journaled, so the reconciler re-sends it
+/// until it settles.
+pub(super) fn dispatch_journaled(record: &LeaseRecord) -> bool {
+    record
+        .dispatch_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.pending_dispatch.is_some())
+}
+
+/// The answer for a lease whose sandbox is still launching: the caller asks
+/// again with the same key after the usual delay.
+pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::LeaseLaunching {
+        lease_id,
+        retry_after_ms: super::constants::LAUNCH_RETRY_AFTER_MS,
+    })
+}
+
+/// Whether `record`'s lease has ended: it stopped, or it is running past its
+/// deadline. A paused or suspended lease keeps its reap time in `deadline`
+/// and can still resume, so its deadline does not end it here.
+pub(super) fn lease_ended(record: &LeaseRecord, now: SystemTime) -> bool {
+    record.is_stopped() || (record.status == LeaseStatus::Running && record.deadline <= now)
+}
+
+/// The answer to a repeated request whose idempotency key already created
+/// `lease_id`, which has since ended. A key creates at most one lease, so the
+/// caller leases again with a new key.
+pub(super) fn key_lease_ended(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded { lease_id })
+}
+
 pub(super) fn backend(error: impl std::fmt::Display) -> LeaseError {
     LeaseError::Backend {
         message: error.to_string(),
@@ -61,6 +104,41 @@ pub(super) fn foreground_run_command_timeout(
     let command = Duration::from_secs(u64::from(timeout_seconds.max(1)));
     let lease_left = lease_deadline.duration_since(now).unwrap_or_default();
     command.min(lease_left) + PROVIDER_RUN_COMMAND_GRACE
+}
+
+/// How long the broker waits on the worker for a dispatch of `req` starting at `at`.
+pub(super) fn run_command_dispatch_timeout(record: &LeaseRecord, req: &RunCommandRequest, at: SystemTime) -> Duration {
+    if matches!(
+        req.execution,
+        trogon_sandbox_contract::CommandExecution::Detached { .. }
+    ) {
+        return detached_start_timeout(record.deadline, at);
+    }
+    if record.provider == ProviderKind::DockerSandboxes {
+        // Docker owns the lease deadline. Its worker can spend the full command timeout
+        // receiving an exec result and then needs time to confirm deletion.
+        return Duration::from_secs(u64::from(req.timeout_seconds.max(1)))
+            + trogon_sandbox_protocol::DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT
+            + PROVIDER_RUN_COMMAND_GRACE;
+    }
+    foreground_run_command_timeout(req.timeout_seconds, record.deadline, at)
+}
+
+/// Whether a pending launch is past any timeout its dispatch could still be
+/// inside. The timeout is the one its dispatch started with, at the claim's
+/// stamp, because a lease deadline caps one computed later by more.
+pub(super) fn launch_lost(
+    record: &LeaseRecord,
+    req: &RunCommandRequest,
+    launch: &CommandLaunch,
+    now: SystemTime,
+) -> bool {
+    launch.recorded_at.is_some_and(|at| {
+        launch.older_than(
+            run_command_dispatch_timeout(record, req, at) + LAUNCH_KEY_LOST_GRACE,
+            now,
+        )
+    })
 }
 
 pub(super) fn retired_launch_reply() -> RunCommandResponse {
@@ -221,7 +299,30 @@ pub(super) fn build_dispatch_payload(
     Ok(Bytes::from(serde_json::to_vec(&envelope)?))
 }
 
+/// The lease error for a worker's `dispatch_auth` refusal of `what`, `None` when `reply` is anything else. A refusal
+/// replaces the verb's own response, so a sender that decodes the reply as that response sees a missing field or an
+/// unmatched variant instead of the worker's reason.
+pub(super) fn worker_refusal(what: &str, reply: &[u8]) -> Option<LeaseError> {
+    trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(reply).map(|refusal| LeaseError::Backend {
+        message: format!("worker refused {what} ({}): {}", refusal.code(), refusal.message()),
+    })
+}
+
+/// Decodes a worker's answer to `verb`, reporting a refusal with the worker's reason before trying the verb's own
+/// response. A refusal is not an answer to the verb, so the caller treats it as it does any undecodable reply.
+pub(super) fn decode_worker_reply<T: serde::de::DeserializeOwned>(verb: &str, reply: &[u8]) -> Result<T, LeaseError> {
+    if let Some(refusal) = worker_refusal(verb, reply) {
+        return Err(refusal);
+    }
+    serde_json::from_slice(reply).map_err(|e| backend(format!("{verb} reply decode failed: {e}")))
+}
+
 pub(super) fn decode_dispatch_reply(provider: ProviderKind, reply: &[u8]) -> Result<CoreProviderLease, LeaseError> {
+    // Not a refusal of the attempt: the worker could not verify the request, so the attempt stays pending and is
+    // sent again, signed afresh.
+    if let Some(refusal) = worker_refusal("the dispatch", reply) {
+        return Err(refusal);
+    }
     match serde_json::from_slice::<ProviderDispatchReply>(reply) {
         Ok(ProviderDispatchReply::Granted(lease)) => Ok(lease),
         Ok(ProviderDispatchReply::LaunchFailed { provider_error }) => Err(LeaseError::ProviderLaunchFailed {
@@ -235,6 +336,10 @@ pub(super) fn decode_dispatch_reply(provider: ProviderKind, reply: &[u8]) -> Res
         Ok(ProviderDispatchReply::NativeRejected { native_error }) => Err(LeaseError::InvalidNativeOptions {
             provider,
             reason: native_error,
+        }),
+        // Not a refusal: the attempt stays pending and is sent again.
+        Ok(ProviderDispatchReply::Unavailable { unavailable }) => Err(LeaseError::Backend {
+            message: format!("worker could not act on the dispatch: {unavailable}"),
         }),
         Err(e) => Err(LeaseError::Backend {
             message: format!("provider reply decode failed: {e}"),

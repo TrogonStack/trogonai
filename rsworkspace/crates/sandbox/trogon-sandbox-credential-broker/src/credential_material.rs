@@ -1,7 +1,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use trogon_sandbox_contract::{CredentialScope, ShortLivedToken};
+use trogon_sandbox_contract::{CredentialScope, GitCredentialOperation, GitRepositoryUrl, ShortLivedToken};
 
 use crate::CredentialMaterialError;
 
@@ -26,6 +26,9 @@ pub enum CredentialMaterial {
     DaytonaApi {
         api_token: String,
     },
+    ApiKey {
+        key: String,
+    },
     AzureServicePrincipal {
         client_id: String,
         client_secret: String,
@@ -33,6 +36,11 @@ pub enum CredentialMaterial {
     },
     SshGateway {
         gateway_id: String,
+    },
+    GitHttpToken {
+        repository: GitRepositoryUrl,
+        operation: GitCredentialOperation,
+        token: String,
     },
 }
 
@@ -43,8 +51,10 @@ impl CredentialMaterial {
             Self::RegistryToken { .. } => "RegistryToken",
             Self::S3Keys { .. } => "S3Keys",
             Self::DaytonaApi { .. } => "DaytonaApi",
+            Self::ApiKey { .. } => "ApiKey",
             Self::AzureServicePrincipal { .. } => "AzureServicePrincipal",
             Self::SshGateway { .. } => "SshGateway",
+            Self::GitHttpToken { .. } => "GitHttpToken",
         }
     }
 
@@ -76,6 +86,7 @@ impl CredentialMaterial {
                 out
             }
             (Self::DaytonaApi { api_token }, CredentialScope::DaytonaApi { .. }) => api_token.clone(),
+            (Self::ApiKey { key }, CredentialScope::ApiKey { .. }) => key.clone(),
             (
                 Self::AzureServicePrincipal {
                     client_id,
@@ -87,6 +98,17 @@ impl CredentialMaterial {
             (Self::SshGateway { gateway_id }, CredentialScope::SshSession { lease_id }) => {
                 format!("{gateway_id}:{lease_id}")
             }
+            (
+                Self::GitHttpToken {
+                    repository,
+                    operation,
+                    token,
+                },
+                CredentialScope::GitRepository {
+                    repository: requested_repository,
+                    operation: requested_operation,
+                },
+            ) if repository == requested_repository && operation == requested_operation => token.clone(),
             _ => return Err(CredentialMaterialError::ScopeMismatch),
         };
         Ok(ShortLivedToken::new(value))

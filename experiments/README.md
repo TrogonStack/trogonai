@@ -56,6 +56,24 @@ they still apply.
 - Anything that becomes real must graduate out of this directory before it is
   treated as part of the product or platform.
 
+## Measurements
+
+Relaxed rules cover code, not evidence. When an experiment compares
+conditions, such as two harnesses, two prompts or two allocators, follow the
+[run controlled experiments](../.agents/skills/run-controlled-experiments/SKILL.md)
+skill:
+
+- State the question: the factor, its baseline and treatment settings, and the
+  outcome measured the same way in both.
+- Hold everything else constant: inputs, workload, model, limits and grading.
+- Repeat both conditions and compare the gap with run-to-run variation.
+  Interleave or randomize the order, and reset state between runs.
+- Name anything that changes along with the factor, such as concurrency on a
+  shared host, or report the combined effect.
+- Store each result with the settings that produced it: commit, binary or
+  model, configuration, concurrency and time. Keep failed and superseded runs
+  visible, marked as such.
+
 ## Graduation
 
 When an experiment becomes useful, move it into the normal workspace structure:

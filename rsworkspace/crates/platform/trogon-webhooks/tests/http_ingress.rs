@@ -12,10 +12,10 @@ use buffa::Message as _;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 use tower::ServiceExt as _;
-use trogon_nats::DottedNatsToken;
 use trogon_nats::jetstream::{
     ClaimBucket, ClaimBucketBinding, ClaimCheckPublisher, MaxPayload, MockJetStreamPublisher, MockObjectStore,
 };
+use trogon_nats::{DottedNatsToken, SubjectTokenViolationError};
 use trogon_std::{NonZeroDuration, SecretString};
 use trogon_webhooks::{
     AuthenticationError, AuthenticationMode, ConfigurationRevision, EndpointId, EndpointLookup, EndpointRegistration,
@@ -1015,34 +1015,12 @@ async fn registry_cannot_redirect_a_request_to_a_different_endpoint() {
     assert!(publisher.published_messages().is_empty());
 }
 
-#[tokio::test]
-async fn composed_subject_rejects_control_characters_before_publication() {
-    let registry = Registry::default();
-    registry.insert(endpoint(
-        ENDPOINT,
-        AuthenticationMode::Bearer,
-        EndpointStatus::Enabled,
-        4096,
-        1,
+#[test]
+fn a_subject_prefix_cannot_hold_control_characters() {
+    assert!(matches!(
+        DottedNatsToken::new("webhooks\0"),
+        Err(SubjectTokenViolationError::InvalidCharacter('\0'))
     ));
-    let token = secret();
-    let publisher = MockJetStreamPublisher::new();
-    let router = router(
-        registry,
-        SecretWebhookVerifier::new(Secrets(token.clone())),
-        ClaimCheckPublisher::new(
-            publisher.clone(),
-            ClaimBucketBinding::for_test(MockObjectStore::new(), ClaimBucket::default()),
-            MaxPayload::from_server_limit(usize::MAX),
-        ),
-        DottedNatsToken::new("webhooks\0").unwrap(),
-        NonZeroDuration::from_secs(5).unwrap(),
-    );
-    assert_eq!(
-        router.oneshot(request(ENDPOINT, &token, b"{}")).await.unwrap().status(),
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-    assert!(publisher.published_messages().is_empty());
 }
 
 #[tokio::test]

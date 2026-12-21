@@ -21,12 +21,15 @@ pub enum LeaseError {
     Backend { message: String },
     #[error("unauthorized: {reason}")]
     Unauthorized { reason: String },
+    /// Boxed so every error that carries a `LeaseError` stays small; serde reads and writes it unchanged.
     #[error("no worker satisfies required capabilities")]
-    NoWorkerSatisfiesCapabilities { requirements: CapabilityRequirements },
+    NoWorkerSatisfiesCapabilities { requirements: Box<CapabilityRequirements> },
     #[error("no worker can restore snapshot {digest}")]
     NoWorkerCanRestoreSnapshot { digest: Digest },
     #[error("too many active leases for tenant {tenant} (cap {cap})")]
     TooManyActiveLeases { tenant: TenantId, cap: u32 },
+    #[error("the guest already has {limit} active commands")]
+    CommandConcurrencyLimit { limit: usize },
     /// The tenant already holds its per-tag cap of live leases for this tag
     /// value (for example one user's share of the tenant).
     #[error("too many active leases for {tag_key}={tag_value} in tenant {tenant} (cap {cap})")]
@@ -72,6 +75,12 @@ pub enum LeaseError {
     LeaseNotFound { lease_id: LeaseId },
     #[error("lease is not running: {lease_id}")]
     LeaseNotRunning { lease_id: LeaseId },
+    /// The request's idempotency key already created `lease_id`, which has
+    /// since ended (released, cancelled or expired). A key creates at most
+    /// one lease, so the request is not replayed onto a new one: lease again
+    /// with a new idempotency key.
+    #[error("idempotency key already used for lease {lease_id}, which has ended; lease again with a new key")]
+    IdempotencyKeyLeaseEnded { lease_id: LeaseId },
     #[error("invalid tags: {reason}")]
     InvalidTags { reason: String },
     #[error("extension would exceed max lease lifetime of {max}s")]
@@ -133,6 +142,11 @@ pub enum LeaseError {
     /// `retry_after_ms`; the wake carries on in the background.
     #[error("lease {lease_id} is waking; retry in {retry_after_ms}ms")]
     LeaseWaking { lease_id: LeaseId, retry_after_ms: u64 },
+    /// The lease's sandbox is still launching. The launch carries on; repeat
+    /// the request with the same idempotency key after `retry_after_ms` to get
+    /// the grant.
+    #[error("lease {lease_id} is still launching; retry in {retry_after_ms}ms")]
+    LeaseLaunching { lease_id: LeaseId, retry_after_ms: u64 },
     /// The artifact a suspended lease needs is gone, so the lease cannot wake.
     #[error("the suspend artifact of lease {lease_id} is lost")]
     SuspendArtifactLost { lease_id: LeaseId },

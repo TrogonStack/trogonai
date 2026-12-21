@@ -1,4 +1,4 @@
-<#
+﻿<#
   Smoke test for the write-restricted child token (`fence-helper exec
   --write-restricted-token`). Rows (option ON unless noted):
     A  group-held write access is denied (allowed with the option off)
@@ -432,20 +432,20 @@ try {
   $node = (Get-Command node -ea SilentlyContinue | Select-Object -First 1).Source
   if (-not $node) { Fail 'D: node not found on PATH - node and named-pipe rows not run' }
   else {
-    $r = SbOn @($node, '-e', "console.log('D-NODE-OK')")
+    $r = SbOn @($node, '--input-type=module', '-e', "console.log('D-NODE-OK')")
     if ($r.exit -eq 0 -and $r.out -match 'D-NODE-OK') { Ok 'D: node starts' }
     else { Fail "D: node did not start. exit=$($r.exit) raw: $($r.raw)" }
 
     # libuv creates the pipe with the default descriptor from the token's default DACL.
     $pipe = "fence-wr-pipe-$n"
     $srvJs = @'
-const n=require('net');const p=String.raw`\\.\pipe\NAME`;const s=n.createServer(c=>{c.on('data',d=>{console.log('PIPE-SRV-GOT:'+d);c.end('pong');s.close()})});s.on('error',e=>{console.log('PIPE-SRV-ERR:'+e.code);process.exit(5)});s.listen(p,()=>console.log('PIPE-SRV-LISTENING'));setTimeout(()=>process.exit(7),90000).unref()
+import n from 'node:net';const p=String.raw`\\.\pipe\NAME`;const s=n.createServer(c=>{c.on('data',d=>{console.log('PIPE-SRV-GOT:'+d);c.end('pong');s.close()})});s.on('error',e=>{console.log('PIPE-SRV-ERR:'+e.code);process.exit(5)});s.listen(p,()=>console.log('PIPE-SRV-LISTENING'));setTimeout(()=>process.exit(7),90000).unref()
 '@.Replace('NAME', $pipe).Trim()
     $cliJs = @'
-const n=require('net');const p=String.raw`\\.\pipe\NAME`;let t=0;(function go(){const c=n.connect(p);c.on('connect',()=>c.write('ping'));c.on('data',d=>{console.log('PIPE-CLI-GOT:'+d);process.exit(0)});c.on('error',e=>{if(++t>120){console.log('PIPE-CLI-ERR:'+e.code);process.exit(6)}setTimeout(go,500)})})()
+import n from 'node:net';const p=String.raw`\\.\pipe\NAME`;let t=0;(function go(){const c=n.connect(p);c.on('connect',()=>c.write('ping'));c.on('data',d=>{console.log('PIPE-CLI-GOT:'+d);process.exit(0)});c.on('error',e=>{if(++t>120){console.log('PIPE-CLI-ERR:'+e.code);process.exit(6)}setTimeout(go,500)})})()
 '@.Replace('NAME', $pipe).Trim()
-    $srv = Start-Sb @('--write-restricted-token', '--', $node, '-e', $srvJs)
-    $cli = SbOn @($node, '-e', $cliJs)
+    $srv = Start-Sb @('--write-restricted-token', '--', $node, '--input-type=module', '-e', $srvJs)
+    $cli = SbOn @($node, '--input-type=module', '-e', $cliJs)
     $srvR = Wait-Sb $srv 120
     if ($cli.out -match 'PIPE-CLI-GOT:pong' -and $srvR.out -match 'PIPE-SRV-GOT:ping') {
       Ok 'D: two sandboxed processes talk over a default-descriptor named pipe'
@@ -603,7 +603,7 @@ const n=require('net');const p=String.raw`\\.\pipe\NAME`;let t=0;(function go(){
   if ($r.out -match 'P6-PS-OK') { Ok 'P6: Windows PowerShell starts' }
   else { Fail "P6: Windows PowerShell did not start. exit=$($r.exit) raw: $($r.raw)" }
   if (-not $node) { Fail 'P6: node not found on PATH - row not run' } else {
-    $r = SbRoots @($pa) @($node, '-e', "require('fs').writeFileSync(String.raw``$pa\node.txt``,'x');console.log('P6-NODE-OK')")
+    $r = SbRoots @($pa) @($node, '--input-type=module', '-e', "import fs from 'node:fs';fs.writeFileSync(String.raw``$pa\node.txt``,'x');console.log('P6-NODE-OK')")
     if ($r.exit -eq 0 -and $r.out -match 'P6-NODE-OK' -and (Test-Path "$pa\node.txt")) { Ok 'P6: node starts and writes its root' }
     else { Fail "P6: node did not start or could not write its root. exit=$($r.exit) raw: $($r.raw)" }
   }

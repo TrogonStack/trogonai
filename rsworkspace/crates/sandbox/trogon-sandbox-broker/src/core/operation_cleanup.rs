@@ -23,7 +23,9 @@ fn matches_allocation(record: &LeaseRecord, allocation: &OperationAllocation) ->
         && target(record) == allocation.target
 }
 
-fn reservation(record: &LeaseRecord) -> Option<trogon_sandbox_contract::AttemptQuotaReservation> {
+/// The quota receipt a lease record holds: its attempt's for a targeted
+/// dispatch, the stored one for a legacy dispatch.
+pub(super) fn reservation(record: &LeaseRecord) -> Option<trogon_sandbox_contract::AttemptQuotaReservation> {
     if record.dispatch_attempt.is_some() {
         BrokerCore::attempt_reservation(record).ok()
     } else {
@@ -222,6 +224,13 @@ impl BrokerCore {
                 )
                 .await
                 .map_err(OperationCleanupError::bus)?;
+            // A refusal replaces the cleanup response, so decode it first to keep the worker's reason.
+            if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply) {
+                return Err(OperationCleanupError::WorkerRefused {
+                    code: refusal.code().to_owned(),
+                    message: refusal.message().to_owned(),
+                });
+            }
             let response: trogon_sandbox_contract::CancelOwnedLeaseResponse = serde_json::from_slice(&reply)?;
             let confirmed = matches!(
                 response,
@@ -247,6 +256,10 @@ impl BrokerCore {
                 }
             }
         }
+        // Before the refund, whose receipt makes a retry skip the gauge, so a
+        // failed revoke leaves the cleanup unsettled and a retry deletes it.
+        self.try_revoke_credential_policy(&record.tenant, &allocation.lease_id)
+            .await?;
         let refunded = self
             .quota
             .release_attempt(&allocation.reservation, &self.quota_limits())
@@ -270,8 +283,6 @@ impl BrokerCore {
                 .clear_if_matches(&record.tenant, name, &allocation.lease_id)
                 .await?;
         }
-        self.revoke_credential_policy(&record.tenant, &allocation.lease_id)
-            .await;
         if refunded {
             self.metrics.dec_active_leases(record.tenant.as_str());
         }

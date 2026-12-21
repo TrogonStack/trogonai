@@ -15,6 +15,11 @@ import "trogonai/connections/types/v1alpha1/resource_parent.proto";
 // the release and app is joined live, never copied here.
 message AuthorizationTarget {
   option (buf.validate.message).cel = {
+    id: "authorization_target.own_grant_owner"
+    message: "own-grant consent belongs to a person and any actor app belongs to the platform or custody project"
+    expression: "!has(this.own_grant) || (has(this.owner.person) && (!has(this.own_grant.actor_app_ref.resource_parent.project) || this.own_grant.actor_app_ref.resource_parent.project == this.resource_parent))"
+  };
+  option (buf.validate.message).cel = {
     id: "authorization_target.app_parent"
     message: "a project app must share the target custody parent"
     expression: "has(this.provider_app.resource_parent.platform) || (has(this.provider_app.resource_parent.project) && this.provider_app.resource_parent.project == this.resource_parent)"
@@ -37,6 +42,15 @@ message AuthorizationTarget {
   Reconnect reconnect = 5;
 
   trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 6 [features.field_presence = LEGACY_REQUIRED];
+  // Fixed at BeginAuthorization so callback, promotion and reconnect can
+  // distinguish an exchange's source from ordinary stored OAuth on the same
+  // release. Dispatch compares the exact role and actor pin to the release.
+  OwnGrantAuthorization own_grant = 7;
+}
+
+message OwnGrantAuthorization {
+  trogonai.connections.types.v1alpha1.CredentialRoleName source_role = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProviderAppRef actor_app_ref = 2;
 }
 
 // Reconnect expectations, copied from the target connection at

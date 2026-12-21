@@ -14,10 +14,9 @@ impl QuotaStore for TrackingQuota {
         tenant: &TenantId,
         cpu: u32,
         ttl: u32,
-        cpu_cap: u32,
-        wall_cap: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
-        self.inner.check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap).await
+        self.inner.check_and_reserve(tenant, cpu, ttl, limits).await
     }
 
     async fn release(&self, tenant: &TenantId, cpu: u32, ttl: u32) -> Result<(), crate::quota::QuotaStoreError> {
@@ -29,8 +28,8 @@ impl QuotaStore for TrackingQuota {
         self.inner.active_lease_count(tenant).await
     }
 
-    async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError> {
-        self.inner.check_active_lease_cap(tenant).await
+    async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError> {
+        self.inner.check_active_lease_cap(tenant, limits).await
     }
 
     async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
@@ -41,27 +40,13 @@ impl QuotaStore for TrackingQuota {
         self.inner.decrement_active_leases(tenant).await
     }
 
-    async fn record_snapshot_published(
+    async fn check_prewarm_dispatch(
         &self,
         tenant: &TenantId,
-        bytes: u64,
-        default_snapshot: crate::quota::SnapshotQuota,
+        cpu_seconds: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
-        self.inner
-            .record_snapshot_published(tenant, bytes, default_snapshot)
-            .await
-    }
-
-    async fn record_snapshot_deleted(
-        &self,
-        tenant: &TenantId,
-        bytes: u64,
-    ) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.record_snapshot_deleted(tenant, bytes).await
-    }
-
-    async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError> {
-        self.inner.check_prewarm_dispatch(tenant, cpu_seconds).await
+        self.inner.check_prewarm_dispatch(tenant, cpu_seconds, limits).await
     }
 
     async fn record_prewarm_dispatch(
@@ -121,6 +106,22 @@ async fn host_mount_under_allowed_prefix_is_granted() -> TestResult {
     assert!(
         matches!(response, LeaseResponse::Granted(_)),
         "expected Granted, got {response:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_mount_with_noncanonical_spelling_is_denied() -> TestResult {
+    let core = host_mount_core(CoreParts::new(Arc::new(MockBus {
+        provider_response: mock_provider_response()?,
+    })))
+    .await?;
+
+    let req = make_host_mount_request(vec![ProviderKind::Mock], "/srv/workspaces/acme//repo")?;
+    let response = core.handle_lease_request(req).await;
+    assert!(
+        matches!(response, LeaseResponse::Denied(LeaseError::InvalidSpec { .. })),
+        "expected InvalidSpec, got {response:?}"
     );
     Ok(())
 }

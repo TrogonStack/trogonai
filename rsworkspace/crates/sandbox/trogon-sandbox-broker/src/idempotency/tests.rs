@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseError, LeaseGranted, LeaseId, ProviderKind, TenantId};
 
 use super::*;
-use crate::quota::QuotaStore;
+use crate::quota::{QuotaLimits, QuotaStore};
 
 fn pending(tenant: &str, key: &str, id: &str) -> Result<LeaseRecord, Box<dyn std::error::Error>> {
     Ok(LeaseRecord {
@@ -32,16 +32,19 @@ fn pending(tenant: &str, key: &str, id: &str) -> Result<LeaseRecord, Box<dyn std
         worker_id: Some(trogon_sandbox_contract::WorkerId::new("worker-a")?),
         quota_reservation: None,
         dispatch_attempt: Some(trogon_sandbox_contract::LeaseDispatchAttempt {
+            required_cpu_time_limit: Default::default(),
             epoch: None,
             id: trogon_sandbox_contract::DispatchAttemptId::new(format!("attempt-{id}"))?,
             idempotency_key: LeaseRequestKey::new(key)?,
             accounting: trogon_sandbox_contract::LeaseAccounting::Tenant,
             cleanup_reason: None,
             cleanup_started_at: None,
+            sandbox_lost: false,
             pending_dispatch: None,
         }),
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,
@@ -213,8 +216,7 @@ impl QuotaStore for CountingQuotaStore {
         _tenant: &TenantId,
         _cpu: u32,
         _ttl: u32,
-        _cpu_cap: u32,
-        _wall_cap: u32,
+        _limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         self.count.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -228,7 +230,7 @@ impl QuotaStore for CountingQuotaStore {
         Ok(0)
     }
 
-    async fn check_active_lease_cap(&self, _tenant: &TenantId) -> Result<(), LeaseError> {
+    async fn check_active_lease_cap(&self, _tenant: &TenantId, _limits: &QuotaLimits) -> Result<(), LeaseError> {
         Ok(())
     }
 
@@ -240,24 +242,12 @@ impl QuotaStore for CountingQuotaStore {
         Ok(())
     }
 
-    async fn record_snapshot_published(
+    async fn check_prewarm_dispatch(
         &self,
         _tenant: &TenantId,
-        _bytes: u64,
-        _default_snapshot: crate::quota::SnapshotQuota,
+        _cpu_seconds: u32,
+        _limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
-        Ok(())
-    }
-
-    async fn record_snapshot_deleted(
-        &self,
-        _tenant: &TenantId,
-        _bytes: u64,
-    ) -> Result<(), crate::quota::QuotaStoreError> {
-        Ok(())
-    }
-
-    async fn check_prewarm_dispatch(&self, _tenant: &TenantId, _cpu_seconds: u32) -> Result<(), LeaseError> {
         Ok(())
     }
 
@@ -289,7 +279,7 @@ async fn same_key_returns_cached_without_double_quota() -> Result<(), Box<dyn st
     let key = "idem-1";
 
     // First: quota is charged (simulated externally), then cache is populated
-    quota.check_and_reserve(&t, 60, 300, 3600, 7200).await?;
+    quota.check_and_reserve(&t, 60, 300, &QuotaLimits::built_in()).await?;
     let g = granted("lease-abc");
     store.put_if_absent(&t, key, &g).await?;
 

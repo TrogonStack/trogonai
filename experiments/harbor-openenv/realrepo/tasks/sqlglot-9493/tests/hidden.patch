@@ -1,0 +1,35 @@
+diff --git a/tests/test_expressions.py b/tests/test_expressions.py
+index fb335c770c3555699c6899f6d854655f349f68c2..9f4519cee35c8835a8673ae5781e4c8bafe64ed2 100644
+--- a/tests/test_expressions.py
++++ b/tests/test_expressions.py
+@@ -2,7 +2,7 @@ import datetime
+ import math
+ import sys
+ import unittest
+-from decimal import MAX_EMAX
++from decimal import MAX_EMAX, Decimal, localcontext
+ 
+ from sqlglot import ParseError, alias, exp, parse_one
+ from sqlglot.parser import logger as parser_logger
+@@ -1656,6 +1656,21 @@ FROM foo""",
+ 
+                 self.assertEqual(this, expected_this)
+ 
++    def test_literal_number_decimal(self):
++        for precision in (3, 28):
++            with localcontext() as ctx:
++                ctx.prec = precision
++                for number in (
++                    "1.123456789012345678901234567890",
++                    "-1.123456789012345678901234567890",
++                    "-1.123456789012345678901234567890E+100",
++                ):
++                    for value in (number, Decimal(number)):
++                        with self.subTest(precision=precision, value=value):
++                            literal = exp.Literal.number(value)
++                            self.assertEqual(literal, parse_one(number))
++                            self.assertEqual(literal.sql(), number)
++
+     def test_update_positions_empty_meta(self):
+         expr1 = exp.Column(this="a")
+         expr2 = exp.Column(this="b")

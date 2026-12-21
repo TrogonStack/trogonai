@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use trogon_sandbox_protocol::{LifecycleEmitter, run_phase};
 
-use crate::docker::constants::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE};
+use crate::docker::constants::{DOCKER_LABEL_ATTEMPT_ID, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE};
 use crate::{BollardEngine, ContainerHardening, DockerEngine, DockerError};
-use trogon_sandbox_contract::SandboxPhase;
+use trogon_sandbox_contract::{DispatchAttemptId, SandboxPhase};
 
 /// Runs sandboxes as containers on the local Docker daemon.
 pub struct LocalDockerProvider {
@@ -16,6 +16,7 @@ pub struct LocalDockerProvider {
     pub(crate) hardening: ContainerHardening,
     pub(crate) default_user: Option<String>,
     pub(crate) owner: Option<String>,
+    pub(crate) attempt: Option<DispatchAttemptId>,
 }
 
 impl LocalDockerProvider {
@@ -28,6 +29,7 @@ impl LocalDockerProvider {
             hardening: ContainerHardening::default(),
             default_user: None,
             owner: None,
+            attempt: None,
         }
     }
 
@@ -38,8 +40,25 @@ impl LocalDockerProvider {
         self
     }
 
+    /// The owner this provider labels its containers with, if [`Self::with_owner`] set one.
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    /// Labels the containers this provider launches with the targeted dispatch attempt they serve, so a cleanup
+    /// that never learned their ids can find exactly that attempt's containers.
+    pub fn with_attempt(mut self, attempt: Option<DispatchAttemptId>) -> Self {
+        self.attempt = attempt;
+        self
+    }
+
     /// Labels for a container this provider creates; empty until [`Self::with_owner`] is set.
-    pub fn owner_labels(&self, role: &str, lease_id: Option<&str>) -> BTreeMap<String, String> {
+    pub fn owner_labels(
+        &self,
+        role: &str,
+        lease_id: Option<&str>,
+        attempt_id: Option<&str>,
+    ) -> BTreeMap<String, String> {
         let Some(owner) = self.owner.as_ref() else {
             return BTreeMap::new();
         };
@@ -50,6 +69,9 @@ impl LocalDockerProvider {
         if let Some(lease_id) = lease_id {
             labels.insert(DOCKER_LABEL_LEASE_ID.to_string(), lease_id.to_string());
         }
+        if let Some(attempt_id) = attempt_id {
+            labels.insert(DOCKER_LABEL_ATTEMPT_ID.to_string(), attempt_id.to_string());
+        }
         labels
     }
 
@@ -57,7 +79,7 @@ impl LocalDockerProvider {
     /// not, and returns how many were removed. Containers with another owner or no
     /// owner label (including those from versions that did not label) are left alone.
     pub async fn sweep_owned(&self) -> Result<usize, DockerError> {
-        let Some(owner) = self.owner.as_deref() else {
+        let Some(owner) = self.owner() else {
             return Ok(0);
         };
         let ids = self.engine.list_by_label(DOCKER_LABEL_OWNER, owner).await?;
@@ -110,6 +132,7 @@ impl LocalDockerProvider {
             hardening: self.hardening.clone(),
             default_user: self.default_user.clone(),
             owner: self.owner.clone(),
+            attempt: self.attempt.clone(),
         }
     }
 

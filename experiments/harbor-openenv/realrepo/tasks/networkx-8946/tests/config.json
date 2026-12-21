@@ -1,0 +1,49 @@
+{
+ "repo": "networkx/networkx",
+ "pr": 8946,
+ "issue": 8945,
+ "base": "5f9d15fb7e40d00f75908760725fb0c7dc1f50d4",
+ "merge": "6855cd586982cc2e4710b8eb87251ccf56674bf1",
+ "srcdir": "",
+ "pytest": [
+  "networkx/algorithms/tests/test_graph_hashing.py"
+ ],
+ "fail_to_pass": [
+  "networkx.algorithms.tests.test_graph_hashing::test_labelled_directed_star_direction[16-None]",
+  "networkx.algorithms.tests.test_graph_hashing::test_labelled_directed_star_direction[16-label]",
+  "networkx.algorithms.tests.test_graph_hashing::test_labelled_directed_star_direction[32-None]",
+  "networkx.algorithms.tests.test_graph_hashing::test_labelled_directed_star_direction[32-label]"
+ ],
+ "pass_to_pass": [
+  "networkx.algorithms.tests.test_graph_hashing::test_digest_size",
+  "networkx.algorithms.tests.test_graph_hashing::test_digest_size_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_directed",
+  "networkx.algorithms.tests.test_graph_hashing::test_directed_bugs",
+  "networkx.algorithms.tests.test_graph_hashing::test_directed_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_empty_graph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_empty_graph_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_initial_node_labels_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_edge_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_edge_attr_and_node_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_edge_attr_and_node_attr_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_edge_attr_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_node_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_node_attr_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_isomorphic_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_iteration_depth",
+  "networkx.algorithms.tests.test_graph_hashing::test_iteration_depth_edge_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_iteration_depth_node_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_iteration_depth_node_edge_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_missing_edge_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_missing_edge_attr_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_missing_node_attr",
+  "networkx.algorithms.tests.test_graph_hashing::test_missing_node_attr_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_positive_iters",
+  "networkx.algorithms.tests.test_graph_hashing::test_reversed",
+  "networkx.algorithms.tests.test_graph_hashing::test_reversed_subgraph_hash",
+  "networkx.algorithms.tests.test_graph_hashing::test_trivial_labels_hashes",
+  "networkx.algorithms.tests.test_graph_hashing::test_trivial_labels_isomorphism",
+  "networkx.algorithms.tests.test_graph_hashing::test_trivial_labels_isomorphism_directed"
+ ]
+}

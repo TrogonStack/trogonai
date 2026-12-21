@@ -666,3 +666,53 @@ fn aws_pairs_are_checked_against_their_bindings() -> TestResult {
     }
     Ok(())
 }
+
+fn api_key_binding(
+    scope_host: &str,
+    inject: &[&str],
+    version: InjectScopeVersion,
+) -> Result<Result<SecretBinding, SecretBindingError>, Box<dyn std::error::Error>> {
+    let mut parts = parts("MODEL_API_KEY")?;
+    parts.inject_hosts = hosts(inject)?;
+    parts.inject_scope = InjectScope {
+        scope_version: version,
+        ..InjectScope::default()
+    };
+    parts.source = CredentialRequest {
+        provider: CredentialProvider::ApiKey,
+        pull_secret_id: PullSecretId::new("model-api"),
+        scope: CredentialScope::ApiKey {
+            host: scope_host.to_owned(),
+        },
+        ttl_seconds: 60,
+        requester: None,
+    };
+    Ok(SecretBinding::new(parts))
+}
+
+#[test]
+fn an_api_key_is_injected_only_at_hosts_its_scope_covers() -> TestResult {
+    assert!(api_key_binding("api.example.com", &["api.example.com"], InjectScopeVersion::V1)?.is_ok());
+    assert!(api_key_binding("*.example.com", &["api.example.com"], InjectScopeVersion::V1)?.is_ok());
+
+    let error = error_of(api_key_binding(
+        "api.example.com",
+        &["evil.example.net"],
+        InjectScopeVersion::V1,
+    )?)?;
+    assert!(
+        matches!(error, SecretBindingError::InjectHostOutsideApiKeyHost(_, ref outside, _) if outside == "evil.example.net")
+    );
+    let error = error_of(api_key_binding(
+        "not a host",
+        &["api.example.com"],
+        InjectScopeVersion::V1,
+    )?)?;
+    assert!(matches!(error, SecretBindingError::ApiKeyHostInvalid(..)));
+
+    // An inject host without a port means every port in scope version 1, but
+    // only 443 in version 2, which is where the proxy injects then.
+    assert!(api_key_binding("api.example.com:443", &["api.example.com"], InjectScopeVersion::V2)?.is_ok());
+    assert!(api_key_binding("api.example.com:443", &["api.example.com"], InjectScopeVersion::V1)?.is_err());
+    Ok(())
+}

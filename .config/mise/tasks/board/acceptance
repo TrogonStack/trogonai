@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build Board hosting and run the network-free SDK acceptance profile with current source metadata"
+#MISE dir="tsworkspace/packages/board-acceptance"
+set -euo pipefail
+
+pnpm --config.verify-deps-before-run=false --config.offline=true --config.frozen-lockfile=true --filter @trogonai/board-hosting build
+exec node scripts/run-acceptance.ts --source "$@"

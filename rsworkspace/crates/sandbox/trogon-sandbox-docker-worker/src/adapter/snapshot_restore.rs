@@ -1,4 +1,5 @@
 use super::*;
+use crate::checkpoint::format::CheckpointFormat;
 
 /// Image ref a snapshot digest is restored to locally, matching the tag
 /// `DockerWorkerProvider::restore_snapshot_image` imports under. Recomputing
@@ -14,25 +15,27 @@ impl DockerWorkerProvider {
         verify_if_configured(self.cosign_verifier.as_ref(), reference)
             .await
             .map_err(trogon_sandbox_cosign::into_pull_error)?;
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
-        if layer_is_checkpoint(&pulled.annotations) {
+        // The manifest says whether this is a checkpoint and the digest cache says whether the
+        // image is already imported; the layer is downloaded only for a digest that is neither.
+        let annotations = snapshot_layer_annotations(&self.oci_client, reference).await?;
+        if layer_is_checkpoint(&annotations) {
             anyhow::bail!("checkpoint artifact requires SandboxImage::Snapshot.parent and live restore path");
         }
 
         if self.digest_cache.contains(&reference.digest) {
             info!(digest = %reference.digest, "snapshot digest cache hit");
             self.digest_cache.touch(reference.digest.clone());
-        } else {
-            let raw_tar = gunzip_tar(&pulled.data)?;
-            let image_ref = self
-                .inner
-                .import_rootfs_image(&raw_tar, &restored_image_tag(&reference.digest))
-                .await?;
-            self.digest_cache.touch(reference.digest.clone());
-            return Ok(image_ref);
+            return Ok(restored_image_tag(&reference.digest));
         }
 
-        Ok(restored_image_tag(&reference.digest))
+        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
+        let raw_tar = gunzip_tar(&pulled.data)?;
+        let image_ref = self
+            .inner
+            .import_rootfs_image(&raw_tar, &restored_image_tag(&reference.digest))
+            .await?;
+        self.digest_cache.touch(reference.digest.clone());
+        Ok(image_ref)
     }
 
     pub(super) async fn try_restore_live_checkpoint(
@@ -43,29 +46,58 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<Option<ProviderLease>> {
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
-        if !layer_is_checkpoint(&pulled.annotations) {
+        // Only a checkpoint downloads its layer here. A rootfs snapshot is left to
+        // `restore_snapshot_image`, which pulls it at most once and not at all for a cached digest.
+        let annotations = snapshot_layer_annotations(&self.oci_client, reference).await?;
+        if !layer_is_checkpoint(&annotations) {
             return Ok(None);
         }
 
+        self.require_live_checkpoint()?;
+        verify_if_configured(self.cosign_verifier.as_ref(), reference)
+            .await
+            .map_err(trogon_sandbox_cosign::into_pull_error)?;
+        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
         let checkpoint_name = checkpoint_name_from_annotations(&pulled.annotations)
             .ok_or_else(|| anyhow::anyhow!("checkpoint artifact missing trogon.docker.checkpoint.name annotation"))?;
         let parent = parent.ok_or_else(|| {
             anyhow::anyhow!("live checkpoint restore requires SandboxImage::Snapshot.parent base image ref")
         })?;
 
-        let extract_dir = std::env::temp_dir().join(format!(
-            "sandbox-checkpoint-restore-{}-{}",
-            lease_id.as_str(),
-            crate::fresh_id::fresh_id()
-        ));
-        untar_checkpoint(&pulled.data, &extract_dir)?;
+        let extract_dir = crate::checkpoint::checkpoint_scratch_dir()?;
+        let keys = Arc::clone(&self.checkpoint_keys);
+        let annotations = pulled.annotations.clone();
+        let archive = tokio::task::spawn_blocking(move || keys.open(pulled.data, &annotations))
+            .await?
+            .context("open checkpoint archive")?;
+        untar_checkpoint(&archive, extract_dir.path())?;
 
+        let parent_ref = parent.allowlist_string();
+        let format = CheckpointFormat::read(&pulled.annotations)?;
+        let load = self.checkpoint_images.acquire(&reference.digest);
+        let (image, process_dir) = if format == CheckpointFormat::WritableLayer {
+            let image = crate::checkpoint::filesystem::restore(
+                &self.docker,
+                extract_dir.path(),
+                &parent_ref,
+                &self.checkpoint_images,
+                &load,
+            )
+            .await?;
+            (image, extract_dir.path().join(crate::checkpoint::PROCESS_DIR))
+        } else {
+            (parent_ref.clone(), extract_dir.path().to_owned())
+        };
         let cpu = lease_cpus(&req.spec);
-        let runtime_mount = self.prepare_runtime_mount(&parent.allowlist_string()).await?;
+        let runtime_mount = self.prepare_runtime_mount(&parent_ref).await?;
+        let labels = self.inner.owner_labels(
+            "restored",
+            Some(lease_id.as_str()),
+            assignment.map(|identity| identity.target.attempt_id.as_str()),
+        );
         let run_spec = ContainerRunSpec {
             name: format!("restored-chk-{}", crate::fresh_id::fresh_id()),
-            image: parent.allowlist_string(),
+            image,
             memory_mib: req.spec.memory_mib().get(),
             cpu,
             env: vec![],
@@ -83,14 +115,19 @@ impl DockerWorkerProvider {
             exposed_ports: vec![],
             hardening: self.inner.hardening().clone(),
             disk_mib: req.spec.disk_mib(),
-            labels: self.inner.owner_labels("restored", Some(lease_id.as_str())),
+            labels: labels.clone(),
         };
 
-        let container_id = self
+        let restored = self
             .inner
-            .restore_from_checkpoint(run_spec, &checkpoint_name, extract_dir.to_string_lossy().as_ref())
+            .restore_from_checkpoint(run_spec, &checkpoint_name, process_dir.to_string_lossy().as_ref())
             .await
-            .context("restore docker checkpoint")?;
+            .context("restore docker checkpoint");
+        // The lease keeps the rebuilt image until its container is torn down.
+        // Releasing it on failure lets Docker delete the image, or keeps its
+        // tag visible if a failed restore left a container behind.
+        let container_id = restored?;
+        let checkpoint_image = load.get().is_some_and(|image| image.tag.is_some()).then_some(load);
 
         self.digest_cache.touch(reference.digest.clone());
         let registration_id = crate::fresh_id::fresh_id();
@@ -99,11 +136,12 @@ impl DockerWorkerProvider {
             ActiveDockerLease {
                 runtime_mount: runtime_mount.clone(),
                 registration_id: registration_id.clone(),
-                dispatch_target: None,
+                dispatch_target: assignment.map(|identity| identity.target.clone()),
                 dispatch_target_bound: false,
                 container_id: container_id.clone(),
                 snapshot_digest: Some(reference.digest.clone()),
                 snapshot_reference: Some(reference.clone()),
+                checkpoint_image,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path: None,
@@ -121,7 +159,7 @@ impl DockerWorkerProvider {
             lease_id,
             &registration_id,
             &container_id,
-            self.inner.owner_labels("restored", Some(lease_id.as_str())),
+            labels,
             req.spec.memory_mib().get(),
             cpu,
             Some(reference.digest.clone()),
@@ -147,3 +185,6 @@ impl DockerWorkerProvider {
         Ok(Some(receipt))
     }
 }
+
+#[cfg(test)]
+mod tests;

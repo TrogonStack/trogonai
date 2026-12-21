@@ -4,11 +4,11 @@ use trogon_sandbox_contract::{
     CommandDeadline, CommandExecution, CommandOutput, ExecutionId, LaunchCancellation, LaunchKey, LeaseId, ProcessSpec,
     RunCommandRequest, RunCommandResponse, StdinMode,
 };
-use trogon_sandbox_protocol::subjects;
+use trogon_sandbox_protocol::{DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, subjects};
 use uuid::Uuid;
 
 use crate::command_control::invalid_spec;
-use crate::constants::DETACHED_START_TIMEOUT;
+use crate::constants::{DEFAULT_REQUEST_TIMEOUT, DETACHED_START_TIMEOUT};
 use crate::sandbox_client::decode;
 use crate::{ClientError, CommandOptions, SandboxClient, TransportError};
 
@@ -78,9 +78,13 @@ impl SandboxClient {
             // A detached start only returns the process id, so its wait does not follow the command timeout.
             // Longer than the broker's own wait on a slow provider, so the broker's answer arrives first.
             CommandExecution::Detached { .. } => DETACHED_START_TIMEOUT,
-            // Longer than the broker's own grace past the command timeout, so a command that runs out its timeout
-            // comes back as the broker's reply.
-            CommandExecution::Attached => Duration::from_secs(u64::from(request.timeout_seconds.max(1)) + 10),
+            // The client sees only the lease ID, so allow the broker to wait for a Docker worker's
+            // deletion confirmation as well as the command and ordinary reply overhead.
+            CommandExecution::Attached => {
+                Duration::from_secs(u64::from(request.timeout_seconds.max(1)))
+                    + DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT
+                    + DEFAULT_REQUEST_TIMEOUT
+            }
         };
         if request.launch_key.is_none() {
             let key = LaunchKey::new(Uuid::new_v4().simple().to_string()).map_err(invalid_spec)?;

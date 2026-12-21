@@ -385,6 +385,7 @@ async fn an_indexed_named_actor_is_purged() -> TestResult {
         lease_id: LeaseId::new("01J7"),
         named: true,
         retained: false,
+        disposable: false,
         owner: Some(crate::actor_index::ActorOwner {
             worker_id: rig.provider.worker_id().clone(),
             claim_id: crate::actor_index::ActorClaimId::generate(),

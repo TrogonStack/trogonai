@@ -10,11 +10,11 @@ use tokio::io::AsyncWriteExt as _;
 use trogon_sandbox_contract::{NativeSnapshotId, SandboxId};
 
 use crate::bridge_requests::{
-    BridgeFailure, BridgeResponse, ExecRequest, SandboxRequest, SnapshotRequest, SnapshotResponse, TunnelsResponse,
-    WriteFileRequest,
+    BridgeFailure, BridgeResponse, ExecRequest, FindTaggedRequest, FindTaggedResponse, SandboxRequest, SnapshotRequest,
+    SnapshotResponse, TunnelsResponse, WriteFileRequest,
 };
-use crate::constants::{BRIDGE_SCRIPT_NAME, BRIDGE_SOURCE, SNAPSHOT_TIMEOUT_SECONDS};
-use crate::{ExecResult, ModalApiError, ModalSandbox, ModalSandboxApi, ModalSandboxSpec, ModalTunnel};
+use crate::constants::{BRIDGE_SCRIPT_NAME, BRIDGE_SOURCE, SNAPSHOT_TIMEOUT_SECONDS, TERMINATE_TIMEOUT};
+use crate::{ExecResult, ModalApiError, ModalAppName, ModalSandbox, ModalSandboxApi, ModalSandboxSpec, ModalTunnel};
 
 /// Drives the official Modal Python SDK through the embedded one-shot JSON bridge.
 ///
@@ -25,6 +25,7 @@ use crate::{ExecResult, ModalApiError, ModalSandbox, ModalSandboxApi, ModalSandb
 pub struct PythonBridgeModalClient {
     python: String,
     script: PathBuf,
+    terminate_timeout: std::time::Duration,
     _scratch: TempDir,
 }
 
@@ -36,8 +37,31 @@ impl PythonBridgeModalClient {
         Ok(Self {
             python: python.into(),
             script,
+            terminate_timeout: TERMINATE_TIMEOUT,
             _scratch: scratch,
         })
+    }
+
+    /// Bounds how long a terminate may wait for Modal to report the sandbox finished.
+    pub fn with_terminate_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.terminate_timeout = timeout;
+        self
+    }
+
+    /// [`Self::call`] bounded by `timeout`. Dropping the call on timeout kills the bridge, so a Modal call that never
+    /// answers does not outlive it.
+    async fn call_within<Q: Serialize, R: DeserializeOwned>(
+        &self,
+        op: &str,
+        request: &Q,
+        timeout: std::time::Duration,
+    ) -> Result<R, ModalApiError> {
+        tokio::time::timeout(timeout, self.call(op, request))
+            .await
+            .map_err(|_| ModalApiError::TimedOut {
+                op: op.to_owned(),
+                seconds: timeout.as_secs(),
+            })?
     }
 
     async fn call<Q: Serialize, R: DeserializeOwned>(&self, op: &str, request: &Q) -> Result<R, ModalApiError> {
@@ -47,6 +71,7 @@ impl PythonBridgeModalClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .kill_on_drop(true)
             .spawn()
             .map_err(|source| ModalApiError::Spawn {
                 python: self.python.clone(),
@@ -126,9 +151,26 @@ impl ModalSandboxApi for PythonBridgeModalClient {
     }
 
     async fn terminate(&self, sandbox_id: &SandboxId) -> Result<(), ModalApiError> {
-        self.call::<_, serde_json::Value>("terminate", &SandboxRequest { sandbox_id })
+        self.call_within::<_, serde_json::Value>("terminate", &SandboxRequest { sandbox_id }, self.terminate_timeout)
             .await?;
         Ok(())
+    }
+
+    async fn find_tagged(
+        &self,
+        app_name: &ModalAppName,
+        environment: Option<&str>,
+        key: &str,
+        value: &str,
+    ) -> Result<Vec<SandboxId>, ModalApiError> {
+        let request = FindTaggedRequest {
+            app_name,
+            environment,
+            key,
+            value,
+        };
+        let response: FindTaggedResponse = self.call("find_tagged", &request).await?;
+        Ok(response.sandbox_ids)
     }
 
     async fn tunnels(&self, sandbox_id: &SandboxId) -> Result<Vec<ModalTunnel>, ModalApiError> {

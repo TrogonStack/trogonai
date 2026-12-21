@@ -20,12 +20,12 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_auth::{ApiKeyStore, BearerToken, NatsKvApiKeyStore};
-use trogon_sandbox_contract::{AccountLimits, GetAccountLimitsResponse, LeaseError, TenantId};
+use trogon_sandbox_contract::{AccountLimits, GetAccountLimitsResponse, LeaseError, ProviderKind, TenantId, WorkerId};
 use trogon_sandbox_dev::{
-    DevArgs, DevError, DevReady, ProcessSpec, RunningProcess, WorkerKind, first_exit, register_api_key, run, spawn,
-    wait_for_broker, wait_for_tcp,
+    DevArgs, DevError, DevReady, ProcessSpec, RunningProcess, WorkerHeartbeats, WorkerKind, first_exit,
+    register_api_key, run, spawn, wait_for_broker, wait_for_tcp,
 };
-use trogon_sandbox_protocol::subjects::TENANT_LIMITS_REQUEST;
+use trogon_sandbox_protocol::subjects::{TENANT_LIMITS_REQUEST, worker_heartbeat};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -149,15 +149,20 @@ fn limits_reply() -> Result<Vec<u8>, serde_json::Error> {
     })
 }
 
+/// Connects to NATS, retrying until the server is up.
+async fn connect_retrying(nats_url: &str) -> async_nats::Client {
+    loop {
+        if let Ok(client) = async_nats::connect(nats_url).await {
+            return client;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Answers every tenant limits request with `reply`, retrying the connection until the server is up.
 fn answer_limits(nats_url: String, reply: Vec<u8>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let client = loop {
-            if let Ok(client) = async_nats::connect(&nats_url).await {
-                break client;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
+        let client = connect_retrying(&nats_url).await;
         let Ok(mut requests) = client.subscribe(TENANT_LIMITS_REQUEST).await else {
             return;
         };
@@ -165,6 +170,22 @@ fn answer_limits(nats_url: String, reply: Vec<u8>) -> JoinHandle<()> {
             if let Some(subject) = request.reply {
                 let _ = client.publish(subject, reply.clone().into()).await;
             }
+        }
+    })
+}
+
+/// Publishes a worker heartbeat every 100 ms, the way a worker that has opened intake does, retrying the connection
+/// until the server is up.
+fn beat(nats_url: String) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let client = connect_retrying(&nats_url).await;
+        let Ok(worker) = WorkerId::new("test-worker") else {
+            return;
+        };
+        let subject = worker_heartbeat(ProviderKind::Subprocess, &worker);
+        loop {
+            let _ = client.publish(subject.clone(), "{}".into()).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     })
 }
@@ -198,6 +219,7 @@ fn start_stack(args: DevArgs) -> StackRun {
 async fn the_stack_registers_its_key_announces_readiness_and_stops_cleanly() -> TestResult {
     let fixture = Fixture::with_server(SLEEPER, SLEEPER).await?;
     let responder = answer_limits(fixture.nats_url(), limits_reply()?);
+    let heartbeats = beat(fixture.nats_url());
     let key_file = fixture.dir.path().join("key-out");
     let key_file_flag = key_file.display().to_string();
     let stack = start_stack(fixture.args(&[
@@ -233,6 +255,7 @@ async fn the_stack_registers_its_key_announces_readiness_and_stops_cleanly() -> 
     within(20, stack.done).await???;
     assert!(fixture.nats_stopped().await?, "nats-server is stopped with the stack");
     responder.abort();
+    heartbeats.abort();
     Ok(())
 }
 
@@ -240,6 +263,7 @@ async fn the_stack_registers_its_key_announces_readiness_and_stops_cleanly() -> 
 async fn a_generated_key_is_registered_and_kept_out_of_the_banner() -> TestResult {
     let fixture = Fixture::with_server(SLEEPER, SLEEPER).await?;
     let responder = answer_limits(fixture.nats_url(), limits_reply()?);
+    let heartbeats = beat(fixture.nats_url());
     let stack = start_stack(fixture.args(&[])?);
 
     let ready = within(75, stack.ready).await??;
@@ -253,6 +277,7 @@ async fn a_generated_key_is_registered_and_kept_out_of_the_banner() -> TestResul
     stack.stop.send(()).map_err(|()| "run already ended")?;
     within(20, stack.done).await???;
     responder.abort();
+    heartbeats.abort();
     Ok(())
 }
 
@@ -266,6 +291,7 @@ async fn the_stack_stops_when_a_process_exits_after_readiness() -> TestResult {
     );
     let fixture = Fixture::with_server(SLEEPER, &worker).await?;
     let responder = answer_limits(fixture.nats_url(), limits_reply()?);
+    let heartbeats = beat(fixture.nats_url());
     let stack = start_stack(fixture.args(&[])?);
 
     within(75, stack.ready).await??;
@@ -273,6 +299,7 @@ async fn the_stack_stops_when_a_process_exits_after_readiness() -> TestResult {
     within(20, stack.done).await???;
     assert!(fixture.nats_stopped().await?);
     responder.abort();
+    heartbeats.abort();
     Ok(())
 }
 
@@ -468,12 +495,7 @@ async fn broker_readiness_reports_an_unreadable_answer() -> TestResult {
 /// Subscribes to the limits subject and never answers.
 fn stay_silent(nats_url: String) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let client = loop {
-            if let Ok(client) = async_nats::connect(&nats_url).await {
-                break client;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
+        let client = connect_retrying(&nats_url).await;
         let Ok(mut requests) = client.subscribe(TENANT_LIMITS_REQUEST).await else {
             return;
         };
@@ -550,6 +572,7 @@ async fn read_until(
 async fn the_binary_serves_until_terminated() -> TestResult {
     let fixture = Fixture::with_server(SLEEPER, SLEEPER).await?;
     let responder = answer_limits(fixture.nats_url(), limits_reply()?);
+    let heartbeats = beat(fixture.nats_url());
     let key = "binary-supplied-key";
     let mut child = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-dev"))
         .args(fixture.flags()?)
@@ -574,6 +597,7 @@ async fn the_binary_serves_until_terminated() -> TestResult {
     assert!(!stderr.contains(key));
     assert!(fixture.nats_stopped().await?);
     responder.abort();
+    heartbeats.abort();
     Ok(())
 }
 
@@ -581,12 +605,18 @@ async fn the_binary_serves_until_terminated() -> TestResult {
 async fn the_binary_reports_startup_errors() -> TestResult {
     let fixture = Fixture::new(SLEEPER, SLEEPER)?;
     std::fs::remove_file(fixture.dir.path().join("trogon-sandbox-broker"))?;
-    let output = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-dev"))
+    // A workspace build leaves a real broker next to the binary, and the binary searches its own directory, so run a
+    // copy from a directory with no siblings and an empty PATH.
+    let isolated = tempfile::tempdir()?;
+    let binary = isolated.path().join("trogon-sandbox-dev");
+    std::fs::copy(env!("CARGO_BIN_EXE_trogon-sandbox-dev"), &binary)?;
+    let output = Command::new(&binary)
         .args(fixture.flags()?)
+        .env("PATH", isolated.path())
         .output()
         .await?;
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("trogon-sandbox-broker"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("`trogon-sandbox-broker` not found"));
     Ok(())
 }
 
@@ -642,5 +672,53 @@ fn a_child_outlives_the_thread_that_asked_for_it() -> TestResult {
         libc::waitpid(pid, &mut status, 0);
     }
     assert_eq!(reaped, 0, "child died with the thread that asked for it");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_stack_is_not_up_until_a_worker_heartbeats() -> TestResult {
+    let fixture = Fixture::with_server(SLEEPER, SLEEPER).await?;
+    let responder = answer_limits(fixture.nats_url(), limits_reply()?);
+    let mut stack = start_stack(fixture.args(&[])?);
+
+    // The broker answers and the gateway listens within a second or two, but no worker has opened intake.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(8), &mut stack.ready)
+            .await
+            .is_err(),
+        "the stack announced itself before any worker heartbeat"
+    );
+
+    let heartbeats = beat(fixture.nats_url());
+    within(75, stack.ready).await??;
+
+    heartbeats.abort();
+    stack.stop.send(()).map_err(|()| "run already ended")?;
+    within(20, stack.done).await???;
+    responder.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_for_a_worker_ends_at_its_first_heartbeat() -> TestResult {
+    let nats = start_nats().await?;
+    let heartbeats = WorkerHeartbeats::subscribe(&nats.url).await?;
+    let beating = beat(nats.url.clone());
+    within(10, heartbeats.wait_for_worker(Duration::from_secs(10))).await??;
+    beating.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn waiting_for_a_worker_that_never_heartbeats_reports_the_deadline() -> TestResult {
+    let nats = start_nats().await?;
+    let heartbeats = WorkerHeartbeats::subscribe(&nats.url).await?;
+    let error = heartbeats
+        .wait_for_worker(Duration::from_millis(500))
+        .await
+        .err()
+        .ok_or("no worker is running")?;
+    assert!(matches!(error, DevError::WorkerDeadline { .. }));
+    assert!(!format!("{error}").is_empty());
     Ok(())
 }

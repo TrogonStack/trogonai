@@ -9,105 +9,47 @@
 //! cargo test -p trogon-sandbox-snapshot-builder --test end_to_end -- --ignored
 //! ```
 
-use std::net::TcpListener;
+#[path = "support/registry.rs"]
+mod registry;
+
 use std::num::NonZeroUsize;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use async_nats::{Client, Request, RequestErrorKind, jetstream};
-use bytes::Bytes;
+use async_nats::{Client, jetstream};
 use futures::StreamExt;
 use prometheus::Registry as MetricsRegistry;
-use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_broker::quota::{NatsKvQuotaStore, SnapshotQuota};
+use trogon_sandbox_broker::quota::{NatsKvQuotaStore, SnapshotCaps};
 use trogon_sandbox_broker::snapshot_tracker::{NatsKvLiveSnapshotStore, account_snapshot_published};
 use trogon_sandbox_contract::{
     ArtifactType, Digest, LeaseId, LeaseReleased, LeaseReleasedReason, OciArtifactRef, SnapshotExportError,
     SnapshotExportOutcome, SnapshotExportRequest, SnapshotPolicy, SnapshotPublished, SnapshotReceipt, TenantId,
     WorkerId,
 };
-use trogon_sandbox_oci::{Layer, OciClient, OciClientConfig, RegistryHost, build_push_target};
+use trogon_sandbox_oci::{Layer, OciClient, build_push_target};
 use trogon_sandbox_protocol::subjects::{
     SNAPSHOT_ACCOUNTING_REQUEST, SNAPSHOT_PUBLISHED, lease_released, worker_snapshot_export,
 };
+use trogon_sandbox_snapshot_builder::security::{SbomRequirement, UnscoredFindings};
 use trogon_sandbox_snapshot_builder::{
     BuilderConfig, SnapshotBuilder, SnapshotBuilderError, SnapshotBuilderMetrics, SnapshotKvStore,
 };
 
+use registry::Registry;
+
 type Boxed<T> = Result<T, Box<dyn std::error::Error>>;
 type TestResult = Boxed<()>;
 
-const REGISTRY_IMAGE: &str = "ghcr.io/project-zot/zot:v2.1.8";
 const WORKER: &str = "end-to-end-worker";
 const TENANT: &str = "tenant-end-to-end";
 const REPOSITORY: &str = "snapshots/end-to-end/rootfs";
 /// Long enough for a first run to pull the registry image.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(180);
 const PUBLICATION_LIMIT: Duration = Duration::from_secs(30);
-
-/// A registry container that is removed when dropped, even when the test fails.
-struct Registry {
-    container: String,
-    address: String,
-}
-
-impl Registry {
-    async fn start() -> Boxed<Self> {
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        let output = Command::new("docker")
-            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), REGISTRY_IMAGE])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(format!("docker run failed: {}", String::from_utf8_lossy(&output.stderr)).into());
-        }
-        let registry = Self {
-            container: String::from_utf8_lossy(&output.stdout).trim().to_string(),
-            address: format!("127.0.0.1:{port}"),
-        };
-        registry.wait_ready().await?;
-        Ok(registry)
-    }
-
-    async fn wait_ready(&self) -> TestResult {
-        let client = reqwest::Client::new();
-        for _ in 0..240 {
-            if let Ok(response) = client.get(format!("http://{}/v2/", self.address)).send().await
-                && (response.status().is_success() || response.status().as_u16() == 401)
-            {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        Err(format!("the registry did not become ready at {}", self.address).into())
-    }
-
-    fn host(&self) -> Boxed<RegistryHost> {
-        Ok(RegistryHost::new(self.address.as_str())?)
-    }
-}
-
-impl Drop for Registry {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("docker")
-            .args(["rm", "-f", &self.container])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-fn oci_client(host: RegistryHost) -> OciClient {
-    OciClient::new(OciClientConfig {
-        insecure_registries: vec![host],
-        ..Default::default()
-    })
-}
 
 /// A rootfs layer holding one file, so the pulled bytes can be told apart from an empty artifact.
 fn rootfs_layer() -> Boxed<Vec<u8>> {
@@ -134,14 +76,13 @@ async fn accounting_fixture(nats: Client) -> Boxed<AccountingFixture> {
     let quota = NatsKvQuotaStore::new(js.clone(), "end-to-end-quota").await?;
     let live = NatsKvLiveSnapshotStore::open(js).await?;
     let mut requests = nats.subscribe(SNAPSHOT_ACCOUNTING_REQUEST).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     Ok(AccountingFixture(tokio::spawn(async move {
         while let Some(request) = requests.next().await {
             let Ok(event) = serde_json::from_slice::<SnapshotPublished>(&request.payload) else {
                 continue;
             };
-            let response =
-                account_snapshot_published(live.as_ref(), &quota, SnapshotQuota::new(100, 1_000_000), &event).await;
+            let response = account_snapshot_published(live.as_ref(), &quota, &event, SnapshotCaps::default()).await;
             let (Some(reply), Ok(payload)) = (request.reply, serde_json::to_vec(&response)) else {
                 continue;
             };
@@ -191,7 +132,7 @@ async fn pushing_worker(nats: Client, client: OciClient, layer: Vec<u8>) -> Boxe
     let last_failure = Arc::new(Mutex::new(None));
     let failures = last_failure.clone();
     let mut subscription = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let task = tokio::spawn(async move {
         while let Some(message) = subscription.next().await {
             let outcome = match serde_json::from_slice::<SnapshotExportRequest>(&message.payload) {
@@ -247,26 +188,6 @@ impl Drop for RunningBuilder {
     }
 }
 
-/// Waits until a builder listens on `subject`, which a probe that nobody answers can tell from no listener at all.
-async fn wait_for_release_subscription(nats: &Client, subject: &str) -> TestResult {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let request = Request::new()
-                .payload(Bytes::from_static(b"{}"))
-                .timeout(Some(Duration::from_millis(50)));
-            match nats.send_request(subject.to_string(), request).await {
-                Err(error) if error.kind() == RequestErrorKind::TimedOut => return Ok(()),
-                Err(error) if error.kind() == RequestErrorKind::NoResponders => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                other => return Err(format!("unexpected release subscription probe result: {other:?}")),
-            }
-        }
-    })
-    .await?
-    .map_err(Into::into)
-}
-
 fn release(parent: &Digest) -> Boxed<LeaseReleased> {
     Ok(LeaseReleased {
         lease_id: LeaseId::new("lease-end-to-end"),
@@ -298,17 +219,20 @@ async fn end_to_end_scenario() -> TestResult {
     let nats = server.client().await;
     let _accounting = accounting_fixture(nats.clone()).await?;
     let layer = rootfs_layer()?;
-    let worker = pushing_worker(nats.clone(), oci_client(registry.host()?), layer.clone()).await?;
+    let worker = pushing_worker(nats.clone(), registry.client()?, layer.clone()).await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let config = BuilderConfig {
         nats_url: format!("nats://{}", server.address()),
+        nats_creds_file: None,
         default_registry: registry.address.clone(),
         max_concurrent: NonZeroUsize::MIN.saturating_add(1),
         cosign_kms_uri: None,
         scan_cvss_threshold: 7.0,
         require_scan_pass: false,
+        unscored_findings: UnscoredFindings::Refuse,
+        sbom: SbomRequirement::Required,
         oci_insecure_registries: vec![registry.host()?],
         dispatch_signer: None,
     };
@@ -317,7 +241,6 @@ async fn end_to_end_scenario() -> TestResult {
 
     let parent = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     let event = release(&parent)?;
-    wait_for_release_subscription(&nats, &lease_released(&event.lease_id)).await?;
     nats.publish(lease_released(&event.lease_id), serde_json::to_vec(&event)?.into())
         .await?;
 
@@ -353,7 +276,7 @@ async fn end_to_end_scenario() -> TestResult {
         digest: record.digest.clone(),
         artifact_type: record.artifact_type,
     };
-    let pulled = oci_client(registry.host()?).pull_artifact(&recorded).await?;
+    let pulled = registry.client()?.pull_artifact(&recorded).await?;
     let pulled_layers: Vec<&[u8]> = pulled.layers.iter().map(|pulled| pulled.data.as_slice()).collect();
     assert_eq!(
         pulled_layers,

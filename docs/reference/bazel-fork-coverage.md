@@ -1,10 +1,23 @@
 # Bazel coverage on fork pull requests
 
 On a full PR run (`ci:full`), `CI Bazel` runs the fork coverage gate with a read-only token. `Bazel result`
-requires that gate, including the 95% threshold, the per-file missed-line rules,
-new uncovered statements, and the overall coverage-rate rule. The
-`rust:coverage-baseline-reset` label on the current PR waives the diff policy;
-it never waives the threshold or integrity checks.
+requires that gate. It applies the same rule as the same-repository `coverage`
+job: every Rust line the PR adds or rewrites that the PR's own Cobertura report
+lists as a statement must have hits above zero. The changed lines come from
+`git diff` between the PR base and GitHub's merge commit, whose first parent is
+the base, so the diff is exactly the PR's change. Both jobs share
+`.config/mise/lib/coverage_changed_lines.py`. The
+`rust:coverage-baseline-reset` label on the current PR waives this rule; it
+never waives the integrity checks.
+
+The whole-workspace comparison against main (coverage percentage, the 95%
+target, and the pycobertura per-file diff) is shown in the step summary and
+the PR comment, but it does not gate. Consecutive main runs already disagree by
+a few missed lines in files no commit between them touched, so a rule about
+missed lines growing anywhere in the workspace fails on noise (#3025, #3028).
+A PR that only deletes or weakens tests lowers coverage on lines it does not
+change; the changed-line rule does not see that, and reviewers read it from the
+shown comparison.
 
 The comparison uses the same pinned `TrogonStack/github-actions` coverage
 helper and `pycobertura==3.0.0` as the normal coverage action. The converter's
@@ -40,13 +53,18 @@ no extraction of producer-selected paths. The context is corroborating data,
 never authority to select a repository, PR, command, URL or checkout. XML paths
 are restricted to regular source blobs under `rsworkspace/` at the validated
 merge commit. Source objects are read as data, without checking out or executing
-fork code in either trusted job.
+fork code in either trusted job. The changed lines come from `git diff` between
+the validated base and merge commits in the trusted checkout, with external
+diff and textconv drivers disabled, after the report has passed the helper's
+validation.
 
 The publisher has pull-request write permission and read access needed to
 revalidate the run and PR. It receives bounded JSON through the trusted
 comparison job's output, never an artifact from the fork. It imports no
 coverage helper and executes no report content. It validates the result schema,
-recomputes the policy decision, escapes report text and mentions, and updates
+including the bounded list of at most 50 uncovered changed lines, recomputes
+the policy decision from the changed-line counts, escapes report text, file
+names and mentions, and updates
 only an unambiguous bot comment with the fixed coverage marker. It checks current
 GitHub state and the consumer's current attempt again immediately before its
 single comment write. It has no
@@ -57,7 +75,8 @@ contents write permission and never updates coverage storage or badges.
 `CI Automation` runs the public task CLI fixtures with local Git objects, the
 pinned shared helper and a fake `gh` executable. POST and PATCH requests are
 recorded locally. The suite never comments on GitHub or writes a remote ref.
-It covers policy failures above the threshold, reset-label limits, hostile
+It covers uncovered changed lines, noise in untouched files and workspace
+coverage below 95% that must not fail, the reset-label waiver, hostile
 archives and metadata, stale runs, ambiguous associations, provenance failures,
 pagination and state changes before publication.
 
@@ -80,7 +99,8 @@ final read. Branch-scoped concurrency and the comment's source ordering prevent
 an older completed publisher from intentionally replacing a newer report.
 
 Hosted acceptance requires a real fork run after deployment: confirm the
-original `Bazel result` rejects a regression above 95%, the trusted continuation
+original `Bazel result` rejects an uncovered changed line and accepts a covered
+change while the workspace sits below 95%, the trusted continuation
 uses the expected permissions and attempt artifact, and passing and failing
 reports update the intended PR. Exercise a re-run and a superseding head or base
 change before treating local fixtures as hosted acceptance.

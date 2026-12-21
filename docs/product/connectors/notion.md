@@ -6,7 +6,7 @@ connector:
   category: Productivity
   icon: notion
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

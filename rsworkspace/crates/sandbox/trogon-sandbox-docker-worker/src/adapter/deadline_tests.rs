@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex as StdMutex, MutexGuard, PoisonError};
@@ -8,14 +9,14 @@ use trogon_sandbox_providers::{
 };
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::Notify;
-use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::support_tests::{TestResult, lease_request};
+use docker_api::DockerApi;
 
 type FixtureError = Box<dyn Error + Send + Sync>;
 
@@ -27,6 +28,8 @@ enum SignalReply {
 }
 
 struct RemoteExecution {
+    /// Whether the checkpoint probe's namespace checks run, each in a different network namespace.
+    probe_passes: AtomicBool,
     running: AtomicBool,
     started: Notify,
     hold_start: AtomicBool,
@@ -37,8 +40,12 @@ struct RemoteExecution {
     stdout: StdMutex<Vec<u8>>,
     inspection_observed: Notify,
     marker_attempts: AtomicUsize,
-    pid_attempts: AtomicUsize,
-    exit_during_pid_signal: AtomicBool,
+    /// Exec states still to be reported before the command's process exists. Each inspection takes one, and a scan
+    /// matches nothing while any is left.
+    starting: StdMutex<VecDeque<serde_json::Value>>,
+    /// A command that ignores SIGTERM and dies on SIGKILL without its output stream closing: the engine reports the
+    /// exec exited while the collector still waits for the stream.
+    slow_collector: AtomicBool,
     signal_exit_reads: AtomicUsize,
     signal_reply: StdMutex<SignalReply>,
     inspection_exit: StdMutex<Option<i32>>,
@@ -46,6 +53,14 @@ struct RemoteExecution {
     cleanup_ack_only: AtomicBool,
     resource_present: AtomicBool,
     cleanup_attempts: AtomicUsize,
+    sidecar_running: AtomicBool,
+    /// How many inspections of the killed container are answered before the rest hang.
+    stop_answers: AtomicUsize,
+    end_inspections: CancellationToken,
+    /// The exact container ID the event stream reports removed, if any.
+    removal_event_id: StdMutex<Option<String>>,
+    /// Whether the container was still present at each image removal.
+    image_removals: StdMutex<Vec<bool>>,
 }
 
 fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
@@ -56,256 +71,14 @@ impl RemoteExecution {
     fn signal_reply(&self) -> SignalReply {
         *locked(&self.signal_reply)
     }
-}
 
-struct DockerApi {
-    endpoint: String,
-    remote: Arc<RemoteExecution>,
-    stop: CancellationToken,
-    task: Option<JoinHandle<Result<(), FixtureError>>>,
-}
-
-impl Drop for DockerApi {
-    fn drop(&mut self) {
-        self.remote.release.cancel();
-        self.stop.cancel();
+    fn scan_matches(&self) -> bool {
+        matches!(self.signal_reply(), SignalReply::Success) && locked(&self.starting).is_empty()
     }
 }
 
-impl DockerApi {
-    async fn start(signal_reply: SignalReply) -> Result<Self, Box<dyn Error>> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let endpoint = format!("http://{}", listener.local_addr()?);
-        let remote = Arc::new(RemoteExecution {
-            running: AtomicBool::new(false),
-            started: Notify::new(),
-            hold_start: AtomicBool::new(false),
-            start_entered: Notify::new(),
-            allow_start: CancellationToken::new(),
-            release: CancellationToken::new(),
-            lose_stream: CancellationToken::new(),
-            stdout: StdMutex::new(Vec::new()),
-            inspection_observed: Notify::new(),
-            marker_attempts: AtomicUsize::new(0),
-            pid_attempts: AtomicUsize::new(0),
-            exit_during_pid_signal: AtomicBool::new(false),
-            signal_exit_reads: AtomicUsize::new(0),
-            signal_reply: StdMutex::new(signal_reply),
-            inspection_exit: StdMutex::new(None),
-            cleanup_fails: AtomicBool::new(false),
-            cleanup_ack_only: AtomicBool::new(false),
-            resource_present: AtomicBool::new(true),
-            cleanup_attempts: AtomicUsize::new(0),
-        });
-        let stop = CancellationToken::new();
-        let task = tokio::spawn({
-            let remote = remote.clone();
-            let stop = stop.clone();
-            async move {
-                let mut connections = JoinSet::new();
-                loop {
-                    tokio::select! {
-                        _ = stop.cancelled() => break,
-                        accepted = listener.accept() => {
-                            let (stream, _) = accepted?;
-                            connections.spawn(serve(stream, remote.clone()));
-                        }
-                    }
-                }
-                while let Some(result) = connections.join_next().await {
-                    result??;
-                }
-                Ok(())
-            }
-        });
-        Ok(Self {
-            endpoint,
-            remote,
-            stop,
-            task: Some(task),
-        })
-    }
-
-    async fn shutdown(mut self) -> TestResult {
-        self.remote.release.cancel();
-        self.stop.cancel();
-        match self.task.take() {
-            Some(task) => task.await?.map_err(|error| -> Box<dyn Error> { error }),
-            None => Ok(()),
-        }
-    }
-}
-
-async fn read_request(stream: &mut TcpStream) -> Result<(String, serde_json::Value), FixtureError> {
-    let mut bytes = Vec::new();
-    let (header_end, content_len) = loop {
-        let mut chunk = [0; 4096];
-        let count = stream.read(&mut chunk).await?;
-        if count == 0 {
-            return Err("the Docker client must send its request".into());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            let header = String::from_utf8_lossy(&bytes[..end]);
-            let content_len = header
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            break (end + 4, content_len);
-        }
-    };
-    while bytes.len() < header_end + content_len {
-        let mut chunk = [0; 4096];
-        let count = stream.read(&mut chunk).await?;
-        if count == 0 {
-            return Err("the Docker client closed before sending its body".into());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-    }
-    let path = String::from_utf8_lossy(&bytes[..header_end])
-        .split_whitespace()
-        .nth(1)
-        .ok_or("the request line has no path")?
-        .to_string();
-    let body = if content_len == 0 {
-        serde_json::Value::Null
-    } else {
-        serde_json::from_slice(&bytes[header_end..header_end + content_len])?
-    };
-    Ok((path, body))
-}
-
-async fn json_reply(stream: &mut TcpStream, status: &str, body: serde_json::Value) -> Result<(), FixtureError> {
-    let body = serde_json::to_vec(&body)?;
-    let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(header.as_bytes()).await?;
-    stream.write_all(&body).await?;
-    Ok(())
-}
-
-async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<(), FixtureError> {
-    let (path, body) = read_request(&mut stream).await?;
-    let path = path.split('?').next().unwrap_or_default();
-    if path.ends_with("/containers/command-fixture/exec") {
-        let command = body["Cmd"].as_array().ok_or("exec create has no command")?;
-        if command.first().and_then(|value| value.as_str()) == Some("held-command") {
-            return json_reply(&mut stream, "201 Created", serde_json::json!({"Id":"held"})).await;
-        }
-        let is_pid = command.first().and_then(|value| value.as_str()) == Some("kill");
-        if is_pid {
-            remote.pid_attempts.fetch_add(1, Ordering::SeqCst);
-            if remote.exit_during_pid_signal.load(Ordering::SeqCst) {
-                *locked(&remote.inspection_exit) = Some(143);
-                remote.release.cancel();
-            }
-        } else {
-            if !command
-                .iter()
-                .any(|arg| arg.as_str().is_some_and(|arg| arg.contains("/proc/[0-9]*/environ")))
-            {
-                return Err("the marker lookup must read the process environments".into());
-            }
-            remote.marker_attempts.fetch_add(1, Ordering::SeqCst);
-        }
-        match remote.signal_reply() {
-            SignalReply::ApiError => {
-                json_reply(
-                    &mut stream,
-                    "503 Service Unavailable",
-                    serde_json::json!({"message":"signal exec unavailable"}),
-                )
-                .await
-            }
-            _ => json_reply(&mut stream, "201 Created", serde_json::json!({"Id":"signal"})).await,
-        }
-    } else if path.ends_with("/exec/held/start") || path.ends_with("/exec/signal/start") {
-        if path.ends_with("/exec/held/start") && remote.hold_start.load(Ordering::SeqCst) {
-            remote.start_entered.notify_one();
-            remote.allow_start.cancelled().await;
-        }
-        stream
-            .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
-            .await?;
-        if path.ends_with("/exec/held/start") {
-            remote.running.store(true, Ordering::SeqCst);
-            remote.started.notify_one();
-            tokio::select! {
-                _ = remote.release.cancelled() => {},
-                _ = remote.lose_stream.cancelled() => {
-                    drop(stream);
-                    remote.release.cancelled().await;
-                    remote.running.store(false, Ordering::SeqCst);
-                    return Ok(());
-                }
-            }
-            let output = locked(&remote.stdout).clone();
-            if !output.is_empty() {
-                let mut header = vec![1, 0, 0, 0];
-                header.extend_from_slice(&u32::try_from(output.len())?.to_be_bytes());
-                stream.write_all(&header).await?;
-                stream.write_all(&output).await?;
-            }
-            remote.running.store(false, Ordering::SeqCst);
-        } else if matches!(remote.signal_reply(), SignalReply::Success) {
-            remote.release.cancel();
-        }
-        Ok(())
-    } else if path.ends_with("/exec/held/json") {
-        let native_exit = *locked(&remote.inspection_exit);
-        remote.inspection_observed.notify_one();
-        json_reply(
-            &mut stream,
-            "200 OK",
-            serde_json::json!({
-                "ID":"held", "Running":native_exit.is_none() && remote.running.load(Ordering::SeqCst),
-                "Pid":4242, "ExitCode":native_exit.unwrap_or(137),
-            }),
-        )
-        .await
-    } else if path.ends_with("/exec/signal/json") {
-        remote.signal_exit_reads.fetch_add(1, Ordering::SeqCst);
-        json_reply(
-            &mut stream,
-            "200 OK",
-            serde_json::json!({
-                "ID":"signal", "Running":false,
-                "ExitCode":if matches!(remote.signal_reply(), SignalReply::Success) {0} else {1},
-            }),
-        )
-        .await
-    } else if path.ends_with("/containers/command-fixture/json") {
-        if remote.resource_present.load(Ordering::SeqCst) {
-            json_reply(
-                &mut stream,
-                "200 OK",
-                serde_json::json!({
-                    "Id":"command-fixture",
-                    "State":{"Paused":false,"Running":remote.running.load(Ordering::SeqCst)},
-                }),
-            )
-            .await
-        } else {
-            json_reply(
-                &mut stream,
-                "404 Not Found",
-                serde_json::json!({"message":"No such container: command-fixture"}),
-            )
-            .await
-        }
-    } else {
-        Err(format!("unexpected Docker API route: {path}").into())
-    }
-}
-
-fn refused(operation: &'static str) -> DockerError {
+/// The error a fixture engine answers an operation it does not serve with.
+pub(super) fn refused(operation: &'static str) -> DockerError {
     DockerError::Api {
         operation,
         source: bollard::errors::Error::DockerResponseServerError {
@@ -358,7 +131,7 @@ impl DockerEngine for CommandEngine {
     async fn create_container_stopped(&self, _: ContainerRunSpec) -> Result<String, DockerError> {
         Err(refused("create"))
     }
-    async fn list_by_label(&self, _: &str, _: &str) -> Result<Vec<String>, DockerError> {
+    async fn list_by_labels(&self, _: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
         Err(refused("list"))
     }
     async fn remove(&self, _: &str) -> Result<(), DockerError> {
@@ -370,13 +143,21 @@ async fn provider(
     api: &DockerApi,
     client: async_nats::Client,
 ) -> Result<(DockerWorkerProvider, LeaseId), Box<dyn Error>> {
+    provider_with(api, client, Arc::new(CommandEngine(api.remote.clone()))).await
+}
+
+async fn provider_with(
+    api: &DockerApi,
+    client: async_nats::Client,
+    engine: Arc<dyn DockerEngine>,
+) -> Result<(DockerWorkerProvider, LeaseId), Box<dyn Error>> {
     let mut provider = DockerWorkerProvider::new(
-        LocalDockerProvider::new(Arc::new(CommandEngine(api.remote.clone())), "unused".into()),
+        LocalDockerProvider::new(engine, "unused".into()),
         "unused".into(),
         jetstream::new(client),
         "unused".into(),
         "command-fixture".into(),
-        build_oci_client(vec![]),
+        build_oci_client(vec![])?,
         "docker.io".into(),
         None,
         Arc::new(DigestCache::new(8)),
@@ -396,6 +177,7 @@ async fn provider(
             container_id: "command-fixture".into(),
             snapshot_digest: None,
             snapshot_reference: None,
+            checkpoint_image: None,
             memory_mib: 128,
             cpu: 1.0,
             policy_file_path: None,
@@ -413,6 +195,15 @@ async fn detached(
     lease: &LeaseId,
     timeout: u32,
 ) -> Result<ExecutionId, Box<dyn Error>> {
+    detached_process(provider, lease, timeout, None).await
+}
+
+async fn detached_process(
+    provider: &DockerWorkerProvider,
+    lease: &LeaseId,
+    timeout: u32,
+    process: Option<ProcessSpec>,
+) -> Result<ExecutionId, Box<dyn Error>> {
     Ok(provider
         .run_command_for_lease_detached(
             lease,
@@ -426,7 +217,7 @@ async fn detached(
             OutputRetention::Buffer,
             CommandDeadline::Timeout,
             1024,
-            None,
+            process,
         )
         .await?)
 }
@@ -520,16 +311,13 @@ async fn foreground(provider: &DockerWorkerProvider, lease: &LeaseId) -> anyhow:
 }
 
 #[tokio::test]
-async fn foreground_timeout_does_not_claim_completion_when_both_kill_paths_fail() -> TestResult {
+async fn foreground_timeout_does_not_claim_completion_when_the_signal_fails() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::ApiError).await?;
     let (provider, lease) = provider(&api, server.client().await).await?;
     let result = foreground(&provider, &lease).await;
     let still_running = api.remote.running.load(Ordering::SeqCst);
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
+    let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
     let execution = provider
         .executions
         .lock()
@@ -541,13 +329,13 @@ async fn foreground_timeout_does_not_claim_completion_when_both_kill_paths_fail(
     settle_remote(&provider, &lease, &execution, &api).await?;
     api.shutdown().await?;
     assert!(still_running);
-    assert_eq!(attempts, (1, 1));
+    assert_eq!(scans, 1);
     assert!(result.is_err(), "the command may still be running: {result:?}");
     Ok(())
 }
 
 #[tokio::test]
-async fn detached_timeout_does_not_claim_completion_when_both_kill_paths_fail() -> TestResult {
+async fn detached_timeout_does_not_claim_completion_when_the_signal_fails() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::ApiError).await?;
     let (provider, lease) = provider(&api, server.client().await).await?;
@@ -559,14 +347,11 @@ async fn detached_timeout_does_not_claim_completion_when_both_kill_paths_fail() 
     })
     .await?;
     let still_running = api.remote.running.load(Ordering::SeqCst);
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
+    let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
     settle_remote(&provider, &lease, &execution, &api).await?;
     api.shutdown().await?;
     assert!(still_running);
-    assert_eq!(attempts, (1, 1));
+    assert_eq!(scans, 1);
     assert!(
         matches!(polled, Some(PollCommandResponse::Denied(LeaseError::Backend { .. }))),
         "the command may still be running: {polled:?}"
@@ -584,17 +369,14 @@ async fn failed_signal_does_not_report_signaled(reply: SignalReply) -> TestResul
         .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
         .await;
     let still_running = api.remote.running.load(Ordering::SeqCst);
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
-    let signal_exit_reads = api.remote.signal_exit_reads.load(Ordering::SeqCst);
+    let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
     settle_remote(&provider, &lease, &execution, &api).await?;
     api.shutdown().await?;
     assert!(still_running);
-    assert_eq!(attempts, (1, 1));
     if matches!(reply, SignalReply::Nonzero) {
-        assert_eq!(signal_exit_reads, 2, "both signal exit codes were inspected");
+        assert!(scans > 1, "a scan that matches nothing is repeated");
+    } else {
+        assert_eq!(scans, 1);
     }
     assert!(
         matches!(response, KillCommandResponse::Denied(LeaseError::Backend { .. })),
@@ -609,32 +391,67 @@ async fn kill_command_does_not_report_signaled_after_api_failures() -> TestResul
 }
 
 #[tokio::test]
-async fn kill_command_does_not_report_signaled_after_nonzero_kill_exit() -> TestResult {
+async fn kill_command_does_not_report_signaled_when_no_process_appears() -> TestResult {
     failed_signal_does_not_report_signaled(SignalReply::Nonzero).await
 }
 
+/// What Docker and Podman report, in order, after they answer an exec start but before its process exists.
+fn starting_states() -> [(&'static str, VecDeque<serde_json::Value>); 2] {
+    let states = |exit_code: Option<i32>| {
+        [(false, 0), (true, 4242)]
+            .map(|(running, pid)| {
+                serde_json::json!({
+                    "ID":"held", "Running":running, "ExitCode":exit_code, "Pid":pid, "CanRemove":false,
+                })
+            })
+            .into()
+    };
+    [("docker", states(None)), ("podman", states(Some(0)))]
+}
+
+/// A signal sent right after start can scan before the command's process exists (#3625).
 #[tokio::test]
-async fn a_command_that_exits_during_failed_pid_signaling_is_already_completed() -> TestResult {
+async fn kill_waits_for_the_process_of_a_started_exec_to_appear() -> TestResult {
     let server = JetStreamTestServer::start().await;
-    let api = DockerApi::start(SignalReply::Nonzero).await?;
-    let (provider, lease) = provider(&api, server.client().await).await?;
-    let execution = detached(&provider, &lease, 60).await?;
-    api.remote.started.notified().await;
-    api.remote.exit_during_pid_signal.store(true, Ordering::SeqCst);
-    let response = provider
-        .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
-        .await;
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
-    settle_remote(&provider, &lease, &execution, &api).await?;
-    api.shutdown().await?;
-    assert_eq!(attempts, (1, 1));
-    assert!(
-        matches!(response, KillCommandResponse::AlreadyCompleted),
-        "the exact Docker execution exited while its signal command failed: {response:?}"
-    );
+    for (engine, states) in starting_states() {
+        let api = DockerApi::start(SignalReply::Success).await?;
+        *locked(&api.remote.starting) = states;
+        let (provider, lease) = provider(&api, server.client().await).await?;
+        let execution = detached(&provider, &lease, 60).await?;
+        api.remote.started.notified().await;
+        let response = provider
+            .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
+            .await;
+        let signaled = api.remote.release.is_cancelled();
+        let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
+        settle_remote(&provider, &lease, &execution, &api).await?;
+        let shutdown = api.shutdown().await;
+        assert_eq!(response, KillCommandResponse::Signaled, "{engine}");
+        assert!(signaled, "{engine}: the command must not be left running");
+        assert_eq!(
+            scans, 3,
+            "{engine}: two scans before the process exists, one that finds it"
+        );
+        shutdown?;
+    }
+    Ok(())
+}
+
+/// A deadline can pass in the same window; the command must still be killed and reported as timed out (#3625).
+#[tokio::test]
+async fn a_deadline_waits_for_the_process_of_a_started_exec_to_appear() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    for (engine, states) in starting_states() {
+        let api = DockerApi::start(SignalReply::Success).await?;
+        *locked(&api.remote.starting) = states;
+        let (provider, lease) = provider(&api, server.client().await).await?;
+        let result = foreground(&provider, &lease).await;
+        let signaled = api.remote.release.is_cancelled();
+        let shutdown = api.shutdown().await;
+        assert!(signaled, "{engine}: the command must not be left running: {result:?}");
+        assert_eq!(result?.timed_out, CommandTimeoutStatus::TimedOut, "{engine}");
+        shutdown?;
+    }
     Ok(())
 }
 
@@ -648,7 +465,8 @@ async fn kill_waits_for_exec_start_before_signaling_the_command() -> TestResult 
     api.remote.start_entered.notified().await;
     let kill = provider.kill_command_for_lease(&lease, &execution, UnixSignal::Kill);
     tokio::pin!(kill);
-    let early = tokio::time::timeout(Duration::from_millis(500), &mut kill).await;
+    // Longer than the fixed wait kill once had, after which it reported a live command as unknown.
+    let early = tokio::time::timeout(Duration::from_secs(3), &mut kill).await;
     let premature = early.is_ok();
     let early_marker_attempts = api.remote.marker_attempts.load(Ordering::SeqCst);
     api.remote.allow_start.cancel();
@@ -661,6 +479,204 @@ async fn kill_waits_for_exec_start_before_signaling_the_command() -> TestResult 
     assert!(!premature, "a created Docker exec has not started: {response:?}");
     assert_eq!(early_marker_attempts, 0, "an unstarted exec must not be signaled");
     assert!(matches!(response, KillCommandResponse::Signaled));
+    Ok(())
+}
+
+/// On a loaded engine the collector records a killed command seconds after the engine reports its exec exited. The
+/// stop reports the kill the engine confirmed (#3170), and a poll after it agrees that the command ended (#3199).
+#[tokio::test]
+async fn a_poll_after_a_confirmed_sigkill_reports_the_end_before_the_collector_records_it() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    *locked(&api.remote.stdout) = b"late-output-sentinel\n".to_vec();
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let task = retained_task(&provider, &execution).await?;
+    let stopped = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+        .await;
+    let lagging = provider.poll_command_for_lease(&lease, &execution).await;
+    let stopped_again = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+        .await;
+    let collector_pending = !task.is_finished();
+    api.remote.release.cancel();
+    task.join().await;
+    let collected = provider.poll_command_for_lease(&lease, &execution).await;
+    api.shutdown().await?;
+    assert_eq!(
+        stopped,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        }
+    );
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    assert_eq!(
+        lagging,
+        Some(PollCommandResponse::Completed(CommandOutput {
+            exit_code: 137,
+            truncated: OutputTruncation::Truncated,
+            ..Default::default()
+        })),
+        "the command ended and its missing output is marked"
+    );
+    assert_eq!(stopped_again, StopCommandResponse::AlreadyCompleted);
+    assert_eq!(
+        collected,
+        Some(PollCommandResponse::Completed(CommandOutput {
+            exit_code: 137,
+            stdout: b"late-output-sentinel\n".to_vec(),
+            ..Default::default()
+        })),
+        "the collector still records the real output"
+    );
+    Ok(())
+}
+
+/// Clients keep the first completed answer, so a poll that overtakes the collector waits for the output.
+#[tokio::test]
+async fn a_poll_after_a_confirmed_sigkill_waits_for_output_that_is_still_arriving() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    *locked(&api.remote.stdout) = b"late-output-sentinel\n".to_vec();
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    let (polled, ()) = tokio::join!(
+        biased;
+        provider.poll_command_for_lease(&lease, &execution),
+        async { api.remote.release.cancel() }
+    );
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert_eq!(
+        polled,
+        Some(PollCommandResponse::Completed(CommandOutput {
+            exit_code: 137,
+            stdout: b"late-output-sentinel\n".to_vec(),
+            ..Default::default()
+        }))
+    );
+    Ok(())
+}
+
+/// A failed deadline kill leaves the termination in doubt; a later stop that confirms it settles that doubt.
+#[tokio::test]
+async fn a_confirmed_stop_settles_an_earlier_unconfirmed_termination() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 1).await?;
+    wait_uncertain(&provider, &lease, &execution).await?;
+    let task = retained_task(&provider, &execution).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    *locked(&api.remote.signal_reply) = SignalReply::Success;
+    let stopped = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+        .await;
+    let polled = provider.poll_command_for_lease(&lease, &execution).await;
+    let collector_pending = !task.is_finished();
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert_eq!(
+        stopped,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        }
+    );
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    assert!(
+        matches!(&polled, Some(PollCommandResponse::Completed(output)) if output.exit_code == 137),
+        "stop and poll must agree that the command ended: {polled:?}"
+    );
+    Ok(())
+}
+
+/// The command's deadline can fire, and fail to confirm a kill, while the collector of a killed command still lags.
+#[tokio::test]
+async fn a_late_termination_doubt_does_not_undo_a_confirmed_exit() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    DockerWorkerProvider::record_uncertainty(&provider.executions, &execution, "late doubt".into()).await;
+    let polled = provider.poll_command_for_lease(&lease, &execution).await;
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert!(
+        matches!(&polled, Some(PollCommandResponse::Completed(output)) if output.exit_code == 137),
+        "a confirmed exit stays confirmed: {polled:?}"
+    );
+    Ok(())
+}
+
+/// The collector records its error shortly before its task ends, and a kill can be confirmed in between.
+#[tokio::test]
+async fn a_confirmed_exit_keeps_the_error_of_a_collector_that_is_still_ending() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let lost = Err(anyhow::anyhow!("output stream lost"));
+    DockerWorkerProvider::record_command_result(&provider.executions, &lease, &execution, &lost).await;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    let polled = provider.poll_command_for_lease(&lease, &execution).await;
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert!(
+        matches!(&polled, Some(PollCommandResponse::Denied(LeaseError::Backend { message })) if message == "output stream lost"),
+        "the lost output must stay visible: {polled:?}"
+    );
+    Ok(())
+}
+
+/// A killed process is neither listed as running nor handed to a new start of its name while its output is pending.
+#[tokio::test]
+async fn a_confirmed_kill_ends_a_named_process_before_the_collector_records_it() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let spec = ProcessSpec {
+        name: Some(ProcessName::new("server")?),
+        readiness: None,
+    };
+    let first = detached_process(&provider, &lease, 60, Some(spec.clone())).await?;
+    api.remote.started.notified().await;
+    let task = retained_task(&provider, &first).await?;
+    let kill = provider.kill_command_for_lease(&lease, &first, UnixSignal::Kill).await;
+    let listed = provider.list_processes_for_lease(&lease).await;
+    let second = detached_process(&provider, &lease, 60, Some(spec)).await?;
+    let collector_pending = !task.is_finished();
+    provider.cancel(&lease).await?;
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    let ListProcessesResponse::Processes { processes } = listed else {
+        return Err("the lease lists its processes".into());
+    };
+    assert_eq!(
+        processes.into_iter().map(|process| process.state).collect::<Vec<_>>(),
+        [ProcessState::Exited { exit_code: 137 }]
+    );
+    assert_ne!(first, second, "a start of the name must not reuse the killed process");
     Ok(())
 }
 
@@ -747,7 +763,6 @@ async fn delayed_collection_preserves_an_already_exited_native_status() -> TestR
         api.remote.release.cancel();
         was_held
     });
-    let pid_attempts = api.remote.pid_attempts.load(Ordering::SeqCst);
     api.shutdown().await?;
     assert!(
         stream_was_delayed,
@@ -757,7 +772,6 @@ async fn delayed_collection_preserves_an_already_exited_native_status() -> TestR
     assert_eq!(output.exit_code, 124);
     assert_eq!(output.timed_out, CommandTimeoutStatus::WithinDeadline);
     assert_eq!(output.stdout, b"late-output-sentinel\n");
-    assert_eq!(pid_attempts, 0);
     Ok(())
 }
 
@@ -839,3 +853,31 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     assert!(forgotten && absent && task.is_finished());
     Ok(())
 }
+
+/// A worker that drops a request before writing it (#3194) must not fail the fixture's shutdown.
+#[tokio::test]
+async fn the_fake_api_accepts_a_client_that_hangs_up_before_its_request() -> TestResult {
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let address = api.endpoint.trim_start_matches("http://").to_string();
+    drop(TcpStream::connect(&address).await?);
+    // The fixture accepts in order, so an answer on a later connection means it took the dropped one too.
+    let mut later = TcpStream::connect(&address).await?;
+    later
+        .write_all(b"GET /v1.47/info HTTP/1.1\r\nHost: fixture\r\n\r\n")
+        .await?;
+    let mut answer = Vec::new();
+    later.read_to_end(&mut answer).await?;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    api.shutdown().await
+}
+
+mod checkpoint_probe_tests;
+mod cpu_limit_tests;
+mod docker_api;
+mod guest_platform_tests;
+mod targeted_cleanup_tests;
+mod teardown_tests;

@@ -8,6 +8,7 @@ use trogon_sandbox_protocol::COMMITTED_POLICY_BUCKET;
 
 use crate::constants::DEFAULT_COMMIT_ATTEMPTS;
 use crate::stored_policy::StoredPolicy;
+use crate::when_missing::WhenMissing;
 use crate::{BackendError, CommittedPolicy, CommittedPolicyStore, CommittedPolicyWriter, PolicyStoreError};
 
 /// Committed policies in a NATS KV bucket, one key per tenant and lease.
@@ -53,6 +54,45 @@ impl NatsKvCommittedPolicies {
         let entry = self.kv.entry(key).await.map_err(BackendError::new)?;
         Ok(entry.filter(|entry| matches!(entry.operation, kv::Operation::Put)))
     }
+
+    /// Commits `references` for the lease; `missing` decides what happens when it has no record.
+    async fn write(
+        &self,
+        tenant: &TenantId,
+        lease: &LeaseId,
+        references: HashSet<PullSecretId>,
+        missing: WhenMissing,
+    ) -> Result<u64, PolicyStoreError> {
+        let key = Self::key(tenant, lease);
+        for _ in 0..self.commit_attempts {
+            let current = self.live_entry(&key).await?;
+            let (revision, sequence) = match &current {
+                Some(entry) => {
+                    let committed = serde_json::from_slice::<StoredPolicy>(&entry.value)?.into_committed();
+                    if committed.references == references {
+                        return Ok(committed.revision);
+                    }
+                    (committed.revision + 1, Some(entry.revision))
+                }
+                None if missing == WhenMissing::Create => (1, None),
+                None => return Err(PolicyStoreError::NotCommitted),
+            };
+            let mut names: Vec<PullSecretId> = references.iter().cloned().collect();
+            names.sort();
+            let payload = Bytes::from(serde_json::to_vec(&StoredPolicy {
+                revision,
+                references: names,
+            })?);
+            let written = match sequence {
+                Some(sequence) => self.kv.update(&key, payload, sequence).await.is_ok(),
+                None => self.kv.create(&key, payload).await.is_ok(),
+            };
+            if written {
+                return Ok(revision);
+            }
+        }
+        Err(PolicyStoreError::Contended)
+    }
 }
 
 #[async_trait]
@@ -75,34 +115,16 @@ impl CommittedPolicyWriter for NatsKvCommittedPolicies {
         lease: &LeaseId,
         references: HashSet<PullSecretId>,
     ) -> Result<u64, PolicyStoreError> {
-        let key = Self::key(tenant, lease);
-        for _ in 0..self.commit_attempts {
-            let current = self.live_entry(&key).await?;
-            let (revision, sequence) = match &current {
-                Some(entry) => {
-                    let committed = serde_json::from_slice::<StoredPolicy>(&entry.value)?.into_committed();
-                    if committed.references == references {
-                        return Ok(committed.revision);
-                    }
-                    (committed.revision + 1, Some(entry.revision))
-                }
-                None => (1, None),
-            };
-            let mut names: Vec<PullSecretId> = references.iter().cloned().collect();
-            names.sort();
-            let payload = Bytes::from(serde_json::to_vec(&StoredPolicy {
-                revision,
-                references: names,
-            })?);
-            let written = match sequence {
-                Some(sequence) => self.kv.update(&key, payload, sequence).await.is_ok(),
-                None => self.kv.create(&key, payload).await.is_ok(),
-            };
-            if written {
-                return Ok(revision);
-            }
-        }
-        Err(PolicyStoreError::Contended)
+        self.write(tenant, lease, references, WhenMissing::Create).await
+    }
+
+    async fn amend(
+        &self,
+        tenant: &TenantId,
+        lease: &LeaseId,
+        references: HashSet<PullSecretId>,
+    ) -> Result<u64, PolicyStoreError> {
+        self.write(tenant, lease, references, WhenMissing::Refuse).await
     }
 
     async fn revoke(&self, tenant: &TenantId, lease: &LeaseId) -> Result<(), PolicyStoreError> {

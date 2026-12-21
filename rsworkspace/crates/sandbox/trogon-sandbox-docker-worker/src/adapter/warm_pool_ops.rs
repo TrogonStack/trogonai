@@ -1,3 +1,6 @@
+use super::deferred_removal::{self, Removal};
+use super::disposal_deadline;
+use super::removal_queue::EngineEvent;
 use super::*;
 
 impl DockerWorkerProvider {
@@ -56,8 +59,14 @@ impl DockerWorkerProvider {
             exposed_ports: vec![],
             hardening: self.inner.hardening().clone(),
             disk_mib: None,
-            labels: self.inner.owner_labels("warm", None),
+            labels: self.inner.owner_labels("warm", None, None),
         };
+        // The warm image is the operator's configured default, not a tenant's choice.
+        self.inner
+            .engine()
+            .ensure_image(&run_spec.image)
+            .await
+            .context("warm image pull failed")?;
         let container_id = self
             .inner
             .engine()
@@ -71,7 +80,7 @@ impl DockerWorkerProvider {
             &warm_lease,
             &registration,
             &container_id,
-            self.inner.owner_labels("warm", None),
+            self.inner.owner_labels("warm", None, None),
             memory_mib,
             cpu,
             Some(digest.clone()),
@@ -194,8 +203,7 @@ impl DockerWorkerProvider {
                 self.kill_evicted(evicted).await;
                 // The returned container covers one slot; a cold first lease
                 // leaves the rest of the digest's pool empty.
-                self.refill_warm_pool(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
                 Ok(())
             }
             Err(e) => {
@@ -205,9 +213,41 @@ impl DockerWorkerProvider {
                     "warm pool reset failed, falling back to destroy-and-recreate"
                 );
                 self.teardown_container(lease_id, container_id, None).await?;
-                self.refill_warm_pool(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
                 Ok(())
+            }
+        }
+    }
+
+    /// Asks the warm-pool refiller to top `digest`'s pool up, without waiting
+    /// for the containers to start. See [`warm_pool_refills`].
+    pub(super) fn request_warm_pool_refill(
+        &self,
+        digest: Digest,
+        reference: OciArtifactRef,
+        memory_mib: u32,
+        cpu: f32,
+    ) {
+        self.warm_pool_refills.request(
+            digest,
+            warm_pool_refills::RefillRequest {
+                reference,
+                memory_mib,
+                cpu,
+            },
+        );
+    }
+
+    /// Runs requested refills until `cancel` fires.
+    pub async fn run_warm_pool_refills(&self, cancel: &tokio_util::sync::CancellationToken) {
+        loop {
+            let batch = tokio::select! {
+                _ = cancel.cancelled() => return,
+                batch = self.warm_pool_refills.next_batch() => batch,
+            };
+            for (digest, request) in batch {
+                self.refill_warm_pool(digest, request.reference, request.memory_mib, request.cpu)
+                    .await;
             }
         }
     }
@@ -288,6 +328,41 @@ impl DockerWorkerProvider {
         container_id: &str,
         sidecar_id: Option<&str>,
     ) -> anyhow::Result<()> {
+        self.teardown_container_with(lease_id, container_id, sidecar_id, Removal::Confirm)
+            .await
+    }
+
+    /// Kills `container_id` and its sidecar and, by `removal`, waits for the
+    /// container to disappear or only for both to stop. See [`Removal`]. A
+    /// teardown that succeeds leaves the container marked as tearing down; the
+    /// caller clears the mark once it has retired the lease. A failed teardown
+    /// clears its mark because the lease stays active.
+    pub(super) async fn teardown_container_with(
+        &self,
+        lease_id: &LeaseId,
+        container_id: &str,
+        sidecar_id: Option<&str>,
+        removal: Removal,
+    ) -> anyhow::Result<()> {
+        self.tearing_down.lock().await.insert(container_id.to_owned());
+        let result = self
+            .teardown_container_marked(lease_id, container_id, sidecar_id, removal)
+            .await;
+        // Keep the mark until the lease is retired: clearing it earlier lets
+        // the exit watcher report an intentional teardown as a crash.
+        if result.is_err() {
+            self.tearing_down.lock().await.remove(container_id);
+        }
+        result
+    }
+
+    async fn teardown_container_marked(
+        &self,
+        lease_id: &LeaseId,
+        container_id: &str,
+        sidecar_id: Option<&str>,
+        removal: Removal,
+    ) -> anyhow::Result<()> {
         let lifecycle = Arc::new(NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id)));
         self.tracking.forget(lease_id.as_str());
         self.inotify_missing.forget(lease_id.as_str());
@@ -298,6 +373,16 @@ impl DockerWorkerProvider {
             warn!(lease_id = %lease_id, error = %e, "egress sidecar teardown failed");
         }
         self.inner.tear_down(container_id, Some(lifecycle.as_ref())).await?;
+        if removal == Removal::Defer {
+            // Docker is already removing the sidecar too, so it is only waited
+            // for, not removed again. Until both have stopped the lease stays
+            // held, and a retried cleanup kills them again.
+            for id in std::iter::once(container_id).chain(sidecar_id) {
+                deferred_removal::confirm_stopped(&self.docker, id, disposal_deadline::removal_wait_limit()).await?;
+            }
+            self.finish_removal_in_background(lease_id, container_id).await;
+            return Ok(());
+        }
         self.confirm_container_absence(container_id).await?;
         self.native_custody.lock().await.remove(container_id);
 
@@ -316,30 +401,73 @@ impl DockerWorkerProvider {
         Ok(())
     }
 
-    pub(super) async fn confirm_container_absence(&self, container_id: &str) -> anyhow::Result<()> {
-        let confirmation = async {
-            loop {
-                match self.docker.inspect_container(container_id, None).await {
-                    Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
-                    Ok(container) => {
-                        anyhow::ensure!(
-                            container.id.as_deref() == Some(container_id),
-                            "container cleanup inspection returned another identity"
-                        );
-                    }
-                    Err(error) => {
-                        return Err(anyhow::Error::new(error).context("container absence could not be confirmed"));
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        };
-        tokio::time::timeout(CONTAINER_DISPOSAL_TIMEOUT, confirmation)
+    /// Waits for a stopped container to disappear, then drops its custody
+    /// entry and checkpoint image and unmounts its FUSE handles, without
+    /// holding up the cleanup reply. A container that never disappears keeps
+    /// its custody entry, and its FUSE handles are unmounted anyway: nothing
+    /// runs in it to use them.
+    async fn finish_removal_in_background(&self, lease_id: &LeaseId, container_id: &str) {
+        let handles = self
+            .fuse_handles
+            .lock()
             .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "container {container_id} cleanup was accepted, but exact resource absence is unconfirmed"
-                )
-            })?
+            .remove(lease_id.as_str())
+            .unwrap_or_default();
+        // Docker refuses to delete an image while a stopped container uses it,
+        // and the caller releases the lease's own hold before the container is gone.
+        let checkpoint_image = self
+            .active
+            .lock()
+            .await
+            .get(lease_id.as_str())
+            .and_then(|active| active.checkpoint_image.clone());
+        let docker = self.docker.clone();
+        let custody = Arc::clone(&self.native_custody);
+        let lease_id = lease_id.clone();
+        let container_id = container_id.to_owned();
+        tokio::spawn(async move {
+            if deferred_removal::wait_until_absent(&docker, &container_id, DEFERRED_REMOVAL_TIMEOUT).await {
+                custody.lock().await.remove(&container_id);
+            } else {
+                warn!(
+                    lease_id = %lease_id,
+                    container_id = %container_id,
+                    "stopped container was not removed in time; its custody entry stays"
+                );
+            }
+            drop(checkpoint_image);
+            for handle in handles {
+                if let Err(e) = handle.unmount().await {
+                    warn!(lease_id = %lease_id, error = %e, "fuse unmount failed after deferred removal");
+                }
+            }
+        });
+    }
+
+    pub(super) async fn confirm_container_absence(&self, container_id: &str) -> anyhow::Result<()> {
+        self.removals
+            .wait_until_absent(
+                container_id,
+                || deferred_removal::absent(&self.docker, container_id),
+                || self.engine_events(),
+            )
+            .await
+    }
+
+    /// The engine's container events from now on, for this worker's containers and all others.
+    fn engine_events(&self) -> impl futures::Stream<Item = anyhow::Result<EngineEvent>> {
+        let filters = HashMap::from([("type", vec!["container"])]);
+        let options = bollard::query_parameters::EventsOptionsBuilder::new()
+            .filters(&filters)
+            .build();
+        self.docker.events(Some(options)).map(|event| {
+            let event = event?;
+            Ok(match event.action.as_deref() {
+                // Docker reports a removal as `destroy`, Podman as `remove`. Only the exact actor ID can confirm a
+                // wait; an event without one still shows the engine is removing containers.
+                Some("destroy" | "remove") => EngineEvent::Removed(event.actor.and_then(|actor| actor.id)),
+                _ => EngineEvent::Other,
+            })
+        })
     }
 }

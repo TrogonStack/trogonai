@@ -1,0 +1,88 @@
+nameOverride: ""
+fullnameOverride: ""
+
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogonai-board
+  tag: ""
+  digest: ""
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+board:
+  tenant: ""
+  nats:
+    url: ""
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+  oidc:
+    issuer: ""
+    audience: ""
+  signIn:
+    # Empty preserves automatic direct OIDC when all client settings are present.
+    # Use trusted-proxy with publicUrl and the issuer and audience above.
+    mode: ""
+    publicUrl: ""
+    clientId: ""
+    clientSecret:
+      existingSecret: ""
+      key: client-secret
+    sessionLifetimeSeconds: 28800
+    # Optional: client_secret_basic or client_secret_post, to match how the client is registered.
+    tokenAuthMethod: ""
+  spicedb:
+    endpoint: ""
+    tokenSecret:
+      name: ""
+      key: token
+    caSecret:
+      name: ""
+      key: ca.crt
+  watcherNatsPrefixes:
+    - board.watchers.targets
+  watcherPrivateHttpOrigins: []
+  auditProject: ""
+  telemetry:
+    otlpMetricsEndpoint: ""
+
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/board/nats-tls
+
+podAnnotations: {}
+podLabels: {}
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+extraContainers: []
+
+service:
+  port: 8080
+
+containerPort: 8080
+terminationGracePeriodSeconds: 60
+logFilter: info
+
+serviceAccount:
+  create: true
+  name: ""
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecretName: ""
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

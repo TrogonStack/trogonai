@@ -1,0 +1,213 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use async_nats::{Client, Message};
+use buffa::{Message as _, MessageField};
+use buffa_types::google::protobuf::{Any, Duration};
+use trogon_decider_nats_server::constants::{
+    CONTENT_TYPE_HEADER, NATS_SERVICE_ERROR_CODE_HEADER, NATS_SERVICE_ERROR_HEADER, PROTOBUF_CONTENT_TYPE,
+};
+use trogon_decider_nats_server::{SubjectPrefix, find_detail};
+use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_scheduler::command_host::{ScheduleCommandHost, SubjectAccess};
+use trogon_scheduler::v1::delivery::nats_message::{LatestFromSubject, Source};
+use trogon_scheduler::{ScheduleOwner, connect_store, v1};
+use trogonai_proto::content::v1alpha1::Content;
+use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
+use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use uuid::Uuid;
+
+#[path = "support/nats.rs"]
+mod nats;
+
+const ALICE: &str = "scheduler.agent.alice.DeciderService.Decide";
+const BOB: &str = "scheduler.agent.bob.DeciderService.Decide";
+
+fn request<C: buffa::Message + buffa::MessageName>(command: C) -> DecideRequest {
+    DecideRequest {
+        command: MessageField::some(Any::pack(&command, C::TYPE_URL)),
+        command_id: Some(Uuid::new_v4().to_string()),
+        expected_revision: None,
+    }
+}
+
+fn create(id: &str, subject: &str, sample: Option<&str>) -> DecideRequest {
+    request(v1::CreateSchedule {
+        schedule_id: id.to_owned(),
+        status: MessageField::some(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Scheduled {}.into()),
+        }),
+        schedule: MessageField::some(v1::Schedule {
+            kind: Some(
+                v1::schedule::Every {
+                    every: MessageField::some(Duration {
+                        seconds: 60,
+                        ..Default::default()
+                    }),
+                    starts_at: MessageField::none(),
+                }
+                .into(),
+            ),
+            ..Default::default()
+        }),
+        delivery: MessageField::some(v1::Delivery {
+            kind: Some(
+                v1::delivery::NatsMessage {
+                    subject: subject.to_owned(),
+                    ttl: MessageField::none(),
+                    source: sample.map_or_else(MessageField::none, |subject| {
+                        MessageField::some(Source {
+                            kind: Some(
+                                LatestFromSubject {
+                                    subject: subject.to_owned(),
+                                }
+                                .into(),
+                            ),
+                        })
+                    }),
+                }
+                .into(),
+            ),
+        }),
+        message: MessageField::some(v1::Message {
+            content: MessageField::some(Content {
+                content_type: "application/json".to_owned(),
+                data: b"{}".to_vec(),
+            }),
+            headers: Vec::new(),
+        }),
+    })
+}
+
+async fn send(client: &Client, subject: &'static str, input: &DecideRequest) -> Message {
+    client.request(subject, input.encode_to_vec().into()).await.unwrap()
+}
+
+fn accepted(reply: Message) -> DecideResponse {
+    let headers = reply.headers.unwrap();
+    assert_eq!(
+        headers.get(CONTENT_TYPE_HEADER).unwrap().as_str(),
+        PROTOBUF_CONTENT_TYPE
+    );
+    assert!(headers.get(NATS_SERVICE_ERROR_CODE_HEADER).is_none(), "{headers:?}");
+    DecideResponse::decode_from_slice(&reply.payload).unwrap()
+}
+
+fn refused(reply: Message, expected: Code) -> ErrorInfo {
+    let status = Status::decode_from_slice(&reply.payload).unwrap();
+    assert_eq!(status.code, expected as i32, "{status:?}");
+    let headers = reply.headers.unwrap();
+    assert_eq!(
+        headers.get(NATS_SERVICE_ERROR_CODE_HEADER).unwrap().as_str(),
+        status.code.to_string()
+    );
+    assert_eq!(headers.get(NATS_SERVICE_ERROR_HEADER).unwrap().as_str(), status.message);
+    find_detail::<ErrorInfo>(&status).unwrap()
+}
+
+#[tokio::test]
+async fn nats_commands_require_ownership_and_replay_the_original_acceptance() {
+    let (_server, client) = nats::start().await;
+    let store = connect_store(client.clone()).await.unwrap();
+    let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new("alice").unwrap());
+    let id = ScheduleOwner::from_principal(&principal).schedule_id(17);
+    let schedule_id = id.to_string();
+    let host = ScheduleCommandHost::subscribe(
+        client.clone(),
+        SubjectPrefix::new("scheduler").unwrap(),
+        store.event_store.clone(),
+        |principal, access| match access {
+            SubjectAccess::Deliver(route) => route.as_str() == format!("{}.due", principal.id()),
+            SubjectAccess::Sample(subject) => subject.as_str() == format!("{}.source", principal.id()),
+        },
+    )
+    .await
+    .unwrap();
+    let task = tokio::spawn(host.serve());
+    client.flush().await.unwrap();
+    let malformed = client
+        .request("scheduler.unknown.alice.DeciderService.Decide", vec![0xff].into())
+        .await
+        .unwrap();
+    refused(malformed, Code::UNAUTHENTICATED);
+    refused(
+        client.request(ALICE, vec![0xff].into()).await.unwrap(),
+        Code::INVALID_ARGUMENT,
+    );
+    let forbidden = Code::PERMISSION_DENIED;
+    refused(
+        send(&client, BOB, &create(&schedule_id, "bob.due", None)).await,
+        forbidden,
+    );
+    refused(
+        send(&client, ALICE, &create(&schedule_id, "bob.due", None)).await,
+        forbidden,
+    );
+    refused(
+        send(&client, ALICE, &create(&schedule_id, "alice.due", Some("bob.source"))).await,
+        forbidden,
+    );
+    let initial = create(&schedule_id, "alice.due", Some("alice.source"));
+    let created = accepted(send(&client, ALICE, &initial).await);
+    assert_eq!(created.events.len(), 1);
+    let mut changed = create(&schedule_id, "alice.due", None);
+    changed.command_id.clone_from(&initial.command_id);
+    refused(send(&client, ALICE, &changed).await, Code::INVALID_ARGUMENT);
+    let duplicate = create(&schedule_id, "alice.due", None);
+    let rejection = refused(send(&client, ALICE, &duplicate).await, Code::FAILED_PRECONDITION);
+    assert_eq!(rejection.domain, "scheduler.schedules");
+    assert_eq!(rejection.reason, "SCHEDULE_ALREADY_EXISTS");
+
+    let pause = request(v1::PauseSchedule {
+        schedule_id: schedule_id.clone(),
+    });
+    let resume = request(v1::ResumeSchedule {
+        schedule_id: schedule_id.clone(),
+    });
+    let remove = request(v1::RemoveSchedule { schedule_id });
+    let mut invalid = pause.clone();
+    invalid.expected_revision = Some(0);
+    refused(send(&client, ALICE, &invalid).await, Code::INVALID_ARGUMENT);
+    for input in [&pause, &resume, &remove, &initial] {
+        refused(send(&client, BOB, input).await, forbidden);
+    }
+    let mut ahead = pause.clone();
+    ahead.expected_revision = Some(created.stream_position + 1);
+    refused(send(&client, ALICE, &ahead).await, Code::INVALID_ARGUMENT);
+    let paused = accepted(send(&client, ALICE, &pause).await);
+    let mut stale = resume.clone();
+    stale.expected_revision = Some(created.stream_position);
+    refused(send(&client, ALICE, &stale).await, Code::ABORTED);
+    let resumed = accepted(send(&client, ALICE, &resume).await);
+    assert_eq!(accepted(send(&client, ALICE, &pause).await), paused);
+    let removed = accepted(send(&client, ALICE, &remove).await);
+    let history = store
+        .event_store
+        .read_stream(ReadStreamRequest {
+            stream_id: &id,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .unwrap();
+    assert_eq!(history.events.len(), 4);
+    for ((input, original), recorded) in [
+        (&initial, created),
+        (&pause, paused),
+        (&resume, resumed),
+        (&remove, removed),
+    ]
+    .into_iter()
+    .zip(&history.events)
+    {
+        assert_eq!(original.events[0].id, recorded.event.id.to_string());
+        assert_eq!(
+            original.events[0].event.value.as_ref(),
+            recorded.event.content.as_slice()
+        );
+        assert_eq!(original.stream_position, recorded.stream_position.as_u64());
+        assert_eq!(accepted(send(&client, ALICE, input).await), original);
+    }
+    task.abort();
+}
+
+#[path = "command_host/queries_tests.rs"]
+mod queries_tests;

@@ -9,26 +9,23 @@ impl BrokerCore {
                 return;
             }
         };
+        tokio::join!(
+            self.reconcile_expiration_records(&records),
+            self.reconcile_worker_terminal_receipts(&records)
+        );
+    }
+
+    async fn reconcile_expiration_records(&self, records: &[LeaseRecord]) {
         for indexed in records {
             let Some(attempt) = indexed.dispatch_attempt.as_ref() else {
                 continue;
             };
-            let record = match self
+            let mut record = match self
                 .idempotency
                 .get_attempt(&indexed.tenant, &attempt.idempotency_key)
                 .await
             {
-                Ok(Some(current))
-                    if current.lease_id == indexed.lease_id
-                        && current.worker_id == indexed.worker_id
-                        && current.dispatch_attempt.as_ref().is_some_and(|durable| {
-                            durable.id == attempt.id
-                                && durable.idempotency_key == attempt.idempotency_key
-                                && durable.accounting == attempt.accounting
-                        }) =>
-                {
-                    current
-                }
+                Ok(Some(current)) if super::terminal::same_assignment(indexed, &current) => current,
                 Err(error) => {
                     warn!(lease_id = %indexed.lease_id, %error, "lease reconciliation journal unavailable");
                     continue;
@@ -38,12 +35,19 @@ impl BrokerCore {
                     continue;
                 }
             };
-            if indexed != record
-                && let Err(error) = self.active_leases.put(&record).await
-            {
-                warn!(%error, "lease index reconciliation failed");
+            record.last_activity_at = record.last_activity_at.max(indexed.last_activity_at);
+            match self.active_leases.replace_if_unchanged(indexed, &record).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    warn!(%error, "lease index reconciliation failed");
+                    continue;
+                }
             }
             if record.status == LeaseStatus::Released {
+                if let Err(error) = self.finish_targeted_usage(&record).await {
+                    warn!(lease_id = %record.lease_id, %error, "terminal usage reconciliation failed");
+                }
                 // A delayed claim can commit after cleanup if its admitting broker crashes.
                 for mount in record.spec.drives() {
                     if let Err(error) = self.drive_store.release_claim(&mount.drive_id, &record.lease_id).await {

@@ -1,7 +1,9 @@
 //! Sandbox protocol behavior built on the validated contract types: subject and key builders, dispatch
-//! authentication, attempt ledgers, policy evaluation, redaction, and sequencing.
+//! authentication, attempt ledgers, the targeted serve loop and lifecycle events workers share, policy evaluation,
+//! redaction, and sequencing.
 
 mod activity_signal;
+mod adoption;
 mod attempt_ledger;
 mod attempt_ledger_error;
 mod attempt_ledger_storage;
@@ -23,6 +25,7 @@ mod capped_output;
 mod capture_mask_error;
 mod classified;
 mod classify_subject;
+mod cleanup_authority;
 mod cleanup_state;
 mod command_exit;
 mod command_exit_error;
@@ -32,11 +35,13 @@ mod constants;
 mod context_verified_subscriber;
 mod conventional_aws_pair;
 mod conventional_aws_pairing;
+mod covered_entry;
 mod credential_references;
 mod deny_reason_lookup;
 mod destination_matching;
 mod detached_exit;
 mod dispatch_auth_error;
+mod dispatch_auth_refusal;
 mod dispatch_decode_error;
 mod dispatch_envelope;
 mod dispatch_fence;
@@ -69,6 +74,7 @@ mod exec_cwd;
 mod extract_error;
 mod extract_kind;
 mod extract_masking;
+mod failed_launch_records;
 mod file_not_found_error;
 mod file_op_class;
 mod file_op_reply;
@@ -85,9 +91,11 @@ mod glob_units;
 mod group_one_undefined_error;
 mod guest_capture_error;
 mod guest_exec;
+mod guest_unsupported_error;
 mod handoff_error;
 mod heartbeat;
 mod held_lease;
+mod held_lease_count;
 mod illegal_transition_error;
 mod inject_scope_matching;
 mod js_regex;
@@ -98,13 +106,18 @@ mod jwt_mask;
 mod jwt_mask_error;
 mod jwt_structure;
 mod kv_key;
+mod launch_failure;
 mod lease_epoch_assignment;
 mod lease_error_subject;
 mod ledger_authority_host;
+mod ledger_failure;
 mod lifecycle_emitter;
+mod lifecycle_publish_error;
 mod lifecycle_subject;
 mod literal_path_ext;
 mod loopback;
+mod lost_backend;
+mod lost_lease_reports;
 mod mach_service_match;
 mod mask_plan;
 mod masked_claim;
@@ -125,10 +138,13 @@ mod output_join;
 mod phase_timer;
 mod platform_matching;
 mod privileged_unsupported_error;
+mod profile_satisfies;
 mod provider;
 mod provider_error;
 mod provider_phases;
 mod proxy_routing;
+mod publish_lifecycle;
+mod publish_reply;
 mod purge_outcome;
 mod read_file_error;
 mod read_file_response;
@@ -137,10 +153,13 @@ mod redaction_set;
 mod redispatch_guard;
 mod registry_entry;
 mod registry_handoff;
+mod reject_unsupported_guest;
 mod reject_unsupported_privileged;
+mod reject_unsupported_resources;
 mod request_rule_matching;
 mod request_site;
 mod request_summary;
+mod resource_unsupported_error;
 mod response_header_matching;
 mod restore_verdict;
 mod run_phase;
@@ -150,20 +169,26 @@ mod sentinel;
 mod sentinel_registry;
 mod sentinel_registry_captures;
 mod sentinel_registry_jwt;
+mod serve_targeted;
 mod signed_subject;
+mod sized_resource;
 mod snapshot_error;
 mod snapshot_repository;
 mod standard_deny_reason;
 mod stdin_admit;
 mod stdin_sequencer;
 mod stdin_write;
+mod store_lifecycle;
 mod stream_redactor;
 mod strip_rule;
 pub mod subjects;
 mod subscribe_verified;
 mod substrate_size_class_selection;
+mod targeted_host;
 mod terminal_frames;
 mod terminal_limits;
+pub mod terminal_receipt;
+mod terminal_replay_bytes_error;
 mod terminal_replay_ring;
 mod thaw_outcome;
 mod tls_trust;
@@ -174,8 +199,10 @@ mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
 mod verified_verb_scope;
+mod with_lifecycle;
 
 pub use activity_signal::ActivitySignal;
+pub use adoption::Adoption;
 pub use attempt_ledger::AttemptLedger;
 pub use attempt_ledger_error::AttemptLedgerError;
 pub use attempt_phase::AttemptPhase;
@@ -196,6 +223,7 @@ pub use capped_output::CappedOutput;
 pub use capture_mask_error::CaptureMaskError;
 pub use classified::Classified;
 pub use classify_subject::classify_subject;
+pub use cleanup_authority::{answer_signed_cleanup, cleanup_authority, refused_cleanup};
 pub use cleanup_state::CleanupState;
 pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,
@@ -209,8 +237,10 @@ pub use constants::{
     ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
 };
 pub use constants::{
-    COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
-    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE,
+    CELESTO_CLEANUP_REPLY_TIMEOUT, COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE,
+    DEFAULT_PARTITION_AFTER, DISPATCH_AUTH_REFUSAL, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY,
+    INVALID_CLEANUP_SCOPE, LEASE_DELETE_REPLY_TIMEOUT, MAX_CUSTODY_ATTEMPTS, MAX_LEASES_PER_REQUEST,
+    MAX_LOST_PER_REQUEST, MIN_LEASE_AGE, VIRTAX_CLEANUP_REPLY_TIMEOUT, WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -218,6 +248,7 @@ pub use conventional_aws_pairing::{
     CONVENTIONAL_AWS_ACCESS_KEY_ID, CONVENTIONAL_AWS_SECRET_ACCESS_KEY, CONVENTIONAL_AWS_SESSION_TOKEN,
     conventional_aws_pair,
 };
+pub use covered_entry::CoveredEntry;
 pub use credential_references::{COMMITTED_POLICY_BUCKET, credential_references};
 pub use deny_reason_lookup::{denied_domain_reason, deny_list_reason, explain_denied_destination};
 pub use destination_matching::{
@@ -225,6 +256,7 @@ pub use destination_matching::{
 };
 pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
+pub use dispatch_auth_refusal::DispatchAuthRefusal;
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
 pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
@@ -255,6 +287,7 @@ pub use exec_cwd::{join_relative_cwd, resolve_exec_cwd};
 pub use extract_error::ExtractError;
 pub use extract_kind::ExtractKind;
 pub use extract_masking::{mask_extract, plan_extract};
+pub use failed_launch_records::{FailedLaunchRecords, failed_launch_retry, settle_failed_launch};
 pub use file_not_found_error::FileNotFoundError;
 pub use file_op_class::FileOpClass;
 pub use file_op_reply::{encode_file_op_response_within, file_op_token, unsupported_file_op_response};
@@ -272,9 +305,11 @@ pub use guest_exec::{
     GUEST_STREAM_LIMIT, SIGNAL_BY_MARKER_SCRIPT, guest_capture_script, parse_guest_capture,
     retained_guest_capture_cleanup_script, retained_guest_capture_read_script, retained_guest_capture_script,
 };
+pub use guest_unsupported_error::GuestUnsupportedError;
 pub use handoff_error::HandoffError;
 pub use heartbeat::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
 pub use held_lease::HeldLease;
+pub use held_lease_count::held_lease_count;
 pub use illegal_transition_error::IllegalTransitionError;
 pub use inject_scope_matching::{
     DEFAULT_INJECT_PORT, inject_effective_pattern, inject_host_matches, inject_omitted_port, inject_path_matches,
@@ -290,19 +325,24 @@ pub use kv_key::{
     legacy_tenant_kv_key, legacy_tenant_scoped_kv_key, legacy_tenant_scoped_kv_prefix, parse_tenant_scoped_kv_key,
     parse_tenant_scoped_kv_key_any, tenant_kv_key, tenant_scoped_kv_key, tenant_scoped_kv_prefix,
 };
+pub use launch_failure::LaunchFailure;
 pub use lease_epoch_assignment::lease_epoch_for_assignment;
 pub use lease_error_subject::LeaseErrorSubject;
 pub use ledger_authority_host::LedgerAuthorityHost;
+pub use ledger_failure::LedgerFailure;
 pub use lifecycle_emitter::LifecycleEmitter;
+pub use lifecycle_publish_error::LifecyclePublishError;
 pub use lifecycle_subject::lifecycle_subject;
 pub use literal_path_ext::LiteralPathExt;
 pub use loopback::{canonical_ip, is_loopback_host, is_loopback_name};
+pub use lost_backend::LostBackend;
 pub use mach_service_match::MachServiceMatch;
 pub use mask_plan::MaskPlan;
 pub use masked_claim::MaskedClaim;
 pub use masked_jwt::MaskedJwt;
 pub use native::{
     dispatch_failure_reply, optional_bool, optional_choice, optional_u64, options_for, reject_unknown_keys,
+    targeted_failure_reply,
 };
 pub use native_options_error::NativeOptionsError;
 pub use nats_authority_oracle::NatsAuthorityOracle;
@@ -319,6 +359,7 @@ pub use output_cap::{DEFAULT_MAX_OUTPUT_BYTES, cap_buffered, effective_max_outpu
 pub use phase_timer::PhaseTimer;
 pub use platform_matching::{mach_service_matcher, search_depth_reaches_directory, search_depth_reaches_file};
 pub use privileged_unsupported_error::PrivilegedUnsupportedError;
+pub use profile_satisfies::ProfileSatisfies;
 pub use provider::Provider;
 pub use provider_error::ProviderError;
 pub use provider_phases::phases_supported_by;
@@ -326,6 +367,8 @@ pub use proxy_routing::{
     is_parent_proxy_url, no_proxy_bypasses, parent_proxy_bypasses, parent_proxy_route_for, resolve_parent_proxy,
     select_parent_proxy,
 };
+pub use publish_lifecycle::publish_lifecycle;
+pub use publish_reply::{publish_body, publish_json};
 pub use purge_outcome::PurgeOutcome;
 pub use read_file_error::ReadFileError;
 pub use read_file_response::{encode_read_file_response_within, read_file_response};
@@ -333,12 +376,16 @@ pub use real_value::RealValue;
 pub use redaction_set::{MIN_REDACTABLE_LEN, REDACTION_MARKER, RedactionSet};
 pub use redispatch_guard::RedispatchGuard;
 pub use registry_handoff::RegistryHandoff;
+pub use reject_unsupported_guest::reject_unsupported_guest;
 pub use reject_unsupported_privileged::reject_unsupported_privileged;
+pub use reject_unsupported_resources::reject_unsupported_resources;
 pub use request_rule_matching::{
-    evaluate_request_rules, header_condition_is_met_by, path_prefix_covers, request_rule_matches, request_rule_selects,
+    evaluate_request_rules, first_matching_request_rule, header_condition_is_met_by, path_prefix_covers,
+    request_rule_matches, request_rule_selects,
 };
 pub use request_site::RequestSite;
 pub use request_summary::RequestSummary;
+pub use resource_unsupported_error::ResourceUnsupportedError;
 pub use response_header_matching::{fold_header_name, response_header_is_stripped};
 pub use restore_verdict::RestoreVerdict;
 pub use run_phase::run_phase;
@@ -346,13 +393,16 @@ pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
+pub use serve_targeted::{TargetedServing, serve_targeted};
 pub use signed_subject::SignedSubject;
+pub use sized_resource::SizedResource;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};
 pub use standard_deny_reason::StandardDenyReason;
 pub use stdin_admit::StdinAdmit;
 pub use stdin_sequencer::StdinSequencer;
 pub use stdin_write::StdinWrite;
+pub use store_lifecycle::store_lifecycle;
 pub use stream_redactor::StreamRedactor;
 pub use strip_rule::StripRule;
 pub use subscribe_verified::{
@@ -362,11 +412,13 @@ pub use substrate_size_class_selection::{
     DEFAULT_SUBSTRATE_SIZE_CLASSES, default_substrate_size_classes, max_substrate_memory_mib,
     select_substrate_size_class,
 };
+pub use targeted_host::TargetedHost;
 pub use terminal_frames::{terminal_data_frame, terminal_input_bytes, terminal_output_bytes, terminal_output_seq};
 pub use terminal_limits::{
     MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TERMINAL_REPLAY_BYTES_ENV,
     terminal_replay_bytes_from_env, terminal_replay_bytes_from_value,
 };
+pub use terminal_replay_bytes_error::TerminalReplayBytesError;
 pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};
@@ -378,3 +430,4 @@ pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;
 pub use verified_verb_scope::VerifiedVerbScope;
+pub use with_lifecycle::with_lifecycle;

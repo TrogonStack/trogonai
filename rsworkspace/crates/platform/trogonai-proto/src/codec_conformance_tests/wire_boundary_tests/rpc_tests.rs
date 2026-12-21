@@ -7,7 +7,7 @@ use crate::google::rpc::{
 };
 
 #[test]
-fn rpc_detail_fields_reject_wrong_types_and_truncation_before_exposing_a_view() {
+fn rpc_detail_fields_reject_wrong_types_and_truncation_during_decoding() {
     assert_field_wire_types::<ErrorInfo>(&[1, 2, 3], &[]);
     assert_field_wire_types::<RetryInfo>(&[1], &[]);
     assert_field_wire_types::<DebugInfo>(&[1, 2], &[]);
@@ -26,7 +26,7 @@ fn rpc_detail_fields_reject_wrong_types_and_truncation_before_exposing_a_view() 
 }
 
 #[test]
-fn rpc_details_validate_embedded_messages_before_exposing_a_view() {
+fn rpc_details_validate_embedded_messages_during_decoding() {
     assert_embedded_validation::<RetryInfo>(&[1]);
     assert_embedded_validation::<QuotaFailure>(&[1]);
     assert_embedded_validation::<PreconditionFailure>(&[1]);

@@ -1,6 +1,8 @@
 use super::*;
 
 use std::num::NonZeroUsize;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
 
 use crate::{DirectoryCoverage, DirectoryEntryLimit};
 use futures_executor::block_on;
@@ -74,7 +76,6 @@ fn descendant_fanout_spends_one_immediate_slot_and_empty_is_complete() {
 #[cfg(unix)]
 #[test]
 fn opaque_memory_names_spend_capacity_before_text_projection() {
-    use std::os::unix::ffi::OsStringExt;
     block_on(async {
         let files = MemoryFileSystem::new()
             .with_bytes(Path::new("/w").join(OsString::from_vec(vec![0x80])), b"one".to_vec())
@@ -129,7 +130,7 @@ fn descriptor_mutations_keep_bounded_children_in_sync_with_the_index() {
 }
 
 #[test]
-fn held_memory_acquisition_does_not_turn_refusal_or_removed_directory_into_empty() {
+fn held_memory_acquisition_keeps_refusal_and_lists_a_removed_directory_as_empty() {
     block_on(async {
         let files = MemoryFileSystem::new()
             .with_directory("/w/locked")
@@ -144,10 +145,12 @@ fn held_memory_acquisition_does_not_turn_refusal_or_removed_directory_into_empty
         ));
         let removed = child(held.as_ref(), "removed").await;
         held.remove_child_dir("removed").await.unwrap();
-        assert!(matches!(
-            removed.children_bounded(limit(1)).await,
-            Err(FsError::NotFound(_))
-        ));
+        // As on a real host, the handle keeps the removed directory alive and
+        // empty.
+        let batch = removed.children_bounded(limit(1)).await.unwrap();
+        assert!(batch.entries().is_empty());
+        assert_eq!(batch.raw_entries(), 0);
+        assert_eq!(batch.coverage(), DirectoryCoverage::Complete);
     });
 }
 

@@ -116,6 +116,7 @@ fn lease_on(
         last_activity_at: None,
         paused_remaining_seconds: None,
         freeze_in_flight: freeze,
+        pause_confirmed_at: None,
         auto_paused_at: None,
         idle_pause_retry: None,
         dormancy: None,

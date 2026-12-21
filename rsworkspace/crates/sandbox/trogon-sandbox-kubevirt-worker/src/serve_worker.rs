@@ -15,24 +15,27 @@ use crate::{
 
 /// Connects to NATS and the cluster and serves leases until `cancel` fires.
 pub async fn serve_worker(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), ServeWorkerError> {
-    let nats = async_nats::connect(&args.nats_url)
-        .await
-        .map_err(|source| ServeWorkerError::Connect {
-            url: args.nats_url.clone(),
-            source,
-        })?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .map_err(|source| ServeWorkerError::Connect {
+                url: trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url),
+                source,
+            })?;
     let kube = kube::Client::try_default().await?;
     let config = args.kube_virt_config()?;
     let namespace = config.namespace.clone();
     let worker_id = config.worker_id.clone();
     let snapshots = Arc::new(SnapshotService::new(
-        Arc::new(OciClient::new(config.oci.clone())),
+        Arc::new(OciClient::new(config.oci.clone())?),
         Arc::new(S3RestoreStores::new(SystemEnv)),
     ));
-    let provider = Arc::new(
-        KubeVirtProvider::new(config, kube, &args.state_dir, snapshots)?
-            .with_max_concurrent_leases(args.max_concurrent_leases),
-    );
+    let mut provider = KubeVirtProvider::new(config, kube, &args.state_dir, snapshots)?
+        .with_max_concurrent_leases(args.max_concurrent_leases);
+    if let Some(path) = &args.dispatch_ledger_file {
+        provider = provider.with_dispatch_ledger(path)?;
+    }
+    let provider = Arc::new(provider);
     provider.recover_leases().await?;
 
     let access = Arc::new(KubeVirtGuestAccess::new(

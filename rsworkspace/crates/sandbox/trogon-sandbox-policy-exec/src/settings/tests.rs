@@ -1829,17 +1829,15 @@ fn literal_paths(entries: &[FsPathEntry]) -> Vec<String> {
 
 #[test]
 fn host_paths_expand_home_and_the_working_directory() -> TestResult {
-    let fs = host_policy(r#"["~", "~/.cache", ".", "./out", "build", "/abs//x/./y/"]"#)?;
+    let fs = host_policy(r#"["~", ".", "/abs//x/./y/"]"#)?;
     assert_eq!(
         literal_paths(fs.allow_write()),
-        [
-            "/home/me",
-            "/home/me/.cache",
-            "/work/project",
-            "/work/project/out",
-            "/work/project/build",
-            "/abs/x/y"
-        ]
+        ["/home/me", "/work/project", "/abs/x/y"]
+    );
+    let fs = host_policy(r#"["~/.cache", "./out", "build"]"#)?;
+    assert_eq!(
+        literal_paths(fs.allow_write()),
+        ["/home/me/.cache", "/work/project/out", "/work/project/build"]
     );
     Ok(())
 }
@@ -1966,8 +1964,8 @@ fn real_dir() -> Result<(tempfile::TempDir, std::path::PathBuf), Box<dyn std::er
 
 #[test]
 fn a_dir_globstar_suffix_covers_the_directory_itself() -> TestResult {
-    let fs = host_policy(r#"["/data/**", "/"]"#)?;
-    assert_eq!(literal_paths(fs.allow_write()), ["/data", "/"]);
+    let fs = host_policy(r#"["/data/**", "/srv"]"#)?;
+    assert_eq!(literal_paths(fs.allow_write()), ["/data", "/srv"]);
     assert!(
         fs.allow_write()
             .iter()

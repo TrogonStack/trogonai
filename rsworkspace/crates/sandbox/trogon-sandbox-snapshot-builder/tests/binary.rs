@@ -1,12 +1,10 @@
 use std::process::Output;
 use std::time::Duration;
 
-use async_nats::{Request, RequestErrorKind};
-use bytes::Bytes;
+use async_nats::jetstream;
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_contract::LeaseId;
-use trogon_sandbox_protocol::subjects::lease_released;
+use trogon_sandbox_protocol::subjects::LEASE_RELEASE_STREAM;
 
 type Boxed<T> = Result<T, Box<dyn std::error::Error>>;
 type TestResult = Boxed<()>;
@@ -94,7 +92,7 @@ async fn an_unreachable_nats_server_fails_quickly() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_running_builder_listens_for_releases_and_stops_on_interrupt() -> TestResult {
+async fn a_running_builder_takes_releases_and_stops_on_interrupt() -> TestResult {
     let nats = JetStreamTestServer::start().await;
     let client = nats.client().await;
     let mut command = builder(&format!("nats://{}", nats.address()));
@@ -103,22 +101,20 @@ async fn a_running_builder_listens_for_releases_and_stops_on_interrupt() -> Test
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
-    let subject = lease_released(&LeaseId::new("binary-probe"));
+    // The builder is listening once its consumer on the release stream exists.
+    let js = jetstream::new(client);
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let request = Request::new()
-                .payload(Bytes::from_static(b"{}"))
-                .timeout(Some(Duration::from_millis(50)));
-            match client.send_request(subject.clone(), request).await {
-                Err(error) if error.kind() == RequestErrorKind::TimedOut => return Ok(()),
-                Err(error) if error.kind() == RequestErrorKind::NoResponders => {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                other => return Err(format!("unexpected probe result: {other:?}")),
+            if let Ok(mut stream) = js.get_stream(LEASE_RELEASE_STREAM).await
+                && let Ok(info) = stream.info().await
+                && info.state.consumer_count == 1
+            {
+                return;
             }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
-    .await??;
+    .await?;
     interrupt(&child)?;
     let status = tokio::time::timeout(PROCESS_LIMIT, child.wait()).await??;
     assert!(status.success(), "{status}");

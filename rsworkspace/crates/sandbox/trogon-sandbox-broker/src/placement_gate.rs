@@ -46,6 +46,7 @@ pub(crate) fn egress_requirements_only(required: &CapabilityRequirements) -> Opt
         exposed_port_count: required.exposed_port_count.filter(|&count| count > 1),
         min_egress_enforcement: required.min_egress_enforcement,
         vcpu_millis: required.vcpu_millis,
+        needs_cpu_time_limit: required.needs_cpu_time_limit,
         disk_mib: required.disk_mib,
         // A no-TTL lease on a capped vendor would be killed at the cap, so it
         // is gated like egress. A plain TTL is left to the worker's own check.

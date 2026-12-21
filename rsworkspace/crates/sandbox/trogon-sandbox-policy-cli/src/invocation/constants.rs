@@ -1,7 +1,7 @@
 use super::{Flag, flag};
 use crate::option_scan::Spec;
 
-pub(super) const ROOT: [Spec<Flag>; 6] = [
+pub(super) const ROOT: [Spec<Flag>; 7] = [
     flag(Flag::Version, Some("-V"), Some("--version"), "-V, --version", false),
     flag(Flag::Debug, Some("-d"), Some("--debug"), "-d, --debug", false),
     flag(
@@ -14,6 +14,13 @@ pub(super) const ROOT: [Spec<Flag>; 6] = [
     flag(Flag::CommandString, Some("-c"), None, "-c <command>", true),
     flag(Flag::ControlFd, None, Some("--control-fd"), "--control-fd <fd>", true),
     flag(Flag::GuestView, None, Some("--guest-view"), "--guest-view", false),
+    flag(
+        Flag::AllowUnknownSettingsKeys,
+        None,
+        Some("--allow-unknown-settings-keys"),
+        "--allow-unknown-settings-keys",
+        false,
+    ),
 ];
 
 pub(super) const WINDOWS_INSTALL: [Spec<Flag>; 7] = [
@@ -76,6 +83,10 @@ Options:
                                descriptor >= 3 (JSON lines protocol; give it a
                                dedicated read-only end - see the README)
   --guest-view                 show the command a guest filesystem
+  --allow-unknown-settings-keys
+                               drop a settings key the schema does not define
+                               with a warning instead of refusing the file or
+                               the control-fd update (default: refuse)
   -h, --help                   display help for command
 
 Commands:

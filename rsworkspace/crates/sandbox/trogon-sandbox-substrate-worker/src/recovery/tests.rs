@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use trogon_sandbox_contract::{LeaseId, TenantId, WorkerId};
+use trogon_sandbox_contract::{DispatchAttemptId, LeaseId, ProviderLease, SandboxId, TenantId, WorkerId};
+use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, AttemptPhase};
 
 use super::atespace_of::atespace_of;
 use super::*;
@@ -11,7 +12,9 @@ use crate::actor_index::{
     ActorClaimId, ActorEntry, ActorIndex, ActorIndexError, ActorIndexResult, ActorOwner, ActorUid,
 };
 use crate::adapter::SubstrateProvider;
-use crate::adapter::tests_support::{FakeControl, provider_with as unconfigured_provider};
+use crate::adapter::tests_support::{
+    FakeControl, cleanup_request, provider_with as unconfigured_provider, test_ledger,
+};
 use crate::ate_client::AteError;
 use crate::naming::{ActorName, Atespace};
 use crate::proto;
@@ -89,6 +92,7 @@ fn entry(actor: &str, lease: &str, named: bool, retained: bool) -> Result<ActorE
         lease_id: LeaseId::new(lease),
         named,
         retained,
+        disposable: false,
         owner: Some(ActorOwner {
             worker_id: WorkerId::new("recovery-test-worker")?,
             claim_id: ActorClaimId::generate(),
@@ -417,5 +421,121 @@ fn a_tenant_value_becomes_an_atespace_only_when_valid() -> TestResult {
     assert_eq!(atespace_of("tenant-a"), Some(atespace()?));
     assert_eq!(atespace_of("Not A Tenant"), None);
     assert_eq!(REAP_INTERVAL, Duration::from_secs(300));
+    Ok(())
+}
+
+/// A provider over `index` and `control` that keeps a dispatch ledger with a ready attempt for each of `leases`.
+async fn dispatched_provider(
+    control: Arc<FakeControl>,
+    index: Arc<dyn ActorIndex>,
+    directory: &std::path::Path,
+    leases: &[&str],
+) -> Result<(SubstrateProvider, Arc<AttemptLedger>), Box<dyn std::error::Error>> {
+    let provider = provider_with(control, index)?;
+    let ledger = test_ledger(directory, provider.worker_id())?;
+    for lease in leases {
+        let mut identity = cleanup_request(provider.worker_id(), &LeaseId::new(*lease))?.identity;
+        identity.target.attempt_id = DispatchAttemptId::new(format!("attempt-{lease}"))?;
+        let sandbox = SandboxId::new(format!("sbx-{}", lease.to_lowercase()))?;
+        ledger
+            .dispatch(&identity, &TenantId::new("t")?, || async {
+                Ok::<_, AttemptLedgerError>(ProviderLease {
+                    epoch: identity.target.epoch,
+                    sandbox_id: sandbox,
+                    evidence_subject: format!("sandbox.evidence.{lease}"),
+                    worker_id: Some(identity.target.worker_id.clone()),
+                    attempt_id: Some(identity.target.attempt_id.clone()),
+                })
+            })
+            .await?;
+    }
+    provider.configure_dispatch_ledger(Arc::clone(&ledger))?;
+    Ok((provider, ledger))
+}
+
+/// The leases `ledger` reports lost, each with whether its backend is recorded torn down.
+async fn lost(ledger: &AttemptLedger) -> Result<Vec<(String, bool)>, Box<dyn std::error::Error>> {
+    let mut lost: Vec<_> = ledger
+        .lost_leases()
+        .await?
+        .into_iter()
+        .map(|state| (state.identity.lease_id.as_str().to_owned(), state.backend_cleaned))
+        .collect();
+    lost.sort();
+    Ok(lost)
+}
+
+#[tokio::test]
+async fn a_dispatched_lease_whose_actor_is_gone_is_reported_lost_with_nothing_to_tear_down() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let index = Arc::new(MemoryActorIndex::default());
+    index.put(&entry("sbx-01arz", "01ARZ", false, false)?).await?;
+    let control = running_control();
+    control.fail_get_with(AteError::NotFound {
+        message: "no such actor".to_string(),
+    });
+    let (provider, ledger) = dispatched_provider(control, index, directory.path(), &["01ARZ"]).await?;
+
+    assert_eq!(recover(&provider).await?.pruned, 1);
+    assert_eq!(lost(&ledger).await?, vec![("01ARZ".to_owned(), true)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reaped_actor_is_reported_gone_and_a_failed_reap_unknown() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let index = Arc::new(MemoryActorIndex::default());
+    index.put(&entry("sbx-01arz", "01ARZ", false, false)?).await?;
+    let (provider, ledger) = dispatched_provider(suspended_control(), index, directory.path(), &["01ARZ"]).await?;
+    assert_eq!(recover(&provider).await?.pruned, 1);
+    assert_eq!(lost(&ledger).await?, vec![("01ARZ".to_owned(), true)]);
+
+    let directory = tempfile::tempdir()?;
+    let index = Arc::new(MemoryActorIndex::default());
+    index.put(&entry("sbx-01arz", "01ARZ", false, false)?).await?;
+    let control = suspended_control();
+    control.fail_delete_with(AteError::Unavailable {
+        message: "connection refused".to_string(),
+    });
+    let (provider, ledger) = dispatched_provider(control, index, directory.path(), &["01ARZ"]).await?;
+    assert_eq!(recover(&provider).await?.pruned, 0);
+    assert_eq!(lost(&ledger).await?, vec![("01ARZ".to_owned(), false)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ready_attempt_without_an_actor_is_reported_lost_and_an_adopted_one_is_not() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let index = Arc::new(MemoryActorIndex::default());
+    let actor = ActorName::for_lease(&LeaseId::new("01ARZ"))?;
+    index.put(&entry(actor.as_str(), "01ARZ", false, false)?).await?;
+    let (provider, ledger) =
+        dispatched_provider(running_control(), index, directory.path(), &["01ARZ", "01ZZZ"]).await?;
+
+    assert_eq!(recover(&provider).await?.adopted, 1);
+    assert_eq!(lost(&ledger).await?, vec![("01ZZZ".to_owned(), false)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreachable_control_plane_reports_nothing_lost() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let index = Arc::new(MemoryActorIndex::default());
+    index.put(&entry("sbx-01arz", "01ARZ", false, false)?).await?;
+    let control = running_control();
+    control.fail_get_with(AteError::Unavailable {
+        message: "connection refused".to_string(),
+    });
+    let (provider, ledger) = dispatched_provider(control, index, directory.path(), &["01ARZ", "01ZZZ"]).await?;
+
+    assert_eq!(recover(&provider).await?, RecoveryReport::default());
+    assert!(lost(&ledger).await?.is_empty());
+    assert!(
+        ledger
+            .try_states()
+            .await?
+            .iter()
+            .all(|state| state.phase == AttemptPhase::Ready)
+    );
     Ok(())
 }

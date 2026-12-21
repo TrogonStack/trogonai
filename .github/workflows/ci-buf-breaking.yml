@@ -8,6 +8,12 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'proto/**'
+      - 'goworkspace/cmd/buf-plugin-trogonai/**'
+      - 'goworkspace/go.mod'
+      - 'goworkspace/go.sum'
+      - '.config/mise/lib/proto_*.py'
+      - 'tests/github_actions/test_proto_*'
+      - '.config/mise/tasks/check/proto-approval'
       - '.config/buf/**'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
@@ -20,11 +26,18 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  relay-breaking:
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
   breaking:
     name: Buf breaking
-    runs-on: ubuntu-latest
+    needs: relay-breaking
+    runs-on: ${{ needs.relay-breaking.outputs.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,24 +45,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install buf via mise
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+      - name: Install Protobuf checks via mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: buf
+          install_args: buf go python aqua:mikefarah/yq github:rhysd/actionlint
           cache_save: false
 
-      - name: Read pinned buf version
-        id: buf
-        run: mise run --skip-tools github:workflows:ci-buf-breaking:buf-version
+      - name: Test the approval policy
+        run: mise run --skip-tools github:workflows:ci-buf-breaking:test-approval
 
-      - name: Check for breaking changes against the pull request base
-        uses: bufbuild/buf-action@85aebf73123b5c15fd5528aaecbf9129cddf7fa7 # v1.6.0
-        with:
-          version: ${{ steps.buf.outputs.version }}
-          input: proto
-          breaking: ${{ !contains(github.event.pull_request.labels.*.name, 'buf skip breaking') && !contains(github.event.pull_request.labels.*.name, 'buf:skip:breaking') }}
-          lint: false
-          format: false
-          pr_comment: false
-          push: false
-          archive: false
+      - name: Verify maintainer approval for new non-alpha messages
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run --skip-tools github:workflows:ci-buf-breaking:approval
+
+      - name: Check compatibility and new message versions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          NON_ALPHA_APPROVED: ${{ steps.approval.outputs.approved }}
+          SKIP_BREAKING: ${{ contains(github.event.pull_request.labels.*.name, 'buf skip breaking') || contains(github.event.pull_request.labels.*.name, 'buf:skip:breaking') }}
+        run: mise run --skip-tools github:workflows:ci-buf-breaking:check

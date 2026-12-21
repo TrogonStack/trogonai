@@ -1,7 +1,10 @@
+use crate::constants::EDIT_INTERVAL;
 use crate::constants::TEXT_CHUNK_LIMIT;
-use channel_acp_port::{SendText, SendTyping, chunk_utf16};
+use channel_acp_port::{EditText, SendText, SendTyping, chunk_utf16};
+use channel_discord::DiscordHttpError;
+use std::time::Duration;
 use twilight_http::Client;
-use twilight_http::request::channel::message::CreateMessage;
+use twilight_http::request::channel::message::{CreateMessage, UpdateMessage};
 use twilight_http::response::Response;
 use twilight_model::channel::Message;
 use twilight_model::channel::message::AllowedMentions;
@@ -22,11 +25,11 @@ static NO_PINGS: AllowedMentions = AllowedMentions {
 };
 
 pub struct DiscordOutbound {
-    http: Client,
+    http: std::sync::Arc<Client>,
 }
 
 impl DiscordOutbound {
-    pub fn new(http: Client) -> Self {
+    pub fn new(http: std::sync::Arc<Client>) -> Self {
         Self { http }
     }
 }
@@ -40,17 +43,46 @@ impl SendTyping<Id<ChannelMarker>> for DiscordOutbound {
     }
 }
 
+/// Not a pure passthrough, unlike the other outbound operations: sending reads
+/// the created message back. The pipeline edits a reply as it grows, an edit
+/// names the message by id, and on Discord that id exists only in the response
+/// body, which a caller generic over platforms cannot read.
 impl SendText<Id<ChannelMarker>> for DiscordOutbound {
-    type Error = twilight_http::Error;
-    type Message = Response<Message>;
+    type Error = DiscordHttpError;
+    type Message = Message;
 
     async fn send_text(&self, channel: Id<ChannelMarker>, text: &str) -> Result<Self::Message, Self::Error> {
-        reply(&self.http, channel, text).await
+        Ok(reply(&self.http, channel, text).await?.model().await?)
     }
 
     fn chunks<'t>(&self, text: &'t str) -> Vec<&'t str> {
         chunk_utf16(text, TEXT_CHUNK_LIMIT)
     }
+}
+
+impl EditText<Id<ChannelMarker>> for DiscordOutbound {
+    type Edited = Response<Message>;
+
+    async fn edit_text(
+        &self,
+        _channel: Id<ChannelMarker>,
+        sent: &Self::Message,
+        text: &str,
+    ) -> Result<Self::Edited, Self::Error> {
+        Ok(edit(&self.http, sent, text).await?)
+    }
+
+    fn edit_interval(&self) -> Duration {
+        EDIT_INTERVAL
+    }
+}
+
+/// An edit keeps the same guard as the message it replaces: new text in an old
+/// message pings nobody either.
+fn edit<'a>(http: &'a Client, sent: &Message, text: &'a str) -> UpdateMessage<'a> {
+    http.update_message(sent.channel_id, sent.id)
+        .content(Some(text))
+        .allowed_mentions(Some(&NO_PINGS))
 }
 
 fn reply<'a>(http: &'a Client, channel: Id<ChannelMarker>, text: &'a str) -> CreateMessage<'a> {

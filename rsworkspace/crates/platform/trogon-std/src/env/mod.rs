@@ -35,3 +35,13 @@ pub use enumerate_env::EnumerateEnv;
 pub use in_memory::InMemoryEnv;
 pub use read_env::ReadEnv;
 pub use system::SystemEnv;
+
+/// Reads a variable, treating one that is present but blank as absent: a
+/// deployment that renders an unset variable as the empty string means the
+/// default, not an empty value.
+pub fn non_blank_var<E: ReadEnv>(env: &E, key: &str) -> Option<String> {
+    env.var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}

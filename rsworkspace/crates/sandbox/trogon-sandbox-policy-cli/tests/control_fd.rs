@@ -7,6 +7,8 @@ const UPDATE: &str = r#"{"network": {"allowedDomains": ["updated-domain.com"], "
 const REJECTED: &str =
     r#"{"network": {"allowedDomains": ["secret-looking-value.example"], "deniedDomains": [], "httpProxyPort": 1}}"#;
 
+const STRAY_UPDATE: &str = r#"{"network": {"allowedDomains": ["stray-update.example"], "deniedDomains": []}, "filesystem": {"denyRead": [], "allowWrite": [], "denyWrite": []}, "strayKey": true}"#;
+
 fn debug_command(fd: i32, tail: &[&str]) -> std::process::Command {
     let mut command = policy_cli();
     command.args(["-d", "--control-fd", &fd.to_string()]).args(tail);
@@ -242,5 +244,51 @@ fn the_control_descriptor_is_out_of_reach_of_a_command_that_could_write_a_config
         result.stderr
     );
     assert!(result.stderr.contains("updated-domain.com"), "{}", result.stderr);
+    Ok(())
+}
+
+#[test]
+fn updates_an_unknown_key_is_refused_by_name() -> TestResult {
+    let pipe = Pipe::open()?;
+    pipe.send(&format!("{STRAY_UPDATE}\n"))?;
+    let mut command = debug_command(3, &["-c", "sleep 1; echo done"]);
+    hand_over(&mut command, pipe.read, 3);
+    let result = finish(command)?;
+    assert_eq!(result.code(), Some(0), "{}", result.stderr);
+    assert!(
+        result
+            .stderr
+            .contains("Invalid config on control fd 3: ignored, previous config still in force (at (root): Unrecognized key(s) in object: 'strayKey')"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        !result.stderr.contains("Config updated from control fd"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("stray-update.example"), "{}", result.stderr);
+    Ok(())
+}
+
+#[test]
+fn updates_an_unknown_key_is_accepted_and_warned_with_the_opt_in() -> TestResult {
+    let pipe = Pipe::open()?;
+    pipe.send(&format!("{STRAY_UPDATE}\n"))?;
+    let mut command = debug_command(3, &["--allow-unknown-settings-keys", "-c", "sleep 1; echo done"]);
+    hand_over(&mut command, pipe.read, 3);
+    let result = finish(command)?;
+    assert_eq!(result.code(), Some(0), "{}", result.stderr);
+    assert!(!result.stderr.contains("Invalid config"), "{}", result.stderr);
+    assert!(
+        result.stderr.contains("Warning: Ignoring unknown setting: strayKey"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("Config updated from control fd"),
+        "{}",
+        result.stderr
+    );
     Ok(())
 }

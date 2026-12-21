@@ -24,9 +24,11 @@ base64 = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 futures = { workspace = true }
+hex = { workspace = true }
 object_store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros", "sync", "signal", "process", "fs", "io-util"] }

@@ -14,7 +14,9 @@ use std::task::{Poll, Waker};
 
 use async_trait::async_trait;
 
-use super::{FileKind, HostFailure, LeafName, Mode, Opened, PrivateDirHandle, PrivateFileHandle, Stat};
+use crate::lock;
+
+use super::{FileKind, HostFailureError, LeafName, Mode, Opened, PrivateDirHandle, PrivateFileHandle, Stat};
 
 /// The failures this host can be asked to produce.
 ///
@@ -33,6 +35,7 @@ struct FaultState {
     dir_sync: bool,
     dir_sync_calls: u32,
     dir_sync_fails_at: Option<u32>,
+    dir_sync_held_at: Option<(u32, FileSyncGate)>,
     rename: bool,
     permissions: bool,
     locks: bool,
@@ -42,7 +45,7 @@ struct FaultState {
     refused_writes: u32,
 }
 
-/// A deterministic pause at file durability, without holding host or file locks.
+/// A deterministic pause at a file or directory sync, without holding host or file locks.
 #[derive(Debug, Clone, Default)]
 pub struct FileSyncGate {
     state: Arc<Mutex<FileSyncGateState>>,
@@ -56,16 +59,16 @@ struct FileSyncGateState {
 }
 
 impl FileSyncGate {
-    /// Whether a file sync has reached the pause.
+    /// Whether a sync has reached the pause.
     #[must_use]
     pub fn entered(&self) -> bool {
-        self.state.lock().expect("file sync gate").entered
+        lock(&self.state).entered
     }
 
     /// Releases current and future syncs held by this gate.
     pub fn release(&self) {
         let waiters = {
-            let mut state = self.state.lock().expect("file sync gate");
+            let mut state = lock(&self.state);
             state.released = true;
             std::mem::take(&mut state.waiters)
         };
@@ -76,7 +79,7 @@ impl FileSyncGate {
 
     async fn wait(&self) {
         std::future::poll_fn(|cx| {
-            let mut state = self.state.lock().expect("file sync gate");
+            let mut state = lock(&self.state);
             if state.released {
                 return Poll::Ready(());
             }
@@ -145,6 +148,21 @@ impl Faults {
         });
     }
 
+    /// Holds only the `call`th directory sync from now on, counting from one, until the returned
+    /// gate is released or faults heal. Replacing an earlier gate releases its waiters first.
+    #[must_use]
+    pub fn hold_dir_sync_at(&self, call: u32) -> FileSyncGate {
+        let gate = FileSyncGate::default();
+        let previous = self.edit(|state| {
+            state.dir_sync_calls = 0;
+            state.dir_sync_held_at.replace((call, gate.clone()))
+        });
+        if let Some((_, previous)) = previous {
+            previous.release();
+        }
+        gate
+    }
+
     /// How many directory syncs this host has been asked for since arming.
     pub fn dir_syncs(&self) -> u32 {
         self.edit(|state| state.dir_sync_calls)
@@ -209,22 +227,19 @@ impl Faults {
 
     /// Every fault is lifted, and this host works again.
     pub fn heal(&self) {
-        let gate = self.edit(|state| {
-            let gate = state.file_sync_gate.take();
-            *state = FaultState::default();
-            gate
-        });
-        if let Some(gate) = gate {
+        let healed = self.edit(std::mem::take);
+        let dir_sync_gate = healed.dir_sync_held_at.map(|(_, gate)| gate);
+        for gate in healed.file_sync_gate.into_iter().chain(dir_sync_gate) {
             gate.release();
         }
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut FaultState) -> T) -> T {
-        change(&mut self.state.lock().expect("no test panics while holding this"))
+        change(&mut lock(&self.state))
     }
 
     fn read(&self, question: impl FnOnce(&FaultState) -> bool) -> bool {
-        question(&self.state.lock().expect("no test panics while holding this"))
+        question(&lock(&self.state))
     }
 }
 
@@ -322,7 +337,7 @@ enum Entry {
 impl Entry {
     fn stat(&self) -> Stat {
         match self {
-            Self::File(file) => file.lock().expect("no test panics while holding this").stat(),
+            Self::File(file) => lock(file).stat(),
             Self::Dir(dir) => dir.own_stat(),
             Self::Symlink {
                 inode, device, at_ns, ..
@@ -439,9 +454,15 @@ impl MemoryPrivateDir {
 
     /// Puts a file there that something else also has a name for.
     pub fn put_linked_file(&self, name: &str, bytes: impl Into<Vec<u8>>, mode: Mode, links: u64) {
-        let file = self.new_file(bytes.into(), mode, links);
-        self.edit(|state| state.entries.insert(name.to_owned(), Entry::File(file)));
+        self.insert_file(name, bytes.into(), mode, links);
+    }
+
+    /// Puts a file there and hands back the file just put.
+    fn insert_file(&self, name: &str, bytes: Vec<u8>, mode: Mode, links: u64) -> Arc<Mutex<FileState>> {
+        let file = self.new_file(bytes, mode, links);
+        self.edit(|state| state.entries.insert(name.to_owned(), Entry::File(Arc::clone(&file))));
         self.touched();
+        file
     }
 
     /// Puts a symlink there, pointing at nothing this host can reach.
@@ -474,9 +495,7 @@ impl MemoryPrivateDir {
     #[must_use]
     pub fn read_through_link(&self, name: &str) -> Option<Vec<u8>> {
         self.edit(|state| match state.entries.get(name) {
-            Some(Entry::Symlink { target: Some(file), .. }) => {
-                Some(file.lock().expect("no test panics while holding this").bytes.clone())
-            }
+            Some(Entry::Symlink { target: Some(file), .. }) => Some(lock(file).bytes.clone()),
             _ => None,
         })
     }
@@ -513,9 +532,17 @@ impl MemoryPrivateDir {
     }
 
     /// Takes a file's lock, as another process would hold it.
+    ///
+    /// # Panics
+    ///
+    /// When no file has that name: the test asked for a lock on nothing.
+    #[expect(
+        clippy::expect_used,
+        reason = "naming a file that is not there is the test's own mistake"
+    )]
     pub fn hold_lock(&self, name: &str) {
         let file = self.file(name).expect("a file to lock");
-        file.lock().expect("no test panics while holding this").locked = true;
+        lock(&file).locked = true;
     }
 
     /// Releases a file's lock, as the process holding it would let go.
@@ -525,16 +552,24 @@ impl MemoryPrivateDir {
     /// succeeds while meaning nothing: [`PrivateFileHandle::unlock`] releases
     /// the lock its own handle holds, and a test that never took one holds
     /// none.
+    ///
+    /// # Panics
+    ///
+    /// When no file has that name: the test asked for a lock on nothing.
+    #[expect(
+        clippy::expect_used,
+        reason = "naming a file that is not there is the test's own mistake"
+    )]
     pub fn release_lock(&self, name: &str) {
         let file = self.file(name).expect("a file to unlock");
-        file.lock().expect("no test panics while holding this").locked = false;
+        lock(&file).locked = false;
     }
 
     /// What a file there contains, if a file is there.
     #[must_use]
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
         let file = self.file(name)?;
-        let bytes = file.lock().expect("no test panics while holding this").bytes.clone();
+        let bytes = lock(&file).bytes.clone();
         Some(bytes)
     }
 
@@ -542,7 +577,7 @@ impl MemoryPrivateDir {
     #[must_use]
     pub fn mode_of(&self, name: &str) -> Option<Mode> {
         let file = self.file(name)?;
-        let mode = file.lock().expect("no test panics while holding this").mode;
+        let mode = lock(&file).mode;
         Some(mode)
     }
 
@@ -556,7 +591,7 @@ impl MemoryPrivateDir {
     /// directory being reached for.
     #[must_use]
     pub fn dir(&self, name: &str) -> Option<Arc<Self>> {
-        let state = self.state.lock().expect("no test panics while holding this");
+        let state = lock(&self.state);
         match state.entries.get(name) {
             Some(Entry::Dir(dir)) => Some(Arc::clone(dir)),
             _ => None,
@@ -566,21 +601,15 @@ impl MemoryPrivateDir {
     /// Every name in the directory, in order.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        self.state
-            .lock()
-            .expect("no test panics while holding this")
-            .entries
-            .keys()
-            .cloned()
-            .collect()
+        lock(&self.state).entries.keys().cloned().collect()
     }
 
     fn own_stat(&self) -> Stat {
-        let (modified_ns, changed_ns) = *self.times.lock().expect("no test panics while holding this");
+        let (modified_ns, changed_ns) = *lock(&self.times);
         Stat {
             kind: FileKind::Directory,
             links: 1,
-            mode: *self.mode.lock().expect("no test panics while holding this"),
+            mode: *lock(&self.mode),
             size: 0,
             inode: self.inode,
             device: self.identities.device,
@@ -593,12 +622,12 @@ impl MemoryPrivateDir {
     /// Records that the directory's own contents just changed.
     fn touched(&self) {
         let at = self.identities.moment();
-        let mut times = self.times.lock().expect("no test panics while holding this");
+        let mut times = lock(&self.times);
         *times = (at, at);
     }
 
     fn file(&self, name: &str) -> Option<Arc<Mutex<FileState>>> {
-        let state = self.state.lock().expect("no test panics while holding this");
+        let state = lock(&self.state);
         match state.entries.get(name) {
             Some(Entry::File(file)) => Some(Arc::clone(file)),
             _ => None,
@@ -606,43 +635,51 @@ impl MemoryPrivateDir {
     }
 
     fn edit<T>(&self, change: impl FnOnce(&mut DirState) -> T) -> T {
-        change(&mut self.state.lock().expect("no test panics while holding this"))
+        change(&mut lock(&self.state))
     }
 }
 
 #[async_trait]
 impl PrivateDirHandle for MemoryPrivateDir {
-    async fn stat(&self) -> Result<Stat, HostFailure> {
+    async fn stat(&self) -> Result<Stat, HostFailureError> {
         Ok(self.own_stat())
     }
 
-    async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailure> {
+    async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailureError> {
         Ok(self.edit(|state| state.entries.get(name.as_str()).map(Entry::stat)))
     }
 
-    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailure> {
+    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailureError> {
         if self.faults.read(|state| state.permissions) {
-            return Err(HostFailure::PermissionsUnsupported);
+            return Err(HostFailureError::PermissionsUnsupported);
         }
-        *self.mode.lock().expect("no test panics while holding this") = mode;
+        *lock(&self.mode) = mode;
         Ok(())
     }
 
-    async fn sync(&self) -> Result<(), HostFailure> {
-        let refused = self.faults.edit(|state| {
+    async fn sync(&self) -> Result<(), HostFailureError> {
+        let (refused, gate) = self.faults.edit(|state| {
             if state.dir_sync {
-                return true;
+                return (true, None);
             }
             state.dir_sync_calls += 1;
-            state.dir_sync_fails_at == Some(state.dir_sync_calls)
+            let call = state.dir_sync_calls;
+            let gate = state.dir_sync_held_at.as_ref().filter(|(held, _)| *held == call);
+            (
+                state.dir_sync_fails_at == Some(call),
+                gate.map(|(_, gate)| gate.clone()),
+            )
         });
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
         if refused {
-            return Err(HostFailure::Other("directory sync refused".to_owned()));
+            return Err(HostFailureError::Other("directory sync refused".to_owned()));
         }
         Ok(())
     }
 
-    async fn children(&self) -> Result<Vec<LeafName>, HostFailure> {
+    async fn children(&self) -> Result<Vec<LeafName>, HostFailureError> {
         Ok(self.edit(|state| {
             state
                 .entries
@@ -656,12 +693,12 @@ impl PrivateDirHandle for MemoryPrivateDir {
         &self,
         name: &LeafName,
         mode: Mode,
-    ) -> Result<Opened<Arc<dyn PrivateDirHandle>>, HostFailure> {
+    ) -> Result<Opened<Arc<dyn PrivateDirHandle>>, HostFailureError> {
         let existing = self.edit(|state| match state.entries.get(name.as_str()) {
             Some(Entry::Dir(dir)) => Ok(Some(Arc::clone(dir))),
-            Some(Entry::File(_)) => Err(HostFailure::WrongKind),
-            Some(Entry::Symlink { .. }) => Err(HostFailure::Symlink),
-            Some(Entry::Socket { .. }) => Err(HostFailure::WrongKind),
+            Some(Entry::File(_)) => Err(HostFailureError::WrongKind),
+            Some(Entry::Symlink { .. }) => Err(HostFailureError::Symlink),
+            Some(Entry::Socket { .. }) => Err(HostFailureError::WrongKind),
             None => Ok(None),
         })?;
         if let Some(dir) = existing {
@@ -675,38 +712,37 @@ impl PrivateDirHandle for MemoryPrivateDir {
         &self,
         name: &LeafName,
         mode: Mode,
-    ) -> Result<Opened<Box<dyn PrivateFileHandle>>, HostFailure> {
+    ) -> Result<Opened<Box<dyn PrivateFileHandle>>, HostFailureError> {
         let existing = self.edit(|state| match state.entries.get(name.as_str()) {
             Some(Entry::File(file)) => Ok(Some(Arc::clone(file))),
-            Some(Entry::Dir(_)) => Err(HostFailure::WrongKind),
-            Some(Entry::Symlink { .. }) => Err(HostFailure::Symlink),
-            Some(Entry::Socket { .. }) => Err(HostFailure::WrongKind),
+            Some(Entry::Dir(_)) => Err(HostFailureError::WrongKind),
+            Some(Entry::Symlink { .. }) => Err(HostFailureError::Symlink),
+            Some(Entry::Socket { .. }) => Err(HostFailureError::WrongKind),
             None => Ok(None),
         })?;
         if let Some(file) = existing {
             return Ok(Opened::Existing(self.handle(file)));
         }
-        self.put_file(name.as_str(), Vec::new(), mode);
-        let file = self.file(name.as_str()).expect("the file just created");
+        let file = self.insert_file(name.as_str(), Vec::new(), mode, 1);
         Ok(Opened::Created(self.handle(file)))
     }
 
-    async fn open_child_dir(&self, name: &LeafName) -> Result<Option<Arc<dyn PrivateDirHandle>>, HostFailure> {
+    async fn open_child_dir(&self, name: &LeafName) -> Result<Option<Arc<dyn PrivateDirHandle>>, HostFailureError> {
         self.edit(|state| match state.entries.get(name.as_str()) {
             Some(Entry::Dir(dir)) => Ok(Some(Arc::clone(dir) as Arc<dyn PrivateDirHandle>)),
-            Some(Entry::File(_)) => Err(HostFailure::WrongKind),
-            Some(Entry::Symlink { .. }) => Err(HostFailure::Symlink),
-            Some(Entry::Socket { .. }) => Err(HostFailure::WrongKind),
+            Some(Entry::File(_)) => Err(HostFailureError::WrongKind),
+            Some(Entry::Symlink { .. }) => Err(HostFailureError::Symlink),
+            Some(Entry::Socket { .. }) => Err(HostFailureError::WrongKind),
             None => Ok(None),
         })
     }
 
-    async fn open_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    async fn open_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         let existing = self.edit(|state| match state.entries.get(name.as_str()) {
             Some(Entry::File(file)) => Ok(Some(Arc::clone(file))),
-            Some(Entry::Dir(_)) => Err(HostFailure::WrongKind),
-            Some(Entry::Symlink { .. }) => Err(HostFailure::Symlink),
-            Some(Entry::Socket { .. }) => Err(HostFailure::WrongKind),
+            Some(Entry::Dir(_)) => Err(HostFailureError::WrongKind),
+            Some(Entry::Symlink { .. }) => Err(HostFailureError::Symlink),
+            Some(Entry::Socket { .. }) => Err(HostFailureError::WrongKind),
             None => Ok(None),
         })?;
         Ok(existing.map(|file| self.handle(file)))
@@ -715,15 +751,18 @@ impl PrivateDirHandle for MemoryPrivateDir {
     async fn open_existing_child_file(
         &self,
         name: &LeafName,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.open_child_file(name).await
     }
 
-    async fn open_linked_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    async fn open_linked_child_file(
+        &self,
+        name: &LeafName,
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         let existing = self.edit(|state| match state.entries.get(name.as_str()) {
             Some(Entry::File(file)) => Ok(Some(Arc::clone(file))),
             Some(Entry::Symlink { target, .. }) => Ok(target.as_ref().map(Arc::clone)),
-            Some(Entry::Dir(_) | Entry::Socket { .. }) => Err(HostFailure::WrongKind),
+            Some(Entry::Dir(_) | Entry::Socket { .. }) => Err(HostFailureError::WrongKind),
             None => Ok(None),
         })?;
         Ok(existing.map(|file| self.handle(file)))
@@ -732,7 +771,7 @@ impl PrivateDirHandle for MemoryPrivateDir {
     async fn open_existing_linked_child_file(
         &self,
         name: &LeafName,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.open_linked_child_file(name).await
     }
 
@@ -740,26 +779,29 @@ impl PrivateDirHandle for MemoryPrivateDir {
         &self,
         base: &LeafName,
         mode: Mode,
-    ) -> Result<(LeafName, Box<dyn PrivateFileHandle>), HostFailure> {
+    ) -> Result<(LeafName, Box<dyn PrivateFileHandle>), HostFailureError> {
         let minted = self.edit(|state| {
             state.temp_names_minted += 1;
             state.temp_names_minted
         });
-        let name = LeafName::new(format!(".{base}.tmp.{minted:016x}")).expect("a leaf name with a leaf name inside it");
+        #[expect(
+            clippy::expect_used,
+            reason = "a leaf name with a dot prefix and a hex suffix is still a leaf name"
+        )]
+        let name = LeafName::new(format!(".{base}.tmp.{minted:016x}")).expect("a temp name is a leaf name");
         if self.edit(|state| state.entries.contains_key(name.as_str())) {
-            return Err(HostFailure::AlreadyExists);
+            return Err(HostFailureError::AlreadyExists);
         }
-        self.put_file(name.as_str(), Vec::new(), mode);
-        let file = self.file(name.as_str()).expect("the file just created");
+        let file = self.insert_file(name.as_str(), Vec::new(), mode, 1);
         Ok((name, self.handle(file)))
     }
 
-    async fn rename_child(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailure> {
+    async fn rename_child(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailureError> {
         if self.faults.read(|state| state.rename) {
-            return Err(HostFailure::Other("rename refused".to_owned()));
+            return Err(HostFailureError::Other("rename refused".to_owned()));
         }
         self.edit(|state| {
-            let moved = state.entries.remove(from.as_str()).ok_or(HostFailure::NotFound)?;
+            let moved = state.entries.remove(from.as_str()).ok_or(HostFailureError::NotFound)?;
             state.entries.insert(to.as_str().to_owned(), moved);
             Ok(())
         })?;
@@ -767,15 +809,15 @@ impl PrivateDirHandle for MemoryPrivateDir {
         Ok(())
     }
 
-    async fn rename_child_exclusive(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailure> {
+    async fn rename_child_exclusive(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailureError> {
         if self.faults.read(|state| state.rename) {
-            return Err(HostFailure::Other("rename refused".to_owned()));
+            return Err(HostFailureError::Other("rename refused".to_owned()));
         }
         self.edit(|state| {
             if state.entries.contains_key(to.as_str()) {
-                return Err(HostFailure::AlreadyExists);
+                return Err(HostFailureError::AlreadyExists);
             }
-            let moved = state.entries.remove(from.as_str()).ok_or(HostFailure::NotFound)?;
+            let moved = state.entries.remove(from.as_str()).ok_or(HostFailureError::NotFound)?;
             state.entries.insert(to.as_str().to_owned(), moved);
             Ok(())
         })?;
@@ -788,29 +830,29 @@ impl PrivateDirHandle for MemoryPrivateDir {
         from: &LeafName,
         into: &dyn PrivateDirHandle,
         to: &LeafName,
-    ) -> Result<(), HostFailure> {
+    ) -> Result<(), HostFailureError> {
         if self.faults.read(|state| state.rename) {
-            return Err(HostFailure::Other("rename refused".to_owned()));
+            return Err(HostFailureError::Other("rename refused".to_owned()));
         }
-        let Some(target) = (into as &dyn Any).downcast_ref::<Self>() else {
-            return Err(HostFailure::Other(
+        let Some(target) = (into.host_dir() as &dyn Any).downcast_ref::<Self>() else {
+            return Err(HostFailureError::Other(
                 "the directory moved into is not this host's".to_owned(),
             ));
         };
-        let moved = self.edit(|state| state.entries.remove(from.as_str()).ok_or(HostFailure::NotFound))?;
+        let moved = self.edit(|state| state.entries.remove(from.as_str()).ok_or(HostFailureError::NotFound))?;
         target.edit(|state| state.entries.insert(to.as_str().to_owned(), moved));
         self.touched();
         target.touched();
         Ok(())
     }
 
-    async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailure> {
+    async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailureError> {
         self.edit(|state| {
-            let entry = state.entries.get(name.as_str()).ok_or(HostFailure::NotFound)?;
+            let entry = state.entries.get(name.as_str()).ok_or(HostFailureError::NotFound)?;
             if let Entry::Dir(dir) = entry
                 && !dir.edit(|held| held.entries.is_empty())
             {
-                return Err(HostFailure::NotEmpty);
+                return Err(HostFailureError::NotEmpty);
             }
             state.entries.remove(name.as_str());
             Ok(())
@@ -839,19 +881,19 @@ struct MemoryPrivateFile {
 
 impl MemoryPrivateFile {
     fn edit<T>(&self, change: impl FnOnce(&mut FileState) -> T) -> T {
-        change(&mut self.file.lock().expect("no test panics while holding this"))
+        change(&mut lock(&self.file))
     }
 }
 
 #[async_trait]
 impl PrivateFileHandle for MemoryPrivateFile {
-    async fn stat(&self) -> Result<Stat, HostFailure> {
+    async fn stat(&self) -> Result<Stat, HostFailureError> {
         Ok(self.edit(|file| file.stat()))
     }
 
-    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailure> {
+    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailureError> {
         if self.faults.read(|state| state.permissions) {
-            return Err(HostFailure::PermissionsUnsupported);
+            return Err(HostFailureError::PermissionsUnsupported);
         }
         let at = self.identities.moment();
         self.edit(|file| {
@@ -861,21 +903,21 @@ impl PrivateFileHandle for MemoryPrivateFile {
         Ok(())
     }
 
-    async fn read_all(&self, limit: usize) -> Result<Vec<u8>, HostFailure> {
+    async fn read_all(&self, limit: usize) -> Result<Vec<u8>, HostFailureError> {
         if self.faults.read(|state| state.reads) {
-            return Err(HostFailure::Other("read refused".to_owned()));
+            return Err(HostFailureError::Other("read refused".to_owned()));
         }
         self.edit(|file| {
             if file.bytes.len() > limit {
-                return Err(HostFailure::TooLarge);
+                return Err(HostFailureError::TooLarge);
             }
             Ok(file.bytes.clone())
         })
     }
 
-    async fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, HostFailure> {
+    async fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, HostFailureError> {
         if self.faults.read(|state| state.reads) {
-            return Err(HostFailure::Other("read refused".to_owned()));
+            return Err(HostFailureError::Other("read refused".to_owned()));
         }
         Ok(self.edit(|file| {
             let start = usize::try_from(offset).unwrap_or(usize::MAX).min(file.bytes.len());
@@ -884,9 +926,9 @@ impl PrivateFileHandle for MemoryPrivateFile {
         }))
     }
 
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), HostFailure> {
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), HostFailureError> {
         if self.faults.refuses_write(bytes) {
-            return Err(HostFailure::Other("write refused".to_owned()));
+            return Err(HostFailureError::Other("write refused".to_owned()));
         }
         let at = self.identities.moment();
         self.edit(|file| {
@@ -897,14 +939,14 @@ impl PrivateFileHandle for MemoryPrivateFile {
         Ok(())
     }
 
-    async fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), HostFailure> {
+    async fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), HostFailureError> {
         if self.faults.refuses_write(bytes) {
-            return Err(HostFailure::Other("write refused".to_owned()));
+            return Err(HostFailureError::Other("write refused".to_owned()));
         }
         let at = self.identities.moment();
-        let start = usize::try_from(offset).map_err(|_| HostFailure::TooLarge)?;
+        let start = usize::try_from(offset).map_err(|_| HostFailureError::TooLarge)?;
         self.edit(|file| {
-            let end = start.checked_add(bytes.len()).ok_or(HostFailure::TooLarge)?;
+            let end = start.checked_add(bytes.len()).ok_or(HostFailureError::TooLarge)?;
             if file.bytes.len() < end {
                 file.bytes.resize(end, 0);
             }
@@ -915,9 +957,9 @@ impl PrivateFileHandle for MemoryPrivateFile {
         })
     }
 
-    async fn set_length(&mut self, length: u64) -> Result<(), HostFailure> {
+    async fn set_length(&mut self, length: u64) -> Result<(), HostFailureError> {
         let at = self.identities.moment();
-        let end = usize::try_from(length).map_err(|_| HostFailure::TooLarge)?;
+        let end = usize::try_from(length).map_err(|_| HostFailureError::TooLarge)?;
         self.edit(|file| {
             file.bytes.resize(end, 0);
             file.modified_ns = at;
@@ -926,7 +968,7 @@ impl PrivateFileHandle for MemoryPrivateFile {
         })
     }
 
-    async fn sync(&self) -> Result<(), HostFailure> {
+    async fn sync(&self) -> Result<(), HostFailureError> {
         let gate = self.faults.edit(|state| state.file_sync_gate.clone());
         if let Some(gate) = gate {
             gate.wait().await;
@@ -939,14 +981,14 @@ impl PrivateFileHandle for MemoryPrivateFile {
             state.file_sync_fails_at == Some(state.file_sync_calls)
         });
         if refused {
-            return Err(HostFailure::Other("file sync refused".to_owned()));
+            return Err(HostFailureError::Other("file sync refused".to_owned()));
         }
         Ok(())
     }
 
-    async fn try_lock(&self) -> Result<bool, HostFailure> {
+    async fn try_lock(&self) -> Result<bool, HostFailureError> {
         if self.faults.read(|state| state.locks) {
-            return Err(HostFailure::LocksUnsupported);
+            return Err(HostFailureError::LocksUnsupported);
         }
         Ok(self.edit(|file| {
             if file.locked {

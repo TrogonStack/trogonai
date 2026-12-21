@@ -1,0 +1,204 @@
+use std::net::Ipv4Addr;
+use std::sync::{Arc, LazyLock};
+
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use nkeys::KeyPair;
+use rsa::pkcs1::EncodeRsaPrivateKey;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::TcpListener;
+
+use a2a_auth_callout::credentials::oidc::OidcIssuerUrl;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::{StatusCode, header};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
+use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
+use trogon_secrets_client::TenantAccount;
+use url::Url;
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "share the TLS issuer with the local Console acceptance tests"
+    )
+)]
+#[path = "tests/issuer.rs"]
+mod issuer;
+use issuer::{CLIENT, CONSOLE, Issuer, claims, cookie_headers, sign, signed_login, signing_keys};
+
+fn tenant() -> TenantAccount {
+    TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap()
+}
+
+impl Issuer {
+    async fn discover(&self, doc: Value, tenant: &TenantAccount) -> Result<ConsoleIdentity, OidcError> {
+        let (result, _) = tokio::join!(
+            ConsoleIdentity::discover_for_tenant(&self.issuer, CLIENT, CONSOLE, tenant, Some(self.ca.as_bytes())),
+            self.respond("GET /oidc/.well-known/openid-configuration", "200 OK", doc),
+        );
+        result
+    }
+}
+
+#[tokio::test]
+async fn invalid_local_settings_are_rejected_before_discovery() {
+    trogon_std::tls::install_default_crypto_provider();
+    let account = tenant();
+    assert!(matches!(
+        ConsoleIdentity::discover(
+            "https://login.example",
+            CLIENT,
+            CONSOLE,
+            &account,
+            "owner",
+            Some(b"invalid")
+        )
+        .await,
+        Err(OidcError::Configuration)
+    ));
+    for owner in ["", " ", " foo", "abc\n"] {
+        assert!(matches!(
+            ConsoleIdentity::discover("https://login.example", CLIENT, CONSOLE, &account, owner, None).await,
+            Err(OidcError::Configuration)
+        ));
+    }
+    for (issuer, client, origin) in [
+        ("http://login.example", CLIENT, CONSOLE),
+        ("https://login.example", "", CONSOLE),
+        ("https://login.example", CLIENT, "http://console.example"),
+        ("https://login.example", CLIENT, "https://console.example/other"),
+    ] {
+        assert!(matches!(
+            ConsoleIdentity::discover_for_tenant(issuer, client, origin, &account, None).await,
+            Err(OidcError::Configuration)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn discovery_pins_the_issuer_and_rejects_cross_origin_endpoints_or_plain_pkce() {
+    let service = Issuer::new().await;
+    let tenant = tenant();
+    for field in ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"] {
+        let mut doc = service.metadata();
+        doc[field] = json!("https://other.example/oidc");
+        assert!(matches!(
+            service.discover(doc, &tenant).await,
+            Err(OidcError::Discovery)
+        ));
+    }
+    let mut doc = service.metadata();
+    doc["code_challenge_methods_supported"] = json!(["plain"]);
+    assert!(matches!(
+        service.discover(doc, &tenant).await,
+        Err(OidcError::Discovery)
+    ));
+    let (result, _) = tokio::join!(
+        ConsoleIdentity::discover_for_tenant(&service.issuer, CLIENT, CONSOLE, &tenant, Some(service.ca.as_bytes())),
+        service.respond(
+            "GET /oidc/.well-known/openid-configuration",
+            "302 Found\r\nLocation: /other",
+            service.metadata()
+        ),
+    );
+    assert!(matches!(result, Err(OidcError::Request)));
+}
+
+enum Proof {
+    Signed,
+    WrongNonce,
+    Tampered,
+}
+
+async fn complete(
+    issuer: &Issuer,
+    console: &ConsoleIdentity,
+    subject: &str,
+    proof: Proof,
+    prompt: Option<&str>,
+) -> Result<axum::http::HeaderValue, OidcError> {
+    issuer::exchange(console, issuer, prompt, |nonce| {
+        let nonce = if matches!(proof, Proof::WrongNonce) {
+            "another-login"
+        } else {
+            nonce
+        };
+        let (mut token, jwks, now) = signed_login(issuer, nonce, subject);
+        if matches!(proof, Proof::Tampered) {
+            token.push('x');
+        }
+        (token, jwks, now)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_and_deadline() {
+    let service = Issuer::new().await;
+    let tenant = tenant();
+    let console = service.discover(service.metadata(), &tenant).await.unwrap();
+    let (_, url) = console.begin(&axum::http::HeaderMap::new()).unwrap();
+    let params: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
+    assert_eq!(params["redirect_uri"], "https://console.example/auth/callback");
+    let active = complete(
+        &service,
+        &console,
+        "person.example",
+        Proof::Signed,
+        Some("select_account"),
+    )
+    .await
+    .unwrap();
+    let headers = cookie_headers(&active);
+    let person = console.authenticate(&headers).unwrap();
+    assert_eq!(person.kind(), PrincipalKind::Person);
+    assert_eq!(person.id().as_str().len(), 32);
+    assert!(format!("_INBOX.{tenant}.{person}").len() <= 128);
+    let ttl = console.remaining(&headers).unwrap();
+    assert!(ttl > Duration::from_secs(570) && ttl <= Duration::from_secs(600));
+    for proof in [Proof::WrongNonce, Proof::Tampered] {
+        assert!(matches!(
+            complete(&service, &console, "person.example", proof, Some("select_account")).await,
+            Err(OidcError::Rejected)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn local_sign_in_allows_issuer_sso_and_requires_the_configured_subject() {
+    let service = Issuer::new().await;
+    let tenant = tenant();
+    let (console, headers) = service.operator(&tenant, "owner.example").await;
+    assert_eq!(console.issuer(), service.issuer);
+    for (subject, proof) in [("other.example", Proof::Signed), ("owner.example", Proof::WrongNonce)] {
+        assert!(matches!(
+            complete(&service, &console, subject, proof, None).await,
+            Err(OidcError::Rejected)
+        ));
+    }
+    let expected = a2a_auth_callout::TenantMembership::for_oidc_subject(
+        a2a_auth_callout::TenantAccount::parse(tenant.as_str()).unwrap(),
+        &OidcIssuerUrl::parse(&service.issuer).unwrap(),
+        &a2a_auth_callout::jwt::ExternalSubject::new("owner.example").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(console.authenticate(&headers).as_ref(), Some(expected.principal()));
+    assert!(console.binding(&headers).is_some());
+    assert!(console.remaining(&headers).is_some());
+    let _ = console.logout(&headers);
+    assert!(console.authenticate(&headers).is_none());
+    assert!(console.binding(&headers).is_none());
+    assert!(console.remaining(&headers).is_none());
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser integration tests grouped under the OIDC test directory"
+    )
+)]
+#[path = "tests/browser_tests.rs"]
+mod browser_tests;

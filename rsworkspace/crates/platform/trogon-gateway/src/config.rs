@@ -3,6 +3,8 @@ use std::path::Path;
 
 use crate::source::datadog::DatadogWebhookToken;
 use crate::source::discord::config::DiscordBotToken;
+use crate::source::enroute::config::EnrouteConfig as EnrouteSourceConfig;
+use crate::source::enroute::{EnrouteEndpoint, EnrouteHookKey};
 use crate::source::github::config::GitHubWebhookSecret;
 use crate::source::gitlab::GitLabSigningToken;
 use crate::source::google_pubsub::config::{GooglePubSubTransportConfig, StreamingPullConfig};
@@ -11,6 +13,8 @@ use crate::source::google_pubsub::{MaxOutstandingMessages, PubSubSubscriptionNam
 use crate::source::incidentio::config::IncidentioConfig as IncidentioSourceConfig;
 use crate::source::incidentio::incidentio_signing_secret::IncidentioSigningSecret;
 use crate::source::linear::config::LinearWebhookSecret;
+use crate::source::livekit::config::LiveKitConfig as LiveKitSourceConfig;
+use crate::source::livekit::{LiveKitApiKey, LiveKitApiSecret};
 use crate::source::microsoft_graph::MicrosoftGraphClientState;
 use crate::source::notion::NotionVerificationToken;
 use crate::source::plaid::config::PlaidConfig as PlaidSourceConfig;
@@ -52,8 +56,9 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_std::{ByteSize, HttpBodySizeMax, NonZeroDuration, SecretString, ZeroDurationError};
 
 use crate::constants::{
-    DEFAULT_GITLAB_TIMESTAMP_TOLERANCE_SECS, DEFAULT_INCIDENTIO_TIMESTAMP_TOLERANCE_SECS,
-    DEFAULT_LINEAR_TIMESTAMP_TOLERANCE_SECS, DEFAULT_NATS_ACK_TIMEOUT_SECS, DEFAULT_PLAID_TIMESTAMP_TOLERANCE_SECS,
+    DEFAULT_ENROUTE_TIMESTAMP_TOLERANCE_SECS, DEFAULT_GITLAB_TIMESTAMP_TOLERANCE_SECS,
+    DEFAULT_INCIDENTIO_TIMESTAMP_TOLERANCE_SECS, DEFAULT_LINEAR_TIMESTAMP_TOLERANCE_SECS,
+    DEFAULT_LIVEKIT_TOKEN_LEEWAY_SECS, DEFAULT_NATS_ACK_TIMEOUT_SECS, DEFAULT_PLAID_TIMESTAMP_TOLERANCE_SECS,
     DEFAULT_SLACK_TIMESTAMP_MAX_DRIFT_SECS, DEFAULT_STREAM_MAX_AGE_SECS, DEFAULT_ZOOM_TIMESTAMP_TOLERANCE_SECS,
     SENTRY_MAX_ACK_TIMEOUT_SECS,
 };
@@ -499,6 +504,10 @@ struct SourcesConfig {
     #[config(nested)]
     plaid: PlaidConfig,
     #[config(nested)]
+    livekit: LiveKitConfig,
+    #[config(nested)]
+    enroute: EnrouteConfig,
+    #[config(nested)]
     whatsapp: WhatsAppConfigInput,
 }
 
@@ -626,6 +635,22 @@ struct DatadogConfig {
     status: Option<String>,
     #[config(default = {})]
     integrations: BTreeMap<String, SourceIntegrationInput<DatadogWebhookConfig>>,
+}
+
+#[derive(Config)]
+#[config(layer_attr(serde(deny_unknown_fields)))]
+struct LiveKitConfig {
+    status: Option<String>,
+    #[config(default = {})]
+    integrations: BTreeMap<String, SourceIntegrationInput<LiveKitWebhookConfig>>,
+}
+
+#[derive(Config)]
+#[config(layer_attr(serde(deny_unknown_fields)))]
+struct EnrouteConfig {
+    status: Option<String>,
+    #[config(default = {})]
+    integrations: BTreeMap<String, SourceIntegrationInput<EnrouteWebhookConfig>>,
 }
 
 #[derive(Config)]
@@ -779,6 +804,22 @@ struct ZoomWebhookConfig {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EnrouteWebhookConfig {
+    endpoint_url: Option<IdentifierInput>,
+    public_keys: Option<Vec<IdentifierInput>>,
+    timestamp_tolerance_secs: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveKitWebhookConfig {
+    api_key: Option<IdentifierInput>,
+    api_secret: Option<SecretInput>,
+    token_leeway_secs: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PlaidWebhookConfig {
     client_id: Option<IdentifierInput>,
     secret: Option<SecretInput>,
@@ -821,6 +862,8 @@ pub struct ResolvedConfig {
     pub datadog: Vec<SourceIntegration<crate::source::datadog::DatadogConfig>>,
     pub zoom: Vec<SourceIntegration<crate::source::zoom::ZoomConfig>>,
     pub plaid: Vec<SourceIntegration<crate::source::plaid::PlaidConfig>>,
+    pub livekit: Vec<SourceIntegration<crate::source::livekit::LiveKitConfig>>,
+    pub enroute: Vec<SourceIntegration<crate::source::enroute::EnrouteConfig>>,
     pub whatsapp: Vec<SourceIntegration<WhatsAppConfig>>,
     pub webhooks: Option<WebhookConfig>,
 }
@@ -853,6 +896,8 @@ impl ResolvedConfig {
             .chain(self.datadog.iter().map(|i| i.config.stream_max_age))
             .chain(self.zoom.iter().map(|i| i.config.stream_max_age))
             .chain(self.plaid.iter().map(|i| i.config.stream_max_age))
+            .chain(self.livekit.iter().map(|i| i.config.stream_max_age))
+            .chain(self.enroute.iter().map(|i| i.config.stream_max_age))
             .chain(self.whatsapp.iter().map(|i| i.config.stream_max_age))
             .chain(self.webhooks.iter().map(|config| config.stream_max_age))
     }
@@ -873,6 +918,8 @@ impl ResolvedConfig {
             || !self.datadog.is_empty()
             || !self.zoom.is_empty()
             || !self.plaid.is_empty()
+            || !self.livekit.is_empty()
+            || !self.enroute.is_empty()
             || !self.whatsapp.is_empty()
             || self.webhooks.is_some()
     }
@@ -990,6 +1037,12 @@ impl ResolvedConfig {
             .chain(integration_bindings("plaid", &self.plaid, |c| {
                 (&c.subject_prefix, &c.stream_name)
             }))
+            .chain(integration_bindings("livekit", &self.livekit, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
+            .chain(integration_bindings("enroute", &self.enroute, |c| {
+                (&c.subject_prefix, &c.stream_name)
+            }))
             .chain(integration_bindings("whatsapp", &self.whatsapp, |c| {
                 (&c.subject_prefix, &c.stream_name)
             }))
@@ -1065,6 +1118,8 @@ fn resolve(cfg: GatewayConfig, nats_overrides: &NatsArgs, env: &impl ReadEnv) ->
     let datadog = resolve_datadog_integrations(cfg.sources.datadog, env, &mut errors);
     let zoom = resolve_zoom_integrations(cfg.sources.zoom, env, &mut errors);
     let plaid = resolve_plaid_integrations(cfg.sources.plaid, env, &mut errors);
+    let livekit = resolve_livekit_integrations(cfg.sources.livekit, env, &mut errors);
+    let enroute = resolve_enroute_integrations(cfg.sources.enroute, env, &mut errors);
     let whatsapp = resolve_whatsapp_integrations(cfg.sources.whatsapp, env, &mut errors);
 
     if !errors.is_empty() {
@@ -1091,6 +1146,8 @@ fn resolve(cfg: GatewayConfig, nats_overrides: &NatsArgs, env: &impl ReadEnv) ->
         datadog,
         zoom,
         plaid,
+        livekit,
+        enroute,
         whatsapp,
         webhooks,
     };
@@ -2342,6 +2399,257 @@ fn resolve_zoom_integrations(
             id,
             ZoomSourceConfig {
                 secret_token,
+                subject_prefix,
+                stream_name,
+                stream_max_age,
+                nats_ack_timeout,
+                timestamp_tolerance,
+            },
+        ));
+    }
+    integrations
+}
+
+fn resolve_livekit_integrations(
+    section: LiveKitConfig,
+    env: &impl ReadEnv,
+    errors: &mut Vec<ConfigValidationError>,
+) -> Vec<SourceIntegration<LiveKitSourceConfig>> {
+    let LiveKitConfig {
+        status,
+        integrations: configured_integrations,
+    } = section;
+    let mut integrations = Vec::new();
+    if !resolve_source_status("livekit", status.as_deref(), errors) {
+        return integrations;
+    }
+    for (raw_id, integration) in configured_integrations {
+        let Some(id) = resolve_integration_id("livekit", raw_id, errors) else {
+            continue;
+        };
+        if !resolve_integration_source_status("livekit", &id, integration.status.as_deref(), errors) {
+            continue;
+        }
+        let Some(webhook) = integration.webhook else {
+            errors.push(ConfigValidationError::missing_integration("livekit", &id, "webhook"));
+            continue;
+        };
+        let Some(secret) = require_integration_value(
+            SourceKind::LiveKit,
+            &id,
+            "api_secret",
+            CredentialKind::SigningSecret,
+            webhook.api_secret,
+            env,
+            errors,
+        ) else {
+            continue;
+        };
+        let api_secret = match LiveKitApiSecret::new(secret) {
+            Ok(secret) => secret,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "livekit",
+                    &id,
+                    "api_secret",
+                    error,
+                ));
+                continue;
+            }
+        };
+        let Some(raw_api_key) = webhook.api_key else {
+            errors.push(ConfigValidationError::missing_integration("livekit", &id, "api_key"));
+            continue;
+        };
+        let raw_api_key = match raw_api_key.resolve(env) {
+            Ok(raw_api_key) => raw_api_key,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "livekit", &id, "api_key", error,
+                ));
+                continue;
+            }
+        };
+        let api_key = match LiveKitApiKey::new(raw_api_key) {
+            Ok(api_key) => api_key,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "livekit", &id, "api_key", error,
+                ));
+                continue;
+            }
+        };
+        let Some((subject_prefix, stream_name, stream_max_age, nats_ack_timeout)) = resolve_common_integration_fields(
+            CommonIntegrationFieldsInput {
+                source: "livekit",
+                id: &id,
+                subject_source_prefix: "livekit",
+                stream_source_prefix: "LIVEKIT",
+                subject_prefix: integration.subject_prefix,
+                stream_name: integration.stream_name,
+                stream_max_age_secs: integration.stream_max_age_secs,
+                nats_ack_timeout_secs: integration.nats_ack_timeout_secs,
+                default_nats_ack_timeout_secs: DEFAULT_NATS_ACK_TIMEOUT_SECS,
+            },
+            errors,
+        ) else {
+            continue;
+        };
+        let token_leeway =
+            match NonZeroDuration::from_secs(webhook.token_leeway_secs.unwrap_or(DEFAULT_LIVEKIT_TOKEN_LEEWAY_SECS)) {
+                Ok(duration) => duration,
+                Err(error) => {
+                    errors.push(ConfigValidationError::invalid_integration(
+                        "livekit",
+                        &id,
+                        "token_leeway_secs",
+                        error,
+                    ));
+                    continue;
+                }
+            };
+        integrations.push(SourceIntegration::new(
+            id,
+            LiveKitSourceConfig {
+                api_key,
+                api_secret,
+                subject_prefix,
+                stream_name,
+                stream_max_age,
+                nats_ack_timeout,
+                token_leeway,
+            },
+        ));
+    }
+    integrations
+}
+
+fn resolve_enroute_integrations(
+    section: EnrouteConfig,
+    env: &impl ReadEnv,
+    errors: &mut Vec<ConfigValidationError>,
+) -> Vec<SourceIntegration<EnrouteSourceConfig>> {
+    let EnrouteConfig {
+        status,
+        integrations: configured_integrations,
+    } = section;
+    let mut integrations = Vec::new();
+    if !resolve_source_status("enroute", status.as_deref(), errors) {
+        return integrations;
+    }
+    for (raw_id, integration) in configured_integrations {
+        let Some(id) = resolve_integration_id("enroute", raw_id, errors) else {
+            continue;
+        };
+        if !resolve_integration_source_status("enroute", &id, integration.status.as_deref(), errors) {
+            continue;
+        }
+        let Some(webhook) = integration.webhook else {
+            errors.push(ConfigValidationError::missing_integration("enroute", &id, "webhook"));
+            continue;
+        };
+        let Some(raw_endpoint_url) = webhook.endpoint_url else {
+            errors.push(ConfigValidationError::missing_integration(
+                "enroute",
+                &id,
+                "endpoint_url",
+            ));
+            continue;
+        };
+        let raw_endpoint_url = match raw_endpoint_url.resolve(env) {
+            Ok(raw_endpoint_url) => raw_endpoint_url,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "enroute",
+                    &id,
+                    "endpoint_url",
+                    error,
+                ));
+                continue;
+            }
+        };
+        let endpoint = match EnrouteEndpoint::new(raw_endpoint_url) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "enroute",
+                    &id,
+                    "endpoint_url",
+                    error,
+                ));
+                continue;
+            }
+        };
+        let raw_public_keys = match webhook.public_keys {
+            Some(raw_public_keys) if !raw_public_keys.is_empty() => raw_public_keys,
+            _ => {
+                errors.push(ConfigValidationError::missing_integration(
+                    "enroute",
+                    &id,
+                    "public_keys",
+                ));
+                continue;
+            }
+        };
+        let mut public_keys = Vec::with_capacity(raw_public_keys.len());
+        let mut keys_valid = true;
+        for raw_public_key in raw_public_keys {
+            let key = raw_public_key
+                .resolve(env)
+                .map_err(|error| ConfigValidationError::invalid_integration("enroute", &id, "public_keys", error))
+                .and_then(|raw| {
+                    EnrouteHookKey::new(raw).map_err(|error| {
+                        ConfigValidationError::invalid_integration("enroute", &id, "public_keys", error)
+                    })
+                });
+            match key {
+                Ok(key) => public_keys.push(key),
+                Err(error) => {
+                    errors.push(error);
+                    keys_valid = false;
+                }
+            }
+        }
+        if !keys_valid {
+            continue;
+        }
+        let Some((subject_prefix, stream_name, stream_max_age, nats_ack_timeout)) = resolve_common_integration_fields(
+            CommonIntegrationFieldsInput {
+                source: "enroute",
+                id: &id,
+                subject_source_prefix: "enroute",
+                stream_source_prefix: "ENROUTE",
+                subject_prefix: integration.subject_prefix,
+                stream_name: integration.stream_name,
+                stream_max_age_secs: integration.stream_max_age_secs,
+                nats_ack_timeout_secs: integration.nats_ack_timeout_secs,
+                default_nats_ack_timeout_secs: DEFAULT_NATS_ACK_TIMEOUT_SECS,
+            },
+            errors,
+        ) else {
+            continue;
+        };
+        let timestamp_tolerance = match NonZeroDuration::from_secs(
+            webhook
+                .timestamp_tolerance_secs
+                .unwrap_or(DEFAULT_ENROUTE_TIMESTAMP_TOLERANCE_SECS),
+        ) {
+            Ok(duration) => duration,
+            Err(error) => {
+                errors.push(ConfigValidationError::invalid_integration(
+                    "enroute",
+                    &id,
+                    "timestamp_tolerance_secs",
+                    error,
+                ));
+                continue;
+            }
+        };
+        integrations.push(SourceIntegration::new(
+            id,
+            EnrouteSourceConfig {
+                endpoint,
+                public_keys,
                 subject_prefix,
                 stream_name,
                 stream_max_age,

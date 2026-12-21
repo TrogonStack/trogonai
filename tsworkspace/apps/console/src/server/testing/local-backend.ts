@@ -1,0 +1,178 @@
+import { once } from 'node:events';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { onTestFinished } from 'vitest';
+
+import { gatewayProbe } from '../llm-gateway';
+import { localOAuth } from '../local-oauth';
+import { managedLocal } from '../managed-local';
+import { providerConsole } from '../provider-console';
+
+export const origin = 'https://localhost:8443';
+export const deployment = { organization: 'example', environment: 'test', displayName: 'Local Test' };
+export const issuer = 'https://login.localhost:9444/realms/example';
+export const session = '__Host-trogon_console=' + 's'.repeat(43);
+export const personal = 'slot=personal';
+export const browser = '__Host-trogonai-plan-8443=' + 'b'.repeat(43);
+type Call = {
+  path: string;
+  body: string;
+  cookie?: string;
+  method?: string;
+  auth?: string;
+  traceparent?: string;
+  tracestate?: string;
+  baggage?: string;
+};
+
+export function json(res: ServerResponse, data: object, status = 200) {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+}
+
+// Exercise the real HTTP routes and private socket transport. Only the Rust peer is substituted.
+export async function fixture(
+  reply: (call: Call, res: ServerResponse) => void,
+  configuredOrigin = origin,
+  gateway?: string,
+  listenerPort?: string,
+) {
+  const dist = mkdtempSync(join(tmpdir(), 'plan-'));
+  const socket = join(dist, 'backend.sock');
+  mkdirSync(join(dist, 'assets'));
+  writeFileSync(join(dist, 'index.html'), '<head></head>');
+  mkdirSync(join(dist, '.vite'));
+  writeFileSync(
+    join(dist, '.vite', 'manifest.json'),
+    JSON.stringify({
+      'index.html': { file: 'assets/login.js', imports: ['runtime'], dynamicImports: ['dashboard'] },
+      runtime: { file: 'assets/runtime.js' },
+      dashboard: { file: 'assets/route.js' },
+      'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings.js' },
+    }),
+  );
+  for (const name of ['login', 'runtime', 'route', 'settings', 'demo-test', 'unlisted'])
+    writeFileSync(join(dist, 'assets', name + '.js'), 'export {}');
+  const calls: Call[] = [];
+  const peer = createServer(async (req, res) => {
+    let body = '';
+    for await (const part of req) body += part;
+    const call = {
+      path: req.url ?? '',
+      body,
+      method: req.method,
+      cookie: req.headers.cookie,
+      auth: req.headers.authorization,
+      traceparent: req.headersDistinct.traceparent?.join(','),
+      tracestate: req.headersDistinct.tracestate?.join(','),
+      baggage: req.headersDistinct.baggage?.join(','),
+    };
+    calls.push(call);
+    reply(call, res);
+  }).listen(socket);
+  await once(peer, 'listening');
+  chmodSync(socket, 0o600);
+  const start = () =>
+    localOAuth(
+      configuredOrigin,
+      managedLocal(socket, configuredOrigin, !!gateway),
+      deployment,
+      undefined,
+      gateway ? issuer : undefined,
+    );
+  let consoleServer = start();
+  const client = createServer(
+    providerConsole({
+      dist,
+      origin: configuredOrigin,
+      gateway,
+      probe: listenerPort ? gatewayProbe(listenerPort) : undefined,
+      localOAuth: {
+        handle: (req, res) => consoleServer.handle(req, res),
+        session: (req) => consoleServer.session(req),
+      },
+    }),
+  ).listen(0, '127.0.0.1');
+  onTestFinished(() => {
+    consoleServer.close();
+    for (const server of [client, peer]) {
+      server.closeAllConnections();
+      server.close();
+    }
+    rmSync(dist, { recursive: true, force: true });
+  });
+  await once(client, 'listening');
+  const address = client.address();
+  if (!address || typeof address === 'string') throw new Error('Missing Console port');
+  const { port } = address;
+  async function send(
+    path: string,
+    options: {
+      method?: string;
+      body?: string;
+      cookie?: string;
+      origin?: string;
+      site?: string;
+      type?: string;
+      accept?: string;
+      onBody?: (text: string) => void;
+      signal?: AbortSignal;
+      propagation?: { traceparent: string; tracestate: string; baggage: string };
+    } = {},
+  ) {
+    const {
+      method = 'POST',
+      body = '',
+      cookie,
+      origin: source = configuredOrigin,
+      type = 'application/x-www-form-urlencoded',
+    } = options;
+    const req = request({
+      host: '127.0.0.1',
+      port,
+      path,
+      method,
+      signal: options.signal,
+      headers: {
+        host: new URL(configuredOrigin).host,
+        origin: source,
+        'content-type': type,
+        ...(options.site && { 'Sec-Fetch-Site': options.site }),
+        ...(options.accept && { accept: options.accept }),
+        ...(cookie && { cookie }),
+        ...options.propagation,
+      },
+    });
+    req.end(body);
+    const [response] = await once(req, 'response');
+    let text = '';
+    for await (const chunk of response.setEncoding('utf8')) {
+      text += chunk;
+      options.onBody?.(text);
+    }
+    return {
+      status: response.statusCode,
+      headers: response.headers,
+      text,
+      data: response.headers['content-type']?.includes('application/json') ? JSON.parse(text) : undefined,
+    };
+  }
+  return {
+    send,
+    async nextClose() {
+      const [, res] = await once(client, 'request');
+      await once(res, 'close');
+    },
+    call(action: string, body = personal, key = gateway ? session : browser, source = configuredOrigin) {
+      return send('/auth/chatgpt/' + action, { body, cookie: key, origin: source });
+    },
+    calls,
+    socket,
+    restart() {
+      consoleServer.close();
+      consoleServer = start();
+    },
+  };
+}

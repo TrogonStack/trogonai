@@ -96,7 +96,20 @@ with that size and name it as the image.
 
 Pause maps to E2B's memory-preserving pause, so running processes and files both
 survive. Resume maps to the connect call, which also refreshes the sandbox's
-access token. Pausing an already paused sandbox is treated as done.
+access token. After a conflicting pause, the worker checks the exact sandbox
+for a completed memory snapshot. E2B can report `state: paused` during the
+transition. A completed snapshot also reports `pauseMode: full`. If E2B rolls
+back to running, the broker can correct a previously acknowledged pause on
+its next reconciliation pass.
+
+For a targeted lease, the worker records each outgoing pause or connect on its
+durable assignment. A lost reply can leave that lease held for cleanup across
+worker restarts. Release the affected lease through the broker and create a new
+lease if work must continue. Release deletes the old sandbox. Other leases keep
+their own transition records.
+
+When upgrading, drain outstanding lifecycle calls on older E2B workers before
+replacing them. Only calls issued by an upgraded worker carry a durable marker.
 
 ## Capture and restore a native snapshot
 

@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: Board coordination API
+  version: 0.1.0
+paths:
+  /v1/boards/{board}/attachments:
+    post:
+      operationId: UploadMessageAttachment
+      summary: Upload a file of up to 4 MB for a message.
+      parameters:
+        - {name: board, in: path, required: true, schema: {type: string}}
+        - {name: X-Board-Filename, in: header, schema: {type: string}, description: URI-encoded filename}
+      requestBody:
+        required: true
+        content:
+          '*/*':
+            schema: {type: string, format: binary}
+      responses:
+        '201':
+          description: Verified upload descriptor. Use its ID to attach the file to a message.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attachment]
+                properties:
+                  attachment:
+                    type: object
+                    required: [id, name, type, size]
+                    properties:
+                      id: {type: string}
+                      name: {type: string}
+                      type: {type: string}
+                      size: {type: integer, minimum: 1}
+        '401':
+          description: A current Board credential is required.
+        '403':
+          description: The caller cannot upload to this board.
+        '413':
+          description: The file exceeds the upload limit.
+  /v1/boards/{board}/attachments/{id}:
+    get:
+      operationId: DownloadMessageAttachment
+      summary: Read an attachment with current board access.
+      parameters:
+        - {name: board, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: File bytes served with the stored media type and filename.
+          content:
+            '*/*':
+              schema: {type: string, format: binary}
+        '401':
+          description: A current Board credential is required.
+        '404':
+          description: The attachment is unavailable to the caller.
+  /v1/boards/{board}/issues/{issue}/attachments/{number}/download:
+    get:
+      operationId: DownloadIssueAttachment
+      summary: Download an issue attachment as its original binary file.
+      parameters:
+        - {name: board, in: path, required: true, schema: {type: string}}
+        - {name: issue, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: File contents served with an attachment disposition.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401':
+          description: A current Board credential is required.
+        '404':
+          description: The issue or attachment is unavailable to the caller.
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer

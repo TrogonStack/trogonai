@@ -34,7 +34,7 @@ fn agent() -> A2aAgentId {
 }
 
 fn well_formed_payload() -> Bytes {
-    Bytes::from_static(br#"{"jsonrpc":"2.0","id":"req-1","method":"message/send","params":{}}"#)
+    Bytes::from_static(br#"{"jsonrpc":"2.0","id":"req-1","method":"SendMessage","params":{}}"#)
 }
 
 fn alice() -> SubjectPrincipal {
@@ -68,7 +68,7 @@ fn ctx<'a>(
     Tier1DenialCtx {
         a2a_prefix: prefix,
         agent_id: agent,
-        method_slashes: "message/send",
+        method_name: "SendMessage",
         payload,
         trace_id: "trace-1",
         audit_enabled,

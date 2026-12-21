@@ -24,7 +24,6 @@ mod native_sandbox_id;
 mod native_sandbox_id_error;
 mod network;
 mod profile;
-mod publish_lifecycle;
 mod snapshot_custody;
 mod snapshot_lifecycle_error;
 mod snapshots;

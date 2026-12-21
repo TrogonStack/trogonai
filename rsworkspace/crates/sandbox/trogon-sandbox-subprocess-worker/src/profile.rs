@@ -124,7 +124,7 @@ pub(crate) fn base_profile() -> ProviderCapabilityProfile {
             max_concurrent_sandboxes: Some(4),
         },
         resources: machine_resources(),
-        placement: PlacementCapability::default(),
+        placement: PlacementCapability::provider_image_only(),
         ingress: IngressCapability::default(),
     }
 }
@@ -215,7 +215,9 @@ fn machine_resources() -> ResourceCapability {
             None
         },
         disk_mib: None,
+        memory_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     }
 }
 

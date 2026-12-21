@@ -52,6 +52,7 @@ mod space_provider_open_error;
 mod space_provider_operation;
 mod space_provider_trait;
 mod space_provider_worker;
+mod space_targeted_host;
 mod space_template;
 mod space_template_error;
 mod space_token;

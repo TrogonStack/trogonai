@@ -29,12 +29,19 @@ pub struct AssistantHistoryTurn {
     /// The steps inside [`Self::execution`] carry their own; this is the round
     /// that produced the answer and closed the turn, which is no step.
     pub provider_replay: Option<ProviderReplay>,
+    /// The digest of the agent definition the turn ran under, when the host served one.
+    ///
+    /// `None` when the turn ran under no served definition, or when a hook replaced the
+    /// instructions the definition supplied: the record names only what the model was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::hash::ContentHash>,
 }
 
 impl AssistantHistoryTurn {
     /// A turn that answered without touching anything.
     pub fn new(user: UserTurn, assistant: impl Into<String>) -> Self {
         Self {
+            definition: None,
             user,
             assistant: assistant.into(),
             execution: ExecutionMemory::default(),
@@ -80,6 +87,12 @@ pub struct InterruptedHistoryTurn {
     pub terminal_reason: InterruptedTerminalReason,
     /// What stopped it.
     pub cancellation_origin: CancellationOrigin,
+    /// The digest of the agent definition the turn ran under, when the host served one.
+    ///
+    /// `None` when the turn ran under no served definition, or when a hook replaced the
+    /// instructions the definition supplied: the record names only what the model was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::hash::ContentHash>,
 }
 
 impl InterruptedHistoryTurn {
@@ -87,6 +100,7 @@ impl InterruptedHistoryTurn {
     #[must_use]
     pub fn cancelled(user: UserTurn) -> Self {
         Self {
+            definition: None,
             user,
             assistant: None,
             tool_call: None,
@@ -96,6 +110,43 @@ impl InterruptedHistoryTurn {
             terminal_reason: InterruptedTerminalReason::Cancelled,
             cancellation_origin: CancellationOrigin::Turn,
         }
+    }
+
+    /// The call still in flight, unless the execution already shows it.
+    ///
+    /// A call shown in both places would reach the model twice under one id,
+    /// which a provider rejects.
+    #[must_use]
+    pub fn in_flight_call(&self) -> Option<&ToolCall> {
+        self.tool_call.as_ref().filter(|call| {
+            !self
+                .execution
+                .tool_steps
+                .iter()
+                .any(|step| step.tool_calls.iter().any(|shown| shown.id == call.id))
+        })
+    }
+
+    /// Drops the in-flight call when the execution already answers it.
+    ///
+    /// What the model said before the call moves onto that step, so it still
+    /// comes before the call and its answer rather than after them.
+    pub fn settle_answered_call(&mut self) {
+        let Some(call) = &self.tool_call else {
+            return;
+        };
+        let Some(step) = self
+            .execution
+            .tool_steps
+            .iter_mut()
+            .find(|step| step.tool_calls.iter().any(|shown| shown.id == call.id))
+        else {
+            return;
+        };
+        if step.assistant.is_none() {
+            step.assistant = self.assistant.take();
+        }
+        self.tool_call = None;
     }
 
     /// The same turn, recording that compaction cut it short rather than the user.
@@ -248,6 +299,16 @@ impl HistoryTurn {
         }
     }
 
+    /// The digest of the agent definition the turn ran under, if it names one.
+    #[must_use]
+    pub fn definition(&self) -> Option<crate::hash::ContentHash> {
+        match self {
+            Self::CompactedSummary(_) => None,
+            Self::Assistant(turn) => turn.definition,
+            Self::Interrupted(turn) => turn.definition,
+        }
+    }
+
     /// What the turn did to the workspace, for recording what it cost.
     pub fn execution_mut(&mut self) -> Option<&mut ExecutionMemory> {
         match self {
@@ -287,11 +348,26 @@ pub fn latest_compaction_count(history: &[HistoryTurn]) -> usize {
         .unwrap_or(0)
 }
 
+/// What the first message of a compaction source is.
+///
+/// A prior handoff is projected as an ordinary user message, and anything a
+/// person or a tool wrote can spell the same text, so only the code that placed
+/// the handoff there can say that it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionSourceOpening {
+    /// Every message is conversation.
+    Conversation,
+    /// The first message is the handoff an earlier compaction committed.
+    PriorHandoff,
+}
+
 /// Messages and history kept when compaction trims what a provider sees.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetainedCompactionWindow {
     /// Semantic source text the compactor reads.
     pub source: Vec<Message>,
+    /// What the first message of `source` is.
+    pub source_opening: CompactionSourceOpening,
     /// History turns still visible after the cut.
     pub retained_history: Vec<HistoryTurn>,
     /// Chat messages derived from the retained history.

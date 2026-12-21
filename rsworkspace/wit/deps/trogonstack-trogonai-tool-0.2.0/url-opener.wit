@@ -1,0 +1,15 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Open a URL or local path on the person's desktop. Same product rule as
+/// `trogonstack:trogonai/url-opener`, kept here so this package does not depend on
+/// the embed ABI. WASI has no desktop-open package.
+interface url-opener {
+  enum open-error {
+    unavailable,
+    denied,
+    invalid-url,
+    failed,
+  }
+
+  open: async func(target: string) -> result<_, open-error>;
+}

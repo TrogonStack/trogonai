@@ -92,7 +92,8 @@ impl FsRoot {
         let base = self.sandbox_path(&self.relative(path)?);
         let mut out = Manifest::new();
         if !metadata.is_dir() {
-            out.insert(base, manifest_entry(&host, &metadata, hashing));
+            let entry = manifest_entry(&host, &metadata, hashing, &base)?;
+            out.insert(base, entry);
             return Ok(out);
         }
         let io = |e: io::Error| FileOpError::from_io(e, path);
@@ -116,7 +117,8 @@ impl FsRoot {
                 if recursion.is_recursive() && metadata.is_dir() {
                     pending.push((entry.path(), child.clone()));
                 }
-                out.insert(child, manifest_entry(&entry.path(), &metadata, hashing));
+                let fingerprint = manifest_entry(&entry.path(), &metadata, hashing, &child)?;
+                out.insert(child, fingerprint);
             }
         }
         Ok(out)

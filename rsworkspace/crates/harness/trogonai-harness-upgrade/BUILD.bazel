@@ -1,0 +1,19 @@
+load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+expand_template(
+    name = "revision_env",
+    stamp = 1,
+    stamp_substitutions = {"@REVISION@": "{{STABLE_TROGONAI_GIT_COMMIT}}"},
+    template = ["TROGONAI_BAZEL_GIT_COMMIT=@REVISION@"],
+)
+
+cargo_build_script(
+    name = "trogonai-harness-upgrade_bs",
+    srcs = ["build.rs"],
+    build_script_env_files = [":revision_env"],
+    edition = "2024",
+)
+
+workspace_crate(build_script = ":trogonai-harness-upgrade_bs")

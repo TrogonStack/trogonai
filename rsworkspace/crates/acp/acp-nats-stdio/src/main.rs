@@ -65,6 +65,8 @@ where
     N: acp_nats::RequestClient + acp_nats::PublishClient + acp_nats::FlushClient + acp_nats::SubscribeClient + 'static,
     J: acp_nats::JetStreamPublisher + acp_nats::JetStreamGetStream + 'static,
     trogon_nats::jetstream::JsMessageOf<J>: trogon_nats::jetstream::JsRequestMessage,
+    <J as acp_nats::JetStreamGetStream>::Stream:
+        trogon_nats::jetstream::JetStreamGetStreamInfo + trogon_nats::jetstream::JetStreamLastRawMessageBySubject,
     W: futures::AsyncWrite + Send + Unpin + 'static,
     R: futures::AsyncRead + Send + Unpin + 'static,
 {

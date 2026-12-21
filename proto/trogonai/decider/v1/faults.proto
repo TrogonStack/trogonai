@@ -45,6 +45,28 @@ message CommandRequestMalformedError {
   };
 }
 
+// The host could not route the query to a service and method.
+message QueryUnroutableError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.decider.v1"
+    reason: "QUERY_UNROUTABLE"
+    message: "No query handler serves this service and method."
+    code: UNIMPLEMENTED
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+// The query content type or payload could not be read.
+message QueryRequestMalformedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "trogonai.decider.v1"
+    reason: "QUERY_REQUEST_MALFORMED"
+    message: "The query content type or payload could not be read."
+    code: INVALID_ARGUMENT
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
 // The caller asserted an expected revision no stream state can satisfy.
 //
 // `INVALID_ARGUMENT` and not `ABORTED`, which is the distinction that matters

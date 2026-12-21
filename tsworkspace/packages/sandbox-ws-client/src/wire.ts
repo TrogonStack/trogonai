@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { Digest, ExecutionId, LeaseId, PullSecretId, ServiceAccountId, StdinSeq, TenantId } from './ids.ts';
+import type { VirtaxNativeOptions } from './virtax.ts';
 
 export const providerKindSchema = z.enum([
   'k8s_micro_vm',
@@ -11,10 +12,17 @@ export const providerKindSchema = z.enum([
   'e2b',
   'vercel',
   'space',
+  'agent37',
+  'instabox',
+  'celesto',
+  'virtax',
+  'docker_sandboxes',
   'fly',
   'proxmox',
   'hyperlight',
   'v8_wasm',
+  'wasmcloud',
+  'darwin_vm',
   'kube_virt',
   'azure_container_apps',
   'substrate',
@@ -24,7 +32,14 @@ export const providerKindSchema = z.enum([
 
 export type ProviderKind = z.infer<typeof providerKindSchema>;
 
-export type IsolationTier = 'container' | 'bwrap' | 'user_space_kernel' | 'micro_vm' | 'full_vm' | 'wasm_micro_vm';
+export type IsolationTier =
+  | 'container'
+  | 'bwrap'
+  | 'user_space_kernel'
+  | 'micro_vm'
+  | 'full_vm'
+  | 'wasm_micro_vm'
+  | 'emulated_vm';
 
 export type LeaseStatus =
   | 'pending'
@@ -249,7 +264,7 @@ export interface DriveMount {
 export interface WasiPreopenSpec {
   host_dir: string;
   guest_path: string;
-  readonly?: boolean;
+  readonly: boolean;
 }
 
 export interface WasiEgressRule {
@@ -288,7 +303,26 @@ export interface SecretBinding {
   source: CredentialRequest;
 }
 
+export const guestTargetSchema = z
+  .strictObject({
+    os: z.enum(['darwin', 'linux']),
+    architecture: z.enum(['arm64', 'amd64']),
+    execution_mode: z.enum(['native', 'wasm', 'emulated']).optional(),
+    accelerator: z.literal('metal').optional(),
+  })
+  .refine(
+    (guest) =>
+      !guest.accelerator ||
+      (guest.os === 'darwin' &&
+        guest.architecture === 'arm64' &&
+        (guest.execution_mode === undefined || guest.execution_mode === 'native')),
+    { message: 'Metal requires a native Darwin ARM64 guest' },
+  );
+
+export type GuestTarget = z.infer<typeof guestTargetSchema>;
+
 export interface SandboxSpec {
+  platform?: { guest?: GuestTarget } & Record<string, unknown>;
   image: SandboxImage;
   workspace: WorkspaceSource;
   env: Record<string, string>;
@@ -353,7 +387,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_checkpoint_running: z.boolean().default(false),
   needs_restore: z.boolean().default(false),
   min_isolation_tier: z
-    .enum(['container', 'bwrap', 'user_space_kernel', 'micro_vm', 'full_vm', 'wasm_micro_vm'])
+    .enum(['container', 'bwrap', 'user_space_kernel', 'micro_vm', 'full_vm', 'wasm_micro_vm', 'emulated_vm'])
     .optional(),
   max_cold_restore_p50_ms: capabilityU32.optional(),
   needs_warm_pool: z.boolean().default(false),
@@ -383,6 +417,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_file_archive: z.boolean().optional(),
   needs_output_redaction: z.boolean().optional(),
   needs_usage_gauges: z.boolean().optional(),
+  needs_cpu_time_limit: z.boolean().optional(),
   needs_terminal: z.boolean().optional(),
   needs_network_policy_update: z.boolean().optional(),
   needs_sandbox_groups: z.boolean().optional(),
@@ -430,7 +465,7 @@ export interface LeaseRequest {
    * `{ daytona: { auto_stop_interval: 30 } }`. Denied unless the tenant is
    * allowed it; only the named provider's worker sees its entry.
    */
-  native?: Record<string, Record<string, unknown>>;
+  native?: Record<string, Record<string, unknown>> & { virtax?: VirtaxNativeOptions };
   /** Region to place the sandbox in. Absent means any worker. */
   region?: string;
   /** Regions to try, in order, when no worker serves `region`. Needs `region`. */
@@ -862,9 +897,10 @@ export type WakeLeaseResponse = {
 
 export interface DeleteLeaseRequest {
   lease_id: LeaseId;
+  creation_key?: string;
 }
 
-export type DeleteLeaseResponse = { outcome: 'deleted' };
+export type DeleteLeaseResponse = { outcome: 'deleted'; lease_id?: LeaseId };
 
 export interface ExtendLeaseTimeoutRequest {
   lease_id: LeaseId;
@@ -1075,6 +1111,7 @@ export type SshAccessResponse =
   | { outcome: 'denied' };
 
 export type GetSandboxDomainResponse =
+  | { outcome: 'preview_only'; url: string; expires_at: number }
   | {
       outcome: 'available';
       endpoint: string;
@@ -1249,6 +1286,13 @@ export interface WireSearchMatch {
   text?: string;
 }
 
+/** A file a content search could not read; it is not counted in `files_scanned`. */
+export interface WireSkippedFile {
+  path: string;
+  kind: FileOpErrorKind;
+  message: string;
+}
+
 export type FileOpErrorKind =
   | 'invalid_path'
   | 'permission_denied'
@@ -1322,7 +1366,13 @@ export type FileOpResponse =
   | { outcome: 'written'; bytes: number; size: number }
   | { outcome: 'edited'; occurrences: number; size: number }
   | { outcome: 'edit_rejected'; occurrences: number; expected: number }
-  | { outcome: 'search_results'; matches: WireSearchMatch[]; truncated: boolean; files_scanned: number }
+  | {
+      outcome: 'search_results';
+      matches: WireSearchMatch[];
+      truncated: boolean;
+      skipped: WireSkippedFile[];
+      files_scanned: number;
+    }
   | { outcome: 'removed'; existed: boolean }
   | { outcome: 'created'; already_existed: boolean }
   | { outcome: 'renamed' }
@@ -1421,7 +1471,18 @@ export interface TenantUsage {
   suspended_seconds?: number;
 }
 
+export interface TerminalAttachRequest {
+  /** Observe output without acquiring control of the terminal. */
+  read_only?: boolean;
+  lease_id: LeaseId;
+  terminal_id: string;
+  /** Last sequence number already displayed. Omit to request all retained output. */
+  resume_from?: number;
+}
+
 export interface TerminalOpenRequest {
+  /** Keep the PTY alive across socket disconnects until closed or the lease ends. */
+  persistent?: boolean;
   lease_id: LeaseId;
   cols: number;
   rows: number;

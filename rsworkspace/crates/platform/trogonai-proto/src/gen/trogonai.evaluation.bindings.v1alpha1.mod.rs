@@ -5,6 +5,7 @@ include!("trogonai.evaluation.bindings.v1alpha1.binding.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.bind_rubric.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.claim_check.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.evaluation_result_id.rs");
+include!("trogonai.evaluation.bindings.v1alpha1.evidence.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.finding.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.score.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.evaluation_result_recorded.rs");
@@ -28,40 +29,10 @@ include!("trogonai.evaluation.bindings.v1alpha1.unbind_rubric.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.evaluation.bindings.v1alpha1.evaluation_binding_id.__view.rs"
-        );
-        include!("trogonai.evaluation.bindings.v1alpha1.binding.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.bind_rubric.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.claim_check.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.evaluation_result_id.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.finding.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.score.__view.rs");
-        include!(
-            "trogonai.evaluation.bindings.v1alpha1.evaluation_result_recorded.__view.rs"
-        );
-        include!("trogonai.evaluation.bindings.v1alpha1.rubric_bound.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.rubric_unbound.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.events.__view.rs");
-        include!("trogonai.evaluation.bindings.v1alpha1.faults.__view.rs");
-        include!(
-            "trogonai.evaluation.bindings.v1alpha1.record_evaluation_result.__view.rs"
-        );
-        include!("trogonai.evaluation.bindings.v1alpha1.unbind_rubric.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.evaluation.bindings.v1alpha1.finding.__view_oneof.rs");
-            include!("trogonai.evaluation.bindings.v1alpha1.score.__view_oneof.rs");
-            include!("trogonai.evaluation.bindings.v1alpha1.events.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
+        include!("trogonai.evaluation.bindings.v1alpha1.evidence.__oneof.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.finding.__oneof.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.score.__oneof.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.events.__oneof.rs");
@@ -74,12 +45,16 @@ pub mod __buffa {
         reg.register_json_any(super::__STORAGE_LOCATOR_JSON_ANY);
         reg.register_json_any(super::__CLAIM_CHECK_JSON_ANY);
         reg.register_json_any(super::__EVALUATION_RESULT_ID_JSON_ANY);
+        reg.register_json_any(super::__EVIDENCE_LOCATION_JSON_ANY);
+        reg.register_json_any(super::__EVIDENCE_CITATION_JSON_ANY);
+        reg.register_json_any(super::__EVIDENCE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__FINDING_JSON_ANY);
         reg.register_json_any(super::__FINDING_TARGET_JSON_ANY);
         reg.register_json_any(super::__JUDGE_INPUT_COVERAGE_JSON_ANY);
         reg.register_json_any(super::__CRITERION_SCORE_JSON_ANY);
         reg.register_json_any(super::__SCORE_VECTOR_JSON_ANY);
         reg.register_json_any(super::__SCORE_JSON_ANY);
+        reg.register_json_any(super::__ABSTENTION_JSON_ANY);
         reg.register_json_any(super::__EVALUATION_RESULT_RECORDED_JSON_ANY);
         reg.register_json_any(super::__RUBRIC_BOUND_JSON_ANY);
         reg.register_json_any(super::__RUBRIC_UNBOUND_JSON_ANY);
@@ -104,113 +79,10 @@ pub mod __buffa {
         reg.register_json_any(
             super::__EVALUATION_FINDING_MATCHES_WITHHELD_VOCABULARY_ERROR_JSON_ANY,
         );
+        reg.register_json_any(super::__EVALUATION_CITATION_NOT_FOUND_ERROR_JSON_ANY);
         reg.register_json_any(super::__RECORD_EVALUATION_RESULT_JSON_ANY);
         reg.register_json_any(super::__UNBIND_RUBRIC_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingIdView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::BindRubricView;
-#[doc(inline)]
-pub use self::__buffa::view::BindRubricOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationResultIdView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationResultIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FindingView;
-#[doc(inline)]
-pub use self::__buffa::view::FindingOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::FindingTargetView;
-#[doc(inline)]
-pub use self::__buffa::view::FindingTargetOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::JudgeInputCoverageView;
-#[doc(inline)]
-pub use self::__buffa::view::JudgeInputCoverageOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CriterionScoreView;
-#[doc(inline)]
-pub use self::__buffa::view::CriterionScoreOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScoreVectorView;
-#[doc(inline)]
-pub use self::__buffa::view::ScoreVectorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ScoreView;
-#[doc(inline)]
-pub use self::__buffa::view::ScoreOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationResultRecordedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationResultRecordedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricBoundView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricBoundOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricUnboundView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricUnboundOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingEventView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingEventOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingCommandInvalidErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingCommandInvalidErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingAlreadyExistsErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingAlreadyExistsErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingNotFoundErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingNotFoundErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingRubricVersionNotFoundErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingRubricVersionNotFoundErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingJudgeMatchesSubjectErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationBindingJudgeMatchesSubjectErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationResultAlreadyRecordedErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationResultAlreadyRecordedErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationFindingOutsideEditableSurfaceErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationFindingOutsideEditableSurfaceErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationFindingMatchesWithheldVocabularyErrorView;
-#[doc(inline)]
-pub use self::__buffa::view::EvaluationFindingMatchesWithheldVocabularyErrorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RecordEvaluationResultView;
-#[doc(inline)]
-pub use self::__buffa::view::RecordEvaluationResultOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::UnbindRubricView;
-#[doc(inline)]
-pub use self::__buffa::view::UnbindRubricOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

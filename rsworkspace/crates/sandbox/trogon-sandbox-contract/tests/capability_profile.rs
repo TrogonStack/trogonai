@@ -4,8 +4,8 @@ use serde_json::error::Category::Data;
 use serde_json::json;
 use trogon_sandbox_contract::{
     ArtifactType, CapabilityProfile, CapabilitySupport, Digest, DigestError, DormancyCapability, EgressCapability,
-    EgressEnforcementLevel, EnvDigest, IngressCapability, IsolationCapability, IsolationTier, LifecycleCapability,
-    ListCapabilitiesRequest, ListCapabilitiesResponse, PerformanceProfile, PlacementCapability,
+    EgressEnforcementLevel, EnvDigest, ImageKind, IngressCapability, IsolationCapability, IsolationTier,
+    LifecycleCapability, ListCapabilitiesRequest, ListCapabilitiesResponse, PerformanceProfile, PlacementCapability,
     ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange,
     ResourceRangeError, SdkFeature, SnapshotCapability, SuspendLevel, SuspendRequestLevel, VolumeCapability,
     VolumeMode, WorkerCapabilities, WorkerCapabilitiesError,
@@ -97,13 +97,19 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
         },
         resources: ResourceCapability {
             vcpu_millis: Some(ResourceRange::new(100, 64_000)?),
+            memory_mib: None,
             disk_mib: None,
             reports_usage_gauges: CapabilitySupport::Unsupported,
+            enforces_cpu_time_limit: CapabilitySupport::Unsupported,
         },
         placement: PlacementCapability {
+            guest: None,
+            guest_boot: None,
             regions: vec!["region-a".to_owned()],
             supports_native_passthrough: CapabilitySupport::Unsupported,
             env_digest: Some(EnvDigest::new(ENV_DIGEST)?),
+            template: None,
+            image_kinds: vec![ImageKind::Container],
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(4),
@@ -149,6 +155,7 @@ fn fully_capable() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Erro
     p.snapshot.can_snapshot = CapabilitySupport::Supported;
     p.snapshot.can_checkpoint_running = CapabilitySupport::Supported;
     p.snapshot.can_restore = CapabilitySupport::Supported;
+    p.resources.enforces_cpu_time_limit = CapabilitySupport::Supported;
     p.resources.reports_usage_gauges = CapabilitySupport::Supported;
     p.placement.supports_native_passthrough = CapabilitySupport::Supported;
     Ok(p)
@@ -187,6 +194,10 @@ fn provider_profile_round_trips_and_defaults_axes_missing_from_older_peers() -> 
 
     let empty_placement = serde_json::to_value(PlacementCapability::default())?;
     assert_eq!(empty_placement, json!({ "supports_native_passthrough": false }));
+    let placement: PlacementCapability = serde_json::from_value(json!({ "supports_native_passthrough": false }))?;
+    assert!(placement.image_kinds.is_empty());
+    assert!(placement.boots_image_kind(ImageKind::Container));
+    assert!(placement.boots_image_kind(ImageKind::WasmComponent));
     Ok(())
 }
 
@@ -274,6 +285,7 @@ fn sdk_features_preserve_their_wire_spellings() -> TestResult {
         "browser",
         "output_streaming",
         "usage_gauges",
+        "cpu_time_limit",
         "native_auto_stop",
         "native_passthrough",
     ];

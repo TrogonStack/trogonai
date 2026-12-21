@@ -10,6 +10,7 @@ use axum::{
     Router,
     extract::{OriginalUri, State},
     http::{HeaderMap, Method, StatusCode, header::WWW_AUTHENTICATE},
+    middleware::from_fn_with_state,
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -28,12 +29,15 @@ use trogon_identity_types::constants::REQUIREMENT;
 use trogon_nats::{CredentialValue, NatsAuth, NatsConfig};
 use trogon_std::secret_string::{EmptySecretError, SecretString};
 
+use a2a::jsonrpc::methods;
 use a2a_nats::RequestId;
 use a2a_nats::constants::{GATEWAY_CALLER_ID_HEADER, GATEWAY_CALLER_ID_HTTP, REQ_ID_HEADER};
 use a2a_nats::jetstream::consumers::{PullConfig, resubscribe_consumer, stream_events_consumer};
 use a2a_nats::jetstream::streams::events_stream_name;
 use a2a_nats::nats::subjects::gateway::GatewayIngressSubject;
 use a2a_nats::{A2aMethod, A2aPrefix, A2aTaskId, ReqId};
+use a2a_nats_http::constants::JSONRPC_PATH;
+use a2a_nats_http::headers::{default_config, negotiate};
 
 use a2a_auth_callout::{CALLER_JWT_HEADER_NAME, CallerJwtHeaderValue, MintedUserJwt};
 
@@ -57,7 +61,7 @@ pub fn default_a2a_prefix() -> A2aPrefix {
 }
 
 pub fn is_sse_jsonrpc_method(method: &str) -> bool {
-    matches!(method, "message/stream" | "tasks/resubscribe")
+    methods::is_streaming(method)
 }
 
 #[derive(Clone)]
@@ -280,13 +284,18 @@ impl GatewayUnaryPublish for AsyncNatsTokenGatewayUnary {
         let client = connect_as_caller(&self.nats, caller_jwt, self.connect_timeout)
             .await
             .map_err(|e| BridgeError::NatsPublish(e.to_string()))?;
-        // request_with_headers itself has no deadline — without this
-        // wrapper a hung gateway responder blocks the inbound HTTPS
-        // request indefinitely and the configured RPC timeout is silently
-        // ignored.
+        // The request carries the configured RPC timeout, because async-nats
+        // would otherwise give up at its own default (10 s) whatever the
+        // configuration says. The outer timeout also bounds sending it.
         tokio::time::timeout(
             self.rpc_timeout.get(),
-            client.request_with_headers(subject.to_owned(), headers, payload),
+            trogon_nats::RequestClient::request_with_headers_and_timeout(
+                &client,
+                subject.to_owned(),
+                headers,
+                payload,
+                self.rpc_timeout.get(),
+            ),
         )
         .await
         .map_err(|_| BridgeError::NatsPublish(format!("gateway RPC exceeded {:?}", self.rpc_timeout.get())))?
@@ -632,15 +641,14 @@ fn sse_from_bootstrap_and_payloads(
 
 fn gateway_req_headers(correlation: ReqId, caller_id: Option<&str>) -> Result<async_nats::HeaderMap, BridgeError> {
     let mut map = async_nats::HeaderMap::new();
-    let value = correlation.as_str();
-    map.insert(REQ_ID_HEADER, async_nats::header::HeaderValue::from(value));
+    map.insert(REQ_ID_HEADER, correlation.as_str());
     // Forward the external caller id (HTTP `x-a2a-caller-id`) onto the
     // NATS request as `X-A2a-Caller-Id` so gateway audits, spans, and
     // caller-scoped routing can see who called even though the bridge
     // itself authenticates with the minted user JWT.
     if let Some(raw) = caller_id {
         let name = async_nats::header::HeaderName::from_static(GATEWAY_CALLER_ID_HEADER);
-        map.insert(name, async_nats::header::HeaderValue::from(raw));
+        map.insert(name, raw);
     }
     Ok(map)
 }
@@ -656,7 +664,7 @@ pub fn gateway_publish_headers(
     let minted = MintedUserJwt::new(caller_jwt.as_str()).map_err(|e| BridgeError::Mint(e.to_string()))?;
     let header_value = CallerJwtHeaderValue::from_minted(&minted);
     let nats_name = async_nats::header::HeaderName::from_static(CALLER_JWT_HEADER_NAME);
-    map.insert(nats_name, async_nats::header::HeaderValue::from(header_value.as_str()));
+    map.insert(nats_name, header_value.as_str());
     Ok(map)
 }
 
@@ -738,20 +746,20 @@ fn read_u64_field(value: &Value, key: &str) -> Option<u64> {
 fn resub_task_and_seq(body: &Value) -> Result<(A2aTaskId, u64), BridgeError> {
     let params = body
         .get("params")
-        .ok_or_else(|| BridgeError::StreamingParams("tasks/resubscribe expects params envelope".into()))?;
+        .ok_or_else(|| BridgeError::StreamingParams("SubscribeToTask expects params envelope".into()))?;
     let tid = params
         .get("id")
         .and_then(Value::as_str)
         .or_else(|| params.get("task_id").and_then(Value::as_str))
         .or_else(|| params.get("taskId").and_then(Value::as_str))
-        .ok_or_else(|| BridgeError::StreamingParams("tasks/resubscribe missing task identifier".into()))?;
+        .ok_or_else(|| BridgeError::StreamingParams("SubscribeToTask missing task identifier".into()))?;
     let task_id = A2aTaskId::new(tid).map_err(|e| BridgeError::StreamingParams(e.to_string()))?;
     Ok((task_id, extract_last_sequence(params).unwrap_or(0)))
 }
 
 /// The consumer plan for a streaming method, or `None` when no events can follow.
 ///
-/// `message/stream` may answer with a bare `Message` instead of a `Task`. There is no
+/// `SendStreamingMessage` may answer with a bare `Message` instead of a `Task`. There is no
 /// task to scope a consumer to and nothing will be published, so the caller gets the
 /// bootstrap line alone rather than a consumer on a subject nobody writes.
 fn sse_plan(
@@ -761,7 +769,7 @@ fn sse_plan(
     req_id: &ReqId,
 ) -> Result<Option<SseConsumePlan>, BridgeError> {
     match method {
-        "message/stream" => {
+        methods::SEND_STREAMING_MESSAGE => {
             Ok(
                 bootstrap_task_id(bootstrap_reply)?.map(|task_id| SseConsumePlan::MessageStreamBootstrap {
                     task_id,
@@ -769,7 +777,7 @@ fn sse_plan(
                 }),
             )
         }
-        "tasks/resubscribe" => {
+        methods::SUBSCRIBE_TO_TASK => {
             let (task_id, last_seq) = resub_task_and_seq(body)?;
             Ok(Some(SseConsumePlan::TasksResubscribe { task_id, last_seq }))
         }
@@ -779,7 +787,7 @@ fn sse_plan(
     }
 }
 
-/// The task id carried by a `message/stream` bootstrap reply, if it carries one.
+/// The task id carried by a `SendStreamingMessage` bootstrap reply, if it carries one.
 ///
 /// `SendMessageResponse` serializes as a single-key map naming the variant, so a
 /// task-shaped reply nests the task one level under `result`. A `Message`-shaped
@@ -805,8 +813,14 @@ fn gateway_reply_is_jsonrpc_error(slice: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// The bridge's JSON-RPC front door. It negotiates `A2A-Version` and
+/// `A2A-Extensions` with the same middleware as `a2a-nats-http`, so both
+/// edges refuse the same requests in the same shape.
 pub fn gateway_router(state: AppState) -> Router {
-    Router::new().route("/", post(a2a_post)).with_state(state)
+    Router::new()
+        .route(JSONRPC_PATH, post(a2a_post))
+        .route_layer(from_fn_with_state(default_config(), negotiate))
+        .with_state(state)
 }
 
 async fn a2a_post(

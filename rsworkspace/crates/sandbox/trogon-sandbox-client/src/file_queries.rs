@@ -121,10 +121,12 @@ impl SandboxClient {
             FileOpResponse::SearchResults {
                 matches,
                 truncated,
+                skipped,
                 files_scanned,
             } => Ok(SearchOutcome {
                 matches,
                 truncated,
+                skipped,
                 files_scanned,
             }),
             other => Err(Self::unexpected_file_reply("search", other)),

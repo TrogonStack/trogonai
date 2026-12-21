@@ -19,6 +19,11 @@ pub fn phases_supported_by(provider: ProviderKind) -> &'static [SandboxPhase] {
         | ProviderKind::E2b
         | ProviderKind::Vercel
         | ProviderKind::Space
+        | ProviderKind::Agent37
+        | ProviderKind::Instabox
+        | ProviderKind::Celesto
+        | ProviderKind::Virtax
+        | ProviderKind::DockerSandboxes
         | ProviderKind::KubeVirt
         | ProviderKind::Proxmox
         | ProviderKind::Fly => &[
@@ -37,7 +42,7 @@ pub fn phases_supported_by(provider: ProviderKind) -> &'static [SandboxPhase] {
             SandboxPhase::Snapshotting,
             SandboxPhase::Reclaim,
         ],
-        ProviderKind::V8Wasm => &[
+        ProviderKind::DarwinVm | ProviderKind::V8Wasm | ProviderKind::Wasmcloud => &[
             SandboxPhase::Allocate,
             SandboxPhase::BootRuntime,
             SandboxPhase::Execute,

@@ -1,5 +1,7 @@
 //! Startup with a secret handoff and with the credential broker, which need an inherited descriptor.
 
+#![cfg(unix)]
+
 use super::*;
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 use std::os::unix::fs::MetadataExt;
@@ -7,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use bollard::Docker;
-use futures::{FutureExt, StreamExt};
+use futures::FutureExt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -22,15 +23,16 @@ use trogon_sandbox_protocol::subjects;
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 use trogon_sandbox_providers::ContainerHardening;
 
+mod image_support;
 mod targeted_process_support;
 mod trusted_observer_support;
 use targeted_process_support::{Native as NativeAssets, Nats, fresh_id};
 use trusted_observer_support::{Binding, Identity, Native, Observer, Operation, Request, Response, TrackedState};
 
-const FAMILY: &str = r#"const fs=require('node:fs'),cp=require('node:child_process'),base=process.argv[1],marker=process.argv[2];
-fs.mkdirSync(require('node:path').dirname(base),{recursive:true});
-const child="const fs=require('node:fs'),base=process.argv[1],marker=process.argv[2];process.on('SIGTERM',()=>{});const v=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(base+'.child.json.tmp',JSON.stringify({pid:process.pid,startTime:v.slice(v.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker}));fs.renameSync(base+'.child.json.tmp',base+'.child.json');setInterval(()=>{},1000);";
-process.on('SIGTERM',()=>{});cp.spawn(process.execPath,['-e',child,base,marker],{stdio:'ignore'});
+const FAMILY: &str = r#"import fs from 'node:fs';import cp from 'node:child_process';import path from 'node:path';const base=process.argv[1],marker=process.argv[2];
+fs.mkdirSync(path.dirname(base),{recursive:true});
+const child="import fs from 'node:fs';const base=process.argv[1],marker=process.argv[2];process.on('SIGTERM',()=>{});const v=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(base+'.child.json.tmp',JSON.stringify({pid:process.pid,startTime:v.slice(v.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker}));fs.renameSync(base+'.child.json.tmp',base+'.child.json');setInterval(()=>{},1000);";
+process.on('SIGTERM',()=>{});cp.spawn(process.execPath,['--input-type=module','-e',child,base,marker],{stdio:'ignore'});
 const v=fs.readFileSync('/proc/self/stat','utf8');fs.appendFileSync(base+'.starts',marker+'\n');
 fs.writeFileSync(base+'.root.json.tmp',JSON.stringify({pid:process.pid,startTime:v.slice(v.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker}));fs.renameSync(base+'.root.json.tmp',base+'.root.json');setInterval(()=>{},1000);"#;
 
@@ -111,7 +113,7 @@ impl Family {
         };
         let command = serde_json::from_value(json!({
             "lease_id": binding.lease,
-            "command": ["node","-e",FAMILY,base,marker],
+            "command": ["node","--input-type=module","-e",FAMILY,base,marker],
             "env": {"SANDBOX_ACCEPTANCE_FAMILY": marker},
             "detached": true,
             "deadline": "lease",
@@ -244,13 +246,12 @@ async fn rpc<T: Serialize, R: DeserializeOwned>(
     let mut headers = async_nats::HeaderMap::new();
     headers.insert(AUTH_HEADER, signer.sign_verb(&subject, &bytes, &scope)?);
     let reply = nats
-        .client
-        .send_request(
+        .request(
+            &format!("public command on lease {}", assignment.lease_id),
             subject,
-            async_nats::Request::new()
-                .headers(headers)
-                .payload(bytes.into())
-                .timeout(Some(Duration::from_secs(20))),
+            Some(headers),
+            bytes,
+            Duration::from_secs(20),
         )
         .await?;
     serde_json::from_slice(&reply.payload)
@@ -303,7 +304,7 @@ async fn cancel(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached node:22, nats-server and SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached node:22 and SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserves_exact_old_cancellation()
 -> anyhow::Result<()> {
     let supervisor = trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_DOCKER_COMMAND_SUPERVISOR")
@@ -318,7 +319,7 @@ async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserve
     let signer = targeted_process_support::signer()?;
     let owner = format!("docker-command-fence-{}", fresh_id());
     let mut assets = NativeAssets::new(owner.clone()).await?;
-    let docker = Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(10));
+    let docker = Docker::connect_with_defaults()?.with_timeout(targeted_process_support::ENGINE_CALL_LIMIT);
     let image = docker
         .inspect_image(targeted_process_support::IMAGE)
         .await?
@@ -330,7 +331,7 @@ async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserve
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker =
         targeted_process_support::worker_with_supervisor(&nats, &state, &owner, &signer, Some(Path::new(&supervisor)))?;
     let mut assignment = None;
@@ -338,13 +339,13 @@ async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserve
     let mut swap: Option<FenceSwap> = None;
     let mut families = Vec::new();
     let observed=std::panic::AssertUnwindSafe(async {
-        let message=tokio::time::timeout(Duration::from_secs(15),heartbeats.next()).await?.context("actual configured worker heartbeat absent")?;
+        let message=targeted_process_support::first_heartbeat(&mut heartbeats,"the actual configured worker").await?;
         let heartbeat:WorkerHeartbeat=serde_json::from_slice(&message.payload)?;
         ensure!(worker.is_alive()? && heartbeat.provider==ProviderKind::LocalDocker && heartbeat.dispatch_protocol==WorkerDispatchProtocol::TargetedV1 && heartbeat.supports_lease_epoch.is_supported(),"actual worker did not earn healthy signed assigned intake");
         let assignment:&ProviderDispatchPayload=assignment.insert(assigned(&lease,heartbeat.worker_id.clone())?);
         let target=assignment.target.as_ref().context("assigned dispatch lost its target")?;
         let body=signer.sign_payload(&serde_json::to_vec(assignment)?,OP_LEASE_DISPATCH).map_err(anyhow::Error::msg)?;
-        let reply=nats.client.send_request(subjects::worker_dispatch(ProviderKind::LocalDocker,&target.worker_id),async_nats::Request::new().payload(body.into()).timeout(Some(Duration::from_secs(20)))).await?;
+        let reply=nats.request(&format!("dispatch lease {}",assignment.lease_id),subjects::worker_dispatch(ProviderKind::LocalDocker,&target.worker_id),None,body,targeted_process_support::DISPATCH_REPLY_LIMIT).await?;
         let grant:&ProviderLease=grant.insert(match serde_json::from_slice(&reply.payload)? {ProviderDispatchReply::Granted(grant)=>grant,_=>anyhow::bail!("actual assigned worker refused its healthy native control")});
         assets.register_id(grant.sandbox_id.as_str());
         assets.running(grant.sandbox_id.as_str(),lease.as_str()).await?;

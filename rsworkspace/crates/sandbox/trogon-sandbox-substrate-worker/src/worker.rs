@@ -41,23 +41,24 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CancelIntent, CapabilitySupport, CheckpointRunningRequest, CommandDeadline, CommandExecution, CommandOutputChunk,
     CreateSandboxGroupRequest, CreateSandboxGroupResponse, CreateSandboxUserRequest, CreateSandboxUserResponse,
-    ExecutionId, FileOpRequest, GetSandboxDomainRequest, KillCommandRequest, KillCommandResponse, LeaseError, LeaseId,
-    LifecycleEvent, ModifyGroupMembershipRequest, ModifyGroupMembershipResponse, NetworkPolicyUpdateRequest,
-    NetworkPolicyUpdateResponse, PollCommandRequest, PollCommandResponse, ProviderDispatchPayload,
-    ProviderDispatchReply, ProviderKind, ProviderLease, PurgeNamedRequest, PurgeNamedResponse, RunCommandRequest,
-    RunCommandResponse, SandboxId, SnapshotExportError, SnapshotExportOutcome, WorkerCapabilities, WorkerCapacity,
-    WorkerHeartbeat, WorkerId, WriteStdinRequest, WriteStdinResponse,
+    ExecutionId, FileOpRequest, GetSandboxDomainRequest, GuestArchitecture, GuestRuntime, KillCommandRequest,
+    KillCommandResponse, LeaseError, LeaseId, LifecycleEvent, ModifyGroupMembershipRequest,
+    ModifyGroupMembershipResponse, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, PollCommandRequest,
+    PollCommandResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, ProviderLease,
+    PurgeNamedRequest, PurgeNamedResponse, RunCommandRequest, RunCommandResponse, SandboxId, SnapshotExportError,
+    SnapshotExportOutcome, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
+    WriteStdinRequest, WriteStdinResponse,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityMode, DEFAULT_HEARTBEAT_INTERVAL, DETACHED_EXIT_POLL_FAILURES,
     DETACHED_EXIT_POLL_INTERVAL, NatsAuthorityOracle, Provider, ProviderError, RedispatchGuard, await_detached_exit,
     decode_verified, dispatch_failure_reply, encode_file_op_response_within, lifecycle_subject, nats_transfer,
-    publish_command_exit, queue_subscribe_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
+    publish_command_exit, queue_subscribe_verified, serve_targeted, spawn_heartbeat_loop, subjects, subscribe_verified,
     unsupported_file_op_response,
 };
 use trogon_std::env::ReadEnv;
 
-use crate::adapter::{PurgeOutcome, SubstrateProvider};
+use crate::adapter::{PurgeOutcome, SubstrateProvider, SubstrateTargetedHost};
 use crate::agent::{ActorAgent, ChunkSink, DiscardChunks};
 
 use constants::{LEASE_QUEUE_GROUP, PURGE_NAMED_QUEUE_GROUP};
@@ -182,6 +183,10 @@ pub async fn run_with_authority(
         return Err(WorkerError::WorkerIdMismatch { worker_id, owner });
     }
     let events = subscribe_all(&client, &worker_id).await?;
+    let targeted = SubstrateTargetedHost {
+        provider: Arc::clone(&provider),
+    };
+    serve_targeted(&client, targeted, &cancel).await?;
     let grants = Arc::new(RedispatchGuard::new());
     let guard = AuthorityGuard::new(
         authority,
@@ -192,6 +197,7 @@ pub async fn run_with_authority(
     let stop_authority = cancel.child_token();
     let authority_task = tokio::spawn(guard.run(stop_authority.clone()));
 
+    provider.mark_ready();
     info!(%worker_id, "worker ready");
 
     let mut events = events;
@@ -354,38 +360,48 @@ async fn serve_message(
     }
 }
 
-/// Publishes capacity until `cancel` fires.
+/// Publishes capacity until `cancel` fires, starting once the worker serves every subject, so the broker never targets
+/// a worker that cannot yet listen.
 ///
 /// `current_leases` comes from the provider's own map, which recovery has already
 /// repopulated, so a restarted worker does not briefly advertise itself as empty and attract
 /// every pending lease.
 pub fn spawn_heartbeat_task(client: Client, provider: Arc<SubstrateProvider>, cancel: CancellationToken) {
     let worker_id = provider.worker_id().clone();
-    spawn_heartbeat_loop(
-        client,
-        ProviderKind::Substrate,
-        worker_id.clone(),
-        DEFAULT_HEARTBEAT_INTERVAL,
-        cancel,
-        move || {
-            let (worker_id, provider) = (worker_id.clone(), provider.clone());
-            async move {
-                build_heartbeat(
-                    &worker_id,
-                    provider.config().max_concurrent_leases,
-                    provider.current_lease_count().await,
-                )
-            }
-        },
-    );
+    let protocol = trogon_sandbox_protocol::announced_dispatch_protocol(provider.dispatch_ledger().is_some());
+    tokio::spawn(async move {
+        provider.wait_ready().await;
+        spawn_heartbeat_loop(
+            client,
+            ProviderKind::Substrate,
+            worker_id.clone(),
+            DEFAULT_HEARTBEAT_INTERVAL,
+            cancel,
+            move || {
+                let (worker_id, provider) = (worker_id.clone(), provider.clone());
+                async move {
+                    build_heartbeat(
+                        &worker_id,
+                        provider.config().max_concurrent_leases,
+                        provider.current_lease_count().await,
+                        provider.config().guest_architecture,
+                        protocol,
+                    )
+                }
+            },
+        );
+    });
 }
 
 pub(crate) fn build_heartbeat(
     worker_id: &WorkerId,
     max_concurrent_leases: u32,
     current_leases: u32,
+    guest_architecture: Option<GuestArchitecture>,
+    dispatch_protocol: WorkerDispatchProtocol,
 ) -> WorkerHeartbeat {
-    let profile = crate::profile::PROFILE.clone();
+    let mut profile = crate::profile::PROFILE.clone();
+    profile.placement.guest = guest_architecture.map(GuestRuntime::native_linux);
     WorkerHeartbeat {
         supports_lease_epoch: CapabilitySupport::Unsupported,
         worker_id: worker_id.clone(),
@@ -403,7 +419,7 @@ pub(crate) fn build_heartbeat(
         cached_digests: Vec::new(),
         profile,
         warm_pool_population: std::collections::HashMap::new(),
-        dispatch_protocol: Default::default(),
+        dispatch_protocol,
         native_volume_bindings: Vec::new(),
     }
 }

@@ -1,7 +1,7 @@
 use std::io;
 use std::net::IpAddr;
 
-use trogon_sandbox_contract::{DenyReason, DomainRuleAction, EgressViolationReason};
+use trogon_sandbox_contract::{DenyReason, DomainRuleAction, EgressAllowance, EgressViolationReason};
 
 use crate::resolve::VettedAddr;
 
@@ -10,6 +10,7 @@ pub(super) enum Admission {
         dest: VettedAddr,
         fallbacks: Vec<VettedAddr>,
         action: Option<DomainRuleAction>,
+        allowed_by: Box<EgressAllowance>,
     },
     Denied {
         dest_ip: Option<IpAddr>,

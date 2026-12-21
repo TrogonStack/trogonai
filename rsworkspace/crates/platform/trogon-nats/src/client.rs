@@ -4,6 +4,7 @@ use bytes::Bytes;
 use futures::Stream;
 use std::error::Error;
 use std::future::Future;
+use std::time::Duration;
 
 pub trait SubscribeClient: Send + Sync + Clone + 'static {
     type SubscribeError: Error + Send + Sync;
@@ -39,6 +40,22 @@ pub trait RequestClient: Send + Sync + Clone + 'static {
         subject: S,
         headers: HeaderMap,
         payload: Bytes,
+    ) -> impl Future<Output = Result<Message, Self::RequestError>> + Send;
+
+    /// Sends a request like [`Self::request_with_headers`], and waits up to
+    /// `timeout` for the reply instead of the client's own default.
+    ///
+    /// An `async_nats` client gives up on every request after the
+    /// `request_timeout` it was connected with (10 s unless set), however long
+    /// the caller means to wait, so a caller with a deadline of its own passes
+    /// it here. It has no default, so a wrapper around another client has to
+    /// decide to forward it rather than fall back to the capped request.
+    fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        timeout: Duration,
     ) -> impl Future<Output = Result<Message, Self::RequestError>> + Send;
 }
 
@@ -91,6 +108,20 @@ impl RequestClient for NatsAsyncClient {
         payload: Bytes,
     ) -> Result<Message, Self::RequestError> {
         self.request_with_headers(subject, headers, payload).await
+    }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        timeout: Duration,
+    ) -> Result<Message, Self::RequestError> {
+        let request = async_nats::Request::new()
+            .headers(headers)
+            .payload(payload)
+            .timeout(Some(timeout));
+        self.send_request(subject, request).await
     }
 }
 

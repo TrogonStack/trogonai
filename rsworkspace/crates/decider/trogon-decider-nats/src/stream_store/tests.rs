@@ -412,7 +412,7 @@ async fn append_stream_rejects_duplicate_event_id_via_ack() {
 }
 
 #[tokio::test]
-async fn append_stream_maps_ack_error_to_publish_error() {
+async fn store_contract_preserves_commit_timeout_as_an_unknown_outcome() {
     let js = MockJetStreamPublishMessage::new();
     js.enqueue_ack_error(PublishErrorKind::TimedOut);
 
@@ -420,7 +420,11 @@ async fn append_stream_maps_ack_error_to_publish_error() {
         .await
         .expect_err("ack error should propagate");
 
-    assert!(matches!(error, StreamStoreError::Publish(_)));
+    assert!(matches!(
+        error,
+        StreamStoreError::Publish(PublishStreamError::AcknowledgeBatchCommit { source })
+            if source.kind() == PublishErrorKind::TimedOut
+    ));
 }
 
 fn member_ack(duplicate: bool) -> jetstream::publish::PublishAck {

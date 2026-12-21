@@ -22,7 +22,7 @@ anyhow = { workspace = true }
 async-nats = { workspace = true, features = ["jetstream"] }
 async-trait = { workspace = true }
 bytes = { workspace = true }
-clap = { workspace = true, features = ["derive", "env"] }
+clap = { workspace = true }
 futures = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1"] }
@@ -47,16 +47,16 @@ trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 # The protocol types only: the worker speaks the agent's HTTP contract but must not link the agent's own server.
 trogon-sandbox-actor-agent = { workspace = true, default-features = false }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 uuid = { workspace = true }
 
 [dev-dependencies]
 # A stand-in for the in-actor agent, so the worker's half of the HTTP contract can be exercised (including responses
 # the real agent would never produce) without a substrate cluster or a running sandbox.
 axum = { workspace = true }
-rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem"] }
+rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-sandbox-conformance = { workspace = true }
-trogon-std = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support", "tls-test-support"] }

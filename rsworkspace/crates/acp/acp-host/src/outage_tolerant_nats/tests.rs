@@ -85,6 +85,16 @@ impl RequestClient for ScriptedNats {
             failure => Err(ScriptedError(failure)),
         }
     }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 impl ConnectionAware for ScriptedNats {
@@ -207,4 +217,4 @@ async fn the_retry_window_starts_once_the_host_is_connected() {
     assert_eq!(*sends.last().unwrap() - sends[0], Duration::from_millis(9500));
 }
 
-mod nats_restart;
+mod nats_restart_tests;

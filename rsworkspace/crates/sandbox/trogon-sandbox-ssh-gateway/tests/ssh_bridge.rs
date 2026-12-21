@@ -81,7 +81,7 @@ async fn harness_on(server: Server, limits: BridgeLimits) -> TestResult<Harness>
     let host = FakeHost::holding(&["lease-1", "lease-2"]);
     let bridge = SshStreamBridge::new(host.clone(), client.clone(), limits);
     let from_worker = client.subscribe(FROM_WORKER).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     Ok(Harness {
         _server: server,
         client,

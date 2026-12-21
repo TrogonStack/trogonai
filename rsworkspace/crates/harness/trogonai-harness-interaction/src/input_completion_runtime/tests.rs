@@ -1,0 +1,251 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_executor::block_on;
+use trogonai_harness_commands::{SlashCatalogEntry, SlashKind, SlashPresentationCategory, SlashSpec};
+use trogonai_harness_host::{FileSystem, memory::MemoryFileSystem};
+use trogonai_harness_input::PickerPolicy;
+use trogonai_harness_skills::{SkillName, SkillSource};
+use trogonai_harness_workspace::{WorkspaceAccess, WorkspaceRoot};
+
+use super::*;
+
+const SLASH_SPECS: [SlashSpec; 2] = [
+    SlashSpec::new(SlashKind::Help, "/help").listed(SlashCatalogEntry::new(
+        "/help",
+        "Show help",
+        SlashPresentationCategory::General,
+    )),
+    SlashSpec::new(SlashKind::Models, "/models").listed(SlashCatalogEntry::new(
+        "/models",
+        "List models",
+        SlashPresentationCategory::Model,
+    )),
+];
+
+fn skill(name: &str, description: &str, source: SkillSource) -> Skill {
+    Skill::new(
+        SkillName::new(name).expect("a valid test skill name"),
+        description.to_owned(),
+        PathBuf::from(format!("/skills/{name}")),
+        source,
+    )
+}
+
+fn completion_runtime<'a>(skills: &'a [Skill], available_inline_cells: usize) -> CompletionRuntime<'a> {
+    CompletionRuntime::new(
+        SlashRegistry::new(&SLASH_SPECS),
+        skills,
+        CompletionSurface::idle(available_inline_cells),
+    )
+}
+
+fn editor_holding(text: &str) -> Editor {
+    let mut editor = Editor::new();
+    editor.composer_mut().set_text(text);
+    editor
+}
+
+#[test]
+fn an_inline_suffix_needs_room_for_its_first_display_unit() {
+    let editor = editor_holding("explain /he");
+
+    assert!(
+        completion_runtime(&[], 0)
+            .visible_inline_slash_completion(&editor)
+            .is_none()
+    );
+    assert_eq!(
+        completion_runtime(&[], 1)
+            .visible_inline_slash_completion(&editor)
+            .expect("the first l fits")
+            .suffix,
+        "lp"
+    );
+}
+
+#[test]
+fn root_slash_candidates_rank_commands_before_matching_skills() {
+    let skills = [
+        skill("metadata-first", "zig workflow", SkillSource::GlobalTrogonai),
+        skill("zig-best-practices", "guidance", SkillSource::GlobalCodex),
+    ];
+    let runtime = completion_runtime(&skills, 80);
+    let editor = editor_holding("/zig");
+    let candidates = runtime.slash_completion_candidates(&editor);
+
+    assert_eq!(candidates.len(), 2);
+    assert!(matches!(
+        candidates[0],
+        CompletionCandidate::Skill(skill) if skill.name().as_str() == "zig-best-practices"
+    ));
+    assert!(matches!(
+        candidates[1],
+        CompletionCandidate::Skill(skill) if skill.name().as_str() == "metadata-first"
+    ));
+
+    let commands = runtime.slash_completion_candidates(&editor_holding("/mo"));
+    assert!(matches!(commands[0], CompletionCandidate::Slash("/models")));
+}
+
+#[test]
+fn a_zero_candidate_root_query_remains_dismissible() {
+    let runtime = completion_runtime(&[], 80);
+    let mut editor = editor_holding("/hezzzzz");
+
+    assert!(runtime.dismiss_visible_inline_picker(&mut editor));
+    assert!(editor.pickers().is_inline_picker_dismissed(InlinePickerKind::Slash));
+    assert!(!runtime.dismiss_visible_inline_picker(&mut editor));
+}
+
+#[test]
+fn file_picker_drills_into_a_directory_and_accepts_the_file() {
+    for (directory_query, file_query) in [("@./space", "item"), ("@./spcdr", "itm")] {
+        block_on(async {
+            let files: Arc<dyn FileSystem> = Arc::new(
+                MemoryFileSystem::new()
+                    .with_directory("/w")
+                    .with_directory("/w/space dir")
+                    .with_file("/w/space dir/item.txt", "inside"),
+            );
+            let mut workspace = WorkspaceRuntime::new(
+                WorkspaceRoot::new("/w").expect("an absolute root"),
+                WorkspaceAccess::empty(false),
+                files,
+                false,
+            );
+            let tracer = Tracer::disabled();
+            let runtime = completion_runtime(&[], 80);
+            let mut editor = editor_holding(directory_query);
+
+            assert_eq!(
+                runtime
+                    .autocomplete_file_picker_selection(&mut editor, &mut workspace, &tracer, None, 4096,)
+                    .await,
+                CompletionAcceptance::Accepted
+            );
+            assert_eq!(editor.composer().text(), "@\"./space dir/");
+
+            editor.insert(&tracer, file_query, PickerPolicy::Preserve);
+            assert_eq!(
+                runtime
+                    .autocomplete_file_picker_selection(&mut editor, &mut workspace, &tracer, None, 4096,)
+                    .await,
+                CompletionAcceptance::Accepted
+            );
+            assert_eq!(editor.composer().text(), "@\"./space dir/item.txt\" ");
+            assert!(editor.pickers().active_file_picker_query(editor.composer()).is_none());
+        });
+    }
+}
+
+#[derive(Debug)]
+struct Picker {
+    active: bool,
+    count: usize,
+    selected: usize,
+    window_start: usize,
+    move_calls: usize,
+    sync_calls: usize,
+}
+
+impl Picker {
+    fn active(count: usize) -> Self {
+        Self {
+            active: true,
+            count,
+            selected: 0,
+            window_start: 5,
+            move_calls: 0,
+            sync_calls: 0,
+        }
+    }
+}
+
+impl SessionPicker for Picker {
+    fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn item_count(&self) -> usize {
+        self.count
+    }
+
+    fn move_visible(&mut self, step: MenuStep, visible_items: u16) -> bool {
+        self.move_calls += 1;
+        let Some(next) = step.wrapping_from(self.selected, self.count) else {
+            return false;
+        };
+        self.selected = next;
+        self.window_start = Window::scrolled_to(self.window_start, self.count, next, visible_items).start();
+        true
+    }
+
+    fn reset_window_start(&mut self) {
+        self.window_start = 0;
+    }
+
+    fn sync_window_start(&mut self, visible_items: u16) {
+        self.sync_calls += 1;
+        self.window_start = Window::scrolled_to(self.window_start, self.count, self.selected, visible_items).start();
+    }
+}
+
+#[test]
+fn streaming_keeps_session_picker_navigation_from_crossing_the_contract() {
+    let mut picker = Picker::active(8);
+
+    assert!(!route_session_picker_move(&mut picker, true, MenuStep::Next, 4));
+    assert_eq!(picker.move_calls, 0);
+}
+
+#[test]
+fn session_picker_navigation_preserves_the_implementors_paging_side_effects() {
+    let mut picker = Picker::active(8);
+
+    assert!(route_session_picker_move(&mut picker, false, MenuStep::Next, 4));
+    assert_eq!(picker.move_calls, 1);
+    assert_eq!(picker.selected, 1);
+}
+
+#[test]
+fn an_empty_session_page_resets_its_stale_window() {
+    let mut picker = Picker::active(0);
+
+    sync_session_picker_window_start(&mut picker, 4);
+
+    assert_eq!(picker.window_start, 0);
+    assert_eq!(picker.sync_calls, 0);
+}
+
+#[test]
+fn a_loaded_session_page_syncs_the_selected_row_into_view() {
+    let mut picker = Picker::active(12);
+    picker.selected = 10;
+
+    sync_session_picker_window_start(&mut picker, 4);
+
+    assert_eq!(picker.window_start, 7);
+    assert_eq!(picker.sync_calls, 1);
+}
+
+#[test]
+fn completion_navigation_scrolls_within_the_rows_the_picker_painted() {
+    let mut highlight = Highlight::new(0, 0);
+    for _ in 0..9 {
+        navigate_picker_options_within(&mut highlight, 12, MenuStep::Next, 10);
+    }
+    assert_eq!(highlight, Highlight::new(9, 0));
+
+    navigate_picker_options_within(&mut highlight, 12, MenuStep::Next, 10);
+    assert_eq!(highlight, Highlight::new(10, 1));
+
+    navigate_picker_options_within(&mut highlight, 12, MenuStep::Previous, 10);
+    assert_eq!(highlight, Highlight::new(9, 1));
+
+    let mut shorter = Highlight::new(0, 0);
+    for _ in 0..9 {
+        navigate_picker_options_within(&mut shorter, 12, MenuStep::Next, 6);
+    }
+    assert_eq!(shorter, Highlight::new(9, 4));
+}

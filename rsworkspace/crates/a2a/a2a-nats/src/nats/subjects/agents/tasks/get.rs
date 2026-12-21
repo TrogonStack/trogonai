@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/get` — fetch the current state of a task.
+/// `GetTask` — fetch the current state of a task.
 #[derive(Debug)]
 pub struct TasksGetSubject {
     prefix: A2aPrefix,

@@ -24,7 +24,7 @@ pub fn config_for(address: &str) -> Result<OciClientConfig, Box<dyn Error>> {
 }
 
 pub fn client_for(address: &str) -> Result<OciClient, Box<dyn Error>> {
-    Ok(OciClient::new(config_for(address)?))
+    Ok(OciClient::new(config_for(address)?)?)
 }
 
 pub trait RejectionMessage {
@@ -93,7 +93,7 @@ impl FakeRegistry {
     }
 
     pub fn client(&self) -> Result<OciClient, Box<dyn Error>> {
-        Ok(OciClient::new(config_for(&self.address)?))
+        Ok(OciClient::new(config_for(&self.address)?)?)
     }
 
     pub fn put_blob(&self, bytes: &[u8]) -> String {

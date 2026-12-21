@@ -1,0 +1,124 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/configuration.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+import "trogonai/model_access/provider_management/v1alpha1/pricing.proto";
+
+// Wrapper presence preserves omitted models versus an explicitly empty list.
+// Native identifiers retain case, punctuation, namespaces and aliases; none
+// constitutes proof of an immutable managed catalog release.
+message ListedProviderModels {
+  option (buf.validate.message).cel = {
+    id: "listed_provider_models.unique"
+    message: "listed native model identifiers must be unique"
+    expression: "this.models.map(m, m.value).unique()"
+  };
+  repeated trogonai.model_access.provider_connections.v1alpha1.ProviderModelIdentifier models = 1;
+}
+
+message ProviderLabId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+message ProviderModelFamilyId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Metadata identifiers are open catalog vocabulary rather than driver modes.
+// For example, model types include language/embedding and API kinds include
+// chat. A catalog API kind is distinct from a provider wire format.
+message ProviderModelTypeId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+message ProviderModelApiId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+message ProviderInputModalityId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+message ProviderOutputModalityId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+message ProviderModelTypeSet {
+  option (buf.validate.message).cel = {
+    id: "provider_model_type_set.unique"
+    message: "model type identifiers must be unique"
+    expression: "this.values.map(v, v.value).unique()"
+  };
+  repeated ProviderModelTypeId values = 1;
+}
+
+message ProviderModelApiSet {
+  option (buf.validate.message).cel = {
+    id: "provider_model_api_set.unique"
+    message: "API kind identifiers must be unique"
+    expression: "this.values.map(v, v.value).unique()"
+  };
+  repeated ProviderModelApiId values = 1;
+}
+
+message ProviderInputModalitySet {
+  option (buf.validate.message).cel = {
+    id: "provider_input_modality_set.unique"
+    message: "input modality identifiers must be unique"
+    expression: "this.values.map(v, v.value).unique()"
+  };
+  repeated ProviderInputModalityId values = 1;
+}
+
+message ProviderOutputModalitySet {
+  option (buf.validate.message).cel = {
+    id: "provider_output_modality_set.unique"
+    message: "output modality identifiers must be unique"
+    expression: "this.values.map(v, v.value).unique()"
+  };
+  repeated ProviderOutputModalityId values = 1;
+}
+
+// Each absent group is unknown; a present empty group is known-empty. Preserve
+// exact catalog values such as pdf rather than collapsing them to document.
+message ProviderModelCapabilities {
+  ProviderModelTypeSet types = 1;
+  ProviderModelApiSet apis = 2;
+  ProviderInputModalitySet input_modalities = 3;
+  ProviderOutputModalitySet output_modalities = 4;
+}
+
+// Inventory observations are not driver attestations, managed model pins or
+// routing authorization. Lab/family membership is reported, never inferred as
+// authoritative identity from a model's spelling.
+message ProviderModelInventoryEntry {
+  trogonai.model_access.provider_connections.v1alpha1.ProviderModelIdentifier identifier = 1 [features.field_presence = LEGACY_REQUIRED];
+  string display_name = 2;
+  ProviderLabId lab = 3;
+  ProviderModelFamilyId family = 4;
+  ProviderModelCapabilities capabilities = 5;
+  ProviderModelPricing pricing = 6;
+  trogonai.model_access.provider_connections.v1alpha1.CatalogModelPin catalog_pin = 7;
+  string provider_revision = 8 [(buf.validate.field).string.min_len = 1];
+}

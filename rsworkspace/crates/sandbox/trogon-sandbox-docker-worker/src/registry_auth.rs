@@ -5,7 +5,9 @@ use anyhow::Context;
 use base64::Engine;
 use serde_json::{Map, Value};
 use trogon_nats::RequestClient;
-use trogon_sandbox_contract::{CredentialProvider, CredentialScope, OciImageRef, PullSecretId, SandboxImage, TenantId};
+use trogon_sandbox_contract::{
+    CredentialProvider, CredentialScope, OciImageRef, PullSecretId, SandboxImage, ServiceAccountId, TenantId,
+};
 use trogon_sandbox_credential_client::{CredentialClient, IssueParams, RegistryAuth};
 use trogon_sandbox_protocol::nats_connect;
 use trogon_std::env::ReadEnv;
@@ -18,6 +20,7 @@ use constants::DEFAULT_REGISTRY_KEY;
 /// following pull is authenticated. Images without a pull secret need no login.
 pub async fn login_for_pull_secret(
     nats_url: &str,
+    nats_creds_file: Option<&Path>,
     tenant: &TenantId,
     image: &SandboxImage,
     ttl_seconds: u32,
@@ -31,7 +34,7 @@ pub async fn login_for_pull_secret(
         return Ok(());
     };
     let ttl_seconds = NonZeroU32::new(ttl_seconds).context("a registry login needs a non-zero ttl")?;
-    let nats = nats_connect::connect(nats_url).await?;
+    let nats = nats_connect::connect_persistent(nats_url, nats_creds_file).await?;
     let client = CredentialClient::new(nats, CredentialProvider::Registry, tenant.clone());
     login_with_client(
         &client,
@@ -57,7 +60,7 @@ async fn login_with_client<C: RequestClient>(
                 repository_glob: repository_glob(reference),
             },
             ttl_seconds,
-            requester: None,
+            requester: ServiceAccountId::new("docker-worker"),
         })
         .await
         .map_err(|e| anyhow::anyhow!("credential issue failed: {e}"))?;

@@ -36,6 +36,23 @@ impl K8sMicroVmProvider {
         scoped
     }
 
+    /// Persists every resource the launch creates or claims through `recorder`. Installing a recorder also tracks
+    /// the receipts locally, which the durable record is made from.
+    pub fn with_receipt_recorder(mut self, recorder: std::sync::Arc<dyn crate::K8sReceiptRecorder>) -> Self {
+        self.recorder = Some(recorder);
+        self.receipts.get_or_insert_with(Default::default);
+        self
+    }
+
+    pub(crate) fn stamp_allocation(&self, labels: &mut BTreeMap<String, String>) {
+        if let Some(recorder) = &self.recorder {
+            labels.insert(
+                crate::k8s_receipt_recorder::constants::ALLOCATION_LABEL.into(),
+                recorder.allocation_id().to_string(),
+            );
+        }
+    }
+
     pub fn resource_receipts(&self) -> Vec<K8sResourceReceipt> {
         self.receipts
             .as_ref()
@@ -52,7 +69,12 @@ impl K8sMicroVmProvider {
             let receipt = K8sResourceReceipt::from_metadata(kind, &self.config.namespace, metadata)?;
             let mut receipts = locked(receipts);
             if !receipts.contains(&receipt) {
-                receipts.push(receipt);
+                receipts.push(receipt.clone());
+            }
+            // The local receipt stays for rollback even when persisting fails, so a retry must persist it again.
+            // The recorder's write is idempotent.
+            if let Some(recorder) = &self.recorder {
+                recorder.record(&receipt).map_err(K8sProviderError::RecordReceipt)?;
             }
         }
         Ok(())
@@ -90,6 +112,38 @@ impl K8sMicroVmProvider {
         };
         let observed = K8sResourceReceipt::from_metadata(receipt.kind(), receipt.namespace(), &metadata)?;
         Ok(observed == *receipt)
+    }
+
+    /// Starts deletion at the revision where the Job was still preparing. A changed Job
+    /// must be inventoried again before touching any of its dependents.
+    pub async fn discard_preparing_job(
+        &self,
+        owner: &K8sResourceReceipt,
+        revision: &str,
+    ) -> Result<bool, K8sProviderError> {
+        if owner.kind() != K8sResourceKind::Job || owner.namespace() != self.config.namespace {
+            return Err(K8sOwnershipError::JobOutsideNamespace.into());
+        }
+        if let Err(error) = self.ops.delete_resource(owner, Some(revision)).await {
+            let Some(current) = self
+                .ops
+                .resource_metadata(owner.kind(), owner.namespace(), owner.name())
+                .await?
+            else {
+                return Ok(true);
+            };
+            let observed = K8sResourceReceipt::from_metadata(owner.kind(), owner.namespace(), &current)?;
+            if observed.name() != owner.name() {
+                return Err(K8sOwnershipError::InspectionNameMismatch.into());
+            }
+            if observed == *owner && current.deletion_timestamp.is_none() {
+                if current.resource_version.as_deref() != Some(revision) {
+                    return Ok(false);
+                }
+                return Err(error.into());
+            }
+        }
+        Ok(true)
     }
 
     pub async fn owned_resource_receipts(
@@ -287,10 +341,30 @@ impl K8sMicroVmProvider {
     /// Every lease of this worker's identity that the cluster still shows, with the objects each one owns. A
     /// provider without a worker identity recovers nothing.
     pub async fn confirmed_lease_inventory(&self) -> Result<Vec<ConfirmedK8sLease>, K8sProviderError> {
+        self.lease_inventory(None).await
+    }
+
+    /// Reads only the objects for this lease when verifying an individual dispatch or cleanup.
+    pub async fn confirmed_assignment_inventory(
+        &self,
+        lease: &trogon_sandbox_contract::LeaseId,
+    ) -> Result<Vec<ConfirmedK8sLease>, K8sProviderError> {
+        self.lease_inventory(Some(lease.as_str())).await
+    }
+
+    async fn lease_inventory(&self, lease: Option<&str>) -> Result<Vec<ConfirmedK8sLease>, K8sProviderError> {
         let Some(identity) = self.worker_identity().filter(|identity| !identity.is_empty()) else {
             return Ok(Vec::new());
         };
-        let selector = format!("{LABEL_WORKER_IDENTITY}={identity},{LABEL_LEASE_ID}");
+        let mut selector = format!("{LABEL_WORKER_IDENTITY}={identity},{LABEL_LEASE_ID}");
+        if let Some(lease) = lease {
+            // Only strings usable as label values can have reached the cluster.
+            if !crate::k8s_label_value::is_label_value(lease) {
+                return Ok(Vec::new());
+            }
+            selector.push('=');
+            selector.push_str(lease);
+        }
         let mut leases = self.confirmed_job_leases(identity, &selector).await?;
         leases.extend(self.confirmed_warm_leases(identity, &selector).await?);
         Ok(leases)
@@ -345,10 +419,29 @@ impl K8sMicroVmProvider {
             resources.extend(owned_pods.into_iter().map(|(_, receipt)| receipt));
             resources.extend(self.owned_resource_receipts(&owner).await?);
             leases.push(ConfirmedK8sLease {
+                awaiting_uid_record: job.metadata.finalizers.as_ref().is_some_and(|fs| {
+                    fs.iter()
+                        .any(|f| f == crate::k8s_receipt_recorder::constants::RECEIPT_FINALIZER)
+                }),
+                allocation: labels
+                    .get(crate::k8s_receipt_recorder::constants::ALLOCATION_LABEL)
+                    .cloned(),
+                tenant: labels.get(crate::LABEL_TENANT_ID).cloned(),
                 lease_id: lease_id.clone(),
                 owner,
                 pod,
                 resources,
+                preparing_revision: job.metadata.resource_version.filter(|_| {
+                    job.spec.as_ref().and_then(|spec| spec.suspend) == Some(true)
+                        && job
+                            .metadata
+                            .annotations
+                            .as_ref()
+                            .and_then(|annotations| {
+                                annotations.get(crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION)
+                            })
+                            .is_some_and(|value| value == "true")
+                }),
                 expired,
             });
         }
@@ -399,10 +492,16 @@ impl K8sMicroVmProvider {
                 resources.push(receipt);
             }
             leases.push(ConfirmedK8sLease {
+                awaiting_uid_record: false,
+                allocation: labels
+                    .get(crate::k8s_receipt_recorder::constants::ALLOCATION_LABEL)
+                    .cloned(),
+                tenant: labels.get(crate::LABEL_TENANT_ID).cloned(),
                 lease_id: lease_id.clone(),
                 owner: owner.clone(),
                 pod: (pod_is_running(&pod) && pod.metadata.deletion_timestamp.is_none()).then_some(owner),
                 resources,
+                preparing_revision: None,
                 expired: pod.metadata.deletion_timestamp.is_some()
                     || listing.clock.is_some_and(|now| warm_pod_outlived_deadline(&pod, now)),
             });

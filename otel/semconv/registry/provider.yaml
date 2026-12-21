@@ -20,3 +20,305 @@ groups:
       - ref: http.route
       - ref: network.protocol.version
       - ref: error.type
+
+  # OpenTelemetry semantic-conventions-genai v0.1.0. Exclude content and identity.
+  - id: registry.trogonai.inference
+    type: attribute_group
+    display_name: LLM Gateway inference
+    brief: Metadata retained by the LLM Gateway.
+    attributes:
+      - id: gen_ai.operation.name
+        type: string
+        stability: development
+        brief: Operation performed by the GenAI client.
+        examples: ["chat"]
+      - id: gen_ai.provider.name
+        type: string
+        stability: development
+        brief: Provider identified by the client.
+        examples: ["openai"]
+      - id: openai.api.type
+        type: string
+        stability: development
+        brief: OpenAI API used for this request.
+        examples: ["responses"]
+      - id: gen_ai.request.model
+        type: string
+        stability: development
+        brief: Requested public model name.
+        examples: ["gpt-6"]
+      - id: gen_ai.response.model
+        type: string
+        stability: development
+        brief: Public model name reported by the provider.
+        examples: ["gpt-6"]
+      - id: gen_ai.request.stream
+        type: boolean
+        stability: development
+        brief: Whether the request asks for streaming output.
+        examples: [true]
+      - id: gen_ai.response.time_to_first_chunk
+        type: double
+        stability: development
+        brief: Seconds until the first decoded event with output.
+        examples: [0.45]
+      - id: gen_ai.usage.input_tokens
+        type: int
+        stability: development
+        brief: Total input tokens reported by the provider.
+        examples: [100]
+      - id: gen_ai.usage.output_tokens
+        type: int
+        stability: development
+        brief: Total output tokens reported by the provider.
+        examples: [90]
+      - id: gen_ai.usage.cache_read.input_tokens
+        type: int
+        stability: development
+        brief: Input tokens served from the provider cache.
+        examples: [10]
+      - id: gen_ai.usage.reasoning.output_tokens
+        type: int
+        stability: development
+        brief: Output tokens used for reasoning.
+        examples: [20]
+      - id: trogonai.caller
+        type: string
+        stability: development
+        brief: Gateway ingress class.
+        examples: ["worker"]
+      - id: trogonai.client.name
+        type: string
+        stability: development
+        brief: Advisory client label with no authorization meaning.
+        examples: ["codex"]
+      - id: trogonai.gateway
+        type: string
+        stability: development
+        brief: Gateway that reached a provider.
+        examples: ["llm-gateway"]
+      - id: trogonai.stream.outcome
+        type: string
+        stability: development
+        brief: Result of the request or stage.
+        examples: ["completed"]
+      - id: trogonai.stream.output_kind
+        type: string
+        stability: development
+        brief: Category of the emitted output.
+        examples: ["non_text"]
+      - id: trogonai.relay.invocation
+        type: string
+        stability: development
+        brief: Short reference used to join the relay ledger.
+        examples: ["0123456789abcdef"]
+
+  - id: span.authenticate request
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Verify the caller identity.
+    attributes:
+      - ref: trogonai.stream.outcome
+      - ref: error.type
+
+  - id: span.authorize request
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Check permission to perform the requested operation.
+    attributes:
+      - ref: trogonai.stream.outcome
+      - ref: error.type
+
+  - id: span.authorize connection
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Check the active connection and account binding.
+    attributes:
+      - ref: trogonai.stream.outcome
+      - ref: error.type
+
+  - id: span.check grant
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Check the current grant before dispatch.
+    attributes:
+      - ref: trogonai.stream.outcome
+      - ref: error.type
+
+  - id: span.dispatch request
+    type: span
+    span_kind: internal
+    stability: development
+    brief: Dispatch one admitted invocation to the relay.
+    attributes:
+      - ref: trogonai.stream.outcome
+      - ref: error.type
+      - ref: trogonai.relay.invocation
+
+  - id: span.acquire credential
+    type: span
+    span_kind: client
+    stability: development
+    brief: Request a credential from the custody broker.
+    attributes:
+      - ref: trogonai.stream.outcome
+      - ref: error.type
+
+  - id: span.chat
+    type: span
+    span_kind: client
+    stability: development
+    brief: Conversational inference. Append the approved model name when available.
+    attributes:
+      - ref: gen_ai.operation.name
+      - ref: gen_ai.provider.name
+      - ref: openai.api.type
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+      - ref: gen_ai.request.stream
+      - ref: gen_ai.response.time_to_first_chunk
+      - ref: gen_ai.usage.input_tokens
+      - ref: gen_ai.usage.output_tokens
+      - ref: gen_ai.usage.cache_read.input_tokens
+      - ref: gen_ai.usage.reasoning.output_tokens
+      - ref: trogonai.stream.outcome
+      - ref: trogonai.stream.output_kind
+      - ref: error.type
+
+  - id: metric.gen_ai.client.inference.duration
+    type: metric
+    metric_name: gen_ai.client.inference.duration
+    annotations:
+      code_generation:
+        metric_value_type: double
+        histogram_boundaries: [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92]
+    brief: Duration of an inference through the end of its stream.
+    instrument: histogram
+    unit: s
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+      - ref: error.type
+
+  - id: metric.gen_ai.client.inference.time_to_first_chunk
+    type: metric
+    metric_name: gen_ai.client.inference.time_to_first_chunk
+    annotations:
+      code_generation:
+        metric_value_type: double
+        histogram_boundaries: [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92]
+    brief: Time to first decoded output of a streaming inference.
+    instrument: histogram
+    unit: s
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+
+  - id: metric.gen_ai.client.inference.time_per_output_chunk
+    type: metric
+    metric_name: gen_ai.client.inference.time_per_output_chunk
+    annotations:
+      code_generation:
+        metric_value_type: double
+        histogram_boundaries: [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92]
+    brief: Time between consecutive output chunks of a streaming inference.
+    instrument: histogram
+    unit: s
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+
+  - id: metric.gen_ai.client.inference.usage.input_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.input_tokens
+    annotations:
+      code_generation:
+        metric_value_type: int
+    brief: Total input tokens reported by the provider.
+    instrument: counter
+    unit: "{token}"
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+      - ref: error.type
+
+  - id: metric.gen_ai.client.inference.usage.output_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.output_tokens
+    annotations:
+      code_generation:
+        metric_value_type: int
+    brief: Total output tokens reported by the provider.
+    instrument: counter
+    unit: "{token}"
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+      - ref: error.type
+
+  - id: metric.gen_ai.client.inference.usage.cache_read.input_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.cache_read.input_tokens
+    annotations:
+      code_generation:
+        metric_value_type: int
+    brief: Input tokens served from the provider cache.
+    instrument: counter
+    unit: "{token}"
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+      - ref: error.type
+
+  - id: metric.gen_ai.client.inference.usage.reasoning.output_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.reasoning.output_tokens
+    annotations:
+      code_generation:
+        metric_value_type: int
+    brief: Output tokens used for reasoning.
+    instrument: counter
+    unit: "{token}"
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+      - ref: gen_ai.response.model
+      - ref: error.type

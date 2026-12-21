@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_auth::NatsKvApiKeyStore;
 use trogon_sandbox_observability::WS_GATEWAY;
-use trogon_sandbox_protocol::nats_connect::connect;
+use trogon_sandbox_protocol::nats_connect::connect_persistent;
 use trogon_std::env::SystemEnv;
 
 use crate::{
@@ -24,13 +24,13 @@ where
         trogon_sandbox_observability::bootstrap("trogon-sandbox-ws-gateway", WS_GATEWAY, &args.observability)?;
     let session_ttl = Duration::from_secs(args.session_ttl_seconds);
 
-    let nats = connect(&args.nats_url).await?;
-    tracing::info!(url = %args.nats_url, "connected to NATS");
+    let nats = connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
+    tracing::info!(url = %trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url), "connected to NATS");
     let health = args.observability.health().clone();
     health.require_nats(&nats);
 
     let api_key_nats = match args.api_key_store_url.as_deref() {
-        Some(url) if url != args.nats_url => connect(url).await?,
+        Some(url) if url != args.nats_url => connect_persistent(url, args.nats_creds_file.as_deref()).await?,
         _ => nats.clone(),
     };
     let api_keys = Arc::new(
@@ -62,6 +62,7 @@ where
     let listener = TcpListener::bind(args.listen).await.map_err(GatewayError::Bind)?;
     tracing::info!(listen = %args.listen, "sandbox ws gateway listening");
     let cors_origins = parse_cors_origins(&args.cors_origin)?;
+    crate::terminal_claim::reap_abandoned(&state, cancel.clone());
     let app = router(state, cors_origins).merge(health.router());
     health.mark_started();
     let stopping = health.clone();

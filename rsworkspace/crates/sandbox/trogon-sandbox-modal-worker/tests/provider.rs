@@ -9,7 +9,7 @@ use trogon_sandbox_contract::{
     SnapshotExportOutcome, WorkerId,
 };
 use trogon_sandbox_modal_worker::{ModalApiError, ModalProviderError, ModalTunnel, WorkspaceError};
-use trogon_sandbox_protocol::{AuthorityHost, HeldLease, Provider, ProviderError, PurgeOutcome};
+use trogon_sandbox_protocol::{AuthorityHost, HeldLease, Provider, ProviderError, PurgeOutcome, SizedResource};
 
 /// The Modal error a refused provider call carries.
 fn modal_error(error: &ProviderError) -> Option<&ModalProviderError> {
@@ -178,10 +178,9 @@ async fn images_and_policies_the_provider_cannot_honor_are_refused_before_alloca
                     json!({"user_defined": {"rules": [], "allow_ranges": [], "deny_ranges": []}})
             }
             5 => {
-                wire["spec"]["mounts"] =
-                    json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m"}]);
+                wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m", "readonly": false}]);
             }
-            6 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv"}}),
+            6 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv", "readonly": false}}),
             _ => wire["spec"]["privileged"] = json!(true),
         }
         let error = refused(&env, wire, "lease-1").await?;
@@ -203,6 +202,49 @@ async fn images_and_policies_the_provider_cannot_honor_are_refused_before_alloca
         }
     }
     assert_eq!(env.provider.current_leases().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_size_outside_the_advertised_ranges_is_refused_before_a_sandbox_is_created() -> TestResult {
+    let env = Env::start()?;
+    for (field, value, resource) in [
+        ("vcpu_millis", 100, SizedResource::VcpuMillis),
+        ("vcpu_millis", 1_000_000, SizedResource::VcpuMillis),
+        ("disk_mib", 2048, SizedResource::DiskMib),
+    ] {
+        let wire = request_with(|wire| wire["spec"][field] = json!(value))?;
+        let error = env
+            .provider
+            .lease(&wire, &lease_id("lease-1"))
+            .await
+            .err()
+            .ok_or("the lease was granted")?;
+        assert!(
+            matches!(&error, ProviderError::ResourceUnsupported(refusal) if refusal.resource() == resource),
+            "{field}={value}: {error}"
+        );
+    }
+    assert_eq!(env.api.with(|state| state.created.len()), 0);
+    assert_eq!(env.provider.current_leases().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_a_sandbox_is_created() -> TestResult {
+    let env = Env::start()?;
+    let guest = |architecture: &str| {
+        request_with(|wire| wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": architecture}}))
+    };
+    let error = env
+        .provider
+        .lease(&guest("arm64")?, &lease_id("lease-1"))
+        .await
+        .err()
+        .ok_or("the lease was granted")?;
+    assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error}");
+    assert_eq!(env.api.with(|state| state.created.len()), 0);
+    env.provider.lease(&guest("amd64")?, &lease_id("lease-1")).await?;
     Ok(())
 }
 

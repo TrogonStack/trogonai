@@ -14,7 +14,10 @@ use std::time::Duration;
 /// binds a lease during either, so this must not require a bind; lease identity is enforced per request instead.
 pub const READYZ_PATH: &str = "/readyz";
 pub const BIND_PATH: &str = "/_sandbox/v1/lease/bind";
+/// Private authenticated worker control route, available before a Darwin lease is bound.
+pub const PREPARE_WORKSPACE_PATH: &str = "/_sandbox/v1/workspace/prepare";
 pub const EXEC_PATH: &str = "/_sandbox/v1/exec";
+pub const EXEC_DETACHED_STREAM_PATH: &str = "/_sandbox/v1/exec/stream";
 pub const EXEC_POLL_PATH: &str = "/_sandbox/v1/exec/poll";
 pub const EXEC_KILL_PATH: &str = "/_sandbox/v1/exec/kill";
 pub const EXEC_WRITE_STDIN_PATH: &str = "/_sandbox/v1/exec/write_stdin";
@@ -63,6 +66,11 @@ pub const MIN_SUPPORTED_WORKER_PROTOCOL_VERSION: u32 = 1;
 /// images are rebuilt.
 pub const MIN_SUPPORTED_AGENT_PROTOCOL_VERSION: u32 = 1;
 
+/// Exact opt-in that enables guest-phase markers, including reverse-control startup phases.
+///
+/// Only the value `1` enables the markers. Unset or any other value leaves them silent.
+pub const GUEST_PHASE_DIAGNOSTICS_ENV: &str = "TROGON_SANDBOX_GUEST_PHASE_DIAGNOSTICS";
+
 /// Environment variable that overrides [`MIN_SUPPORTED_WORKER_PROTOCOL_VERSION`] on the agent.
 ///
 /// Unset, empty or unparseable keeps the default.
@@ -103,6 +111,10 @@ pub(crate) const PHASE_CANCELLED: u8 = 2;
 #[cfg(feature = "server")]
 /// Frames buffered between the task that owns a child and the HTTP response reading them.
 pub(crate) const EXEC_FRAME_BUFFER: usize = 64;
+
+#[cfg(feature = "server")]
+/// A stalled stream may not reserve an actor command slot indefinitely.
+pub(crate) const OUTPUT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(feature = "server")]
 /// How many signals may wait for the task that owns a child.
@@ -146,5 +158,38 @@ pub(crate) const NO_IDLE_LIMIT: Duration = Duration::from_secs(60 * 60 * 24 * 36
 pub(crate) const OUTPUT_READ_CHUNK: usize = 8 * 1024;
 
 #[cfg(feature = "server")]
+/// The exit code a command reports when its output could not be read to the end (the shell's EX_IOERR), so a caller
+/// never mistakes a truncated capture for a clean run.
+pub(crate) const OUTPUT_READ_FAILED_EXIT_CODE: i32 = 74;
+
+#[cfg(feature = "server")]
 /// The shell every provisioning command runs through, probed like any other tool rather than assumed.
 pub(crate) const PROVISIONING_SHELL: &str = "/bin/bash";
+
+pub const MAX_APPLICATION_PORTS: u16 = 16;
+pub const APPLICATION_PORTS_PATH: &str = "/_sandbox/v1/application/ports";
+pub const APPLICATION_HTTP_PATH: &str = "/_sandbox/v1/application/http";
+pub const FILE_OP_PATH: &str = "/_sandbox/v1/files/op";
+/// Authenticated worker request to flush an idle guest filesystem before a cold disk capture.
+pub const COLD_DISK_FLUSH_PATH: &str = "/_sandbox/cold-disk/flush";
+pub(crate) const CONTROL_DISK_MAGIC: &[u8; 8] = b"TRGCTL01";
+pub(crate) const CONTROL_DISK_SIZE: usize = 64 * 1024;
+#[cfg(feature = "server")]
+pub(crate) const COMMAND_LIMIT: usize = 32;
+#[cfg(feature = "server")]
+pub(crate) const READ_TOO_LARGE: i32 = 75;
+#[cfg(all(feature = "server", target_os = "macos"))]
+pub(crate) const DESCRIPTOR_SIZE: &str = "stat -L -f %z /dev/fd/0";
+#[cfg(all(feature = "server", not(target_os = "macos")))]
+pub(crate) const DESCRIPTOR_SIZE: &str = "stat -L -c %s /proc/self/fd/0";
+#[cfg(feature = "server")]
+/// How many reverse-control phase lines each named stage may emit while diagnostics are on.
+pub(crate) const REVERSE_CONTROL_PHASE_EVENTS: u8 = 8;
+#[cfg(feature = "server")]
+pub(crate) const PRE_AUTH: Duration = Duration::from_secs(2);
+#[cfg(feature = "server")]
+pub(crate) const AUTHENTICATED_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(feature = "server")]
+pub(crate) const MAX_CONNECTIONS: usize = 64;
+#[cfg(feature = "server")]
+pub(crate) const SHUTDOWN: Duration = Duration::from_secs(5);

@@ -187,6 +187,14 @@ export function describeAuthentication(authentication: AuthenticationView): stri
   }
 }
 
+export function endpointHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
 export function describeEndpoint(endpoint: EndpointView): string {
   return endpoint.kind === 'network' ? endpoint.baseUrl : `local:${endpoint.endpointId}`;
 }

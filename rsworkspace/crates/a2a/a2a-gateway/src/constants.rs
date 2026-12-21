@@ -116,13 +116,13 @@ pub(crate) const AUDIT_LAYER_TIER3: &str = "tier3";
 /// Prefix of the name that stands in for an identifier an audit name cannot spell.
 pub(crate) const AUDIT_DIGEST_NAME_PREFIX: &str = "sha256:";
 
-/// Method-dots string for the unary `message/send`. Shared by
+/// Subject suffix of the unary `SendMessage`. Shared by
 /// `runtime::env` (unary deadline lookup) and `runtime::dispatch`.
 pub(crate) const MESSAGE_SEND_METHOD_DOTS: &str = "message.send";
 
 // --- runtime/streaming.rs ---
 
-/// Method-dots string for the unary version of `message/send`.
+/// Subject suffixes of the streaming `SendStreamingMessage` and `SubscribeToTask`.
 pub(crate) const MESSAGE_STREAM_METHOD_DOTS: &str = "message.stream";
 pub(crate) const TASKS_RESUBSCRIBE_METHOD_DOTS: &str = "tasks.resubscribe";
 

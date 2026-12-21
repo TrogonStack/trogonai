@@ -13,3 +13,11 @@ pub(crate) const RECONNECT_QUARANTINE: std::time::Duration =
     trogon_workload_identity::constants::MAX_REGISTRATION_LIFETIME.saturating_add(OPERATION_TIMEOUT);
 pub(crate) const APPROVAL_WRAPPER_FRAMING_BYTES: usize = 70;
 pub(crate) const MAX_NATIVE_HEADER_BYTES: usize = 16 * 1024;
+/// How often a live registration reader re-reads its scope's entry while reads succeed.
+pub const LIVE_READ_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+/// The longest a live registration reader waits between reads after consecutive failures.
+pub const LIVE_READ_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one live registration read may take before it fails closed.
+pub const LIVE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long a live registration reader trusts its last check of the stream profile while the entry is unchanged.
+pub const LIVE_STREAM_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);

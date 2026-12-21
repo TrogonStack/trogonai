@@ -1,7 +1,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+use clap::builder::ValueParserFactory;
 use reqwest::header::HeaderValue;
+use trogon_std::SecretValueParser;
 
 use crate::DaytonaApiKeyError;
 
@@ -36,5 +38,15 @@ impl FromStr for DaytonaApiKey {
 impl fmt::Debug for DaytonaApiKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("DaytonaApiKey(..)")
+    }
+}
+
+/// Clap's default parser quotes a rejected value, which here is a near-miss
+/// credential, so `DaytonaApiKey` arguments report only why it was rejected.
+impl ValueParserFactory for DaytonaApiKey {
+    type Parser = SecretValueParser<Self>;
+
+    fn value_parser() -> Self::Parser {
+        SecretValueParser::new()
     }
 }

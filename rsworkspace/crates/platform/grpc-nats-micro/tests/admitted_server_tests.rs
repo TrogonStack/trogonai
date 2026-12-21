@@ -683,7 +683,7 @@ async fn assert_admitted_service_contract(registration: AdmissionRegistration, m
         "denied traffic must not receive even an encoding-error reply"
     );
     denied_replies.unsubscribe().await.expect("close denied reply probe");
-    for (pair, (subject, content_type, payload)) in observed[1..].chunks_exact(2).zip(expected) {
+    for (pair, (subject, content_type, payload)) in observed[1..].as_chunks::<2>().0.iter().zip(expected) {
         match &pair[0] {
             Call::Admission {
                 subject: admitted_subject,

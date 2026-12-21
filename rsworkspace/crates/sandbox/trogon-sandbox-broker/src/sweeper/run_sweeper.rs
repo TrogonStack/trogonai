@@ -118,8 +118,17 @@ pub(crate) async fn sweep_once(
         match serde_json::to_vec(&payload) {
             Ok(bytes) => {
                 let subject = trogon_sandbox_protocol::subjects::lease_released(lease_id);
-                if let Err(e) = bus.publish(&subject, Bytes::from(bytes)).await {
+                if let Err(e) = bus
+                    .publish_with_msg_id(
+                        &subject,
+                        &crate::core::lease_released_msg_id(lease_id),
+                        Bytes::from(bytes),
+                    )
+                    .await
+                {
+                    // The record stays, so the next sweep announces the release again.
                     warn!(lease_id = %lease_id.as_str(), error = %e, "sweeper: failed to publish lease_released");
+                    continue;
                 }
             }
             Err(e) => {

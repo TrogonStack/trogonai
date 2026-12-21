@@ -1,0 +1,80 @@
+import { createServer } from 'node:https';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+
+import { composeGateway, composeTLS } from './compose-demo.ts';
+import { gatewayProbe } from './llm-gateway.ts';
+import { localOAuth } from './local-oauth.ts';
+import { localhostTLS } from './localhost-tls.ts';
+import { managedLocal } from './managed-local.ts';
+import { loadPlanDeployment } from './plan-config.ts';
+import { providerConsole } from './provider-console.ts';
+
+async function start() {
+  const compose = process.env.TROGONAI_COMPOSE_DEMO === '1';
+  const port = Number(process.env.TROGONAI_LOCAL_CONSOLE_PORT ?? '8443');
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new Error('TROGONAI_LOCAL_CONSOLE_PORT must be a port from 1024 to 65535');
+  }
+  const origin = 'https://localhost:' + port;
+  const exportTraces = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  const directory = join(homedir(), '.local', 'share', 'trogonai', 'console');
+  const deployment = loadPlanDeployment(process.env.TROGONAI_CONSOLE_CONFIG_FILE);
+  const client = managedLocal(join(directory, 'backend-' + port + '.sock'), origin, compose);
+  const ready = await client.request('/ready', '', undefined);
+  if (!ready.ok) throw new Error('The local backend is not ready: HTTP ' + ready.status);
+  const config = await ready.json();
+  if (
+    config.origin !== origin ||
+    config.organization !== deployment.organization ||
+    config.environment !== deployment.environment ||
+    config.displayName !== deployment.displayName
+  )
+    throw new Error('The local backend serves a different port or deployment');
+  const backend = localOAuth(
+    origin,
+    client,
+    deployment,
+    exportTraces ? new OTLPTraceExporter() : undefined,
+    config.issuer,
+  );
+  const handler = providerConsole({
+    dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
+    origin,
+    localOAuth: backend,
+    probe: compose ? gatewayProbe(process.env.TROGONAI_LLM_GATEWAY_PORT, 'host.docker.internal') : undefined,
+    gateway: compose ? composeGateway() : undefined,
+    composeIssuer: compose ? config.issuer : undefined,
+  });
+  const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  server.once('close', backend.close);
+  server.on('error', () => {
+    backend.close();
+    console.error('Cannot listen for local OAuth. Check the local Console port.');
+    process.exitCode = 1;
+  });
+  server.listen(port, compose ? '0.0.0.0' : '127.0.0.1', () => {
+    console.log('Local managed Console. Open %s/provider-settings?view=personal', origin);
+    console.log(
+      'ChatGPT application %s (%s / %s)',
+      deployment.displayName,
+      deployment.organization,
+      deployment.environment,
+    );
+  });
+}
+
+try {
+  await start();
+} catch (error) {
+  // The Compose path parses the saved leaf key, so its errors can quote it.
+  console.error(
+    process.env.TROGONAI_COMPOSE_DEMO === '1'
+      ? 'Cannot start the Compose Console. Verify setup and backend health.'
+      : 'Cannot start the local Console. Run mise run provider-demo:up from the repository root. Check the deployment, port, build and mkcert. Cause: ' +
+          (error instanceof Error ? error.message : String(error)),
+  );
+  process.exitCode = 1;
+}

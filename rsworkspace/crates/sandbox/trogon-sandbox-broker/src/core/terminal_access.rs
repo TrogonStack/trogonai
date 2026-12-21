@@ -1,7 +1,40 @@
 use super::*;
 use trogon_sandbox_contract::CapabilityNeed;
+use trogon_sandbox_contract::{GuestPreviewRequest, PreviewHttpResult};
 
 impl BrokerCore {
+    pub async fn handle_preview_http(&self, req: GuestPreviewRequest) -> PreviewHttpResult {
+        if !req.fits() {
+            return PreviewHttpResult::TooLarge;
+        }
+        let record = match self.active_leases.get(&req.lease_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return PreviewHttpResult::Denied(LeaseError::LeaseNotFound { lease_id: req.lease_id }),
+            Err(_) => return PreviewHttpResult::Unavailable,
+        };
+        if record.status != LeaseStatus::Running || record.deadline <= std::time::SystemTime::now() {
+            return PreviewHttpResult::Denied(self.not_running_error(&record).await);
+        }
+        if !record.spec.exposed_ports().contains(&req.port) {
+            return PreviewHttpResult::PortNotExposed;
+        }
+        if record.provider != ProviderKind::DarwinVm {
+            return PreviewHttpResult::Unsupported;
+        }
+        let subject = subjects::provider_preview_http(record.provider, &req.lease_id);
+        let Ok(body) = serde_json::to_vec(&req) else {
+            return PreviewHttpResult::Unavailable;
+        };
+        match self.bus.request(&subject, body.into()).await {
+            // A refusal carries the worker's reason; any other undecodable reply stays unavailable.
+            Ok(reply) => match super::helpers::worker_refusal("preview_http", &reply) {
+                Some(refusal) => PreviewHttpResult::Denied(refusal),
+                None => serde_json::from_slice(&reply).unwrap_or(PreviewHttpResult::Unavailable),
+            },
+            Err(_) => PreviewHttpResult::Unavailable,
+        }
+    }
+
     /// Writes to the stdin of a previously started interactive command (see
     /// `RunCommandRequest::stdin`) via the owning worker. Routed like
     /// [`Self::handle_run_command`]; no worker answering the provider subject
@@ -52,12 +85,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<WriteStdinResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => WriteStdinResponse::Denied(LeaseError::Backend {
-                message: format!("write_stdin reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("write_stdin", &reply).unwrap_or_else(WriteStdinResponse::Denied)
     }
 
     /// Tenant policy and shape checks for a lease's `native` payload. The
@@ -158,12 +186,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<NativeHandleResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => NativeHandleResponse::Denied(LeaseError::Backend {
-                message: format!("native_handle reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("native_handle", &reply).unwrap_or_else(NativeHandleResponse::Denied)
     }
 
     /// Mints direct SSH access to a running lease's sandbox via the owning
@@ -214,12 +237,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<SshAccessResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => SshAccessResponse::Denied(LeaseError::Backend {
-                message: format!("ssh_access reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("ssh_access", &reply).unwrap_or_else(SshAccessResponse::Denied)
     }
 
     /// Opens, feeds, resizes or closes an interactive terminal on a running
@@ -243,6 +261,10 @@ impl BrokerCore {
             }
         };
 
+        // Expiry can precede reconciliation. Never forward or wake a lease past its deadline.
+        if record.deadline <= std::time::SystemTime::now() {
+            return TerminalResponse::Denied(LeaseError::LeaseNotRunning { lease_id: req.lease_id });
+        }
         if record.status != LeaseStatus::Running {
             warn!(lease_id = %req.lease_id, status = ?record.status, "terminal denied: lease is not running");
             return TerminalResponse::Denied(self.not_running_error(&record).await);
@@ -279,12 +301,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<TerminalResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => TerminalResponse::Denied(LeaseError::Backend {
-                message: format!("terminal reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("terminal", &reply).unwrap_or_else(TerminalResponse::Denied)
     }
 
     /// Resolves a port from an already-running lease's sandbox into a
@@ -333,11 +350,12 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<GetSandboxDomainResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => GetSandboxDomainResponse::Denied(LeaseError::Backend {
-                message: format!("get_sandbox_domain reply decode failed: {e}"),
+        match decode_worker_reply::<GetSandboxDomainResponse>("get_sandbox_domain", &reply) {
+            Ok(GetSandboxDomainResponse::PreviewOnly { .. }) => GetSandboxDomainResponse::Denied(LeaseError::Backend {
+                message: "only a preview gateway may issue an application URL".into(),
             }),
+            Ok(resp) => resp,
+            Err(e) => GetSandboxDomainResponse::Denied(e),
         }
     }
 }

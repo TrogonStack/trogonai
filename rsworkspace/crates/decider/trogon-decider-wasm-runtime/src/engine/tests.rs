@@ -69,7 +69,8 @@ fn memory_growth_beyond_the_configured_ceiling_is_rejected() {
     let engine =
         WasmDeciderEngine::new(WasmEngineConfig::default().with_max_memory_bytes(64 * 1024)).expect("engine builds");
     let mut store = engine.new_store();
-    let memory = Memory::new(&mut store, MemoryType::new(1, None)).expect("memory at the ceiling is allowed");
+    let memory = Memory::new(&mut store, MemoryType::new(1, None).expect("a one-page memory type"))
+        .expect("memory at the ceiling is allowed");
     assert!(memory.grow(&mut store, 1).is_err());
 }
 
@@ -77,8 +78,12 @@ fn memory_growth_beyond_the_configured_ceiling_is_rejected() {
 fn table_growth_beyond_the_configured_ceiling_is_rejected() {
     let engine = WasmDeciderEngine::new(WasmEngineConfig::default().with_max_table_elements(4)).expect("engine builds");
     let mut store = engine.new_store();
-    let table = Table::new(&mut store, TableType::new(RefType::FUNCREF, 4, None), Ref::Func(None))
-        .expect("table at the ceiling is allowed");
+    let table = Table::new(
+        &mut store,
+        TableType::new(RefType::FUNCREF, 4, None).expect("a four-element table type"),
+        Ref::Func(None),
+    )
+    .expect("table at the ceiling is allowed");
     assert!(table.grow(&mut store, 1, Ref::Func(None)).is_err());
 }
 

@@ -1,0 +1,202 @@
+//@ async = true
+package trogonstack:trogonai-lsp@0.1.0;
+
+/// Language services in the model's terms, not the protocol's: paths rather
+/// than URIs, one-based lines and character columns rather than zero-based
+/// UTF-16 offsets, and a report that names every file nobody could answer for.
+/// Mirrors `trogonai-harness-host`'s `LanguageServices` capability.
+interface types {
+  /// How serious a diagnostic is.
+  enum severity {
+    error,
+    warning,
+    information,
+    hint,
+  }
+
+  /// One configured language server. The host starts only a command it was
+  /// itself configured with; a guest naming any other is refused.
+  record server-spec {
+    name: string,
+    program: string,
+    args: list<string>,
+    env: list<tuple<string, string>>,
+    /// File extensions it handles, without the dot.
+    extensions: list<string>,
+    /// Files whose presence marks a project root, such as `Cargo.toml`.
+    root-markers: list<string>,
+    /// Per-server payload passed through as `initializationOptions`.
+    initialization-options-json: option<string>,
+    /// Per-server payload answering `workspace/configuration`.
+    settings-json: option<string>,
+    /// The least serious diagnostic reported.
+    min-severity: severity,
+  }
+
+  /// A workspace root: the absolute path servers are told about, and the
+  /// host-admitted workspace id the guest reads it through.
+  record workspace-root {
+    workspace-id: string,
+    path: string,
+  }
+
+  record session-config {
+    servers: list<server-spec>,
+    roots: list<workspace-root>,
+    /// How long published diagnostics must stop changing to count as settled.
+    quiet-millis: u32,
+    /// How long a file's first change may wait for a baseline.
+    baseline-budget-millis: u32,
+    /// How long telling a server about a change may wait for it to start.
+    change-budget-millis: u32,
+    /// The largest frame read from a server.
+    max-frame-bytes: u32,
+  }
+
+  /// One-based line and character column.
+  record position {
+    line: u32,
+    column: u32,
+  }
+
+  record diagnostic {
+    severity: severity,
+    start: position,
+    end: position,
+    code: option<string>,
+    source: option<string>,
+    message: string,
+  }
+
+  record modified-file {
+    path: string,
+    /// What the file held before, which lets a report say what the change
+    /// introduced.
+    previous: string,
+  }
+
+  variant file-change {
+    created(string),
+    modified(modified-file),
+    deleted(string),
+  }
+
+  enum view {
+    /// Only what is new since this session's last report on the file.
+    changes,
+    /// Everything the server currently says.
+    current,
+  }
+
+  record diagnostics-request {
+    /// Reports are remembered per session.
+    session-id: string,
+    paths: list<string>,
+    view: view,
+    deadline-millis: u32,
+  }
+
+  record file-diagnostics {
+    path: string,
+    server: string,
+    listed: list<diagnostic>,
+    persisting: u32,
+    resolved: u32,
+    without-baseline: bool,
+  }
+
+  enum unavailable {
+    no-server,
+    starting,
+    timed-out,
+    server-failed,
+    unreadable,
+  }
+
+  record unavailable-file {
+    path: string,
+    reason: unavailable,
+  }
+
+  record report {
+    files: list<file-diagnostics>,
+    unavailable: list<unavailable-file>,
+  }
+
+  /// A place in a file a question is about.
+  record file-position {
+    path: string,
+    position: position,
+  }
+
+  record references-query {
+    path: string,
+    position: position,
+    /// Whether the definition itself is listed too.
+    include-declaration: bool,
+  }
+
+  /// What a navigation request asks.
+  variant query {
+    /// Where the symbol at a position is defined.
+    definition(file-position),
+    /// Everywhere the symbol at a position is used.
+    references(references-query),
+    /// What the server says the symbol at a position is.
+    hover(file-position),
+    /// The symbols the file at this path declares.
+    document-symbols(string),
+    /// The symbols, anywhere in the workspace, whose names match this text.
+    /// Asks only servers that are already running.
+    workspace-symbols(string),
+  }
+
+  record navigation-request {
+    session-id: string,
+    query: query,
+    deadline-millis: u32,
+  }
+
+  record location {
+    path: string,
+    start: position,
+    end: position,
+  }
+
+  record symbol {
+    name: string,
+    /// What kind of thing it is, such as `function` or `struct`.
+    kind: string,
+    location: location,
+    /// What it is declared inside, when known.
+    container: option<string>,
+  }
+
+  record location-list {
+    /// The places inside the workspace.
+    locations: list<location>,
+    /// How many places the server named outside every root, not shown.
+    outside-workspace: u32,
+  }
+
+  record symbol-list {
+    symbols: list<symbol>,
+    outside-workspace: u32,
+  }
+
+  variant navigation {
+    locations(location-list),
+    /// Markdown or plain text; empty when the server had nothing to say.
+    hover(string),
+    symbols(symbol-list),
+    /// The server for the file, named here, does not offer this operation.
+    unsupported(string),
+    unavailable(unavailable),
+  }
+
+  variant lsp-error {
+    /// The configuration cannot be used: a relative root, malformed JSON in a
+    /// per-server payload, or a limit of zero.
+    invalid-config(string),
+  }
+}

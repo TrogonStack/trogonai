@@ -12,7 +12,49 @@ mod trace;
 pub use resource_attribute::ResourceAttribute;
 pub use service_name::ServiceName;
 
+/// Initialize only explicitly configured OTLP signals, without installing a
+/// process-wide tracing subscriber that might forward unrelated application logs.
+/// Like init_logger, this must be called once and paired with shutdown_otel.
+pub fn init_embedded(service: ServiceName, env: &impl ReadEnv, metric_interval: Duration) -> anyhow::Result<()> {
+    trogon_std::install_default_crypto_provider();
+    let enabled = |key| env.var(key).is_ok_and(|s| !s.is_empty());
+    let resource = opentelemetry_sdk::Resource::builder_empty()
+        .with_service_name(service.as_str())
+        .build();
+    let traces = enabled("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        .then(|| trace::init_provider(&resource))
+        .transpose()?;
+    let metrics = enabled("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+        .then(|| metric::init_provider_with_interval(&resource, metric_interval))
+        .transpose()?;
+    let logs = enabled("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+        .then(|| log::init_provider(&resource))
+        .transpose()?;
+    let mut installed = false;
+    LOGGER_INIT.call_once(|| {
+        if let Some(provider) = traces {
+            opentelemetry::global::set_tracer_provider(provider.clone());
+            let _ = trace::TRACER_PROVIDER.set(provider);
+        }
+        if let Some(provider) = metrics {
+            opentelemetry::global::set_meter_provider(provider.clone());
+            let _ = metric::METER_PROVIDER.set(provider);
+        }
+        if let Some(provider) = logs {
+            let _ = log::LOGGER_PROVIDER.set(provider);
+        }
+        installed = true;
+    });
+    anyhow::ensure!(installed, "telemetry was already initialized");
+    Ok(())
+}
+
+pub fn logger(scope: &'static str) -> Option<opentelemetry_sdk::logs::SdkLogger> {
+    log::LOGGER_PROVIDER.get().map(|provider| provider.logger(scope))
+}
+
 use file_logging_outcome::FileLoggingOutcome;
+use opentelemetry::logs::LoggerProvider;
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
@@ -211,6 +253,7 @@ fn try_init_otel<A>(
 where
     A: IntoIterator<Item = ResourceAttribute>,
 {
+    trogon_std::install_default_crypto_provider();
     let resource = resource::build(service_name, resource_attributes, env);
 
     let tracer_provider = trace::init_provider(&resource)?;

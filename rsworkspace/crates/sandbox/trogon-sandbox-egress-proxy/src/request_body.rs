@@ -73,6 +73,14 @@ impl<'a> RequestBody<'a> {
         }
     }
 
+    /// How many bytes of the body the proxy already keeps in memory.
+    pub(crate) fn held_len(&self) -> usize {
+        match self.source {
+            Source::Held { raw, .. } => raw.len(),
+            Source::Streamed(_) => 0,
+        }
+    }
+
     /// Up to `max` bytes of the body as the upstream decodes them, never more
     /// than [`MAX_BODY_READ`]. The proxy reads on from the client when it does
     /// not hold the body yet.

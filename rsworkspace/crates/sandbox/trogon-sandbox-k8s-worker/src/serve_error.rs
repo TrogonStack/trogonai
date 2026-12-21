@@ -1,7 +1,7 @@
-use async_nats::ConnectError;
 use trogon_sandbox_contract::TokenError;
 use trogon_sandbox_cosign::CosignError;
 use trogon_sandbox_oci::RegistryHostError;
+use trogon_sandbox_protocol::NatsConnectError as ConnectError;
 use trogon_sandbox_providers::K8sProviderError;
 
 use crate::{K8sWorkerError, WorkerError};
@@ -22,6 +22,9 @@ pub enum ServeError {
     /// An insecure registry is not a registry host.
     #[error(transparent)]
     Registry(#[from] RegistryHostError),
+    /// The OCI client could not be built.
+    #[error("failed to open the OCI client: {0}")]
+    Oci(#[from] trogon_sandbox_oci::OciError),
     /// The Kubernetes client could not be built.
     #[error("failed to build the Kubernetes provider: {0}")]
     Provider(#[from] K8sProviderError),
@@ -29,9 +32,19 @@ pub enum ServeError {
     #[error("failed to load the Cosign public key: {0}")]
     Cosign(#[from] CosignError),
     /// Leases could not be recovered from the cluster.
+    /// Boxed because a whole `K8sWorkerError` would push `ServeError` past clippy's large-error limit.
     #[error("failed to recover leases from the cluster: {0}")]
-    Recovery(#[from] K8sWorkerError),
+    Recovery(#[source] Box<K8sWorkerError>),
     /// The worker loop failed.
     #[error(transparent)]
     Worker(#[from] WorkerError),
 }
+
+impl From<K8sWorkerError> for ServeError {
+    fn from(error: K8sWorkerError) -> Self {
+        Self::Recovery(Box::new(error))
+    }
+}
+
+#[cfg(test)]
+mod tests;

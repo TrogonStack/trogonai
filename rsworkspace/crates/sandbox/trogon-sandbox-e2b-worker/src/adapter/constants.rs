@@ -20,3 +20,12 @@ pub(crate) const CLEANUP_CLAIM_SLACK: Duration = Duration::from_secs(5);
 
 /// How many API round trips a cleanup claim must outlive.
 pub(crate) const CLEANUP_CLAIM_ROUND_TRIPS: u32 = 2;
+
+/// Sandbox metadata key naming the lease a sandbox was created for.
+pub(crate) const LEASE_ID_METADATA_KEY: &str = "trogon.lease_id";
+
+/// Sandbox metadata key naming the dispatch attempt a sandbox was created for.
+pub(crate) const ATTEMPT_ID_METADATA_KEY: &str = "trogon.attempt_id";
+
+/// Prefix of the metadata keys the worker writes itself, so no lease tag may use it.
+pub(crate) const RESERVED_METADATA_PREFIX: &str = "trogon.";

@@ -41,6 +41,9 @@ pub fn classify_subject(subject: &str) -> Option<SignedSubject> {
             Some(SignedSubject::WorkerCheckpoint { worker, lease })
         }
         [_, _, _, "purge_named"] => Some(SignedSubject::PurgeNamed),
+        [_, _, "darwin_vm", "worker", worker, "terminal_status"] => Some(SignedSubject::TerminalStatus {
+            worker: WorkerId::new(*worker).ok()?,
+        }),
         [_, _, _, "worker", _, "cleanup"] => Some(SignedSubject::Cleanup),
         [_, _, _, verb, lease @ ..]
             if LEASE_VERBS.contains(verb) && !lease.is_empty() && lease.iter().all(|token| !token.is_empty()) =>

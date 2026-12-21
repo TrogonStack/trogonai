@@ -32,7 +32,7 @@ export SANDBOX_COSIGN_KMS_URI=awskms:///alias/sandbox-demo
 export SANDBOX_REQUIRE_SCAN_PASS=true
 ```
 
-`SANDBOX_COSIGN_KMS_URI` names an AWS KMS key that `cosign` signs with. When it is unset, the builder skips signing. `SANDBOX_REQUIRE_SCAN_PASS` defaults to `true`. While it is `true`, the builder runs Trivy against the snapshot, attaches the scan report and fails the publication when the scan does not pass the severity score in `SANDBOX_SCAN_CVSS_THRESHOLD` (default `7.0`). When it is `false`, the builder runs no scan and attaches no scan report.
+`SANDBOX_COSIGN_KMS_URI` names an AWS KMS key that `cosign` signs with. When it is unset, the builder skips signing. `SANDBOX_REQUIRE_SCAN_PASS` defaults to `true`. While it is `true`, the builder runs Trivy against the snapshot, attaches the scan report and fails the publication when the scan does not pass the severity score in `SANDBOX_SCAN_CVSS_THRESHOLD` (default `7.0`). A vulnerability that carries no CVSS score also fails the publication, because it cannot be compared with the threshold. Set `SANDBOX_ALLOW_UNSCORED_FINDINGS=true` to pass unscored findings; it is unset by default. The builder also generates an SBOM with Syft and fails the publication when it cannot. Set `SANDBOX_ALLOW_MISSING_SBOM=true` to publish without an SBOM when Syft is missing or fails; it is unset by default. When `SANDBOX_REQUIRE_SCAN_PASS` is `false`, the builder runs no scan and attaches no scan report.
 
 ### 3. Start the snapshot builder and the Docker worker
 

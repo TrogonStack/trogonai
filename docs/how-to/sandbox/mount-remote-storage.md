@@ -120,7 +120,7 @@ The sandbox process sees `/mnt/weights` populated with the objects under `s3://a
 }
 ```
 
-With `readonly` set to `false`, the sandbox can write files under `/mnt/output` and `mountpoint-s3` uploads them to S3. `mountpoint-s3` imposes its own write semantics: sequential writes to new files are supported, and in-place modification of existing objects is not. Plan your output layout accordingly. An omitted `readonly` reads as writable.
+With `readonly` set to `false`, the sandbox can write files under `/mnt/output` and `mountpoint-s3` uploads them to S3. `mountpoint-s3` imposes its own write semantics: sequential writes to new files are supported, and in-place modification of existing objects is not. Plan your output layout accordingly. Every mount states `readonly` explicitly: an entry without it is rejected.
 
 ### Multiple mounts
 

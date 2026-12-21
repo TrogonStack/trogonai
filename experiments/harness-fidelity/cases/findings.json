@@ -1,0 +1,877 @@
+{
+  "audits": {
+    "freehand": "FreeHand headless source review at 67a968330f",
+    "pi": "Pi print-mode source review at 7cf495dd7a"
+  },
+  "findings": [
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.prompt.identity",
+      "locator": "section 1",
+      "summary": "Headless prompt names a coding agent inside a minimal loop."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.prompt.tool-bash",
+      "locator": "section 1",
+      "summary": "Headless prompt states the only tool is bash."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.prompt.transcript-image",
+      "locator": "section 1",
+      "summary": "Prompt points at the editable transcript and image-part viewing."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.prompt.status-instruction",
+      "locator": "section 1",
+      "summary": "Prompt says a status line is appended after each step."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.prompt.finish-cue",
+      "locator": "section 1",
+      "summary": "A reply with no tool call ends the task and should name what was produced."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.prompt.interactive-extras",
+      "locator": "section 1",
+      "summary": "Progress, interactive and display notes are interactive or web only."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.bash.name",
+      "locator": "section 2",
+      "summary": "The public tool name is bash."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.bash.description-login",
+      "locator": "section 2",
+      "summary": "Bash description names login-shell execution, account, workdir and timeout."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.bash.command-required",
+      "locator": "section 2",
+      "summary": "command is a required string with no schema description."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.bash.empty-command",
+      "locator": "section 2",
+      "summary": "An empty command is not rejected by the argument gate used for missing command."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.bash.timeout-s",
+      "locator": "section 2",
+      "summary": "timeout_s is an integer field; default 120; range 1 to 86400; numeric strings and floats coerce."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.bash.description-required",
+      "locator": "section 2 / plain error 6",
+      "summary": "The advertised Bash schema requires description. The runtime argument gate does not."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.bash.additional-properties",
+      "locator": "section 2",
+      "summary": "Bash schema sets additionalProperties to false."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.bash.argument-errors",
+      "locator": "section 2",
+      "summary": "Invalid bash arguments return a not-run error string and skip execution."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.bash.login-shell",
+      "locator": "section 2",
+      "summary": "Commands run as bash -lc in a new session with stdin closed."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.bash.session-env",
+      "locator": "section 2",
+      "summary": "The child environment includes FREEHAND_SESSION."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.bash.output-log",
+      "locator": "section 2",
+      "summary": "Full command output is written under log/outputs before truncation."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.bash.middle-truncation",
+      "locator": "section 2 / plain error 5",
+      "summary": "Visible output is cut in the middle at 40000 characters and names the full-output path."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.bash.exit-footer",
+      "locator": "section 2",
+      "summary": "A completed command ends with an exit and duration footer."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.bash.timeout-partial",
+      "locator": "section 2 / plain error 4",
+      "summary": "A timeout keeps partial output and appends a killed-after-timeout footer."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.bash.nonzero-plain",
+      "locator": "section 2",
+      "summary": "A nonzero exit is a plain string result, not an error-flagged tool result."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.bash.parallel-serial",
+      "locator": "section 2",
+      "summary": "parallel_tool_calls may be declared while bash calls still run in order."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.context.environment",
+      "locator": "section 3 / plain error 1",
+      "summary": "The first user message includes an environment block that names cwd."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.context.user-instructions",
+      "locator": "section 3",
+      "summary": "User instructions come from the FreeHand home AGENTS.md when present."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.context.project-walk",
+      "locator": "section 3 / plain error 2",
+      "summary": "Trusted projects load AGENTS.md or CLAUDE.md from git root down to cwd."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.context.truncation",
+      "locator": "section 3",
+      "summary": "Instruction files longer than 40000 characters are cut and name the full path."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.context.skills",
+      "locator": "section 3 / section 9",
+      "summary": "Eligible skills are listed with name, description and path."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.context.mcp-note",
+      "locator": "section 3 / section 9",
+      "summary": "Configured MCP servers can be listed; the baseline host keeps MCP off."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.context.trust",
+      "locator": "section 3 / section 9",
+      "summary": "An untrusted folder drops project files and project skills."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.context.first-user",
+      "locator": "section 3",
+      "summary": "The context block is prepended once to the first user message."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.status.appended",
+      "locator": "section 4 / plain error 3",
+      "summary": "After tools and notes, a status line is appended to model-visible history."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.status.protocol-role",
+      "locator": "section 4",
+      "summary": "The status line uses the protocol's developer, system or user channel."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.status.content",
+      "locator": "section 4 / plain error 10",
+      "summary": "The status line carries turn, context, window, cached split, cost and session minutes."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.status.notes-channel",
+      "locator": "section 4",
+      "summary": "Harness notes use the same in-conversation channel as the status line."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.history.fallback-compaction",
+      "locator": "section 5",
+      "summary": "Even with compaction disabled, a known window still triggers fallback compaction near window minus reserve."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.history.overflow",
+      "locator": "section 5",
+      "summary": "A provider overflow forces one compaction and retry, then context_full."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.loop.max-turns",
+      "locator": "section 6 / plain error 8",
+      "summary": "Headless max_turns is 1000 and stopping reports that limit."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.loop.no-pacing",
+      "locator": "section 6",
+      "summary": "Headless runs add no remaining-step pacing."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.loop.cost-cap",
+      "locator": "section 6",
+      "summary": "max_cost_usd defaults to unset."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.loop.empty-reply",
+      "locator": "section 6",
+      "summary": "An empty completed reply is retried silently up to three consecutive times."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.loop.cutoff",
+      "locator": "section 6",
+      "summary": "A cut-off reply adds a harness note and continues; incomplete tool calls are not run."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.loop.rejected-edit",
+      "locator": "section 6 / plain error 9",
+      "summary": "A rejected fresh edit restores last_good only when an edit is pending and the error has the rejection shape."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.loop.edit-loaded",
+      "locator": "section 6",
+      "summary": "A successful transcript edit produces a loaded-edit note."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.loop.unparsable-edit",
+      "locator": "section 6",
+      "summary": "An unreadable edit keeps the previous transcript and notes the failure."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.loop.interrupt",
+      "locator": "section 6",
+      "summary": "User interrupt handling is interactive."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.loop.tool-pair-repair",
+      "locator": "section 6",
+      "summary": "Resume and unpaired-call errors can trigger tool-pair repair."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.loop.stream-stall",
+      "locator": "section 6 / section 10",
+      "summary": "Stream stall detection is transport behavior."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.transcript.wrapper",
+      "locator": "section 7",
+      "summary": "transcript.json is an items wrapper written with indent 1."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.transcript.after-tools",
+      "locator": "section 7",
+      "summary": "The transcript is written after tools and notes, so it matches the next request."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.transcript.provider-native",
+      "locator": "section 7",
+      "summary": "Upstream items are provider-native; TrogonAI keeps one canonical message type."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.request.responses",
+      "locator": "section 8",
+      "summary": "Responses defaults include high effort, parallel calls, store false and a session cache key."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.request.claude",
+      "locator": "section 8",
+      "summary": "Claude defaults include high effort, adaptive thinking and cache breakpoints."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.request.chat",
+      "locator": "section 8",
+      "summary": "Chat requests send system plus messages and map effort when supported."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.request.temperature",
+      "locator": "section 8",
+      "summary": "Temperature and tool_choice stay unset unless a profile sets them."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.request.no-title",
+      "locator": "section 8",
+      "summary": "Headless runs make no title call."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.skills.listed",
+      "locator": "section 9",
+      "summary": "Skills are listed; the model reads matching files itself."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.subagents.none",
+      "locator": "section 9",
+      "summary": "Neither side exposes subagents."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.mcp.off",
+      "locator": "section 9",
+      "summary": "MCP stays off in the TrogonAI FreeHand style; upstream reaches MCP through its CLI."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.permissions.none",
+      "locator": "section 9",
+      "summary": "Upstream has no approval prompts."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.permissions.trust",
+      "locator": "section 9 / plain error 1",
+      "summary": "Project instruction loading is gated by folder trust."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.upstream.422",
+      "locator": "section 10",
+      "summary": "422 edit-rejection matching includes message-index errors without a content suffix."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.upstream.stream-stall",
+      "locator": "section 10",
+      "summary": "Keep-alive-only streams time out at idle times four."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "low",
+      "id": "fh.upstream.cancel-lock",
+      "locator": "section 10",
+      "summary": "Cancel tidy-up under the session lock is interactive."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.upstream.image-rejection",
+      "locator": "section 10",
+      "summary": "A rejected image part is stripped and the run continues."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.upstream.api-key",
+      "locator": "section 10",
+      "summary": "A provider key is sent only to that provider's address."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.runtime-context",
+      "locator": "plain error 1",
+      "summary": "The first request carries injected environment, instructions, skills and later status."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.guidance-walk",
+      "locator": "plain error 2",
+      "summary": "Guidance is not limited to a single workspace-root file."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.status-history",
+      "locator": "plain error 3",
+      "summary": "The status line is in the conversation, not only a side log."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.timeout-output",
+      "locator": "plain error 4",
+      "summary": "Timeouts return partial output."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.truncation-path",
+      "locator": "plain error 5",
+      "summary": "A middle cut names the recoverable full-output file."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.description-required",
+      "locator": "plain error 6",
+      "summary": "The Bash schema requires description."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.plain.timeout-max",
+      "locator": "plain error 7",
+      "summary": "timeout_s maximum is 86400."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "high",
+      "id": "fh.plain.step-limit",
+      "locator": "plain error 8",
+      "summary": "Headless step limit is 1000."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "critical",
+      "id": "fh.plain.restore-fresh",
+      "locator": "plain error 9",
+      "summary": "Restore fires only for a fresh rejected edit."
+    },
+    {
+      "audit": "freehand",
+      "criticality": "medium",
+      "id": "fh.plain.meter-elapsed",
+      "locator": "plain error 10",
+      "summary": "Elapsed time in the status line is session minutes."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.claim.edit-array",
+      "locator": "claim 1 / gap 5 / plain error 6",
+      "summary": "edit advertises path plus edits of oldText and newText."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.claim.bash-timeout",
+      "locator": "claim 2 / gap 8",
+      "summary": "bash timeout is optional and has no default."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.claim.temp-file",
+      "locator": "claim 3 / gap 9 / plain error 3",
+      "summary": "Truncated bash output is saved to a temp file that the result names."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.claim.compaction-timing",
+      "locator": "claim 4 / gap 22",
+      "summary": "Compaction is checked before the next assistant response, including mid-turn."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.claim.keep-recent",
+      "locator": "claim 5 / gap 24 / gap 25",
+      "summary": "Compaction keeps about 20000 recent tokens and uses the Pi summary sections."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.claim.guidance",
+      "locator": "claim 6 / gap 2 / plain error 5",
+      "summary": "Guidance loads the agent dir, then cwd and ancestors."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.claim.skills",
+      "locator": "claim 7 / gap 3",
+      "summary": "Skills are listed in the system prompt when a reader tool is available."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.claim.parallel",
+      "locator": "claim 8 / gap 21",
+      "summary": "Default tool execution is parallel unless a tool opts into sequential."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.prompt-layout",
+      "locator": "gap 1 / plain error 4",
+      "summary": "The system prompt is ordered sections ending with model and cwd."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.guidance",
+      "locator": "gap 2",
+      "summary": "Each guidance file is rendered as a project_instructions block with its path."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.skills",
+      "locator": "gap 3",
+      "summary": "Skills appear as available_skills entries."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.system-overrides",
+      "locator": "gap 4",
+      "summary": "SYSTEM.md replaces the preamble and APPEND_SYSTEM.md adds an addendum."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.edit-array",
+      "locator": "gap 5",
+      "summary": "edit accepts the array plus legacy, string and single-object forms."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.edit-fuzzy",
+      "locator": "gap 6",
+      "summary": "edit matching normalizes Unicode, trailing space, quotes and dashes, and preserves BOM and CRLF."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.edit-results",
+      "locator": "gap 7",
+      "summary": "Successful multi-edit results report the replacement count."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.bash-schema",
+      "locator": "gap 8 / plain error 6",
+      "summary": "bash schema is command plus optional timeout; extra keys are not forbidden by the declared object."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.bash-tail",
+      "locator": "gap 9",
+      "summary": "bash keeps the tail and names the recovery file."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.bash-timeout-partial",
+      "locator": "gap 10 / plain error 2",
+      "summary": "A bash timeout keeps partial output and reports the timeout."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.bash-render",
+      "locator": "gap 11 / plain error 7",
+      "summary": "Success has no footer, empty output is a no-output marker, failure appends the exit code."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.bash-nonlogin",
+      "locator": "gap 12 / plain error 8",
+      "summary": "On Unix the shell is bash -c, not a login shell."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.bash-env",
+      "locator": "gap 13",
+      "summary": "bash can expose PI_SESSION_ID, PI_SESSION_FILE, PI_PROVIDER, PI_MODEL and PI_REASONING_LEVEL."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.read-head",
+      "locator": "gap 14 / plain error 1",
+      "summary": "read keeps the head and offers the next offset."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.read-errors",
+      "locator": "gap 15",
+      "summary": "read reports an offset past the end and a first line over the byte limit."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.read-images",
+      "locator": "gap 16",
+      "summary": "Supported images return a text note plus an image block."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.read-empty",
+      "locator": "gap 17",
+      "summary": "An empty file reads as empty text; there is no 16 MiB style cap in the reference tool."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.paths",
+      "locator": "gap 18",
+      "summary": "Paths may be absolute or start with a home shortcut; host confinement remains a recorded restriction."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.write",
+      "locator": "gap 19",
+      "summary": "write creates parent directories and reports a success string."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.tool-text",
+      "locator": "gap 20",
+      "summary": "Tool snippets and guidelines are part of the default prompt."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.parallel",
+      "locator": "gap 21",
+      "summary": "Built-in coding tools run in parallel by default."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.compaction-mid",
+      "locator": "gap 22",
+      "summary": "Compaction is evaluated before every model request."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.gap.overflow-retry",
+      "locator": "gap 23 / plain error 9",
+      "summary": "Overflow triggers one compact-and-retry."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.keep-recent",
+      "locator": "gap 24",
+      "summary": "The recent token region is kept, including a possible mid-turn cut."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.summary-prompt",
+      "locator": "gap 25",
+      "summary": "Summary and update prompts use the Pi section headings and previous-summary tag."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.gap.thinking-medium",
+      "locator": "gap 26",
+      "summary": "Default thinking level is medium where the model supports it."
+    },
+    {
+      "audit": "pi",
+      "criticality": "medium",
+      "id": "pi.gap.sessions",
+      "locator": "gap 27",
+      "summary": "Print mode can continue or resume a session; the on-disk JSONL format is a separate interchange scope."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.max-tokens",
+      "locator": "gap 28",
+      "summary": "max tokens follows the model maximum, clamped to remaining context."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.prompt-cache",
+      "locator": "gap 29",
+      "summary": "Prompt caching uses cache marks with short retention by default."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.section-updates",
+      "locator": "gap 30",
+      "summary": "Later prompt-section diffs can be sent as mid-conversation system updates."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.optional-tools",
+      "locator": "gap 31",
+      "summary": "grep, find and ls are optional; the default coding set is read, bash, edit and write."
+    },
+    {
+      "audit": "pi",
+      "criticality": "low",
+      "id": "pi.gap.host-ui",
+      "locator": "gap 32",
+      "summary": "Steering queues, extensions, TUI streaming and docs paths are host or UI features."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.read-tail",
+      "locator": "plain error 1",
+      "summary": "A large read keeps the beginning and a continuation offset."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.bash-timeout-output",
+      "locator": "plain error 2",
+      "summary": "A timed-out bash call keeps partial output."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.truncation-recovery",
+      "locator": "plain error 3",
+      "summary": "Omitted bash output remains recoverable from the named file."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.prompt-sections",
+      "locator": "plain error 4",
+      "summary": "The default prompt uses Pi's structured sections."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.guidance-ancestors",
+      "locator": "plain error 5",
+      "summary": "Guidance is not limited to one workspace-root file."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.schema-names",
+      "locator": "plain error 6",
+      "summary": "Public schemas use camelCase Pi field names, including edits."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.plain.bash-footer",
+      "locator": "plain error 7",
+      "summary": "A successful bash result has no exit footer."
+    },
+    {
+      "audit": "pi",
+      "criticality": "high",
+      "id": "pi.plain.login-shell",
+      "locator": "plain error 8",
+      "summary": "Default Unix bash does not use a login shell."
+    },
+    {
+      "audit": "pi",
+      "criticality": "critical",
+      "id": "pi.plain.overflow-retry",
+      "locator": "plain error 9",
+      "summary": "An overflowing summarized turn still gets one compact-and-retry."
+    }
+  ],
+  "schema_id": "harness-fidelity.findings.v1"
+}

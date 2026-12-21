@@ -8,15 +8,15 @@ use tracing::info;
 use trogon_sandbox_contract::{LeaseId, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::subjects::{provider_cancel, provider_dispatch};
 use trogon_sandbox_protocol::{
-    AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard,
-    queue_subscribe_verified, subscribe_verified,
+    AuthorityConfig, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard, queue_subscribe_verified,
+    subscribe_verified,
 };
 use trogon_std::env::SystemEnv;
 
+use crate::aca_targeted_host::AcaTargetedHost;
 use crate::cancel_dispatch::handle_cancel;
 use crate::constants::{CLEANUP_RETRY_INTERVAL, LEASE_QUEUE_GROUP};
 use crate::lease_dispatch::handle_lease;
-use crate::targeted::serve_targeted;
 use crate::worker_event::WorkerEvent;
 use crate::{AcaWorkerProvider, WorkerError, run_cleanup_retries};
 
@@ -29,11 +29,10 @@ pub async fn run_worker(
     cancel: CancellationToken,
 ) -> Result<(), WorkerError> {
     provider.bind_worker(&worker)?;
-    let authority = AuthorityGuard::new(
+    let authority = provider.authority_guard(
         AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?),
         worker.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker)),
-        provider.clone(),
     );
     tokio::spawn(authority.run(cancel.clone()));
     tokio::spawn(run_cleanup_retries(
@@ -54,7 +53,14 @@ pub async fn run_worker(
             .map(WorkerEvent::Cancel)
             .boxed(),
     ];
-    serve_targeted(&client, &provider, &cancel).await?;
+    trogon_sandbox_protocol::serve_targeted(
+        &client,
+        AcaTargetedHost {
+            provider: provider.clone(),
+        },
+        &cancel,
+    )
+    .await?;
     let mut events = select_all(streams);
     let grants = Arc::new(RedispatchGuard::new());
     provider.mark_ready();

@@ -63,7 +63,7 @@ impl FakeRegistry {
             insecure_registries: vec![RegistryHost::new(&self.address)?],
             docker_config: DockerConfigSource::Disabled,
             ..Default::default()
-        }))
+        })?)
     }
 
     /// Makes every later manifest push fail with a server error.

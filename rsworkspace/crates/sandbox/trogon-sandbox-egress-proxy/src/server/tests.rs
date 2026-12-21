@@ -70,6 +70,23 @@ fn a_real_ca_bundle_extends_the_upstream_trust() -> TestResult {
 }
 
 #[tokio::test]
+async fn upstream_connections_negotiate_post_quantum_key_exchange() -> TestResult {
+    crate::tls_ca::install_default_crypto_provider();
+    let extra = UpstreamCaCertificates::new([ca()?.root_cert_pem()]);
+    let server = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+    for config in [system_upstream_tls_config(), upstream_tls_config_trusting(&extra)?] {
+        let socket = TcpStream::connect(server.address()).await?;
+        let name = rustls::pki_types::ServerName::try_from("localhost")?;
+
+        let refused = tokio_rustls::TlsConnector::from(config).connect(name, socket).await;
+
+        assert!(refused.is_err());
+        assert_eq!(server.next_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_server_without_listeners_is_refused() -> TestResult {
     assert!(builder(NetworkPolicy::DenyAll)?.start().is_err());
     Ok(())
@@ -319,7 +336,10 @@ async fn a_connection_that_was_not_redirected_is_closed_when_its_destination_can
     let _guard = tracing::subscriber::set_default(captured.subscriber());
     let transparent = plain_tcp().await?;
     let addr = transparent.local_addr()?;
-    let server = builder(NetworkPolicy::DenyAll)?.transparent(transparent).start()?;
+    let server = builder(NetworkPolicy::DenyAll)?
+        .transparent(transparent)
+        .marking(UpstreamMarking::NotNeeded)
+        .start()?;
 
     let mut client = TcpStream::connect(addr).await?;
     let mut buf = [0u8; 8];
@@ -333,7 +353,10 @@ async fn a_connection_that_was_not_redirected_is_closed_when_its_destination_can
 #[tokio::test]
 async fn waiting_returns_once_the_primary_listener_stops() -> TestResult {
     let transparent = plain_tcp().await?;
-    let server = builder(NetworkPolicy::DenyAll)?.transparent(transparent).start()?;
+    let server = builder(NetworkPolicy::DenyAll)?
+        .transparent(transparent)
+        .marking(UpstreamMarking::NotNeeded)
+        .start()?;
     server.shutdown.send(Some(Duration::ZERO))?;
 
     server.wait().await?;

@@ -6,6 +6,7 @@ mod zot_support;
 use std::time::{Duration, Instant};
 
 use docker_support::{TestResult, fresh_lease_id};
+use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{Digest, LeaseRequest, OciArtifactRef};
 use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPool, WarmPoolConfig};
@@ -26,6 +27,20 @@ async fn lease_and_release(provider: &DockerWorkerProvider, req: &LeaseRequest) 
     Ok(elapsed)
 }
 
+/// Runs the refills requested so far until the pool holds `count` containers for `digest`.
+async fn refill_to(provider: &DockerWorkerProvider, digest: &Digest, count: u32) -> TestResult {
+    let cancel = CancellationToken::new();
+    let filled = async {
+        while provider.warm_pool_population().await.get(digest) != Some(&count) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        () = provider.run_warm_pool_refills(&cancel) => Err("the refiller stopped on its own".into()),
+        filled = tokio::time::timeout(Duration::from_secs(120), filled) => Ok(filled?),
+    }
+}
+
 fn pool_config(max_per_digest: usize) -> WarmPoolConfig {
     WarmPoolConfig {
         enabled: true,
@@ -43,12 +58,12 @@ async fn warm_pool_reuses_containers_for_same_digest() -> TestResult {
     let req = snapshot_lease_request(&artifact_ref, "warm-pool-test")?;
 
     let cold_latency = lease_and_release(&provider, &req).await?;
-    let population = provider.warm_pool_population().await;
     assert_eq!(
-        population.get(&artifact_ref.digest),
-        Some(&3),
-        "pool should refill to max_per_digest after first lease release"
+        provider.warm_pool_population().await.get(&artifact_ref.digest),
+        Some(&1),
+        "a release should return its container without waiting for the refill"
     );
+    refill_to(&provider, &artifact_ref.digest, 3).await?;
 
     let mut warm_latencies = Vec::new();
     for _ in 0..3 {
@@ -68,7 +83,7 @@ async fn warm_pool_reuses_containers_for_same_digest() -> TestResult {
     assert_eq!(
         population.get(&artifact_ref.digest),
         Some(&3),
-        "pool should refill after warm leases complete"
+        "pool should be full again after warm leases complete"
     );
 
     for _ in 0..3 {

@@ -19,6 +19,8 @@ pub enum ModalApiError {
     Spawn { python: String, source: std::io::Error },
     #[error("bridge op {op} exited with {status}: {stderr}")]
     Exited { op: String, status: String, stderr: String },
+    #[error("bridge op {op} did not finish within {seconds}s")]
+    TimedOut { op: String, seconds: u64 },
     #[error("the bridge exchange failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("the bridge spoke invalid json: {0}")]

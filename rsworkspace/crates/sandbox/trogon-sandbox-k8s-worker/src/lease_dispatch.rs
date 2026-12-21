@@ -25,7 +25,16 @@ pub(crate) async fn handle_lease(
     grants: Arc<RedispatchGuard>,
 ) {
     let payload = match decode_verified::<ProviderDispatchPayload>(&msg.payload, None) {
-        Ok(payload) => payload,
+        Ok(payload) if payload.target.is_none() => payload,
+        Ok(_) => {
+            publish_reply(
+                &client,
+                msg.reply,
+                &DispatchFailure::Decode("targeted assignment on shared dispatch subject".into()),
+            )
+            .await;
+            return;
+        }
         Err(error) => {
             warn!(%error, "invalid dispatch payload");
             publish_reply(&client, msg.reply, &DispatchFailure::Decode(error.to_string())).await;

@@ -40,12 +40,14 @@ fn create_envelope(id: &str) -> CommandEnvelope {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: MessageField::some(Duration {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),

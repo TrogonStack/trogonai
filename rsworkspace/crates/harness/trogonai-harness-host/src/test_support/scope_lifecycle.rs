@@ -3,10 +3,12 @@
 //! A store's own test file implements [`Fixture`] and invokes
 //! [`scope_cases!`](crate::scope_cases) to declare one test per case.
 
-use std::future::Future;
 use std::sync::Arc;
 
-use crate::handoff::{ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, Settlement, WorkerClaim, WorkerId};
+use crate::handoff::{
+    ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, Settlement, WorkerAdmissionId, WorkerAdmissionMetadata,
+    WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, WorkerId, worker_admission_fingerprint,
+};
 use crate::journal::{JournalId, JournalStoreError, LoadBounds};
 use crate::scope_lifecycle::{
     MAX_SCOPE_CHANGES, ScopeAdmin, ScopeAdminError, ScopeAdminStore, ScopeChange, ScopeChangeId, ScopeDisposition,
@@ -92,12 +94,8 @@ pub fn stop_retains_input_and_fences_effects(fixture: impl Fixture) {
                 generation: ScopeGeneration::new(2).unwrap()
             }
         );
-        assert!(
-            revoked
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
-                .is_ready()
-        );
+        // The stop revokes the claim; the waiter wakes for it.
+        revoked.as_mut().await;
         assert_eq!(store.check(&current), Err(HandoffError::Fenced));
         assert_eq!(store.check_journal(&current), Err(HandoffError::Fenced));
         assert!(store.start(&current).await.is_err());
@@ -408,10 +406,6 @@ pub fn unchanged_dispositions_cannot_reauthorize_or_consume_generations(fixture:
 }
 
 pub fn prepared_admission_cannot_revive_its_source_generation_after_resume(fixture: impl Fixture) {
-    use crate::handoff::{
-        WorkerAdmissionId, WorkerAdmissionMetadata, WorkerAdmissionRequest, WorkerAdmissionStatus,
-        worker_admission_fingerprint,
-    };
     block_on(async {
         let source = claim(&fixture).await;
         let store = fixture.store();

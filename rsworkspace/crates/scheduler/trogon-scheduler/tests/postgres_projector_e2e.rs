@@ -33,9 +33,11 @@ fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
         schedule_id: fixture_schedule_id(id),
         schedule: MessageField::some(projections_v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::none(),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -57,6 +59,7 @@ fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
 
 fn base_schedule(id: &str) -> CreateSchedule {
     CreateSchedule {
+        catchup_window: None,
         id: command_domain::ScheduleId::parse(&fixture_schedule_id(id)).unwrap(),
         status: command_domain::ScheduleEventStatus::Scheduled,
         schedule: command_domain::Schedule::every(Duration::from_secs(2)).unwrap(),

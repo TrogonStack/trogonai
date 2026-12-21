@@ -9,7 +9,7 @@ use trogon_sandbox_oci::{OciClient, OciClientConfig, OciError, OciMetrics};
 async fn attached_referrers_are_listed_through_the_tag_index() -> TestResult {
     let registry = FakeRegistry::start().await?;
     let metrics = OciMetrics::new()?;
-    let client = OciClient::with_metrics(support::config_for(&registry.address)?, Some(metrics.clone()));
+    let client = OciClient::with_metrics(support::config_for(&registry.address)?, Some(metrics.clone()))?;
     let subject = push_artifact(&registry, "snapshots", ArtifactType::FirecrackerSnapshotV1, b"disk").await?;
     let sbom = push_artifact(&registry, "snapshots", ArtifactType::SbomV1, b"{}").await?;
     let scan = push_artifact(&registry, "snapshots", ArtifactType::ScanReportV1, b"report").await?;
@@ -107,7 +107,7 @@ async fn referrer_operations_reject_malformed_registries() -> TestResult {
     let client = OciClient::new(OciClientConfig {
         docker_config: trogon_sandbox_oci::DockerConfigSource::Disabled,
         ..Default::default()
-    });
+    })?;
     let (mut subject, _) = support::artifact("localhost:1", b"x")?;
     subject.registry = "bad host/with path".into();
     assert!(matches!(

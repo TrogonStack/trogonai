@@ -119,6 +119,9 @@ impl Host {
         let global = nats.inject_messages();
         let ext = nats.inject_messages();
         let factory = MockJetStreamConsumerFactory::new();
+        factory.set_info(trogon_nats::jetstream::mocks::mock_stream_info_with_retention(
+            async_nats::jetstream::stream::RetentionPolicy::WorkQueue,
+        ));
         let (consumer, commands) = MockJetStreamConsumer::new();
         factory.add_consumer(consumer);
         let child = Arc::new(child);
@@ -583,6 +586,7 @@ async fn a_run_whose_serving_fails_re_creates_the_streams_for_the_next_run() {
                 [
                     acp_nats::nats::AcpStream::Commands.stream_name(&prefix),
                     acp_nats::nats::AcpStream::Responses.stream_name(&prefix),
+                    acp_nats::nats::AcpStream::ClientOps.stream_name(&prefix),
                 ]
             );
         })

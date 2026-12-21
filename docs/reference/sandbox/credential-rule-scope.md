@@ -64,7 +64,10 @@ The broker control plane (`trogon-sandbox-broker`) writes it. For each lease who
 (`Transform` rules and secret bindings), it commits the set of `pull_secret_id` values before the lease is dispatched,
 so a worker never starts against a missing record. The first commit is revision 1. Each network policy update that
 changes the set commits the next revision before the update is applied to the lease. Committing the same set again keeps
-the revision, so a retried create or update does not move it. Releasing or failing the lease deletes the record.
+the revision, so a retried create or update does not move it. Releasing or failing the lease deletes the record. A
+release that cannot delete it keeps its release marker, so a retried release or the reconciler deletes it later. An
+update only changes a record that exists, so an update that lands after the release is denied instead of committing
+the released lease's policy again.
 
 The record lives in the NATS JetStream KV bucket `sandbox-committed-credential-policies` (the
 `COMMITTED_POLICY_BUCKET` constant in `rsworkspace/crates/sandbox/trogon-sandbox-protocol/src/constants.rs`). The key is

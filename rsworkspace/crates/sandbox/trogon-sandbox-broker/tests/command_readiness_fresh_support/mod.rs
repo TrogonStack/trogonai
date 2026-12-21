@@ -137,8 +137,12 @@ impl Harness {
                 default_max_cpu_per_request: 3600,
                 default_max_memory_mib_per_request: 8192,
                 default_active_lease_cap: 50,
+                default_snapshot_caps: trogon_sandbox_broker::quota::SnapshotCaps::default(),
+                default_prewarm_count_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_count,
+                default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
                 snapshot_registry: "registry.example.test".into(),
                 provider_dispatch_timeout: WAIT,
+                lease_acquire_wait: WAIT,
             },
             BrokerMetrics::new()?,
         )
@@ -215,7 +219,7 @@ impl Harness {
             .subscribe(subjects::worker_dispatch(PROVIDER, worker))
             .await?;
         let mut legacy = self.client.subscribe(subjects::provider_dispatch(PROVIDER)).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let answer = self.answer.lock().await.take();
         let mut readiness = if answer.is_some() {
             Some(
@@ -226,7 +230,7 @@ impl Harness {
         } else {
             None
         };
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let request: LeaseRequest = serde_json::from_value(json!({
             "tenant":"readiness-tenant", "provider_pref":["local_docker"],
             "spec":spec()?,

@@ -3,7 +3,7 @@
     allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)
 )]
 #![cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
+    all(dylint_lib = "trogon_dylint_lints", feature = "postgres"),
     expect(
         acyclic_modules,
         reason = "a query reads the rows its projection writes and the projector is defined against the query's row types"
@@ -12,6 +12,8 @@
 
 //! Generic scheduling control plane backed by native NATS scheduled messages.
 
+#[cfg(feature = "command-host")]
+pub mod command_host;
 pub mod commands;
 pub mod config;
 pub mod constants;
@@ -21,6 +23,9 @@ pub mod nats;
 pub mod processor;
 mod projections;
 pub mod queries;
+#[cfg(feature = "command-host")]
+pub mod query_host;
+mod schedule_owner;
 pub mod store;
 pub(crate) mod telemetry;
 
@@ -49,7 +54,8 @@ pub use queries::read_model::{
     ScheduleEventDelivery, ScheduleEventSamplingSource, ScheduleEventSchedule, ScheduleEventStatus,
 };
 pub use queries::{GetSchedule, GetScheduleCommand, ListSchedules, ListSchedulesCommand, ScheduleId, ScheduleIdError};
-pub use queries::{get_schedule, list_schedules};
+pub use queries::{get_schedule, get_schedule_for_owner, list_schedules, list_schedules_for_owner};
+pub use schedule_owner::ScheduleOwner;
 pub use store::{Store, connect_store, open_command_snapshot_bucket};
 pub use trogon_decider_runtime::{CommandError, CommandResult, ExecutionResult, StreamWritePrecondition};
 pub use trogonai_proto::scheduler::schedules::{

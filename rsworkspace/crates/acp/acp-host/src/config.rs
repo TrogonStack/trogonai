@@ -45,7 +45,7 @@ impl HostConfig {
         };
 
         Ok(Self {
-            acp: Config::with_prefix(prefix, NatsConfig::from_env(env)),
+            acp: Config::new(prefix, NatsConfig::from_env(env)),
             agent,
             client_retry_window,
         })

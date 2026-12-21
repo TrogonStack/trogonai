@@ -57,7 +57,7 @@ pub(crate) fn client_config(
     {
         return Err(MaterialError::Unavailable);
     }
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(trogon_std::post_quantum_preferred_provider());
     let verifier = RegisteredServerVerifier {
         roots: candidate.roots.clone(),
         expected: expected.clone(),

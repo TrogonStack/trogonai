@@ -1,6 +1,15 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+/// How many hex digits of the attempt digest label a sandbox: 192 bits, inside Modal's 63-character tag values.
+pub(crate) const ATTEMPT_LABEL_HEX: usize = 48;
+
+/// Prefixes an attempt's sandbox name, so it never looks like a Modal App id (`ap-…`).
+pub(crate) const ATTEMPT_NAME_PREFIX: &str = "ta-";
+
+/// The tag that names the dispatch attempt a sandbox was created for.
+pub const ATTEMPT_TAG: &str = "trogon.attempt";
+
 /// Transports a clone may use. `ext::` and its kin are absent on purpose.
 pub(crate) const ALLOWED_CLONE_SCHEMES: [&str; 5] = ["file", "git", "http", "https", "ssh"];
 
@@ -49,6 +58,10 @@ pub(crate) const NATIVE_SNAPSHOT_TTL: Duration = Duration::from_secs(30 * 24 * 3
 
 /// Remote path the workspace is staged at inside the Modal sandbox.
 pub const SANDBOX_WORKDIR: &str = "/mnt/workspace";
+
+/// How long a terminate may wait for Modal to report the sandbox finished before it counts as failed, so a cleanup
+/// is retried rather than held forever.
+pub(crate) const TERMINATE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long the bridge waits on a filesystem snapshot before Modal cancels it.
 pub(crate) const SNAPSHOT_TIMEOUT_SECONDS: u64 = 300;

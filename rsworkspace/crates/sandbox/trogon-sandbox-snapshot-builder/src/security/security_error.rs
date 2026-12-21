@@ -26,3 +26,15 @@ pub enum SecurityError {
         source: DigestError,
     },
 }
+
+impl SecurityError {
+    /// Whether the registry could not be reached, so running the pipeline again can get past it. A scanner verdict, a
+    /// refused or missing artifact, and a signing failure are final: the KMS signer reports a misconfigured key and an
+    /// unreachable KMS alike, and retrying it would hold every release back.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Oci(error) if error.is_transient())
+    }
+}
+
+#[cfg(test)]
+mod tests;

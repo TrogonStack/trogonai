@@ -38,7 +38,7 @@ fn missing_header_returns_none() {
 
 #[test]
 fn extract_request_id_from_body_still_works() {
-    let raw = br#"{"jsonrpc":"2.0","id":42,"method":"message/send","params":{}}"#;
+    let raw = br#"{"jsonrpc":"2.0","id":42,"method":"SendMessage","params":{}}"#;
     assert_eq!(extract_request_id_from_body(raw), Some(ResponseId::Number(42)));
 }
 

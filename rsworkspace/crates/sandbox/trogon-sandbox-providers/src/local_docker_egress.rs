@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use trogon_sandbox_contract::{LeaseId, NetworkPolicy, ProxyUid};
+use trogon_sandbox_contract::{DispatchAttemptId, LeaseId, NetworkPolicy, ProxyUid};
 
 use crate::docker::constants::{
     DOCKER_HOST_ALIAS, PROXY_BINARY, PROXY_CA_OUT_FILE_ENV, PROXY_LISTEN_ADDR_ENV, PROXY_MUX_LISTEN_ADDR_ENV,
@@ -141,7 +141,11 @@ impl LocalDockerProvider {
             disk_mib: None,
             cap_drop: vec!["ALL".to_string()],
             exposed_ports: vec![],
-            labels: self.owner_labels("egress-sidecar", lease_id.map(LeaseId::as_str)),
+            labels: self.owner_labels(
+                "egress-sidecar",
+                lease_id.map(LeaseId::as_str),
+                self.attempt.as_ref().map(DispatchAttemptId::as_str),
+            ),
         };
 
         let started = self

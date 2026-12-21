@@ -1,0 +1,28 @@
+package trogonstack:trogonai-lsp@0.1.0;
+
+/// The language services one component instance offers. A session owns the
+/// servers it starts; dropping it, or calling `shutdown`, stops them.
+///
+/// Nothing here fails the caller once a session is open: a server that cannot
+/// be reached is reported as `unavailable` for the files it would have
+/// answered for. Cancelling a call cancels the wait, not the session.
+interface language-services {
+  use types.{
+    diagnostics-request, file-change, lsp-error, navigation, navigation-request, report,
+    session-config,
+  };
+
+  resource session {
+    /// Tells the servers a file changed. Does not wait for analysis.
+    changed: async func(change: file-change);
+    /// What the servers say about the requested files.
+    diagnostics: async func(request: diagnostics-request) -> report;
+    /// What the servers know about a symbol or a file, answered against the
+    /// file's current text.
+    navigate: async func(request: navigation-request) -> navigation;
+    /// Stops every server. Later calls report `server-failed`.
+    shutdown: async func();
+  }
+
+  open: async func(config: session-config) -> result<session, lsp-error>;
+}

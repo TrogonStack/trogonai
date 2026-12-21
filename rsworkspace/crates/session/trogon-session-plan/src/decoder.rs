@@ -45,6 +45,20 @@ impl DecodedPlan {
     pub fn digest(&self) -> &[u8; 32] {
         &self.digest
     }
+
+    /// Hash the preflighted nested messages exactly as the plan recorded them.
+    pub(crate) fn primary_digests(&self) -> Result<([u8; 32], [u8; 32]), PlanError> {
+        fn field(bytes: &[u8], tag: u64) -> Result<&[u8], PlanError> {
+            original_field_payload(bytes, tag)?.ok_or(PlanError::InvalidPlan)
+        }
+        let access = field(self.original_bytes(), 14)?;
+        let managed = field(access, 2)?;
+        let primary = field(managed, 1)?;
+        Ok((
+            Sha256::digest(field(primary, 1)?).into(),
+            Sha256::digest(field(primary, 2)?).into(),
+        ))
+    }
 }
 
 impl RegisteredPlanDecoder {
@@ -70,9 +84,33 @@ impl RegisteredPlanDecoder {
         }
     }
 
+    /// An opt-in extension of the registered structural profile. The default
+    /// decoder and its existing contract digest continue to refuse this profile.
+    pub fn managed_primary_contract() -> agent::ConfigurationContractRef {
+        let mut contract = Self::compiled_contract();
+        let digest = contract.definition_digest.get_or_insert_default();
+        let mut hash = Sha256::new();
+        hash.update(b"session-plan-managed-primary-v1\0");
+        hash.update(&digest.value);
+        hash.update(b"registered-extension;independent-primary-owner;openai-responses;no-subject;no-dependencies;sha256-original-selection-and-route-payloads");
+        digest.value = hash.finalize().to_vec();
+        contract
+    }
+
     pub fn new(contract: agent::ConfigurationContractRef) -> Result<Self, PlanError> {
+        Self::registered(contract, Self::compiled_contract())
+    }
+
+    pub(crate) fn managed(contract: agent::ConfigurationContractRef) -> Result<Self, PlanError> {
+        Self::registered(contract, Self::managed_primary_contract())
+    }
+
+    fn registered(
+        contract: agent::ConfigurationContractRef,
+        expected: agent::ConfigurationContractRef,
+    ) -> Result<Self, PlanError> {
         shape::contract(&contract)?;
-        if contract != Self::compiled_contract() {
+        if contract != expected {
             return Err(PlanError::UnsupportedContract);
         }
         let schema =
@@ -138,7 +176,7 @@ impl RegisteredPlanDecoder {
     }
 
     pub fn decode_agent_configuration(&self, original: &[u8]) -> Result<agent::AgentConfiguration, PlanError> {
-        if original.is_empty() || original.len() > 65536 {
+        if original.is_empty() || original.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES {
             return Err(PlanError::Limit);
         }
         let descriptor = self

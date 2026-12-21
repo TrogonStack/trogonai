@@ -3,6 +3,8 @@
 //! A lease with secret bindings: upstream sees the real value, the payload
 //! only ever holds sentinels, and a rule that matches nothing refuses the lease.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,7 +22,6 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_subprocess_worker::lease_secrets::FixedCredentialSources;
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
-use trogon_std::env::{ReadEnv, SystemEnv};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -81,31 +82,7 @@ os.rename("/workspace/report.json.tmp", "/workspace/report.json")
 "#;
 
 fn tools_available() -> bool {
-    ["bwrap", "python3", "bash"]
-        .iter()
-        .all(|tool| which::which(tool).is_ok())
-}
-
-fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
-    if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
-        return Ok(PathBuf::from(path));
-    }
-    let exe = std::env::current_exe()?;
-    let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
-    let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
-    if !candidate.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "trogon-sandbox-egress-proxy",
-                "--bin",
-                "trogon-sandbox-egress-proxyd",
-            ])
-            .status()?;
-        assert!(status.success(), "building trogon-sandbox-egress-proxyd failed");
-    }
-    Ok(candidate)
+    support::bwrap().is_some() && which::which("bash").is_ok()
 }
 
 struct TestPki {
@@ -249,8 +226,10 @@ fn worker(workspace_root: &Path, upstream_ca: &Path) -> Result<SubprocessWorker,
         workspace_root: workspace_root.to_path_buf(),
         isolation_backend: IsolationBackendKind::Bubblewrap,
         bwrap_binary_path: None,
-        egress_proxy_binary_path: Some(proxy_binary()?),
-        relay_binary_path: Some(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))),
+        egress_proxy_binary_path: Some(support::proxy_binary()?),
+        relay_binary_path: Some(support::absolute(env!(
+            "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+        ))?),
         fuse: FuseConfig {
             enabled: false,
             mount_s3_binary: PathBuf::from("mount-s3"),
@@ -311,7 +290,7 @@ async fn wait_for_file(path: &Path) {
 
 #[tokio::test]
 async fn upstream_sees_the_real_value_and_the_payload_only_ever_holds_sentinels() -> TestResult {
-    if !tools_available() {
+    if !tools_available() || support::guest_visible_python().is_none() {
         return Ok(());
     }
     let pki = test_pki()?;
@@ -389,6 +368,82 @@ async fn upstream_sees_the_real_value_and_the_payload_only_ever_holds_sentinels(
         .ok_or("the unmatched request reached the upstream")?;
     assert!(!unmatched.1.contains(real()), "a sentinel left its hosts");
     assert!(unmatched.1.contains(&format!("Bearer {env_token}")));
+    Ok(())
+}
+
+fn api_key_binding(name: &str, target: SecretTarget) -> Result<SecretBinding, Box<dyn Error>> {
+    let mut parts = binding_parts(name, target, None)?;
+    parts.source = CredentialRequest {
+        provider: CredentialProvider::ApiKey,
+        pull_secret_id: PullSecretId::new(name),
+        scope: CredentialScope::ApiKey {
+            host: MASKED_HOST.to_string(),
+        },
+        ttl_seconds: 60,
+        requester: None,
+    };
+    Ok(SecretBinding::new(parts)?)
+}
+
+#[tokio::test]
+async fn an_api_key_bearer_header_reaches_the_upstream_while_the_lease_holds_a_sentinel() -> TestResult {
+    if !tools_available() || support::guest_visible_python().is_none() {
+        return Ok(());
+    }
+    let pki = test_pki()?;
+    let (port, seen) = tls_upstream(&pki).await?;
+
+    let root = tempfile::tempdir()?;
+    let workspace = tempfile::tempdir()?;
+    let host_files = tempfile::tempdir_in("/var/tmp")?;
+    let ca_file = host_files.path().join("upstream-ca.pem");
+    std::fs::write(&ca_file, &pki.ca_pem)?;
+    std::fs::write(
+        workspace.path().join("netrc"),
+        "machine localhost login me password unbound\n",
+    )?;
+    std::fs::write(workspace.path().join("payload.py"), PAYLOAD)?;
+    std::fs::write(
+        workspace.path().join("run.sh"),
+        "python3 /workspace/payload.py\nexit 0\n",
+    )?;
+
+    let bindings = [api_key_binding(
+        "model",
+        SecretTarget::Env(EnvVarName::new("GH_TOKEN")?),
+    )?];
+    let request = lease_request(
+        workspace.path(),
+        &[
+            ("BASH_ENV", "/workspace/run.sh".to_string()),
+            ("UPSTREAM_PORT", port.to_string()),
+            ("NETRC_PATH", "/workspace/netrc".to_string()),
+        ],
+        &bindings,
+    )?;
+    worker(root.path(), &ca_file)?
+        .launch_lease(&request, &LeaseId::new("api-key"))
+        .await?;
+
+    let report_path = workspace.path().join("report.json");
+    wait_for_file(&report_path).await;
+    let raw = std::fs::read_to_string(&report_path)?;
+    let report: Value = serde_json::from_str(&raw)?;
+    assert!(!raw.contains(real()), "the lease observed the real key");
+    let sentinel = report["env_token"].as_str().ok_or("env_token")?;
+    assert!(sentinel.starts_with("fake_value_"), "{sentinel}");
+
+    let seen = seen.lock().map_err(|_| "the upstream log is poisoned")?.clone();
+    let masked = seen
+        .iter()
+        .find(|(path, _)| path == "/masked")
+        .ok_or("the masked request reached the upstream")?;
+    assert!(
+        masked.1.contains(&format!("Authorization: Bearer {}", real())),
+        "{}",
+        masked.1.replace(real(), "<real>")
+    );
+    assert!(!masked.1.contains("fake_value_"));
     Ok(())
 }
 

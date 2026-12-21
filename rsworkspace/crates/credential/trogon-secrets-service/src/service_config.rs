@@ -10,6 +10,7 @@ use trogon_service_config::{NatsConfigSection, SecretReference, resolve_nats};
 use trogon_std::env::ReadEnv;
 use trogon_std::{ReadFile, SecretString};
 
+use super::broker_config::BrokerConfig;
 use super::constants::{AUDIT_COMPONENT, AUDIT_WRITER_PREFIX, DEFAULT_INVALIDATION_STREAM_REPLICAS};
 use super::nats_section_wire::NatsSectionWire;
 use super::service_config_wire::ServiceConfigWire;
@@ -46,6 +47,8 @@ pub struct ServiceConfig {
     pub invalidation_stream_replicas: NonZeroUsize,
     /// Who the service's audit writer is.
     pub audit: WriterIdentity,
+    /// The native Credential Broker, disabled unless explicitly enabled.
+    pub broker: BrokerConfig,
 }
 
 impl ServiceConfig {
@@ -71,6 +74,7 @@ impl ServiceConfig {
         env: &impl ReadEnv,
     ) -> Result<Self, ServiceConfigError> {
         let openbao = wire.openbao;
+        let broker = BrokerConfig::from_wire(wire.broker, env)?;
         let release = wire.release;
         let audit = wire.audit;
 
@@ -147,6 +151,7 @@ impl ServiceConfig {
             admission_limit,
             invalidation_stream_replicas,
             audit: WriterIdentity::new(writer, component, tenant, project),
+            broker,
         })
     }
 }
@@ -243,7 +248,7 @@ pub(crate) fn env_value(env: &impl ReadEnv, setting: ConfigSetting) -> Result<Op
 
 /// The environment's value of `setting` over the file's, when either is set
 /// and not empty.
-fn layered(
+pub(crate) fn layered(
     env: &impl ReadEnv,
     setting: ConfigSetting,
     file: Option<String>,
@@ -251,7 +256,11 @@ fn layered(
     Ok(env_value(env, setting)?.or(file.filter(|value| !value.is_empty())))
 }
 
-fn required(env: &impl ReadEnv, setting: ConfigSetting, file: Option<String>) -> Result<String, ServiceConfigError> {
+pub(crate) fn required(
+    env: &impl ReadEnv,
+    setting: ConfigSetting,
+    file: Option<String>,
+) -> Result<String, ServiceConfigError> {
     layered(env, setting, file)?.ok_or(ServiceConfigError::Missing { setting })
 }
 

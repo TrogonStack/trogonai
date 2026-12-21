@@ -6,24 +6,39 @@ use serde::Deserialize;
 use tokio::process::Command;
 use tracing::warn;
 
-use super::TrivyError;
+use super::{TrivyError, UnscoredFindings};
 
 /// Scans `scan_input` and returns Trivy's JSON report, or the policy violation when the highest score reaches
-/// `cvss_threshold`. With `require_pass` unset nothing is scanned and the report is empty.
-pub async fn scan_path(scan_input: &Path, cvss_threshold: f64, require_pass: bool) -> Result<Vec<u8>, TrivyError> {
+/// `cvss_threshold`. A vulnerability without a CVSS score fails the scan unless `unscored` allows it. With
+/// `require_pass` unset nothing is scanned and the report is empty.
+pub async fn scan_path(
+    scan_input: &Path,
+    cvss_threshold: f64,
+    require_pass: bool,
+    unscored: UnscoredFindings,
+) -> Result<Vec<u8>, TrivyError> {
     if !require_pass {
         return Ok(Vec::new());
     }
 
     let output = run_trivy(scan_input).await?;
-    let max_score = max_cvss_score(&output)?;
-    if max_score >= cvss_threshold {
+    enforce_gate(&summarize_cvss(&output)?, cvss_threshold, unscored)?;
+    Ok(output)
+}
+
+fn enforce_gate(summary: &CvssSummary, cvss_threshold: f64, unscored: UnscoredFindings) -> Result<(), TrivyError> {
+    if summary.max_score >= cvss_threshold {
         return Err(TrivyError::PolicyViolation {
-            max_score,
+            max_score: summary.max_score,
             threshold: cvss_threshold,
         });
     }
-    Ok(output)
+    if summary.unscored > 0 && unscored == UnscoredFindings::Refuse {
+        return Err(TrivyError::UnscoredFindings {
+            count: summary.unscored,
+        });
+    }
+    Ok(())
 }
 
 async fn run_trivy(scan_input: &Path) -> Result<Vec<u8>, TrivyError> {
@@ -92,29 +107,42 @@ struct TrivyCvssVector {
     v2_score: Option<f64>,
 }
 
-/// The highest CVSS score in a Trivy JSON report, zero for a report without findings.
-pub fn max_cvss_score(report_bytes: &[u8]) -> Result<f64, TrivyError> {
+/// What a Trivy report says about CVSS scores.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CvssSummary {
+    /// The highest score found, zero when no vulnerability carries one.
+    pub max_score: f64,
+    /// How many vulnerabilities carry no CVSS score at all.
+    pub unscored: usize,
+}
+
+/// Scores a Trivy JSON report: its highest CVSS score and the number of vulnerabilities that have none.
+pub fn summarize_cvss(report_bytes: &[u8]) -> Result<CvssSummary, TrivyError> {
     let report: TrivyReport = serde_json::from_slice(report_bytes).map_err(TrivyError::Parse)?;
 
     let mut max_score = 0.0_f64;
+    let mut unscored = 0;
     for result in &report.results {
         for vuln in &result.vulnerabilities {
+            let mut scored = false;
             if let Some(score) = vuln.cvss_score {
                 max_score = max_score.max(score);
+                scored = true;
             }
             if let Some(map) = &vuln.cvss {
                 for vector in map.values() {
-                    if let Some(v3) = vector.v3_score {
-                        max_score = max_score.max(v3);
-                    }
-                    if let Some(v2) = vector.v2_score {
-                        max_score = max_score.max(v2);
+                    for score in [vector.v3_score, vector.v2_score].into_iter().flatten() {
+                        max_score = max_score.max(score);
+                        scored = true;
                     }
                 }
             }
+            if !scored {
+                unscored += 1;
+            }
         }
     }
-    Ok(max_score)
+    Ok(CvssSummary { max_score, unscored })
 }
 
 /// Whether a `trivy` binary runs on this machine.

@@ -128,6 +128,54 @@ async fn start() -> TestResult<Harness> {
     start_with(|_| {}).await
 }
 
+#[tokio::test]
+async fn broker_routed_preview_preserves_application_bytes_and_checks_the_live_grant() -> TestResult {
+    let harness = start().await?;
+    harness
+        .mock
+        .queue_domain_reply(Ok(GetSandboxDomainResponse::BrokerRouted));
+    let result = mint(&harness, "lease-1", 3000).await?;
+    assert_eq!(result["outcome"], "preview_only");
+    let url = result["url"].as_str().ok_or("missing preview URL")?;
+    harness
+        .mock
+        .queue_domain_reply(Ok(GetSandboxDomainResponse::BrokerRouted));
+    let bytes = vec![0, 255, 42];
+    let response = reqwest::Client::new()
+        .post(format!("{url}nested/a%20b?q=1"))
+        .header("x-application", "visible")
+        .header(API_KEY_HEADER, "discard")
+        .body(bytes.clone())
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()["x-path"], "/nested/a%20b?q=1");
+    assert_eq!(response.headers()["x-application"], "visible");
+    assert!(!response.headers().contains_key(API_KEY_HEADER));
+    assert_eq!(response.bytes().await?.as_ref(), bytes);
+    harness
+        .mock
+        .queue_domain_reply(Ok(GetSandboxDomainResponse::PortNotExposed));
+    assert_eq!(reqwest::get(url).await?.status(), StatusCode::NOT_FOUND);
+    assert_eq!(harness.hits.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_preview_preserves_encoded_application_path_and_query() -> TestResult {
+    let harness = start().await?;
+    let result = mint(&harness, "lease-1", 3000).await?;
+    let url = result["url"]
+        .as_str()
+        .ok_or("missing preview URL")?
+        .replace("/lease-1/", "/lease%2D1/");
+    let path = "reports/Q1%20%26%20Q2/file%2Fname?q=a%2Bb%26c";
+    let response = reqwest::get(format!("{url}{path}")).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.text().await?.contains(&format!("GET /{path} ")));
+    Ok(())
+}
+
 /// Mints a preview URL the way a client does: over the websocket tool.
 async fn mint(harness: &Harness, lease: &str, port: u16) -> TestResult<Value> {
     let addr = harness.gateway.trim_start_matches("http://").parse()?;

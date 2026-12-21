@@ -18,7 +18,7 @@ Each binary serves Prometheus text on `127.0.0.1:<service_port + 1000>`.
 | `trogon-sandbox-k8s-worker` | 8101 | `http://127.0.0.1:9101/metrics` |
 | `trogon-sandbox-hyperlight-worker` | 8102 | `http://127.0.0.1:9102/metrics` |
 
-The other workers use consecutive service ports from 8103 (Daytona, KubeVirt, subprocess, ACA, V8 and Wasm, Substrate, Modal), then 8111 (Firecracker), 8112 (E2B), 8113 (Vercel) and 8114 (SPACE). The scrape port is always the service port plus 1000.
+The other workers use consecutive service ports from 8103 (Daytona, KubeVirt, subprocess, ACA, V8 and Wasm, Substrate, Modal), then 8110 (InstaBox), 8111 (Firecracker), 8112 (E2B), 8113 (Vercel), 8114 (SPACE), 8115 (wasmCloud), 8116 (Celesto), 8117 (Docker Sandboxes), and 8118 (Virtax). The scrape port is always the service port plus 1000.
 
 Override any target with `--metrics-addr` or `SANDBOX_METRICS_ADDR`. To scrape from another host, set the address to a non-loopback interface.
 
@@ -27,7 +27,7 @@ Override any target with `--metrics-addr` or `SANDBOX_METRICS_ADDR`. To scrape f
 - **OCI**: `sandbox_oci_push_bytes_total`, `sandbox_oci_pull_bytes_total` and `sandbox_oci_referrers_fallback_total`, plus push and pull duration histograms.
 - **Broker**: `sandbox_broker_lease_dispatch_total`, `sandbox_broker_active_leases`, `sandbox_broker_locality_hit_total` and `sandbox_broker_digest_pin_mismatch_total`.
 - **Snapshot builder**: `snapshot_builder_pushed_total`, `snapshot_builder_failed_total` and queue and in-flight gauges.
-- **Firecracker worker**: `sandbox_firecracker_spoofed_frames_total`, the frames the TAP guard dropped for a forged source MAC or a VLAN tag. A lease's count is added when its network is torn down, so a running lease is not counted yet. Any increase means a guest tried to forge frames.
+- **Firecracker worker**: `sandbox_firecracker_spoofed_frames_total`, the frames the TAP guard dropped for a forged source MAC or a VLAN tag. A lease's count is added when its network is torn down, so a running lease is not counted yet. Any increase means a guest tried to forge frames. With `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` at its default `off`, the worker exports no per-lease series; `cgroup` or `hardware` adds them, labelled `lease`. `cgroup` adds `sandbox_firecracker_lease_cpu_usage_seconds_total`, `sandbox_firecracker_lease_cpu_throttled_seconds_total`, `sandbox_firecracker_lease_cpu_pressure_stalled_seconds_total` and `sandbox_firecracker_lease_memory_pressure_stalled_seconds_total`, the last with a `share` label of `some` or `full`. `hardware` also adds `sandbox_firecracker_lease_vcpu_cycles_total`, `sandbox_firecracker_lease_vcpu_instructions_total`, `sandbox_firecracker_lease_vcpu_llc_references_total` and `sandbox_firecracker_lease_vcpu_llc_misses_total`. With `SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT=observe`, it adds `sandbox_firecracker_lease_shape_cpu_seconds_total`, labelled `lease` and `shape`, and `sandbox_firecracker_lease_findings_total`, labelled `shape`. See [Run the Firecracker worker](./firecracker-worker.md#watch-what-a-lease-does-with-its-resources).
 - **Volumes**: `sandbox_volumes_bytes_in_total`, `sandbox_volumes_bytes_out_total`, pull and push durations and cache hits.
 
 ## Scrape with Prometheus

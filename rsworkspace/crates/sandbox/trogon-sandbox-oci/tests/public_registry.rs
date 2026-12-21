@@ -11,7 +11,7 @@ const BYTE_BUDGET: u64 = 16 * 1024 * 1024;
 #[ignore = "downloads a small public linux/amd64 image from Docker Hub"]
 async fn docker_hub_authentication_and_blob_redirects_produce_a_pinned_layout() -> Result<(), Box<dyn Error>> {
     tokio::time::timeout(DEADLINE, async {
-        let client = OciClient::new(OciClientConfig::default());
+        let client = OciClient::new(OciClientConfig::default())?;
         let limits = ContainerPullLimits {
             max_blob_bytes: BYTE_BUDGET,
             max_total_bytes: BYTE_BUDGET,

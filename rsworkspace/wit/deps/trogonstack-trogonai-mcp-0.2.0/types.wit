@@ -1,0 +1,269 @@
+//@ async = true
+package trogonstack:trogonai-mcp@0.2.0;
+
+/// MCP server-component ABI types. Derived from `trogonai-mcp` catalog, call, resource,
+/// prompt, completion, and elicitation types. JSON-RPC framing, stdio/HTTP/SSE
+/// transport, OAuth, restart, authority epochs, and trust policy stay in the
+/// native host and are not represented here.
+///
+/// Host-enforced frame limits: discovery responses ≤ 1 MiB, feature responses
+/// ≤ 4 MiB, tool-result frames ≤ 8 MiB, encoded images ≤ 5 MiB. Completion
+/// answers: ≤ 100 values, ≤ 64 KiB total, ≤ 4 KiB per value.
+interface types {
+  enum protocol {
+    legacy,
+    modern,
+  }
+
+  record initialize-request {
+    protocol: protocol,
+    client-name: string,
+    client-version: string,
+  }
+
+  record server-info {
+    name: string,
+    version: string,
+    instructions: option<string>,
+  }
+
+  record capabilities {
+    tools: bool,
+    resources: bool,
+    resource-templates: bool,
+    prompts: bool,
+    completion: bool,
+    elicitation-form: bool,
+    elicitation-url: bool,
+    tools-list-changed: bool,
+    resources-list-changed: bool,
+    prompts-list-changed: bool,
+    resources-subscribe: bool,
+  }
+
+  record initialize-result {
+    protocol: protocol,
+    server: server-info,
+    capabilities: capabilities,
+  }
+
+  /// `input-schema-json` / `output-schema-json` are per-tool JSON Schema.
+  record mcp-tool {
+    name: string,
+    title: option<string>,
+    description: string,
+    input-schema-json: string,
+    output-schema-json: option<string>,
+    icons-json: option<string>,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+  }
+
+  record tool-page {
+    tools: list<mcp-tool>,
+    next-cursor: option<string>,
+  }
+
+  record tool-call {
+    name: string,
+    /// Per-call argument document.
+    arguments-json: string,
+  }
+
+  enum call-status {
+    success,
+    tool-failure,
+    protocol-failure,
+    input-required,
+  }
+
+  variant resource-data {
+    text(string),
+    blob(list<u8>),
+  }
+
+  record binary-content {
+    media-type: string,
+    data: list<u8>,
+  }
+
+  record resource-link {
+    uri: string,
+    name: string,
+    title: option<string>,
+    description: option<string>,
+    mime-type: option<string>,
+    size: option<u64>,
+    icons-json: option<string>,
+  }
+
+  record embedded-resource {
+    uri: string,
+    media-type: option<string>,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+    data: resource-data,
+  }
+
+  variant content-value {
+    text(string),
+    image(binary-content),
+    audio(binary-content),
+    resource-link(resource-link),
+    embedded(embedded-resource),
+  }
+
+  record content {
+    value: content-value,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+  }
+
+  record tool-call-result {
+    status: call-status,
+    content: list<content>,
+    structured-json: option<string>,
+    metadata-json: option<string>,
+    is-error: bool,
+  }
+
+  record resource-descriptor {
+    uri: string,
+    name: string,
+    title: option<string>,
+    description: option<string>,
+    mime-type: option<string>,
+    size: option<u64>,
+    icons-json: option<string>,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+  }
+
+  record resource-page {
+    items: list<resource-descriptor>,
+    next-cursor: option<string>,
+  }
+
+  record resource-template {
+    uri-template: string,
+    name: string,
+    title: option<string>,
+    description: option<string>,
+    mime-type: option<string>,
+    icons-json: option<string>,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+  }
+
+  record template-page {
+    items: list<resource-template>,
+    next-cursor: option<string>,
+  }
+
+  record resource-content {
+    uri: string,
+    mime-type: option<string>,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+    data: resource-data,
+  }
+
+  record prompt-argument {
+    name: string,
+    description: option<string>,
+    required: bool,
+  }
+
+  record prompt {
+    name: string,
+    title: option<string>,
+    description: option<string>,
+    arguments: list<prompt-argument>,
+    icons-json: option<string>,
+    metadata-json: option<string>,
+  }
+
+  record prompt-page {
+    prompts: list<prompt>,
+    next-cursor: option<string>,
+  }
+
+  record prompt-get {
+    name: string,
+    arguments-json: string,
+  }
+
+  enum role {
+    user,
+    assistant,
+  }
+
+  record prompt-message {
+    role: role,
+    content: list<content>,
+  }
+
+  record prompt-result {
+    description: option<string>,
+    messages: list<prompt-message>,
+  }
+
+  enum complete-ref {
+    prompt,
+    resource-template,
+  }
+
+  record complete-request {
+    ref-kind: complete-ref,
+    ref-name: string,
+    argument-name: string,
+    argument-value: string,
+    context-arguments-json: option<string>,
+  }
+
+  record complete-result {
+    values: list<string>,
+    total: option<u32>,
+    has-more: bool,
+  }
+
+  variant elicitation-input {
+    /// The form schema JSON.
+    form(string),
+    /// The visit target.
+    url(string),
+  }
+
+  record elicitation-request {
+    id: string,
+    message: string,
+    input: elicitation-input,
+  }
+
+  variant elicitation-response {
+    /// Form answer JSON when accepted in form mode; absent for URL completion.
+    accept(option<string>),
+    decline,
+    cancel,
+  }
+
+  record progress-event {
+    token: string,
+    progress: f64,
+    total: option<f64>,
+    message: option<string>,
+  }
+
+  record client-notification {
+    method: string,
+    params-json: option<string>,
+  }
+
+  variant mcp-error {
+    unsupported,
+    invalid-request(string),
+    protocol-failure(string),
+    cancelled,
+    failed(string),
+  }
+}

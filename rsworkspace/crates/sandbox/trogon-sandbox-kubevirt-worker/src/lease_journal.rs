@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use trogon_sandbox_contract::{LeaseId, TenantId};
+use trogon_sandbox_contract::{DispatchTarget, LeaseId, TenantId};
 
 use crate::constants::{CUSTODY_MAX_RECORDS, CUSTODY_VERSION};
 use crate::custody_files::require;
@@ -19,6 +19,15 @@ pub struct LeaseJournal {
 impl LeaseJournal {
     /// Starts the record of a new allocation for `lease`, refusing while a record for it exists.
     pub fn begin(journal: &Arc<CustodyJournal>, lease: &LeaseId, tenant: &TenantId) -> Result<Arc<Self>, CustodyError> {
+        Self::begin_assignment(journal, lease, tenant, None)
+    }
+
+    pub(crate) fn begin_assignment(
+        journal: &Arc<CustodyJournal>,
+        lease: &LeaseId,
+        tenant: &TenantId,
+        target: Option<&DispatchTarget>,
+    ) -> Result<Arc<Self>, CustodyError> {
         require(journal.get(lease)?.is_none(), CustodyError::NotSettled)?;
         require(
             journal.all()?.len() < CUSTODY_MAX_RECORDS,
@@ -32,6 +41,7 @@ impl LeaseJournal {
             namespace: binding.namespace.clone(),
             generation: CustodyToken::generate(),
             tenant: tenant.clone(),
+            target: target.cloned(),
             phase: CustodyPhase::Preparing,
             resources: LeaseResources::default(),
             create: None,

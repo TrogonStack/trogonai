@@ -8,12 +8,12 @@ mod support;
 use std::error::Error;
 
 use support::entity::run_entity_checks;
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_broker::entity_store::SandboxEntityMode;
 use trogon_sandbox_memory_worker::{MemoryWorker, MemoryWorkerConfig};
 
 async fn run(mode: SandboxEntityMode) -> Result<(), Box<dyn Error>> {
-    let server = CoreTestServer::start().await;
+    let server = JetStreamTestServer::start().await;
     let client = async_nats::connect(server.address()).await?;
     let worker = MemoryWorker::start(client.clone(), MemoryWorkerConfig::default()).await?;
     let failures = run_entity_checks(&worker, client, mode, None).await?;

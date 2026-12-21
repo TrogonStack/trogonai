@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseId, LeaseRequest, OciArtifactRef, ProviderKind, ProviderLease, SnapshotReceipt};
-use trogon_sandbox_protocol::{Provider, ProviderError, reject_unsupported_privileged};
+use trogon_sandbox_protocol::{Provider, ProviderError, reject_unsupported_guest, reject_unsupported_privileged};
 
 use crate::KubeVirtProvider;
 
@@ -12,7 +12,8 @@ impl Provider for KubeVirtProvider {
 
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&request.spec, &self.profile)?;
-        self.lease_inner(request, lease_id)
+        reject_unsupported_guest(&request.spec, self.profile.placement.guest)?;
+        self.lease_inner(request, lease_id, None)
             .await
             .map_err(ProviderError::backend)
     }

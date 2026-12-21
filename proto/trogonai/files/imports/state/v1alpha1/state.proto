@@ -1,0 +1,61 @@
+edition = "2024";
+
+package trogonai.files.imports.state.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/files/imports/v1alpha1/abandonment_cause.proto";
+import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/claim_check.proto";
+import "trogonai/files/types/v1alpha1/declared_file.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
+import "trogonai/files/types/v1alpha1/provider_location.proto";
+import "trogonai/files/types/v1alpha1/requester_ref.proto";
+
+// The folded state of one FileImport stream. An unset file_import_id means
+// the import was never requested.
+message State {
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 1;
+  trogonai.files.types.v1alpha1.ProviderFileRef provider_ref = 2;
+  trogonai.files.types.v1alpha1.ProviderLocation location_hint = 3;
+  trogonai.files.types.v1alpha1.DeclaredFile declared = 4;
+  // The custody project and connection the import fetches under.
+  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 5;
+  uint64 max_bytes = 6;
+  // In the order the requesters joined; each reference appears once.
+  repeated trogonai.files.types.v1alpha1.RequesterRef requesters = 7;
+  // Every attempt in order, numbered from 1. Only the last can be open.
+  repeated Attempt attempts = 8;
+}
+
+message Attempt {
+  uint32 number = 1 [features.field_presence = LEGACY_REQUIRED];
+  google.protobuf.Timestamp started_at = 2;
+  google.protobuf.Timestamp attempt_deadline = 3;
+  // Unset while the attempt is open.
+  AttemptOutcome outcome = 4;
+}
+
+message AttemptOutcome {
+  oneof kind {
+    StoredOutcome stored = 1;
+    FailedOutcome failed = 2;
+  }
+}
+
+message StoredOutcome {
+  trogonai.files.types.v1alpha1.ClaimCheck claim_check = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 size = 2 [features.field_presence = LEGACY_REQUIRED];
+  string media_type = 3;
+  google.protobuf.Timestamp stored_at = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message FailedOutcome {
+  trogonai.files.imports.v1alpha1.FetchFailureReason reason = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool retryable = 2 [features.field_presence = LEGACY_REQUIRED];
+  string detail = 3;
+  google.protobuf.Timestamp observed_at = 4;
+  // Set only when reason is ATTEMPT_ABANDONED.
+  trogonai.files.imports.v1alpha1.AbandonmentCause abandonment_cause = 5;
+}

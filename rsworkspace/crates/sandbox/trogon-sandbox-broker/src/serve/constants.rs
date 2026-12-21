@@ -7,6 +7,14 @@ pub(super) const SNAPSHOT_ACCOUNTANTS_QUEUE: &str = "sandbox-snapshot-accountant
 
 pub(super) const PUBLICATION_RECOVERY_INTERVAL: Duration = Duration::from_secs(5);
 
+pub(super) const STALE_DELETION_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How long a snapshot deletion claim stays pending before the broker finishes it for its holder. Far longer than a
+/// registry delete may run, so no abandoned delete can still land once the claim is finished and the digest freed.
+pub(super) const SNAPSHOT_DELETION_STALE_AFTER: Duration = Duration::from_secs(600);
+const _: () =
+    assert!(SNAPSHOT_DELETION_STALE_AFTER.as_secs() >= 5 * trogon_sandbox_oci::MANIFEST_DELETE_TIMEOUT.as_secs());
+
 pub(super) const OPERATIONS_DRIVE_INTERVAL: Duration = Duration::from_secs(10);
 
 pub(super) const LAUNCHES_BUCKET_SUFFIX: &str = "-launches";

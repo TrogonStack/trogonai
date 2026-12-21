@@ -10,7 +10,8 @@ use std::sync::Arc;
 use clap::Parser;
 use tokio_util::sync::CancellationToken;
 use trogon_secrets_service::{
-    ConfigCommand, ConfigDump, ReleaseSources, SecretsService, ServiceArgs, ServiceCommand, ServiceConfig, error_chain,
+    ConfigCommand, ConfigDump, ReleaseSources, SecretsService, ServiceArgs, ServiceCommand, ServiceConfig, broker,
+    error_chain,
 };
 use trogon_std::env::SystemEnv;
 use trogon_std::fs::SystemFs;
@@ -34,6 +35,26 @@ async fn main() -> ExitCode {
         Some(ServiceCommand::Config {
             command: ConfigCommand::Dump { resolved: _ },
         }) => dump(&args),
+        Some(ServiceCommand::ProviderKey { ref command }) => {
+            async {
+                let output = command.run(&args).await?;
+                writeln!(std::io::stdout().lock(), "{output}")?;
+                Ok(())
+            }
+            .await
+        }
+        Some(ServiceCommand::ExecutorRegistration { command }) => {
+            async {
+                let position = command.run().await?;
+                writeln!(
+                    std::io::stdout().lock(),
+                    "Executor registration recorded at history sequence {}",
+                    position.as_u64()
+                )?;
+                Ok(())
+            }
+            .await
+        }
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
@@ -57,7 +78,13 @@ async fn serve(args: ServiceArgs) -> Result<(), Box<dyn Error>> {
         trogon_std::signal::shutdown_signal().await;
         on_signal.cancel();
     });
-    SecretsService::new(config, sources).run(shutdown).await?;
+    let service = SecretsService::new(config.clone(), sources.clone());
+    if config.broker.enabled {
+        let broker = broker::prepare(&config, &sources).await?;
+        service.run_with_native_broker(broker, shutdown).await?;
+    } else {
+        service.run(shutdown).await?;
+    }
     Ok(())
 }
 

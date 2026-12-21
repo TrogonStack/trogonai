@@ -65,8 +65,8 @@ async fn ready(fixture: &Fixture, audit: Arc<HealthSink>) -> Ready {
         .context
         .create_key_value(async_nats::jetstream::kv::Config {
             bucket: policy.bucket().into(),
-            max_value_size: REGISTRATION_MAX_BYTES as i32,
-            max_bytes: LIVE_POLICY_MAX_STORE_BYTES,
+            max_value_size: crate::constants::LIVE_POLICY_MAX_BYTES as i32,
+            max_bytes: crate::constants::LIVE_POLICY_MAX_STORE_BYTES,
             max_age: Duration::from_secs(325),
             ..Default::default()
         })
@@ -78,10 +78,7 @@ async fn ready(fixture: &Fixture, audit: Arc<HealthSink>) -> Ready {
         .as_secs();
     let document = serde_json::json!({"tenant":"acme", "project":"payments", "incarnation":1,
         "generation":1, "issued_at":now, "valid_until":now+30, "policy":""});
-    store
-        .put(policy.key(), serde_json::to_vec(&document).unwrap().into())
-        .await
-        .unwrap();
+    put_first(&store, policy.key(), serde_json::to_vec(&document).unwrap()).await;
     let (snapshot, driver) = KvSnapshot::open(fixture.client.clone(), policy).await.unwrap();
     let readiness = Readiness::new(Some(fixture.identity.clone()), Some(snapshot), audit);
     let activity = readiness.running(CancellationToken::new());

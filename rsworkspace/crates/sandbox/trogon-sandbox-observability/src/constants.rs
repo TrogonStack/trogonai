@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+pub const DOCTOR_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Upper bound on flushing spans when the guard is dropped.
 pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -49,10 +51,15 @@ pub const ACA_WORKER: u16 = 8106;
 pub const V8_WASM_WORKER: u16 = 8107;
 pub const SUBSTRATE_WORKER: u16 = 8108;
 pub const MODAL_WORKER: u16 = 8109;
+pub const INSTABOX_WORKER: u16 = 8110;
 pub const FIRECRACKER_WORKER: u16 = 8111;
 pub const E2B_WORKER: u16 = 8112;
 pub const VERCEL_WORKER: u16 = 8113;
 pub const SPACE_WORKER: u16 = 8114;
+pub const WASMCLOUD_WORKER: u16 = 8115;
+pub const CELESTO_WORKER: u16 = 8116;
+pub const DOCKER_SANDBOXES_WORKER: u16 = 8117;
+pub const VIRTAX_WORKER: u16 = 8118;
 
 /// How long a required dependency may report down before readiness fails.
 ///

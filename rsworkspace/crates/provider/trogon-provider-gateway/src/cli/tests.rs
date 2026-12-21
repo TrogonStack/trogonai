@@ -45,3 +45,141 @@ fn rejects_invalid_hosts_and_ports() {
 fn rejects_unknown_arguments() {
     assert!(Cli::try_parse_from(["trogon-provider-gateway", "--nats-url", "localhost:4222"]).is_err());
 }
+
+#[test]
+fn model_request_requires_its_own_operator_settings() {
+    assert!(Cli::try_parse_from(["trogon-provider-gateway", "model-request"]).is_err());
+    let cli = Cli::try_parse_from(["trogon-provider-gateway", "model-request", "--settings", "route.toml"]).unwrap();
+    let Some(super::Command::ModelRequest { settings }) = cli.command else {
+        panic!("expected the model request command");
+    };
+    assert_eq!(settings, Path::new("route.toml"));
+    assert!(
+        Cli::try_parse_from([
+            "trogon-provider-gateway",
+            "--port",
+            "8317",
+            "model-request",
+            "--settings",
+            "route.toml",
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn provider_connection_mutations_require_command_identity_and_positive_revision() {
+    let prefix = [
+        "trogon-provider-gateway",
+        "provider-connection",
+        "--settings",
+        "route.toml",
+    ];
+    let revoke = ["revoke", "--expected-revision", "7"];
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(revoke)).is_err());
+
+    let command_id = uuid::Uuid::new_v4().to_string();
+    let arguments = ["--command-id", command_id.as_str()];
+    let cli = Cli::try_parse_from(prefix.into_iter().chain(revoke).chain(arguments)).unwrap();
+    let Some(super::Command::ProviderConnection {
+        settings,
+        operation:
+            super::ProviderConnectionOperation::Revoke {
+                expected_revision,
+                command_id: parsed_id,
+            },
+    }) = cli.command
+    else {
+        panic!("expected a scoped revoke command");
+    };
+    assert_eq!(settings, Path::new("route.toml"));
+    assert_eq!(expected_revision.get(), 7);
+    assert_eq!(parsed_id.to_string(), command_id);
+
+    let zero = ["revoke", "--expected-revision", "0"];
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(zero).chain(arguments)).is_err());
+}
+
+#[test]
+fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode() {
+    let args = [
+        "trogon-provider-gateway",
+        "serve-provider-console",
+        "--origin",
+        "https://console.example",
+        "--issuer",
+        "https://login.example",
+        "--port",
+        "8081",
+        "--tenant",
+        "account",
+    ];
+    let direct = ["--client-id", "console"];
+    let proxy = ["--proxy-audience", "console-api"];
+    assert!(Cli::try_parse_from(args[..8].iter().copied().chain(direct)).is_err());
+    assert!(Cli::try_parse_from(args).is_err());
+    assert!(Cli::try_parse_from(args.into_iter().chain(direct).chain(proxy)).is_err());
+    assert!(matches!(
+        Cli::try_parse_from(args.into_iter().chain(direct)).unwrap().command,
+        Some(super::Command::ServeProviderConsole { port: 8081, client_id: Some(id), proxy_audience: None, .. }) if id == "console"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(args.into_iter().chain(proxy)).unwrap().command,
+        Some(super::Command::ServeProviderConsole { client_id: None, proxy_audience: Some(aud), .. }) if aud == "console-api"
+    ));
+}
+
+#[test]
+fn status_reader_requires_a_dedicated_access_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-connection-status"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "connections.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderConnectionStatus { access }) if access == Path::new("connections.toml")
+    ));
+}
+
+#[test]
+fn revocation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-revocations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "revocations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderRevocations { access }) if access == Path::new("revocations.toml")
+    ));
+}
+
+#[test]
+fn registration_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-registrations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "registrations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderRegistrations { access }) if access == Path::new("registrations.toml")
+    ));
+}
+
+#[test]
+fn validation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-validations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "validations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderValidations { access }) if access == Path::new("validations.toml")
+    ));
+}
+
+#[test]
+fn activation_writer_requires_an_explicit_policy_file() {
+    let args = ["trogon-provider-gateway", "serve-provider-activations"];
+    assert!(Cli::try_parse_from(args).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--access", "activations.toml"])).unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(super::Command::ServeProviderActivations { access }) if access == Path::new("activations.toml")
+    ));
+}

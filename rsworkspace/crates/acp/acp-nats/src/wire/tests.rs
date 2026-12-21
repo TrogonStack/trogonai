@@ -53,7 +53,7 @@ fn load_session_request_additional_directories_survive_round_trip() {
 fn initialize_request_elicitation_capabilities_survive_round_trip() {
     let client_capabilities =
         ClientCapabilities::new().elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()));
-    let request = InitializeRequest::new(ProtocolVersion::LATEST).client_capabilities(client_capabilities);
+    let request = InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_capabilities);
 
     let encoded = encode_request("initialize", RequestId::Number(1), &request).unwrap();
     let decoded: InitializeRequest = decode_request_params("initialize", &encoded.headers, &encoded.body).unwrap();
@@ -265,7 +265,7 @@ fn new_session_request_mcp_over_acp_server_survives_round_trip() {
 
 #[test]
 fn initialize_response_mcp_over_acp_capability_survives_round_trip() {
-    let response = InitializeResponse::new(ProtocolVersion::LATEST)
+    let response = InitializeResponse::new(ProtocolVersion::V1)
         .agent_capabilities(AgentCapabilities::new().mcp_capabilities(McpCapabilities::new().acp(true)));
 
     let encoded = encode_success(ResponseId::Number(1), &response).unwrap();

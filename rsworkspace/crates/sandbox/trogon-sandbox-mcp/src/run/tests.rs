@@ -54,8 +54,8 @@ fn a_relative_root_is_refused() -> TestResult {
 
 #[tokio::test]
 async fn an_unreachable_broker_leaves_no_client() {
-    assert!(connect(UNREACHABLE, Some("key")).await.is_none());
-    assert!(connect(UNREACHABLE, None).await.is_none());
+    assert!(connect(UNREACHABLE, None, Some("key")).await.is_none());
+    assert!(connect(UNREACHABLE, None, None).await.is_none());
 }
 
 #[tokio::test]
@@ -134,9 +134,9 @@ fn quiet_logging() -> tracing::subscriber::DefaultGuard {
 async fn a_reachable_broker_gives_a_client() -> TestResult {
     let _logging = quiet_logging();
     let url = fake_nats().await?;
-    assert!(connect(&url, Some("key")).await.is_some());
+    assert!(connect(&url, None, Some("key")).await.is_some());
     let url = fake_nats().await?;
-    assert!(connect(&url, None).await.is_some());
+    assert!(connect(&url, None, None).await.is_some());
     Ok(())
 }
 

@@ -239,3 +239,26 @@ fn only_a_wrong_revision_counts_as_a_lost_update_or_delete() {
     )));
     assert!(!lost_delete(&kv::DeleteError::new(kv::DeleteErrorKind::TimedOut)));
 }
+
+/// An entry recorded before `disposable` existed reads as not disposable, so a named actor whose intent is unknown is
+/// kept; and an entry that is not disposable is written without the field, so an older worker still reads it.
+#[test]
+fn disposable_is_absent_on_the_wire_unless_set() -> Result<(), Box<dyn std::error::Error>> {
+    let older = serde_json::json!({
+        "atespace": "tenant-a",
+        "actor": "sbxn-work",
+        "lease_id": "01J1",
+        "named": true,
+        "retained": false,
+    });
+    let entry: ActorEntry = serde_json::from_value(older)?;
+    assert!(!entry.disposable);
+    assert!(serde_json::to_value(&entry)?.get("disposable").is_none());
+
+    let disposable = ActorEntry {
+        disposable: true,
+        ..entry
+    };
+    assert_eq!(serde_json::to_value(&disposable)?["disposable"], true);
+    Ok(())
+}

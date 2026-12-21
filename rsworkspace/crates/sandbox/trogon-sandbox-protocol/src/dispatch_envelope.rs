@@ -77,3 +77,6 @@ pub(crate) fn string_at(value: &Value, pointer: &str) -> Option<String> {
 pub(crate) fn pointer_str<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value.pointer(pointer).and_then(Value::as_str)
 }
+
+#[cfg(test)]
+mod tests;

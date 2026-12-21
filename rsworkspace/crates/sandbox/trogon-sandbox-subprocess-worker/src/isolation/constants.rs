@@ -13,7 +13,7 @@ use std::time::Duration;
 pub(super) const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 #[cfg(target_os = "linux")]
-pub(super) const ROOT_SYSTEM_DIRS: &[&str] = &["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"];
+pub(crate) const ROOT_SYSTEM_DIRS: &[&str] = &["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"];
 
 #[cfg(target_os = "linux")]
 pub(super) const FD_HEADROOM: u64 = 64;
@@ -38,6 +38,10 @@ pub(super) const REMOVE_RETRIES: u32 = 100;
 
 #[cfg(unix)]
 pub(super) const REMOVE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+
+/// How long a lease cgroup waits before retrying an unconfirmed removal.
+#[cfg(unix)]
+pub(super) const RELEASE_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 #[cfg(unix)]
 /// Files protected wherever they appear, compared ignoring ASCII case.
@@ -322,3 +326,26 @@ pub(super) const RELAY_PROCESS_NAME: &std::ffi::CStr = c"egress-relay";
 pub(super) const ACCEPT_RETRY: Duration = Duration::from_millis(50);
 
 pub(super) const GENERATED_SUFFIX_LEN: usize = 32;
+
+#[cfg(target_os = "linux")]
+/// Where the sandbox's generated account records are mounted.
+pub(super) const PASSWD_PATH: &str = "/etc/passwd";
+
+#[cfg(target_os = "linux")]
+pub(super) const GROUP_PATH: &str = "/etc/group";
+
+#[cfg(target_os = "linux")]
+/// The account name the sandbox identity gets when it is not root.
+pub(super) const ACCOUNT_NAME: &str = "sandbox";
+
+#[cfg(target_os = "linux")]
+pub(super) const ROOT_ACCOUNT_NAME: &str = "root";
+
+#[cfg(target_os = "linux")]
+/// The login shell the record names. Every layout has it, and a harness that
+/// only starts bash or zsh falls back from it on its own.
+pub(super) const LOGIN_SHELL: &str = "/bin/sh";
+
+#[cfg(target_os = "linux")]
+/// The home a record names when the workspace path cannot be written into one.
+pub(super) const FALLBACK_HOME: &str = "/";

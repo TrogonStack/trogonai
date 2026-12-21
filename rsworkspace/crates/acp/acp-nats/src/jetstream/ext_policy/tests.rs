@@ -13,7 +13,7 @@ fn custom_policy() {
     impl ExtStreamPolicy for SelectivePolicy {
         fn persistence(&self, method: &ExtMethodName) -> ExtPersistence {
             match method.as_str() {
-                "heartbeat" | "ping" => ExtPersistence::Ephemeral,
+                "_heartbeat" | "_ping" => ExtPersistence::Ephemeral,
                 _ => ExtPersistence::Stream,
             }
         }

@@ -9,6 +9,8 @@ mod constants;
 mod durable_stores;
 mod entity_shadow_setup;
 mod event_routes;
+#[cfg(unix)]
+mod git_relay;
 mod handlers;
 mod lease_route;
 mod lease_routes;
@@ -41,7 +43,6 @@ use self::router::Router;
 use crate::cli::Cli;
 use crate::digest_pinning::run_digest_pin_watcher;
 use crate::metrics::BrokerMetrics;
-use crate::quota::SnapshotQuota;
 
 pub use constants::SERVICE_NAME;
 pub use serve_error::ServeError;
@@ -72,8 +73,9 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
         metrics.registry().clone(),
         cli.observability.health().clone(),
     );
-    let nats = trogon_sandbox_protocol::nats_connect::connect(&cli.nats_url).await?;
-    info!(nats_url = %cli.nats_url, "broker starting");
+    let nats = trogon_sandbox_protocol::nats_connect::connect_persistent(&cli.nats_url, cli.nats_creds_file.as_deref())
+        .await?;
+    info!(nats_url = %trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&cli.nats_url), "broker starting");
     if let Some(path) = &cli.cosign_public_key {
         info!(
             cosign_public_key = %path.display(),
@@ -85,8 +87,16 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
     startup_warnings::log(&cli);
     let auth = crate::auth_setup::connect(&cli, services.nats.clone()).await?;
     let broker = broker_assembly::assemble(&cli, &services)?;
-    let broker = Arc::new(broker_extensions::attach(broker, &cli, env, &services.jetstream).await?);
+    let broker = broker_extensions::attach(broker, &cli, env, &services.jetstream).await?;
+    #[cfg(unix)]
+    let (broker, git_relay) = git_relay::attach(broker, &cli, env, &services, &background).await?;
+    let broker = Arc::new(broker);
     broker.bind_self();
+    #[cfg(unix)]
+    broker
+        .restore_git_relays()
+        .await
+        .map_err(ServeError::opening("Git relay recovery"))?;
     let recovered = broker.recover_operations().await;
     if recovered > 0 {
         info!(recovered, "re-drove unfinished operations");
@@ -100,7 +110,6 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
         lease_tenants: Arc::default(),
         live_snapshots: Arc::clone(&services.live_snapshots),
         quota: Arc::clone(&services.leases.quota),
-        default_snapshot_quota: SnapshotQuota::new(cli.default_snapshot_count_cap, cli.default_snapshot_bytes_cap),
         active_leases: Arc::clone(&services.leases.active_leases),
     });
     let router = Router::new(Arc::clone(&context), tasks.clone(), background.clone());
@@ -115,6 +124,10 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
     shutdown.cancelled().await;
     health.begin_shutdown();
     background.cancel();
+    #[cfg(unix)]
+    if let Some(git_relay) = git_relay {
+        git_relay.shutdown();
+    }
     tasks.close();
     tasks.wait().await;
     Ok(())

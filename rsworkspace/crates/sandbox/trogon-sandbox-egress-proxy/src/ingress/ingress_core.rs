@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 use trogon_sandbox_contract::Host;
 use trogon_sandbox_contract::{AddressDenialClass, DecideMethod, EgressViolationReason, NetworkPolicy};
-use trogon_sandbox_contract::{DenyReason, NetworkOptions};
+use trogon_sandbox_contract::{DenyReason, EgressAllowance, NetworkOptions};
 
 use super::admission::Admission;
 use super::refused::Refused;
@@ -149,7 +149,7 @@ impl Ingress {
                     explanation: deny_explanation(&self.options, policy, target.host(), port),
                 };
             }
-            Ruling::Allow(_) => {}
+            Ruling::Allow(..) => {}
             Ruling::Unlisted if literal_ip.is_none() && !by_name && allows_by_address(policy, port) => {}
             Ruling::Unlisted => {
                 if let Err(refused) = self.consult(target, method.clone(), routed).await {
@@ -260,7 +260,7 @@ impl Ingress {
             .filter(|addr| {
                 let other = ruling_of(addr);
                 !matches!(other, Ruling::Deny)
-                    && matches!(other, Ruling::Allow(_)) == matches!(ruling, Ruling::Allow(_))
+                    && matches!(other, Ruling::Allow(..)) == matches!(ruling, Ruling::Allow(..))
             })
             .collect();
         match ruling {
@@ -269,7 +269,8 @@ impl Ingress {
                 explanation: deny_explanation(&self.options, policy, target.host(), port)
                     .or_else(|| deny_explanation(&self.options, policy, &Host::from(dest.ip()), port)),
             }),
-            Ruling::Allow(action) => Admission::Allowed {
+            Ruling::Allow(action, allowed_by) => Admission::Allowed {
+                allowed_by,
                 dest,
                 fallbacks,
                 action,
@@ -278,12 +279,14 @@ impl Ingress {
                 dest,
                 fallbacks,
                 action: None,
+                allowed_by: Box::new(EgressAllowance::Decider),
             },
             Ruling::Unlisted => match self.consult(target, method, routed).await {
                 Ok(()) => Admission::Allowed {
                     dest,
                     fallbacks,
                     action: None,
+                    allowed_by: Box::new(EgressAllowance::Decider),
                 },
                 Err(reason) => denied_at(reason),
             },

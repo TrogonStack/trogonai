@@ -3,7 +3,6 @@ use std::time::SystemTime;
 
 use trogon_sandbox_contract::{CredentialId, CredentialProvider, TenantId};
 
-use crate::constants::FORMAT_ENVELOPE;
 use crate::envelope::Envelope;
 use crate::record_binding::RecordBinding;
 use crate::stored_credential::StoredCredential;
@@ -11,16 +10,12 @@ use crate::{CredentialMaterial, CredentialStoreError, KmsProvider};
 
 /// Seals and opens records for every store implementation.
 pub(crate) struct RecordCodec {
-    pub(crate) kms: Arc<dyn KmsProvider>,
-    pub(crate) allow_legacy: bool,
+    kms: Arc<dyn KmsProvider>,
 }
 
 impl RecordCodec {
     pub(crate) fn new(kms: Arc<dyn KmsProvider>) -> Self {
-        Self {
-            kms,
-            allow_legacy: true,
-        }
+        Self { kms }
     }
 
     pub(crate) async fn seal(
@@ -44,8 +39,7 @@ impl RecordCodec {
             last_rotated: SystemTime::now(),
             nonce,
             ciphertext,
-            format_version: FORMAT_ENVELOPE,
-            envelope: Some(envelope),
+            envelope,
         })
     }
 
@@ -56,49 +50,31 @@ impl RecordCodec {
         credential_id: &CredentialId,
         stored: &StoredCredential,
     ) -> Result<CredentialMaterial, CredentialStoreError> {
-        let plaintext = if stored.is_legacy() {
-            if !self.allow_legacy {
-                return Err(CredentialStoreError::LegacyDisabled);
-            }
-            self.kms.decrypt(&[], &stored.ciphertext, &stored.nonce).await?
-        } else {
-            let envelope = stored.envelope.as_ref().ok_or(CredentialStoreError::MissingEnvelope)?;
-            let binding = RecordBinding {
-                provider,
-                tenant,
-                credential_id,
-                version: stored.version,
-            };
-            envelope
-                .open(self.kms.as_ref(), &binding, &stored.ciphertext, &stored.nonce)
-                .await?
+        let binding = RecordBinding {
+            provider,
+            tenant,
+            credential_id,
+            version: stored.version,
         };
+        let plaintext = stored
+            .envelope
+            .open(self.kms.as_ref(), &binding, &stored.ciphertext, &stored.nonce)
+            .await?;
         Ok(serde_json::from_slice(&plaintext)?)
     }
 
-    /// Re-seals a record under the envelope format with the next version.
-    ///
-    /// An envelope record is always opened under its own recorded tenant, and `tenant`, when given, must match
-    /// it. A legacy record needs `tenant` because it records none.
+    /// Re-seals a record for its own recorded tenant with the next version.
     pub(crate) async fn reseal(
         &self,
         provider: CredentialProvider,
-        tenant: Option<&TenantId>,
         credential_id: &CredentialId,
         stored: &StoredCredential,
     ) -> Result<StoredCredential, CredentialStoreError> {
-        let owner = match (&stored.envelope, tenant) {
-            (Some(envelope), Some(tenant)) if &envelope.tenant != tenant => {
-                return Err(CredentialStoreError::TenantMismatch);
-            }
-            (Some(envelope), _) => envelope.tenant.clone(),
-            (None, Some(tenant)) => tenant.clone(),
-            (None, None) => return Err(CredentialStoreError::LegacyTenantRequired),
-        };
-        let material = self.open(provider, &owner, credential_id, stored).await?;
+        let owner = &stored.envelope.tenant;
+        let material = self.open(provider, owner, credential_id, stored).await?;
         self.seal(
             provider,
-            &owner,
+            owner,
             credential_id,
             &material,
             stored.version.saturating_add(1),

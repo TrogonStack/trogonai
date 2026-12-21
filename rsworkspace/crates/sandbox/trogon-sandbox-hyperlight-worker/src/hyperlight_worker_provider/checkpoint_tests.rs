@@ -23,7 +23,7 @@ fn counter_fixture() -> anyhow::Result<(
         WasmHypervisor::default(),
         root.path().to_owned(),
         1,
-        Arc::new(OciClient::new(OciClientConfig::default())),
+        Arc::new(OciClient::new(OciClientConfig::default())?),
         String::new(),
     )?;
     let provider = HyperlightWorkerProvider::new(runtime, 2);

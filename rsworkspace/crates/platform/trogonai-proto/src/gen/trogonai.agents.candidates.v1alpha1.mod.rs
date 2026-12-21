@@ -16,25 +16,11 @@ include!("trogonai.agents.candidates.v1alpha1.candidate_ref.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.agents.candidates.v1alpha1.candidate_id.__view.rs");
-        include!("trogonai.agents.candidates.v1alpha1.candidate_ref.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__CANDIDATE_ID_JSON_ANY);
         reg.register_json_any(super::__CANDIDATE_REF_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::CandidateIdView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateRefView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateRefOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

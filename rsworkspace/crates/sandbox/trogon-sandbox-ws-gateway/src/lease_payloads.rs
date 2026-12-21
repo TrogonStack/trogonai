@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 use trogon_sandbox_contract::{
-    LeaseForkRequest, LeaseId, NativeSnapshotAcceptance, ReapLeasesRequest, ReapMode, SandboxTags, SuspendRequestLevel,
-    TenantId,
+    LeaseForkRequest, LeaseId, LeaseRequestKey, NativeSnapshotAcceptance, ReapLeasesRequest, ReapMode, SandboxTags,
+    SuspendRequestLevel, TenantId,
 };
 
 use crate::PayloadError;
@@ -13,6 +13,13 @@ use crate::from_payload::from_payload;
 #[derive(Deserialize)]
 pub(crate) struct LeaseIdPayload {
     pub lease_id: LeaseId,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DeleteLeasePayload {
+    pub lease_id: Option<LeaseId>,
+    pub creation_key: Option<LeaseRequestKey>,
+    pub workspace_path: Option<String>,
 }
 
 #[derive(Deserialize)]

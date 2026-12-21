@@ -5,10 +5,10 @@ use std::time::Duration;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_contract::{ProviderKind, WorkerDispatchProtocol, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::{
-    AttemptLedger, AuthorityConfig, AuthorityMode, DEFAULT_HEARTBEAT_INTERVAL, nats_connect, register_fence_file,
-    spawn_heartbeat_loop,
+    AttemptLedger, AuthorityConfig, AuthorityMode, DEFAULT_HEARTBEAT_INTERVAL, announced_dispatch_protocol,
+    nats_connect, register_fence_file, spawn_heartbeat_loop,
 };
 use trogon_std::env::ReadEnv;
 
@@ -30,10 +30,11 @@ pub async fn launch(
     if let Some(url) = &args.envd_url {
         config = config.with_envd_url(url.clone())?;
     }
+    let guest = config.guest();
     let timeout = Duration::from_secs(args.http_timeout_secs);
     let api = E2bApi::new(config, timeout)?;
     let envd = Envd::new(timeout)?;
-    let nats = nats_connect::connect(&args.nats_url).await?;
+    let nats = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let js = jetstream::new(nats.clone());
     let exec = Arc::new(E2bExec::new(envd.clone()).with_evidence(js.clone()));
     let e2b = Arc::new(E2bWorkerProvider::new(api, args.template.clone(), exec));
@@ -60,6 +61,7 @@ pub async fn launch(
         &worker_id,
         args.max_concurrent_leases,
         args.regions.clone(),
+        guest,
         Arc::clone(&e2b),
         cancel.clone(),
     );
@@ -88,12 +90,14 @@ fn spawn_heartbeats(
     worker_id: &WorkerId,
     max_concurrent_leases: u32,
     regions: Vec<String>,
+    guest: Option<GuestRuntime>,
     provider: Arc<E2bWorkerProvider>,
     cancel: CancellationToken,
 ) {
     let worker_id = worker_id.clone();
     tokio::spawn(async move {
         provider.wait_ready().await;
+        let protocol = announced_dispatch_protocol(provider.dispatch_ledger().is_some());
         let beat_id = worker_id.clone();
         spawn_heartbeat_loop(
             client,
@@ -105,12 +109,7 @@ fn spawn_heartbeats(
                 let (worker_id, regions, provider) = (beat_id.clone(), regions.clone(), Arc::clone(&provider));
                 async move {
                     let current = u32::try_from(provider.active_lease_count().await).unwrap_or(u32::MAX);
-                    let protocol = if provider.dispatch_ledger().is_some() {
-                        WorkerDispatchProtocol::TargetedV1
-                    } else {
-                        WorkerDispatchProtocol::Legacy
-                    };
-                    build_heartbeat(&worker_id, max_concurrent_leases, current, &regions, protocol)
+                    build_heartbeat(&worker_id, max_concurrent_leases, current, &regions, guest, protocol)
                 }
             },
         );

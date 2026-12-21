@@ -54,6 +54,7 @@ fn create_command_with_data(id: &str, data: Vec<u8>) -> CommandEnvelope {
                 kind: Some(v1::schedule_status::Scheduled {}.into()),
             }),
             schedule: MessageField::some(v1::Schedule {
+                catchup_window: Default::default(),
                 kind: Some(
                     v1::schedule::Every {
                         every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -61,6 +62,7 @@ fn create_command_with_data(id: &str, data: Vec<u8>) -> CommandEnvelope {
                             nanos: 0,
                             ..buffa_types::google::protobuf::Duration::default()
                         }),
+                        starts_at: MessageField::none(),
                     }
                     .into(),
                 ),
@@ -97,6 +99,7 @@ fn schedule_created_event(id: &str) -> host::AnyEnvelope {
                 kind: Some(v1::schedule_status::Scheduled {}.into()),
             }),
             schedule: MessageField::some(v1::Schedule {
+                catchup_window: Default::default(),
                 kind: Some(
                     v1::schedule::Every {
                         every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -104,6 +107,7 @@ fn schedule_created_event(id: &str) -> host::AnyEnvelope {
                             nanos: 0,
                             ..buffa_types::google::protobuf::Duration::default()
                         }),
+                        starts_at: MessageField::none(),
                     }
                     .into(),
                 ),

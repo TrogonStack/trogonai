@@ -113,10 +113,20 @@ fn refusal(served: Option<&str>, refused: Option<&str>) -> Error {
             describe(refused),
         ),
     )
-    .data(serde_json::json!({
-        "servedClient": served,
-        "refusedClient": refused,
-    }))
+    .data(
+        serde_json::to_value(RefusalData {
+            served_client: served,
+            refused_client: refused,
+        })
+        .unwrap_or_default(),
+    )
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RefusalData<'a> {
+    served_client: Option<&'a str>,
+    refused_client: Option<&'a str>,
 }
 
 fn describe(client: Option<&str>) -> String {

@@ -28,6 +28,10 @@ impl TargetUser {
         &self.name
     }
 
+    pub(crate) fn is_root(&self) -> bool {
+        self.uid.is_root()
+    }
+
     /// Looks a sandbox user up and refuses now rather than at spawn time.
     ///
     /// Both refusals here would otherwise surface as an opaque failure to start the command: a user the tenant never

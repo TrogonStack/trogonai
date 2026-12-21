@@ -1,6 +1,6 @@
 # Add a registry pull secret
 
-This guide explains how to store a registry credential in the credential broker, reference it from a lease through `pull_secret`, rotate or revoke it, and migrate stored credentials to the envelope format. Follow it when you configure private base image pulls.
+This guide explains how to store a registry credential in the credential broker, reference it from a lease through `pull_secret`, and rotate or revoke it. Follow it when you configure private base image pulls.
 
 ## Why pull secrets exist
 
@@ -85,22 +85,11 @@ terraform apply \
 
 The module outputs `bucket_name`, `bucket_arn`, `kms_key_arn`, `kms_key_alias`, `iam_role_arn` and `iam_policy_arn`. Key rotation is enabled on the key.
 
-## Credential encryption and the envelope migration
+## Credential encryption
 
-Stored credentials use a versioned record format.
+Each stored credential has its own random data key. The data key is wrapped under the root key (`SANDBOX_KMS_KEY`) with the tenant as associated data and stored with the record. The payload is encrypted with associated data covering the provider, tenant, credential id and record version. Swapping a record between tenants or credential ids, or editing its version or recorded tenant, makes it fail to decrypt.
 
-- Format 1 (legacy): AES-256-GCM under the process key (`SANDBOX_KMS_KEY`) with no associated data. A record copied between tenants or credential ids still decrypts.
-- Format 2 (envelope): each record has a random data key. The data key is wrapped under the root key with the tenant as associated data and stored with the record. The payload is encrypted with associated data covering the provider, tenant, credential id and record version. Swapping a record between tenants or credential ids, or editing its version or recorded tenant, makes it fail to decrypt.
-
-New writes (`credential set` and `credential rotate`) always use format 2 and need `--tenant`. A credential is opened only for the tenant on the request subject, so a credential stored for one tenant is reported as not found to another. A broker build that predates format 2 cannot read those records.
-
-### Roll out the migration
-
-1. Deploy the current `trogon-sandbox-credential-broker` to every replica. Legacy records stay readable because `SANDBOX_CREDENTIAL_ALLOW_LEGACY` defaults to true, but a legacy record is opened without tenant binding until you migrate it.
-2. Preview, then migrate. Legacy records carry no tenant, so you name the owner, and a run without ids gives every legacy record of the provider to that one tenant. With a single tenant, `trogon-sandbox-admin credential migrate --dry-run --tenant <tenant> <provider|all>` lists what would change. Rerun it without `--dry-run` to rewrite. With several tenants, list the legacy ids with the dry run, map each to its owner, and run the command once per tenant with `--credential-id <id>` repeated for that tenant's ids. The command rewrites only records still in format 1, is idempotent and resumable, and prints counts of migrated, would migrate, failed and legacy remaining records. It exits non-zero if any record failed or, on a run without `--credential-id`, if any legacy record remains.
-3. Verify zero legacy records with a real run that exits zero and reports `legacy remaining 0` (`all` covers every provider). Only then set `SANDBOX_CREDENTIAL_ALLOW_LEGACY=false` on every broker replica so a downgraded record cannot be planted. The order matters: migrate, verify zero, then disable.
-
-Rolling back to a build that predates the envelope format is not possible once records are rewritten. Restore the KV bucket from a backup instead.
+`credential set` and `credential rotate` need `--tenant`. A credential is opened only for the tenant on the request subject, so a credential stored for one tenant is reported as not found to another.
 
 ## Related
 

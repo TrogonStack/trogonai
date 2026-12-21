@@ -12,12 +12,13 @@ use tokio::sync::{Mutex as AsyncMutex, RwLock, oneshot};
 use tokio::time::timeout;
 use tracing::warn;
 use trogon_sandbox_contract::{
-    AddressDenialClass, DecideMethod, DecideRequest, DecideResponse, EgressViolationReason, LeaseId, NetworkPolicy,
-    NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, VerdictScope,
+    AddressDenialClass, DecideMethod, DecideRequest, DecideResponse, EgressViolationReason, LeaseActivity, LeaseId,
+    NetworkPolicy, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, VerdictScope,
 };
 use trogon_sandbox_contract::{Host, Port};
 use trogon_sandbox_protocol::subjects::{egress_decide, lease_network_policy_update};
 
+use crate::activity_log::ActivityLog;
 use crate::policy::{Decision, amended};
 use crate::resolve::VettedAddr;
 
@@ -203,12 +204,18 @@ impl Shared {
         self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    async fn ask(&self, question: &Question, method: Option<DecideMethod>) -> Judgment {
+    async fn ask(
+        &self,
+        question: &Question,
+        method: Option<DecideMethod>,
+        activity: Option<LeaseActivity>,
+    ) -> Judgment {
         let request = DecideRequest {
             lease_id: self.lease_id.clone(),
             host: question.host.clone(),
             port: question.port,
             method,
+            activity,
         };
         let payload = match serde_json::to_vec(&request) {
             Ok(payload) => payload,
@@ -297,6 +304,7 @@ impl Drop for Settlement {
 /// it, a once-only allow included.
 pub struct Decider {
     shared: Arc<Shared>,
+    activity: Option<Arc<ActivityLog>>,
 }
 
 impl Decider {
@@ -314,7 +322,14 @@ impl Decider {
                 limits,
                 pending: Mutex::new(HashMap::new()),
             }),
+            activity: None,
         }
+    }
+
+    /// Shows the decider a summary of `activity` with each question.
+    pub fn with_activity(mut self, activity: Arc<ActivityLog>) -> Self {
+        self.activity = Some(activity);
+        self
     }
 
     pub async fn decide(&self, host: &Host, port: Port, method: Option<DecideMethod>) -> Judgment {
@@ -337,13 +352,14 @@ impl Decider {
         };
 
         if leads {
+            let activity = self.activity.as_ref().map(|activity| activity.summary());
             let settlement = Settlement {
                 shared: Arc::clone(&self.shared),
                 question: question.clone(),
                 settled: false,
             };
             tokio::spawn(async move {
-                let judgment = settlement.shared.ask(&question, method).await;
+                let judgment = settlement.shared.ask(&question, method, activity).await;
                 settlement.settle(judgment);
             });
         }

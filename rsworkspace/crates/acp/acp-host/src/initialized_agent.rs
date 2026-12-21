@@ -1,5 +1,5 @@
 use crate::client_claim::ClientClaim;
-use crate::client_handshake::{ClientHandshake, ClientInitialize, Handshake, child_gone};
+use crate::client_handshake::{ClientHandshake, ClientInitialize, Handshake, child_gone, unavailable};
 use crate::constants::FALLBACK_PROTOCOL_VERSION;
 use acp_nats::AgentHandler;
 use agent_client_protocol::Result;
@@ -10,10 +10,10 @@ use agent_client_protocol::v1::schema::{
     ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse, ListProvidersRequest,
     ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
     LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
-    SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest,
-    SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
+    QuotaStatusRequest, QuotaStatusResponse, ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest,
+    SessionOptionsResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest, SetProviderResponse,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
+    SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use tracing::{info, warn};
 ///
 /// The child must see the client's own `initialize`, exactly as sent: its
 /// protocol version, capabilities, `clientInfo` and `_meta` are how the client
-/// tells the agent what it offers (fx reads the host tools it may call from
+/// tells the agent what it offers (trogonai-agent reads the host tools it may call from
 /// `clientCapabilities.libtrogonai`, a member the typed request would drop;
 /// see [`ClientInitialize`]). But ACP
 /// has a client send `initialize` once per connection, and the host's
@@ -116,7 +116,20 @@ impl<A: AgentHandler + Send + Sync> InitializedAgent<A> {
             }
             None => {
                 self.claim.admit(args.typed()).inspect_err(warn_refused)?;
-                let response = self.inner.initialize_raw(args.params().clone()).await?;
+                // A child that goes away before answering refused nothing; the
+                // client hears the agent is unavailable and asks again, by
+                // which time the next child is up.
+                let response = self
+                    .inner
+                    .initialize_raw(args.params().clone())
+                    .await
+                    .map_err(|error| {
+                        if child_gone(&error) {
+                            unavailable(format!("the agent went away before answering initialize: {error}"))
+                        } else {
+                            error
+                        }
+                    })?;
                 info!(agent = ?response.agent_info, "agent initialized by the client");
                 self.claim.claim(args.typed()).inspect_err(warn_refused)?;
                 let done = Handshake {
@@ -182,6 +195,10 @@ impl<A: AgentHandler + Send + Sync> AgentHandler for InitializedAgent<A> {
 
     async fn auth_status(&self, args: AuthStatusRequest) -> Result<AuthStatusResponse> {
         self.forward(self.inner.auth_status(args)).await
+    }
+
+    async fn quota_status(&self, args: QuotaStatusRequest) -> Result<QuotaStatusResponse> {
+        self.forward(self.inner.quota_status(args)).await
     }
 
     async fn archive_session(&self, args: ArchiveSessionRequest) -> Result<ArchiveSessionResponse> {

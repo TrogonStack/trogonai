@@ -20,7 +20,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_docker_worker::terminal::DockerTerminals;
-use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_protocol::{Provider, TerminalReplayRing};
 
 async fn lease(provider: &DockerWorkerProvider) -> TestResult<LeaseId> {
     let lease_id = fresh_lease_id();
@@ -87,12 +87,12 @@ async fn pty_terminal_runs_a_shell_resizes_and_closes() -> TestResult {
     let provider = build_provider("terminal").await?;
     let nats = async_nats::connect(provider.server.address()).await?;
     let lease_id = lease(&provider).await?;
-    let terminals = Arc::new(DockerTerminals::default());
+    let terminals = Arc::new(DockerTerminals::with_replay_bytes(TerminalReplayRing::DEFAULT_CAPACITY));
     let tid = TerminalId::new(format!("t{}", docker_support::fresh_id()))?;
     let mut frames = nats
         .subscribe(trogon_sandbox_protocol::subjects::terminal_output(&tid))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let open = TerminalOp::Open {
         cols: dim(100)?,
@@ -173,12 +173,12 @@ async fn a_command_that_exits_ends_the_terminal_with_its_code() -> TestResult {
     let provider = build_provider("terminal").await?;
     let nats = async_nats::connect(provider.server.address()).await?;
     let lease_id = lease(&provider).await?;
-    let terminals = Arc::new(DockerTerminals::default());
+    let terminals = Arc::new(DockerTerminals::with_replay_bytes(TerminalReplayRing::DEFAULT_CAPACITY));
     let tid = TerminalId::new(format!("t{}", docker_support::fresh_id()))?;
     let mut frames = nats
         .subscribe(trogon_sandbox_protocol::subjects::terminal_output(&tid))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let open = TerminalOp::Open {
         cols: dim(80)?,

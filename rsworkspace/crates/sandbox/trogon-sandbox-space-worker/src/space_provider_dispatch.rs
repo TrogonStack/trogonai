@@ -1,8 +1,8 @@
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease,
+    ProviderKind, ProviderLease, TenantId,
 };
-use trogon_sandbox_protocol::{AttemptPhase, CleanupState};
+use trogon_sandbox_protocol::{AttemptPhase, CleanupState, LostBackend};
 
 use crate::{LeaseViolationError, SpaceId, SpaceProvider, SpaceProviderError};
 
@@ -26,17 +26,22 @@ impl SpaceProvider {
             provider: ProviderKind::Space,
             target,
         };
-        Ok(self
-            .ledger
-            .dispatch(&identity, || {
+        self.ledger
+            .dispatch(&identity, &request.tenant, || {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
-            .await?)
+            .await
     }
 
     /// Deletes the sandbox of a dispatch attempt and records the result.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
-        self.ledger.cleanup(request, |state| self.teardown(state)).await
+    /// `tenant` is the tenant a broker cleanup was signed for, which the ledger refuses for a lease another tenant
+    /// holds. An authority purge from the worker's own ledger has none.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
+        self.ledger.cleanup(request, tenant, |state| self.teardown(state)).await
     }
 
     async fn teardown(&self, state: CleanupState) -> Result<(), SpaceProviderError> {
@@ -103,7 +108,8 @@ impl SpaceProvider {
     }
 
     /// Deletes every sandbox this worker owns, which is how a restart reclaims what a
-    /// crashed run left behind. Returns how many it deleted.
+    /// crashed run left behind, and records each deleted lease gone so the broker learns
+    /// it was lost. Returns how many it deleted.
     pub async fn recover(&self) -> Result<usize, SpaceProviderError> {
         let mut count = 0;
         let states = self.ledger.try_states().await?;
@@ -113,11 +119,16 @@ impl SpaceProvider {
                     && sandbox.metadata_text("sandbox_lease") == Some(state.identity.lease_id.as_str())
                     && state.phase != AttemptPhase::Cleaned
             });
-            for state in attempts {
+            for state in attempts.clone() {
                 let receipt = Self::receipt(&sandbox.id, &state.identity.lease_id);
                 self.ledger.record_backend_receipt(&state.identity, receipt).await?;
             }
             self.destroy(&sandbox.id).await?;
+            for state in attempts {
+                self.ledger
+                    .record_lease_lost(&state.identity.lease_id, LostBackend::Gone)
+                    .await?;
+            }
             count += 1;
         }
         self.registry.lock().await.active.clear();

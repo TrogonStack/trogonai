@@ -1,0 +1,64 @@
+edition = "2024";
+
+package trogonai.files.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// ProviderFileRef names one file at a provider, as seen through the
+// installation that received it. Identity fields form the FileImportId;
+// locator fields only help the fetcher reach the file and are excluded from
+// the id, because they can change while the file stays the same (ADR#0108,
+// section 2).
+message ProviderFileRef {
+  oneof kind {
+    option (buf.validate.oneof).required = true;
+
+    SlackFileRef slack_file = 1;
+    GitHubReleaseAssetRef github_release_asset = 2;
+  }
+}
+
+// A Slack file, identified by the receiving team and the file id.
+message SlackFileRef {
+  // Identity: the Slack team that received the file.
+  string team_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 128
+  ];
+  // Identity: the Slack file id.
+  string file_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 128
+  ];
+  // Identity, optional: a provider revision for content replaced under a
+  // stable id. A different revision is a different import.
+  string provider_revision = 3 [(buf.validate.field).string.max_len = 128];
+}
+
+// A GitHub release asset, identified by the receiving App installation, the
+// repository id and the asset id.
+message GitHubReleaseAssetRef {
+  // Identity: the GitHub App installation that received the asset.
+  uint64 installation_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Identity: the repository id, stable across renames.
+  uint64 repository_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Identity: the release asset id.
+  uint64 asset_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Locator: the repository owner login, needed to build the asset path.
+  string owner = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 128
+  ];
+  // Locator: the repository name, needed to build the asset path.
+  string repo = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1,
+    (buf.validate.field).string.max_len = 128
+  ];
+  // Identity, optional: a provider revision for content replaced under a
+  // stable id. A different revision is a different import.
+  string provider_revision = 6 [(buf.validate.field).string.max_len = 128];
+}

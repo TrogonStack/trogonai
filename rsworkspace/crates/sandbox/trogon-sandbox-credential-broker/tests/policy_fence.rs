@@ -110,6 +110,10 @@ fn refusals_and_errors_explain_themselves() -> Result<(), Box<dyn Error>> {
         "revision 2 is not newer than the committed revision 3"
     );
     assert_eq!(
+        PolicyStoreError::NotCommitted.to_string(),
+        "the lease has no committed policy to change"
+    );
+    assert_eq!(
         PolicyStoreError::Contended.to_string(),
         "the committed policy for the lease kept changing; giving up"
     );
@@ -179,7 +183,13 @@ async fn the_in_memory_writer_bumps_the_revision_only_when_the_set_changes() -> 
     assert_eq!(policies.commit(&t, &lease(), set(&["a", "b"])).await?, 2);
     let committed = policies.committed(&t, &lease()).await?.ok_or("committed")?;
     assert_eq!(committed.revision, 2);
+    assert_eq!(policies.amend(&t, &lease(), set(&["c"])).await?, 3);
     policies.revoke(&t, &lease()).await?;
+    assert_eq!(policies.committed(&t, &lease()).await?, None);
+    assert!(matches!(
+        policies.amend(&t, &lease(), set(&["a"])).await,
+        Err(PolicyStoreError::NotCommitted)
+    ));
     assert_eq!(policies.committed(&t, &lease()).await?, None);
     assert_eq!(policies.commit(&t, &lease(), set(&["a"])).await?, 1);
     Ok(())

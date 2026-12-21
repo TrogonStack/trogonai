@@ -12,6 +12,7 @@ pub struct BrokerMetrics {
     pub locality_hit_total: IntCounterVec,
     pub digest_pin_mismatch_total: IntCounter,
     pub unsettled_freezes: IntGauge,
+    pub lost_lease_reports_total: IntCounterVec,
 }
 
 impl BrokerMetrics {
@@ -57,6 +58,15 @@ impl BrokerMetrics {
         )?;
         registry.register(Box::new(unsettled_freezes.clone()))?;
 
+        let lost_lease_reports_total = IntCounterVec::new(
+            Opts::new(
+                "sandbox_broker_lost_lease_reports_total",
+                "Attempts workers reported lost, by the broker's answer",
+            ),
+            &["outcome"],
+        )?;
+        registry.register(Box::new(lost_lease_reports_total.clone()))?;
+
         Ok(Self {
             registry,
             lease_dispatch_total,
@@ -64,6 +74,7 @@ impl BrokerMetrics {
             locality_hit_total,
             digest_pin_mismatch_total,
             unsettled_freezes,
+            lost_lease_reports_total,
         })
     }
 
@@ -80,6 +91,16 @@ impl BrokerMetrics {
         self.lease_dispatch_total
             .with_label_values(&[tenant, provider, outcome])
             .inc();
+    }
+
+    pub fn record_lost_lease_report(&self, outcome: trogon_sandbox_contract::LostLeaseOutcome) {
+        let outcome = match outcome {
+            trogon_sandbox_contract::LostLeaseOutcome::Releasing => "releasing",
+            trogon_sandbox_contract::LostLeaseOutcome::Ended => "ended",
+            trogon_sandbox_contract::LostLeaseOutcome::Unknown => "unknown",
+            trogon_sandbox_contract::LostLeaseOutcome::Retry => "retry",
+        };
+        self.lost_lease_reports_total.with_label_values(&[outcome]).inc();
     }
 
     pub fn inc_active_leases(&self, tenant: &str) {

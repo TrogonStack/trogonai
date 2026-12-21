@@ -1,0 +1,36 @@
+diff --git a/tests/fixtures/optimizer/simplify.sql b/tests/fixtures/optimizer/simplify.sql
+index 20db9565f297984db6113df1f3a0ea572adf2905..687d196cb9bb6fffe54734fb0fbbdb7d2317d724 100644
+--- a/tests/fixtures/optimizer/simplify.sql
++++ b/tests/fixtures/optimizer/simplify.sql
+@@ -1031,6 +1031,15 @@ x < 1;
+ x < 1 OR x <= 1;
+ x <= 1;
+ 
++1 >= x AND x < 1;
++x < 1;
++
++1 >= x OR x < 1;
++x <= 1;
++
++NOT x > 1.50 AND x < 1.5;
++x < 1.5;
++
+ x > 1 AND x > 2;
+ x > 2;
+ 
+@@ -1061,6 +1070,15 @@ x > 1;
+ x > 1 OR x >= 1;
+ x >= 1;
+ 
++1 <= x AND x > 1;
++x > 1;
++
++1 <= x OR x > 1;
++x >= 1;
++
++NOT x < CAST('2024-01-01' AS DATE) OR x > CAST('2024-01-01' AS DATE);
++x >= CAST('2024-01-01' AS DATE);
++
+ x > 1 AND x >= 2;
+ x >= 2;
+ 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use admin_support::{tenant, unauthorized};
-use common::{MockBus, TestResult, client_replying, lease_id};
+use common::{MockBus, Reply, TestResult, client_replying, lease_id};
 use trogon_sandbox_client::ClientError;
 use trogon_sandbox_contract::{
     GetLeaseByNameResponse, GetSandboxDomainResponse, LeaseCreation, LeaseError, LeaseGranted, LeaseId, LeaseName,
@@ -42,6 +42,31 @@ async fn fork_returns_the_granted_lease() -> TestResult {
     assert_eq!(sent.subject, subjects::LEASE_FORK_REQUEST);
     assert_eq!(sent.timeout, Duration::from_secs(30));
     assert_eq!(sent.json()?["idempotency_key"], "fork-key-1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn fork_asks_again_while_the_fork_launches() -> TestResult {
+    let granted = granted();
+    let bus = MockBus::scripted(vec![
+        Reply::json(&LeaseResponse::Denied(LeaseError::LeaseLaunching {
+            lease_id: granted.lease_id.clone(),
+            retry_after_ms: 10,
+        }))?,
+        Reply::json(&LeaseResponse::Granted(granted.clone()))?,
+    ]);
+    let log = bus.log();
+    let forked = bus
+        .into_client()
+        .fork(tenant()?, &LeaseId::new("lease-source"), 300, "fork-key-1".into())
+        .await?;
+    assert_eq!(forked.lease_id, granted.lease_id);
+    let sent = log.all();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[0].payload, sent[1].payload,
+        "the repeat keeps the fork's idempotency key"
+    );
     Ok(())
 }
 

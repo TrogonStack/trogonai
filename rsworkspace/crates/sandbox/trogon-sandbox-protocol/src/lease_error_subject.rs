@@ -27,8 +27,10 @@ impl LeaseErrorSubject for LeaseError {
             | Self::SourceLeaseNotRunning { lease_id }
             | Self::LeaseNotFound { lease_id }
             | Self::LeaseNotRunning { lease_id }
+            | Self::IdempotencyKeyLeaseEnded { lease_id }
             | Self::SuspendUnsupported { lease_id, .. }
             | Self::LeaseWaking { lease_id, .. }
+            | Self::LeaseLaunching { lease_id, .. }
             | Self::SuspendArtifactLost { lease_id }
             | Self::SnapshotsDisabled { lease_id } => Some(lease_id),
             _ => None,

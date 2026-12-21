@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Test the Protobuf approval policy"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+exec mise run --skip-tools check:proto-approval

@@ -25,7 +25,7 @@ pub(crate) async fn serve_lease(
         Ok(dispatch) => {
             let emitter = NatsLifecycleEmitter::new(client.clone(), &dispatch.lease_id);
             match grants
-                .get_or_launch(&dispatch.lease_id, || provider.launch(&emitter, &dispatch))
+                .get_or_launch(&dispatch.lease_id, || provider.launch(&emitter, &dispatch, None))
                 .await
             {
                 Ok(lease) => ProviderDispatchReply::Granted(lease),

@@ -13,6 +13,8 @@ pub enum UnsealError {
     NotOpened(#[source] Arc<nkeys::error::Error>),
     #[error("opened value is not UTF-8")]
     NotUtf8,
+    #[error("opened static credential attestation has an invalid frame")]
+    StaticVersionFrame,
     #[error("opened value is empty")]
     Empty,
 }

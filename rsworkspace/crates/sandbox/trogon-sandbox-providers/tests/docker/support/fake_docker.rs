@@ -32,6 +32,8 @@ pub const FAIL_WAIT: &str = "fail-wait";
 pub const EMPTY_WAIT: &str = "empty-wait";
 pub const NO_STATE: &str = "no-state";
 pub const FAIL_RESTORE: &str = "fail-restore";
+/// Images under this prefix are absent from the daemon until something pulls them.
+pub const UNPULLED_IMAGE_PREFIX: &str = "unpulled/";
 /// The repository name an import fails for.
 pub const FAIL_IMPORT_REPO: &str = "fail-import";
 /// The label key listing fails for.
@@ -61,9 +63,11 @@ struct Container {
 
 #[derive(Default)]
 struct State {
+    data_root: PathBuf,
     containers: BTreeMap<String, Container>,
     requests: Vec<RecordedRequest>,
     checkpoints: Vec<String>,
+    pulled: Vec<String>,
     fail_sidecars: bool,
     fail_sidecar_rules: bool,
     fail_kills: bool,
@@ -113,7 +117,10 @@ impl FakeDocker {
         let dir = tempfile::tempdir()?;
         let socket_path = dir.path().join("docker.sock");
         let listener = UnixListener::bind(&socket_path)?;
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            data_root: dir.path().to_owned(),
+            ..State::default()
+        }));
         let served = Arc::clone(&state);
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -181,7 +188,13 @@ impl FakeDocker {
         lock(&self.state).fail_creates = true;
     }
 
-    /// Bodies of the `containers/create` requests, in arrival order, with the `name` query.
+    /// The images pulled so far, in arrival order.
+    pub fn pulled_images(&self) -> Vec<String> {
+        lock(&self.state).pulled.clone()
+    }
+
+    /// Bodies of the `containers/create` requests, in arrival order, with the `name` query. The engine's CPU limit
+    /// probe, which names an image that cannot exist, is left out.
     pub fn create_requests(&self) -> Vec<(String, Value)> {
         self.requests_matching("/containers/create")
             .into_iter()
@@ -189,6 +202,7 @@ impl FakeDocker {
                 let name = request.target.split("name=").nth(1).unwrap_or_default().to_string();
                 (name, serde_json::from_str(&request.body).unwrap_or(Value::Null))
             })
+            .filter(|(_, body)| !cannot_exist(body["Image"].as_str().unwrap_or_default()))
             .collect()
     }
 
@@ -244,7 +258,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
     });
 
     let path = parts.uri.path();
-    let path = match path.strip_prefix("/v") {
+    let path = match path.strip_prefix("/v1.") {
         Some(rest) => rest.find('/').map_or("", |index| &rest[index..]),
         None => path,
     };
@@ -259,7 +273,19 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
 
     match (&parts.method, segments.as_slice()) {
-        (&Method::GET, ["info"]) => json_reply(StatusCode::OK, &json!({ "ExperimentalBuild": true })),
+        (&Method::GET, ["images", rest @ .., "json"]) if !rest.is_empty() => {
+            let image = rest.join("/");
+            if image.starts_with(UNPULLED_IMAGE_PREFIX) && !lock(&state).pulled.contains(&image) {
+                error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"))
+            } else {
+                json_reply(StatusCode::OK, &json!({ "Id": "sha256:present" }))
+            }
+        }
+        (&Method::GET, ["version"]) => json_reply(StatusCode::OK, &json!({ "ApiVersion": "1.47" })),
+        (&Method::GET, ["info"]) => json_reply(
+            StatusCode::OK,
+            &json!({ "ExperimentalBuild": true, "DockerRootDir": lock(&state).data_root }),
+        ),
         (&Method::POST, ["containers", "create"]) => create(&state, &query_value("name"), &body),
         (&Method::GET, ["containers", "json"]) => list(&state, &query_value("filters")),
         (&Method::GET, ["containers", id, "json"]) => inspect(&state, id),
@@ -271,9 +297,24 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
         (&Method::POST, ["containers", id, "checkpoints"]) => create_checkpoint(&state, id, &body),
         (&Method::GET, ["containers", id, "checkpoints"]) => list_checkpoints(&state, id),
         (&Method::POST, ["commit"]) => commit(&query_value("container")),
+        (&Method::POST, ["images", "create"]) if !query_value("fromImage").is_empty() => {
+            lock(&state).pulled.push(query_value("fromImage"));
+            reply(
+                StatusCode::OK,
+                "{\"status\":\"Pulling\"}\r\n{\"status\":\"Downloaded\"}\r\n",
+            )
+        }
         (&Method::POST, ["images", "create"]) => import(&query_value("repo")),
         _ => error_reply(StatusCode::NOT_FOUND, "no such route"),
     }
+}
+
+/// An image on the reserved `.invalid` domain, which no registry can serve, as the engine's CPU limit probe names.
+fn cannot_exist(image: &str) -> bool {
+    image
+        .split('/')
+        .next()
+        .is_some_and(|registry| registry.ends_with(".invalid"))
 }
 
 fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>> {
@@ -286,6 +327,9 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create refused");
     }
     let config: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    if let Some(image) = config["Image"].as_str().filter(|image| cannot_exist(image)) {
+        return error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"));
+    }
     let labels = config["Labels"]
         .as_object()
         .map(|labels| {
@@ -299,7 +343,15 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
         .as_object()
         .map(|ports| ports.keys().cloned().collect())
         .unwrap_or_default();
-    let id = format!("id-{name}");
+    let id = match name {
+        "restored" => "a".repeat(64),
+        FAIL_RESTORE => "b".repeat(64),
+        _ => format!("id-{name}"),
+    };
+    let parent = lock(state).data_root.join("containers").join(&id).join("checkpoints");
+    if std::fs::create_dir_all(parent).is_err() {
+        return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create container directory failed");
+    }
     lock(state).containers.insert(
         id.clone(),
         Container {
@@ -316,6 +368,18 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
 
 fn start(state: &Mutex<State>, id: &str, checkpoint: &str) -> Response<Full<Bytes>> {
     let mut state = lock(state);
+    if !checkpoint.is_empty() {
+        let image = state
+            .data_root
+            .join("containers")
+            .join(id)
+            .join("checkpoints")
+            .join(checkpoint)
+            .join("inventory.img");
+        if std::fs::read(image).as_deref().ok() != Some(b"mock process image".as_slice()) {
+            return error_reply(StatusCode::NOT_FOUND, "checkpoint image missing");
+        }
+    }
     let fail_sidecar_rules = state.fail_sidecar_rules;
     let Some(container) = state.containers.get_mut(id) else {
         return error_reply(StatusCode::NOT_FOUND, "no such container");
@@ -477,6 +541,13 @@ fn create_checkpoint(state: &Mutex<State>, id: &str, body: &str) -> Response<Ful
     }
     let options: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     if let Some(name) = options["CheckpointID"].as_str() {
+        let path = PathBuf::from(options["CheckpointDir"].as_str().unwrap_or("")).join(name);
+        if std::fs::create_dir_all(&path)
+            .and_then(|()| std::fs::write(path.join("inventory.img"), b"mock process image"))
+            .is_err()
+        {
+            return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create checkpoint image failed");
+        }
         state.checkpoints.push(name.to_string());
     }
     reply(StatusCode::CREATED, Bytes::new())

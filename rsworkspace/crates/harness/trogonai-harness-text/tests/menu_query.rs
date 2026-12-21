@@ -1,4 +1,7 @@
 //! Shared menu matching policy acceptance.
+use std::hint::black_box;
+use std::time::Instant;
+
 use trogonai_harness_text::menu_query::{Field, Query, Tier, filter_floor};
 
 #[test]
@@ -74,7 +77,6 @@ fn literal_floor_hides_near_misses_without_changing_base_order() {
 
 #[test]
 fn long_paste_workload_remains_bounded_as_query_bytes_grow() {
-    use std::{hint::black_box, time::Instant};
     for bytes in [128, 4_096, 131_072, 1_048_576] {
         let paste = "a".repeat(bytes);
         let fields = [

@@ -6,6 +6,8 @@ use crate::ServeDomainError;
 /// The worker loop or one request it served failed.
 #[derive(Debug, thiserror::Error)]
 pub enum KubeVirtWorkerError {
+    #[error("the dispatch ledger belongs to a different worker")]
+    WorkerMismatch,
     #[error("subscribing failed: {0}")]
     Subscribe(#[from] SubscribeError),
     #[error("unsubscribing failed: {0}")]

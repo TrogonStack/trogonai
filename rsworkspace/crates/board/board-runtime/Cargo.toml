@@ -1,0 +1,68 @@
+[package]
+name = "board-runtime"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["trogon-nats/test-support"]
+
+[dependencies]
+board-domain = { workspace = true }
+trogonai-proto = { workspace = true, features = ["board", "board-issues", "decider", "files", "tenants"] }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
+async-trait = { workspace = true }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+ulid = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+getrandom = { workspace = true }
+futures-util = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+
+jsonschema = { workspace = true }
+
+reqwest = { workspace = true }
+url = { workspace = true }
+
+trogon-scheduler = { workspace = true }
+trogon-scheduler-domain = { workspace = true }
+trogon-files-domain = { workspace = true }
+chrono = { workspace = true }
+
+ipnet = { workspace = true }
+
+trogon-std.workspace = true
+trogon-nats.workspace = true
+trogon-audit.workspace = true
+uuid = { workspace = true, features = ["v5"] }
+
+[dev-dependencies]
+# The crate's own tests need `test-support`, so `cargo test -p board-runtime` works on its own.
+board-runtime = { path = ".", features = ["test-support"] }
+tempfile = { workspace = true }
+trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-nats-server = { workspace = true }
+trogon-files-service = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

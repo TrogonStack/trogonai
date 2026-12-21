@@ -29,6 +29,8 @@ pub(super) enum OperationCleanupError {
     IntentRecordingLost,
     #[error("worker did not confirm the exact owned allocation was absent")]
     WorkerUnconfirmed,
+    #[error("worker refused the owned allocation cleanup ({code}): {message}")]
+    WorkerRefused { code: String, message: String },
     #[error("owned allocation changed before cleanup bookkeeping")]
     BookkeepingChanged,
     #[error("owned allocation changed while sealing its release")]
@@ -49,6 +51,8 @@ pub(super) enum OperationCleanupError {
     Bus { message: String },
     #[error("{message}")]
     SnapshotPin { message: String },
+    #[error("credential policy revoke: {0}")]
+    CredentialPolicyRevoke(#[from] trogon_sandbox_credential_broker::PolicyStoreError),
     #[error(transparent)]
     SandboxId(#[from] SandboxIdError),
     #[error(transparent)]

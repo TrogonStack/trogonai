@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +21,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
 
 mod command_readiness_support;
+mod image_support;
 mod targeted_process_support;
 
 use command_readiness_support::{
@@ -29,7 +31,7 @@ use command_readiness_support::{
 use targeted_process_support::{IMAGE, Native, Nats, fresh_id};
 
 const WAIT: Duration = Duration::from_secs(15);
-const ROOT_CONTROL: &str = r#"const fs=require('node:fs');const s=fs.readFileSync('/proc/self/status','utf8');const c=s.match(/^CapEff:\s*([0-9a-f]+)$/m);if(!c)throw Error('capability status absent');process.stdout.write(JSON.stringify({uid:process.getuid(),ptrace:(BigInt('0x'+c[1])&(1n<<19n))!==0n}));"#;
+const ROOT_CONTROL: &str = r#"import fs from 'node:fs';const s=fs.readFileSync('/proc/self/status','utf8');const c=s.match(/^CapEff:\s*([0-9a-f]+)$/m);if(!c)throw Error('capability status absent');process.stdout.write(JSON.stringify({uid:process.getuid(),ptrace:(BigInt('0x'+c[1])&(1n<<19n))!==0n}));"#;
 const EFFECT: &str = "/tmp/readiness-forbidden-effect";
 const TENANT: &str = "readiness-tenant";
 const FOREIGN_TENANT: &str = "foreign-readiness-tenant";
@@ -267,7 +269,7 @@ async fn allocate(
 
 fn command(lease: &Lease, code: &str, strong: bool, key: &str) -> anyhow::Result<RunCommandRequest> {
     Ok(serde_json::from_value(json!({
-        "lease_id":lease.dispatch.lease_id, "command":["node","-e",code],
+        "lease_id":lease.dispatch.lease_id, "command":["node","--input-type=module","-e",code],
         "cwd":"/tmp", "run_as_user":"root", "detached":true, "stdin":"closed",
         "launch_key":if strong { Some(key) } else { None }, "require_launch_cancellation":strong,
         "timeout_seconds":10,
@@ -319,7 +321,7 @@ async fn completed(
 
 async fn no_effect(nats: &Nats, signer: &DispatchSigner, lease: &Lease) -> anyhow::Result<()> {
     let code = format!(
-        "process.stdout.write(String(require('node:fs').existsSync({})))",
+        "import fs from 'node:fs';process.stdout.write(String(fs.existsSync({})))",
         serde_json::to_string(EFFECT)?
     );
     let output = completed(nats, signer, lease, &command(lease, &code, false, "")?).await?;
@@ -413,7 +415,7 @@ fn targeted_heartbeat(heartbeat: &WorkerHeartbeat) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached Node22, nats-server and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached Node22 and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elevated_ordinary_work()
 -> anyhow::Result<()> {
     let supervisor = Supervisor::configured()?;
@@ -425,7 +427,7 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker_with_supervisor(
         &nats,
         &directory.path().join("worker"),
@@ -494,7 +496,7 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
             let observed: Value = serde_json::from_slice(&output.stdout)?;
             ensure!(observed["uid"] == 0 && observed["ptrace"] == elevated, "actual uid0/effective capability control failed");
             if elevated {
-                let forbidden = format!("require('node:fs').writeFileSync({},'forbidden')", serde_json::to_string(EFFECT)?);
+                let forbidden = format!("import fs from 'node:fs';fs.writeFileSync({},'forbidden')", serde_json::to_string(EFFECT)?);
                 let response: RunCommandResponse = rpc(&nats, &signer, lease, "run_command",
                     &command(lease, &forbidden, true, "elevated-strong-refusal")?).await?;
                 ensure!(matches!(response, RunCommandResponse::Denied(_)), "elevated ordinary lease accepted strong custody");
@@ -517,7 +519,7 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
             "privileged lease must remain refused before allocation");
         ensure!(native.owned().await? == before, "privileged preallocation refusal changed owned native allocations");
         report["privileged_preallocation_refused"] = true.into();
-        let forbidden = format!("require('node:fs').writeFileSync({},'foreign')", serde_json::to_string(EFFECT)?);
+        let forbidden = format!("import fs from 'node:fs';fs.writeFileSync({},'foreign')", serde_json::to_string(EFFECT)?);
         let foreign_request = command(safe, &forbidden, true, "foreign-scope-refusal")?;
         let route = subject(safe, "run_command");
         for (variant, expected) in [

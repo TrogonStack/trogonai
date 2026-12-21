@@ -24,7 +24,7 @@ pub async fn launch(
     register_fence_file(args.dispatch_fence_file.as_deref());
     check_runtime(&args.runtime)?;
     let max_vcpus = args.max_vcpus.min(args.plan.max_vcpus());
-    let nats = nats_connect::connect(&args.nats_url).await?;
+    let nats = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     let js = jetstream::new(nats.clone());
     let config = VercelConfig::new(
         args.api_url.clone(),
@@ -43,9 +43,14 @@ pub async fn launch(
     ));
     let worker_id = match &args.dispatch_ledger_file {
         Some(path) => {
-            let ledger = Arc::new(AttemptLedger::open(path, ProviderKind::Vercel, None)?);
+            let ledger = Arc::new(AttemptLedger::open_for_adoption(path, ProviderKind::Vercel, None)?);
             let worker_id = ledger.worker_id().clone();
             vercel.configure_dispatch_ledger(ledger)?;
+            let adopted = vercel.recover_dispatch().await?;
+            info!(
+                adopted = adopted.len(),
+                "adopted the sandboxes the dispatch ledger still serves"
+            );
             worker_id
         }
         None => WorkerId::new(uuid::Uuid::new_v4().simple().to_string())?,

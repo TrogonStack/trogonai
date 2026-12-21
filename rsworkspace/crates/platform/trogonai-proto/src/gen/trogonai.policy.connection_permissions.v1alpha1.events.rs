@@ -352,8 +352,6 @@ pub mod connection_permission_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::connection_permission_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::connection_permission_event::Event as EventView;
 }
 /// Genesis, written under NoStream, fixes the subject for this history. The
 /// admitted origin and exact initial policy remain immutable receipt evidence

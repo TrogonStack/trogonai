@@ -21,7 +21,7 @@ use std::time::Duration;
 ///
 /// Extension calls (`_vendor/...` requests and notifications) have no fixed
 /// shape, so they are routed by the `sessionId` member of their params, the
-/// way fx names the session of its `_libtrogonai/tool_call` and
+/// way trogonai-agent names the session of its `_libtrogonai/tool_call` and
 /// `_libtrogonai/hook`. They go out on `client.ext.{method}` with the method
 /// name exactly as the agent sent it, and a request's answer comes back to
 /// the agent. One without a `sessionId` is refused with invalid params:

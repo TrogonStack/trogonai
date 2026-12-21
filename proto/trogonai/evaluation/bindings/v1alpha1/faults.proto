@@ -86,3 +86,13 @@ message EvaluationFindingMatchesWithheldVocabularyError {
     visibility: VISIBILITY_PUBLIC
   };
 }
+
+message EvaluationCitationNotFoundError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "evaluation.bindings"
+    reason: "EVALUATION_CITATION_NOT_FOUND"
+    message: "A citation quotes text the evaluated run does not contain at the cited location."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}

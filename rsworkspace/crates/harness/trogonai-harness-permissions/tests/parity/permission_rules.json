@@ -1,0 +1,1043 @@
+{
+  "unit": "permission_rules",
+  "generator": "cargo xtask parity-fixtures permission_rules; regenerate conformance fixtures rather than editing them by hand",
+  "source_commit": "d6c7b89d7fdea00c56a94fba62c228421ae067ff",
+  "source_toolchain_version": "0.16.0",
+  "cases": [
+    {
+      "function": "permissionNameForTool",
+      "input": "read_file",
+      "output": "read"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "write_file",
+      "output": "edit"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "edit_file",
+      "output": "edit"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "glob_files",
+      "output": "glob"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "grep_files",
+      "output": "grep"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "run_command",
+      "output": "bash"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "web_fetch",
+      "output": "web_fetch"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "web_search",
+      "output": "web_search"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "skill",
+      "output": "skill"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "install_skill",
+      "output": "skill"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "shell",
+      "output": "shell"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "terminal",
+      "output": "terminal"
+    },
+    {
+      "function": "permissionNameForTool",
+      "input": "mcp_lookup",
+      "output": "mcp_lookup"
+    },
+    {
+      "function": "isFilesystemMutationTool",
+      "input": "write_file",
+      "output_bool": true
+    },
+    {
+      "function": "isFilesystemMutationTool",
+      "input": "edit_file",
+      "output_bool": true
+    },
+    {
+      "function": "isFilesystemMutationTool",
+      "input": "read_file",
+      "output_bool": false
+    },
+    {
+      "function": "isFilesystemMutationTool",
+      "input": "run_command",
+      "output_bool": false
+    },
+    {
+      "function": "isFilesystemMutationTool",
+      "input": "write",
+      "output_bool": false
+    },
+    {
+      "function": "isFilesystemMutationTool",
+      "input": "edit",
+      "output_bool": false
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "ask",
+      "rules": [],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "*",
+          "pattern": "*",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output": "deny"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "none",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "allow"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output": "deny"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*.rs",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "notes.md",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*.rs",
+          "action": "allow"
+        }
+      ],
+      "output": "deny"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*.rs",
+          "action": "allow"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output": "deny"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "read",
+      "pattern": "/work/src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "read",
+          "pattern": "/work/**",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "read",
+      "pattern": "/work",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "read",
+          "pattern": "/work/**",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "read",
+      "pattern": "/other/src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "read",
+          "pattern": "/work/**",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "read",
+      "pattern": "/workspace",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "read",
+          "pattern": "/work/**",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "git status",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git status",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "git status --short",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git status",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "git status",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git *",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "git",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git *",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "npm test",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git *",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "git status",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git *",
+          "action": "deny"
+        }
+      ],
+      "output": "deny"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "echo 'hello'",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "echo *",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "echo hello",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "echo *",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "FOO=1 echo hi",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "echo *",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "bash",
+      "pattern": "echo 'unterminated",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "echo *",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "domain:example.com",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "allow"
+        }
+      ],
+      "output": "allow"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "domain:other.test",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "example.com",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "*.example.com",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "*.example.com",
+          "action": "allow"
+        },
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "deny"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "domain:example.com",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "*.example.com",
+          "action": "allow"
+        },
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "deny"
+        }
+      ],
+      "output": "deny"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "domain:example.com",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:Example.com",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "web_fetch",
+      "pattern": "domain:example.com",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "*",
+          "pattern": "*",
+          "action": "allow"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "ruleDecisionForPermissionPattern",
+      "permission": "edit",
+      "pattern": "src/main.rs",
+      "fallback": "ask",
+      "rules": [
+        {
+          "permission": "write_file",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output": "ask"
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "allow"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "allow"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "edit",
+          "pattern": "*.rs",
+          "action": "allow"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "edit",
+          "pattern": "src/main.rs",
+          "action": "ask"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "read",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "edit",
+      "rules": [
+        {
+          "permission": "*",
+          "pattern": "*",
+          "action": "allow"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForPermission",
+      "permission": "web_fetch",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "write_file",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "edit_file",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "read_file",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "write_file",
+      "rules": [
+        {
+          "permission": "write_file",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "edit_file",
+      "rules": [
+        {
+          "permission": "write_file",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "write_file",
+      "rules": [
+        {
+          "permission": "edit_file",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "web_fetch",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "run_command",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "*",
+          "action": "deny"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "rulesDenyAllTargetsForTool",
+      "tool": "run_command",
+      "rules": [
+        {
+          "permission": "bash",
+          "pattern": "git *",
+          "action": "allow"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "webFetchRuleWarningCount",
+      "rules": [],
+      "output_count": 0
+    },
+    {
+      "function": "webFetchRuleWarningCount",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "allow"
+        }
+      ],
+      "output_count": 0
+    },
+    {
+      "function": "webFetchRuleWarningCount",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "*.example.com",
+          "action": "allow"
+        },
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:example.com",
+          "action": "deny"
+        }
+      ],
+      "output_count": 1
+    },
+    {
+      "function": "webFetchRuleWarningCount",
+      "rules": [
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:Example.com",
+          "action": "allow"
+        }
+      ],
+      "output_count": 1
+    },
+    {
+      "function": "webFetchRuleWarningCount",
+      "rules": [
+        {
+          "permission": "edit",
+          "pattern": "*",
+          "action": "deny"
+        },
+        {
+          "permission": "web_fetch",
+          "pattern": "domain:",
+          "action": "allow"
+        },
+        {
+          "permission": "web_fetch",
+          "pattern": "not-a-domain",
+          "action": "ask"
+        }
+      ],
+      "output_count": 2
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/w::git status",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "git status"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/elsewhere::git status",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "git status"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/w::git status --short",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "git status"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/w::printf '*?'",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "printf '*?'"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/w::printf 'file?'",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "printf '*?'"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/w::rm -rf build",
+      "tool": "run_command",
+      "grants": [
+        {
+          "tool_name": "bash",
+          "target_path": "@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/work/src/main.rs",
+      "tool": "write_file",
+      "grants": [
+        {
+          "tool_name": "edit",
+          "target_path": "/work/**"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/other/src/main.rs",
+      "tool": "write_file",
+      "grants": [
+        {
+          "tool_name": "edit",
+          "target_path": "/work/**"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "/work/src/main.rs",
+      "tool": "read_file",
+      "grants": [
+        {
+          "tool_name": "edit",
+          "target_path": "/work/**"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "domain:example.com",
+      "tool": "web_fetch",
+      "grants": [
+        {
+          "tool_name": "web_fetch",
+          "target_path": "domain:example.com"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "domain:other.test",
+      "tool": "web_fetch",
+      "grants": [
+        {
+          "tool_name": "web_fetch",
+          "target_path": "domain:example.com"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "example.com",
+      "tool": "web_fetch",
+      "grants": [
+        {
+          "tool_name": "web_fetch",
+          "target_path": "domain:example.com"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "domain:example.com",
+      "tool": "web_fetch",
+      "grants": [
+        {
+          "tool_name": "*",
+          "target_path": "*"
+        }
+      ],
+      "output_bool": false
+    },
+    {
+      "function": "sessionGrantAllowed",
+      "pattern": "src/main.rs",
+      "tool": "write_file",
+      "grants": [
+        {
+          "tool_name": "*",
+          "target_path": "*"
+        }
+      ],
+      "output_bool": true
+    },
+    {
+      "function": "patternForSessionGrantMatch",
+      "pattern": "/w::git status",
+      "tool": "run_command",
+      "output": "git status"
+    },
+    {
+      "function": "patternForSessionGrantMatch",
+      "pattern": "git status",
+      "tool": "run_command",
+      "output": "git status"
+    },
+    {
+      "function": "patternForSessionGrantMatch",
+      "pattern": "@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build",
+      "tool": "run_command",
+      "output": "@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build"
+    },
+    {
+      "function": "patternForSessionGrantMatch",
+      "pattern": "/w::@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build",
+      "tool": "run_command",
+      "output": "@trogonai-terminal-env:user:9:/bin/zsh::rm -rf build"
+    },
+    {
+      "function": "patternForSessionGrantMatch",
+      "pattern": "/work/src/main.rs",
+      "tool": "write_file",
+      "output": "/work/src/main.rs"
+    },
+    {
+      "function": "patternForSessionGrantMatch",
+      "pattern": "domain:example.com",
+      "tool": "web_fetch",
+      "output": "domain:example.com"
+    }
+  ]
+}

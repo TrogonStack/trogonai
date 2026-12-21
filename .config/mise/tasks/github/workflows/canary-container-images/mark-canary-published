@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="Mark the resolved canary commit as published through a commit status"
+set -euo pipefail
+
+: "${CANARY_SHA:?CANARY_SHA is required}"
+: "${GITHUB_TOKEN:?GITHUB_TOKEN is required}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${TARGET_URL:?TARGET_URL is required}"
+
+if [[ ! "$CANARY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "CANARY_SHA must be a 40-character lowercase commit SHA" >&2
+    exit 1
+fi
+
+gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${CANARY_SHA}" \
+    --raw-field state=success \
+    --raw-field context=canary/published \
+    --raw-field "target_url=${TARGET_URL}"

@@ -1,45 +1,78 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { RouterProvider } from '@tanstack/react-router';
+import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 
-import { createFakeBackend } from './fake-backend';
-import { TenantCustodyClientProvider } from './features/custody/context';
-import { EnvironmentsClientProvider } from './features/environments/context';
-import { SourcesClientProvider } from './features/gateway-sources/context';
-import { HierarchyClientProvider } from './features/hierarchy/context';
-import { ProjectsClientProvider } from './features/projects/context';
-import { ProviderConnectionsClientProvider } from './features/provider-connections/context';
-import { SchedulesClientProvider } from './features/schedules/context';
-import { SecretsClientProvider } from './features/secrets/context';
-import { getRouter } from './router';
+import { ConsoleSession } from './components/console-session';
+import { isDashboardPath } from './lib/dashboard-path';
 
-const queryClient = new QueryClient();
-const backend = createFakeBackend({ latencyMs: 250 });
-const router = getRouter(queryClient);
+import './styles.css';
+
+const ProviderSettings = lazy(() => import('./features/provider-settings/provider-settings'));
+const Demo = lazy(() => import('./demo'));
+const GatewayDashboard = lazy(() => import('./features/gateway-dashboard/gateway-dashboard'));
+const AccountLauncher = lazy(() => import('./features/gateway-dashboard/account-launcher'));
+
+function marker(name: string) {
+  const entries = document.head.querySelectorAll<HTMLMetaElement>(`meta[name="${name}"]`);
+  return entries.length > 1 ? null : entries[0]?.content;
+}
+
+function App() {
+  const { pathname } = window.location;
+  const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
+  const backend = marker('trogonai-provider-backend');
+  const local = marker('trogonai-local-oauth');
+  const signIn = marker('trogonai-console-sign-in');
+  const workers = marker('trogonai-worker-access');
+  if (settings && backend === 'relay' && local === undefined && workers === undefined) {
+    if (signIn === 'trusted-proxy') return <ProviderSettings expectedSession="external" />;
+    if (signIn === 'required') {
+      return (
+        <ConsoleSession hosted>
+          <ProviderSettings expectedSession="gateway" />
+        </ConsoleSession>
+      );
+    }
+  }
+  if (
+    backend !== undefined ||
+    local !== 'openrouter' ||
+    signIn !== 'required' ||
+    (workers !== undefined && workers !== 'enabled') ||
+    (!settings && !isDashboardPath(pathname))
+  ) {
+    return (
+      <p className="p-6 text-sm" role="alert">
+        Console sign-in is not configured for this page.
+      </p>
+    );
+  }
+
+  return (
+    <ConsoleSession>
+      {settings ? (
+        <ProviderSettings local />
+      ) : pathname === '/gateway' || pathname === '/gateway/' ? (
+        <GatewayDashboard />
+      ) : pathname === '/setup' || pathname === '/setup/' ? (
+        <AccountLauncher />
+      ) : (
+        <Demo />
+      )}
+    </ConsoleSession>
+  );
+}
 
 const rootElement = document.getElementById('app')!;
-
 if (!rootElement.innerHTML) {
-  const root = ReactDOM.createRoot(rootElement);
-  root.render(
-    <QueryClientProvider client={queryClient}>
-      <ProviderConnectionsClientProvider client={backend.providerConnections}>
-        <HierarchyClientProvider client={backend.hierarchy}>
-          <ProjectsClientProvider client={backend.projects}>
-            <EnvironmentsClientProvider clients={backend.environments}>
-              <SecretsClientProvider clients={backend.secrets}>
-                <SourcesClientProvider clients={backend.gatewaySources}>
-                  <SchedulesClientProvider clients={backend.schedules}>
-                    <TenantCustodyClientProvider client={backend.keyCustody}>
-                      <RouterProvider router={router} />
-                    </TenantCustodyClientProvider>
-                  </SchedulesClientProvider>
-                </SourcesClientProvider>
-              </SecretsClientProvider>
-            </EnvironmentsClientProvider>
-          </ProjectsClientProvider>
-        </HierarchyClientProvider>
-      </ProviderConnectionsClientProvider>
-    </QueryClientProvider>,
+  ReactDOM.createRoot(rootElement).render(
+    <Suspense
+      fallback={
+        <p role="status" className="p-6 text-sm">
+          Loading Console…
+        </p>
+      }
+    >
+      <App />
+    </Suspense>,
   );
 }

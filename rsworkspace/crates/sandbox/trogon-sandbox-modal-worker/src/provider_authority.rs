@@ -10,6 +10,10 @@ fn failed(error: impl Into<ModalProviderError>) -> AuthorityHostError {
 
 #[async_trait]
 impl AuthorityHost for ModalProvider {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.dispatch_ledger().cloned()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         self.active
             .lock()

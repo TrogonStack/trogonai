@@ -9,7 +9,7 @@ use trogon_sandbox_protocol::{subjects, subscribe_verified};
 use crate::E2bWorkerProvider;
 use crate::worker::E2bWorkerError;
 use crate::worker::constants::CANCEL_OWNED;
-use crate::worker::reply::publish_json;
+use trogon_sandbox_protocol::publish_json;
 
 /// The subject a cancel-owned request for `request`'s lease must arrive on.
 pub(crate) fn owned_subject(request: &CancelOwnedLeaseRequest) -> String {

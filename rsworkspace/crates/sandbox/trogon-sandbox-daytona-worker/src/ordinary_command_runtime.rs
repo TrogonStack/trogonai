@@ -7,8 +7,10 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 
+use trogon_sandbox_contract::GuestArchitecture;
+
 use crate::constants::{BRIDGE, MAX_ARTIFACT_BYTES, MAX_BRIDGE_BYTES};
-use crate::guest_architecture::GuestArchitecture;
+use crate::guest_architecture::architecture_from_elf;
 use crate::guest_platform::GuestPlatform;
 use crate::installed_runtime::InstalledRuntime;
 use crate::ordinary_command_scripts::{CREATE_ROOT, PLATFORM_PROBE, VERIFY_RUNTIME};
@@ -56,7 +58,7 @@ impl OrdinaryCommandRuntime {
             return Err(OrdinaryCommandRuntimeError::BridgeInvalid);
         }
         Ok(Self {
-            architecture: GuestArchitecture::from_elf(&artifact)?,
+            architecture: architecture_from_elf(&artifact)?,
             artifact: artifact.into(),
             digest: pin,
             bridge_digest: Sha256Pin::of(BRIDGE.as_bytes()),
@@ -80,7 +82,7 @@ impl OrdinaryCommandRuntime {
         let root = format!("/tmp/.trogon-ordinary-{execution}-{nonce}");
         let installed = InstalledRuntime {
             helper: format!("{root}/supervisor"),
-            bridge: format!("{root}/bridge.cjs"),
+            bridge: format!("{root}/bridge.mjs"),
             root,
             digest: self.digest.clone(),
             nonce,

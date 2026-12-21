@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use async_nats::Client;
+use async_nats::jetstream;
 use async_trait::async_trait;
 use bytes::Bytes;
 
@@ -9,11 +10,13 @@ use crate::constants::FILE_TRANSFER_TIMEOUT;
 
 pub struct NatsBus {
     client: Client,
+    jetstream: jetstream::Context,
 }
 
 impl NatsBus {
     pub fn new(client: Client) -> Self {
-        Self { client }
+        let jetstream = jetstream::new(client.clone());
+        Self { client, jetstream }
     }
 }
 
@@ -55,8 +58,9 @@ impl BrokerBus for NatsBus {
     async fn publish_with_msg_id(&self, subject: &str, msg_id: &str, payload: Bytes) -> anyhow::Result<()> {
         let mut headers = async_nats::HeaderMap::new();
         headers.insert(async_nats::header::NATS_MESSAGE_ID, msg_id);
-        self.client
+        self.jetstream
             .publish_with_headers(subject.to_owned(), headers, payload)
+            .await?
             .await?;
         Ok(())
     }

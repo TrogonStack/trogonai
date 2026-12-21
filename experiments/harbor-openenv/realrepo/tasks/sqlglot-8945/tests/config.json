@@ -1,0 +1,38 @@
+{
+ "repo": "tobymao/sqlglot",
+ "pr": 8945,
+ "issue": 8944,
+ "base": "a9a587485fee5708f58056f8086d457ceb264287",
+ "merge": "8a06b18aa63de673c7ad4f2fd304d68e87438573",
+ "srcdir": "",
+ "pytest": [
+  "tests/dialects/test_presto.py"
+ ],
+ "fail_to_pass": [
+  "tests.dialects.test_presto.TestPresto::test_date_trunc_preserves_input_type"
+ ],
+ "pass_to_pass": [
+  "tests.dialects.test_presto.TestPresto::test_analyze",
+  "tests.dialects.test_presto.TestPresto::test_approx_percentile",
+  "tests.dialects.test_presto.TestPresto::test_bit_aggs",
+  "tests.dialects.test_presto.TestPresto::test_cast",
+  "tests.dialects.test_presto.TestPresto::test_ddl",
+  "tests.dialects.test_presto.TestPresto::test_encode_decode",
+  "tests.dialects.test_presto.TestPresto::test_hex_unhex",
+  "tests.dialects.test_presto.TestPresto::test_initcap",
+  "tests.dialects.test_presto.TestPresto::test_interval_plural_to_singular",
+  "tests.dialects.test_presto.TestPresto::test_json",
+  "tests.dialects.test_presto.TestPresto::test_json_vs_row_extract",
+  "tests.dialects.test_presto.TestPresto::test_match_recognize",
+  "tests.dialects.test_presto.TestPresto::test_presto",
+  "tests.dialects.test_presto.TestPresto::test_quotes",
+  "tests.dialects.test_presto.TestPresto::test_regex",
+  "tests.dialects.test_presto.TestPresto::test_replace",
+  "tests.dialects.test_presto.TestPresto::test_signum",
+  "tests.dialects.test_presto.TestPresto::test_temporal_precision",
+  "tests.dialects.test_presto.TestPresto::test_time",
+  "tests.dialects.test_presto.TestPresto::test_to_char",
+  "tests.dialects.test_presto.TestPresto::test_unicode_string",
+  "tests.dialects.test_presto.TestPresto::test_unnest"
+ ]
+}

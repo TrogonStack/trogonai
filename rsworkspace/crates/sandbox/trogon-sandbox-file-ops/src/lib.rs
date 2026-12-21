@@ -37,6 +37,7 @@ mod glob_pattern_error;
 mod manifest;
 mod manifest_diff;
 mod manifest_entry;
+mod manifest_parse_error;
 mod manifest_source;
 mod payload;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -62,6 +63,7 @@ pub use glob_pattern_error::GlobPatternError;
 pub use manifest::Manifest;
 pub use manifest_diff::ManifestDiff;
 pub use manifest_entry::ManifestEntry;
+pub use manifest_parse_error::ManifestParseError;
 pub use manifest_source::ManifestSource;
 pub use sandbox_prefix::SandboxPrefix;
 pub use sandbox_prefix_error::SandboxPrefixError;

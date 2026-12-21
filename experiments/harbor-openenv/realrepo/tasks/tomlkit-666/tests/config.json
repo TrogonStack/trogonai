@@ -1,0 +1,27 @@
+{
+ "repo": "python-poetry/tomlkit",
+ "pr": 666,
+ "issue": 665,
+ "base": "9e835438140b2f188205e77ece86d59a94ba9532",
+ "merge": "d7def7dbcc59b3b2d11cc73114c31d1f616523a8",
+ "srcdir": "",
+ "pytest": [
+  "tests/test_array_appends.py"
+ ],
+ "fail_to_pass": [
+  "tests.test_array_appends::test_tail_append_avoids_reindexing"
+ ],
+ "pass_to_pass": [
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[ ]]",
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[# note\\n]]",
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[1, # note\\n2]]",
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[1,2,]]",
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[1]]",
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[\\n]]",
+  "tests.test_array_appends::test_appends_keep_values_formatting_and_indexes_in_sync[[]]",
+  "tests.test_array_appends::test_extend_self_and_append_after_deletion",
+  "tests.test_array_appends::test_special_items_keep_the_original_index_rebuild[comment]",
+  "tests.test_array_appends::test_special_items_keep_the_original_index_rebuild[null]",
+  "tests.test_array_appends::test_special_items_keep_the_original_index_rebuild[whitespace]"
+ ]
+}

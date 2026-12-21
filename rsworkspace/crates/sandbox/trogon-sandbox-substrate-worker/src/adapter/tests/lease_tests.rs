@@ -4,6 +4,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_actor_agent::{BIND_PATH, READYZ_PATH};
+use trogon_sandbox_contract::GuestArchitecture;
+use trogon_sandbox_protocol::AuthorityHost;
 use trogon_sandbox_protocol::lifecycle_subject;
 
 use super::super::tests_support::{BrokenIndex, FakeControl, TestResult, config, lease_request, provider_over};
@@ -13,7 +15,7 @@ use crate::agent::tests::{agent_router, serve};
 use crate::ate_client::AteError;
 
 /// An agent that is ready and accepts every bind.
-fn healthy_agent() -> Router {
+pub(super) fn healthy_agent() -> Router {
     Router::new()
         .route(READYZ_PATH, get(|| async { StatusCode::OK }))
         .route(BIND_PATH, post(|| async { StatusCode::OK }))
@@ -27,7 +29,7 @@ fn refusing_agent() -> Router {
 }
 
 /// A provider whose router fronts `agent` for the actor `lease` names.
-async fn provider_serving(
+pub(super) async fn provider_serving(
     control: Arc<FakeControl>,
     index: Arc<dyn crate::actor_index::ActorIndex>,
     lease: &ActiveLease,
@@ -159,6 +161,7 @@ async fn a_lease_publishes_its_lifecycle_to_the_evidence_stream() -> TestResult 
 
     Provider::lease(&provider, &lease_request(None, false)?, &lease_id).await?;
 
+    // Each lifecycle event is stored before the lease moves on, so the stream holds them once the lease returns.
     assert!(stream.info().await?.state.messages > 0);
     Ok(())
 }
@@ -193,6 +196,25 @@ async fn a_lease_the_actor_cannot_serve_is_refused_before_any_actor_exists() -> 
     assert!(matches!(error, SubstrateError::InvalidSpec(_)), "{error:?}");
 
     assert_eq!(control.resume_count() + control.get_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_any_actor_exists() -> TestResult {
+    let mut parts = super::super::tests_support::spec_parts()?;
+    parts.platform = serde_json::from_value(serde_json::json!({"guest": {"os": "linux", "architecture": "arm64"}}))?;
+    let mut foreign = lease_request(None, false)?;
+    foreign.spec = trogon_sandbox_contract::SandboxSpec::new(parts)?;
+    for guest_architecture in [None, Some(GuestArchitecture::Amd64)] {
+        let control = Arc::new(FakeControl::running());
+        let mut config = config()?;
+        config.guest_architecture = guest_architecture;
+        let provider = provider_over(config, control.clone(), Arc::new(MemoryActorIndex::default()))?;
+        let refused = provider.lease_inner(&foreign, &LeaseId::new("01ARZ")).await;
+        let error = refused.err().ok_or("granted")?;
+        assert!(matches!(error, SubstrateError::GuestUnsupported(_)), "{error:?}");
+        assert_eq!(control.resume_count() + control.get_count(), 0);
+    }
     Ok(())
 }
 

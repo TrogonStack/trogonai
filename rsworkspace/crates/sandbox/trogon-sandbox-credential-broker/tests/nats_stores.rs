@@ -9,11 +9,11 @@ use bytes::Bytes;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
     CredentialAuditEvent, CredentialError, CredentialId, CredentialProvider, CredentialScope, LeaseId, PullSecretId,
-    ShortLivedToken, TenantId, TokenId,
+    TenantId, TokenId,
 };
 use trogon_sandbox_credential_broker::{
     AuditLogger, CommittedPolicyStore, CommittedPolicyWriter, CredentialBroker, CredentialMaterial, CredentialStore,
-    CredentialStoreError, FenceMode, InProcessKey, JetStreamAuditLogger, KmsProvider, NatsKvCommittedPolicies,
+    CredentialStoreError, FenceMode, InProcessKey, JetStreamAuditLogger, NatsKvCommittedPolicies,
     NatsKvCredentialStore, NatsKvTokenStore, PolicyStoreError, TokenStore,
 };
 use trogon_sandbox_protocol::subjects::{credential_audit_stream_name, credential_kv_bucket};
@@ -80,7 +80,6 @@ async fn credentials_are_sealed_read_rotated_and_listed() -> Result<(), Box<dyn 
         1
     );
     assert_eq!(store.get_material(REGISTRY, &tenant()?, &id).await?, material("v2"));
-    assert!(store.list_legacy(REGISTRY).await?.is_empty());
     let mut listed = store.list_credentials(REGISTRY).await?;
     listed.sort_by(|a, b| a.credential_id.as_str().cmp(b.credential_id.as_str()));
     assert_eq!(listed.len(), 2);
@@ -122,82 +121,8 @@ async fn a_corrupt_record_is_a_codec_error() -> Result<(), Box<dyn Error>> {
         Err(CredentialStoreError::Codec(_))
     ));
     assert!(matches!(
-        store.reencrypt_credential(REGISTRY, None, &id).await,
+        store.reencrypt_credential(REGISTRY, &id).await,
         Err(CredentialStoreError::Codec(_))
-    ));
-    assert!(matches!(
-        store.list_legacy(REGISTRY).await,
-        Err(CredentialStoreError::Codec(_))
-    ));
-    Ok(())
-}
-
-async fn seed_legacy(js: &jetstream::Context, id: &str, password: &str) -> Result<(), Box<dyn Error>> {
-    let key = kms();
-    let (ciphertext, nonce) = key.encrypt(&[], &serde_json::to_vec(&material(password))?).await?;
-    let record = serde_json::json!({
-        "version": 1,
-        "last_rotated": serde_json::to_value(SystemTime::now())?,
-        "nonce": nonce,
-        "ciphertext": ciphertext,
-    });
-    let bucket = js.get_key_value(credential_kv_bucket(REGISTRY)).await?;
-    bucket.put(id, Bytes::from(serde_json::to_vec(&record)?)).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn legacy_records_are_listed_read_and_reencrypted() -> Result<(), Box<dyn Error>> {
-    let (_server, store, js) = credential_store().await?;
-    store
-        .put_credential(REGISTRY, &tenant()?, &CredentialId::new("seed"), &material("v"))
-        .await?;
-    seed_legacy(&js, "old", "legacy-pass").await?;
-    let old = CredentialId::new("old");
-    assert_eq!(store.list_legacy(REGISTRY).await?, vec![old.clone()]);
-    assert_eq!(
-        store.get_material(REGISTRY, &tenant()?, &old).await?,
-        material("legacy-pass")
-    );
-    assert!(matches!(
-        store.reencrypt_credential(REGISTRY, None, &old).await,
-        Err(CredentialStoreError::LegacyTenantRequired)
-    ));
-    assert_eq!(store.reencrypt_credential(REGISTRY, Some(&tenant()?), &old).await?, 2);
-    assert!(store.list_legacy(REGISTRY).await?.is_empty());
-    assert_eq!(
-        store.get_material(REGISTRY, &tenant()?, &old).await?,
-        material("legacy-pass")
-    );
-    assert_eq!(store.reencrypt_credential(REGISTRY, None, &old).await?, 3);
-    assert!(matches!(
-        store
-            .reencrypt_credential(REGISTRY, Some(&TenantId::new("other")?), &old)
-            .await,
-        Err(CredentialStoreError::TenantMismatch)
-    ));
-    assert!(matches!(
-        store
-            .reencrypt_credential(REGISTRY, None, &CredentialId::new("missing"))
-            .await,
-        Err(CredentialStoreError::NotFound)
-    ));
-    Ok(())
-}
-
-#[tokio::test]
-async fn legacy_reads_can_be_turned_off() -> Result<(), Box<dyn Error>> {
-    let (_server, store, js) = credential_store().await?;
-    let store = store.with_legacy_reads(false);
-    store
-        .put_credential(REGISTRY, &tenant()?, &CredentialId::new("seed"), &material("v"))
-        .await?;
-    seed_legacy(&js, "old", "p").await?;
-    assert!(matches!(
-        store
-            .get_material(REGISTRY, &tenant()?, &CredentialId::new("old"))
-            .await,
-        Err(CredentialStoreError::LegacyDisabled)
     ));
     Ok(())
 }
@@ -212,7 +137,7 @@ async fn a_record_changed_between_read_and_write_is_a_conflict() -> Result<(), B
         .map(|_| {
             let store = Arc::clone(&store);
             let id = id.clone();
-            tokio::spawn(async move { store.reencrypt_credential(REGISTRY, None, &id).await })
+            tokio::spawn(async move { store.reencrypt_credential(REGISTRY, &id).await })
         })
         .collect();
     let mut outcomes = Vec::new();
@@ -236,10 +161,7 @@ async fn tokens_are_issued_validated_expired_and_revoked() -> Result<(), Box<dyn
     let kv = NatsKvTokenStore::open_bucket(&js).await?;
     let store = NatsKvTokenStore::new(kv.clone());
     let ttl = |seconds| NonZeroU32::new(seconds).ok_or("ttl");
-    let issued = store
-        .issue(&CredentialId::new("c"), &scope(), ShortLivedToken::new("v"), ttl(300)?)
-        .await?;
-    assert_eq!(issued.token.expose_secret(), "v");
+    let issued = store.issue(&CredentialId::new("c"), &scope(), ttl(300)?).await?;
     let record = store.validate(&issued.token_id).await?;
     assert_eq!(record.credential_id, CredentialId::new("c"));
     store.revoke(&issued.token_id).await?;
@@ -249,9 +171,7 @@ async fn tokens_are_issued_validated_expired_and_revoked() -> Result<(), Box<dyn
         Err(CredentialError::TokenRevoked { .. })
     ));
 
-    let short = store
-        .issue(&CredentialId::new("c"), &scope(), ShortLivedToken::new("v"), ttl(1)?)
-        .await?;
+    let short = store.issue(&CredentialId::new("c"), &scope(), ttl(1)?).await?;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     assert!(matches!(
         store.validate(&short.token_id).await,
@@ -300,7 +220,13 @@ async fn committed_policies_are_versioned_per_tenant_and_lease() -> Result<(), B
     assert_eq!(committed.references, set(&["a", "b"]));
     assert_eq!(policies.committed(&TenantId::new("other")?, &lease).await?, None);
 
+    assert_eq!(policies.amend(&tenant()?, &lease, set(&["c"])).await?, 3);
     policies.revoke(&tenant()?, &lease).await?;
+    assert_eq!(policies.committed(&tenant()?, &lease).await?, None);
+    assert!(matches!(
+        policies.amend(&tenant()?, &lease, set(&["a"])).await,
+        Err(PolicyStoreError::NotCommitted)
+    ));
     assert_eq!(policies.committed(&tenant()?, &lease).await?, None);
     assert_eq!(policies.commit(&tenant()?, &lease, set(&["a"])).await?, 1);
 
@@ -357,7 +283,7 @@ async fn the_audit_stream_records_every_event() -> Result<(), Box<dyn Error>> {
 async fn a_jetstream_broker_serves_a_full_issue_cycle() -> Result<(), Box<dyn Error>> {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
-    let broker = CredentialBroker::jetstream(js, kms(), true, FenceMode::Optional).await?;
+    let broker = CredentialBroker::jetstream(js, kms(), FenceMode::Optional).await?;
     broker
         .store_credential(REGISTRY, &tenant()?, &CredentialId::new("c"), material("pw"))
         .await?;
@@ -369,12 +295,23 @@ async fn a_jetstream_broker_serves_a_full_issue_cycle() -> Result<(), Box<dyn Er
                 pull_secret_id: PullSecretId::new("c"),
                 scope: scope(),
                 ttl_seconds: NonZeroU32::new(60).ok_or("ttl")?,
-                requester: None,
+                requester: trogon_sandbox_contract::ServiceAccountId::new("client"),
                 fence: None,
             },
         )
         .await?;
     assert_eq!(issued.token.expose_secret(), "u:pw");
     broker.validate_token(&issued.token_id).await?;
+
+    let tokens = NatsKvTokenStore::open_bucket(&server.jetstream().await).await?;
+    let entry = tokens
+        .entry(issued.token_id.as_str())
+        .await?
+        .ok_or("token record missing")?;
+    let record = String::from_utf8_lossy(&entry.value);
+    assert!(
+        !record.contains("u:pw"),
+        "the token bucket holds the issued secret: {record}"
+    );
     Ok(())
 }

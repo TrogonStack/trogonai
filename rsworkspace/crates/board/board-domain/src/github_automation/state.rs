@@ -1,0 +1,248 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve};
+use trogon_decider_runtime::EventIdentity;
+
+use super::constants::{GITHUB_AUTOMATION_EVENT_TYPE, MAX_AUDIT_ENTRIES, MAX_NOTIFICATIONS};
+use super::model::*;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum GitHubAutomationEvent {
+    RuleSaved(AutomationRule),
+    LinkSaved(IssueLink),
+    LinkRevoked {
+        key: String,
+    },
+    PullRequestObserved(PullRequestFacts),
+    ReviewObserved {
+        pull: String,
+        review: ReviewFact,
+    },
+    VerificationPendingRecorded(PendingVerification),
+    VerificationPendingCleared {
+        pull: String,
+    },
+    TransitionPlanned(TransitionOperation),
+    TransitionSettled {
+        operation_id: String,
+        state: OperationState,
+        reason: Option<AutomationReason>,
+        resulting_issue_revision: Option<u64>,
+        #[serde(default)]
+        previous_step_id: Option<String>,
+        #[serde(default)]
+        resulting_step_id: Option<String>,
+        settled_at_ms: u64,
+    },
+    TransitionBlocked {
+        operation_id: String,
+        reason: AutomationReason,
+        blocked_at_ms: u64,
+    },
+    AuditRecorded(AuditEntry),
+    NotificationRecorded(NotificationRecord),
+    NotificationSent {
+        notification_id: String,
+    },
+}
+
+impl EventType for GitHubAutomationEvent {
+    type Error = std::convert::Infallible;
+
+    fn event_type(&self) -> Result<&'static str, Self::Error> {
+        Ok(GITHUB_AUTOMATION_EVENT_TYPE)
+    }
+}
+
+impl EventIdentity for GitHubAutomationEvent {}
+
+impl EventEncode for GitHubAutomationEvent {
+    type Error = serde_json::Error;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        serde_json::to_vec(self)
+    }
+}
+
+impl EventDecode for GitHubAutomationEvent {
+    type Error = serde_json::Error;
+
+    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if event.event_type != GITHUB_AUTOMATION_EVENT_TYPE {
+            return Ok(EventDecodeOutcome::Skipped);
+        }
+        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GitHubAutomationState {
+    pub rule: Option<AutomationRule>,
+    pub links: BTreeMap<String, IssueLink>,
+    pub pull_requests: BTreeMap<String, PullRequestFacts>,
+    pub reviews: BTreeMap<String, BTreeMap<String, ReviewFact>>,
+    pub pending_verifications: BTreeMap<String, PendingVerification>,
+    pub operations: BTreeMap<String, TransitionOperation>,
+    pub audits: Vec<AuditEntry>,
+    pub audit_keys: BTreeSet<String>,
+    pub notifications: BTreeMap<String, NotificationRecord>,
+    pub sequence: u64,
+}
+
+impl GitHubAutomationState {
+    pub fn links_for_pull(&self, pull: &str) -> impl Iterator<Item = &IssueLink> {
+        self.links.values().filter(move |link| link.pull_key() == pull)
+    }
+
+    pub fn links_for_issue(&self, issue_id: &str) -> impl Iterator<Item = &IssueLink> {
+        self.links.values().filter(move |link| link.issue_id == issue_id)
+    }
+
+    pub fn closing_links_for_issue(&self, issue_id: &str) -> impl Iterator<Item = &IssueLink> {
+        self.links_for_issue(issue_id)
+            .filter(|link| link.confirmed && link.role == IssueLinkRole::Closing)
+    }
+
+    pub fn approved_reviewers(&self, pull: &str, head_sha: &str) -> BTreeSet<String> {
+        self.reviews
+            .get(pull)
+            .into_iter()
+            .flat_map(|reviews| reviews.values())
+            .filter(|review| {
+                !review.bot && review.state == ReviewState::Approved && review.commit_id.as_deref() == Some(head_sha)
+            })
+            .map(|review| review.reviewer.clone())
+            .collect()
+    }
+}
+
+impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
+    type Error = GitHubAutomationError;
+
+    fn evolve(mut self, event: &GitHubAutomationEvent) -> Result<Self, Self::Error> {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or(GitHubAutomationError::Invalid("automation sequence"))?;
+        match event {
+            GitHubAutomationEvent::RuleSaved(rule) => self.rule = Some(rule.clone()),
+            GitHubAutomationEvent::LinkSaved(link) => {
+                self.links.insert(link.key(), link.clone());
+            }
+            GitHubAutomationEvent::LinkRevoked { key } => {
+                self.links.remove(key);
+            }
+            GitHubAutomationEvent::PullRequestObserved(facts) => {
+                if self
+                    .pull_requests
+                    .get(&facts.key())
+                    .is_none_or(|current| facts.order > current.order)
+                {
+                    self.pull_requests.insert(facts.key(), facts.clone());
+                }
+            }
+            GitHubAutomationEvent::ReviewObserved { pull, review } => {
+                let reviews = self.reviews.entry(pull.clone()).or_default();
+                if reviews
+                    .get(&review.reviewer)
+                    .is_none_or(|current| review.submitted_at >= current.submitted_at)
+                {
+                    reviews.insert(review.reviewer.clone(), review.clone());
+                }
+            }
+            GitHubAutomationEvent::VerificationPendingRecorded(pending) => {
+                self.pending_verifications.insert(pending.key(), pending.clone());
+            }
+            GitHubAutomationEvent::VerificationPendingCleared { pull } => {
+                self.pending_verifications.remove(pull);
+            }
+            GitHubAutomationEvent::TransitionPlanned(operation) => {
+                self.operations.insert(operation.id.clone(), operation.clone());
+            }
+            GitHubAutomationEvent::TransitionSettled {
+                operation_id,
+                state,
+                reason,
+                resulting_issue_revision,
+                previous_step_id,
+                resulting_step_id,
+                settled_at_ms,
+            } => {
+                let operation = self
+                    .operations
+                    .get_mut(operation_id)
+                    .ok_or(GitHubAutomationError::OperationMissing)?;
+                operation.state = *state;
+                operation.blocked_reason = *reason;
+                operation.resulting_issue_revision = *resulting_issue_revision;
+                if previous_step_id.is_some() {
+                    operation.previous_step_id = previous_step_id.clone();
+                }
+                operation.resulting_step_id = resulting_step_id.clone();
+                operation.settled_at_ms = Some(*settled_at_ms);
+                if let Some(link) = self.links.get_mut(&operation.link_key) {
+                    if *state == OperationState::Applied
+                        && operation.target.base_status == crate::issue::IssueStatus::Done
+                    {
+                        link.completion_operation_id = Some(operation.id.clone());
+                    }
+                    if *state == OperationState::Skipped && *reason == Some(AutomationReason::ManualOverride) {
+                        link.manual_override = true;
+                    }
+                }
+            }
+            GitHubAutomationEvent::TransitionBlocked {
+                operation_id,
+                reason,
+                blocked_at_ms: _,
+            } => {
+                let operation = self
+                    .operations
+                    .get_mut(operation_id)
+                    .ok_or(GitHubAutomationError::OperationMissing)?;
+                if operation.state == OperationState::Pending {
+                    operation.state = OperationState::Skipped;
+                    operation.blocked_reason = Some(*reason);
+                }
+            }
+            GitHubAutomationEvent::AuditRecorded(audit) => {
+                if self.audit_keys.insert(audit.dedupe_key.clone()) {
+                    self.audits.push(audit.clone());
+                    if self.audits.len() > MAX_AUDIT_ENTRIES {
+                        let overflow = self.audits.len() - MAX_AUDIT_ENTRIES;
+                        self.audits.drain(0..overflow);
+                    }
+                }
+            }
+            GitHubAutomationEvent::NotificationRecorded(notification) => {
+                if !self
+                    .notifications
+                    .values()
+                    .any(|existing| existing.dedupe_key == notification.dedupe_key)
+                {
+                    self.notifications.insert(notification.id.clone(), notification.clone());
+                    if self.notifications.len() > MAX_NOTIFICATIONS {
+                        let oldest = self
+                            .notifications
+                            .values()
+                            .min_by_key(|item| item.created_at_ms)
+                            .map(|item| item.id.clone());
+                        if let Some(oldest) = oldest {
+                            self.notifications.remove(&oldest);
+                        }
+                    }
+                }
+            }
+            GitHubAutomationEvent::NotificationSent { notification_id } => {
+                let notification = self
+                    .notifications
+                    .get_mut(notification_id)
+                    .ok_or(GitHubAutomationError::NotificationMissing)?;
+                notification.sent = true;
+            }
+        }
+        Ok(self)
+    }
+}

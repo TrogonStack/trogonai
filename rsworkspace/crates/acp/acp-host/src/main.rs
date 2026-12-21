@@ -8,7 +8,7 @@
 //! `docs/research/acp/host-role-and-invocation.md` for the role this fills.
 //!
 //! Which agent runs is configuration only (`ACP_HOST_AGENT`), so swapping
-//! Claude Code for Codex, Gemini, Pi, or fx is a restart with a different
+//! Claude Code for Codex, Gemini, Pi, or trogonai-agent is a restart with a different
 //! command, not a code change.
 
 mod agent_launch;
@@ -21,6 +21,7 @@ mod outage_tolerant_nats;
 mod restart_policy;
 mod serving;
 mod session_routed_client;
+mod shutdown;
 mod streams;
 mod supervisor;
 
@@ -106,12 +107,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Send the nacks before closing, and close before telemetry shutdown,
     // which can take a second or more.
-    if let Err(e) = nats_client.flush().await {
-        warn!(error = %e, "failed to flush NATS on shutdown");
-    }
-    if let Err(e) = nats_client.drain().await {
-        warn!(error = %e, "failed to drain NATS on shutdown");
-    }
+    shutdown::close_nats(nats_client, SHUTDOWN_GRACE).await;
 
     if let Err(e) = trogon_telemetry::shutdown_otel() {
         error!(error = %e, "OpenTelemetry shutdown failed");

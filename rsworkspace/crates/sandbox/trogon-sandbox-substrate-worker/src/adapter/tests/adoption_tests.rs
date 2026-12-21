@@ -1,4 +1,5 @@
 use trogon_sandbox_contract::WorkerId;
+use trogon_sandbox_protocol::AuthorityHost;
 
 use super::super::tests_support::{BrokenIndex, FakeControl, TestResult, provider_with};
 use super::*;

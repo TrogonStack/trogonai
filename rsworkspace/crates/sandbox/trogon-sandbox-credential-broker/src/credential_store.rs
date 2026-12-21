@@ -31,17 +31,13 @@ pub trait CredentialStore: Send + Sync {
         material: &CredentialMaterial,
     ) -> Result<u32, CredentialStoreError>;
 
-    /// Rewrites the record in the current envelope format without changing its material, returning the new
-    /// version. This is the migration primitive.
+    /// Re-seals the record for its own tenant under a fresh data key without changing its material, returning
+    /// the new version.
     async fn reencrypt_credential(
         &self,
         provider: CredentialProvider,
-        tenant: Option<&TenantId>,
         credential_id: &CredentialId,
     ) -> Result<u32, CredentialStoreError>;
-
-    /// Ids of records still in the legacy format.
-    async fn list_legacy(&self, provider: CredentialProvider) -> Result<Vec<CredentialId>, CredentialStoreError>;
 
     async fn map_pull_secret(
         &self,

@@ -41,6 +41,9 @@ which becomes the worker identity label, then fits as well.
 {{- if not (has .Values.workloadKind (list "Deployment" "StatefulSet")) -}}
 {{- fail (printf "trogon-sandbox-k8s-worker.workloadKind must be Deployment or StatefulSet, got %q" .Values.workloadKind) -}}
 {{- end -}}
+{{- if and .Values.dispatchStorage.enabled (ne .Values.workloadKind "StatefulSet") -}}
+{{- fail "dispatchStorage.enabled requires workloadKind: StatefulSet for a persistent worker identity" -}}
+{{- end -}}
 {{- if and (eq .Values.workloadKind "Deployment") (gt (int .Values.replicaCount) 1) -}}
 {{- fail "trogon-sandbox-k8s-worker.replicaCount above 1 needs workloadKind: StatefulSet, so each replica gets its own worker identity" -}}
 {{- end -}}
@@ -52,6 +55,11 @@ metadata:
     {{- include "trogon-sandbox-k8s-worker.labels" . | nindent 4 }}
     sandbox.trogonai.io/egress-enforcement: {{ .Values.egressEnforcement | quote }}
 spec:
+  {{- if .Values.dispatchStorage.enabled }}
+  securityContext:
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
+  {{- end }}
   serviceAccountName: {{ include "trogon-sandbox-k8s-worker.fullname" . }}
   containers:
     - name: worker
@@ -83,6 +91,11 @@ spec:
               name: {{ .secretName }}
               key: {{ .publicKeysKey }}
       {{- end }}
+      {{- end }}
+      {{- if .Values.dispatchStorage.enabled }}
+      volumeMounts:
+        - name: dispatch-state
+          mountPath: /var/lib/trogon/dispatch
       {{- end }}
       resources:
         {{- toYaml .Values.resources | nindent 8 }}

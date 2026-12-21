@@ -25,9 +25,11 @@ impl JetStreamKvGet for ConcurrentDeletion {
         let view = crate::projections_v1::ScheduleProjection {
             schedule_id: key,
             schedule: buffa::MessageField::some(crate::projections_v1::Schedule {
+                catchup_window: Default::default(),
                 kind: Some(
                     crate::projections_v1::schedule::Every {
                         every: buffa::MessageField::none(),
+                        starts_at: buffa::MessageField::none(),
                     }
                     .into(),
                 ),

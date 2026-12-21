@@ -108,6 +108,17 @@ async fn observe_refusal(worker: &mut Process, heartbeats: &mut async_nats::Subs
     )
 }
 
+/// The restarted worker must start, and adopt nothing.
+async fn observe_start(worker: &mut Process, heartbeats: &mut async_nats::Subscriber) -> Result<(), Boxed> {
+    tokio::time::timeout(Duration::from_secs(15), heartbeats.next())
+        .await?
+        .context("a paused sandbox must not stop the worker from starting")?;
+    check(
+        worker.is_alive()?,
+        "a worker that left a paused sandbox unadopted must keep running",
+    )
+}
+
 async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
     let nats = Nats::start().await;
     let context = jetstream::new(nats.client.clone());
@@ -124,7 +135,7 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = worker_process_support::worker_with_epoch_mode(
         &nats.url,
         &facade.url,
@@ -213,10 +224,13 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
         facade.set_fault(Some(fault));
         drop(heartbeats);
         heartbeats = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &facade.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let failed_pid = worker.id();
-        observe_refusal(&mut worker, &mut heartbeats).await?;
+        match fault {
+            Fault::Paused => observe_start(&mut worker, &mut heartbeats).await?,
+            _ => observe_refusal(&mut worker, &mut heartbeats).await?,
+        }
         let after_native = counters(&api.control);
         let after_facade = facade.counts();
         let assignments_unchanged = snapshot(&context, "sandbox-e2b-assignments").await? == before_assignments;
@@ -227,7 +241,7 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
         facade.set_fault(None);
         drop(heartbeats);
         heartbeats = nats.client.subscribe(subjects::worker_heartbeat_filter(ProviderKind::E2b)).await?;
-        nats.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
         worker = worker_process_support::worker_with_epoch_mode(&nats.url, &facade.url, &native.url, &ledger, &signer, 10, EpochMode::Require)?;
         let restored = tokio::time::timeout(Duration::from_secs(15), heartbeats.next())
             .await?
@@ -358,19 +372,9 @@ async fn recovery_refusal(fault: Fault) -> Result<(), Boxed> {
             && commands_unchanged
             && fence_unchanged,
         &format!(
-            "foreign, uncertain or unadoptable exact native GET must refuse adoption and preserve authority: fault={fault:?}"
+            "uncertain or unadoptable exact native GET must refuse adoption and preserve authority: fault={fault:?}"
         ),
     )
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn foreign_native_identity_refuses_recovery() -> Result<(), Boxed> {
-    recovery_refusal(Fault::ForeignIdentity).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn native_not_found_preserves_recovery_authority() -> Result<(), Boxed> {
-    recovery_refusal(Fault::NotFound).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

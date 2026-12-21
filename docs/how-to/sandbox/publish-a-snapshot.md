@@ -19,7 +19,7 @@ SnapshotPolicy {
     target_repository: "snapshots/acme".to_string(),
     retention: None, // or Some(RetentionPolicy { max_tags, max_age_days })
     prewarm: None,
-    tag_name: None, // or Some("prod".to_string()) to move a named tag
+    tag_name: None, // or Some(SnapshotTagName::new("prod")?) to move a named tag
 }
 ```
 
@@ -46,7 +46,7 @@ When the lease releases, the broker publishes `LeaseReleased`. The snapshot buil
 
 1. The builder reserves the capture with the broker so the snapshot is counted once.
 2. It asks the worker that held the lease to export the snapshot to the registry.
-3. It scans the artifact with Trivy, attaches an SBOM from Syft and signs the manifest with Cosign, depending on `SANDBOX_REQUIRE_SCAN_PASS` and `SANDBOX_COSIGN_KMS_URI`.
+3. It scans the artifact with Trivy, attaches an SBOM from Syft and signs the manifest with Cosign, depending on `SANDBOX_REQUIRE_SCAN_PASS` and `SANDBOX_COSIGN_KMS_URI`. A failed SBOM fails the pipeline unless `SANDBOX_ALLOW_MISSING_SBOM=true`, and an unscored vulnerability fails the scan unless `SANDBOX_ALLOW_UNSCORED_FINDINGS=true`.
 4. It writes the digest record to the JetStream KV bucket `sandbox-broker-kv-snapshot` and publishes `SnapshotPublished` on `sandbox.snapshot.published`.
 5. It confirms the accounting with the broker and moves the tag, if the policy named one.
 
@@ -86,6 +86,9 @@ oras discover registry.example.com/snapshots/acme@sha256:abc123...
 | No KV record after release | The builder is not running, the worker export failed, or the push retries ran out. Check the builder logs. |
 | The worker answers `unsupported` for the export | The provider profile does not advertise snapshot export. |
 | A scan failure and no published snapshot | `SANDBOX_REQUIRE_SCAN_PASS` is on and the scan did not pass `SANDBOX_SCAN_CVSS_THRESHOLD`. Check the builder logs. |
+| A scan failure naming vulnerabilities without a CVSS score | Trivy reported findings with no score. Fix them, or set `SANDBOX_ALLOW_UNSCORED_FINDINGS=true` to pass them. |
+| An SBOM failure and no published snapshot | `syft` is missing or failed. Install it, or set `SANDBOX_ALLOW_MISSING_SBOM=true` to publish without an SBOM. |
+| A release dropped as an invalid payload | `snapshot_out.tag_name` is not a valid tag name (1 to 64 ASCII letters, digits, `.`, `_` or `-`). The lease release is refused instead of publishing an untagged snapshot. |
 | Referrers missing | The registry lacks the Referrers API. The crate falls back to the tag scheme and counts it in `trogon_sandbox_oci_referrers_fallback_total`. |
 
 ## See also

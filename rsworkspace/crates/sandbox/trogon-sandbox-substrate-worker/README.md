@@ -26,6 +26,7 @@ serves any request.
 | Flag | Environment | Default |
 | --- | --- | --- |
 | `--nats-url` | `SANDBOX_NATS_URL` | `nats://127.0.0.1:4222` |
+| `--nats-creds-file` | `SANDBOX_NATS_CREDS_FILE` | userinfo in `--nats-url`, if any |
 | `--ate-api-endpoint` | `SANDBOX_SUBSTRATE_API_ENDPOINT` | required |
 | `--tls-ca-file` | `SANDBOX_SUBSTRATE_TLS_CA_FILE` | plaintext |
 | `--tls-server-name` | `SANDBOX_SUBSTRATE_TLS_SERVER_NAME` | the endpoint host |
@@ -37,13 +38,25 @@ serves any request.
 | `--agent-port` | `SANDBOX_SUBSTRATE_AGENT_PORT` | `8110` |
 | `--sandbox-class` | `SANDBOX_SUBSTRATE_SANDBOX_CLASS` | `gvisor` |
 | `--size-class` | `SANDBOX_SUBSTRATE_SIZE_CLASS` | `small=2048,medium=8192,large=32768` |
+| `--guest-architecture` | `SANDBOX_SUBSTRATE_GUEST_ARCHITECTURE` | unset: no guest platform advertised |
 | `--actor-cpu-millicores` | `SANDBOX_SUBSTRATE_ACTOR_CPU_MILLICORES` | `1000` |
 | `--snapshots-location` | `SANDBOX_SUBSTRATE_SNAPSHOTS_LOCATION` | empty |
 | `--template-build-timeout-seconds` | `SANDBOX_SUBSTRATE_TEMPLATE_BUILD_TIMEOUT` | `600` |
 | `--resume-timeout-seconds` | `SANDBOX_SUBSTRATE_RESUME_TIMEOUT` | `120` |
-| `--worker-id` | `SANDBOX_SUBSTRATE_WORKER_ID` | generated per process |
+| `--worker-id` | `SANDBOX_SUBSTRATE_WORKER_ID` | generated per process, or the dispatch ledger's |
 | `--max-concurrent-leases` | `SANDBOX_SUBSTRATE_MAX_CONCURRENT_LEASES` | `64` |
 | `--dispatch-fence-file` | `SANDBOX_DISPATCH_FENCE_FILE` | in memory |
+| `--dispatch-ledger-file` | `SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE` | unset: legacy dispatch only |
+
+With a dispatch ledger and `SANDBOX_DISPATCH_VERIFY=require`, the worker takes targeted dispatch: the broker keeps a
+cancelled lease as cancelling and retries its cleanup until the worker confirms the actor deleted, or retained for a
+named persistent lease. The worker id comes from the ledger, so a restarted worker keeps it and startup recovery adopts
+the actors it held; `--worker-id` names the id a new ledger takes. Each attempt records its actor address before the
+actor exists, so a cleanup can name it after a failed allocation or a crash. A claim left without a confirmed actor UID
+is resolved against the control plane: the actor under its exclusively claimed name is deleted, or the claim dropped
+when none exists. A named lease's claim records whether it asked not to keep its state, so an unheld named actor
+is retained on release unless it is disposable; an entry from before that was recorded is kept. A cleanup runs only when signed for exactly its lease, worker, attempt and epoch, and heartbeats
+start only once every subject is served. Without required signatures the worker stays on legacy dispatch.
 
 The bearer token file is read on every call, so a rotated projected token is picked up without a restart.
 

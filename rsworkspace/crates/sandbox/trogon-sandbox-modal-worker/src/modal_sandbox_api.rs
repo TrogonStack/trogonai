@@ -3,7 +3,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use trogon_sandbox_contract::{NativeSnapshotId, SandboxId};
 
-use crate::{ExecResult, ModalApiError, ModalSandbox, ModalSandboxSpec, ModalTunnel};
+use crate::{ExecResult, ModalApiError, ModalAppName, ModalSandbox, ModalSandboxSpec, ModalTunnel};
 
 /// The only thing the provider depends on to drive Modal, so lease and cancel logic stay testable without a
 /// Modal workspace and the transport can change without touching the provider.
@@ -37,7 +37,17 @@ pub trait ModalSandboxApi: Send + Sync {
 
     async fn write_file(&self, sandbox_id: &SandboxId, remote_path: &str, data: &[u8]) -> Result<(), ModalApiError>;
 
+    /// Terminates the sandbox and returns once Modal reports it finished. A sandbox that already finished is a no-op.
     async fn terminate(&self, sandbox_id: &SandboxId) -> Result<(), ModalApiError>;
+
+    /// The unfinished sandboxes of `app_name` that carry the tag `key` = `value`. An app that does not exist has none.
+    async fn find_tagged(
+        &self,
+        app_name: &ModalAppName,
+        environment: Option<&str>,
+        key: &str,
+        value: &str,
+    ) -> Result<Vec<SandboxId>, ModalApiError>;
 
     /// Tunnels for the ports the sandbox was created with.
     async fn tunnels(&self, sandbox_id: &SandboxId) -> Result<Vec<ModalTunnel>, ModalApiError>;

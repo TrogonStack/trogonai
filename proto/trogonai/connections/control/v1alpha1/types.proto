@@ -36,6 +36,9 @@ enum ControlAction {
   CONTROL_ACTION_RECONNECT = 2;
   CONTROL_ACTION_DISCONNECT = 3;
   CONTROL_ACTION_CANCEL_CONNECT = 4;
+  CONTROL_ACTION_PROVISION_GRANT_CONNECTION = 5;
+  CONTROL_ACTION_PROVISION_STATIC_CONNECTION = 6;
+  CONTROL_ACTION_REPLACE_STATIC_CREDENTIAL = 7;
 }
 
 enum ControlRequestPhase {
@@ -104,6 +107,31 @@ message OAuthConnectOptions {
   repeated trogonai.connections.types.v1alpha1.ProviderScope optional_scopes = 1 [(buf.validate.field).repeated.max_items = 128];
 }
 
+// Optional setup-time disambiguation of otherwise eligible registrations.
+// Resolve an omitted role by the existing nearest-owner rule and reject an
+// ambiguous match. An explicit pin must independently pass live app, tenant,
+// connector, issuer, grant-profile, client-method and administrator checks.
+message GrantAppSelection {
+  option (buf.validate.message).cel = {
+    id: "grant_app_selection.present_role"
+    message: "an app selection identifies a requester or an actor"
+    expression: "has(this.requester) || has(this.actor)"
+  };
+  trogonai.connections.types.v1alpha1.ProviderAppRef requester = 1;
+  // Eligible only for the pinned RFC 8693 actor profile.
+  trogonai.connections.types.v1alpha1.ProviderAppRef actor = 2;
+}
+
+message OwnGrantConnectOptions {
+  option (buf.validate.message).cel = {
+    id: "own_grant_connect_options.scopes_unique"
+    message: "optional scopes must be unique"
+    expression: "this.optional_scopes.map(s, s.value).unique()"
+  };
+  repeated trogonai.connections.types.v1alpha1.ProviderScope optional_scopes = 1 [(buf.validate.field).repeated.max_items = 128];
+  GrantAppSelection apps = 2;
+}
+
 message McpConnectOptions {
   option (buf.validate.message).cel = {
     id: "mcp_connect_options.scopes_unique"
@@ -128,6 +156,10 @@ message ConnectTarget {
 
     OAuthConnectOptions oauth = 2;
     McpConnectOptions mcp = 3;
+    // Starts ordinary browser consent for the reviewed own-grant role.
+    // The verified person becomes the owner. The service resolves an OAuth
+    // client with a registered redirect and an approved requester binding.
+    OwnGrantConnectOptions own_grant_exchange = 4;
   }
 }
 

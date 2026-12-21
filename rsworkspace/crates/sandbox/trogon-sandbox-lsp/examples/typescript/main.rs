@@ -29,11 +29,15 @@ fn env(name: &str) -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let nats_url = env("NATS_URL")?;
+    let nats_creds_file = SystemEnv
+        .var("SANDBOX_NATS_CREDS_FILE")
+        .ok()
+        .map(std::path::PathBuf::from);
     let api_key = env("SANDBOX_API_KEY")?;
     let tenant = TenantId::new(env("SANDBOX_TENANT")?)?;
 
     let client = Arc::new(
-        SandboxClient::connect(&nats_url)
+        SandboxClient::connect_persistent(&nats_url, nats_creds_file.as_deref())
             .await
             .context("connecting to NATS")?
             .with_api_key(api_key),

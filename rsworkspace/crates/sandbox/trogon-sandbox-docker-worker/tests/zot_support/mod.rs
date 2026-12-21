@@ -5,58 +5,67 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use trogon_nats::test_support::JetStreamTestServer;
+use testcontainers_modules::testcontainers::{ContainerAsync, GenericImage, core::IntoContainerPort};
+use trogon_nats::test_support::{JetStreamTestServer, published_port, start_tied};
 use trogon_sandbox_contract::{
-    BootMode, LeaseId, LeaseRequest, LeaseRequestKey, OciArtifactRef, ProviderKind, SandboxImage, SandboxSpec,
-    SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
+    BootMode, LeaseId, LeaseRequest, LeaseRequestKey, OciArtifactRef, OciImageRef, ProviderKind, SandboxImage,
+    SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::snapshot::{gzip_tar, push_rootfs_artifact};
 use trogon_sandbox_docker_worker::warm_pool::WarmPoolConfig;
+use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys, CheckpointPolicy};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
-use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, LocalDockerProvider};
+use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
+use trogon_std::ContainerFixtureError;
 
-use crate::docker_support::{ALPINE_IMAGE, Rig, TestResult, free_port, fresh_id};
+use crate::docker_support::{ALPINE_IMAGE, Rig, TestResult, fresh_id};
 
-pub const ZOT_IMAGE: &str = "ghcr.io/project-zot/zot-linux-arm64:latest";
+const REGISTRY_PORT: u16 = 5000;
+/// What a start may take in all: the lifeline container, the image pull, and the registry container. `start_tied`
+/// bounds only some of these, and the pull not at all. A healthy start takes seconds.
+const START_LIMIT: Duration = Duration::from_secs(600);
+const READY_LIMIT: Duration = Duration::from_secs(120);
 
 /// A registry container that is removed when dropped, even if the test fails.
 pub struct Zot {
-    container: String,
+    _container: ContainerAsync<GenericImage>,
     pub registry: String,
 }
 
 impl Zot {
     pub async fn start() -> TestResult<Self> {
-        let port = free_port()?;
-        let output = tokio::process::Command::new("docker")
-            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), ZOT_IMAGE])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(format!("docker run failed: {}", String::from_utf8_lossy(&output.stderr)).into());
-        }
-        let zot = Self {
-            container: String::from_utf8_lossy(&output.stdout).trim().to_string(),
-            registry: format!("127.0.0.1:{port}"),
-        };
-        zot.wait_ready(port).await?;
-        Ok(zot)
+        Self::start_within(START_LIMIT).await
     }
 
-    async fn wait_ready(&self, port: u16) -> TestResult {
-        let client = reqwest::Client::new();
-        for _ in 0..480 {
-            if let Ok(response) = client.get(format!("http://127.0.0.1:{port}/v2/")).send().await
-                && (response.status().is_success() || response.status().as_u16() == 401)
-            {
-                return Ok(());
+    pub async fn start_within(limit: Duration) -> TestResult<Self> {
+        let image = match std::env::consts::ARCH {
+            "x86_64" => "ghcr.io/project-zot/zot-linux-amd64",
+            "aarch64" => "ghcr.io/project-zot/zot-linux-arm64",
+            arch => return Err(format!("no Zot fixture configured for {arch}").into()),
+        };
+        // A container that an abandoned start still creates carries the lifeline's label, so a later test process
+        // removes it.
+        let container = tokio::select! {
+            started = start_tied(|| GenericImage::new(image, "latest").with_exposed_port(REGISTRY_PORT.tcp()).into()) => {
+                started.map_err(|error| ContainerFixtureError::new(format_args!("the Zot registry did not start: {error}")))?
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        Err(format!("zot did not become ready on port {port}").into())
+            () = tokio::time::sleep(limit) => {
+                return Err(ContainerFixtureError::new(format_args!(
+                    "the Zot registry did not start within {limit:?}: the container engine is still pulling, creating or \
+                     starting {image}"
+                ))
+                .into());
+            }
+        };
+        let port = published_port(&container, REGISTRY_PORT).await;
+        wait_ready(port).await?;
+        Ok(Self {
+            _container: container,
+            registry: format!("127.0.0.1:{port}"),
+        })
     }
 
     pub fn host(&self) -> TestResult<RegistryHost> {
@@ -67,16 +76,27 @@ impl Zot {
         Ok(OciClient::new(OciClientConfig {
             insecure_registries: vec![self.host()?],
             ..Default::default()
-        }))
+        })?)
     }
 }
 
-impl Drop for Zot {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("docker")
-            .args(["rm", "-f", &self.container])
-            .output();
-    }
+async fn wait_ready(port: u16) -> Result<(), ContainerFixtureError> {
+    let client = reqwest::Client::new();
+    let ready = async {
+        loop {
+            if let Ok(response) = client.get(format!("http://127.0.0.1:{port}/v2/")).send().await
+                && (response.status().is_success() || response.status().as_u16() == 401)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::time::timeout(READY_LIMIT, ready).await.map_err(|_| {
+        ContainerFixtureError::new(format_args!(
+            "zot did not become ready on port {port} within {READY_LIMIT:?}"
+        ))
+    })
 }
 
 pub fn sleeper_spec(name: &str, env: Vec<String>) -> ContainerRunSpec {
@@ -103,11 +123,13 @@ pub fn sleeper_spec(name: &str, env: Vec<String>) -> ContainerRunSpec {
 
 /// Exports a running alpine container's rootfs and pushes it as a snapshot artifact.
 pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciArtifactRef> {
-    let engine = Arc::new(BollardEngine::connect()?);
+    let engine = Arc::new(crate::docker_support::engine().await?);
     let provider = LocalDockerProvider::new(
         Arc::clone(&engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        crate::docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
+    // The Engine API never pulls on its own, and a fresh daemon starts without the image.
+    engine.ensure_image(ALPINE_IMAGE).await?;
     let container_id = engine
         .create_and_start(sleeper_spec("snapshot-src", vec![]))
         .await?
@@ -121,10 +143,18 @@ pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciAr
 }
 
 pub fn snapshot_lease_request(artifact_ref: &OciArtifactRef, tenant: &str) -> TestResult<LeaseRequest> {
+    snapshot_lease_with_parent(artifact_ref, tenant, None)
+}
+
+pub fn snapshot_lease_with_parent(
+    artifact_ref: &OciArtifactRef,
+    tenant: &str,
+    parent: Option<OciImageRef>,
+) -> TestResult<LeaseRequest> {
     let spec = SandboxSpec::new(SandboxSpecParts {
         image: SandboxImage::Snapshot {
             reference: artifact_ref.clone(),
-            parent: None,
+            parent,
         },
         workspace: WorkspaceSource::empty(),
         env: BTreeMap::new(),
@@ -173,15 +203,16 @@ pub fn snapshot_lease_request(artifact_ref: &OciArtifactRef, tenant: &str) -> Te
 pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig) -> TestResult<Rig> {
     let server = JetStreamTestServer::start().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
+    let inner = crate::docker_support::local_provider(crate::docker_support::EGRESS_PROXY_IMAGE.to_string())
+        .await?
         .with_owner(format!("zot-test-{}", fresh_id()));
-    let provider = DockerWorkerProvider::new(
+    let mut provider = DockerWorkerProvider::new(
         inner,
         ALPINE_IMAGE.to_string(),
         server.jetstream().await,
         nats_url,
         format!("zot-test-{}-worker", fresh_id()),
-        adapter::build_oci_client(vec![zot.host()?]),
+        adapter::build_oci_client(vec![zot.host()?])?,
         zot.registry.clone(),
         None,
         Arc::new(DigestCache::new(32)),
@@ -189,6 +220,15 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
         None,
         warm_pool_config,
     )?;
+    // Checkpoints these lanes capture travel encrypted. Older plaintext ones,
+    // such as those pushed directly by a test, still restore.
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, key.as_mut_slice());
+    provider.set_checkpoint_keys(CheckpointKeys::new(
+        Some(CheckpointKey::from_bytes(key)),
+        vec![],
+        CheckpointPolicy::AllowPlaintext,
+    )?);
     Ok(Rig {
         provider: Arc::new(provider),
         server,

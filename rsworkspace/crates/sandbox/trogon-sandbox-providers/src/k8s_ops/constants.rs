@@ -41,6 +41,7 @@ pub const KEEP_ALIVE_SCRIPT: &str = "trap 'exit 0' TERM INT QUIT; while :; do sl
 /// release into a 30s wait when a process ignores SIGTERM.
 pub const SANDBOX_TERMINATION_GRACE_SECONDS: i64 = 5;
 
+pub(crate) const PREPARING_JOB_ANNOTATION: &str = "sandbox.trogon.live/preparing";
 pub const LABEL_LEASE_ID: &str = "sandbox.trogon.live/lease-id";
 pub const LABEL_TENANT_ID: &str = "sandbox.trogon.live/tenant-id";
 /// The stable identity of the worker replica that launched or claimed a lease

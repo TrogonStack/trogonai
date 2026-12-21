@@ -94,7 +94,7 @@ async fn run() -> anyhow::Result<()> {
     let oci_client = Arc::new(OciClient::new(OciClientConfig {
         insecure_registries: vec![RegistryHost::new(args.registry.as_str())?],
         ..Default::default()
-    }));
+    })?);
     let runtime = HyperlightRuntime::new(
         WasmHypervisor::default(),
         args.component_root.clone(),

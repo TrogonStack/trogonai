@@ -4,7 +4,7 @@ use serde_json::Value;
 use trogon_sandbox_contract::TerminalIdError;
 
 use super::DispatchError;
-use crate::{EntropyError, PreviewGrantError, PreviewTokenError};
+use crate::{EntropyError, PreviewGrantError, PreviewTokenError, TerminalDrainError};
 
 fn frame(error: DispatchError) -> Result<Value, serde_json::Error> {
     serde_json::to_value(error.into_frame("req".to_string()))
@@ -38,6 +38,21 @@ fn each_failure_has_its_stable_code() -> Result<(), Box<dyn std::error::Error>> 
     ];
     for (error, expected) in cases {
         assert_eq!(code(error)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn terminal_output_completion_failures_are_typed_and_explicit() -> Result<(), Box<dyn std::error::Error>> {
+    for (error, kind, retryable) in [
+        (TerminalDrainError::TimedOut, "timeout", true),
+        (TerminalDrainError::ForwarderStopped, "forwarder_stopped", false),
+    ] {
+        let frame = frame(DispatchError::TerminalDrain(error))?;
+        assert_eq!(frame["error"]["code"], "terminal_output_incomplete");
+        assert_eq!(frame["error"]["kind"], kind);
+        assert_eq!(frame["error"]["retryable"], retryable);
+        assert_eq!(frame["error"]["outcome_unknown"], true);
     }
     Ok(())
 }

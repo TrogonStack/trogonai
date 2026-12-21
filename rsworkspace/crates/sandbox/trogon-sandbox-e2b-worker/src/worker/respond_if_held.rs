@@ -7,9 +7,11 @@ use futures::StreamExt;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
+use trogon_sandbox_contract::{LeaseError, SandboxFreezeResponse, SandboxPauseObservation};
 use trogon_sandbox_protocol::{nats_transfer, subscribe_verified};
 
 use crate::worker::E2bWorkerError;
+use crate::worker::constants as subjects;
 use crate::worker::lease_ref::LeaseRef;
 use crate::worker::log_exit;
 use crate::{E2bWorkerProvider, LeaseSandbox};
@@ -43,7 +45,7 @@ where
                     tokio::spawn(async move {
                         log_exit(
                             "lease verb",
-                            respond_if_held(message, client, e2b, transfer, handler).await,
+                            respond_if_held(message, client, e2b, subject, transfer, handler).await,
                         );
                     });
                 }
@@ -58,6 +60,7 @@ async fn respond_if_held<Req, H, Fut>(
     message: async_nats::Message,
     client: Client,
     e2b: Arc<E2bWorkerProvider>,
+    subject: &'static str,
     transfer: bool,
     handler: H,
 ) -> Result<(), E2bWorkerError>
@@ -75,6 +78,18 @@ where
         return Ok(());
     };
     let Some(sandbox) = e2b.sandbox_for_lease(&head.lease_id).await else {
+        if e2b.has_unsettled_transition(&head.lease_id).await {
+            let body = match subject {
+                subjects::PAUSE | subjects::RESUME | subjects::SETTLE_PAUSE | subjects::SUSPEND | subjects::WAKE => {
+                    serde_json::to_vec(&SandboxFreezeResponse::Denied(LeaseError::Backend {
+                        message: crate::assignments::AssignmentsError::TransitionPending.to_string(),
+                    }))?
+                }
+                subjects::INSPECT_PAUSE => serde_json::to_vec(&SandboxPauseObservation::Unconfirmed)?,
+                _ => return Ok(()),
+            };
+            client.publish(reply, body.into()).await?;
+        }
         return Ok(());
     };
     let Ok(request) = serde_json::from_slice::<Req>(&payload) else {

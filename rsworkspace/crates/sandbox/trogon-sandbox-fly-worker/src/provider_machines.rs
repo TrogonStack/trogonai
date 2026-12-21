@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use trogon_sandbox_contract::{LeaseAttemptIdentity, LeaseId, Port, ProviderCleanupRequest, ProviderCleanupResponse};
+use trogon_sandbox_contract::{
+    LeaseAttemptIdentity, LeaseId, Port, ProviderCleanupRequest, ProviderCleanupResponse, TenantId,
+};
 
 use crate::check::ensure;
 use crate::constants::{META_ATTEMPT, META_LEASE, META_NAME, META_OWNER, META_WORKSPACE_VOLUME, POLL};
@@ -225,9 +227,15 @@ impl FlyProvider {
     }
 
     /// Tears down the attempt a cleanup request names, wherever its Machine is.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+    /// `tenant` is the tenant a broker cleanup was signed for, which the ledger refuses for a lease another tenant
+    /// holds. An authority purge from the worker's own ledger has none.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
         self.ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

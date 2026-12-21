@@ -154,13 +154,15 @@ impl CommandProxy {
             request_filters.push(Arc::new(CallbackRequestFilter::new(Arc::clone(request))));
         }
         if let Some(setup) = &callbacks.request_decider {
+            let activity = builder.activity_log();
             request_filters.push(Arc::new(
                 RequestDecider::new(
                     LeaseId::new(command.to_string()),
                     Arc::clone(&setup.transport),
                     setup.limits,
                 )
-                .credential_placements(setup.placements.clone()),
+                .credential_placements(setup.placements.clone())
+                .with_activity(activity),
             ));
         }
         match request_filters.len() {

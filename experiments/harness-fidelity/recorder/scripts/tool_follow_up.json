@@ -1,0 +1,17 @@
+{
+  "case_id": "tool-follow-up",
+  "replies": [
+    {
+      "type": "function_call",
+      "name": "bash",
+      "arguments": {
+        "command": "printf hi",
+        "description": "print hi"
+      }
+    },
+    {
+      "type": "message",
+      "text": "the command printed hi"
+    }
+  ]
+}

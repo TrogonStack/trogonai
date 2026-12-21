@@ -34,6 +34,9 @@ impl Classified for LeaseError {
             Self::NoWorkerCanRestoreSnapshot { .. } => {
                 ErrorClass::permanent("no worker can restore this snapshot; choose a provider that supports its format")
             }
+            Self::CommandConcurrencyLimit { .. } => {
+                ErrorClass::transient("wait for an active guest command to finish, then retry")
+            }
             Self::TooManyActiveLeases { .. } => {
                 ErrorClass::permanent("the tenant is at its active lease cap; release a lease before creating another")
             }
@@ -77,6 +80,9 @@ impl Classified for LeaseError {
             }
             Self::LeaseNotFound { .. } => ErrorClass::permanent("the lease does not exist or already ended"),
             Self::LeaseNotRunning { .. } => ErrorClass::permanent("the lease is not running; resume or recreate it"),
+            Self::IdempotencyKeyLeaseEnded { .. } => ErrorClass::permanent(
+                "the idempotency key already created a lease that has ended; lease again with a new key",
+            ),
             Self::InvalidTags { .. } => ErrorClass::permanent("the tags are invalid; fix keys and values"),
             Self::WouldExceedMaxLifetime { .. } => {
                 ErrorClass::permanent("the extension would pass the maximum lease lifetime; ask for less")
@@ -117,6 +123,9 @@ impl Classified for LeaseError {
                 "the provider cannot suspend to that level; ask for auto or pick a supported level",
             ),
             Self::LeaseWaking { .. } => ErrorClass::transient("the lease is waking; retry after the hinted delay"),
+            Self::LeaseLaunching { .. } => ErrorClass::transient(
+                "the sandbox is still launching; retry with the same idempotency key after the hinted delay",
+            ),
             Self::SuspendArtifactLost { .. } => {
                 ErrorClass::permanent("the suspend artifact is gone, so the lease cannot wake; release it and recreate")
             }

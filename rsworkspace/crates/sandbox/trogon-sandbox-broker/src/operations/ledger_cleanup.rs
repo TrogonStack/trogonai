@@ -1,7 +1,5 @@
 use bytes::Bytes;
-use trogon_sandbox_contract::{
-    LeaseRecord, OperationAllocation, OperationId, OperationRequest, OperationState, TenantId,
-};
+use trogon_sandbox_contract::{LeaseRecord, OperationAllocation, OperationId, OperationRequest, TenantId};
 
 use super::claim_token::ClaimToken;
 use super::cleanup::{CleanupPhase, OwnedCleanup};
@@ -134,12 +132,7 @@ impl Operations {
                 return Ok(false);
             };
             let mut record = found.record;
-            if record.state != OperationState::Running
-                || !record
-                    .claim
-                    .as_ref()
-                    .is_some_and(|claim| claim.owner == self.owner && claim.generation == token.generation)
-            {
+            if !self.held_by(&record, token) {
                 return Ok(false);
             }
             if let Some(previous) = &record.allocation {

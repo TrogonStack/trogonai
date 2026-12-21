@@ -226,6 +226,44 @@ fn settings_flag_a_valid_explicit_file_is_used() -> TestResult {
     Ok(())
 }
 
+const STRAY_SETTINGS: &str = r#"{"network": {"allowedDomains": [], "deniedDomains": []},
+    "filesystem": {"denyRead": [], "allowWrite": [], "denyWrite": []}, "strayKey": true}"#;
+
+#[test]
+fn settings_flag_an_unknown_key_is_refused_by_name() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("stray.json");
+    std::fs::write(&path, STRAY_SETTINGS)?;
+    let result = run(&["--settings", utf8(&path)?, "echo", "should-not-run"])?;
+    assert_eq!(result.code(), Some(1));
+    assert!(result.stderr.contains("strayKey"), "{}", result.stderr);
+    assert!(!result.stdout.contains("should-not-run"));
+    Ok(())
+}
+
+#[test]
+fn settings_flag_an_unknown_key_is_accepted_and_warned_with_the_opt_in() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("stray.json");
+    std::fs::write(&path, STRAY_SETTINGS)?;
+    let result = run(&[
+        "-d",
+        "--allow-unknown-settings-keys",
+        "--settings",
+        utf8(&path)?,
+        "echo",
+        "configured",
+    ])?;
+    assert_eq!(result.code(), Some(0), "{}", result.stderr);
+    assert!(result.stdout.contains("configured"));
+    assert!(
+        result.stderr.contains("Warning: Ignoring unknown setting: strayKey"),
+        "{}",
+        result.stderr
+    );
+    Ok(())
+}
+
 fn home_with(text: &str) -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     let home = tempfile::tempdir()?;
     std::fs::write(home.path().join(".sandbox-settings.json"), text)?;
@@ -376,6 +414,7 @@ fn signals_an_interrupt_before_the_command_starts_stops_the_run() -> TestResult 
     send(watched.child.id(), libc::SIGINT)?;
     let mut fifo = std::fs::OpenOptions::new().write(true).open(&settings)?;
     std::io::Write::write_all(&mut fifo, WRITABLE_SETTINGS.as_bytes())?;
+    drop(fifo);
     let result = watched.finish()?;
     assert!(result.stderr.contains("interrupted by SIGINT"), "{}", result.stderr);
     assert!(!result.stdout.contains("RAN"), "{}", result.stdout);

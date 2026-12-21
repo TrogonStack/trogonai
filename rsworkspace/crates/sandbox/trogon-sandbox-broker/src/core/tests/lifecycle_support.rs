@@ -315,7 +315,8 @@ pub(super) async fn tenant_holding_quota(
     cpu: u32,
     wall: u32,
 ) -> anyhow::Result<()> {
-    core.quota.check_and_reserve(tenant, cpu, wall, 1_000, 1_000).await?;
+    let limits = QuotaLimits::caps(1_000, 1_000);
+    core.quota.check_and_reserve(tenant, cpu, wall, &limits).await?;
     core.quota.increment_active_leases(tenant).await?;
     Ok(())
 }
@@ -435,4 +436,24 @@ pub(super) fn idle_policy(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(trogon_sandbox_contract::IdlePolicy::new(stages)?)
+}
+
+/// The stored record of `lease_id`.
+pub(super) async fn stored(core: &BrokerCore, lease_id: &LeaseId) -> Result<LeaseRecord, Box<dyn Error>> {
+    Ok(core.active_leases.get(lease_id).await?.ok_or("lease record missing")?)
+}
+
+/// Waits up to two seconds for `lease_id`'s record to reach `Running`.
+pub(super) async fn settle_to_running(core: &BrokerCore, lease_id: &LeaseId) -> TestResult {
+    for _ in 0..200 {
+        if stored(core, lease_id).await?.status == LeaseStatus::Running {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!(
+        "the lease did not reach Running: {:?}",
+        stored(core, lease_id).await?.status
+    )
+    .into())
 }

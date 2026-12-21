@@ -1,12 +1,19 @@
 use std::time::SystemTime;
 
 use serde::Serialize;
-use trogon_sandbox_contract::LeaseReleasedReason;
+use trogon_sandbox_contract::{LeaseId, LeaseReleasedReason};
 
 /// A response that only names what happened, such as `stopped` or `applied`.
 #[derive(Debug, Serialize)]
 pub(crate) struct OutcomeBody {
     pub outcome: &'static str,
+}
+
+/// A deletion outcome that names the lease it removed.
+#[derive(Debug, Serialize)]
+pub(crate) struct DeletedLeaseBody {
+    pub outcome: &'static str,
+    pub lease_id: LeaseId,
 }
 
 #[derive(Debug, Serialize)]

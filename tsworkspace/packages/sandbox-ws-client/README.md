@@ -39,11 +39,55 @@ try {
 
 Always release the lease in a `finally`. A lease that is not deleted keeps running until its timeout.
 
+## Virtax leases
+
+Pass `providerPref: ['virtax']` and the worker's configured OCI image. The VM boots with the image entrypoint by default. Use a whole number of vCPUs and a memory size within the worker limits. This example assumes the tenant can use native passthrough and the worker serves BusyBox.
+
+```ts
+const vm = await Sandbox.create(client, {
+  tenant,
+  providerPref: ['virtax'],
+  image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/busybox', tag: '1.37' } },
+  vcpus: 1,
+  memoryMib: 512,
+  snapshots: true,
+  requiredCapabilities: { needs_suspend: 'memory' },
+  persistent: false,
+  native: { virtax: { command: ['/bin/sleep'], args: ['240'], when_it_ends: 'stop' } },
+});
+try {
+  await vm.writeFiles([{ path: '/tmp/message', content: 'hello' }]);
+  const result = await vm.runCommand({ cmd: '/bin/cat', args: ['message'], cwd: '/tmp' });
+  result.throwIfFailed();
+  await vm.pause();
+  await vm.resume();
+  await vm.suspend({ level: 'memory' });
+  await vm.wake();
+} finally {
+  await vm.delete();
+}
+```
+
+Omit `native` for a standard lease. The exported `VirtaxNativeOptions` type and `virtaxNativeOptionsSchema` describe the fields available to authorized tenants.
+
+| Option                                  | Meaning                                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`, `args`                       | Boot command and argument arrays. Use `spec.user`, `spec.working_dir` and `spec.env` to configure its user, absolute working directory and environment.     |
+| `stop_signal`, `when_it_ends`           | Stop signal name and exit policy. Choose `stop`, `restart` or `restart-on-failure`.                                                                         |
+| `name`, `labels`, `tags`                | Machine name, string map and string array. The broker lease itself must be unnamed.                                                                         |
+| `disk_name`, `disk_labels`, `disk_tags` | Disk metadata in the same formats. Both label maps reserve `trogon-attempt` for cleanup.                                                                    |
+| `most_cpus`, `most_memory_mib`          | Growth ceilings within worker limits. Memory can grow in 128 MiB increments from boot memory.                                                               |
+| `profile`                               | Worker-approved resources for this tenant. Networking defaults to `deny-all`. A profile with network interfaces also requires `networkPolicy: 'allow-all'`. |
+
+The broker requires capture permission for suspension because memory may contain sensitive data. Set `snapshots: false` when suspension is unnecessary. Pause and resume still work with captures disabled.
+
+Use buffered foreground commands. For file operations, use `writeFiles`, `readFile` and `client.fileOp` with the VM user. The worker supports list, stat, range reads, checksums, remove, rename, mkdir with parents and whole-file writes with truncation and parent creation. Chunked append, file user overrides, broker snapshots and disk-level suspension are unavailable.
+
 ## Scope, cancellation and defaults
 
 - Use `try/finally` to release a lease on native Node 22. `sandbox[Symbol.asyncDispose]()` stops a named sandbox and deletes an unnamed one; repeated disposal does nothing, and a failed release can be retried. The `await using` syntax requires a newer runtime or a compiler that transforms explicit resource management; Node 22's native TypeScript loader does not parse it.
 - `runCommand({ signal })` requires advertised `command_cancellation`. Providers also advertising `command_launch_cancellation` retain a launch reference before dispatch, so abort can be reconciled even when the start reply is lost. Named signal requests require both capabilities and preserve reused or unknown executions. A foreground call obtains an early detached execution identity and waits for its result. Unsupported or unknown capability is refused before launch. An already aborted signal sends nothing.
-- Commands run with `CI=1`, `DEBIAN_FRONTEND=noninteractive`, `GIT_TERMINAL_PROMPT=0` and `PAGER=cat` merged under your `env`, so tools that prompt fail or proceed instead of hanging. Your `env` wins per variable; pass `nonInteractive: false` to send exactly your `env`. Runs with `stdin: 'interactive'` get no defaults. The list is exported as `NON_INTERACTIVE_ENV`.
+- Commands run with `CI=1`, `DEBIAN_FRONTEND=noninteractive`, `GIT_TERMINAL_PROMPT=0` and `PAGER=cat` merged under your `env`, so tools that prompt fail or proceed instead of hanging. Your `env` wins per variable; pass `nonInteractive: false` to send exactly your `env`. Runs with `stdin: 'interactive'` get no defaults. Virtax requires `nonInteractive: true` to opt into these variables. The list is exported as `NON_INTERACTIVE_ENV`.
 - `Sandbox.create` takes typed `ports` (sent as `exposed_ports`) and `secrets` (sent as `secret_bindings`), validated before any lease is requested.
 - Error messages and causes are scrubbed of URL credentials, bearer tokens, `token=`-style query parameters, API-key and authorization headers and JSON secret fields. `scrubSecrets` is exported. This is a best-effort filter over known shapes, so do not rely on it to make arbitrary text safe to share.
 
@@ -67,7 +111,7 @@ The returned `SandboxProcess` exposes `name`, `command`, `wait`, `stop`, `restar
 
 ## Structured files
 
-`sandbox.fs.list(path, { recursive, maxEntries })` returns `{ entries, truncated }`. `sandbox.fs.edit(path, { find, replace, expectedOccurrences })` performs an atomic exact-text edit; the default expected count is one and a mismatch throws `EditRejectedError` without writing. `sandbox.fs.search(query, { path, glob, maxResults })` returns `{ matches, truncated, filesScanned }` for a literal text query. Search defaults to `/`; supply `path` to limit its scope. Listing and search retain the provider's paths, which the local worker reports relative to the requested directory, and expose truncation so a partial result stays visible. These methods use structured file operations and do not require shell tools.
+`sandbox.fs.list(path, { recursive, maxEntries })` returns `{ entries, truncated }`. `sandbox.fs.edit(path, { find, replace, expectedOccurrences })` performs an atomic exact-text edit; the default expected count is one and a mismatch throws `EditRejectedError` without writing. `sandbox.fs.search(query, { path, glob, maxResults })` returns `{ matches, truncated, skipped, filesScanned }` for a literal text query; `skipped` lists the files the worker could not read, which are not counted in `filesScanned`. Search defaults to `/`; supply `path` to limit its scope. Listing and search retain the provider's paths, which the local worker reports relative to the requested directory, and expose truncation so a partial result stays visible. These methods use structured file operations and do not require shell tools.
 
 The memory client models metadata, exact edits and literal searches, including `*`, `**` and `?` globs. It explicitly refuses regex searches, additional glob syntax and filesystem user overrides. Real workers determine their own support. Both inputs and structured replies are validated.
 
@@ -121,7 +165,7 @@ Retire a provider-native receipt with `Sandbox.deleteNativeSnapshot(client, rece
 
 `preview(port)` returns the signed root URL for the exposed application. Resolve a relative application path with `new URL('settings', preview.url)` to retain its signed gateway prefix. `preview(port, { waitMs })` waits for the port to answer HTTP; `startServer({ path })` provides a separate guest-side HTTP path check.
 
-`requestTimeoutMs` on the client options sets a deadline for every request, 10 s by default (`DEFAULT_REQUEST_TIMEOUT_MS`) to match the Rust client. A request with no reply by then rejects with `TimeoutError`, whose outcome is unknown: the gateway may still apply it. A command's `timeoutSeconds` (60 s when unset) and a long poll's `waitMs` are added on top, so they are not cut short. So are the gateway's own waits for the slow verbs when no `timeoutSeconds` is passed: 30 s for `lease`, `fork`, pause, resume and snapshot, 300 s for `waitReleased`, 30 s for `waitSandboxReady`. Raise `requestTimeoutMs` for a gateway that is slow to answer everything else.
+`requestTimeoutMs` on the client options sets a deadline for every request, 10 s by default (`DEFAULT_REQUEST_TIMEOUT_MS`) to match the Rust client. A request with no reply by then rejects with `TimeoutError`, whose outcome is unknown: the gateway may still apply it. A command's `timeoutSeconds` (60 s when unset) and a long poll's `waitMs` are added on top, so they are not cut short. So are the gateway's own waits for the slow verbs when no `timeoutSeconds` is passed: 30 s for ordinary leases, forks, pause, resume, suspend, wake, snapshot, whole-file transfers and `waitSandboxReady`, 60 s for structured file operations, and 300 s for `waitReleased`. Virtax leases and Darwin guest leases request a 600 s cold boot timeout by default. Raise `requestTimeoutMs` for a gateway that is slow to answer everything else.
 
 The file transfer helpers (`uploadFile`, `downloadFile`, `uploadDir`, `downloadDir` and their verified forms) take a `signal` and stop between chunks when it aborts, rejecting with the signal's reason. A verified upload resumes from the bytes already written on the next call. `uploadFileStream` and `downloadFileStream` take or yield the file as a stream of byte pieces and hash it incrementally, so a file larger than memory never has to be held whole; they start at byte 0 instead of resuming, and a digest mismatch throws from the end of the stream. A read reply carries no digest, so pass `verifyPages: true` to `downloadFileStream` to check each page against a ranged checksum before it is yielded, at one extra round trip per page.
 
@@ -218,6 +262,6 @@ The test suite uses the in-memory client and local transport doubles. It does no
 
 `pnpm test:gateway` runs the gateway lanes in `tests/gateway` against a live gateway, broker and local docker worker. They are opt-in: neither `pnpm test` nor CI runs them. Each lane creates its own leases and deletes them when it ends. Every lane reads `SANDBOX_GATEWAY_HTTP_URL`, `SANDBOX_GATEWAY_WS_URL`, `SANDBOX_API_KEY` and `SANDBOX_TENANT`. The browser lane also reads `SANDBOX_BROWSER_IMAGE_JSON`, a registry reference such as `{"registry":"ghcr.io","repository":"example/sandbox-browser","tag":"dev"}`, and the commands lane takes an optional `SANDBOX_COMMAND_IMAGE_JSON` in the same shape (default `docker.io/library/node:22-bookworm-slim`). The browser image needs Chromium (see `devops/docker/images/sandbox-browser`). The previews lane reads `SANDBOX_PREVIEW_TTL_SECONDS`, which must match the gateway's preview token lifetime and be at most 10. Run one lane with `node --test tests/gateway/<lane>.gateway.ts` after `pnpm build`.
 
-`acceptance/` holds four opt-in live scripts: `pnpm acceptance:hosted-provider`, `pnpm acceptance:docker-named-cancellation`, `pnpm acceptance:docker-named-cleanup` and `pnpm acceptance:e2b-command-launch`. Each builds the package, then exits with an error unless its gate variable is set to `1`: `SANDBOX_HOSTED_ACCEPTANCE` (hosted-provider, which also needs `SANDBOX_ACCEPTANCE_PROVIDER` set to `e2b`, `daytona` or `vercel`, plus `SANDBOX_ACCEPTANCE_IMAGE`), `SANDBOX_DOCKER_NAMED_ACCEPTANCE` (both docker scripts) or `SANDBOX_E2B_COMPOSED_LAUNCH`. All of them also read `SANDBOX_GATEWAY_HTTP_URL`, `SANDBOX_GATEWAY_WS_URL`, `SANDBOX_API_KEY` and `SANDBOX_ACCEPTANCE_TENANT`; the image and registry variables (`SANDBOX_ACCEPTANCE_IMAGE`, `SANDBOX_ACCEPTANCE_IMAGE_REGISTRY`, `SANDBOX_ACCEPTANCE_IMAGE_TAG`) are optional where the script defaults them. They create real leases against a live gateway and, for hosted providers, spend provider credits. Neither `pnpm test` nor CI runs them. `docker-native-family-probe.cjs` is a helper for the docker scripts, not a script to run directly.
+`acceptance/` holds four opt-in live scripts: `pnpm acceptance:hosted-provider`, `pnpm acceptance:docker-named-cancellation`, `pnpm acceptance:docker-named-cleanup` and `pnpm acceptance:e2b-command-launch`. Each builds the package, then exits with an error unless its gate variable is set to `1`: `SANDBOX_HOSTED_ACCEPTANCE` (hosted-provider, which also needs `SANDBOX_ACCEPTANCE_PROVIDER` set to `e2b`, `daytona`, `vercel` or `instabox`), `SANDBOX_DOCKER_NAMED_ACCEPTANCE` (both docker scripts) or `SANDBOX_E2B_COMPOSED_LAUNCH`. All of them also read `SANDBOX_GATEWAY_HTTP_URL`, `SANDBOX_GATEWAY_WS_URL`, `SANDBOX_API_KEY` and `SANDBOX_ACCEPTANCE_TENANT`. For `e2b`, `daytona` and `vercel`, `SANDBOX_ACCEPTANCE_IMAGE` names the image, with optional `SANDBOX_ACCEPTANCE_IMAGE_REGISTRY` and `SANDBOX_ACCEPTANCE_IMAGE_TAG`. For `instabox`, `TROGON_SANDBOX_INSTABOX_TEMPLATE` is required and names the configured template; it is sent as an empty-registry repository with no tag or digest, and `SANDBOX_ACCEPTANCE_IMAGE` does not apply. The image and registry variables are optional where the script defaults them. They create real leases against a live gateway and, for hosted providers, spend provider credits. Neither `pnpm test` nor CI runs them. `docker-native-family-probe.mjs` is a helper for the docker scripts, not a script to run directly.
 
 `check:doc-snippets` type-checks this README and the managed-server lifecycle guide against the public SDK sources. The Hono and Next.js guides are integration templates that require their respective frameworks and application context.

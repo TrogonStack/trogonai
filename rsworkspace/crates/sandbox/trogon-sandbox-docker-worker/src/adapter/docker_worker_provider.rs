@@ -2,6 +2,8 @@ use super::*;
 
 pub struct DockerWorkerProvider {
     pub(super) dispatch_ledger: Option<Arc<trogon_sandbox_protocol::AttemptLedger>>,
+    #[cfg(unix)]
+    pub(super) workspace_slots: Option<Arc<crate::workspace_slots::WorkspaceSlots>>,
     pub(super) intake_ready: AtomicBool,
     pub(super) intake_notify: tokio::sync::Notify,
     pub(super) command_runtime: Option<Arc<command_runtime::CommandRuntime>>,
@@ -9,11 +11,21 @@ pub struct DockerWorkerProvider {
     pub(super) controlled_executions: Mutex<HashMap<ExecutionId, controlled::ControlledExecution>>,
     pub(super) authority_gates: std::sync::Mutex<HashMap<String, Weak<Mutex<()>>>>,
     pub(super) authority_paused: Mutex<HashSet<trogon_sandbox_protocol::HeldLease>>,
+    pub(crate) terminals: Arc<crate::terminal::DockerTerminals>,
     pub inner: LocalDockerProvider,
     pub default_image: String,
+    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving, and the heartbeat
+    /// task watches this so it advertises a change at once rather than on its next tick.
+    pub(super) live_checkpoint: tokio::sync::watch::Sender<bool>,
+    pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
+    pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
+    /// What this worker advertises, with the machine sizes it found at startup. A lease is refused against it.
+    pub(super) profile: trogon_sandbox_contract::ProviderCapabilityProfile,
     pub js: jetstream::Context,
     pub nats_url: String,
+    /// Credentials file the lease-time registry login authenticates to NATS with, if any.
+    pub nats_creds_file: Option<std::path::PathBuf>,
     pub worker_id: String,
     pub oci_client: OciClient,
     pub default_registry: String,
@@ -22,8 +34,18 @@ pub struct DockerWorkerProvider {
     pub volume_region: Option<VolumeRegion>,
     pub volume_endpoint: Option<VolumeEndpoint>,
     pub(super) warm_pool: Arc<Mutex<WarmPool>>,
+    /// Refills a release asked for, run by the warm-pool refiller task.
+    pub(super) warm_pool_refills: warm_pool_refills::RefillQueue,
+    /// Leases this worker holds or is allocating, against its lease limit.
+    pub(super) lease_slots: lease_slots::LeaseSlots,
     pub(super) active: Arc<Mutex<HashMap<String, ActiveDockerLease>>>,
-    pub(super) native_custody: Mutex<native_birth::Registry>,
+    /// Containers whose deliberate teardown is in progress. The exit watcher
+    /// stops at the first poll that finds its container here, so a kill the
+    /// worker asked for is not reported as a crash.
+    pub(super) tearing_down: Arc<Mutex<HashSet<String>>>,
+    pub(super) native_custody: Arc<Mutex<native_birth::Registry>>,
+    /// Removal waits in flight, so each one allows for the removals ahead of it.
+    pub(super) removals: removal_queue::RemovalQueue,
     pub(super) fuse_manager: Arc<FuseMountManager>,
     pub(super) fuse_handles: Arc<Mutex<HashMap<String, Vec<FuseMountHandle>>>>,
     pub(crate) warm_grab_count: Arc<AtomicU32>,
@@ -85,19 +107,28 @@ impl DockerWorkerProvider {
             .context("connect to the Docker socket for exec, file and ssh operations")?;
         Ok(Self {
             dispatch_ledger: None,
+            #[cfg(unix)]
+            workspace_slots: None,
             intake_ready: AtomicBool::new(false),
             intake_notify: tokio::sync::Notify::new(),
             command_runtime: None,
             command_custody: command_custody::Custody::new(js.clone()),
             controlled_executions: Mutex::new(HashMap::new()),
-            native_custody: Mutex::new(HashMap::new()),
+            native_custody: Arc::new(Mutex::new(HashMap::new())),
+            removals: removal_queue::RemovalQueue::default(),
             authority_gates: std::sync::Mutex::new(HashMap::new()),
             authority_paused: Mutex::new(HashSet::new()),
+            terminals: Arc::new(crate::terminal::DockerTerminals::from_env(&trogon_std::env::SystemEnv)?),
             inner,
             default_image,
             browser_support: None,
+            profile: crate::profile::PROFILE.clone(),
+            live_checkpoint: tokio::sync::watch::Sender::new(false),
+            checkpoint_images: Default::default(),
+            checkpoint_keys: Default::default(),
             js,
             nats_url,
+            nats_creds_file: None,
             worker_id,
             oci_client,
             default_registry,
@@ -106,7 +137,10 @@ impl DockerWorkerProvider {
             volume_region,
             volume_endpoint,
             warm_pool: Arc::new(Mutex::new(WarmPool::new(warm_pool_config))),
+            warm_pool_refills: warm_pool_refills::RefillQueue::default(),
+            lease_slots: lease_slots::LeaseSlots::default(),
             active: Arc::new(Mutex::new(HashMap::new())),
+            tearing_down: Arc::new(Mutex::new(HashSet::new())),
             fuse_manager,
             fuse_handles: Arc::new(Mutex::new(HashMap::new())),
             warm_grab_count: Arc::new(AtomicU32::new(0)),
@@ -124,9 +158,72 @@ impl DockerWorkerProvider {
         })
     }
 
+    #[cfg(unix)]
+    pub fn with_nats_creds_file(mut self, nats_creds_file: Option<std::path::PathBuf>) -> Self {
+        self.nats_creds_file = nats_creds_file;
+        self
+    }
+
+    pub fn with_workspace_slots(mut self, slots: crate::workspace_slots::WorkspaceSlots) -> Self {
+        self.workspace_slots = Some(Arc::new(slots));
+        self
+    }
+
+    #[cfg(unix)]
+    pub async fn reconcile_workspace_slots(&self, after_startup_sweep: bool) -> anyhow::Result<()> {
+        let Some(slots) = &self.workspace_slots else {
+            return Ok(());
+        };
+        let ledger = self
+            .dispatch_ledger()
+            .context("Docker workspace slots require targeted dispatch")?;
+        slots
+            .reconcile(&self.docker, self.inner.engine().as_ref(), ledger, after_startup_sweep)
+            .await
+    }
+
+    /// Scopes temporary checkpoint image tags to this worker's owner, so a later
+    /// run can sweep the ones a crash left behind.
+    /// Keys that seal checkpoints before they are pushed and open them on restore.
+    pub fn set_checkpoint_keys(&mut self, keys: crate::checkpoint::encryption::CheckpointKeys) {
+        self.checkpoint_keys = Arc::new(keys);
+    }
+
+    pub fn scope_checkpoint_images(&mut self, scope: String) {
+        self.checkpoint_images = crate::checkpoint::images::ImageLoads::scoped(scope);
+    }
+
+    /// Removes temporary checkpoint image tags a previous run of this owner left
+    /// behind. Call it after that run's containers have been removed.
+    pub async fn sweep_checkpoint_images(&self) -> anyhow::Result<usize> {
+        self.checkpoint_images.sweep(&self.docker).await
+    }
+
     pub fn with_browser_support(mut self, support: Option<crate::browser::BrowserSupport>) -> Self {
         self.browser_support = support;
         self
+    }
+
+    /// Advertises `resources` and refuses any lease sized outside them.
+    pub fn with_resources(mut self, resources: trogon_sandbox_contract::ResourceCapability) -> Self {
+        self.profile.resources = resources;
+        self
+    }
+
+    /// The machine sizes this worker advertises.
+    pub fn resources(&self) -> trogon_sandbox_contract::ResourceCapability {
+        self.profile.resources
+    }
+
+    /// Advertises the guest platform the container engine runs, if it is known.
+    pub fn with_guest(mut self, guest: Option<trogon_sandbox_contract::GuestRuntime>) -> Self {
+        self.profile.placement.guest = guest;
+        self
+    }
+
+    /// The guest platform this worker advertises.
+    pub fn guest(&self) -> Option<trogon_sandbox_contract::GuestRuntime> {
+        self.profile.placement.guest
     }
 
     pub fn with_command_runtime(mut self, runtime: command_runtime::CommandRuntime) -> Self {

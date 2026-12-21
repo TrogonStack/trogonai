@@ -124,7 +124,7 @@ impl ManifestSource for EnvdSource<'_> {
         if out.stdout.len() > MAX_MANIFEST_BYTES {
             return Err(too_big(path));
         }
-        let mut manifest = Manifest::from_stat_output(&String::from_utf8_lossy(&out.stdout));
+        let mut manifest = Manifest::from_stat_output(&String::from_utf8_lossy(&out.stdout))?;
         if manifest.len() > FileOp::TRACKING_MAX_ENTRIES {
             return Err(too_big(path));
         }

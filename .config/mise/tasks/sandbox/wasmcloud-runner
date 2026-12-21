@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate the wasmCloud sandbox runner, stdio-capture and test guest components"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+# The runner and stdio capture are what a lease runs on. The guests are test inputs: the worker's
+# tests compose them with the runner and stdio built from this same tree, so nothing is checked in.
+cargo build --release --target wasm32-unknown-unknown \
+  -p trogon-sandbox-wasmcloud-stdio \
+  -p trogon-sandbox-wasmcloud-runner \
+  -p trogon-sandbox-wasmcloud-guest-hello \
+  -p trogon-sandbox-wasmcloud-guest-bulk \
+  -p trogon-sandbox-wasmcloud-guest-env-probe
+mkdir -p target/components/sandbox-wasmcloud
+
+for name in runner stdio guest-hello guest-bulk guest-env-probe; do
+  core="target/wasm32-unknown-unknown/release/trogon_sandbox_wasmcloud_${name//-/_}.wasm"
+  out="target/components/sandbox-wasmcloud/trogon-sandbox-wasmcloud-${name}.wasm"
+  "$wasm_tools_bin" component new "$core" -o "$out"
+  "$wasm_tools_bin" validate --features cm-async "$out"
+  "$wasm_tools_bin" component wit "$out"
+done

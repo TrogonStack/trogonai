@@ -1,6 +1,8 @@
 use axum::extract::ws::{Message, WebSocket};
 use futures::SinkExt;
 use futures::stream::SplitSink;
+use serde_json::Value;
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tracing::debug;
 
@@ -22,22 +24,20 @@ pub(crate) struct Connection {
 impl Connection {
     /// Sends one frame. `false` when the peer is gone.
     pub(crate) async fn send(&mut self, frame: &WsFrame) -> bool {
-        let text = serde_json::to_string(frame);
-        let Ok(text) = text else { return false };
-        self.ws_tx.send(Message::Text(text.into())).await.is_ok()
+        send_frame(&mut self.ws_tx, frame).await
     }
 
     /// Handles one incoming message. `false` ends the connection.
-    pub(crate) async fn on_message(&mut self, message: Message) -> bool {
+    pub(crate) async fn on_message(&mut self, message: Message, events: &mut mpsc::Receiver<(String, Value)>) -> bool {
         match message {
-            Message::Text(text) => self.on_text(text.as_str()).await,
+            Message::Text(text) => self.on_text(text.as_str(), events).await,
             Message::Close(_) => false,
             Message::Ping(payload) => self.ws_tx.send(Message::Pong(payload)).await.is_ok(),
             Message::Binary(_) | Message::Pong(_) => true,
         }
     }
 
-    async fn on_text(&mut self, text: &str) -> bool {
+    async fn on_text(&mut self, text: &str, events: &mut mpsc::Receiver<(String, Value)>) -> bool {
         let (id, tool, payload) = match serde_json::from_str::<WsFrame>(text) {
             Ok(WsFrame::Request { id, tool, payload }) => (id, tool, payload),
             Ok(_) => {
@@ -64,6 +64,29 @@ impl Connection {
             });
             return true;
         }
+        if tool == "sandbox_terminal_close" {
+            let close = run_inline(&self.ctx, &mut self.terminals, id, &tool, &payload);
+            tokio::pin!(close);
+            loop {
+                tokio::select! {
+                    frame = &mut close => {
+                        // Completion acknowledges enqueueing the exit, before the socket has sent it.
+                        for _ in 0..events.len() {
+                            let Ok((stream_id, event)) = events.try_recv() else { break };
+                            if !send_frame(&mut self.ws_tx, &WsFrame::event(stream_id, event)).await {
+                                return false;
+                            }
+                        }
+                        return send_frame(&mut self.ws_tx, &frame).await;
+                    }
+                    Some((stream_id, event)) = events.recv() => {
+                        if !send_frame(&mut self.ws_tx, &WsFrame::event(stream_id, event)).await {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
         let frame = run_inline(&self.ctx, &mut self.terminals, id, &tool, &payload).await;
         self.send(&frame).await
     }
@@ -76,4 +99,10 @@ impl Connection {
         self.terminals.close_all(&self.ctx).await;
         debug!(tenant = %self.ctx.session.tenant, "websocket closed");
     }
+}
+
+async fn send_frame(ws_tx: &mut SplitSink<WebSocket, Message>, frame: &WsFrame) -> bool {
+    let text = serde_json::to_string(frame);
+    let Ok(text) = text else { return false };
+    ws_tx.send(Message::Text(text.into())).await.is_ok()
 }

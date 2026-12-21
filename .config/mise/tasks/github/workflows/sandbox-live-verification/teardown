@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-#MISE description="Stop the worker and the stack and remove everything they created"
+#MISE description="Stop the worker and the stack and remove local Docker state"
 set -euo pipefail
 
 : "${RUNNER_TEMP:?}"
 compose_file=devops/docker/compose/sandbox/compose.yaml
+grace_seconds="${WORKER_TEARDOWN_GRACE_SECONDS:-20}"
 
 if [[ -f "$RUNNER_TEMP/worker.pid" ]]; then
   pid="$(cat "$RUNNER_TEMP/worker.pid")"
   kill "$pid" 2>/dev/null || true
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 "$grace_seconds"); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done

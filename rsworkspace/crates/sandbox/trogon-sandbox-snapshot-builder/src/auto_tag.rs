@@ -2,9 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use tracing::{info, warn};
 use trogon_sandbox_broker::snapshot_tag::{SnapshotTagStore, SnapshotTagStoreError};
-use trogon_sandbox_contract::{
-    LeaseId, ServiceAccountId, SnapshotPublished, SnapshotTag, SnapshotTagName, SnapshotTagRecord,
-};
+use trogon_sandbox_contract::{LeaseId, ServiceAccountId, SnapshotPublished, SnapshotTag, SnapshotTagRecord};
 
 use crate::constants::{MAX_TAG_CAS_ATTEMPTS, TAG_SET_BY};
 use crate::release_tag::ReleaseTag;
@@ -47,22 +45,9 @@ pub(crate) async fn auto_tag_snapshot(
 ) -> Result<(), SnapshotTagStoreError> {
     let event = release.event;
     let observed_at = event.released_at.unwrap_or(observed_at);
-    let name = match SnapshotTagName::new(release.tag_name) {
-        Ok(name) => name,
-        Err(error) => {
-            warn!(
-                lease_id = %event.lease_id.as_str(),
-                tag_name = %release.tag_name,
-                error = %error,
-                correlation_id = %release.correlation_id(),
-                "skipping snapshot auto-tag: invalid tag name"
-            );
-            return Ok(());
-        }
-    };
     let tag = SnapshotTag {
         tenant: event.tenant.clone(),
-        name,
+        name: release.tag_name.clone(),
     };
     let record = SnapshotTagRecord {
         digest: release.receipt.digest.clone(),

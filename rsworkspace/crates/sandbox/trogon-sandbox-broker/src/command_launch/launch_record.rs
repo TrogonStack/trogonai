@@ -27,6 +27,11 @@ impl CommandLaunch {
             .is_some_and(|elapsed| elapsed > age)
     }
 
+    /// Whether this is a claim for the command `fingerprint` names that has no reply yet.
+    pub fn is_pending_for(&self, fingerprint: &str) -> bool {
+        matches!(self.state, LaunchState::Pending) && self.fingerprint == fingerprint
+    }
+
     /// The same launch with its stored reply dropped.
     pub fn retired(&self) -> Self {
         Self::new(self.fingerprint.clone(), LaunchState::Retired)

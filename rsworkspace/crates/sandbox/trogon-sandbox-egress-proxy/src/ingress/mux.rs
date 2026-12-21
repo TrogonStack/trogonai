@@ -6,10 +6,12 @@ use crate::host_kind::{HostClassification, HostKind};
 use std::io;
 use std::net::IpAddr;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::time::{Instant, timeout};
 use trogon_sandbox_contract::Host;
-use trogon_sandbox_contract::{DecideMethod, DomainRuleAction, EgressViolationReason, NetworkPolicy, RefusedRequest};
+use trogon_sandbox_contract::{
+    DecideMethod, DomainRuleAction, EgressCarriage, EgressViolationReason, NetworkPolicy, RefusedRequest,
+};
 use trogon_sandbox_contract::{DenyReason, Port};
 
 use super::admission::Admission;
@@ -21,8 +23,11 @@ use super::unreachable::unreachable;
 use super::{ClientIo, ConnectTarget, IngressOutcome, IngressRejectionError};
 use crate::deny_explanation::{deny_explanation, opaque_tunnels};
 use crate::dial::{LegAddresses, LegVetting};
+use crate::egress_record::{AllowedDestination, FlowRecords};
 use crate::opaque_tunnel::{self, would_splice_unread};
-use crate::proxy::{Denial, ProxyOutcome, TlsInterceptContext, forward_decided, interception_for, splices_opaquely};
+use crate::proxy::{
+    Denial, ProxyOutcome, TlsInterceptContext, forward_decided, interception_for, splice_with_prefix, splices_opaquely,
+};
 use crate::resolve::{VettedAddr, VettedEndpoint};
 use crate::tls_intercept::PrefixedStream;
 use crate::tunnel_deadlines::TunnelDeadlines;
@@ -200,14 +205,24 @@ impl Ingress {
                         dest,
                         fallbacks,
                         action,
+                        allowed_by,
                     } => {
                         if refuses_opaque(policy, &target, action.as_ref(), tls_intercept) {
                             connect::respond_opaque_refused(&mut client).await;
                             return opaque_refused(target, dest.reported_ip());
                         }
+                        let destination = AllowedDestination::admitted(&target, &dest, *allowed_by);
                         if relays_opaquely(&target, action.as_ref(), tls_intercept) {
                             return self
-                                .tunnel_opaquely(client, early_bytes, target, dest, &fallbacks, tls_intercept)
+                                .tunnel_opaquely(
+                                    client,
+                                    early_bytes,
+                                    target,
+                                    dest,
+                                    &fallbacks,
+                                    tls_intercept,
+                                    destination,
+                                )
                                 .await;
                         }
                         let connected = Instant::now();
@@ -230,7 +245,7 @@ impl Ingress {
                                 return opaque_refused(target, dest.reported_ip());
                             }
                             return self
-                                .splice_unread(client, prefix, target, dest, &fallbacks, tls_intercept)
+                                .splice_unread(client, prefix, target, dest, &fallbacks, tls_intercept, destination)
                                 .await;
                         }
                         self.forward(
@@ -243,6 +258,7 @@ impl Ingress {
                             policy,
                             tls_intercept,
                             deadlines,
+                            destination,
                         )
                         .await
                     }
@@ -322,8 +338,14 @@ impl Ingress {
                 socks5::reply(&mut client, Reply::HostUnreachable).await;
                 unreachable(target, err)
             }
-            Admission::Allowed { dest, fallbacks, .. } => {
-                self.tunnel_socks5(client, target, dest, &fallbacks, tls_intercept)
+            Admission::Allowed {
+                dest,
+                fallbacks,
+                allowed_by,
+                ..
+            } => {
+                let destination = AllowedDestination::admitted(&target, &dest, *allowed_by);
+                self.tunnel_socks5(client, target, dest, &fallbacks, tls_intercept, destination)
                     .await
             }
         }
@@ -377,6 +399,7 @@ impl Ingress {
         dest: VettedAddr,
         fallbacks: &[VettedAddr],
         tls_intercept: &TlsInterceptContext,
+        destination: AllowedDestination,
     ) -> IngressOutcome {
         let endpoints = endpoints_for(&target, dest, fallbacks);
         match tls_intercept
@@ -384,9 +407,13 @@ impl Ingress {
             .await
         {
             Ok(upstream) => {
+                let records = tls_intercept
+                    .record_connection(destination, EgressCarriage::Spliced)
+                    .await;
                 socks5::reply(&mut client, Reply::Succeeded).await;
+                let outcome = FlowRecords::finish(records.as_ref(), splice_with_prefix(client, upstream, &[]).await);
                 IngressOutcome::Proxied {
-                    outcome: splice(client, upstream).await,
+                    outcome,
                     target,
                     dest_ip: dest.reported_ip(),
                 }
@@ -406,6 +433,7 @@ impl Ingress {
     /// Dials first and answers `200` only once the upstream is open, so a
     /// destination that cannot be reached gets a `502` instead of a tunnel
     /// that closes at once.
+    #[allow(clippy::too_many_arguments)]
     async fn tunnel_opaquely<S: ClientIo>(
         &self,
         mut client: S,
@@ -414,6 +442,7 @@ impl Ingress {
         dest: VettedAddr,
         fallbacks: &[VettedAddr],
         tls_intercept: &TlsInterceptContext,
+        destination: AllowedDestination,
     ) -> IngressOutcome {
         let endpoints = endpoints_for(&target, dest, fallbacks);
         let name = target.host().to_string();
@@ -428,10 +457,16 @@ impl Ingress {
                 };
             }
         };
+        let records = tls_intercept
+            .record_connection(destination, EgressCarriage::Spliced)
+            .await;
         if let Err(err) = connect::respond_established(&mut client).await {
             return IngressOutcome::Rejected(IngressRejectionError::Io(err));
         }
-        let outcome = splice_after(client, upstream, &early_bytes).await;
+        let outcome = FlowRecords::finish(
+            records.as_ref(),
+            splice_with_prefix(client, upstream, &early_bytes).await,
+        );
         IngressOutcome::Proxied {
             target,
             dest_ip: dest.reported_ip(),
@@ -441,6 +476,7 @@ impl Ingress {
 
     /// Carries a tunnel the proxy began to terminate whose first bytes turned
     /// out not to be TLS, once `200` has been sent.
+    #[allow(clippy::too_many_arguments)]
     async fn splice_unread<S: ClientIo>(
         &self,
         client: S,
@@ -449,11 +485,17 @@ impl Ingress {
         dest: VettedAddr,
         fallbacks: &[VettedAddr],
         tls_intercept: &TlsInterceptContext,
+        destination: AllowedDestination,
     ) -> IngressOutcome {
         let endpoints = endpoints_for(&target, dest, fallbacks);
         let name = target.host().to_string();
         let outcome = match tls_intercept.dial_routed_any(Some(&name), true, &endpoints).await {
-            Ok(upstream) => splice_after(client, upstream, &prefix).await,
+            Ok(upstream) => {
+                let records = tls_intercept
+                    .record_connection(destination, EgressCarriage::Spliced)
+                    .await;
+                FlowRecords::finish(records.as_ref(), splice_with_prefix(client, upstream, &prefix).await)
+            }
             Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
         };
         IngressOutcome::Proxied {
@@ -475,6 +517,7 @@ impl Ingress {
         policy: &NetworkPolicy,
         tls_intercept: &TlsInterceptContext,
         deadlines: TunnelDeadlines,
+        destination: AllowedDestination,
     ) -> IngressOutcome {
         let port = target.port().get();
         let vetting = match target.host().kind() {
@@ -511,6 +554,7 @@ impl Ingress {
             tls_intercept.request_checks(policy),
             deadlines,
             interception,
+            destination,
         )
         .await;
         IngressOutcome::Proxied {
@@ -646,34 +690,6 @@ fn opaque_refused(target: ConnectTarget, dest_ip: Option<IpAddr>) -> IngressOutc
         target,
         dest_ip,
         outcome: ProxyOutcome::Denied(denial),
-    }
-}
-
-/// Writes `lead` to the upstream ahead of the splice. The splice only flushes
-/// what it relays, so a TLS record left buffered here would never reach the
-/// upstream.
-async fn splice_after<S: ClientIo, U: AsyncRead + AsyncWrite + Unpin>(
-    client: S,
-    mut upstream: U,
-    lead: &[u8],
-) -> ProxyOutcome {
-    let led = async {
-        upstream.write_all(lead).await?;
-        upstream.flush().await
-    };
-    match led.await {
-        Ok(()) => splice(client, upstream).await,
-        Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
-    }
-}
-
-async fn splice<S: ClientIo, U: AsyncRead + AsyncWrite + Unpin>(mut client: S, mut upstream: U) -> ProxyOutcome {
-    match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-        Ok((bytes_client_to_upstream, bytes_upstream_to_client)) => ProxyOutcome::Completed {
-            bytes_client_to_upstream,
-            bytes_upstream_to_client,
-        },
-        Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
     }
 }
 

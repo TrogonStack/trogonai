@@ -927,6 +927,4 @@ pub mod key_operation_audit_record {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_operation_audit_record::Outcome;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_operation_audit_record::Outcome as OutcomeView;
 }

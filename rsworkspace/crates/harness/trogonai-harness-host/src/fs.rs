@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use trogonai_harness_types::FileIdentity;
+use trogonai_harness_types::path::path_inside;
 
 use crate::{DirectoryBatch, DirectoryEntryLimit, FileReadLimit};
 
@@ -35,6 +36,13 @@ pub enum FsError {
     /// A directory still holds names, and the caller asked to remove it.
     #[error("directory not empty: {0}")]
     NotEmpty(PathBuf),
+    /// The process or the system ran out of open files (`EMFILE`/`ENFILE`).
+    ///
+    /// Not a property of the path: the same open succeeds once descriptors
+    /// are released, so a walk that meets it has not seen the rest of the
+    /// tree and must not report what it found as the whole answer (#2561).
+    #[error("too many open files opening {0}")]
+    OutOfDescriptors(PathBuf),
     /// Anything the host reports that runtime does not model.
     #[error("{path}: {message}")]
     Other {
@@ -244,9 +252,10 @@ pub trait FileSystem: Send + Sync {
     ///
     /// A path that already names a directory is success, which is what makes
     /// this safe to call before every write to a directory that usually exists.
-    /// A component that names something other than a directory is
-    /// [`FsError::WrongKind`], naming the component rather than the path that
-    /// was asked for.
+    /// A path that names something other than a directory, a dangling link
+    /// included, is [`FsError::AlreadyExists`], and one that goes through a
+    /// file is [`FsError::WrongKind`]. Directories created before the refusal
+    /// stay.
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError>;
 
     /// Carries `from`'s permission bits onto `to`.
@@ -338,6 +347,24 @@ pub trait FileSystem: Send + Sync {
     }
 }
 
+/// Where the instruction-file link at `path` leads, when the agent may follow
+/// it: the target must resolve inside the directory holding the link, or
+/// inside `additional_authority` (the user's home, for the global rule).
+/// `None` when it leads anywhere else or does not resolve.
+///
+/// The agent's instruction loader and the guidance lint both use this, so lint
+/// checks exactly the instruction files the agent loads.
+pub async fn contained_link_target(
+    files: &dyn FileSystem,
+    path: &Path,
+    additional_authority: Option<&Path>,
+) -> Option<PathBuf> {
+    let authority = files.canonicalize(path.parent()?).await.ok()?;
+    let target = files.canonicalize(path).await.ok()?;
+    (path_inside(&authority, &target) || additional_authority.is_some_and(|home| path_inside(home, &target)))
+        .then_some(target)
+}
+
 /// A filesystem seam for hosts with no filesystem to reach.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoFileSystem;
@@ -394,18 +421,4 @@ impl FileSystem for NoFileSystem {
 mod prefix_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_host_with_no_filesystem_says_so_rather_than_failing_obscurely() {
-        let read = futures_executor::block_on(NoFileSystem.read(Path::new("/tmp/trogonai.txt")));
-        assert!(matches!(read.err(), Some(FsError::Unsupported)));
-    }
-
-    #[test]
-    fn a_host_with_no_filesystem_reports_nothing_as_existing() {
-        let exists = futures_executor::block_on(NoFileSystem.exists(Path::new("/tmp/trogonai.txt")));
-        assert!(!exists);
-    }
-}
+mod tests;

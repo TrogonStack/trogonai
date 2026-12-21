@@ -1,4 +1,5 @@
 use super::*;
+use trogon_sandbox_actor_agent::{MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION};
 
 #[test]
 fn reserved_cids_are_refused() -> Result<(), ConfigError> {
@@ -41,7 +42,6 @@ fn defaults_follow_the_working_spike() {
 
 #[test]
 fn the_minimum_protocol_override_is_parsed_once_into_the_config() {
-    use trogon_sandbox_actor_agent::{MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION};
     let mut config = FirecrackerConfig::new(
         FirecrackerBinary::new("/usr/bin/firecracker"),
         KernelImage::new("/k"),

@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::SandboxIdError;
-use trogon_sandbox_protocol::{AttemptLedgerError, PrivilegedUnsupportedError};
+use trogon_sandbox_protocol::{AttemptLedgerError, GuestUnsupportedError, PrivilegedUnsupportedError};
 
 use crate::{AcaError, WorkerBindingError};
 
@@ -14,8 +14,6 @@ pub enum AcaDispatchError {
     Untargeted,
     #[error("the dispatch is addressed to another worker or provider")]
     TargetMismatch,
-    #[error("the attempt has no receipt, so the session to delete is unknown")]
-    CleanupWithoutReceipt,
     #[error("this worker holds another session for the lease")]
     ForeignSession,
     #[error("the cleanup is signed for another tenant than the one holding the session")]
@@ -27,7 +25,18 @@ pub enum AcaDispatchError {
     #[error(transparent)]
     Refused(#[from] PrivilegedUnsupportedError),
     #[error(transparent)]
+    Guest(#[from] GuestUnsupportedError),
+    #[error(transparent)]
     SandboxId(#[from] SandboxIdError),
     #[error(transparent)]
     Aca(#[from] AcaError),
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for AcaDispatchError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
 }

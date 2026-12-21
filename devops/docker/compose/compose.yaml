@@ -3,6 +3,8 @@ name: trogonai
 # Every NATS client reaches the server the way a deployed one must: TLS against
 # the dev CA, a client certificate, and an nsc-issued creds file. Each client
 # mounts only its own directory of the dev_secrets volume at /run/secrets/nats.
+x-enroute-hooks-url: &enroute-hooks-url "http://trogonai-gateway:${TROGON_GATEWAY_PORT:-8080}/sources/enroute/local/webhook"
+
 x-nats-client-env: &nats-client-env
   NATS_URL: "tls://nats:4222"
   NATS_CREDS: "/run/secrets/nats/nats.creds"
@@ -236,13 +238,13 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  trogon-gateway:
+  trogonai-gateway:
     build:
       context: ../../..
-      dockerfile: devops/docker/images/trogon-gateway/Dockerfile
+      dockerfile: devops/docker/images/trogonai-gateway/Dockerfile
     command:
       - "--config"
-      - "/etc/trogon-gateway/gateway.toml"
+      - "/etc/trogonai-gateway/gateway.toml"
     env_file:
       - path: .env
         required: false
@@ -254,14 +256,31 @@ services:
       OPENBAO_ALLOW_PLAINTEXT: "true"
       RUST_LOG: "${RUST_LOG:-info}"
       TROGON_GATEWAY_PORT: "${TROGON_GATEWAY_PORT:-8080}"
+      ENROUTE_LOCAL_HOOKS_URL: *enroute-hooks-url
+    # Reads the Enroute hook public key that enroute-bootstrap wrote, because
+    # gateway.toml takes a key only as a literal or an environment variable.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - export ENROUTE_LOCAL_PUBLIC_KEY="$$(cat /run/secrets/enroute/public-key.b64)" && exec /usr/local/bin/trogonai-gateway serve "$$@"
+      - trogonai-gateway
     volumes:
-      - ./services/trogon-gateway/gateway.toml:/etc/trogon-gateway/gateway.toml:ro
+      - ./services/trogonai-gateway/gateway.toml:/etc/trogonai-gateway/gateway.toml:ro
+      - type: volume
+        source: dev_secrets
+        target: /run/secrets/enroute
+        read_only: true
+        volume:
+          subpath: enroute-hooks-public
       - type: volume
         source: dev_secrets
         target: /run/secrets/nats
         read_only: true
         volume:
           subpath: clients/trogon-gateway
+    networks:
+      default:
+        aliases: [trogon-gateway]
     depends_on:
       nats:
         condition: service_healthy
@@ -271,6 +290,8 @@ services:
         condition: service_healthy
       openbao-bootstrap:
         condition: service_completed_successfully
+      enroute-bootstrap:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:${TROGON_GATEWAY_PORT:-8080}/-/liveness"]
@@ -278,6 +299,56 @@ services:
       timeout: 3s
       start_period: 10s
       retries: 3
+
+  # Runs to completion on every `up`: issues the key Enroute signs hook requests
+  # with, hands its public half to the gateway, and gives the non-root enroute
+  # process its data directory. See services/enroute/bootstrap.sh.
+  enroute-bootstrap:
+    image: alpine/openssl:3.5.9
+    entrypoint:
+      - /bin/sh
+      - /bootstrap/bootstrap.sh
+    network_mode: none
+    volumes:
+      - ./services/enroute:/bootstrap:ro
+      - dev_secrets:/secrets
+      - enroute_data:/enroute-data
+    restart: on-failure:3
+
+  # A Git server on a local-directory bucket. It asks the gateway about every
+  # push (pre_receive) and reports every accepted one (post_receive), and the
+  # gateway records each ref change in JetStream before the push is accepted.
+  # Git is on ENROUTE_GIT_PORT and the gRPC API on ENROUTE_API_PORT, both on
+  # 127.0.0.1 only. See services/enroute/README.md.
+  enroute:
+    image: ghcr.io/enroute-sh/enroute:0.4.2@sha256:2e836a841efa4119e9b4998921c649b70abc4b69729b0986fcdbc8930af88381
+    user: "1000:1000"
+    # The configuration expands the signing key from the environment, so the
+    # key file is read into it here.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - export ENROUTE_HOOK_SIGNING_KEY="$$(cat /run/secrets/enroute/signing-key.pem)" && exec /usr/local/bin/enroute serve --config file:///etc/enroute/enroute.toml
+    environment:
+      ENROUTE_HOOKS_URL: *enroute-hooks-url
+    ports:
+      - "127.0.0.1:${ENROUTE_GIT_PORT:-8081}:8080"
+      - "127.0.0.1:${ENROUTE_API_PORT:-50051}:50051"
+    volumes:
+      - ./services/enroute/enroute.toml:/etc/enroute/enroute.toml:ro
+      - type: volume
+        source: dev_secrets
+        target: /run/secrets/enroute
+        read_only: true
+        volume:
+          subpath: enroute-hooks-signing
+      - enroute_data:/var/lib/enroute
+    depends_on:
+      enroute-bootstrap:
+        condition: service_completed_successfully
+      trogonai-gateway:
+        condition: service_healthy
+    restart: unless-stopped
 
   # Backing store for the optional Postgres schedules read-model projection
   # (SCHEDULER_PROJECTION_BACKEND=postgres). The default NATS KV projection does
@@ -444,12 +515,12 @@ services:
       - path: .env
         required: false
     environment:
-      GATEWAY_ADDR: "trogon-gateway:${TROGON_GATEWAY_PORT:-8080}"
+      GATEWAY_ADDR: "trogonai-gateway:${TROGON_GATEWAY_PORT:-8080}"
     entrypoint:
       - /bin/sh
       - -c
       - |
-        echo "ngrok: WARNING: this exposes the local stack to the public internet; anyone with the tunnel URL can reach trogon-gateway." >&2
+        echo "ngrok: WARNING: this exposes the local stack to the public internet; anyone with the tunnel URL can reach trogonai-gateway." >&2
         cat > /tmp/ngrok.yml <<EOF
         version: 3
         tunnels:
@@ -459,7 +530,7 @@ services:
         EOF
         exec ngrok start --all --config /tmp/ngrok.yml
     depends_on:
-      trogon-gateway:
+      trogonai-gateway:
         condition: service_healthy
     restart: unless-stopped
     profiles:
@@ -472,3 +543,4 @@ volumes:
   dev_secrets:
   nats_data:
   postgres_data:
+  enroute_data:

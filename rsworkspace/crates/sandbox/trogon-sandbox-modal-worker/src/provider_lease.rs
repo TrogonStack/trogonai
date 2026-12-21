@@ -3,17 +3,20 @@ use std::sync::Arc;
 use trogon_sandbox_contract::{LeaseId, LeaseRequest, NetworkPolicy, ProviderLease, SandboxId};
 use trogon_sandbox_protocol::subjects;
 
-use crate::constants::{LEASE_TAG, NAME_TAG, SANDBOX_WORKDIR, TENANT_TAG, WAIT_ATTEMPTS, WAIT_INTERVAL};
+use crate::constants::{ATTEMPT_TAG, LEASE_TAG, NAME_TAG, SANDBOX_WORKDIR, TENANT_TAG, WAIT_ATTEMPTS, WAIT_INTERVAL};
 use crate::materialized_workspace::MaterializedWorkspace;
 use crate::modal_image::{ModalImage, image_env_vars};
 use crate::modal_provider::ActiveModalLease;
-use crate::{CpuCores, ModalProvider, ModalProviderError, ModalSandboxSpec, upload_directory};
+use crate::{AttemptLabel, CpuCores, ModalProvider, ModalProviderError, ModalSandboxSpec, upload_directory};
 
 impl ModalProvider {
+    /// Leases a sandbox for `lease_id`. A targeted dispatch passes its attempt's `label`, which the sandbox is created
+    /// with as a tag and a name, so a cleanup can find it even if the allocation never returns.
     pub(crate) async fn lease_inner(
         &self,
         request: &LeaseRequest,
         lease_id: &LeaseId,
+        label: Option<&AttemptLabel>,
     ) -> Result<ProviderLease, ModalProviderError> {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
@@ -50,7 +53,8 @@ impl ModalProvider {
             memory_mib: Some(spec.memory_mib().get()),
             region: request.region.clone(),
             env,
-            tags: modal_tags(request, lease_id),
+            tags: modal_tags(request, lease_id, label),
+            name: label.map(AttemptLabel::sandbox_name),
             block_network: matches!(spec.network_policy(), Some(NetworkPolicy::DenyAll)),
             outbound_cidr_allowlist: Vec::new(),
             encrypted_ports: spec.exposed_ports().iter().map(|port| port.get()).collect(),
@@ -131,11 +135,14 @@ fn reject_unenforceable_network_policy(request: &LeaseRequest) -> Result<(), Mod
     }
 }
 
-fn modal_tags(request: &LeaseRequest, lease_id: &LeaseId) -> Vec<(String, String)> {
+fn modal_tags(request: &LeaseRequest, lease_id: &LeaseId, label: Option<&AttemptLabel>) -> Vec<(String, String)> {
     let mut tags = vec![
         (LEASE_TAG.to_owned(), lease_id.as_str().to_owned()),
         (TENANT_TAG.to_owned(), request.tenant.as_str().to_owned()),
     ];
+    if let Some(label) = label {
+        tags.push((ATTEMPT_TAG.to_owned(), label.tag().to_owned()));
+    }
     if let Some(name) = &request.name {
         tags.push((NAME_TAG.to_owned(), name.as_str().to_owned()));
     }

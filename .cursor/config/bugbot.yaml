@@ -1,0 +1,9 @@
+# Cursor Bugbot reads this file from the pull request's base branch, so a pull
+# request cannot change how its own review runs. Settings left out here fall
+# back to the team dashboard.
+version: 1
+review:
+  # Re-review only what changed since Bugbot's previous review, not the whole
+  # pull request on every push. Full re-reviews kept flagging code that was
+  # already there at the first review, a few findings per push.
+  incremental: true

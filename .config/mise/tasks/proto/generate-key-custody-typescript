@@ -2,5 +2,5 @@
 #MISE description="Generate TypeScript key custody bindings from a clean output set"
 set -euo pipefail
 
-repo_root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-exec env MISE_EXEC_AUTO_INSTALL=false mise exec -- "$repo_root/tsworkspace/packages/proto/generate-key-custody.sh" buf
+source "$MISE_PROJECT_ROOT/.config/mise/lib/proto-typescript.sh"
+proto_generate_key_custody_typescript buf

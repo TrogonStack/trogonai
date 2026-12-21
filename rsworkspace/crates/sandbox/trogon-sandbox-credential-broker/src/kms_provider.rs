@@ -1,15 +1,28 @@
 use async_trait::async_trait;
 
-use crate::KmsError;
 use crate::constants::NONCE_LEN;
+use crate::{KeyBinding, KmsError};
 
 /// Root-key operations.
 ///
-/// `aad` is authenticated but not stored: decryption fails unless the caller presents the same bytes. An empty
-/// `aad` is the behavior of records written before the envelope format, and is only used to read them.
+/// Each operation is bound to a [`KeyBinding`], whose [`KeyBinding::aad`] is authenticated but not stored:
+/// decryption fails unless the caller presents the same binding.
+///
+/// Raw bytes are not a binding, so an operation that names no tenant does not compile:
+///
+/// ```compile_fail
+/// # async fn unbound(kms: &dyn trogon_sandbox_credential_broker::KmsProvider) {
+/// let _ = kms.encrypt(b"", b"secret").await;
+/// # }
+/// ```
 #[async_trait]
 pub trait KmsProvider: Send + Sync {
-    async fn encrypt(&self, aad: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, [u8; NONCE_LEN]), KmsError>;
+    async fn encrypt(&self, binding: KeyBinding<'_>, plaintext: &[u8]) -> Result<(Vec<u8>, [u8; NONCE_LEN]), KmsError>;
 
-    async fn decrypt(&self, aad: &[u8], ciphertext: &[u8], nonce: &[u8; NONCE_LEN]) -> Result<Vec<u8>, KmsError>;
+    async fn decrypt(
+        &self,
+        binding: KeyBinding<'_>,
+        ciphertext: &[u8],
+        nonce: &[u8; NONCE_LEN],
+    ) -> Result<Vec<u8>, KmsError>;
 }

@@ -10,6 +10,7 @@ fn minimal_create_proto(id: &str) -> v1::CreateSchedule {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -17,6 +18,7 @@ fn minimal_create_proto(id: &str) -> v1::CreateSchedule {
                         nanos: 0,
                         ..buffa_types::google::protobuf::Duration::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -75,7 +77,10 @@ fn timezone(id: &str) -> trogonai_proto::google::r#type::TimeZone {
 
 fn create_proto_with_schedule(kind: v1::schedule::Kind) -> v1::CreateSchedule {
     let mut proto = minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45");
-    proto.schedule = MessageField::some(v1::Schedule { kind: Some(kind) });
+    proto.schedule = MessageField::some(v1::Schedule {
+        kind: Some(kind),
+        ..Default::default()
+    });
     proto
 }
 
@@ -225,7 +230,10 @@ fn create_rejects_schedule_without_kind() {
 
 fn create_proto_with_schedule_none() -> v1::CreateSchedule {
     let mut proto = minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45");
-    proto.schedule = MessageField::some(v1::Schedule { kind: None });
+    proto.schedule = MessageField::some(v1::Schedule {
+        kind: None,
+        ..Default::default()
+    });
     proto
 }
 
@@ -310,6 +318,7 @@ fn create_rejects_missing_every_duration() {
     let proto = create_proto_with_schedule(
         v1::schedule::Every {
             every: MessageField::none(),
+            starts_at: MessageField::none(),
         }
         .into(),
     );
@@ -366,4 +375,76 @@ fn resume_command_requires_schedule_id() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn catchup_window_survives_wire_decode_and_rejects_invalid_durations() {
+    let mut proto = minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45");
+    assert_eq!(CreateSchedule::try_from(proto.clone()).unwrap().catchup_window, None);
+    for (seconds, nanos) in [(0, 0), (600, 42)] {
+        let duration = std::time::Duration::new(seconds, nanos);
+        proto.schedule.get_or_insert_default().catchup_window =
+            MessageField::some(trogonai_proto::convert::duration_from_std(duration).unwrap());
+        assert_eq!(
+            CreateSchedule::try_from(proto.clone())
+                .unwrap()
+                .catchup_window
+                .unwrap()
+                .as_duration(),
+            duration
+        );
+    }
+    for seconds in [-1, trogonai_proto::convert::PROTOBUF_DURATION_MAX_SECONDS as i64 + 1] {
+        proto.schedule.get_or_insert_default().catchup_window =
+            MessageField::some(buffa_types::google::protobuf::Duration::from_secs_nanos(seconds, 0));
+        assert!(CreateSchedule::try_from(proto.clone()).is_err());
+    }
+}
+
+fn every_with_start(seconds: i64) -> v1::CreateSchedule {
+    create_proto_with_schedule(
+        v1::schedule::Every {
+            every: MessageField::some(buffa_types::google::protobuf::Duration {
+                seconds: 86_400,
+                ..Default::default()
+            }),
+            starts_at: MessageField::some(buffa_types::google::protobuf::Timestamp {
+                seconds,
+                ..Default::default()
+            }),
+        }
+        .into(),
+    )
+}
+
+#[test]
+fn create_accepts_an_every_start_in_the_far_past_and_future() {
+    for seconds in [-62_135_596_800, 0, 1_767_225_600, 253_402_300_799] {
+        let command = CreateSchedule::try_from(every_with_start(seconds)).unwrap();
+        let Schedule::Every { starts_at, .. } = command.schedule else {
+            panic!("expected every")
+        };
+        assert_eq!(starts_at.unwrap().as_datetime().timestamp(), seconds);
+    }
+}
+
+#[test]
+fn create_rejects_an_out_of_range_every_start() {
+    for seconds in [-62_135_596_801, 253_402_300_800] {
+        assert!(matches!(
+            CreateSchedule::try_from(every_with_start(seconds)),
+            Err(CommandWireError::InvalidEveryStartsAt(_))
+        ));
+    }
+}
+
+#[test]
+fn create_rejects_an_unrepresentable_every_start() {
+    assert!(CreateSchedule::try_from(every_with_start(i64::MAX)).is_err());
+}
+
+#[test]
+fn create_without_an_every_start_stays_unanchored() {
+    let command = CreateSchedule::try_from(minimal_create_proto("0198fa2f6d0a7b1a8cf9f762e73a1c45")).unwrap();
+    assert!(matches!(command.schedule, Schedule::Every { starts_at: None, .. }));
 }

@@ -42,7 +42,7 @@ pub(super) async fn cleanup_lost(
     losses: Arc<Mutex<HashMap<String, LeaseLoss>>>,
     launcher: Arc<dyn VmLauncher>,
     gates: Arc<crate::retained::LeaseGates>,
-    sink: Option<Arc<dyn LeaseLossSink>>,
+    report: LossReport,
     lifecycle: Option<EmitterFactory>,
     resources: Arc<crate::attempt_resources::AttemptResources>,
     lease: LeaseId,
@@ -75,10 +75,14 @@ pub(super) async fn cleanup_lost(
         Ok::<_, anyhow::Error>(())
     }
     .await;
-    if let Err(error) = cleaned {
-        warn!(lease_id=%lease.as_str(),%error,"lost VM cleanup remains pending");
-        active.lock().await.insert(lease.as_str().to_owned(), vm);
-    }
+    let backend = match cleaned {
+        Ok(()) => LostBackend::Gone,
+        Err(error) => {
+            warn!(lease_id=%lease.as_str(),%error,"lost VM cleanup remains pending");
+            active.lock().await.insert(lease.as_str().to_owned(), vm);
+            LostBackend::Unknown
+        }
+    };
     if let Some(factory) = lifecycle
         && let Ok(sandbox_id) = SandboxId::new(lease.as_str())
     {
@@ -90,9 +94,8 @@ pub(super) async fn cleanup_lost(
             })
             .await;
     }
-    if let Some(sink) = sink {
-        sink.lost(&lease, &loss).await;
-    }
+    // A dispatch can reap an exited VM while it holds its own lease's ledger gate, so the ledger write must not wait.
+    report.lost_in_background(&lease, &loss, backend).await;
 }
 
 pub(super) fn lease_of(sandbox_id: &str, lease_id: &LeaseId) -> anyhow::Result<ProviderLease> {

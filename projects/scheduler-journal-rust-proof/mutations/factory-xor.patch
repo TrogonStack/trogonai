@@ -1,0 +1,17 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -21,11 +21,11 @@
+         command_id: CommandId,
+         request: &AppendStreamRequest<'_, ScheduleId>,
+     ) -> Result<Self, WakeupJournalError> {
+-        if request.events.is_empty()
+-            || !matches!(
++        if (request.events.is_empty()
++            ^ !matches!(
+                 request.stream_write_precondition,
+                 StreamWritePrecondition::NoStream | StreamWritePrecondition::At(_)
+-            )
++            ))
+             || request
+                 .events
+                 .iter()

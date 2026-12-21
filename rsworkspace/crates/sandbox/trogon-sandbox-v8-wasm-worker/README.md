@@ -44,3 +44,41 @@ cargo test -p trogon-sandbox-v8-wasm-worker
 ```
 
 The NATS tests start an ephemeral JetStream server through `trogon-nats` with the `test-support` feature.
+
+## Try a host-side output policy
+
+The `output_audience` example runs a Wasm report guest with a read-only input directory and an empty egress grant.
+The producer gives each output a fresh artifact ID and stores its bytes, SHA-256 digest and host-assigned audience
+in a local SQLite database. The Finance and public reports both produce `Total: 42`. Each retains its own audience
+even though their bytes and digests match.
+
+A delivery process accepts only artifact IDs as work items, commits them to the queue and exits. Before restarting
+it, the example clears the audience on a third artifact to simulate missing metadata. The fresh process reads the
+queue, verifies the digest of each labeled artifact and checks the recipient before delivery. Both fake destinations
+record accepted writes in SQLite. Denials and queue completion commit in the same transaction as the writes.
+The example asserts that the Finance report reaches only the ticket, the public report reaches both destinations,
+and the unlabeled artifact produces two inspectable denials and zero writes.
+
+From `rsworkspace/`, run:
+
+```sh
+rustup target add wasm32-wasip2
+mkdir -p target
+rustc --edition 2024 --target wasm32-wasip2 -C opt-level=s -C strip=symbols \
+  crates/sandbox/trogon-sandbox-v8-wasm-worker/examples/output_audience/guest.rs -o target/audience-guest.wasm
+cargo run --locked -p trogon-sandbox-v8-wasm-worker --example output_audience -- target/audience-guest.wasm
+```
+
+By default the database is temporary. Append `--database target/handoff.sqlite` to the last command to keep
+a new database. Inspect it with `sqlite3 target/handoff.sqlite`:
+
+```sql
+SELECT id, audience, hex(digest) FROM artifacts;
+SELECT id, destination, body FROM writes ORDER BY id, destination;
+SELECT id, destination, reason FROM denials ORDER BY id, destination;
+```
+
+### Cross-host experiments
+
+The cross-host delivery, artifact pull and range experiments drive this example from a Python harness in
+[`experiments/output-audience`](../../../../experiments/output-audience/README.md).

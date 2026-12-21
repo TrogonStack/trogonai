@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use super::*;
 
 const REQUEST: &[u8] =
-    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"task\",\"tenant\":\"\"}}\n";
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"task\",\"tenant\":\"\"}}\n";
 
 struct ObservedLines {
     lines: VecDeque<Vec<u8>>,
@@ -164,6 +164,16 @@ impl RequestClient for PanickingRequests {
         _payload: Bytes,
     ) -> Result<async_nats::Message, Self::RequestError> {
         panic!("request transport failed while producing a reply");
+    }
+
+    async fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
     }
 }
 

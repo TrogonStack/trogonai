@@ -4,6 +4,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use trogon_sandbox_protocol::TerminalReplayRing;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -17,7 +18,6 @@ use trogon_sandbox_protocol::{Provider, subjects, terminal_output_bytes};
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
 use trogon_sandbox_subprocess_worker::terminal::{FrameSink, SubprocessTerminals};
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
-use trogon_std::env::SystemEnv;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -296,7 +296,7 @@ async fn a_terminal_server_is_reachable_through_its_own_leases_preview() -> Test
     let root = tempfile::tempdir()?;
     let workspace = write_workspace(root.path())?;
     let frames = Arc::new(Frames::default());
-    let terminals = SubprocessTerminals::new(frames.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(frames.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let forwards = PortForwardRegistry::new();
     let worker = worker(root.path(), &forwards, &terminals)?;
     let lease = LeaseId::new("owned-terminal-preview");
@@ -349,7 +349,7 @@ async fn an_ambiguous_owned_namespace_port_is_refused_until_the_terminal_closes(
     let root = tempfile::tempdir()?;
     let workspace = write_workspace(root.path())?;
     let frames = Arc::new(Frames::default());
-    let terminals = SubprocessTerminals::new(frames.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(frames.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let forwards = PortForwardRegistry::new();
     let worker = worker(root.path(), &forwards, &terminals)?;
     let lease = LeaseId::new("ambiguous-terminal-preview");

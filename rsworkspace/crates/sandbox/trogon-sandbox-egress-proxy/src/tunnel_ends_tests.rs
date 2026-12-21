@@ -186,7 +186,7 @@ fn content_length(head: &str) -> usize {
     lowered
         .lines()
         .find_map(|line| line.strip_prefix("content-length:"))
-        .map_or(0, |value| value.trim().parse().map_or(0, |length| length))
+        .map_or(0, |value| value.trim().parse().unwrap_or(0))
 }
 
 async fn answer(tls: &mut UpstreamTls, status: u16, body: &str) -> bool {
@@ -356,6 +356,7 @@ async fn open(setup: Setup) -> TestResult<Tunnel> {
             None,
             None,
             Some(shared),
+            None,
             None,
         )
         .await

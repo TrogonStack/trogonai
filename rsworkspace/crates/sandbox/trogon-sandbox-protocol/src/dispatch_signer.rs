@@ -152,7 +152,13 @@ impl DispatchSigner {
             .transpose()
             .map_err(DispatchSignError::InvalidEpoch)?;
         let object = value.as_object_mut().ok_or(DispatchSignError::NotObject)?;
-        object.remove(AUTH_FIELD);
+        object.shift_remove(AUTH_FIELD);
+        // Older verifiers hash the parsed body in either sorted or insertion order.
+        // Emit recursively sorted body keys and append the envelope last for both.
+        object.sort_keys();
+        for field in object.values_mut() {
+            field.sort_all_objects();
+        }
         let body_sha256 = sha256_digest_of_object(object)?;
         let mut auth = DispatchAuth {
             version: 1,

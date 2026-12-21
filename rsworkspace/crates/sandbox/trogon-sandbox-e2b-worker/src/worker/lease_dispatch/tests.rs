@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_contract::{ProviderKind, SandboxId};
 
 use super::*;
 
@@ -94,7 +94,7 @@ impl Harness {
     async fn dispatch(&self, provider: &Arc<Counting>, payload: Vec<u8>) -> Result<Value, Box<dyn std::error::Error>> {
         let inbox = self.client.new_inbox();
         let mut replies = self.client.subscribe(inbox.clone()).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let message = Message {
             subject: Subject::from("sandbox.provider.e2b.lease"),
             reply: Some(Subject::from(inbox)),

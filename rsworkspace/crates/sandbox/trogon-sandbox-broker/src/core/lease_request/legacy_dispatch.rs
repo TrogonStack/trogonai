@@ -201,6 +201,7 @@ impl BrokerCore {
             quota_reservation: ctx.quota_reservation.clone(),
             last_activity_at: None,
             paused_remaining_seconds: None,
+            pause_confirmed_at: None,
             freeze_in_flight: None,
             auto_paused_at: None,
             idle_pause_retry: None,
@@ -287,6 +288,7 @@ impl BrokerCore {
             correlation_id = %correlation_id,
             "lease granted"
         );
+        lease_grants::log_lease_grants(&granted.lease_id, trogon_sandbox_contract::LeaseGrant::of(&req.spec));
 
         debug!(
             lease_id = %granted.lease_id,
@@ -302,7 +304,7 @@ impl BrokerCore {
                 lease_id = %granted.lease_id,
                 kept_lease_id = %earlier.lease_id,
                 tenant = %tenant,
-                idempotency_key = %req.idempotency_key,
+                idempotency_key = %request_key_for_log(&req),
                 "idempotent lease request lost the race; releasing the duplicate lease"
             );
             if let Err(e) = self

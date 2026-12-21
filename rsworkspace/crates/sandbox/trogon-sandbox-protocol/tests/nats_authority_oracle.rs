@@ -77,6 +77,7 @@ fn request(leases: &[&str]) -> Result<WorkerAuthorityRequest, Box<dyn Error>> {
     Ok(WorkerAuthorityRequest {
         worker_id: WorkerId::new("w1")?,
         lease_ids: leases.iter().map(|id| LeaseId::new(*id)).collect(),
+        lost: Vec::new(),
     })
 }
 
@@ -88,7 +89,7 @@ async fn the_oracle_asks_the_worker_subject_and_reads_the_answer() -> TestResult
         return Ok(());
     };
     let mut requests = client.subscribe(SUBJECT).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = tokio::spawn({
         let client = client.clone();
         async move {
@@ -107,6 +108,7 @@ async fn the_oracle_asks_the_worker_subject_and_reads_the_answer() -> TestResult
                         })
                         .collect(),
                     not_assigned: Vec::new(),
+                    lost: Vec::new(),
                 };
                 let Ok(body) = serde_json::to_vec(&answer) else {
                     continue;
@@ -158,7 +160,7 @@ async fn the_oracle_reports_an_unreadable_answer() -> TestResult {
         return Ok(());
     };
     let mut requests = client.subscribe(SUBJECT).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = tokio::spawn({
         let client = client.clone();
         async move {
@@ -187,7 +189,7 @@ async fn the_oracle_reports_a_request_that_is_never_answered() -> TestResult {
         return Ok(());
     };
     let _silent = client.subscribe(SUBJECT).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let oracle = NatsAuthorityOracle::new(client, WorkerId::new("w1")?);
     let error = oracle
         .owned(&request(&["a"])?)

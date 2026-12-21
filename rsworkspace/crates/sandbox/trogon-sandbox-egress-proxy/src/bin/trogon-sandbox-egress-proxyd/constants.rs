@@ -40,6 +40,11 @@ pub(super) const CA_KEY_FILE_ENV_VAR: &str = "EGRESS_PROXY_CA_KEY_FILE";
 /// (see `UnconfiguredCredentialSource`).
 pub(super) const CREDENTIAL_BROKER_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_CREDENTIAL_BROKER_NATS_URL";
 
+/// Optional: NATS user credentials file for the credential broker connection, for a server that
+/// uses JWT accounts. Unset connects with whatever userinfo `CREDENTIAL_BROKER_NATS_URL_ENV_VAR`
+/// carries.
+pub(super) const CREDENTIAL_BROKER_NATS_CREDS_FILE_ENV_VAR: &str = "EGRESS_PROXY_CREDENTIAL_BROKER_NATS_CREDS_FILE";
+
 /// Required alongside `CREDENTIAL_BROKER_NATS_URL_ENV_VAR`: the tenant this
 /// sandbox belongs to, used to scope every credential-broker connection.
 pub(super) const CREDENTIAL_BROKER_TENANT_ID_ENV_VAR: &str = "EGRESS_PROXY_CREDENTIAL_BROKER_TENANT_ID";
@@ -80,9 +85,14 @@ pub(super) const OIDC_SUBJECT_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SUBJECT";
 /// `SandboxCa`'s own leaf-signing key already uses in this process.
 pub(super) const OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SIGNING_KEY_PEM_FILE";
 
-/// Optional: NATS URL egress violation events are published to. Requires
+/// Optional: NATS URL egress violation events and egress records are published to. Requires
 /// `VIOLATION_LEASE_ID_ENV_VAR`.
 pub(super) const VIOLATION_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_VIOLATION_NATS_URL";
+
+/// Optional: NATS user credentials file for the violation events and decider connections, for a
+/// server that uses JWT accounts. Unset connects with whatever userinfo `VIOLATION_NATS_URL_ENV_VAR`
+/// carries.
+pub(super) const VIOLATION_NATS_CREDS_FILE_ENV_VAR: &str = "EGRESS_PROXY_VIOLATION_NATS_CREDS_FILE";
 
 /// Required alongside `VIOLATION_NATS_URL_ENV_VAR`: the lease every violation
 /// event is attributed to.
@@ -108,6 +118,30 @@ pub(super) const DECIDER_TIMEOUT_MS_ENV_VAR: &str = "EGRESS_PROXY_DECIDER_TIMEOU
 /// once; further ones are denied immediately. Only read alongside
 /// `DECIDER_TIMEOUT_MS_ENV_VAR`.
 pub(super) const DECIDER_MAX_IN_FLIGHT_ENV_VAR: &str = "EGRESS_PROXY_DECIDER_MAX_IN_FLIGHT";
+
+/// Optional: how long, in milliseconds, to wait for the request decider's
+/// reply before refusing. Setting it asks the decider over NATS about each
+/// HTTP request the proxy reads, on the lease and NATS server of
+/// `VIOLATION_LEASE_ID_ENV_VAR` and `VIOLATION_NATS_URL_ENV_VAR`.
+pub(super) const REQUEST_DECIDER_TIMEOUT_MS_ENV_VAR: &str = "EGRESS_PROXY_REQUEST_DECIDER_TIMEOUT_MS";
+
+/// Optional: how many requests may be awaiting the request decider at once.
+/// Only read alongside `REQUEST_DECIDER_TIMEOUT_MS_ENV_VAR`.
+pub(super) const REQUEST_DECIDER_MAX_IN_FLIGHT_ENV_VAR: &str = "EGRESS_PROXY_REQUEST_DECIDER_MAX_IN_FLIGHT";
+
+/// Optional: how long, in milliseconds, a request the request decider holds
+/// waits for its verdict before it is refused. Setting it lets the decider
+/// answer `hold` and send the verdict later. Requires
+/// `REQUEST_DECIDER_TIMEOUT_MS_ENV_VAR`.
+pub(super) const HOLD_TIMEOUT_MS_ENV_VAR: &str = "EGRESS_PROXY_HOLD_TIMEOUT_MS";
+
+/// Optional: how many requests may be held at once. Only read alongside
+/// `HOLD_TIMEOUT_MS_ENV_VAR`.
+pub(super) const MAX_HELD_ENV_VAR: &str = "EGRESS_PROXY_MAX_HELD";
+
+/// Optional: how many request body bytes the held requests may keep in
+/// memory together. Only read alongside `HOLD_TIMEOUT_MS_ENV_VAR`.
+pub(super) const MAX_HELD_BYTES_ENV_VAR: &str = "EGRESS_PROXY_MAX_HELD_BYTES";
 
 /// File descriptor number of an inherited pipe carrying the sentinel registry
 /// (real credential values included). Read to EOF before anything is served.

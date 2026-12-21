@@ -11,7 +11,8 @@ use crate::{CheckFuture, outcomes};
 
 pub(crate) fn run_returns_stdout_and_exit_zero<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let out = outcomes::completed(l.run(&["echo", "hello"], false).await?)?;
+        let argv = l.target.command_profile.echo("hello");
+        let out = outcomes::completed(l.run_owned(&argv, false).await?)?;
         ensure(
             out.exit_code == 0 && text(&out.stdout).contains("hello"),
             "exit 0 and hello on stdout",
@@ -22,7 +23,8 @@ pub(crate) fn run_returns_stdout_and_exit_zero<'a>(l: &'a Held<'a>) -> CheckFutu
 
 pub(crate) fn run_propagates_nonzero_exit<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let out = outcomes::completed(l.run(&["false"], false).await?)?;
+        let argv = l.target.command_profile.false_cmd();
+        let out = outcomes::completed(l.run_owned(&argv, false).await?)?;
         ensure(out.exit_code != 0, "a nonzero exit", &out)
     })
 }
@@ -48,14 +50,16 @@ pub(crate) fn run_reports_the_exact_exit_code<'a>(l: &'a Held<'a>) -> CheckFutur
 
 pub(crate) fn cwd_is_honored_and_a_relative_cwd_resolves_against_the_default<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let absolute = "/tmp/conformance-cwd";
+        let pwd_argv = l.target.command_profile.pwd();
+        let base = l.stdout_of_owned(&pwd_argv, RunFields::default()).await?;
+        let base = base.trim_end_matches('/');
+        let absolute = format!("{base}/conformance-cwd");
         l.write(&format!("{absolute}/marker"), b"x").await?;
-        let pwd = l.stdout_of(&["pwd"], RunFields::cwd(absolute)).await?;
+        let pwd = l.stdout_of_owned(&pwd_argv, RunFields::cwd(&absolute)).await?;
         ensure(pwd == absolute, format!("pwd in {absolute}"), &pwd)?;
-        let base = l.stdout_of(&["pwd"], RunFields::default()).await?;
-        let expected = format!("{}/conformance-rel", base.trim_end_matches('/'));
+        let expected = format!("{base}/conformance-rel");
         l.write(&format!("{expected}/marker"), b"x").await?;
-        let pwd = l.stdout_of(&["pwd"], RunFields::cwd("conformance-rel")).await?;
+        let pwd = l.stdout_of_owned(&pwd_argv, RunFields::cwd("conformance-rel")).await?;
         let message = format!("a relative cwd to resolve against {base:?} to {expected:?}");
         ensure(pwd == expected, message, &pwd)
     })
@@ -63,8 +67,9 @@ pub(crate) fn cwd_is_honored_and_a_relative_cwd_resolves_against_the_default<'a>
 
 pub(crate) fn missing_cwd_does_not_run_the_command<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
+        let argv = l.target.command_profile.echo("ran");
         let reply = l
-            .run_with(&["echo", "ran"], RunFields::cwd("/conformance-no-such-dir"))
+            .run_owned_with(&argv, RunFields::cwd("/conformance-no-such-dir"))
             .await?;
         let refused = matches!(&reply, RunCommandResponse::Denied(_));
         let failed = matches!(&reply, RunCommandResponse::Completed(out) if out.exit_code != 0 && !ran(out));
@@ -78,11 +83,9 @@ fn ran(out: &CommandOutput) -> bool {
 
 pub(crate) fn per_call_env_is_visible<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
+        let argv = l.target.command_profile.printenv("CONFORMANCE_VAR");
         let value = l
-            .stdout_of(
-                &["printenv", "CONFORMANCE_VAR"],
-                RunFields::env("CONFORMANCE_VAR", "per call value"),
-            )
+            .stdout_of_owned(&argv, RunFields::env("CONFORMANCE_VAR", "per call value"))
             .await?;
         ensure(value == "per call value", "printenv to print the value", &value)
     })
@@ -91,14 +94,16 @@ pub(crate) fn per_call_env_is_visible<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
 pub(crate) fn closed_stdin_reads_end_of_file<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
         // `cat` with no file reads stdin, so it only finishes if stdin is closed.
-        let out = l.stdout_of(&["cat"], RunFields::timeout(10)).await?;
+        let argv = l.target.command_profile.cat();
+        let out = l.stdout_of_owned(&argv, RunFields::timeout(10)).await?;
         ensure(out.is_empty(), "cat of a closed stdin to print nothing", &out)
     })
 }
 
 pub(crate) fn timeout_is_reported_with_the_shared_exit_code<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let reply = l.run_with(&["sleep", "30"], RunFields::timeout(1)).await?;
+        let argv = l.target.command_profile.sleep("30");
+        let reply = l.run_owned_with(&argv, RunFields::timeout(1)).await?;
         ensure_timed_out(&reply)
     })
 }
@@ -113,14 +118,15 @@ pub(crate) fn ensure_timed_out(reply: &RunCommandResponse) -> Result<(), crate::
 pub(crate) fn files_round_trip_and_commands_see_them<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
         let path = "/tmp/conformance-a.txt";
-        let content = b"line one\n\xff\xfe binary tail".to_vec();
+        let content = b"line one\n\0\xff\xfe binary tail".to_vec();
         let written = l.write(path, &content).await?;
         let ok = matches!(written, WriteFilesResponse::Written);
         ensure(ok, "the file to be written", &written)?;
         let read = l.read(path, l.target.timeout).await?;
         let ok = matches!(&read, ReadFileResponse::Content { data } if *data == content);
         ensure(ok, "the written bytes", &read)?;
-        let out = outcomes::completed(l.run(&["cat", path], false).await?)?;
+        let argv = l.target.command_profile.cat_file(path);
+        let out = outcomes::completed(l.run_owned(&argv, false).await?)?;
         let ok = out.exit_code == 0 && out.stdout == content;
         ensure(ok, "cat to see the written file", &out)
     })
@@ -128,7 +134,8 @@ pub(crate) fn files_round_trip_and_commands_see_them<'a>(l: &'a Held<'a>) -> Che
 
 pub(crate) fn detached_command_is_pollable<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let id = outcomes::started(l.run(&["echo", "polled"], true).await?)?;
+        let argv = l.target.command_profile.echo("polled");
+        let id = outcomes::started(l.run_owned(&argv, true).await?)?;
         let out = l.wait(&id).await?;
         ensure(
             out.exit_code == 0 && text(&out.stdout).contains("polled"),
@@ -140,7 +147,8 @@ pub(crate) fn detached_command_is_pollable<'a>(l: &'a Held<'a>) -> CheckFuture<'
 
 pub(crate) fn kill_stops_a_running_command<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let id = outcomes::started(l.run(&["sleep", "300"], true).await?)?;
+        let argv = l.target.command_profile.sleep("300");
+        let id = outcomes::started(l.run_owned(&argv, true).await?)?;
         let polled = l.poll(&id, l.target.timeout).await?;
         let ok = matches!(polled, PollCommandResponse::Running);
         ensure(ok, "the command running", &polled)?;
@@ -176,7 +184,8 @@ pub(crate) fn missing_things_are_not_found<'a>(l: &'a Held<'a>) -> CheckFuture<'
 /// Stopping a running detached command ends it, and stopping it again is not an error.
 pub(crate) fn graceful_stop_ends_a_detached_command<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let id = outcomes::started(l.run(&["sleep", "300"], true).await?)?;
+        let argv = l.target.command_profile.sleep("300");
+        let id = outcomes::started(l.run_owned(&argv, true).await?)?;
         let stopped = l.stop(&id).await?;
         let ok = matches!(stopped, StopCommandResponse::Stopped { .. });
         ensure(ok, "stopped", &stopped)?;
@@ -198,7 +207,8 @@ pub(crate) fn graceful_stop_ends_a_detached_command<'a>(l: &'a Held<'a>) -> Chec
 /// Restart ends the old execution and starts the same command under a new execution id.
 pub(crate) fn restart_runs_the_command_again_under_a_new_id<'a>(l: &'a Held<'a>) -> CheckFuture<'a> {
     Box::pin(async move {
-        let old = outcomes::started(l.run(&["sleep", "300"], true).await?)?;
+        let argv = l.target.command_profile.sleep("300");
+        let old = outcomes::started(l.run_owned(&argv, true).await?)?;
         let new = outcomes::restarted(l.restart(&old).await?)?;
         ensure(new != old, "a new execution id", &new)?;
         let polled = l.poll(&new, l.target.timeout).await?;

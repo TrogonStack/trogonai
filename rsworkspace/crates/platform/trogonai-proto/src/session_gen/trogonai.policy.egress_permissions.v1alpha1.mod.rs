@@ -15,20 +15,6 @@ include!("trogonai.policy.egress_permissions.v1alpha1.permission_policy.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!(
-            "trogonai.policy.egress_permissions.v1alpha1.permission_policy.__view.rs"
-        );
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!(
-                "trogonai.policy.egress_permissions.v1alpha1.permission_policy.__view_oneof.rs"
-            );
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
@@ -43,17 +29,5 @@ pub mod __buffa {
         reg.register_json_any(super::__EGRESS_PERMISSION_POLICY_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::EgressHostView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressHostOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressDestinationView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressDestinationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionPolicyView;
-#[doc(inline)]
-pub use self::__buffa::view::EgressPermissionPolicyOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

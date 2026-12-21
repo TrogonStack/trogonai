@@ -1,5 +1,5 @@
 use super::*;
-use trogon_sandbox_contract::NativeSnapshotAcceptance;
+use trogon_sandbox_contract::{NativeSnapshotAcceptance, SandboxPauseObservation};
 
 #[tokio::test]
 async fn pause_parks_the_deadline_and_resume_restores_it() -> TestResult {
@@ -451,5 +451,319 @@ fn freeze_settle_backoff_doubles_up_to_its_cap() -> TestResult {
     assert_eq!(freeze_settle_backoff(2), Duration::from_secs(60));
     assert_eq!(freeze_settle_backoff(3), Duration::from_secs(120));
     assert_eq!(freeze_settle_backoff(40), Duration::from_secs(3600));
+    Ok(())
+}
+
+#[tokio::test]
+async fn uncertain_e2b_pause_keeps_its_marker_until_exact_settlement() -> TestResult {
+    let (core, bus) = freeze_probe_core(SandboxFreezeResponse::Denied(LeaseError::Backend {
+        message: "provider reply unavailable".into(),
+    }))?;
+    let tenant = TenantId::new("acme")?;
+    let lease = LeaseId::new("pending-e2b");
+    let mut running = running_source_record(&tenant, &lease)?;
+    running.provider = ProviderKind::E2b;
+    core.active_leases.put(&running).await?;
+    let reply = core
+        .pause_lease_inline(pause_with(&tenant, &lease, "uncertain", 60)?)
+        .await;
+    assert!(matches!(reply, PauseLeaseResponse::Denied(_)));
+    let mut marked = core.active_leases.get(&lease).await?.ok_or("missing lease")?;
+    assert_eq!(marked.status, LeaseStatus::Running);
+    let resume = core
+        .resume_lease_inline(ResumeLeaseRequest {
+            tenant: tenant.clone(),
+            lease_id: lease.clone(),
+            operation_id: None,
+        })
+        .await;
+    assert!(matches!(resume, ResumeLeaseResponse::Denied(_)));
+    marked.freeze_in_flight.as_mut().ok_or("missing marker")?.started_at =
+        SystemTime::now() - FREEZE_IN_FLIGHT_STALE_AFTER;
+    core.active_leases.put(&marked).await?;
+    core.reconcile_stalled_freezes().await;
+    assert_eq!(
+        locked(&bus.subjects)?.as_slice(),
+        &[
+            subjects::provider_pause(ProviderKind::E2b, &lease),
+            subjects::provider_settle_pause(ProviderKind::E2b, &lease),
+        ]
+    );
+    let current = core.active_leases.get(&lease).await?.ok_or("missing lease")?;
+    assert_eq!(current.freeze_in_flight.ok_or("missing marker")?.settle_attempts, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_of_listed_running_e2b_lease_requires_unfenced_worker_confirmation() -> TestResult {
+    for observed in [
+        SandboxPauseObservation::Running,
+        SandboxPauseObservation::Unconfirmed,
+        SandboxPauseObservation::FullSnapshot,
+    ] {
+        let bus = Arc::new(CapturingBus::new(serde_json::to_vec(&observed)?.into()));
+        let core = make_core_with_bus(bus.clone())?;
+        let tenant = TenantId::new("tenant")?;
+        let id = LeaseId::new("running-e2b");
+        let mut running = running_source_record(&tenant, &id)?;
+        running.provider = ProviderKind::E2b;
+        core.active_leases.put(&running).await?;
+        let reply = core
+            .resume_lease_inline(ResumeLeaseRequest {
+                tenant,
+                lease_id: id.clone(),
+                operation_id: None,
+            })
+            .await;
+        assert_eq!(
+            matches!(reply, ResumeLeaseResponse::Resumed { .. }),
+            observed == SandboxPauseObservation::Running
+        );
+        let payload = locked(&bus.last_payload)?.clone().context("native inspection")?;
+        let exact: trogon_sandbox_contract::ExactSandboxFreezeRequest = serde_json::from_slice(&payload)?;
+        assert_eq!(exact.lease_id, id);
+        assert_eq!(exact.sandbox_id.as_str(), running.sandbox_id);
+    }
+    Ok(())
+}
+
+struct LostFreezeReply;
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for LostFreezeReply {
+    async fn request(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<Bytes> {
+        Err(anyhow::anyhow!("worker reply lost"))
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_lost_pause_reply_keeps_the_marker_for_reconciliation() -> TestResult {
+    let core = make_core_with_bus(Arc::new(LostFreezeReply))?;
+    let tenant = TenantId::new("acme")?;
+    let lease_id = LeaseId::new("lost-pause-reply");
+    let mut running = running_source_record(&tenant, &lease_id)?;
+    running.provider = ProviderKind::Celesto;
+    core.active_leases.put(&running).await?;
+
+    let response = core
+        .pause_lease_inline(PauseLeaseRequest {
+            operation_id: None,
+            tenant,
+            lease_id: lease_id.clone(),
+            max_paused_seconds: None,
+        })
+        .await;
+
+    assert!(matches!(
+        response,
+        PauseLeaseResponse::Denied(LeaseError::Backend { .. })
+    ));
+    let marked = core.active_leases.get(&lease_id).await?.ok_or("missing lease")?;
+    assert_eq!(marked.status, LeaseStatus::Running);
+    let marker = marked.freeze_in_flight.ok_or("missing freeze marker")?;
+    assert_eq!(marker.action, FreezeAction::from(false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_resume_reply_keeps_the_marker_and_does_not_report_running() -> TestResult {
+    let core = make_core_with_bus(Arc::new(LostFreezeReply))?;
+    let tenant = TenantId::new("acme")?;
+    let lease_id = LeaseId::new("lost-resume-reply");
+    let mut paused = running_source_record(&tenant, &lease_id)?;
+    paused.provider = ProviderKind::Celesto;
+    paused.status = LeaseStatus::Paused;
+    core.active_leases.put(&paused).await?;
+
+    let response = core
+        .resume_lease_inline(ResumeLeaseRequest {
+            operation_id: None,
+            tenant: tenant.clone(),
+            lease_id: lease_id.clone(),
+        })
+        .await;
+
+    assert!(matches!(
+        response,
+        ResumeLeaseResponse::Denied(LeaseError::Backend { .. })
+    ));
+    let marked = core.active_leases.get(&lease_id).await?.ok_or("missing lease")?;
+    assert_eq!(marked.status, LeaseStatus::Paused);
+    let marker = marked.freeze_in_flight.ok_or("missing freeze marker")?;
+    assert_eq!(marker.action, FreezeAction::from(true));
+
+    let retry = core
+        .resume_lease_inline(ResumeLeaseRequest {
+            operation_id: None,
+            tenant,
+            lease_id: lease_id.clone(),
+        })
+        .await;
+    assert!(matches!(retry, ResumeLeaseResponse::Denied(LeaseError::Backend { .. })));
+    Ok(())
+}
+
+struct DeniedFreezeReply;
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for DeniedFreezeReply {
+    async fn request(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<Bytes> {
+        Ok(freeze_reply(SandboxFreezeResponse::Denied(LeaseError::Backend {
+            message: "Celesto refused the transition".into(),
+        }))?)
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_definite_pause_refusal_finishes_the_operation_and_clears_the_marker() -> TestResult {
+    let core = durable_core(Arc::new(DeniedFreezeReply), op_store(), "broker-a/1")?;
+    let tenant = TenantId::new("acme")?;
+    let lease_id = LeaseId::new("refused-pause");
+    let mut running = running_source_record(&tenant, &lease_id)?;
+    running.provider = ProviderKind::Celesto;
+    core.active_leases.put(&running).await?;
+    let operations = core.operations.clone().ok_or("operations enabled")?;
+    let operation_id = op_id("refused-pause-op")?;
+    operations
+        .begin(
+            &tenant,
+            &operation_id,
+            &lease_id,
+            OperationRequest::Pause {
+                max_paused_seconds: None,
+            },
+            SystemTime::now(),
+        )
+        .await?;
+
+    let finished = core.drive_operation(&operations, &tenant, &operation_id, false).await?;
+
+    let record = finished.ok_or("definite refusal should finish")?;
+    assert_eq!(record.state, OperationState::Failed);
+    let lease = core.active_leases.get(&lease_id).await?.ok_or("missing lease")?;
+    assert_eq!(lease.status, LeaseStatus::Running);
+    assert_eq!(lease.freeze_in_flight, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_pause_reply_leaves_the_durable_operation_queued() -> TestResult {
+    let core = durable_core(Arc::new(LostFreezeReply), op_store(), "broker-a/1")?;
+    let tenant = TenantId::new("acme")?;
+    let lease_id = LeaseId::new("pending-pause");
+    let mut running = running_source_record(&tenant, &lease_id)?;
+    running.provider = ProviderKind::Celesto;
+    core.active_leases.put(&running).await?;
+    let operations = core.operations.clone().ok_or("operations enabled")?;
+    let operation_id = op_id("pending-pause-op")?;
+    operations
+        .begin(
+            &tenant,
+            &operation_id,
+            &lease_id,
+            OperationRequest::Pause {
+                max_paused_seconds: None,
+            },
+            SystemTime::now(),
+        )
+        .await?;
+
+    let driven = core.drive_operation(&operations, &tenant, &operation_id, false).await?;
+
+    assert!(driven.is_none(), "an unconfirmed transition must stay pending");
+    let stored = operations
+        .get(&tenant, &operation_id)
+        .await?
+        .ok_or("operation missing")?;
+    assert_eq!(stored.record.state, OperationState::Queued);
+    assert!(stored.record.progress.is_some());
+    let lease = core.active_leases.get(&lease_id).await?.ok_or("missing lease")?;
+    assert!(lease.freeze_in_flight.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_resume_reply_leaves_the_durable_operation_queued() -> TestResult {
+    let core = durable_core(Arc::new(LostFreezeReply), op_store(), "broker-a/1")?;
+    let tenant = TenantId::new("acme")?;
+    let lease_id = LeaseId::new("pending-resume");
+    let mut paused = running_source_record(&tenant, &lease_id)?;
+    paused.provider = ProviderKind::Celesto;
+    paused.status = LeaseStatus::Paused;
+    core.active_leases.put(&paused).await?;
+    let operations = core.operations.clone().ok_or("operations enabled")?;
+    let operation_id = op_id("pending-resume-op")?;
+    operations
+        .begin(
+            &tenant,
+            &operation_id,
+            &lease_id,
+            OperationRequest::Resume,
+            SystemTime::now(),
+        )
+        .await?;
+
+    let driven = core.drive_operation(&operations, &tenant, &operation_id, false).await?;
+
+    assert!(driven.is_none(), "an unconfirmed transition must stay pending");
+    let stored = operations
+        .get(&tenant, &operation_id)
+        .await?
+        .ok_or("operation missing")?;
+    assert_eq!(stored.record.state, OperationState::Queued);
+    let lease = core.active_leases.get(&lease_id).await?.ok_or("missing lease")?;
+    assert!(lease.freeze_in_flight.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_pause_reply_remains_pending_beyond_the_retry_budget() -> TestResult {
+    let store = op_store();
+    let core = durable_core(Arc::new(LostFreezeReply), store.clone(), "broker-a/1")?;
+    let tenant = TenantId::new("acme")?;
+    let lease_id = LeaseId::new("unsettled-pause");
+    let mut running = running_source_record(&tenant, &lease_id)?;
+    running.provider = ProviderKind::Celesto;
+    core.active_leases.put(&running).await?;
+    let operations = core.operations.clone().ok_or("operations enabled")?;
+    let operation_id = op_id("unsettled-pause-op")?;
+    operations
+        .begin(
+            &tenant,
+            &operation_id,
+            &lease_id,
+            OperationRequest::Pause {
+                max_paused_seconds: None,
+            },
+            SystemTime::now(),
+        )
+        .await?;
+    let key = crate::operations::op_key(&tenant, &operation_id);
+    let entry = store.get(&key).await?.ok_or("operation missing")?;
+    let mut record: OperationRecord = serde_json::from_slice(&entry.value)?;
+    record.attempts = crate::operations::MAX_ATTEMPTS;
+    assert!(
+        store
+            .update(&key, serde_json::to_vec(&record)?.into(), entry.revision)
+            .await?
+            .is_some()
+    );
+
+    let driven = core.drive_operation(&operations, &tenant, &operation_id, false).await?;
+
+    assert!(driven.is_none(), "an accepted transition must outlive the retry budget");
+    let stored = operations
+        .get(&tenant, &operation_id)
+        .await?
+        .ok_or("operation missing")?;
+    assert_eq!(stored.record.state, OperationState::Queued);
     Ok(())
 }

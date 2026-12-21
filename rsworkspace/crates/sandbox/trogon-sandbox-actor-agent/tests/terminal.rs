@@ -117,7 +117,7 @@ async fn input_reaches_the_command_and_close_ends_it() -> TestResult {
         TerminalResponse::Done
     );
     let (_, code) = until_exit(&mut frames).await?;
-    assert_eq!(code, None, "a hung-up command has no exit code");
+    assert_eq!(code, Some(129), "the terminal reports the observed SIGHUP");
     released(&sessions).await?;
     assert_eq!(
         sessions.apply(&request("t1", json!({"op": "close"}))?).await,
@@ -311,6 +311,15 @@ async fn dropping_the_receiver_hangs_the_terminal_up() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_terminal_command_terminated_by_sigkill_reports_137() -> TestResult {
+    let sessions = TerminalSessions::new();
+    let mut frames = sessions.open(&binding(), &open_request("t1", &shell("kill -KILL $$"))?)?;
+    let (_, code) = until_exit(&mut frames).await?;
+    assert_eq!(code, Some(137));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_command_that_closes_its_terminal_without_exiting_is_hung_up() -> TestResult {
     let sessions = TerminalSessions::new();
     let script = "exec 0<&- 1>&- 2>&-; sleep 2";
@@ -370,7 +379,7 @@ async fn a_command_that_ignores_the_hangup_is_killed_after_the_grace() -> TestRe
     until_contains(&mut frames, "ready").await?;
     sessions.close_all();
     let (_, code) = until_exit(&mut frames).await?;
-    assert_eq!(code, None);
+    assert_eq!(code, Some(137), "the terminal reports the observed SIGKILL");
     released(&sessions).await
 }
 

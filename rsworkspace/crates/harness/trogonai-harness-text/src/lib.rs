@@ -20,6 +20,7 @@ pub mod draft;
 pub mod estimate;
 pub mod excerpt;
 pub mod fold;
+pub mod head_tail;
 pub mod json_comparison;
 pub mod lexical_relevance;
 pub mod loop_notices;
@@ -58,7 +59,7 @@ pub mod width;
 pub use assistant::sanitize_assistant_text;
 pub use boundary::{
     HeadRounding, HeadTailBudget, backward_boundary, forward_boundary, line_safe_prefix, normalize_line_endings,
-    prefix_by_bytes,
+    prefix_by_bytes, utf8_prefix_end, utf8_suffix_start,
 };
 pub use capability_retrieval::{
     DEFAULT_LIMIT as CAPABILITY_DEFAULT_LIMIT, Document as CapabilityDocument, Domain as CapabilityDomain,
@@ -73,12 +74,12 @@ pub use command_token::{invokes, invokes_with_arguments};
 pub use composer::{Composer, Selection, SelectionEdge};
 pub use cursor::{TextCursor, is_word_character};
 pub use diff::{
-    ArithmeticOverflow, BoundedDiffProjection, BoundedPreviewError, CONTEXT_LINES, DIFF_BLOCK_END_PREFIX,
-    DIFF_BLOCK_START_PREFIX, DiffBlockId, DiffEntry, DiffEntryPayload, DiffLine, DiffStatOverflow, FileChangeFullView,
-    FileChangePreview, FileReview, FormatStyles, FullDiff, InvalidPreviewOptions, LineOp, MAX_ENCODED_LABEL_BYTES,
-    MAX_ENCODED_LINE_BYTES, MAX_ENCODED_PATH_BYTES, MAX_ENCODED_PREVIEW_BYTES, MAX_PREVIEW_LINES,
-    MAX_REQUEST_PROJECTION_BYTES, PreviewLine, PreviewOp, PreviewOptions, PreviewPath, PreviewRow, PreviewSummary,
-    PreviewValidationError, ProjectedLine, REVIEW_CONTEXT_LINES, ReviewRow, ReviewViewport, Stats,
+    ArithmeticOverflowError, BoundedDiffProjection, BoundedPreviewError, CONTEXT_LINES, DIFF_BLOCK_END_PREFIX,
+    DIFF_BLOCK_START_PREFIX, DiffBlockId, DiffEntry, DiffEntryPayload, DiffLine, DiffStatOverflowError,
+    FileChangeFullView, FileChangePreview, FileReview, FormatStyles, FullDiff, InvalidPreviewOptionsError, LineOp,
+    MAX_ENCODED_LABEL_BYTES, MAX_ENCODED_LINE_BYTES, MAX_ENCODED_PATH_BYTES, MAX_ENCODED_PREVIEW_BYTES,
+    MAX_PREVIEW_LINES, MAX_REQUEST_PROJECTION_BYTES, PreviewLine, PreviewOp, PreviewOptions, PreviewPath, PreviewRow,
+    PreviewSummary, PreviewValidationError, ProjectedLine, REVIEW_CONTEXT_LINES, ReviewRow, ReviewViewport, Stats,
     build_bounded_preview, capture_review_lines, compute, format_change_full_diff, format_change_payload,
     format_change_preview, format_persisted_change_payload, format_review_rows, format_unified, marked_diff_block_id,
     wrap_with_markers,
@@ -86,6 +87,7 @@ pub use diff::{
 pub use draft::{CursorMove, Deletion, Draft, InsertOutcome, fits_replacing, fits_within};
 pub use estimate::StreamingEstimator;
 pub use fold::{eq_ignore_case, fold};
+pub use head_tail::{Clipped, HEAD_SHARE, HeadTailBuffer, HeadTailParts, clip_head_tail};
 pub use json_comparison::{serialized_equal, values_equal};
 pub use lexical_relevance::{
     MAX_QUERY_BYTES as LEXICAL_MAX_QUERY_BYTES, MAX_QUERY_TOKENS as LEXICAL_MAX_QUERY_TOKENS,
@@ -93,7 +95,7 @@ pub use lexical_relevance::{
     contains_complete_identity, order as lexical_order, score as lexical_score,
 };
 pub use loop_notices::{REPEATED_MALFORMED_ARGUMENTS, REPEATED_SHELL_EXECUTION_FAILURE};
-pub use markup::{ModelBody, ModelScalar};
+pub use markup::{ModelBody, ModelScalar, decode_model_text};
 pub use model_safe::{ModelText, is_model_safe};
 pub use output_rewrite::{AppliedRewrite, RewriteRule, RewrittenOutput, rewrite_command_output};
 pub use picker_path::{
@@ -119,7 +121,7 @@ pub use subagent_request_arguments::{
     project_subagent_result_content,
 };
 pub use terminal::{
-    Escaped, InvalidUtf8, PathTail, PathTailError, ProseDisplay, TerminalSafe, TerminalSafeEncoder, Utf8Validator,
+    Escaped, InvalidUtf8Error, PathTail, PathTailError, ProseDisplay, TerminalSafe, TerminalSafeEncoder, Utf8Validator,
     is_terminal_safe, utf8_sequence_len, visible_width_when_escaped,
 };
 pub use terminal_controls::{TerminalControlFilter, strip_terminal_controls};

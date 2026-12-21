@@ -49,12 +49,17 @@ format)
   exec "$buf" format --diff --exit-code proto
   ;;
 lint)
+  ln -s "$PWD/${check_args[0]}" "$ws/proto/buf-plugin-trogonai"
   cd "$ws"
   exec "$buf" lint proto
   ;;
 build)
   cd "$ws"
   exec "$buf" build proto
+  ;;
+board-descriptor)
+  cd "$ws"
+  exec "$buf" build proto -o "${check_args[0]}" --as-file-descriptor-set --path proto/trogonai/board/v1/board.proto
   ;;
 schedules-descriptor)
   cd "$ws"
@@ -108,8 +113,10 @@ rust|rust-session)
   fi
   ;;
 contracts)
-  # CHECK_ARGS: RUNNER
+  # CHECK_ARGS: RUNNER VALIDATION_REPORT
   runner="$PWD/${check_args[0]}"
+  export PROTO_VALIDATION_REPORT="$PWD/${check_args[1]}"
+  export BAZEL_BINDIR=.
   exec "$runner" "$ws/tests/proto/validate.py" --buf "$buf"
   ;;
 typescript)
@@ -124,7 +131,9 @@ typescript)
   printf '#!/bin/sh\nBAZEL_BINDIR=. exec "%s" "$@"\n' "$protoc_gen_es" >"$ws/$package/node_modules/.bin/protoc-gen-es"
   chmod +x "$ws/$package/node_modules/.bin/protoc-gen-es"
 
-  "$ws/$package/generate-key-custody.sh" "$buf"
+  MISE_PROJECT_ROOT="$ws"
+  source "$MISE_PROJECT_ROOT/.config/mise/lib/proto-typescript.sh"
+  proto_generate_key_custody_typescript "$buf"
 
   assert_generated "$package/src/gen" "$ws/$package/src/gen" "mise run proto:generate-key-custody-typescript"
   ;;

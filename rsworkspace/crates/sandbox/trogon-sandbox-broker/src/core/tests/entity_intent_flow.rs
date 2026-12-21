@@ -300,3 +300,22 @@ async fn an_intent_for_a_lease_the_entity_has_moved_off_is_ignored() -> TestResu
     assert_eq!(state_of(&store, &tenant, &id).await?, EntityState::Stopped);
     Ok(())
 }
+
+#[tokio::test]
+async fn replaying_a_pause_after_resume_preserves_the_newer_entity_intent() -> TestResult {
+    let (core, store, tenant, id, lease) = running_entity(SandboxEntityMode::On, done()?, "replay").await?;
+    let operations =
+        crate::operations::Operations::new(Arc::new(crate::operations::InMemoryOperationStore::new()), "broker");
+    let core = core.with_operations(Arc::new(operations));
+    let pause = pause_with(&tenant, &lease, "old-pause", 600)?;
+    let paused = core.handle_pause_lease(pause.clone()).await;
+    assert!(matches!(paused, PauseLeaseResponse::Paused { .. }));
+    assert!(matches!(
+        core.handle_resume_lease(resume_request(&tenant, &lease)).await,
+        ResumeLeaseResponse::Resumed { .. }
+    ));
+    assert_eq!(core.handle_pause_lease(pause).await, paused);
+    assert_eq!(state_of(&store, &tenant, &id).await?, EntityState::Running { lease });
+    assert_eq!(core.reconcile_entities().await, Default::default());
+    Ok(())
+}

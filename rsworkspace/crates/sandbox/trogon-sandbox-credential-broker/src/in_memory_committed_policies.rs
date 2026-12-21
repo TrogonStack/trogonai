@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseId, PullSecretId, TenantId};
 
+use crate::when_missing::WhenMissing;
 use crate::{CommittedPolicy, CommittedPolicyStore, CommittedPolicyWriter, PolicyStoreError, StaleCommitError};
 
 type PolicyKey = (TenantId, LeaseId);
@@ -52,6 +53,26 @@ impl InMemoryCommittedPolicies {
         Ok(())
     }
 
+    /// Commits `references` for the lease; `missing` decides what happens when it has no record.
+    fn write(
+        &self,
+        tenant: &TenantId,
+        lease: &LeaseId,
+        references: HashSet<PullSecretId>,
+        missing: WhenMissing,
+    ) -> Result<u64, PolicyStoreError> {
+        let key = (tenant.clone(), lease.clone());
+        let mut policies = self.lock();
+        let revision = match policies.get(&key) {
+            Some(current) if current.references == references => return Ok(current.revision),
+            Some(current) => current.revision + 1,
+            None if missing == WhenMissing::Create => 1,
+            None => return Err(PolicyStoreError::NotCommitted),
+        };
+        policies.insert(key, CommittedPolicy { revision, references });
+        Ok(revision)
+    }
+
     /// Forgets the lease, so nothing resolves for it any more.
     pub fn forget(&self, tenant: &TenantId, lease: &LeaseId) {
         self.lock().remove(&(tenant.clone(), lease.clone()));
@@ -73,13 +94,16 @@ impl CommittedPolicyWriter for InMemoryCommittedPolicies {
         lease: &LeaseId,
         references: HashSet<PullSecretId>,
     ) -> Result<u64, PolicyStoreError> {
-        let revision = match self.committed(tenant, lease).await? {
-            Some(current) if current.references == references => return Ok(current.revision),
-            Some(current) => current.revision + 1,
-            None => 1,
-        };
-        self.commit_revision(tenant.clone(), lease.clone(), revision, references)?;
-        Ok(revision)
+        self.write(tenant, lease, references, WhenMissing::Create)
+    }
+
+    async fn amend(
+        &self,
+        tenant: &TenantId,
+        lease: &LeaseId,
+        references: HashSet<PullSecretId>,
+    ) -> Result<u64, PolicyStoreError> {
+        self.write(tenant, lease, references, WhenMissing::Refuse)
     }
 
     async fn revoke(&self, tenant: &TenantId, lease: &LeaseId) -> Result<(), PolicyStoreError> {

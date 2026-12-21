@@ -1,5 +1,5 @@
 use super::*;
-use crate::quota::{QuotaRecord, SnapshotQuota};
+use crate::quota::QuotaRecord;
 use std::time::SystemTime;
 use trogon_sandbox_contract::{
     ArtifactType, EgressEnforcementLevel, IsolationCapability, IsolationTier, LifecycleCapability, OciImageRef,
@@ -341,7 +341,7 @@ async fn active_lease_cap_denies_new_leases() -> TestResult {
             &tenant,
             QuotaRecord {
                 active_leases: 1,
-                ..QuotaRecord::with_snapshot_quota(3600, 7200, SnapshotQuota::new(100, 1_000_000_000), 1)
+                ..QuotaRecord::default()
             },
         )
         .await;
@@ -363,7 +363,10 @@ async fn active_lease_cap_denies_new_leases() -> TestResult {
         default_resolved_digests(),
         default_drive_store(),
         default_named_leases(),
-        default_config(),
+        BrokerConfig {
+            default_active_lease_cap: 1,
+            ..default_config()
+        },
         BrokerMetrics::new()?,
     );
 

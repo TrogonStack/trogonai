@@ -11,7 +11,7 @@ A terminal is a long-lived, bidirectional session, so it does not fit the reques
 
 Output is on core NATS, not JetStream, on purpose. A terminal carries keystroke echo, including typed passwords, and a durable stream would persist it. The cost is that output is live and single writer: a reader that is not subscribed misses frames, and a slow reader loses frames. `seq` increases by one per frame, so a gap tells the reader it lost output. Read durable command logs with `read_logs` instead when you need history.
 
-Every worker that serves a PTY keeps a small replay ring per terminal (`TerminalReplayRing` in `trogon-sandbox-protocol`): the last few KiB of output, 8 KiB by default, held in memory only, never persisted, and dropped with the terminal. Set `SANDBOX_TERMINAL_REPLAY_BYTES` on the worker to change the size (at most 1 MiB; `0` turns replay off). The subprocess, Docker, Kubernetes and Firecracker workers feed it.
+Every worker that serves a PTY keeps a small replay ring per terminal (`TerminalReplayRing` in `trogon-sandbox-protocol`): the last few KiB of output, 8 KiB by default, held in memory only, never persisted, and dropped with the terminal. Set `SANDBOX_TERMINAL_REPLAY_BYTES` on the worker to change the size (at most 1 MiB, larger values are clamped to it; `0` turns replay off). A value that is not a non-negative integer stops the worker at startup instead of falling back to the default. The subprocess, Docker, Kubernetes and Firecracker workers feed it.
 
 To reattach, open the same terminal id again on the same lease and set `resume_from` on the `Open` to the highest `seq` you already saw (leave it out when you have seen nothing). The worker answers `Opened` without starting a second program and then publishes, ahead of any live frame:
 
@@ -41,7 +41,7 @@ const term = await sandbox.terminal({ cols: 120, rows: 40 });
 
 `cols` and `rows` default to 80 and 24 in the TypeScript client.
 
-The gateway, not the client, picks the terminal id and subscribes to its output before it sends the open. Two things follow: the first prompt is never missed, and a client cannot name another tenant's terminal id to listen in on it. Treat the id as a bearer capability and never log it.
+The gateway chooses a random terminal ID and subscribes before opening the shell so that it can receive the first prompt. Keep terminal identifiers private.
 
 Direct NATS clients use `terminal(lease_id, terminal_id, op)` with a `TerminalOp::Open` and `terminal_output(&terminal_id)` from `rsworkspace/crates/sandbox/trogon-sandbox-client`. Subscribe to the output before you open.
 
@@ -58,11 +58,59 @@ for await (const chunk of term) {
 }
 ```
 
-`write` carries raw bytes, so control sequences (`\x03` for Ctrl-C) work as on a real terminal. Calling input, resize or close for an id the socket did not open fails with `terminal_failed` and kind `not_found`.
+`write` carries raw bytes, so control sequences (`\x03` for Ctrl-C) work as on a real terminal. Only the writer can send input, resize or close the terminal.
 
 ## Step 3: Close
 
-`close` ends the terminal and is safe to repeat. The worker emits exactly one `Exit` frame whichever way the terminal ends (the shell exits, `close`, the lease is released). When a gateway socket drops, the gateway closes every terminal that socket opened. Releasing the lease also ends its terminals.
+`close` ends the terminal and is safe to repeat. The worker emits exactly one `Exit` frame whichever way the terminal ends (the shell exits, `close`, the lease is released). By default the gateway requests closure on disconnect. Releasing the lease ends all its terminals.
+
+## Transfer a running shell to another device
+
+Opt into persistence when opening the terminal. Keep the sandbox lease alive.
+Save the lease and terminal IDs in an access-controlled location.
+
+```ts no-check
+const shell = await sandbox.terminal({ persistent: true });
+const terminalId = shell.terminalId;
+await shell.detach();
+```
+
+On the other device, authenticate under the same tenant and service account,
+route the connection to the current gateway owner and reopen the existing sandbox lease.
+Use the saved terminal ID to attach. A failed attachment never launches a shell.
+
+```ts no-check
+const resumed = await sandbox.attachTerminal(terminalId);
+await resumed.write('pwd\n');
+```
+
+- Pass `{readOnly: true}` to watch alongside the writer. A viewer can detach but cannot send input, resize or close. Detach the current writer before requesting control elsewhere.
+- Pass `{resumeFrom: lastDisplayedSeq}` only if the device still has the corresponding screen. Otherwise omit it. On `resync`, clear the screen and warn the user about missing output.
+- The gateway keeps up to 64 frames and 8 KiB of encoded output per terminal, always retaining the latest frame. This window cannot reconstruct every full-screen application.
+- After five minutes without a writer, the gateway requests closure even if viewers remain. Use `close()` to stop sooner. Release the lease to ensure cleanup.
+
+### Recover after a gateway restart
+
+Upgrade the broker and workers to support the attach operation before
+deploying the new gateways. Give each gateway access to the same JetStream
+KV bucket, `sandbox-ws-kv-terminal`. The bucket stores ownership and expiry
+metadata. Terminal output stays in memory. Only persistent terminals opened
+through an upgraded gateway have a recovery record.
+
+Keep both clients on the owning gateway while it is healthy. After a crash,
+connect to a replacement gateway and retry the same attachment. Allow up to
+eight seconds for the previous owner's claim to lapse. Recover within five
+minutes of the last renewal and before the sandbox lease expires. Keep the
+gateway clocks synchronized.
+
+The worker must still have the original shell. Recovery can replay only
+the output the worker retained. If the terminal is gone, attachment fails.
+Open a new shell explicitly if you want to start over.
+
+On the wire, request `persistent: true` on `sandbox_terminal_open` and verify
+the same flag on its receipt. Use `sandbox_terminal_attach` with `lease_id`,
+`terminal_id`, optional `resume_from` and optional `read_only`. Use
+`sandbox_terminal_detach` with `terminal_id` to release an attachment.
 
 ## Errors
 
@@ -70,7 +118,7 @@ for await (const chunk of term) {
 | --- | --- |
 | `Unsupported` (`unsupported`) | The provider has no PTY. Pick another provider. |
 | `Failed(NotFound)` | No such terminal on this lease. |
-| `Failed(IdInUse)` | The id belongs to another lease. |
+| `Failed(IdInUse)` | The ID is already in use or another socket holds input control. |
 | `Failed(TooManyTerminals)` | The lease is at its cap. |
 | `Failed(InvalidRequest)` | Bad size, id or input; not retryable as sent. |
 | `Failed(SpawnFailed)` | The program could not start. |

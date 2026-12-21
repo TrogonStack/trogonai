@@ -43,7 +43,10 @@ pub(crate) const POLICY_FILE_NAME: &str = "policy.json";
 #[cfg(target_os = "linux")]
 pub(crate) const SOCKET_NAME: &str = "proxy.sock";
 pub(crate) const CA_FILE_NAME: &str = "ca.pem";
+/// How long a lease proxy may take to serve, not counting the time it waits for a CPU.
 pub(crate) const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The most a lease proxy may take to serve, however long it waits for a CPU.
+pub(crate) const READY_CEILING: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const READY_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 pub(crate) const TOKEN_BYTES: usize = 16;
 
@@ -54,6 +57,17 @@ pub(crate) const INPUT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration:
 pub(crate) const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_SHELL: &str = "/bin/sh";
+/// What the default shell starts with when the backend puts it in a PID
+/// namespace of its own. There the pseudo-terminal's foreground process group
+/// belongs to the launcher outside the namespace and reads back as 0. With job
+/// control on, dash gives the terminal back to that group when it exits, fails
+/// with ESRCH and leaves with status 2 whatever the user asked for. Job
+/// control stays off; the shell still runs interactively on the terminal. A
+/// backend without that namespace keeps job control.
+#[cfg(target_os = "linux")]
+pub(crate) const PID_NAMESPACE_SHELL_ARGS: &[&str] = &["+m"];
+#[cfg(target_os = "macos")]
+pub(crate) const PID_NAMESPACE_SHELL_ARGS: &[&str] = &[];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_TERM: &str = "xterm-256color";
 

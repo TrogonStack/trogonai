@@ -1,19 +1,24 @@
+mod messages;
+pub use crate::history::messages::AssistantOutcome;
+
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use buffa::{Message, MessageName};
+use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, CommandId, Event, Headers, StreamAppend, StreamPosition, StreamRead,
-    StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, CommandId, Event, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
+    StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogon_identity_types::SubjectPrincipal;
 
 use crate::{
-    ChildAdmission, CreateAdmission, DispatchAdmission, SessionAdmission, SessionError, SessionFactCodec, SessionKey,
+    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
+    SessionError, SessionFactCodec, SessionKey,
     history::{self, History},
-    lease::guarded,
+    lease::{guarded, require_live},
     original::{OriginalFields, Wire, bytes_field},
     wire,
 };
@@ -38,6 +43,104 @@ pub struct RecordedDispatch {
     pub inserted: bool,
 }
 
+/// An authorized snapshot of the plan and its current attempt's claim check.
+/// The locator is opaque. Resolve it only through the deployment's evidence store.
+pub struct ReadyAttemptEvidence<I> {
+    position: StreamPosition,
+    identity: I,
+    start_digest: [u8; 32],
+    host_artifact_digest: [u8; 32],
+    remote_subject: Option<String>,
+    attestation: wire::ClaimCheck,
+    outcomes: history::messages::Outcomes,
+    assistant_starts: Vec<wire::AssistantMessageStarted>,
+    prompts: std::collections::BTreeMap<String, Option<[u8; 32]>>,
+    unbound_turns: std::collections::BTreeSet<String>,
+}
+
+impl<I> ReadyAttemptEvidence<I> {
+    pub fn position(&self) -> StreamPosition {
+        self.position
+    }
+
+    pub fn identity(&self) -> &I {
+        &self.identity
+    }
+
+    pub fn into_identity(self) -> I {
+        self.identity
+    }
+
+    /// SHA-256 of the original authenticated ExecutionAttemptStarted plaintext.
+    pub fn start_digest(&self) -> &[u8; 32] {
+        &self.start_digest
+    }
+
+    /// SHA-256 claimed for the host artifact by this same attempt's start fact.
+    pub fn host_artifact_digest(&self) -> &[u8; 32] {
+        &self.host_artifact_digest
+    }
+
+    /// Remote launches must also match the subject recorded at start.
+    pub fn remote_subject(&self) -> Option<&str> {
+        self.remote_subject.as_deref()
+    }
+
+    /// Assistant starts after Ready, excluding turns that already had a
+    /// generation in a previous attempt. These facts do not authorize dispatch.
+    pub fn new_turn_starts(&self) -> &[wire::AssistantMessageStarted] {
+        &self.assistant_starts
+    }
+
+    /// Only turns whose authenticated event IDs all bind to this exact attempt.
+    /// An Any append may have been issued before an attempt replacement.
+    pub fn attempt_bound_turn_starts(&self) -> impl Iterator<Item = &wire::AssistantMessageStarted> {
+        self.assistant_starts
+            .iter()
+            .filter(|start| !self.unbound_turns.contains(&start.turn_id))
+    }
+
+    /// Only a turn with no settled or disputed generation can be dispatched.
+    /// Filtering individual messages could make a tool loop appear unambiguous.
+    pub fn pending_turn_starts(&self) -> impl Iterator<Item = &wire::AssistantMessageStarted> {
+        self.attempt_bound_turn_starts()
+            .filter(|start| !self.outcomes.blocked_turns.contains(&start.turn_id))
+    }
+
+    /// First joined outcome in stream order. No response content is exposed.
+    pub fn assistant_outcome(&self, message_id: &str) -> Option<AssistantOutcome> {
+        self.outcomes.first.get(message_id).map(|(outcome, _)| *outcome)
+    }
+
+    pub fn has_outcome_anomaly(&self, message_id: &str) -> bool {
+        self.outcomes.anomalies.contains(message_id)
+    }
+
+    /// SHA-256 of the single recorded user text for this Ready attempt.
+    /// Missing, ambiguous and stale inputs cannot establish a prompt.
+    pub fn prompt_digest(&self, turn: &str) -> Option<[u8; 32]> {
+        self.prompts.get(turn).copied().flatten()
+    }
+
+    pub fn locator(&self) -> &wire::StorageLocator {
+        &self.attestation.storage_ref
+    }
+
+    /// Checks byte integrity only. The attestation still needs an independent
+    /// signature, attempt, configuration and confirmation key check.
+    pub fn matches_attestation(&self, original: &[u8]) -> bool {
+        !original.is_empty()
+            && self.attestation.digest.algorithm == "sha256"
+            && self.attestation.digest.value.as_slice() == Sha256::digest(original).as_slice()
+    }
+}
+
+struct ReadyAttemptHistory<L> {
+    history: History,
+    source: L,
+    deadline: Instant,
+}
+
 impl<S, A, C> SessionRuntime<S, A, C> {
     pub fn new(store: Arc<S>, admission: Arc<A>, codec: Arc<C>) -> Self {
         Self {
@@ -45,6 +148,168 @@ impl<S, A, C> SessionRuntime<S, A, C> {
             admission,
             codec,
         }
+    }
+}
+
+impl<S, A, C> SessionRuntime<S, A, C>
+where
+    S: StreamRead<SessionKey>,
+    A: SessionAdmission,
+    C: SessionFactCodec,
+{
+    /// Returns the observed history position for the exact current Ready attempt.
+    pub async fn verify_ready_attempt(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<StreamPosition>, SessionError> {
+        Ok(self
+            .read_ready_attempt(caller, key, execution_attempt_id, plan_digest)
+            .await?
+            .map(|ready| ready.history.position))
+    }
+
+    async fn read_ready_attempt(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<ReadyAttemptHistory<A::Lease>>, SessionError> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let source = guarded::<A::Lease, _>(&[], deadline, async {
+            self.admission
+                .authorize_source(caller, key)
+                .await
+                .map_err(|error| SessionError::Admission(Box::new(error)))
+        })
+        .await?;
+        let wire = Wire::new()?;
+        let history = history::load(
+            self.store.as_ref(),
+            self.codec.as_ref(),
+            &wire,
+            key,
+            &[&source],
+            deadline,
+        )
+        .await?;
+        require_live(&[&source], deadline)?;
+        Ok(history
+            .filter(|history| history.is_ready(execution_attempt_id, plan_digest))
+            .map(|history| ReadyAttemptHistory {
+                history,
+                source,
+                deadline,
+            }))
+    }
+}
+
+impl<S, A, C> SessionRuntime<S, A, C>
+where
+    S: StreamRead<SessionKey>,
+    A: ReadyPlanAuthority,
+    C: SessionFactCodec,
+{
+    async fn admit_ready_plan(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        ready: &ReadyAttemptHistory<A::Lease>,
+    ) -> Result<(A::PlanIdentity, A::Lease), SessionError> {
+        guarded(&[&ready.source], ready.deadline, async {
+            self.admission
+                .authorize_ready_plan(ReadyPlanAdmission {
+                    caller,
+                    key,
+                    session: &ready.history.started.value,
+                    original_session: &ready.history.started.original,
+                })
+                .await
+                .map_err(|error| SessionError::Admission(Box::new(error)))
+        })
+        .await
+    }
+
+    /// Returns the current plan identity without returning the retained plan or configuration bytes.
+    pub async fn authorize_ready_attempt(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<(StreamPosition, A::PlanIdentity)>, SessionError> {
+        Ok(self
+            .authorize_ready_evidence(caller, key, execution_attempt_id, plan_digest)
+            .await?
+            .map(|ready| (ready.position, ready.identity)))
+    }
+
+    /// Binds the attempt start, host artifact and Ready claim to a single
+    /// history head reconfirmed under both source and plan leases.
+    pub async fn authorize_ready_evidence(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<ReadyAttemptEvidence<A::PlanIdentity>>, SessionError> {
+        let Some(ready) = self
+            .read_ready_attempt(caller, key, execution_attempt_id, plan_digest)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (identity, plan_lease) = self.admit_ready_plan(caller, key, &ready).await?;
+        let attempt = ready.history.attempt_source().ok_or(SessionError::UnsupportedHistory)?;
+        let start_digest = Sha256::digest(attempt.original_started).into();
+        let remote_subject = attempt.started.authenticated_remote_subject.clone();
+        let host_artifact_digest = attempt
+            .started
+            .host_artifact_ref
+            .as_option()
+            .and_then(|claim| claim.digest.as_option())
+            .filter(|digest| digest.algorithm == "sha256")
+            .and_then(|digest| digest.value.as_slice().try_into().ok())
+            .ok_or(SessionError::UnsupportedHistory)?;
+        let attestation = attempt
+            .ready
+            .and_then(|fact| fact.ready_attestation_ref.as_option())
+            .ok_or(SessionError::UnsupportedHistory)?
+            .clone();
+        let position = ready.history.position;
+        let confirmed = guarded(&[&ready.source, &plan_lease], ready.deadline, async {
+            self.store
+                .read_stream_bounded(
+                    ReadStreamRequest {
+                        stream_id: key,
+                        from: ReadFrom::Position(position),
+                    },
+                    1,
+                )
+                .await
+                .map_err(|error| SessionError::Persistence(Box::new(error)))
+        })
+        .await?;
+        let retained_head = ready.history.originals.last().map(|(event, _, _)| event.id);
+        let confirmed_head = confirmed.events.first().map(|event| event.event.id);
+        if confirmed.current_position != Some(position) || retained_head.is_none() || retained_head != confirmed_head {
+            return Ok(None);
+        }
+        Ok(Some(ReadyAttemptEvidence {
+            position,
+            identity,
+            start_digest,
+            host_artifact_digest,
+            remote_subject,
+            attestation,
+            outcomes: ready.history.outcomes,
+            assistant_starts: ready.history.assistant_starts,
+            unbound_turns: ready.history.unbound_turns,
+            prompts: ready.history.prompts,
+        }))
     }
 }
 
@@ -398,12 +663,13 @@ where
         &self,
         key: &SessionKey,
         command_id: CommandId,
-        originals: &[(&str, Vec<u8>)],
+        originals: &[(&str, impl AsRef<[u8]> + Sync)],
         leases: &[&A::Lease],
         deadline: Instant,
     ) -> Result<Vec<Event>, SessionError> {
         let mut events = Vec::new();
         for (index, (event_type, original)) in originals.iter().enumerate() {
+            let original = original.as_ref();
             if original.len() > 131072 {
                 return Err(SessionError::Limit);
             }

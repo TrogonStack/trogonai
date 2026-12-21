@@ -16,6 +16,11 @@ use crate::native_command_support::{Boxed, Guest};
 
 pub const SANDBOX_ID: &str = "owned-production-native";
 
+pub struct HeldPause {
+    pub release: tokio::sync::oneshot::Sender<()>,
+    pub applied: tokio::sync::oneshot::Receiver<()>,
+}
+
 pub struct Control {
     guest: Arc<Guest>,
     end_at: chrono::DateTime<chrono::Utc>,
@@ -33,9 +38,22 @@ pub struct Control {
     pub pauses: AtomicUsize,
     pub resume_timeouts: std::sync::Mutex<Vec<(u64, u64)>>,
     paused: AtomicBool,
+    next_pause: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HeldPause>>>,
 }
 
 impl Control {
+    pub fn hold_next_pause(&self) -> tokio::sync::oneshot::Receiver<HeldPause> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        assert!(
+            self.next_pause
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .replace(send)
+                .is_none()
+        );
+        receive
+    }
+
     pub fn access_token(&self) -> &'static str {
         if self.recovered_access.load(Ordering::SeqCst) {
             "fixture-recovered-access"
@@ -98,10 +116,12 @@ async fn inspect(State(control): State<Arc<Control>>, Path(id): Path<String>, he
             Json(json!({"message":"exact native resource absent"})),
         );
     }
+    let paused = control.paused.load(Ordering::SeqCst);
     (
         StatusCode::OK,
         Json(json!({
-            "sandboxID":SANDBOX_ID, "state":if control.paused.load(Ordering::SeqCst) { "paused" } else { "running" }, "envdAccessToken":control.access_token(), "domain":"e2b.test",
+            "pauseMode": paused.then_some("full"),
+            "sandboxID":SANDBOX_ID, "state":if paused { "paused" } else { "running" }, "envdAccessToken":control.access_token(), "domain":"e2b.test",
         "envdVersion":"0.2.0", "endAt":control.end_at.to_rfc3339(),
         })),
     )
@@ -171,6 +191,29 @@ async fn pause(State(control): State<Arc<Control>>, Path(id): Path<String>, head
     if !authenticated(&headers) || !control.allow_lifecycle.load(Ordering::SeqCst) || id != SANDBOX_ID {
         return StatusCode::CONFLICT;
     }
+    let next = control
+        .next_pause
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(next) = next {
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let (applied, observed) = tokio::sync::oneshot::channel();
+        // An accepted provider request can outlive its worker's HTTP connection.
+        let operation = tokio::spawn(async move {
+            if wait.await.is_err() {
+                return StatusCode::SERVICE_UNAVAILABLE;
+            }
+            control.paused.store(true, Ordering::SeqCst);
+            let _ = applied.send(());
+            StatusCode::NO_CONTENT
+        });
+        let _ = next.send(HeldPause {
+            release,
+            applied: observed,
+        });
+        return operation.await.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    }
     control.paused.store(true, Ordering::SeqCst);
     StatusCode::NO_CONTENT
 }
@@ -207,6 +250,7 @@ impl Api {
             pauses: AtomicUsize::new(0),
             resume_timeouts: std::sync::Mutex::new(Vec::new()),
             paused: AtomicBool::new(false),
+            next_pause: Default::default(),
         });
         let app = axum::Router::new()
             .route("/v2/sandboxes", post(create))

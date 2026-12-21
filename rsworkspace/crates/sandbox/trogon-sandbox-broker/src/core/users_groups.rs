@@ -39,12 +39,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<CreateSandboxUserResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => CreateSandboxUserResponse::Denied(LeaseError::Backend {
-                message: format!("create_user reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("create_user", &reply).unwrap_or_else(CreateSandboxUserResponse::Denied)
     }
 
     /// Creates a per-sandbox Linux group inside an already-running lease's
@@ -73,7 +68,9 @@ impl BrokerCore {
         };
         if !self.provider_satisfies(record.provider, &requirements).await {
             warn!(lease_id = %req.lease_id, provider = ?record.provider, "create_group denied: provider has no sandbox groups");
-            return CreateSandboxGroupResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+            return CreateSandboxGroupResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements),
+            });
         }
 
         let lease_id = req.lease_id.clone();
@@ -93,12 +90,7 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<CreateSandboxGroupResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => CreateSandboxGroupResponse::Denied(LeaseError::Backend {
-                message: format!("create_group reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("create_group", &reply).unwrap_or_else(CreateSandboxGroupResponse::Denied)
     }
 
     /// Adds or removes a sandbox user's group membership inside an
@@ -131,7 +123,9 @@ impl BrokerCore {
         };
         if !self.provider_satisfies(record.provider, &requirements).await {
             warn!(lease_id = %req.lease_id, provider = ?record.provider, "modify_group_membership denied: provider has no sandbox groups");
-            return ModifyGroupMembershipResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+            return ModifyGroupMembershipResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements),
+            });
         }
 
         let lease_id = req.lease_id.clone();
@@ -151,11 +145,6 @@ impl BrokerCore {
             }
         };
 
-        match serde_json::from_slice::<ModifyGroupMembershipResponse>(&reply) {
-            Ok(resp) => resp,
-            Err(e) => ModifyGroupMembershipResponse::Denied(LeaseError::Backend {
-                message: format!("modify_group_membership reply decode failed: {e}"),
-            }),
-        }
+        decode_worker_reply("modify_group_membership", &reply).unwrap_or_else(ModifyGroupMembershipResponse::Denied)
     }
 }

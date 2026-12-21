@@ -93,7 +93,7 @@ These attach through the OCI `subject` field to a primary snapshot manifest. The
 | `subject` | Required: the digest of the primary snapshot manifest |
 | Allowed referrers | None |
 
-With `SANDBOX_REQUIRE_SCAN_PASS` on (the default), a snapshot that fails the scan is not published.
+With `SANDBOX_REQUIRE_SCAN_PASS` on (the default), a snapshot that fails the scan is not published. A vulnerability with no CVSS score fails the scan unless `SANDBOX_ALLOW_UNSCORED_FINDINGS` is set.
 
 ## Cosign signatures
 

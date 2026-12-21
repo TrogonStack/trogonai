@@ -3,7 +3,8 @@
 use serde_json::{Map, Value};
 use trogonai_harness_types::{ArgumentIntegrity, ToolCall};
 
-const LEGACY_SUBAGENT_COMMANDS: &[&str] = &["create", "inspect", "message", "relationship", "configure", "lifecycle"];
+mod constants;
+use constants::LEGACY_SUBAGENT_COMMANDS;
 
 fn managed_subagent_action(action: &str) -> Option<&'static str> {
     match action {
@@ -21,6 +22,15 @@ pub fn normalize_subagent_request_arguments(arguments_json: &str) -> Option<Stri
     let Value::Object(object) = &mut parsed else {
         return None;
     };
+
+    // A model that mixes the two forms sends the simple one inside the full
+    // one. With nothing else in either wrapper it can only mean the request,
+    // and refusing it got the same call resent, not fixed.
+    if let Some(request) = request_inside_command(object) {
+        let unwrapped = Value::Object(Map::from_iter([("request".to_owned(), request)]));
+        let unwrapped = serde_json::to_string(&unwrapped).ok()?;
+        return normalize_subagent_request_arguments(&unwrapped).or(Some(unwrapped));
+    }
 
     if object.contains_key("request") {
         if object.len() != 1 {
@@ -52,6 +62,17 @@ pub fn normalize_subagent_request_arguments(arguments_json: &str) -> Option<Stri
     serde_json::to_string(&wrapped).ok()
 }
 
+/// The `request` of `{"command": {"request": ...}}` when nothing else sits in
+/// either object.
+fn request_inside_command(object: &Map<String, Value>) -> Option<Value> {
+    let Some(Value::Object(command)) = object.get("command") else {
+        return None;
+    };
+    (object.len() == 1 && command.len() == 1)
+        .then(|| command.get("request").cloned())
+        .flatten()
+}
+
 /// Returns `None` when the arguments are not JSON or have no `command` object.
 /// A malformed command wrapper answers `"unknown"`.
 #[must_use]
@@ -60,6 +81,11 @@ pub fn legacy_subagent_action(arguments_json: &str) -> Option<&'static str> {
     let Value::Object(object) = parsed else {
         return None;
     };
+    // A request sent inside `command` is a request, not a removed command:
+    // the normalizer unwraps it, so history must keep it rather than drop it.
+    if request_inside_command(&object).is_some() {
+        return None;
+    }
     let command = object.get("command")?;
     let Value::Object(command_object) = command else {
         return Some("unknown");
@@ -140,87 +166,4 @@ pub fn project_subagent_result_content(content: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use trogonai_harness_types::{ToolCallId, ToolName};
-
-    #[test]
-    fn flat_run_arguments_gain_a_request_wrapper() {
-        assert_eq!(
-            normalize_subagent_request_arguments(r#"{"action":"run","task":"review"}"#),
-            Some(r#"{"request":{"action":"run","task":"review"}}"#.to_owned())
-        );
-    }
-
-    #[test]
-    fn canonical_nested_arguments_are_left_alone() {
-        assert!(normalize_subagent_request_arguments(r#"{"request":{"action":"run","task":"canonical"}}"#).is_none());
-    }
-
-    #[test]
-    fn legacy_command_shapes_are_not_normalized() {
-        assert!(
-            normalize_subagent_request_arguments(r#"{"command":{"lifecycle":{"id":"child-4","action":"cancel"}}}"#)
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn legacy_subagent_command_branches_are_named() {
-        assert_eq!(
-            legacy_subagent_action(r#"{"command":{"lifecycle":{"id":"child-4"}}}"#),
-            Some("lifecycle")
-        );
-        assert_eq!(
-            legacy_subagent_action(r#"{"command":{"run":{},"extra":{}}}"#),
-            Some("unknown")
-        );
-        assert!(legacy_subagent_action(r#"{"action":"run"}"#).is_none());
-    }
-
-    #[test]
-    fn subagent_result_content_compacts_extra_fields() {
-        assert_eq!(
-            project_subagent_result_content(r#"{"ok":true,"result":"done","error_code":null,"trace_id":"x"}"#),
-            Some(r#"{"ok":true,"result":"done","error_code":null}"#.to_owned())
-        );
-        assert!(project_subagent_result_content(r#"{"ok":true,"result":"done","error_code":null}"#).is_none());
-    }
-
-    fn subagent_call(id: &str, arguments_json: &str) -> ToolCall {
-        ToolCall::local(
-            ToolCallId::new(id).expect("id"),
-            ToolName::new("subagent").expect("name"),
-            arguments_json.to_owned(),
-        )
-    }
-
-    fn is_subagent(name: &str) -> bool {
-        name == "subagent"
-    }
-
-    #[test]
-    fn subagent_request_normalization_follows_effective_attempt_advertisement() {
-        let calls = [
-            subagent_call("flat", r#"{"action":"run","task":"review"}"#),
-            subagent_call(
-                "message",
-                r#"{"request":{"action":"message","agent":"reviewer","message":"review"}}"#,
-            ),
-            subagent_call("canonical", r#"{"request":{"action":"run","task":"canonical"}}"#),
-            subagent_call(
-                "legacy",
-                r#"{"command":{"lifecycle":{"id":"child-4","action":"cancel"}}}"#,
-            ),
-        ];
-        let normalized = normalize_subagent_request_tool_calls(true, &calls, is_subagent).expect("changed");
-        assert_eq!(
-            normalized[0].arguments_json,
-            r#"{"request":{"action":"run","task":"review"}}"#
-        );
-        assert_eq!(normalized[1].arguments_json, calls[1].arguments_json);
-        assert_eq!(normalized[2].arguments_json, calls[2].arguments_json);
-        assert_eq!(normalized[3].arguments_json, calls[3].arguments_json);
-        assert!(normalize_subagent_request_tool_calls(false, &calls, is_subagent).is_none());
-    }
-}
+mod tests;

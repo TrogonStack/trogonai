@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use kube::Client;
-use trogon_sandbox_contract::IsolationTier;
+use trogon_sandbox_contract::{GuestRuntime, IsolationTier};
 use trogon_sandbox_protocol::LifecycleEmitter;
 
 use crate::k8s_ops::constants::{IMAGE_USER_CACHE_TTL, IMAGE_USER_LOOKUP_TIMEOUT};
@@ -28,6 +28,7 @@ pub struct K8sMicroVmProvider {
     /// Successful image `USER` lookups, so a burst of launches from one image
     /// asks the registry once. Shared by the clones a launch makes.
     pub(crate) image_user_cache: ImageUserCache,
+    pub(crate) recorder: Option<Arc<dyn crate::K8sReceiptRecorder>>,
     pub(crate) receipts: Option<Arc<Mutex<Vec<K8sResourceReceipt>>>>,
 }
 
@@ -43,6 +44,7 @@ impl K8sMicroVmProvider {
             owner_absence: Default::default(),
             image_user_resolver: None,
             image_user_cache: Default::default(),
+            recorder: None,
             receipts: None,
         }
     }
@@ -87,6 +89,7 @@ impl K8sMicroVmProvider {
             owner_absence: Arc::clone(&self.owner_absence),
             image_user_resolver: self.image_user_resolver.clone(),
             image_user_cache: Arc::clone(&self.image_user_cache),
+            recorder: self.recorder.clone(),
             receipts: self.receipts.clone(),
         }
     }
@@ -105,6 +108,7 @@ impl K8sMicroVmProvider {
             owner_absence: Arc::clone(&self.owner_absence),
             image_user_resolver: self.image_user_resolver.clone(),
             image_user_cache: Arc::clone(&self.image_user_cache),
+            recorder: self.recorder.clone(),
             receipts: self.receipts.clone(),
         }
     }
@@ -112,6 +116,11 @@ impl K8sMicroVmProvider {
     /// Look up the runtime class for an optional tier hint without cloning.
     pub fn runtime_class_for(&self, tier: Option<IsolationTier>) -> &str {
         self.config.runtime_class_for(tier)
+    }
+
+    /// The guest platform every sandbox pod runs, when the config pins one.
+    pub fn guest(&self) -> Option<GuestRuntime> {
+        self.config.guest()
     }
 }
 

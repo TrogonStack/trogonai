@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use tokio::sync::Mutex;
-use trogon_sandbox_contract::{LeaseId, ProviderCapabilityProfile, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, LeaseId, ProviderCapabilityProfile, WorkerId};
 
 use crate::active_lease::ActiveLease;
 use crate::constants::PROFILE_MAX_CONCURRENT_SANDBOXES;
@@ -26,6 +26,7 @@ pub struct KubeVirtProvider {
     pub(crate) guest_probe: Arc<dyn GuestProbe>,
     pub(crate) profile: ProviderCapabilityProfile,
     pub(crate) max_concurrent_leases: u32,
+    pub(crate) ledger: Option<Arc<trogon_sandbox_protocol::AttemptLedger>>,
     pub(crate) active: Mutex<HashMap<LeaseId, ActiveLease>>,
     pub(crate) retained: Mutex<HashMap<LeaseId, LeaseResources>>,
     pub(crate) in_flight: std::sync::Mutex<HashMap<LeaseId, Arc<std::sync::Mutex<LeaseResources>>>>,
@@ -48,6 +49,8 @@ impl KubeVirtProvider {
         let journal = CustodyJournal::open(state_dir, config.worker_id.clone(), &config.namespace)?;
         let ops = Arc::new(KubeVirtOps::new(client, config.clone()));
         let source: Arc<dyn WarmDiskSource> = snapshots.clone();
+        let mut profile = profile();
+        profile.placement.guest = config.guest_architecture.map(GuestRuntime::native_linux);
         let warm_pool = Arc::new(WarmPoolManager::new(config.warm_pool, ops.clone(), source));
         Ok(Self {
             ops,
@@ -55,8 +58,9 @@ impl KubeVirtProvider {
             warm_pool,
             journal,
             guest_probe: Arc::new(ExecGuestProbe::default()),
-            profile: profile(),
+            profile,
             max_concurrent_leases: PROFILE_MAX_CONCURRENT_SANDBOXES,
+            ledger: None,
             active: Mutex::default(),
             retained: Mutex::default(),
             in_flight: std::sync::Mutex::default(),

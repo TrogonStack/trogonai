@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -57,15 +57,11 @@ use rsa::pkcs8::EncodePrivateKey;
 use rsa::traits::PublicKeyParts;
 use serde::Serialize;
 use tempfile::TempDir;
-use testcontainers::core::{IntoContainerPort, Mount, WaitFor};
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use trogon_identity_types::{PrincipalId, PrincipalKind, SubjectPrincipal};
+use trogon_nats::test_support::ConfigFileTestServer;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const NATS_IMAGE: &str = "nats";
-const NATS_TAG: &str = "2.14.2-alpine";
 const NATS_CLIENT_PORT: u16 = 4222;
 const NATS_CONFIG_ROOT: &str = "/etc/nats";
 const AUTH_CALLOUT_SUBJECT: &str = "$SYS.REQ.USER.AUTH";
@@ -381,11 +377,6 @@ default_sentinel: "{sentinel}"
             sentinel = self.sentinel.jwt,
         )
     }
-
-    fn write_into(&self, root: &Path) {
-        std::fs::write(root.join("operator.jwt"), &self.operator_jwt).expect("write operator jwt");
-        std::fs::write(root.join("nats.conf"), self.server_config()).expect("write nats.conf");
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -484,6 +475,8 @@ impl NatsClientTls {
 
 struct TlsFixture {
     dir: TempDir,
+    server_cert_pem: String,
+    server_key_pem: String,
     trust_anchor_pem: String,
     client: NatsClientTls,
 }
@@ -522,8 +515,6 @@ impl TlsFixture {
         ee_params.distinguished_name = ee_dn;
         let ee = ee_params.signed_by(&ee_key, &issuer).expect("ee cert");
 
-        std::fs::write(cert_dir.join("server.pem"), server_cert.pem()).expect("server pem");
-        std::fs::write(cert_dir.join("server-key.pem"), server_key.serialize_pem()).expect("server key");
         std::fs::write(cert_dir.join("ca.pem"), &ca_pem).expect("ca pem");
         std::fs::write(cert_dir.join("client.pem"), ee.pem()).expect("client pem");
         std::fs::write(cert_dir.join("client-key.pem"), ee_key.serialize_pem()).expect("client key");
@@ -535,6 +526,8 @@ impl TlsFixture {
                 client_key: cert_dir.join("client-key.pem"),
             },
             dir,
+            server_cert_pem: server_cert.pem(),
+            server_key_pem: server_key.serialize_pem(),
             trust_anchor_pem: ca_pem,
         }
     }
@@ -667,8 +660,8 @@ impl GrantProbe {
 }
 
 struct NatsCalloutStack {
-    _nats_container: ContainerAsync<GenericImage>,
-    _config_dir: TempDir,
+    _nats_server: ConfigFileTestServer,
+    _client_tls_dir: TempDir,
     nats_url: NatsClientUrl,
     client_tls: NatsClientTls,
     sentinel_jwt: String,
@@ -684,25 +677,29 @@ impl NatsCalloutStack {
     async fn start(tenant: &TenantFixture, tls: TlsFixture, dispatcher: CalloutDispatcher) -> Self {
         trogon_std::tls::install_default_crypto_provider();
         let operator = OperatorFixture::generate(tenant);
-        operator.write_into(tls.dir.path());
-
-        let image = GenericImage::new(NATS_IMAGE, NATS_TAG)
-            .with_exposed_port(NATS_CLIENT_PORT.tcp())
-            .with_wait_for(WaitFor::message_on_either_std("Server is ready"))
-            .with_startup_timeout(Duration::from_secs(120))
-            .with_cmd(["-c".to_owned(), format!("{NATS_CONFIG_ROOT}/nats.conf")])
-            .with_mount(Mount::bind_mount(
-                tls.dir.path().to_str().expect("utf8 config path"),
-                NATS_CONFIG_ROOT,
-            ));
-
-        let container = image.start().await.expect("start nats-server container");
-        let host = container.get_host().await.expect("container host");
-        let port = container
-            .get_host_port_ipv4(NATS_CLIENT_PORT.tcp())
-            .await
-            .expect("mapped client port");
-        let nats_url = NatsClientUrl(format!("tls://{host}:{port}"));
+        let server = ConfigFileTestServer::start(
+            &operator.server_config(),
+            &[
+                (
+                    &format!("{NATS_CONFIG_ROOT}/operator.jwt"),
+                    operator.operator_jwt.as_bytes(),
+                ),
+                (
+                    &format!("{NATS_CONFIG_ROOT}/certs/server.pem"),
+                    tls.server_cert_pem.as_bytes(),
+                ),
+                (
+                    &format!("{NATS_CONFIG_ROOT}/certs/server-key.pem"),
+                    tls.server_key_pem.as_bytes(),
+                ),
+                (
+                    &format!("{NATS_CONFIG_ROOT}/certs/ca.pem"),
+                    tls.trust_anchor_pem.as_bytes(),
+                ),
+            ],
+        )
+        .await;
+        let nats_url = NatsClientUrl(format!("tls://{}", server.address()));
 
         let wire = operator.wire_codec();
         let capture = MintedJwtCapture::new();
@@ -754,8 +751,8 @@ impl NatsCalloutStack {
         });
 
         Self {
-            _nats_container: container,
-            _config_dir: tls.dir,
+            _nats_server: server,
+            _client_tls_dir: tls.dir,
             nats_url,
             client_tls: tls.client,
             sentinel_jwt: operator.sentinel.jwt,

@@ -3,6 +3,11 @@
 //! protocol. The question travels as NATS request/reply
 //! ([`RequestDecideRequest`]) instead of a framed stream; a request body is
 //! shown on a second ask after the decider answers `need_body`.
+//!
+//! With an [`ActivityLog`] each question carries a summary of what the lease
+//! did recently. With [`HeldRequests`] each question offers a hold ticket, and
+//! a decider that answers `hold` settles the request later with a verdict
+//! sent under that ticket; see [`crate::held_requests`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,16 +22,19 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::subjects::egress_request_decide;
 
+use crate::activity_log::ActivityLog;
 use crate::decider::{DeciderLimits, DeciderTransport};
+use crate::held_requests::{HeldRequests, Hold};
 use crate::request_decision::{HeaderEdits, RequestAllow, RequestDenial, fold_header_name};
 use crate::request_filter::{RequestDecision, RequestFilter, RequestView};
 
 mod constants;
+pub use crate::constants::MAX_REPLY_FRAME;
+pub use constants::MAX_REQUEST_BODY;
 pub(crate) use constants::{
     CREDENTIAL_HEADERS, FRAMING_HEADERS, MAX_CREDENTIAL, MAX_HEADER_BYTES, MAX_HEADER_ENTRIES, MAX_HOST_PATH,
     MAX_REASON_BYTES, MAX_REMOVE_NAMES,
 };
-pub use constants::{MAX_REPLY_FRAME, MAX_REQUEST_BODY};
 
 /// How a credential is put into the `Authorization` header.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -69,6 +77,15 @@ pub(crate) fn unavailable(reason: &str) -> RequestDecision {
             .status(503)
             .reason(reason)
             .marked("decider_unavailable"),
+    )
+}
+
+fn hold_expired() -> RequestDecision {
+    RequestDecision::DenyWith(
+        RequestDenial::new()
+            .status(503)
+            .reason("request decider: the held request was not released in time")
+            .marked("hold_expired"),
     )
 }
 
@@ -153,6 +170,8 @@ impl DeciderRules {
             query: query.filter(|query| !query.is_empty()).map(str::to_string),
             headers,
             body: None,
+            activity: None,
+            hold: None,
         })
     }
 
@@ -192,6 +211,7 @@ impl DeciderRules {
                 None => unavailable("request decider: a malformed verdict"),
             },
             RequestDecideResponse::NeedBody { .. } => unavailable("request decider: a second need_body"),
+            RequestDecideResponse::Hold {} => unavailable("request decider: a hold the proxy did not offer"),
         }
     }
 
@@ -265,6 +285,8 @@ pub struct RequestDecider {
     limits: DeciderLimits,
     rules: DeciderRules,
     permits: Arc<Semaphore>,
+    activity: Option<Arc<ActivityLog>>,
+    holds: Option<Arc<HeldRequests>>,
 }
 
 impl RequestDecider {
@@ -275,7 +297,21 @@ impl RequestDecider {
             permits: Arc::new(Semaphore::new(limits.max_in_flight)),
             limits,
             rules: DeciderRules::default(),
+            activity: None,
+            holds: None,
         }
+    }
+
+    /// Shows the decider a summary of `activity` with each question.
+    pub fn with_activity(mut self, activity: Arc<ActivityLog>) -> Self {
+        self.activity = Some(activity);
+        self
+    }
+
+    /// Offers the decider a hold on each question while `holds` has room.
+    pub fn holding(mut self, holds: Arc<HeldRequests>) -> Self {
+        self.holds = Some(holds);
+        self
     }
 
     pub fn credential_placements(mut self, placements: Vec<CredentialPlacement>) -> Self {
@@ -311,33 +347,49 @@ impl RequestFilter for RequestDecider {
             Ok(question) => question,
             Err(reason) => return bad_request(reason),
         };
+        question.activity = self.activity.as_ref().map(|activity| activity.summary());
+        let hold = self.holds.as_ref().and_then(HeldRequests::reserve);
+        question.hold = hold.as_ref().map(Hold::ticket);
         let host = question.host.clone();
-        let first = match self.ask(&question).await {
+        let mut held_bytes = request.body.map_or(0, |body| body.held_len());
+        let mut reply = match self.ask(&question).await {
             Ok(reply) => reply,
             Err(err) => return unavailable(&format!("request decider: {err}")),
         };
-        let RequestDecideResponse::NeedBody { max } = first else {
-            return self.rules.decision(first, &host);
-        };
-        if !(1..=MAX_REQUEST_BODY).contains(&max) {
-            return unavailable("request decider: a malformed verdict");
+        if let RequestDecideResponse::NeedBody { max } = reply {
+            if !(1..=MAX_REQUEST_BODY).contains(&max) {
+                return unavailable("request decider: a malformed verdict");
+            }
+            let Some(body) = request.body else {
+                return unavailable("request decider: the request body is not available");
+            };
+            let wanted = usize::try_from(max).unwrap_or(usize::MAX);
+            let Ok(read) = body.read(wanted).await else {
+                return unavailable("request decider: the request body is not available");
+            };
+            held_bytes = held_bytes.max(read.bytes.len());
+            question.body = Base64Data::new(STANDARD.encode(&read.bytes))
+                .ok()
+                .map(|data| RequestDecideBody {
+                    data,
+                    cut: BodyTruncation::from(read.cut),
+                });
+            reply = match self.ask(&question).await {
+                Ok(reply) => reply,
+                Err(err) => return unavailable(&format!("request decider: {err}")),
+            };
         }
-        let Some(body) = request.body else {
-            return unavailable("request decider: the request body is not available");
-        };
-        let wanted = usize::try_from(max).unwrap_or(usize::MAX);
-        let Ok(read) = body.read(wanted).await else {
-            return unavailable("request decider: the request body is not available");
-        };
-        question.body = Base64Data::new(STANDARD.encode(&read.bytes))
-            .ok()
-            .map(|data| RequestDecideBody {
-                data,
-                cut: BodyTruncation::from(read.cut),
-            });
-        match self.ask(&question).await {
-            Ok(reply) => self.rules.decision(reply, &host),
-            Err(err) => unavailable(&format!("request decider: {err}")),
+        match (reply, hold) {
+            (RequestDecideResponse::Hold {}, Some(hold)) => {
+                if !hold.keep_bytes(held_bytes) {
+                    return unavailable("request decider: no room left to hold the request");
+                }
+                match hold.verdict().await {
+                    Some(verdict) => self.rules.decision(verdict, &host),
+                    None => hold_expired(),
+                }
+            }
+            (reply, _) => self.rules.decision(reply, &host),
         }
     }
 }
@@ -355,5 +407,7 @@ pub(crate) fn is_value(value: &str) -> bool {
         .any(|c| (c < ' ' && c != '\t') || ('\u{7f}'..='\u{9f}').contains(&c))
 }
 
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod tests;

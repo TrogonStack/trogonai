@@ -120,6 +120,7 @@ impl TerminalSessions {
         let id = &request.terminal_id;
         let outcome = match &request.op {
             TerminalOp::Open { .. } => Err(invalid_request("open is served by the terminal stream")),
+            TerminalOp::Attach { .. } => Err(invalid_request("the worker handles replay")),
             TerminalOp::Input { data } => self.input(id, data).await,
             TerminalOp::Resize { cols, rows } => self.resize(id, cols.get(), rows.get()),
             // Closing an unknown id is `Done`, so a retried close is safe.
@@ -197,8 +198,9 @@ impl TerminalSessions {
             None => reap(&mut child, &session, hang_up).await,
         };
         self.lock().remove(&id);
-        // A command killed by a signal has no exit code, as the wire type says.
-        let exit_code = status.ok().and_then(|status| status.code());
+        let exit_code = status
+            .ok()
+            .and_then(trogon_sandbox_contract::CommandOutput::process_exit_code);
         let _ = frames.send(TerminalOutput::Exit { seq, exit_code }).await;
     }
 }

@@ -2,6 +2,8 @@
 pub mod appcontainer;
 mod constants;
 
+#[cfg(target_os = "linux")]
+mod account_files;
 #[cfg(unix)]
 mod backend;
 #[cfg(target_os = "linux")]
@@ -40,6 +42,8 @@ pub mod limits;
 )]
 mod mandatory;
 #[cfg(target_os = "linux")]
+mod memfd;
+#[cfg(target_os = "linux")]
 pub mod mount_plan;
 #[cfg(target_os = "linux")]
 pub mod nested;
@@ -49,6 +53,8 @@ pub mod observer;
 mod passthrough;
 #[cfg(unix)]
 mod platform_support;
+#[cfg(target_os = "linux")]
+mod process_gate;
 pub mod profile_journal;
 #[cfg(target_os = "linux")]
 pub mod relay;
@@ -64,6 +70,8 @@ pub mod win_command;
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::BubblewrapBackend;
+#[cfg(target_os = "linux")]
+pub(crate) use constants::ROOT_SYSTEM_DIRS;
 #[cfg(unix)]
 pub use host_view::HostView;
 #[cfg(unix)]

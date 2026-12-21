@@ -88,3 +88,27 @@ fn exact_pair_stays_exact() {
 fn confirmation_overrides_an_estimate() {
     assert_eq!(TokenCount::Estimated(99).confirmed(12), TokenCount::Exact(12));
 }
+
+#[test]
+fn a_search_the_provider_ran_adds_no_token_counts_to_an_unreported_total() {
+    let mut total = ProviderUsage::default();
+    total.observe(
+        ToolUsage {
+            input_tokens: 0,
+            output_tokens: 0,
+            web_search_requests: 1,
+        }
+        .into(),
+    );
+    assert_eq!(total, ProviderUsage::default());
+
+    total.observe(
+        ToolUsage {
+            input_tokens: 40,
+            output_tokens: 12,
+            web_search_requests: 1,
+        }
+        .into(),
+    );
+    assert_eq!((total.input_tokens, total.output_tokens), (Some(40), Some(12)));
+}

@@ -1,5 +1,15 @@
-use super::{Architecture, CommandRuntime, RuntimeMount, elf_architecture, labels};
+use std::sync::atomic::AtomicBool;
+
+use bollard::{API_DEFAULT_VERSION, Docker};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::OnceCell;
+use trogon_sandbox_contract::GuestArchitecture;
+
+use super::{CommandRuntime, RuntimeMount, elf_architecture, labels};
 use crate::adapter::constants::{DIGEST_LABEL, NONCE_LABEL, OWNER_LABEL};
+use crate::stalled_daemon::constants::GIVE_UP;
+use crate::stalled_daemon::stalled_docker;
 
 mod seed_writer_tests;
 
@@ -33,8 +43,14 @@ fn elf(machine: u16, segment: u32) -> Vec<u8> {
 
 #[test]
 fn static_executables_report_their_architecture() -> TestResult {
-    assert_eq!(elf_architecture(&elf(MACHINE_X86_64, PT_LOAD))?, Architecture::X86_64);
-    assert_eq!(elf_architecture(&elf(MACHINE_AARCH64, PT_LOAD))?, Architecture::Aarch64);
+    assert_eq!(
+        elf_architecture(&elf(MACHINE_X86_64, PT_LOAD))?,
+        GuestArchitecture::Amd64
+    );
+    assert_eq!(
+        elf_architecture(&elf(MACHINE_AARCH64, PT_LOAD))?,
+        GuestArchitecture::Arm64
+    );
     Ok(())
 }
 
@@ -84,7 +100,7 @@ fn loading_hashes_the_artifact_and_names_its_volume_after_the_digest() -> TestRe
     assert_eq!(runtime.digest().len(), 64);
     assert!(runtime.digest().bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert!(runtime.volume_name().contains(runtime.digest()));
-    assert_eq!(runtime.architecture, Architecture::X86_64);
+    assert_eq!(runtime.architecture, GuestArchitecture::Amd64);
     let other = CommandRuntime::load(&path, "owner".into())?;
     assert_eq!(other.digest(), runtime.digest());
     assert_ne!(other.volume_name(), runtime.volume_name());
@@ -116,4 +132,79 @@ fn a_runtime_mount_binds_its_volume_read_only_and_names_the_executable() {
     };
     assert_eq!(mount.binding(), "volume:/runtime:ro,nocopy");
     assert_eq!(mount.executable(), "/runtime/supervisor");
+}
+
+/// Answers each request in turn with the next status and message.
+async fn answer(listener: TcpListener, replies: Vec<(&str, &str)>) -> std::io::Result<()> {
+    for (status, message) in replies {
+        let body = format!(r#"{{"message":"{message}"}}"#);
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (mut stream, _) = listener.accept().await?;
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(chunk.get(..read).unwrap_or_default());
+        }
+        stream.write_all(reply.as_bytes()).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_seed_writer_podman_loses_mid_lookup_counts_as_removed() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let docker = Docker::connect_with_http(&endpoint, 5, API_DEFAULT_VERSION)?;
+    let api = tokio::spawn(answer(
+        listener,
+        vec![
+            (
+                "500 Internal Server Error",
+                "no container with ID 4f0c found in database: no such container",
+            ),
+            ("404 Not Found", "no such container"),
+        ],
+    ));
+    let runtime = CommandRuntime {
+        artifact: Vec::new().into(),
+        digest: "digest".into(),
+        architecture: GuestArchitecture::Amd64,
+        owner: "owner".into(),
+        nonce: "nonce".into(),
+        volume_name: "volume".into(),
+        seed_name: "seed".into(),
+        failed: AtomicBool::new(false),
+        volume: OnceCell::new(),
+    };
+
+    runtime.remove_seed_writer(&docker).await?;
+
+    api.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_verification_download_that_stalls_mid_body_fails_naming_the_call() -> TestResult {
+    let docker = stalled_docker("head").await?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("supervisor");
+    std::fs::write(&path, elf(MACHINE_X86_64, PT_LOAD))?;
+    let runtime = CommandRuntime::load(&path, "owner".into())?;
+
+    let verified = tokio::time::timeout(
+        GIVE_UP,
+        runtime.verify_bytes(&docker, "container", "/runtime/supervisor"),
+    )
+    .await?;
+
+    assert!(verified.is_err_and(|error| error.to_string().starts_with("download_from_container sent no data")));
+    Ok(())
 }

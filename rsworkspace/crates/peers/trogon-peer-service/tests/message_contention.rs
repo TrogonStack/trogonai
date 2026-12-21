@@ -61,7 +61,7 @@ impl StreamAppend<trogon_peer::PeerId> for HeartbeatBeforeMessageAppend {
     ) -> Result<AppendStreamResponse, Self::Error> {
         if self
             .remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| count.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| count.checked_sub(1))
             .is_ok()
         {
             {

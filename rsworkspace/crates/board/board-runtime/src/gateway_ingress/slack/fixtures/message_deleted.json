@@ -1,0 +1,22 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "subtype": "message_deleted",
+    "hidden": true,
+    "channel": "C0123",
+    "deleted_ts": "1730000000.000100",
+    "ts": "1730000003.000400",
+    "previous_message": {
+      "type": "message",
+      "user": "U0123",
+      "ts": "1730000000.000100",
+      "text": "hello from Slack"
+    },
+    "event_ts": "1730000003.000400"
+  },
+  "event_id": "Ev0126",
+  "event_time": 1730000003
+}

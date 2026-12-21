@@ -17,6 +17,10 @@ pub struct AuthorityStats {
     pub check_failures: AtomicU64,
     /// Checks the broker could not serve because nothing answers the verb.
     pub no_responders: AtomicU64,
+    /// Lost attempts reported to a broker that answered.
+    pub lost_reported: AtomicU64,
+    /// Lost attempts settled in the ledger once the broker no longer needed their cleanup.
+    pub lost_settled: AtomicU64,
 }
 
 impl AuthorityStats {
@@ -27,5 +31,9 @@ impl AuthorityStats {
 
     pub(crate) fn bump(counter: &AtomicU64) {
         counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn add(counter: &AtomicU64, amount: usize) {
+        counter.fetch_add(u64::try_from(amount).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 }

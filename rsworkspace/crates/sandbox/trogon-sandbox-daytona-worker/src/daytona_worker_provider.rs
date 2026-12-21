@@ -1,14 +1,14 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use async_nats::jetstream;
 use tokio::sync::{Mutex, watch};
-use tracing::warn;
 use trogon_sandbox_contract::{
-    LeaseError, LeaseId, NativeHandle, NativeHandleResponse, ProviderKind, SandboxFreezeResponse, WorkerId,
+    GuestRuntime, LeaseError, LeaseId, NativeHandle, NativeHandleResponse, ProviderKind, SandboxFreezeResponse,
+    WorkerId,
 };
 
-use trogon_sandbox_protocol::{AttemptLedger, lifecycle_subject};
+use trogon_sandbox_protocol::{AttemptLedger, held_lease_count, lifecycle_subject};
 
 use crate::active_lease::ActiveLease;
 use crate::constants::{DEFAULT_START_TIMEOUT, STATE_POLL_INTERVAL};
@@ -23,6 +23,7 @@ pub struct DaytonaWorkerProvider {
     pub(crate) api: DaytonaApi,
     pub(crate) default_snapshot: String,
     pub(crate) exec: Arc<DaytonaExec>,
+    pub(crate) guest: Option<GuestRuntime>,
     pub(crate) active: Arc<Mutex<HashMap<String, ActiveLease>>>,
     gates: std::sync::Mutex<HashMap<LeaseId, Weak<Mutex<()>>>>,
     pub(crate) worker_id: std::sync::OnceLock<WorkerId>,
@@ -40,6 +41,7 @@ impl DaytonaWorkerProvider {
             api,
             default_snapshot: default_snapshot.into(),
             exec,
+            guest: None,
             active: Arc::new(Mutex::new(HashMap::new())),
             gates: std::sync::Mutex::new(HashMap::new()),
             worker_id: std::sync::OnceLock::new(),
@@ -53,6 +55,13 @@ impl DaytonaWorkerProvider {
             ledger: std::sync::OnceLock::new(),
             ready: watch::channel(false).0,
         }
+    }
+
+    /// The guest platform of the snapshots this worker starts. Without it every lease that names a guest is refused.
+    #[must_use]
+    pub fn with_guest(mut self, guest: Option<GuestRuntime>) -> Self {
+        self.guest = guest;
+        self
     }
 
     /// Changes how long the worker waits for a sandbox to reach the state a lease needs, and how often it looks.
@@ -106,6 +115,11 @@ impl DaytonaWorkerProvider {
         self.lifecycle
             .clone()
             .map(|js| NatsLifecycleEmitter::new(js, lifecycle_subject(lease)))
+    }
+
+    /// The ledger targeted dispatches are kept in, when the worker keeps one.
+    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
+        self.ledger.get()
     }
 
     /// Binds the provider to the worker id it reports in leases. Binding the same id again is fine.
@@ -200,13 +214,7 @@ impl DaytonaWorkerProvider {
     /// such as those a restart lost track of. Each holds a sandbox until its cleanup arrives, so the broker must not
     /// see the capacity as free. A ledger that cannot be read leaves only the served leases counted.
     pub async fn active_lease_count(&self) -> usize {
-        let mut leases: BTreeSet<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
-        if let Some(ledger) = self.dispatch_ledger() {
-            match ledger.held_leases().await {
-                Ok(held) => leases.extend(held),
-                Err(error) => warn!(%error, "the dispatch ledger could not be read for the lease count"),
-            }
-        }
-        leases.len()
+        let served: Vec<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
+        held_lease_count(self.dispatch_ledger().map(AsRef::as_ref), served).await
     }
 }

@@ -10,6 +10,7 @@ mod worker_process_support;
 
 use ensure_support::{Boxed, Context};
 use native_fence_durability_support::{FenceSwap, Fixture};
+use trogon_sandbox_contract::WorkerDispatchProtocol;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn replaced_canonical_fence_refuses_fresh_strong_effects_but_preserves_old_reconciliation() -> Result<(), Boxed> {
@@ -94,24 +95,30 @@ async fn configured_unopenable_fence_cannot_earn_fresh_strong_native_effects() -
         "intact strong positive requires exact product cleanup"
     );
 
+    // A configured fence that cannot open is a verifier configuration error, so the worker keeps no keys: it must
+    // not invite targeted dispatch, and one sent anyway is refused before a native sandbox exists.
     let mut fixture = Fixture::start(true).await?;
-    let mut assigned = None;
     let observed = async {
         assert!(
             fixture.fence_path().is_dir(),
             "configured fence must be an unopenable file path"
         );
-        let heartbeat = fixture.readiness().await?;
-        let assigned = assigned.insert(fixture.admit(&heartbeat).await?);
-        fixture.ordinary(assigned).await?;
-        fixture.fresh(assigned).await
+        let heartbeat = fixture.heartbeat().await?;
+        let (assigned, reply) = fixture.dispatch(&heartbeat).await?;
+        let fresh = fixture.fresh(&assigned).await?;
+        Ok::<_, Boxed>((heartbeat.dispatch_protocol, reply, fresh))
     }
     .await;
-    let cleanup = fixture.finish(assigned.as_ref()).await?;
-    let fresh = observed.context("fallback worker stopped; exact owned fixture cleanup settled")?;
+    let cleanup = fixture.finish(None).await?;
+    let (protocol, reply, fresh) = observed.context("fallback worker stopped; exact owned fixture cleanup settled")?;
+    assert_eq!(
+        protocol,
+        WorkerDispatchProtocol::Legacy,
+        "a worker that cannot verify dispatch must not announce targeted dispatch"
+    );
     assert!(
-        cleanup.native_created && cleanup.product,
-        "a granted native lease requires product cleanup"
+        reply.get("decode_error").is_some() && !cleanup.native_created,
+        "a dispatch to a worker without its configured fence must be refused before native creation: {reply}"
     );
     assert!(
         fresh.refused && fresh.bootstraps_after == fresh.bootstraps_before && !fresh.effect,

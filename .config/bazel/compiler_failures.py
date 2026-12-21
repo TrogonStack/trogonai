@@ -26,7 +26,30 @@ def normalize(rendered, package):
         else:
             external_source = False
         lines.append(line)
-    return "\n".join(lines).rstrip() + "\n"
+    return "\n".join(narrow_gutters(lines)).rstrip() + "\n"
+
+
+def narrow_gutters(lines):
+    """Sizes each diagnostic's gutter to the line numbers it still prints, as the trybuild goldens do.
+
+    rustc sizes the gutter from the widest line number it rendered, including the lines of external sources whose
+    numbers `normalize` blanks. The goldens record the narrower gutter that remains once those are gone.
+    """
+    blocks = []
+    for line in lines:
+        if not blocks or re.match(r"(error|warning)\b", line):
+            blocks.append([])
+        blocks[-1].append(line)
+    result = []
+    for block in blocks:
+        arrow = next((line for line in block if re.match(r"\s*-->", line)), None)
+        shown = [len(match[1]) for match in (re.match(r"\s*(\d+) \|", line) for line in block) if match]
+        if arrow is not None and shown:
+            extra = len(arrow) - len(arrow.lstrip()) - max(shown)
+            if extra > 0:
+                block = [line[extra:] if line.startswith(" " * extra) else line for line in block]
+        result.extend(block)
+    return result
 
 
 def check(fixture, golden, result):

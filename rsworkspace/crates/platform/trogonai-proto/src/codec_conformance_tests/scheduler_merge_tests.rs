@@ -42,7 +42,11 @@ macro_rules! schema_merge_contracts {
                     (Option::<schema::schedule::Kind>::from(cron), json!({"cron": {"expr": "0 9 * * *", "timezone": {"id": "UTC"}}})),
                     (Option::<schema::schedule::Kind>::from(rrule), json!({"rrule": {"rrule": "FREQ=DAILY", "dtstart": "2026-01-01T00:00:00Z", "timezone": {"id": "UTC"}}})),
                 ] {
-                    let message = schema::Schedule { kind };
+                    #[allow(
+                        clippy::needless_update,
+                        reason = "checkpoint schedules have only `kind`; live and projection schedules have more fields"
+                    )]
+                    let message = schema::Schedule { kind, ..Default::default() };
                     let encoded = serde_json::to_value(&message).expect("promoted schedule JSON");
                     assert_eq!(encoded, expected);
                     assert_wire_codec(&message.encode_to_vec(), &message);

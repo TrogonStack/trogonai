@@ -18,6 +18,7 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use trogonai_harness_text::HeadTailBuffer;
 
 use crate::cancel::CancelToken;
 
@@ -39,16 +40,16 @@ impl ScriptLimits {
     ///
     /// # Errors
     ///
-    /// Returns [`ZeroLimit`] when any limit is zero.
-    pub fn new(deadline: Duration, fuel: u64, memory_bytes: usize) -> Result<Self, ZeroLimit> {
+    /// Returns [`ZeroLimitError`] when any limit is zero.
+    pub fn new(deadline: Duration, fuel: u64, memory_bytes: usize) -> Result<Self, ZeroLimitError> {
         if deadline.is_zero() {
-            return Err(ZeroLimit("deadline"));
+            return Err(ZeroLimitError("deadline"));
         }
         if fuel == 0 {
-            return Err(ZeroLimit("fuel"));
+            return Err(ZeroLimitError("fuel"));
         }
         if memory_bytes == 0 {
-            return Err(ZeroLimit("memory"));
+            return Err(ZeroLimitError("memory"));
         }
         Ok(Self {
             deadline,
@@ -92,7 +93,7 @@ impl Default for ScriptLimits {
 /// A limit given as zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the script {0} limit must not be zero")]
-pub struct ZeroLimit(&'static str);
+pub struct ZeroLimitError(&'static str);
 
 /// What a run reads from outside its program: the time and its randomness.
 ///
@@ -249,7 +250,7 @@ pub enum ToolAnswer {
 
 /// How a program ended without returning.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ScriptStop {
+pub enum ScriptStopError {
     /// The program threw, or did not parse; the text is the engine's message.
     #[error("the script failed: {0}")]
     Threw(String),
@@ -278,10 +279,11 @@ pub enum ScriptStop {
 ///
 /// Models print to check their work whether or not they were asked to, so a
 /// sandbox captures it rather than failing the call. It is bounded here, not
-/// only in the engine, because the bound is the host's: an engine that wrote
-/// more is cut to [`ScriptConsole::MAX_BYTES`] with the notice
-/// [`ScriptConsole::TRUNCATED`], which also says the program printed more
-/// than the model sees.
+/// only in the engine, because the bound is the host's: past
+/// [`ScriptConsole::MAX_BYTES`] the first whole lines and the last whole lines
+/// are kept, with [`ScriptConsole::omission_line`] between them saying how much
+/// was dropped. The end is kept because what a program prints last, its
+/// result or the error that stopped it, is usually what the model needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScriptConsole(String);
 
@@ -289,36 +291,28 @@ impl ScriptConsole {
     /// Most bytes of console text the model is shown for one run.
     pub const MAX_BYTES: usize = 4 * 1024;
 
-    /// The line that ends console text that was cut.
-    pub const TRUNCATED: &str = "[console output truncated]";
+    /// The line that stands where `omitted` bytes of console text were
+    /// dropped.
+    #[must_use]
+    pub fn omission_line(omitted: usize) -> String {
+        format!("[... {omitted} bytes of console output omitted ...]\n")
+    }
 
     /// `text` as written, or, when it is longer than [`Self::MAX_BYTES`], its
-    /// whole lines that fit followed by the line [`Self::TRUNCATED`].
+    /// two ends around [`Self::omission_line`].
     ///
-    /// The cut lands at the end of a line, because a line cut short reads as
-    /// one the program printed. Only a first line longer than the bound is
-    /// cut inside itself, since otherwise nothing would be shown at all.
+    /// The cuts land at line ends, because a line cut short reads as one the
+    /// program printed. Only an end with no line end in reach is cut inside a
+    /// line, since otherwise nothing would be shown at all.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        if text.len() > Self::MAX_BYTES {
-            let room = Self::MAX_BYTES - Self::TRUNCATED.len() - 1;
-            let mut end = room;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            let end = match text[..end].rfind('\n') {
-                Some(newline) => newline + 1,
-                None => end,
-            };
-            text.truncate(end);
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(Self::TRUNCATED);
-            text.push('\n');
+        let text = text.into();
+        if text.len() <= Self::MAX_BYTES {
+            return Self(text);
         }
-        Self(text)
+        let mut buffer = ScriptConsoleBuffer::default();
+        buffer.0.push(text.as_bytes());
+        buffer.console()
     }
 
     /// The console text, one line per call the program made.
@@ -331,6 +325,43 @@ impl ScriptConsole {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+/// Console text gathered a line at a time as a program prints it, holding no
+/// more than [`ScriptConsole::MAX_BYTES`] however much the program prints.
+///
+/// Engines forward every line rather than stopping at the bound, so the last
+/// lines a program printed reach the model too.
+#[derive(Clone, Debug)]
+pub struct ScriptConsoleBuffer(HeadTailBuffer);
+
+impl Default for ScriptConsoleBuffer {
+    fn default() -> Self {
+        // Room is kept for the omission line at its longest, and for the
+        // newline that may end the head before it.
+        let reserved = ScriptConsole::omission_line(usize::MAX).len() + 1;
+        Self(HeadTailBuffer::new(ScriptConsole::MAX_BYTES - reserved))
+    }
+}
+
+impl ScriptConsoleBuffer {
+    /// Keeps one printed line.
+    pub fn print(&mut self, line: &str) {
+        self.0.push(line.as_bytes());
+        self.0.push(b"\n");
+    }
+
+    /// The console text kept so far, as the model will read it.
+    #[must_use]
+    pub fn console(&self) -> ScriptConsole {
+        let parts = self.0.parts().line_safe();
+        let separator = if parts.head.is_empty() || parts.head.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        ScriptConsole(parts.join(|omitted| format!("{separator}{}", ScriptConsole::omission_line(omitted))))
     }
 }
 
@@ -353,7 +384,7 @@ pub enum ScriptStep {
     /// The program ended without a result.
     Stopped {
         /// How it ended.
-        stop: ScriptStop,
+        stop: ScriptStopError,
         /// What it wrote to `console` before it ended, which is often why.
         console: ScriptConsole,
     },
@@ -375,7 +406,7 @@ impl ScriptStep {
     /// as a cancelled turn or a failed engine, where there is no console to
     /// keep.
     #[must_use]
-    pub fn stopped(stop: ScriptStop) -> Self {
+    pub fn stopped(stop: ScriptStopError) -> Self {
         Self::Stopped {
             stop,
             console: ScriptConsole::default(),
@@ -535,7 +566,7 @@ pub trait WaitingOn: Send {
     /// Answers `deferred` and continues the program.
     ///
     /// A request this run never deferred stops it with
-    /// [`ScriptStop::Engine`], because the core lost track of what it owes.
+    /// [`ScriptStopError::Engine`], because the core lost track of what it owes.
     async fn answer(self: Box<Self>, deferred: Deferred, answer: ToolAnswer) -> ScriptStep;
 }
 
@@ -555,7 +586,7 @@ pub trait ScriptSandbox: Send + Sync {
     /// The program reads `inputs` as its clock and the seed of its
     /// randomness. `cancel` is the turn's token: a run observes it at every
     /// pause and between instructions, and stops with
-    /// [`ScriptStop::Cancelled`].
+    /// [`ScriptStopError::Cancelled`].
     ///
     /// # Errors
     ///
@@ -571,49 +602,4 @@ pub trait ScriptSandbox: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn console_text_within_the_bound_is_kept_as_written() {
-        let console = ScriptConsole::new("one\ntwo\n");
-        assert_eq!(console.as_str(), "one\ntwo\n");
-    }
-
-    #[test]
-    fn console_text_past_the_bound_keeps_whole_lines_and_says_so() {
-        let lines: String = (0..1000).map(|i| format!("line {i}\n")).collect();
-        let console = ScriptConsole::new(lines);
-        let text = console.as_str();
-        assert!(text.len() <= ScriptConsole::MAX_BYTES, "{} bytes", text.len());
-        let (kept, notice) = text
-            .strip_suffix('\n')
-            .and_then(|text| text.rsplit_once('\n'))
-            .expect("a notice line after the kept lines");
-        assert_eq!(notice, ScriptConsole::TRUNCATED);
-        let last = kept.lines().last().expect("some lines are kept");
-        assert!(last.starts_with("line ") && last[5..].parse::<u32>().is_ok(), "{last}");
-    }
-
-    #[test]
-    fn a_first_line_longer_than_the_bound_is_cut_inside_itself() {
-        let console = ScriptConsole::new("\u{e9}".repeat(ScriptConsole::MAX_BYTES));
-        let text = console.as_str();
-        assert!(text.len() <= ScriptConsole::MAX_BYTES);
-        assert!(text.starts_with('\u{e9}'));
-        assert!(text.ends_with(&format!("\n{}\n", ScriptConsole::TRUNCATED)));
-    }
-
-    #[test]
-    fn a_derived_seed_is_the_same_for_the_same_identity_and_differs_otherwise() {
-        let at = SystemTime::UNIX_EPOCH;
-        assert_eq!(
-            ScriptInputs::derived(at, "q-call").seed(),
-            ScriptInputs::derived(at, "q-call").seed()
-        );
-        assert_ne!(
-            ScriptInputs::derived(at, "q-call").seed(),
-            ScriptInputs::derived(at, "z-call").seed()
-        );
-    }
-}
+mod tests;

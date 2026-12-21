@@ -1,6 +1,8 @@
 /// Why the preview configuration was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum PreviewConfigError {
+    #[error("preview public URL must be an HTTP origin or base path without credentials, query, or fragment")]
+    InvalidPublicUrl,
     #[error("no preview signing keys configured")]
     Empty,
     #[error("invalid preview signing key entry: expected `kid=hexkey`")]

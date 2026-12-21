@@ -167,10 +167,28 @@ impl BrokerCore {
         StopLeaseResponse::Stopped
     }
 
+    /// Replaying a recorded operation must not write its historical intent over
+    /// a later pause or resume. The driver still validates the request and id.
+    async fn intend_freeze_operation(
+        &self,
+        tenant: &TenantId,
+        lease: &LeaseId,
+        operation: Option<&OperationId>,
+        intent: Intent,
+    ) -> Result<Option<WrittenIntent>, LeaseError> {
+        if self.entity.is_some()
+            && let (Some(operations), Some(id)) = (&self.operations, operation)
+            && operations.get(tenant, id).await.map_err(backend)?.is_some()
+        {
+            return Ok(None);
+        }
+        self.entity_intend(tenant, lease, intent).await
+    }
+
     /// Freezes a running lease, recording the pause on the entity first.
     pub async fn handle_pause_lease(&self, req: PauseLeaseRequest) -> PauseLeaseResponse {
         let written = match self
-            .entity_intend(&req.tenant, &req.lease_id, crate::entity_shadow::Intent::Pause)
+            .intend_freeze_operation(&req.tenant, &req.lease_id, req.operation_id.as_ref(), Intent::Pause)
             .await
         {
             Ok(written) => written,
@@ -187,7 +205,7 @@ impl BrokerCore {
     /// Thaws a paused lease, recording the running state on the entity first.
     pub async fn handle_resume_lease(&self, req: ResumeLeaseRequest) -> ResumeLeaseResponse {
         let written = match self
-            .entity_intend(&req.tenant, &req.lease_id, crate::entity_shadow::Intent::Resume)
+            .intend_freeze_operation(&req.tenant, &req.lease_id, req.operation_id.as_ref(), Intent::Resume)
             .await
         {
             Ok(written) => written,

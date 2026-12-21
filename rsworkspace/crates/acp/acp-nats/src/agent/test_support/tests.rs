@@ -1,5 +1,5 @@
 use super::*;
-use crate::telemetry::metrics::Metrics;
+use crate::metrics::Metrics;
 use trogon_semconv::metric;
 
 #[test]

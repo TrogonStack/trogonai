@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate target/components/trogonai-contract-approver.wasm"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+cargo build --release --target wasm32-unknown-unknown -p trogonai-harness-reference-contract-approver
+mkdir -p target/components
+"$wasm_tools_bin" component new \
+  target/wasm32-unknown-unknown/release/trogonai_harness_reference_contract_approver.wasm \
+  -o target/components/trogonai-contract-approver.wasm
+"$wasm_tools_bin" component wit target/components/trogonai-contract-approver.wasm >/dev/null
+"$wasm_tools_bin" validate --features cm-async target/components/trogonai-contract-approver.wasm

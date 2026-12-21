@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
-use trogon_sandbox_protocol::{AttemptLedgerError, GuestCaptureError};
+use trogon_sandbox_protocol::{
+    AttemptLedgerError, GuestCaptureError, GuestUnsupportedError, PrivilegedUnsupportedError, ResourceUnsupportedError,
+};
 
 use crate::{FlyApiError, FlyConfigError, FlySnapshotRefError, FlyVolumeIdError, MachineIdError, MachineSizeError};
 
@@ -32,6 +34,12 @@ pub enum FlyProviderError {
     SandboxId(#[from] SandboxIdError),
     #[error(transparent)]
     Capture(#[from] GuestCaptureError),
+    #[error(transparent)]
+    Privileged(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    Resource(#[from] ResourceUnsupportedError),
+    #[error(transparent)]
+    Guest(#[from] GuestUnsupportedError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
     #[error("lease already active or worker full")]
@@ -50,4 +58,13 @@ pub enum FlyProviderError {
     DifferentAttempt,
     #[error("snapshot {0} failed")]
     SnapshotFailed(String),
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for FlyProviderError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
 }

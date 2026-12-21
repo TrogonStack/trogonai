@@ -18,6 +18,7 @@ fn state(worker: &WorkerId, lease: &str) -> Result<CleanupState, Box<dyn std::er
         allocation_started: true,
         backend_cleaned: false,
         receipt: None,
+        tenant: None,
     })
 }
 

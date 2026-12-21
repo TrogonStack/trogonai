@@ -135,7 +135,7 @@ fn worker_command(nats: &JetStreamTestServer, azure: &MockServer, ledger: &Path)
 async fn first_heartbeat(nats: &JetStreamTestServer, command: &mut Command) -> Result<(Child, WorkerHeartbeat), Boxed> {
     let client = nats.client().await;
     let mut beats = client.subscribe(subjects::worker_heartbeat_filter(KIND)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let child = command.spawn()?;
     let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
     Ok((child, serde_json::from_slice(&beat.payload)?))

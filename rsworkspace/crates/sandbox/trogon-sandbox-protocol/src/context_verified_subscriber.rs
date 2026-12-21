@@ -10,6 +10,13 @@ pub struct ContextVerifiedSubscriber {
     pub(crate) inner: VerifiedSubscriber,
 }
 
+impl ContextVerifiedSubscriber {
+    /// Stops the subscription, like [`VerifiedSubscriber::unsubscribe`].
+    pub async fn unsubscribe(&mut self) -> Result<(), async_nats::UnsubscribeError> {
+        self.inner.unsubscribe().await
+    }
+}
+
 impl Stream for ContextVerifiedSubscriber {
     type Item = VerifiedRequest;
 

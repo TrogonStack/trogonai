@@ -57,6 +57,7 @@ impl AuthorityOracle for Broker {
         Ok(WorkerAuthorityResponse {
             owned,
             not_assigned: Vec::new(),
+            lost: Vec::new(),
         })
     }
 }
@@ -192,6 +193,7 @@ impl AuthorityOracle for ReassigningOracle {
         Ok(WorkerAuthorityResponse {
             owned: Vec::new(),
             not_assigned: request.lease_ids.clone(),
+            lost: Vec::new(),
         })
     }
 }

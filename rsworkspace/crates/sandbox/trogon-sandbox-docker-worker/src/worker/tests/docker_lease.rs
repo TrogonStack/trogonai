@@ -37,7 +37,7 @@ pub(super) fn docker_provider_over(
         jetstream::new(client.clone()),
         nats_url,
         owner.to_owned(),
-        build_oci_client(vec![]),
+        build_oci_client(vec![])?,
         "docker.io".into(),
         None,
         Arc::new(DigestCache::new(32)),

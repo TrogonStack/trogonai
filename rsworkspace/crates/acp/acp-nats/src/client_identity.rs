@@ -13,18 +13,13 @@
 //! value. It catches a second client misconfigured onto a prefix it should not
 //! share; keeping clients apart for real takes NATS permissions per prefix.
 
+use crate::constants::ACP_CLIENT_HEADER;
 use async_nats::HeaderMap;
 use bytes::Bytes;
 use std::sync::{Arc, PoisonError, RwLock};
 use tracing::warn;
 use trogon_nats::jetstream::{JetStreamGetStream, JetStreamPublisher};
-use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
-
-/// The header naming the client that sent a request: the `clientInfo.name`
-/// from that client's last `initialize`. Absent when the client sent no
-/// `clientInfo`, when the name cannot travel as a header value, and on
-/// requests from older bridges.
-pub const ACP_CLIENT_HEADER: &str = "X-Acp-Client";
+use trogon_nats::{FlushClient, PublishClient, RequestClient};
 
 /// The client a request's headers name, if any.
 pub fn requesting_client(headers: Option<&HeaderMap>) -> Option<&str> {
@@ -94,6 +89,17 @@ impl<T: RequestClient> RequestClient for ClientStamped<T> {
         self.inner
             .request_with_headers(subject, self.identity.stamp(headers), payload)
     }
+
+    fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        timeout: std::time::Duration,
+    ) -> impl Future<Output = Result<async_nats::Message, Self::RequestError>> + Send {
+        self.inner
+            .request_with_headers_and_timeout(subject, self.identity.stamp(headers), payload, timeout)
+    }
 }
 
 impl<T: PublishClient> PublishClient for ClientStamped<T> {
@@ -115,18 +121,6 @@ impl<T: FlushClient> FlushClient for ClientStamped<T> {
 
     fn flush(&self) -> impl Future<Output = Result<(), Self::FlushError>> + Send {
         self.inner.flush()
-    }
-}
-
-impl<T: SubscribeClient> SubscribeClient for ClientStamped<T> {
-    type SubscribeError = T::SubscribeError;
-    type Subscription = T::Subscription;
-
-    fn subscribe<S: async_nats::subject::ToSubject + Send>(
-        &self,
-        subject: S,
-    ) -> impl Future<Output = Result<Self::Subscription, Self::SubscribeError>> + Send {
-        self.inner.subscribe(subject)
     }
 }
 

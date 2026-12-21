@@ -54,3 +54,12 @@ pub enum ProxmoxProviderError {
         cleanup: Box<ProxmoxProviderError>,
     },
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for ProxmoxProviderError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

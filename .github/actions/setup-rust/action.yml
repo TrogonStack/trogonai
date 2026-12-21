@@ -14,7 +14,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: jdx/mise-action@1648a7812b9aeae629881980618f079932869151 # v4.0.1
+    - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       with:
         install_args: ${{ inputs.install-args }}
         cache_save: ${{ github.ref == 'refs/heads/main' }}

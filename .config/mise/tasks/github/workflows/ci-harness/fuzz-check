@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Check the harness fuzz crate's formatting, replay every seed, and fuzz the Markdown targets for 30 seconds each"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+exec .config/mise/tasks/harness/fuzz-check

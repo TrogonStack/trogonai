@@ -63,14 +63,7 @@ async fn quota_exhaustion_returns_quota_exceeded() -> TestResult {
         default_named_leases(),
         BrokerConfig {
             default_cpu_cap: 50,
-            default_wall_cap: 7200,
-            enforce_image_allowlist: false,
-            enforce_worker_registry: false,
-            default_max_cpu_per_request: 3600,
-            default_max_memory_mib_per_request: 8192,
-            default_active_lease_cap: 50,
-            snapshot_registry: "snapshots.trogon.internal".to_string(),
-            provider_dispatch_timeout: Duration::from_secs(600),
+            ..default_config()
         },
         BrokerMetrics::new()?,
     );
@@ -108,6 +101,40 @@ async fn same_idempotency_key_returns_cached_without_double_charge() -> TestResu
     assert_eq!(g1.lease_id, g2.lease_id);
     assert!(g1.created.is_created(), "first grant creates the lease");
     assert!(!g2.created.is_created(), "idempotent replay does not create");
+    Ok(())
+}
+
+/// #2899: a key that created a lease which was then cancelled is spent. A
+/// repeat must not hand back the ended lease as if it were live, nor create a
+/// second lease under the same key; a new key leases again.
+#[tokio::test]
+async fn reusing_a_key_after_its_lease_was_cancelled_reports_the_key_spent() -> TestResult {
+    let (core, count) = make_core_with_counting_quota(mock_provider_response()?)?;
+    let req = make_request(vec![ProviderKind::Mock])?;
+    let LeaseResponse::Granted(first) = core.handle_lease_request(req.clone()).await else {
+        return Err("first request must be granted".into());
+    };
+    core.handle_cancel(first.lease_id.clone(), LeaseReleasedReason::Cancelled)
+        .await?;
+
+    let repeat = core.handle_lease_request(req.clone()).await;
+
+    assert_eq!(
+        repeat,
+        LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+            lease_id: first.lease_id.clone()
+        })
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1, "the repeat charged quota");
+    assert!(core.active_leases.all().await?.is_empty(), "the repeat created a lease");
+
+    let mut fresh = req;
+    fresh.idempotency_key = LeaseRequestKey::new("primes-task-2")?;
+    let LeaseResponse::Granted(second) = core.handle_lease_request(fresh).await else {
+        return Err("a new key must lease again".into());
+    };
+    assert_ne!(second.lease_id, first.lease_id);
+    assert!(second.created.is_created());
     Ok(())
 }
 

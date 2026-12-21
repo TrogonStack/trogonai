@@ -69,6 +69,8 @@ impl DockerWorkerProvider {
                 task: None,
                 stdin_task: None,
                 uncertainty: None,
+                collector_error: None,
+                exit: None,
             },
         );
         let mut env = env.as_map().clone();
@@ -109,7 +111,9 @@ impl DockerWorkerProvider {
             tokio::pin!(fut);
             let output = match tokio::time::timeout(Duration::from_secs(u64::from(timeout_seconds)), &mut fut).await {
                 Ok(result) => result,
-                Err(_) => match Self::kill_timed_out_exec(&docker, &container_id, &executions, &id).await {
+                Err(_) => match Self::kill_timed_out_exec(&docker, &container_id, &executions, &id, fut.as_mut()).await
+                {
+                    Ok(TimeoutCleanup::Finished(output)) => output,
                     Ok(TimeoutCleanup::Killed) => {
                         completed_by_cleanup = true;
                         Ok(Self::timeout_output(timeout_seconds))
@@ -321,10 +325,12 @@ impl DockerWorkerProvider {
                 .find(|(_, m)| m.lease_id == *lease_id && m.name.as_ref().map(ProcessName::as_str) == Some(name))
                 .map(|(id, _)| id.clone());
             if let Some(existing) = existing {
-                let running = matches!(
-                    self.executions.lock().await.get(&existing),
-                    Some(ExecutionState::Running { .. })
-                );
+                let running = self
+                    .executions
+                    .lock()
+                    .await
+                    .get(&existing)
+                    .is_some_and(|state| state.exit_code().is_none());
                 if running {
                     return Ok(trogon_sandbox_contract::RunCommandStartedResponse {
                         execution_id: existing,
@@ -368,6 +374,8 @@ impl DockerWorkerProvider {
                 task: None,
                 stdin_task: None,
                 uncertainty: None,
+                collector_error: None,
+                exit: None,
             },
         );
         drop(processes);
@@ -446,7 +454,16 @@ impl DockerWorkerProvider {
             let output = match result {
                 Ok(result) => result,
                 Err(_) => {
-                    match Self::kill_timed_out_exec(&docker, &container_id, &executions, &exec_execution_id).await {
+                    match Self::kill_timed_out_exec(
+                        &docker,
+                        &container_id,
+                        &executions,
+                        &exec_execution_id,
+                        fut.as_mut(),
+                    )
+                    .await
+                    {
+                        Ok(TimeoutCleanup::Finished(output)) => output,
                         Ok(TimeoutCleanup::Killed) => {
                             completed_by_cleanup = true;
                             Ok(Self::timeout_output(timeout_seconds))

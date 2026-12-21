@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use trogon_sandbox_contract::CredentialProvider;
-
 pub const IMAGE_ALLOWLIST_BUCKET: &str = "sandbox-image-allowlist";
 pub const HOST_MOUNT_ALLOWLIST_BUCKET: &str = "sandbox-host-mount-allowlist";
 pub const NATIVE_PASSTHROUGH_BUCKET: &str = "sandbox-native-passthrough";
@@ -28,14 +26,3 @@ pub const WORKER_REGISTRY_TTL: Duration = Duration::from_secs(30);
 pub const SUBSTRATE_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub const RAW_TOKEN_LEN: usize = 64;
-
-/// Every provider a credential can belong to.
-pub const ALL_PROVIDERS: [CredentialProvider; 7] = [
-    CredentialProvider::Registry,
-    CredentialProvider::S3,
-    CredentialProvider::Daytona,
-    CredentialProvider::Modal,
-    CredentialProvider::Azure,
-    CredentialProvider::Docker,
-    CredentialProvider::Ssh,
-];

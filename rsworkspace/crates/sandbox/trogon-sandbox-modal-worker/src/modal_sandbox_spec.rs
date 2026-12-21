@@ -25,7 +25,11 @@ pub struct ModalSandboxSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
     pub env: Vec<(String, String)>,
+    /// Tags the sandbox is created with, so it is never visible untagged.
     pub tags: Vec<(String, String)>,
+    /// A name Modal lets only one running sandbox of the app hold; set for a targeted dispatch attempt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub block_network: bool,
     pub outbound_cidr_allowlist: Vec<String>,
     /// Container ports Modal publishes through a TLS tunnel. Modal opens tunnels only at create time.

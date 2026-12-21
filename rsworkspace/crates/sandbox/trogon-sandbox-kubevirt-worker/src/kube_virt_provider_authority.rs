@@ -74,6 +74,10 @@ impl KubeVirtProvider {
 
 #[async_trait]
 impl AuthorityHost for KubeVirtProvider {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.ledger.clone()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         let mut result = Vec::new();
         for (lease, resources) in self.authority_candidates().await {

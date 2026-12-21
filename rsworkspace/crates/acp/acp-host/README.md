@@ -14,7 +14,7 @@ NATS client ─ACP over acp-nats─▶ acp-host ─ACP over stdio─▶ agent CL
 
 | Agent | `ACP_HOST_AGENT` |
 | --- | --- |
-| fx.rs | `trogonai-agent acp` |
+| trogonai-agent | `trogonai-agent acp` |
 | Claude Code | `npx -y @zed-industries/claude-agent-acp` |
 | Codex | `npx -y @zed-industries/codex-acp` |
 | Pi | `npx -y pi-acp` |
@@ -62,7 +62,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   initialize the child with defaults of its own. The client's `initialize`
   params go to the child exactly as sent: its protocol version,
   `clientCapabilities`, `clientInfo` and `_meta`, including members the ACP
-  schema does not name. fx reads the host tools a client offers from one of
+  schema does not name. trogonai-agent reads the host tools a client offers from one of
   those, `clientCapabilities.libtrogonai`. The client gets the child's real
   answer, and the host keeps the request:
   - the same `initialize` again is answered from the child's first reply,
@@ -89,7 +89,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   - the host keeps that `initialize` in memory only. **After the host itself
     restarts it has none**, so if its client carries on without initializing
     again, the first request initializes the child with protocol v1 and no
-    capabilities (no host tools, for fx). When the client does initialize
+    capabilities (no host tools, for trogonai-agent). When the client does initialize
     again, that `initialize` differs from the default, so it relaunches the
     child as above, and any session the client loaded in between is dropped
     with it. A client that restarts with the host avoids this by initializing
@@ -102,7 +102,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   `session/request_permission`, `fs/*` and `terminal/*` from the child go to
   `{prefix}.v1.session.{id}.client.*` for the session they name.
 - **Extension calls are routed by their `sessionId`.** A child's extension
-  request or notification (a method starting with `_`, such as fx's
+  request or notification (a method starting with `_`, such as trogonai-agent's
   `_libtrogonai/tool_call` and `_libtrogonai/hook`) goes to
   `{prefix}.v1.session.{id}.client.ext.{method}` with the method name exactly
   as the child sent it, for the session named by the `sessionId` member of
@@ -119,7 +119,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
 - **Relaunch on exit.** If the child exits, it is relaunched after 1s, doubling
   per short-lived run up to 30s, and reset after a run that lasted 60s. The
   new child is initialized with the client's last `initialize` (see above).
-  Whether a session survives a relaunch depends on the agent. fx keeps
+  Whether a session survives a relaunch depends on the agent. trogonai-agent keeps
   sessions on disk and reloads one when the client sends `session/load`, so
   its sessions carry on; an agent that keeps sessions only in memory has never
   heard of the old id, and the client has to open a new session. For about
@@ -142,11 +142,13 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   agent side runs each JetStream command in its own task, so commands for one
   session are not guaranteed to run in the order they were sent; that is not
   specific to shutdown and is not addressed here.
-- **Streams.** The host creates only `COMMANDS` and `RESPONSES`, which the
-  JetStream prompt path needs. `GLOBAL`, `GLOBAL_EXT` and `CLIENT_OPS` capture
-  subjects that are also used for core request/reply; if any of them exists,
-  JetStream answers those requests with its publish ack first and the
-  requester takes it as the reply. See `src/streams.rs`.
+- **Streams.** The host creates `COMMANDS` and `RESPONSES`, which the
+  JetStream prompt path needs, and `CLIENT_OPS`, which keeps each
+  `session/update` for an hour so a client bridge reads it even if it was sent
+  while NATS restarted. `GLOBAL` and `GLOBAL_EXT` capture subjects that are
+  also used for core request/reply; if either exists, JetStream answers those
+  requests with its publish ack first and the requester takes it as the reply.
+  See `src/streams.rs`.
 - **Losing JetStream storage.** The host creates its streams at startup, and
   again whenever the NATS side ends serving with an error of any kind. That
   run ends, and the next one (after the restart delay, with a fresh child)
@@ -164,8 +166,14 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   for up to `ACP_HOST_CLIENT_RETRY_WINDOW_SECS` (default 10s); a request made
   while the host itself is disconnected first waits up to as long for the
   connection. A timeout is never retried, since the client may have the
-  request. Notifications (`session/update`) published while either side is
-  disconnected are still lost: core NATS does not keep them.
+  request. A `session/update` or `elicitation/complete` is stored in `CLIENT_OPS`
+  instead, and sent again until the stream acknowledges it (stored once, by
+  its `Nats-Msg-Id`); the client bridge reads the stream after the last one it
+  delivered, so an outage loses, repeats and reorders none. A prompt or other session command answers
+  only once the bridge has handed the client every update stored for the
+  session (waiting at most 5s). Extension notifications are still core NATS,
+  and lost if sent while either side is disconnected: they share
+  `client.ext.*` with extension requests, which a stream must not capture.
 
 ## Configuration
 
@@ -185,6 +193,11 @@ NATS_URL=nats://127.0.0.1:4222 NATS_TLS_DISABLED=true \
 ```
 
 Then point any ACP client at `acp-nats-stdio` with the same `NATS_URL`.
+
+`trogonai-agent acp` runs a turn with no step cap, because in an editor a
+person watches it. Turns a host runs may have nobody watching, so give them a
+cap in the launch spec, the same 200 steps `trogonai-agent ask` defaults to:
+`ACP_HOST_AGENT="TROGONAI_AGENT_MAX_AGENT_STEPS=200 trogonai-agent acp"`.
 
 ## Running one host per client
 

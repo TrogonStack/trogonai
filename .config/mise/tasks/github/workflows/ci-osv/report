@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Report new PR dependency advisories or the weekly inventory"
+set -euo pipefail
+
+cd "$GITHUB_WORKSPACE"
+export LC_ALL=C
+scan() {
+  local status=0
+  ./osv-scanner scan source --no-resolve --x-no-default-plugins --x-plugins lockfile \
+    --recursive --format json --output-file "$1.json" "$1" || status=$?
+  # Exit 1 means findings. Operational errors still fail the check.
+  if (( status > 1 )); then return "$status"; fi
+  jq -e '.results | type == "array"' "$1.json" > /dev/null
+  jq -r --arg root "$PWD/$1/" --arg dir "$1/" '
+    .results[] |
+    (.source.path | if startswith($root) then ltrimstr($root) else ltrimstr($dir) end) as $path |
+    .packages[] | .package as $p | .vulnerabilities[] |
+    [$path, $p.ecosystem, $p.name, $p.version, .id] | @tsv
+  ' "$1.json" | sort -u > "$1.tsv"
+}
+
+if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+  scan base
+  title="New OSV findings by lockfile and package version"
+else
+  touch base.tsv
+  title="Weekly OSV findings"
+fi
+scan current
+comm -13 base.tsv current.tsv > findings.tsv
+{
+  echo "### $title ($(awk 'END {print NR}' findings.tsv))"
+  echo
+  echo "    Lockfile    Ecosystem    Package    Version    Advisory"
+  sed 's/^/    /' findings.tsv
+} >> "$GITHUB_STEP_SUMMARY"

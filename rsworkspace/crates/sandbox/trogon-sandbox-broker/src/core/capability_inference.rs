@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, DomainRuleAction, EgressEnforcementLevel, FsPolicy, LeaseRequest, LeaseTtl,
-    NetworkPolicy, SandboxImage, SandboxSpec, SecretBinding, SecretMode, SecretTarget,
+    CapabilityNeed, CapabilityRequirements, DarwinGuestRelays, DomainRuleAction, EgressEnforcementLevel, FsPolicy,
+    LeaseRequest, LeaseTtl, NetworkPolicy, SandboxImage, SandboxSpec, SecretBinding, SecretMode, SecretTarget,
 };
 
 use crate::constants::PERSISTENT_RUNTIME_ENV;
@@ -108,12 +108,17 @@ fn with_lease_lifetime(
     ttl_seconds: u32,
     ttl: LeaseTtl,
 ) -> CapabilityRequirements {
-    requirements.lease_lifetime_seconds = Some(if ttl.is_unbounded() {
+    requirements.lease_lifetime_seconds = Some(lease_lifetime_seconds(ttl_seconds, ttl));
+    requirements
+}
+
+/// How long a lease with this TTL must be able to live.
+pub(crate) fn lease_lifetime_seconds(ttl_seconds: u32, ttl: LeaseTtl) -> u32 {
+    if ttl.is_unbounded() {
         CapabilityRequirements::NO_TTL_LIFETIME
     } else {
         ttl_seconds
-    });
-    requirements
+    }
 }
 
 /// Records the machine size a spec asks for.
@@ -170,7 +175,12 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
     if !spec.mounts().is_empty() {
         effective.needs_fuse_mounts = CapabilityNeed::Required;
     }
-    if let Some(policy) = network_policy {
+    if DarwinGuestRelays::requested_by(req).is_some() {
+        // GuestBootProfile checks the exact worker grant. This does not confer general CIDR support.
+        effective.min_egress_enforcement = effective
+            .min_egress_enforcement
+            .max(Some(EgressEnforcementLevel::Mandatory));
+    } else if let Some(policy) = network_policy {
         effective = with_network_policy(effective, policy);
     }
     if let Some(policy) = fs_policy {

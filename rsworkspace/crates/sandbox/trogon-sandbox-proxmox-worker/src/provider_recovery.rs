@@ -1,9 +1,11 @@
 use trogon_sandbox_contract::LeaseId;
+use trogon_sandbox_protocol::LostBackend;
 
 use crate::{LeaseRecord, ProxmoxProvider, ProxmoxProviderError};
 
 impl ProxmoxProvider {
-    /// Destroys every VM a previous run of this worker journaled. Returns how many were destroyed.
+    /// Destroys every VM a previous run of this worker journaled, recording each lease's backend gone so the broker
+    /// learns it was lost. Returns how many were destroyed.
     pub async fn recover(&self) -> Result<usize, ProxmoxProviderError> {
         tokio::fs::create_dir_all(&self.config.state_dir).await?;
         let mut entries = tokio::fs::read_dir(&self.config.state_dir).await?;
@@ -22,18 +24,26 @@ impl ProxmoxProvider {
             let lease = LeaseId::new(stem);
             self.journal_path(&lease)?;
             self.destroy_owned(&lease, &record).await?;
+            self.ledger.record_lease_lost(&lease, LostBackend::Gone).await?;
             self.remove_journal(&lease).await?;
             recovered += 1;
         }
         Ok(recovered)
     }
 
-    /// Destroys every VM this worker holds. Every lease is attempted; the last failure is returned.
+    /// Destroys every VM this worker holds, recording each destroyed lease gone so the broker learns it was lost.
+    /// Every lease is attempted; the last failure is returned.
     pub async fn shutdown(&self) -> Result<(), ProxmoxProviderError> {
         let leases: Vec<LeaseId> = self.active.lock().await.keys().cloned().collect();
         let mut outcome = Ok(());
         for lease in leases {
-            if let Err(error) = self.release(&lease).await {
+            let released = async {
+                self.release(&lease).await?;
+                self.ledger.record_lease_lost(&lease, LostBackend::Gone).await?;
+                Ok::<_, ProxmoxProviderError>(())
+            }
+            .await;
+            if let Err(error) = released {
                 outcome = Err(error);
             }
         }

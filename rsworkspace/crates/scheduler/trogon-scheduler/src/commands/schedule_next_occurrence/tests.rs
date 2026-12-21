@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use buffa::{EnumValue, MessageField};
 use chrono::TimeZone;
 use trogon_decider::testing::TestCase;
@@ -72,6 +74,7 @@ fn recorded(id: &str, sequence: u64, at: DateTime<Utc>) -> v1::ScheduleEvent {
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: schedule_id(id).to_string(),
                 occurrence_sequence: Some(sequence),
                 occurrence_at: MessageField::some(timestamp_from_datetime(&at)),
@@ -344,4 +347,30 @@ fn rejects_malformed_state_values() {
         })
         .when(command(id, now))
         .then_error(ScheduleNextOccurrenceError::UnknownStateValue { value: 0 });
+}
+
+#[test]
+fn recurring_activation_skips_precreation_and_paused_slots_without_losing_progress() {
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
+    let last = Utc.with_ymd_and_hms(2026, 6, 3, 0, 0, 0).unwrap();
+    let now = last + chrono::Duration::seconds(183);
+    let next = last + chrono::Duration::minutes(4);
+
+    for definition in [
+        DomainSchedule::cron("0 * * * * *", None).unwrap(),
+        DomainSchedule::every(Duration::from_secs(60)).unwrap(),
+    ] {
+        let schedule = v1::Schedule::try_from(&ScheduleEventSchedule::from(&definition)).unwrap();
+        TestCase::<ScheduleNextOccurrence>::new()
+            .given([created(id, true, schedule), recorded(id, 4, last)])
+            .when(command(id, now))
+            .then([occurrence_scheduled(id, 5, next, now)]);
+    }
+
+    let cron = DomainSchedule::cron("0 * * * * *", None).unwrap();
+    let schedule = v1::Schedule::try_from(&ScheduleEventSchedule::from(&cron)).unwrap();
+    TestCase::<ScheduleNextOccurrence>::new()
+        .given([created(id, true, schedule)])
+        .when(command(id, now))
+        .then([occurrence_scheduled(id, 1, next, now)]);
 }

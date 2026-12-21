@@ -42,11 +42,8 @@ pub enum ProcessedOutcome {
     StoredPaused,
     /// A schedule kind was recorded as unsupported by this processor version.
     Unsupported,
-    /// A past-due one-shot `At` reconciled to a terminal expired outcome.
+    /// A schedule completed its last occurrence and reached a terminal outcome.
     Expired,
-    /// A resume reconciled to an already-expired one-shot `At`: the resume is
-    /// a no-op and nothing will ever fire.
-    ResumedExpired,
     /// The record was already applied and was a no-op.
     DuplicateStale,
     /// The envelope belonged to another decider's event set.
@@ -64,7 +61,6 @@ impl ProcessedOutcome {
             Self::StoredPaused => "stored_paused",
             Self::Unsupported => "unsupported",
             Self::Expired => "expired",
-            Self::ResumedExpired => "resumed_expired",
             Self::DuplicateStale => "duplicate_stale",
             Self::SkippedForeign => "skipped_foreign",
             Self::DurableFailure => "durable_failure",
@@ -155,6 +151,13 @@ pub(super) enum PoisonReasonError {
 /// retried (negative-acknowledged or left to `ack_wait`), never acknowledged.
 #[derive(Debug, thiserror::Error)]
 pub enum RetryableError {
+    #[error("waiting for an earlier event in the schedule")]
+    PendingPredecessor,
+    #[error("failed to check the previous event: {source}")]
+    ReadPredecessor {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// A KV checkpoint operation failed transiently.
     #[error("transient checkpoint failure: {source}")]
     Checkpoint {
@@ -189,13 +192,46 @@ pub struct ScheduleProcessor<P, U, S, E> {
     checkpoints: ScheduleCheckpointStore<S>,
     event_store: E,
     event_stream_name: String,
+    ordered_stream: Option<async_nats::jetstream::stream::Stream>,
     metrics: Arc<ProcessorMetrics>,
+}
+
+impl
+    ScheduleProcessor<
+        async_nats::jetstream::Context,
+        async_nats::jetstream::stream::Stream,
+        async_nats::jetstream::kv::Store,
+        crate::store::EventStore,
+    >
+{
+    pub(in crate::processor::execution) fn ordered(mut self) -> Self {
+        self.ordered_stream = Some(self.event_store.events_stream().clone());
+        self
+    }
+
+    /// Use the same event store as the command host and the wakeup recorder.
+    /// The execution stream needs scheduled messages and, for sampling, direct reads.
+    pub fn from_jetstream(
+        context: async_nats::jetstream::Context,
+        execution: async_nats::jetstream::stream::Stream,
+        checkpoints: async_nats::jetstream::kv::Store,
+        store: crate::store::EventStore,
+        metrics: Arc<ProcessorMetrics>,
+    ) -> Self {
+        Self::new(
+            ExecutionScheduleWriter::new(context, execution),
+            ScheduleCheckpointStore::new(checkpoints),
+            store,
+            crate::constants::EVENTS_STREAM,
+            metrics,
+        )
+    }
 }
 
 impl<P, U, S, E> ScheduleProcessor<P, U, S, E>
 where
     P: trogon_nats::jetstream::JetStreamPublisher,
-    U: trogon_nats::jetstream::JetStreamSubjectPurger,
+    U: trogon_nats::jetstream::JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: trogon_nats::jetstream::JetStreamKvEntry
         + trogon_nats::jetstream::JetStreamKvGet
         + trogon_nats::jetstream::JetStreamKvCreate
@@ -219,6 +255,7 @@ where
             checkpoints,
             event_store,
             event_stream_name: event_stream_name.into(),
+            ordered_stream: None,
             metrics,
         }
     }
@@ -373,6 +410,11 @@ where
             CheckpointLoadStep::Poison(failure) => return self.poison_failure(failure).await,
         };
 
+        if let (Some(events), Some(checkpoint)) = (&self.ordered_stream, &loaded) {
+            self.require_predecessors(events, &checkpoint.record, position.as_u64())
+                .await?;
+        }
+
         let reconcile_step = match reconcile(
             loaded.as_ref().map(|loaded| &loaded.record),
             &change,
@@ -398,21 +440,47 @@ where
         };
 
         let revision = loaded.as_ref().map(|loaded| loaded.revision);
-        let resumed = matches!(change, ScheduleChange::Resumed { .. });
-        let mut processed = self
-            .apply_reconciliation(stream_event, &event_id, reconciliation, revision)
-            .await?;
-        // A stale Resumed (position <= watermark) on an expired schedule
-        // short-circuits to DuplicateStale before this reclassification:
-        // it counts as a duplicate, not as ResumedExpired.
-        if resumed && processed.outcome == ProcessedOutcome::Expired {
-            tracing::warn!(
-                schedule_id = %schedule_id,
-                "resume reconciled to an already-expired schedule; nothing will fire"
-            );
-            processed.outcome = ProcessedOutcome::ResumedExpired;
+        self.apply_reconciliation(stream_event, &event_id, reconciliation, revision)
+            .await
+    }
+
+    // A NAK or restart can put a successor in the lane before an earlier retry.
+    // Stream positions are global, so only a gap needs a subject-specific lookup.
+    async fn require_predecessors(
+        &self,
+        events: &async_nats::jetstream::stream::Stream,
+        checkpoint: &ScheduleCheckpointRecord,
+        position: u64,
+    ) -> Result<(), RetryableError> {
+        let mut cursor = checkpoint.last_applied_stream_position.as_u64().saturating_add(1);
+        while cursor < position {
+            let subject = ScheduleSubject::event(&checkpoint.schedule_id);
+            let next = events
+                .get_first_raw_message_by_subject(subject.as_str(), cursor)
+                .await
+                .map_err(|source| RetryableError::ReadPredecessor {
+                    source: Box::new(source),
+                })?;
+            if next.sequence == position {
+                break;
+            }
+            let sequence = next.sequence;
+            let predecessor = trogon_decider_nats::record_stream_message(next, checkpoint.schedule_id.to_string())
+                .map_err(|source| RetryableError::ReadPredecessor {
+                    source: Box::new(source),
+                })?;
+            if !matches!(schedule_change_from_stream_event(&predecessor), Ok(None))
+                && !self
+                    .checkpoints
+                    .has_failure(&self.event_stream_name, sequence)
+                    .await
+                    .map_err(|source| RetryableError::Checkpoint { source })?
+            {
+                return Err(RetryableError::PendingPredecessor);
+            }
+            cursor = sequence.saturating_add(1);
         }
-        Ok(processed)
+        Ok(())
     }
 
     async fn apply_reconciliation(
@@ -430,8 +498,14 @@ where
 
         let trace_headers = execution_trace_headers(&stream_event.event.headers);
         let command_id = CommandId::new(stream_event.event.id.as_uuid());
-        self.apply_action(&reconciliation.action, event_id, command_id, &trace_headers)
-            .await?;
+        self.apply_action(
+            &reconciliation.action,
+            event_id,
+            command_id,
+            stream_event.recorded_at,
+            &trace_headers,
+        )
+        .await?;
 
         // The save error is not `Send`, so it is converted into a `Send` step
         // before any await (see the `process_inner` phase note).
@@ -460,8 +534,7 @@ where
         Ok(self.ack(outcome_from(reconciliation.next_checkpoint.last_outcome)))
     }
 
-    /// Applies one reconciled side effect. Each schedule event maps to a single
-    /// action, so the durable event id is a stable, unique `Nats-Msg-Id`.
+    /// Uses the durable event id for dispatch deduplication and as the wakeup publish prefix.
     ///
     /// `command_id` names that same event for the one action that raises a command rather than
     /// publishing a message, so its appended events are deduplicated on redelivery too.
@@ -470,6 +543,7 @@ where
         action: &ReconcileAction,
         event_id: &str,
         command_id: CommandId,
+        activated_at: DateTime<Utc>,
         trace_headers: &HeaderMap,
     ) -> Result<(), RetryableError> {
         match action {
@@ -489,7 +563,8 @@ where
                 .await
                 .map_err(|source| RetryableError::ExecutionSchedule { source }),
             ReconcileAction::ArmNext { schedule_id, now } => {
-                self.arm_next_occurrence(schedule_id, *now, command_id).await
+                self.arm_next_occurrence(schedule_id, *now, activated_at, command_id)
+                    .await
             }
             ReconcileAction::CheckpointOnly => Ok(()),
         }
@@ -499,9 +574,10 @@ where
         &self,
         schedule_id: &ScheduleId,
         now: DateTime<Utc>,
+        activated_at: DateTime<Utc>,
         command_id: CommandId,
     ) -> Result<(), RetryableError> {
-        let command = ScheduleNextOccurrence::new(schedule_id.clone(), now);
+        let command = ScheduleNextOccurrence::new(schedule_id.clone(), now).activated_at(activated_at);
         match CommandExecution::new(&self.event_store, &command)
             .with_command_id(command_id)
             .execute()

@@ -41,6 +41,7 @@ cargo run -p trogon-sandbox-substrate-worker -- \
 | --- | --- | --- |
 | `--sandbox-class` | `SANDBOX_SUBSTRATE_SANDBOX_CLASS` | `gvisor`; fallback when the lease does not require an isolation tier |
 | `--size-class` | `SANDBOX_SUBSTRATE_SIZE_CLASS` | `small=2048,medium=8192,large=32768`; label and memory MiB mapping |
+| `--guest-architecture` | `SANDBOX_SUBSTRATE_GUEST_ARCHITECTURE` | Unset advertises no guest platform; `arm64` or `amd64` advertises that one, so leases that name it are placed here. Substrate takes no architecture for an actor, so first pin every `WorkerPool` this worker's labels select with `nodeSelector: {kubernetes.io/arch: <architecture>}` |
 | `--actor-cpu-millicores` | `SANDBOX_SUBSTRATE_ACTOR_CPU_MILLICORES` | `1000`; actor CPU capacity, separate from the `cpu_seconds` budget |
 | `--agent-port` | `SANDBOX_SUBSTRATE_AGENT_PORT` | `8110`; agent listener inside the actor |
 | `--snapshots-location` | `SANDBOX_SUBSTRATE_SNAPSHOTS_LOCATION` | Empty uses the server storage default; a per-template URI requires the upstream `PerTemplateSnapshotLocation` preview gate |
@@ -50,6 +51,8 @@ cargo run -p trogon-sandbox-substrate-worker -- \
 | `--allow-insecure-router` | `SANDBOX_SUBSTRATE_ALLOW_INSECURE_ROUTER` | `false`; explicit plaintext local test configuration |
 
 The TLS flags use the environment names shown in the command above. Explicit worker identity uses `SANDBOX_SUBSTRATE_WORKER_ID`; durable dispatch fencing uses `SANDBOX_DISPATCH_FENCE_FILE`. Scheduling relies on matching class and size labels.
+
+To have failed cancels retried, set `SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE` on storage that survives a restart, one file per worker, together with `SANDBOX_DISPATCH_VERIFY=require` and the broker's public keys. The worker then announces targeted dispatch and takes its id from the ledger, so a restart keeps the id and recovery adopts the actors it held. Without required signatures it stays on legacy dispatch, whose cancels are not retried.
 
 ## Select resources and prebuild templates
 

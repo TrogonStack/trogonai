@@ -32,6 +32,11 @@ fn text(value: &str) -> String {
 fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
     Ok(vec![
         (
+            LeaseError::CommandConcurrencyLimit { limit: 32 },
+            json!({ "kind": "command_concurrency_limit", "limit": 32 }),
+            "the guest already has 32 active commands",
+        ),
+        (
             LeaseError::QuotaExceeded { tenant: tenant()? },
             json!({ "kind": "quota_exceeded", "tenant": "acme" }),
             "quota exceeded for tenant acme",
@@ -63,10 +68,10 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
         ),
         (
             LeaseError::NoWorkerSatisfiesCapabilities {
-                requirements: CapabilityRequirements {
+                requirements: Box::new(CapabilityRequirements {
                     needs_snapshot: CapabilityNeed::Required,
                     ..CapabilityRequirements::default()
-                },
+                }),
             },
             json!({
                 "kind": "no_worker_satisfies_capabilities",
@@ -183,6 +188,11 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
             LeaseError::LeaseNotRunning { lease_id: lease() },
             json!({ "kind": "lease_not_running", "lease_id": "lease-1" }),
             "lease is not running: lease-1",
+        ),
+        (
+            LeaseError::IdempotencyKeyLeaseEnded { lease_id: lease() },
+            json!({ "kind": "idempotency_key_lease_ended", "lease_id": "lease-1" }),
+            "idempotency key already used for lease lease-1, which has ended; lease again with a new key",
         ),
         (
             LeaseError::InvalidTags { reason: text("six") },
@@ -307,6 +317,14 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
             "lease lease-1 is waking; retry in 500ms",
         ),
         (
+            LeaseError::LeaseLaunching {
+                lease_id: lease(),
+                retry_after_ms: 1000,
+            },
+            json!({ "kind": "lease_launching", "lease_id": "lease-1", "retry_after_ms": 1000 }),
+            "lease lease-1 is still launching; retry in 1000ms",
+        ),
+        (
             LeaseError::SuspendArtifactLost { lease_id: lease() },
             json!({ "kind": "suspend_artifact_lost", "lease_id": "lease-1" }),
             "the suspend artifact of lease lease-1 is lost",
@@ -327,7 +345,7 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
 #[test]
 fn every_lease_error_is_tagged_by_kind_and_keeps_its_message() -> TestResult {
     let cases = cases()?;
-    assert_eq!(cases.len(), 42);
+    assert_eq!(cases.len(), 45);
     for (error, wire, message) in cases {
         assert_eq!(error.to_string(), message);
         assert_eq!(serde_json::to_value(&error)?, wire, "{message}");

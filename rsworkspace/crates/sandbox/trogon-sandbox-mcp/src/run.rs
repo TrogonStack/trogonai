@@ -23,10 +23,15 @@ pub(crate) fn build_policy(config: &Config) -> Result<Policy, RunError> {
 
 /// Connects to the broker. A failure leaves the server running without a client, so its tools answer with an error
 /// instead of the process exiting before the MCP handshake.
-pub(crate) async fn connect(nats_url: &str, api_key: Option<&str>) -> Option<Arc<SandboxClient>> {
-    match SandboxClient::connect(nats_url).await {
+pub(crate) async fn connect(
+    nats_url: &str,
+    nats_creds_file: Option<&std::path::Path>,
+    api_key: Option<&str>,
+) -> Option<Arc<SandboxClient>> {
+    match SandboxClient::connect_persistent(nats_url, nats_creds_file).await {
         Ok(client) => {
-            tracing::info!(nats_url, "connected to NATS");
+            let nats_url = trogon_sandbox_protocol::nats_connect::redact_server_userinfo(nats_url);
+            tracing::info!(%nats_url, "connected to NATS");
             let client = match api_key {
                 Some(key) => client.with_api_key(key.to_string()),
                 None => client,
@@ -34,7 +39,8 @@ pub(crate) async fn connect(nats_url: &str, api_key: Option<&str>) -> Option<Arc
             Some(Arc::new(client))
         }
         Err(error) => {
-            tracing::warn!(%error, nats_url, "NATS connection failed; authenticated tool calls will fail");
+            let nats_url = trogon_sandbox_protocol::nats_connect::redact_server_userinfo(nats_url);
+            tracing::warn!(%error, %nats_url, "NATS connection failed; authenticated tool calls will fail");
             None
         }
     }
@@ -50,7 +56,7 @@ where
     if api_key.is_none() {
         tracing::warn!("no API key configured; tool calls will return Unauthenticated until one is set");
     }
-    let client = connect(&config.nats_url, api_key.as_deref()).await;
+    let client = connect(&config.nats_url, config.nats_creds_file.as_deref(), api_key.as_deref()).await;
     let policy = build_policy(&config)?;
     let tool_filter = !policy.tools.is_empty();
     let command_policy = !policy.commands.is_empty();

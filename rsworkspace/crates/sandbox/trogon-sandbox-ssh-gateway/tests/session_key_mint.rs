@@ -58,7 +58,7 @@ async fn a_session_token_is_issued_for_the_lease() -> TestResult {
     assert_eq!(credential.lease_id, LeaseId::new("lease-1"));
     let request: CredentialIssueRequest = serde_json::from_slice(&seen.recv().await.ok_or("no request")?.payload)?;
     assert_eq!(request.pull_secret_id, PullSecretId::new("pull-1"));
-    assert_eq!(request.requester, Some(ServiceAccountId::new("sa-1")));
+    assert_eq!(request.requester, ServiceAccountId::new("sa-1"));
     assert_eq!(request.ttl_seconds.get(), 60);
     assert!(matches!(
         request.scope,

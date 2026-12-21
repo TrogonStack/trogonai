@@ -30,11 +30,10 @@ impl ProxmoxProvider {
             target,
         };
         self.ledger
-            .dispatch(&identity, || {
+            .dispatch(&identity, &dispatch.request.tenant, || {
                 self.lease_inner(&dispatch.request, &dispatch.lease_id, Some(&identity))
             })
             .await
-            .map_err(ProxmoxProviderError::from)
     }
 
     async fn free_network_slot(&self) -> Result<usize, ProxmoxProviderError> {

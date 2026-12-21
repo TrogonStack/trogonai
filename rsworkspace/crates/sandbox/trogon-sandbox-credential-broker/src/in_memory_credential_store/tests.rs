@@ -1,11 +1,12 @@
 use std::error::Error;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use trogon_sandbox_contract::{CredentialId, CredentialProvider, PullSecretId, TenantId};
 
 use super::*;
 use crate::InProcessKey;
-use crate::legacy_seed::seed_legacy;
+use crate::stored_credential::StoredCredential;
 
 const REGISTRY: CredentialProvider = CredentialProvider::Registry;
 
@@ -52,7 +53,7 @@ async fn a_missing_record_is_not_found() -> Result<(), Box<dyn Error>> {
     let s = store();
     let result = s.get_material(REGISTRY, &tenant("a")?, &id("c1")).await;
     assert!(matches!(result, Err(CredentialStoreError::NotFound)));
-    let result = s.reencrypt_credential(REGISTRY, None, &id("c1")).await;
+    let result = s.reencrypt_credential(REGISTRY, &id("c1")).await;
     assert!(matches!(result, Err(CredentialStoreError::NotFound)));
     Ok(())
 }
@@ -82,7 +83,7 @@ async fn a_record_copied_to_another_tenants_entry_does_not_open() -> Result<(), 
     {
         let mut guard = s.credentials.lock().await;
         let record = guard.get_mut(&key("c2")).ok_or("missing")?;
-        record.envelope.as_mut().ok_or("no envelope")?.tenant = tenant("b")?;
+        record.envelope.tenant = tenant("b")?;
     }
     assert!(s.get_material(REGISTRY, &tenant("b")?, &id("c2")).await.is_err());
     Ok(())
@@ -130,72 +131,28 @@ async fn a_tampered_version_does_not_open() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn a_record_without_its_envelope_is_refused() -> Result<(), Box<dyn Error>> {
+async fn a_record_without_its_tenant_bound_envelope_does_not_decode() -> Result<(), Box<dyn Error>> {
+    let record = serde_json::json!({
+        "version": 1,
+        "last_rotated": SystemTime::now(),
+        "nonce": vec![0u8; 12],
+        "ciphertext": [1, 2, 3],
+    });
+    assert!(serde_json::from_value::<StoredCredential>(record).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reencrypting_a_record_keeps_it_bound_to_its_own_tenant() -> Result<(), Box<dyn Error>> {
     let s = store();
     s.put_credential(REGISTRY, &tenant("a")?, &id("c1"), &material("pw"))
         .await?;
-    s.credentials
-        .lock()
-        .await
-        .get_mut(&key("c1"))
-        .ok_or("missing")?
-        .envelope = None;
-    let result = s.get_material(REGISTRY, &tenant("a")?, &id("c1")).await;
-    assert!(matches!(result, Err(CredentialStoreError::MissingEnvelope)));
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_legacy_record_reads_while_legacy_reads_are_on() -> Result<(), Box<dyn Error>> {
-    let s = store();
-    seed_legacy(&s, REGISTRY, "c1", &material("old")).await?;
-    assert_eq!(
-        s.get_material(REGISTRY, &tenant("a")?, &id("c1")).await?,
-        material("old")
-    );
-    assert_eq!(s.list_legacy(REGISTRY).await?, vec![id("c1")]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_legacy_record_is_refused_once_legacy_reads_are_off() -> Result<(), Box<dyn Error>> {
-    let s = store().with_legacy_reads(false);
-    seed_legacy(&s, REGISTRY, "c1", &material("old")).await?;
-    let result = s.get_material(REGISTRY, &tenant("a")?, &id("c1")).await;
-    assert!(matches!(result, Err(CredentialStoreError::LegacyDisabled)));
-    Ok(())
-}
-
-#[tokio::test]
-async fn reencrypting_a_legacy_record_needs_a_tenant() -> Result<(), Box<dyn Error>> {
-    let s = store();
-    seed_legacy(&s, REGISTRY, "c1", &material("old")).await?;
-    let result = s.reencrypt_credential(REGISTRY, None, &id("c1")).await;
-    assert!(matches!(result, Err(CredentialStoreError::LegacyTenantRequired)));
-    assert_eq!(
-        s.reencrypt_credential(REGISTRY, Some(&tenant("a")?), &id("c1")).await?,
-        2
-    );
-    assert!(s.list_legacy(REGISTRY).await?.is_empty());
-    assert_eq!(
-        s.get_material(REGISTRY, &tenant("a")?, &id("c1")).await?,
-        material("old")
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn reencrypting_an_envelope_record_uses_its_own_tenant() -> Result<(), Box<dyn Error>> {
-    let s = store();
-    s.put_credential(REGISTRY, &tenant("a")?, &id("c1"), &material("pw"))
-        .await?;
-    let result = s.reencrypt_credential(REGISTRY, Some(&tenant("b")?), &id("c1")).await;
-    assert!(matches!(result, Err(CredentialStoreError::TenantMismatch)));
-    assert_eq!(s.reencrypt_credential(REGISTRY, None, &id("c1")).await?, 2);
+    assert_eq!(s.reencrypt_credential(REGISTRY, &id("c1")).await?, 2);
     assert_eq!(
         s.get_material(REGISTRY, &tenant("a")?, &id("c1")).await?,
         material("pw")
     );
+    assert!(s.get_material(REGISTRY, &tenant("b")?, &id("c1")).await.is_err());
     Ok(())
 }
 

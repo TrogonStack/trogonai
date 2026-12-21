@@ -12,7 +12,7 @@ product:
 guarantees:
   - icon: copy
     title: Safe to retry
-    text: A repeated command is recognized, so a retry never records the same change twice.
+    text: Retry a command with the same UUID and request to recover its original acceptance from the schedule log.
   - icon: list-checks
     title: Changes apply in order
     text: Changes to one schedule are applied one at a time, so a pause never overtakes the create it follows. Other schedules keep moving.
@@ -26,8 +26,8 @@ guarantees:
     title: Removed is final
     text: A removed schedule stops firing, and its id is never handed to a new schedule.
   - icon: hourglass
-    title: Overdue is marked, not fired
-    text: A one-time schedule that is already five minutes or more overdue is marked expired instead of firing late.
+    title: Detect late runs
+    text: Set a catch-up window to receive overdue occurrences with an expiry flag. Your consumer decides whether the work should still run.
   - icon: route
     title: One exact destination
     text: A schedule delivers to one exact subject, never a wildcard and never one of the scheduler's own subjects.
@@ -40,16 +40,16 @@ progress:
     note: The decision logic runs natively and as a WebAssembly module, and tests check that both give the same answers.
   - name: Schedule log and read model
     status: built
-    note: Changes are stored as events on NATS JetStream with snapshots, and a view answers get and list. Available as a library.
+    note: JetStream stores schedule events and snapshots. Owner-scoped get and list requests return the next and last occurrence times.
   - name: Processor metrics and traces
     status: built
     note: The processor counts the changes it handled, the timers it set and cleared and its redeliveries, and traces each change.
   - name: Firing through NATS scheduled messages
-    status: in_progress
-    note: The processor that sets and clears NATS timers is written and tested against stand-ins. Its tests against a live NATS server run outside CI.
+    status: built
+    note: The standalone T3 Code scheduler runs the processor and publishes due messages to JetStream.
   - name: Recurrence rules
-    status: in_progress
-    note: The scheduler works out each next occurrence and records it when it fires. Written and tested, with nothing running it yet.
+    status: built
+    note: The scheduler calculates the next due time and records each occurrence before delivery.
   - name: Postgres read model
     status: in_progress
     note: An optional view stored in Postgres exists behind a build flag. Nothing selects it yet.
@@ -57,11 +57,11 @@ progress:
     status: in_progress
     note: Screens to list, create, pause, resume and remove schedules exist, running against a stand-in backend.
   - name: Commands over the network
-    status: designed
-    note: A NATS binding that carries commands to the scheduler is drafted.
+    status: built
+    note: The optional command host accepts create, pause, resume and remove over NATS request/reply.
   - name: Authorization
-    status: designed
-    note: The platform's command authorizer is decided, and the scheduler does not go through it yet. Schedules carry no tenant or project today.
+    status: built
+    note: Within a tenant account, commands and scoped queries use the owner's schedule ID prefix. The host supplies subject permissions.
 ---
 
 <ProductHeader />
@@ -70,10 +70,10 @@ A schedule says when to send, where to send and what to send. When its time
 comes, the message is published on the NATS subject you named, and anything
 subscribed to that subject receives it.
 
-::: info In progress, not running yet
-The scheduling logic is written and tested, but no service runs it yet, so
-there is nothing to call today. [Where it stands](#where-it-stands) has the
-detail.
+::: info Run a scheduler
+[Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) to send
+commands, query schedules and receive due messages over NATS. The application
+that subscribes to those messages owns task execution.
 :::
 
 ## Four ways to say when
@@ -84,8 +84,10 @@ Pick the timing rule that fits the job. A schedule uses exactly one.
 
 ## From a schedule to a message
 
-The scheduler keeps no timer of its own. It records what you asked for and
-hands the waiting to NATS, so no timer lives in a process's memory.
+The scheduler records the next occurrence and asks NATS to wake it at that
+instant. When the wakeup arrives, the scheduler records the occurrence before
+sending your message. Use the schedule ID and occurrence sequence together to
+recognize a redelivery.
 
 <ScheduleFlow />
 
@@ -104,8 +106,8 @@ still fires.
 
 <BuildProgress :items="$frontmatter.progress" />
 
-No service runs the scheduler yet, and the processor expects a single active
-instance. A NATS subject is the only delivery target.
+The standalone service uses one active processor per tenant account and
+delivers to exact NATS subjects. The console still uses a stand-in backend.
 
 ## Learn more
 
@@ -114,6 +116,7 @@ instance. A NATS subject is the only delivery target.
 - [Decider Platform](/architecture/decider)
 - [ADR#0045: Aggregate-Oriented Module Layout for Event-Sourced Services](../adr/0045-event-sourced-service-module-layout.md)
 - [ADR#0057: Decider Command NATS Binding](../adr/0057-decider-command-nats-binding.md)
+- [Scheduler library contract](/reference/scheduler)
 
 **Check its behavior**
 

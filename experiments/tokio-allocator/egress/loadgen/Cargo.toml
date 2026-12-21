@@ -1,0 +1,19 @@
+[package]
+name = "egress-loadgen"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+# Versions match rsworkspace's pins.
+[dependencies]
+async-nats = { version = "=0.53.0", default-features = false, features = ["aws-lc-rs", "jetstream"] }
+hdrhistogram = { version = "7.5", default-features = false }
+rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "std"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
+
+[profile.release]
+codegen-units = 1

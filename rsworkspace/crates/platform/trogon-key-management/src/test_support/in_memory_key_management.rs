@@ -1,4 +1,10 @@
-use super::{TestAdmission, TestKeyState, test_key::TestKey, test_operation::TestOperation, test_store::TestStore};
+use super::{
+    TestAdmission, TestKeyState,
+    test_admission::{check_admission, check_binding_and_state},
+    test_key::TestKey,
+    test_operation::TestOperation,
+    test_store::TestStore,
+};
 use crate::{
     AuthenticatedBinding, Dek, KeyOperationError, KeyPurpose, KeyRef, KeyUseDenialReason, MaterialSuite, TenantId,
     UnwrapDek, WrapDek, WrappedDek,
@@ -65,25 +71,14 @@ impl InMemoryKeyManagement {
         action: impl FnOnce(&TestKey) -> Result<T, KeyOperationError>,
     ) -> Result<T, KeyOperationError> {
         let store = self.store.lock().map_err(|_| KeyOperationError::InternalFailure)?;
-        match store.admission {
-            TestAdmission::Enabled => {}
-            TestAdmission::Paused => return Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::BackendPaused)),
-            TestAdmission::NotActive => {
-                return Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::BackendNotActive));
-            }
-        }
+        check_admission(store.admission)?;
         let entry = store
             .keys
             .get(key)
             .ok_or(KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied))?;
-        if entry.tenant != *binding.tenant() || entry.purpose != *binding.purpose() {
-            return Err(KeyOperationError::BindingMismatch);
-        }
-        if entry.state != TestKeyState::Active
-            && !(operation == TestOperation::Unwrap && entry.state == TestKeyState::DecryptOnly)
-        {
-            return Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::KeyState));
-        }
+        let permits = entry.state == TestKeyState::Active
+            || (operation == TestOperation::Unwrap && entry.state == TestKeyState::DecryptOnly);
+        check_binding_and_state(&entry.tenant, &entry.purpose, binding, permits)?;
         action(entry)
     }
 }

@@ -1,9 +1,11 @@
 use std::path::PathBuf;
 
+use trogon_sandbox_agent37_worker::{Agent37ConfigError, Agent37TemplateError};
 use trogon_sandbox_fly_worker::{FlyConfigError, FlyRegionError};
+use trogon_sandbox_instabox_worker::{InstaboxConfigError, InstaboxTemplateError};
 use trogon_sandbox_modal_worker::{ModalApiError, ModalAppNameError};
 use trogon_sandbox_proxmox_worker::{ProxmoxConfigError, VmIdError};
-use trogon_sandbox_space_worker::MaxLeasesError;
+use trogon_sandbox_space_worker::{MaxLeasesError, SpaceTemplateError};
 use trogon_sandbox_volumes::VolumeRegionError;
 
 use crate::constants::REGENERATE_COMMAND;
@@ -32,6 +34,14 @@ pub enum MatrixError {
     ModalVolumeRegion(#[from] VolumeRegionError),
     #[error("the modal bridge: {0}")]
     ModalBridge(#[from] ModalApiError),
+    #[error("the agent37 template: {0}")]
+    Agent37Template(#[from] Agent37TemplateError),
+    #[error("the agent37 config: {0}")]
+    Agent37Config(#[from] Agent37ConfigError),
+    #[error("the instabox template: {0}")]
+    InstaboxTemplate(#[from] InstaboxTemplateError),
+    #[error("the instabox config: {0}")]
+    InstaboxConfig(#[from] InstaboxConfigError),
     #[error("the fly region: {0}")]
     FlyRegion(#[from] FlyRegionError),
     #[error("the fly config: {0}")]
@@ -42,6 +52,8 @@ pub enum MatrixError {
     ProxmoxConfig(#[from] ProxmoxConfigError),
     #[error("the space lease capacity: {0}")]
     SpaceMaxLeases(#[from] MaxLeasesError),
+    #[error("the space template: {0}")]
+    SpaceTemplate(#[from] SpaceTemplateError),
     #[error("unknown argument {0}; pass --write to regenerate or nothing to check")]
     UnknownArgument(String),
 }

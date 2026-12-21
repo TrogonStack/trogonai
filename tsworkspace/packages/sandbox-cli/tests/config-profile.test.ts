@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli.js';
+import { resolveConnection } from '../src/context.js';
 
 describe('config profile round-trip', () => {
   let tmpDir: string;
@@ -108,5 +109,23 @@ describe('config profile round-trip', () => {
     const written = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     expect(written.profiles.staging.apiKey).toBe('staging-key');
     expect(written.profiles.prod.apiKey).toBe('prod-key');
+  });
+
+  it('reads a key from the environment only for an opted-in profile', () => {
+    const configDir = path.join(tmpDir, 'trogon-sandbox');
+    fs.mkdirSync(configDir);
+    const endpoints = { gatewayHttp: 'http://fixture', gatewayWs: 'ws://fixture' };
+    fs.writeFileSync(
+      path.join(configDir, 'config.json'),
+      JSON.stringify({ profiles: { optedIn: { ...endpoints, apiKeyFromEnvironment: true }, ordinary: endpoints } }),
+    );
+
+    vi.stubEnv('SANDBOX_API_KEY', 'fixture-api-key');
+    try {
+      expect(resolveConnection({ profile: 'optedIn' }).apiKey).toBe('fixture-api-key');
+      expect(() => resolveConnection({ profile: 'ordinary' })).toThrow('missing API key');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{
     CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest, CredentialProvider,
     CredentialRevokeRequest, CredentialRotateRequest, CredentialScope, LeaseId, PolicyFence, PullSecretId,
-    ServiceAccountId, ShortLivedToken, TenantId, TokenId,
+    ServiceAccountId, TenantId, TokenId,
 };
 use trogon_sandbox_credential_broker::{
     AuditError, AuditLogger, BackendError, CommittedPolicy, CommittedPolicyStore, CredentialBroker, CredentialMaterial,
@@ -40,9 +40,8 @@ impl TokenStore for DownTokens {
         &self,
         _credential_id: &CredentialId,
         _scope: &CredentialScope,
-        _token_value: ShortLivedToken,
         _ttl_seconds: NonZeroU32,
-    ) -> Result<trogon_sandbox_contract::CredentialIssueResponse, TokenStoreError> {
+    ) -> Result<trogon_sandbox_credential_broker::IssuedToken, TokenStoreError> {
         Err(down().into())
     }
 
@@ -93,13 +92,8 @@ impl CredentialStore for DownCredentials {
     async fn reencrypt_credential(
         &self,
         _provider: CredentialProvider,
-        _tenant: Option<&TenantId>,
         _credential_id: &CredentialId,
     ) -> Result<u32, CredentialStoreError> {
-        Err(down().into())
-    }
-
-    async fn list_legacy(&self, _provider: CredentialProvider) -> Result<Vec<CredentialId>, CredentialStoreError> {
         Err(down().into())
     }
 
@@ -185,7 +179,7 @@ fn request(secret: &str, ttl: u32) -> Result<CredentialIssueRequest, Box<dyn Err
         pull_secret_id: PullSecretId::new(secret),
         scope: pull_scope(),
         ttl_seconds: NonZeroU32::new(ttl).ok_or("ttl")?,
-        requester: None,
+        requester: ServiceAccountId::new("client"),
         fence: None,
     })
 }
@@ -285,7 +279,7 @@ async fn rotation_keeps_old_tokens_valid_and_new_tokens_use_the_new_material() -
 }
 
 #[tokio::test]
-async fn reencrypting_an_envelope_record_bumps_its_version() -> Result<(), Box<dyn Error>> {
+async fn reencrypting_bumps_the_version() -> Result<(), Box<dyn Error>> {
     let (broker, _) = seeded("secret-1").await?;
     let ack = broker
         .reencrypt(
@@ -328,10 +322,10 @@ async fn material_for_another_kind_of_scope_is_denied() -> Result<(), Box<dyn Er
 }
 
 #[tokio::test]
-async fn a_requester_is_recorded_in_the_audit_event() -> Result<(), Box<dyn Error>> {
+async fn each_issue_records_the_requester_it_named_in_the_audit_event() -> Result<(), Box<dyn Error>> {
     let (broker, audit) = seeded("secret-1").await?;
     let named = CredentialIssueRequest {
-        requester: Some(ServiceAccountId::new("svc")),
+        requester: ServiceAccountId::new("svc"),
         ..request("secret-1", 300)?
     };
     broker.issue(REGISTRY, &tenant_a()?, named).await?;
@@ -344,7 +338,7 @@ async fn a_requester_is_recorded_in_the_audit_event() -> Result<(), Box<dyn Erro
             _ => None,
         })
         .collect();
-    assert_eq!(requesters, vec!["svc".to_string(), "unknown".to_string()]);
+    assert_eq!(requesters, vec!["svc".to_string(), "client".to_string()]);
     Ok(())
 }
 
@@ -416,7 +410,6 @@ async fn a_failing_credential_store_is_a_backend_error() -> Result<(), Box<dyn E
     assert!(matches!(rotated, Err(CredentialError::Backend { .. })));
     let reencrypted = broker.reencrypt(REGISTRY, rotate).await;
     assert!(matches!(reencrypted, Err(CredentialError::Backend { .. })));
-    assert!(broker.migrate_legacy(REGISTRY, &tenant_a()?, &[], false).await.is_err());
     assert!(broker.list_credentials(REGISTRY).await.is_err());
     assert!(
         broker
@@ -424,15 +417,6 @@ async fn a_failing_credential_store_is_a_backend_error() -> Result<(), Box<dyn E
             .await
             .is_err()
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn migrating_with_nothing_legacy_is_a_no_op() -> Result<(), Box<dyn Error>> {
-    let (broker, _) = seeded("secret-1").await?;
-    let report = broker.migrate_legacy(REGISTRY, &tenant_a()?, &[], false).await?;
-    assert!(report.migrated.is_empty() && report.failed.is_empty());
-    assert_eq!(report.remaining, 0);
     Ok(())
 }
 

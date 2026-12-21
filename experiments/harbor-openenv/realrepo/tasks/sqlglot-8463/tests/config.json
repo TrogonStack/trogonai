@@ -1,0 +1,45 @@
+{
+ "repo": "tobymao/sqlglot",
+ "pr": 8463,
+ "issue": 8462,
+ "base": "2960bdd7470f1c21518710ed468466b9bab4bb7b",
+ "merge": "840b4823e649e380e1dda30cf21907baebb6c58c",
+ "srcdir": "",
+ "pytest": [
+  "tests/dialects/test_postgres.py"
+ ],
+ "fail_to_pass": [
+  "tests.dialects.test_postgres.TestPostgres::test_unnest"
+ ],
+ "pass_to_pass": [
+  "tests.dialects.test_postgres.TestPostgres::test_analyze",
+  "tests.dialects.test_postgres.TestPostgres::test_array_length",
+  "tests.dialects.test_postgres.TestPostgres::test_array_offset",
+  "tests.dialects.test_postgres.TestPostgres::test_begin_transaction",
+  "tests.dialects.test_postgres.TestPostgres::test_bool_or",
+  "tests.dialects.test_postgres.TestPostgres::test_called_on_null_input_malformed",
+  "tests.dialects.test_postgres.TestPostgres::test_corr",
+  "tests.dialects.test_postgres.TestPostgres::test_datatype",
+  "tests.dialects.test_postgres.TestPostgres::test_ddl",
+  "tests.dialects.test_postgres.TestPostgres::test_extract_date_parts",
+  "tests.dialects.test_postgres.TestPostgres::test_grant",
+  "tests.dialects.test_postgres.TestPostgres::test_interval_span",
+  "tests.dialects.test_postgres.TestPostgres::test_json_extract",
+  "tests.dialects.test_postgres.TestPostgres::test_locks",
+  "tests.dialects.test_postgres.TestPostgres::test_postgis_distance_3d",
+  "tests.dialects.test_postgres.TestPostgres::test_postgres",
+  "tests.dialects.test_postgres.TestPostgres::test_postgres_create_trigger",
+  "tests.dialects.test_postgres.TestPostgres::test_preserve_is_not_null",
+  "tests.dialects.test_postgres.TestPostgres::test_recursive_cte",
+  "tests.dialects.test_postgres.TestPostgres::test_regexp_binary",
+  "tests.dialects.test_postgres.TestPostgres::test_revoke",
+  "tests.dialects.test_postgres.TestPostgres::test_round",
+  "tests.dialects.test_postgres.TestPostgres::test_rows_from",
+  "tests.dialects.test_postgres.TestPostgres::test_string_concat",
+  "tests.dialects.test_postgres.TestPostgres::test_udt",
+  "tests.dialects.test_postgres.TestPostgres::test_unicode_string",
+  "tests.dialects.test_postgres.TestPostgres::test_unnest_json_array",
+  "tests.dialects.test_postgres.TestPostgres::test_variance",
+  "tests.dialects.test_postgres.TestPostgres::test_xmlelement"
+ ]
+}

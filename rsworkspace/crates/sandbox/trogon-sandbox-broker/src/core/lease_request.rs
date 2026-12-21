@@ -1,9 +1,44 @@
+use tracing::Instrument;
+
 use super::*;
 
 mod legacy_dispatch;
 mod policy;
 mod preflight;
 mod selection;
+
+fn request_key_for_log(req: &LeaseRequest) -> &str {
+    match req.spec.workspace() {
+        WorkspaceSource::HostMount { .. } => "[redacted]",
+        _ => req.idempotency_key.as_str(),
+    }
+}
+
+fn strict_cpu_requirement(req: &LeaseRequest) -> Option<CapabilityRequirements> {
+    req.required_capabilities
+        .as_ref()
+        .filter(|requirements| requirements.needs_cpu_time_limit.is_required())
+        .cloned()
+}
+
+fn has_cpu_admission(record: &LeaseRecord) -> bool {
+    record.status == LeaseStatus::Running
+        && record.worker_id.is_some()
+        && record.epoch.is_some()
+        && record.deadline > SystemTime::now()
+        && !(record.provider == ProviderKind::DarwinVm
+            && record
+                .spec
+                .platform()
+                .guest
+                .is_some_and(|guest| guest.execution_mode == Some(trogon_sandbox_contract::GuestExecutionMode::Native)))
+        && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
+            attempt.required_cpu_time_limit.is_required()
+                && attempt.epoch == record.epoch
+                && !attempt.cleanup_started()
+                && !attempt.sandbox_lost
+        })
+}
 
 #[derive(Clone, Copy)]
 struct InitialLeaseQuota {
@@ -13,17 +48,66 @@ struct InitialLeaseQuota {
 }
 
 impl BrokerCore {
-    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %req.idempotency_key, correlation_id))]
+    /// Answers a lease request once it is granted or denied, however long the
+    /// launch takes. For callers inside the broker, such as the prewarm
+    /// controller, that do not repeat a request.
     pub async fn handle_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
+        self.lease_request(req, None).await
+    }
+
+    /// Answers a lease request, or `LeaseLaunching` once a launch outlasts
+    /// `lease_acquire_wait`; the launch carries on. For callers that repeat the
+    /// request with the same key until it is granted, as the client does.
+    pub async fn handle_repeatable_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
+        self.lease_request(req, Some(tokio::time::Instant::now() + self.config.lease_acquire_wait))
+            .await
+    }
+
+    /// Answers `req`, or `LeaseLaunching` once `until` passes with a targeted
+    /// attempt journaled. `None` waits for the outcome.
+    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
+    pub(super) async fn lease_request(&self, req: LeaseRequest, until: Option<tokio::time::Instant>) -> LeaseResponse {
+        let tenant = req.tenant.clone();
+        let strict_cpu = strict_cpu_requirement(&req);
         if req.operation_id.is_some() && self.operations.is_none() {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
         }
         if req.operation_id.is_some() && self.operations.is_some() {
-            let response = self.create_operation(req).await;
-            return self.with_provider_capabilities(response).await;
+            let mut replayed = None;
+            let response = self.create_operation(req, until, &mut replayed).await;
+            return self
+                .with_provider_capabilities_for(response, Some(&tenant), strict_cpu, replayed)
+                .await;
         }
+        let (Some(until), Some(core)) = (until, self.self_handle.get().and_then(std::sync::Weak::upgrade)) else {
+            return self.lease_request_settled(req, CreateCtx::default()).await;
+        };
+        // The request runs as its own task so a slow launch can finish after
+        // the caller is answered. Until a targeted attempt is journaled a
+        // repeat would not find it, so the caller waits that long regardless.
+        let (journaled, attempt) = tokio::sync::oneshot::channel();
+        let ctx = CreateCtx {
+            journaled: Some(journaled),
+            ..CreateCtx::default()
+        };
+        let mut request = tokio::spawn(
+            async move { core.lease_request_settled(req, ctx).await }.instrument(tracing::Span::current()),
+        );
+        let lease_id = tokio::select! {
+            finished = &mut request => return joined(finished),
+            Ok(lease_id) = attempt => lease_id,
+        };
+        match tokio::time::timeout_at(until, &mut request).await {
+            Ok(finished) => joined(finished),
+            Err(_) => launching(lease_id),
+        }
+    }
+
+    /// Runs a plain lease request and the bookkeeping its answer settles: the
+    /// entity's start and, on a denial, the name it claimed.
+    async fn lease_request_settled(&self, req: LeaseRequest, mut ctx: CreateCtx) -> LeaseResponse {
         let tenant = req.tenant.clone();
-        let mut ctx = CreateCtx::default();
+        let strict_cpu = strict_cpu_requirement(&req);
         let response = self.lease_request_inner(req, &mut ctx).await;
         self.entity_finish_start(
             &tenant,
@@ -39,20 +123,47 @@ impl BrokerCore {
         {
             warn!(error = %e, tenant = %tenant, name = %name, lease_id = %lease_id, "failed to release named lease claim after denied request");
         }
-        self.with_provider_capabilities(response).await
+        self.with_provider_capabilities_for(response, Some(&tenant), strict_cpu, ctx.replayed)
+            .await
     }
 
-    async fn with_provider_capabilities(&self, response: LeaseResponse) -> LeaseResponse {
+    /// `replayed` is the active record a replayed grant was just checked
+    /// against, read again only when it is absent.
+    pub(super) async fn with_provider_capabilities(
+        &self,
+        response: LeaseResponse,
+        replayed: Option<LeaseRecord>,
+    ) -> LeaseResponse {
+        self.with_provider_capabilities_for(response, None, None, replayed)
+            .await
+    }
+
+    async fn with_provider_capabilities_for(
+        &self,
+        response: LeaseResponse,
+        tenant: Option<&TenantId>,
+        strict_cpu: Option<CapabilityRequirements>,
+        replayed: Option<LeaseRecord>,
+    ) -> LeaseResponse {
         match response {
             LeaseResponse::Granted(mut granted) => {
                 granted.capabilities.clear();
-                let selected = match self.active_leases.get(&granted.lease_id).await {
+                let mut admitted_with_cpu_limit = false;
+                let current = match replayed.filter(|record| record.lease_id == granted.lease_id) {
+                    Some(record) => Ok(Some(record)),
+                    None => self.active_leases.get(&granted.lease_id).await,
+                };
+                let selected = match current {
                     Ok(Some(record))
-                        if record.lease_id == granted.lease_id
+                        if tenant.is_none_or(|tenant| record.tenant == *tenant)
+                            && record.lease_id == granted.lease_id
                             && record.provider == granted.provider
                             && record.sandbox_id == granted.sandbox_id
-                            && record.status == LeaseStatus::Running =>
+                            // A paused lease stays on its worker, so a grant replayed for it keeps
+                            // the provider's features; cancellation and CPU admission still need it running.
+                            && matches!(record.status, LeaseStatus::Running | LeaseStatus::Paused) =>
                     {
+                        admitted_with_cpu_limit = has_cpu_admission(&record);
                         match record.worker_id.as_ref() {
                             Some(worker) => self
                                 .worker_registry
@@ -73,12 +184,19 @@ impl BrokerCore {
                             None => None,
                         }
                     }
+                    Err(_) if strict_cpu.is_some() => {
+                        return LeaseResponse::Denied(LeaseError::Backend {
+                            message: "could not verify current CPU admission; retry with the same idempotency key"
+                                .into(),
+                        });
+                    }
                     _ => None,
                 };
                 if let Some((record, profile)) = selected {
                     granted.capabilities = profile
                         .sdk_features()
                         .into_iter()
+                        .filter(|feature| *feature != trogon_sandbox_contract::SdkFeature::CpuTimeLimit)
                         .map(|feature| feature.as_str().to_owned())
                         .collect();
                     if (profile.isolation.supports_command_cancellation.is_supported()
@@ -90,6 +208,18 @@ impl BrokerCore {
                         });
                     }
                 }
+                if let Some(requirements) = strict_cpu
+                    && !admitted_with_cpu_limit
+                {
+                    return LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                        requirements: Box::new(requirements),
+                    });
+                }
+                if admitted_with_cpu_limit {
+                    granted
+                        .capabilities
+                        .push(trogon_sandbox_contract::SdkFeature::CpuTimeLimit.as_str().to_owned());
+                }
                 if self.command_logs.is_some() {
                     granted.capabilities.push("read_logs".to_owned());
                 }
@@ -100,9 +230,19 @@ impl BrokerCore {
     }
 
     /// Atomically claims `name` for `lease_id`, or resolves the existing
-    /// holder: a running lease is returned (get-or-create), a stale mapping is
-    /// taken over with a compare-and-swap, and a mapping too young to be stale
-    /// whose lease has no record yet is another request still provisioning.
+    /// holder by its record:
+    ///
+    /// - running: the holder is returned (get-or-create) once it passes the
+    ///   same checks as a preflight reconnect.
+    /// - paused or dormant (suspending, suspended, waking): the holder keeps
+    ///   the name and the request gets the answer a verb on it gets: a
+    ///   suspended lease starts waking (`LeaseWaking`), a paused one is
+    ///   `LeaseNotRunning` with its id, so the caller can resume it.
+    /// - pending, or no record under a mapping too young to be stale: another
+    ///   request is still provisioning it, so the name conflicts and the
+    ///   client asks again.
+    /// - cancelling, released or failed, being purged, or no record under a
+    ///   stale mapping: the name is taken over with a compare-and-swap.
     async fn claim_lease_name(
         &self,
         tenant: &TenantId,
@@ -130,23 +270,16 @@ impl BrokerCore {
                 Some(record) if record.tenant != *tenant || record.lease_id != holder => {
                     return Err(backend("named lease index ownership mismatch".into()));
                 }
-                Some(record) if record.status == LeaseStatus::Running && !self.purge_pending(&holder).await => {
-                    return Ok(NameClaimOutcome::Existing(LeaseGranted {
-                        entity_id: None,
-                        operation_id: None,
-                        lease_id: holder,
-                        provider: record.provider,
-                        sandbox_id: record.sandbox_id.clone(),
-                        evidence_subject: subjects::evidence_subject(&record.lease_id),
-                        deadline: record.deadline,
-                        created: LeaseCreation::Existing,
-                        capabilities: Vec::new(),
-                    }));
-                }
+                Some(record) if record.is_stopped() || self.purge_pending(&holder).await => {}
+                Some(record) => match record.status {
+                    LeaseStatus::Pending => return Err(LeaseError::NameConflict { name: name.clone() }),
+                    LeaseStatus::Running => return Ok(NameClaimOutcome::Running(Box::new(record))),
+                    _ => return Err(self.named_holder_not_running(&record).await),
+                },
                 None if pending => {
                     return Err(LeaseError::NameConflict { name: name.clone() });
                 }
-                _ => {}
+                None => {}
             }
             if self
                 .named_leases
@@ -160,9 +293,21 @@ impl BrokerCore {
         Err(backend("named lease claim exhausted retries".into()))
     }
 
+    /// What a named request gets for a paused or dormant holder: the answer a
+    /// verb on it gets, which can start a wake. A wake can drive a durable
+    /// operation that comes back into lease requests, so the future is boxed
+    /// as `Send` here to break that cycle in the compiler's `Send` check.
+    pub(super) fn named_holder_not_running<'a>(
+        &'a self,
+        record: &'a LeaseRecord,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = LeaseError> + Send + 'a>> {
+        Box::pin(self.not_running_error(record))
+    }
+
     /// A claim won under a lease id derived from the idempotency key can be a
     /// retry of a request that already provisioned that lease; hand back the
-    /// running lease instead of provisioning a second sandbox under it.
+    /// running lease, or say why a paused or dormant one is not running,
+    /// instead of provisioning a second sandbox under it.
     async fn resolve_own_name_claim(
         &self,
         tenant: &TenantId,
@@ -174,23 +319,15 @@ impl BrokerCore {
             .await
             .map_err(|e| LeaseError::Backend { message: e.to_string() })?;
         Ok(match existing {
-            Some(record)
-                if record.tenant == *tenant
-                    && record.lease_id == *lease_id
-                    && record.status == LeaseStatus::Running =>
-            {
-                NameClaimOutcome::Existing(LeaseGranted {
-                    entity_id: None,
-                    operation_id: None,
-                    lease_id: lease_id.clone(),
-                    provider: record.provider,
-                    sandbox_id: record.sandbox_id.clone(),
-                    evidence_subject: subjects::evidence_subject(&record.lease_id),
-                    deadline: record.deadline,
-                    created: LeaseCreation::Existing,
-                    capabilities: Vec::new(),
-                })
-            }
+            Some(record) if record.tenant == *tenant && record.lease_id == *lease_id => match record.status {
+                LeaseStatus::Running => NameClaimOutcome::Running(Box::new(record)),
+                LeaseStatus::Paused | LeaseStatus::Suspending | LeaseStatus::Suspended | LeaseStatus::Waking => {
+                    return Err(self.named_holder_not_running(&record).await);
+                }
+                LeaseStatus::Pending | LeaseStatus::Cancelling | LeaseStatus::Released | LeaseStatus::Failed => {
+                    NameClaimOutcome::Claimed
+                }
+            },
             _ => NameClaimOutcome::Claimed,
         })
     }
@@ -224,10 +361,15 @@ impl BrokerCore {
         );
         let tenant = req.tenant.clone();
         let prewarm = req.prewarm;
-        let potentially_targeted = req.provider_pref.iter().copied().any(|provider| {
-            crate::worker_registry::requires_targeted_dispatch(provider)
-                || crate::worker_registry::prefers_targeted_dispatch(provider)
-        });
+        // Every way worker selection can pick a targeted worker: the targeted
+        // attempt reserves its own receipt, so quota is reserved here only
+        // when the pick cannot be targeted.
+        let potentially_targeted = req.spec.platform().guest.is_some()
+            || strict_cpu_requirement(&req).is_some()
+            || req.provider_pref.iter().copied().any(|provider| {
+                crate::worker_registry::requires_targeted_dispatch(provider)
+                    || crate::worker_registry::prefers_targeted_dispatch(provider)
+            });
         let mut initial_quota_reserved = false;
 
         let native_snapshot_provider = match self.check_lease_policy(&req, ctx).await {
@@ -248,6 +390,7 @@ impl BrokerCore {
             mut dispatch_req,
             tag_resolved_digest,
             selection,
+            reservation,
         } = match self
             .select_lease_worker(
                 &req,
@@ -304,6 +447,12 @@ impl BrokerCore {
                 | trogon_sandbox_contract::ProviderKind::E2b
                 | trogon_sandbox_contract::ProviderKind::Vercel
                 | trogon_sandbox_contract::ProviderKind::Space
+                | trogon_sandbox_contract::ProviderKind::Agent37
+                | trogon_sandbox_contract::ProviderKind::Instabox
+                | trogon_sandbox_contract::ProviderKind::Celesto
+                | trogon_sandbox_contract::ProviderKind::Virtax
+                | trogon_sandbox_contract::ProviderKind::DockerSandboxes
+                | trogon_sandbox_contract::ProviderKind::Wasmcloud
         ) && let WorkspaceSource::HostMount { .. } = &req.spec.workspace()
         {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -368,20 +517,18 @@ impl BrokerCore {
                         }
                     }
                 }
-                Ok(NameClaimOutcome::Existing(mut granted)) => {
-                    let stamped = self.entity_stamp_existing(&req, &mut granted).await;
+                Ok(NameClaimOutcome::Running(record)) => {
+                    let response = self.reconnect_running_holder(&req, &record).await;
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
                         .await;
-                    if let Err(e) = stamped {
-                        return LeaseResponse::Denied(e);
-                    }
                     info!(
                         tenant = %tenant,
                         name = %name,
-                        lease_id = %granted.lease_id,
-                        "named lease claim lost: returning existing running lease"
+                        lease_id = %record.lease_id,
+                        granted = matches!(response, LeaseResponse::Granted(_)),
+                        "named lease claim lost: reconnecting the running lease"
                     );
-                    return LeaseResponse::Granted(granted);
+                    return response;
                 }
                 Err(e) => {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -421,12 +568,6 @@ impl BrokerCore {
         }
 
         if let Some(worker_id) = selection.worker_id {
-            let epoch_capable = self
-                .worker_registry
-                .eligible_for(kind, None)
-                .await
-                .iter()
-                .any(|worker| worker.supports_lease_epoch.is_supported() && worker.worker_id == worker_id);
             let target = trogon_sandbox_contract::DispatchTarget {
                 worker_id,
                 attempt_id: match &ctx.preassigned {
@@ -445,12 +586,16 @@ impl BrokerCore {
                     provider: kind,
                     target,
                     request: req,
-                    epoch_capable,
                     dispatch: dispatch_req,
                     drive_records,
                     correlation_id,
                     deadline,
                     operation: ctx.operation.clone(),
+                    reservation,
+                    journaled: ctx.journaled.take(),
+                    // A receipt held under the preassigned attempt id, saved
+                    // by an earlier drive or reserved before the pick.
+                    held_quota: ctx.quota_reservation.clone(),
                 })
                 .await;
         }

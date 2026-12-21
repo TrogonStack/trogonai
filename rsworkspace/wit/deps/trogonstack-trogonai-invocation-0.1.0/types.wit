@@ -1,0 +1,85 @@
+package trogonstack:trogonai-invocation@0.1.0;
+
+/// Typed values shared by host-minted invocation, authority, discovery, and
+/// interaction resources. Text identifiers are labels, never native paths or
+/// authorization by themselves.
+interface types {
+  record invocation-id { value: u64 }
+  record session-id { value: string }
+  record turn-id { value: u64 }
+  record tool-call-id { value: string }
+  record tool-name { value: string }
+  record workspace-id { value: string }
+  record revision { value: list<u8> }
+
+  record workspace-path {
+    workspace: workspace-id,
+    relative: string,
+  }
+
+  record invocation-limits {
+    max-input-bytes: u64,
+    max-result-bytes: u64,
+    deadline-monotonic-nanos: option<u64>,
+  }
+
+  enum capability {
+    config-store,
+    prompt-history,
+    session-store,
+    oauth-store,
+    result-store,
+    tool-catalog,
+    tool-call,
+    workspace-info,
+    workspace-execute,
+    clipboard-read,
+    clipboard-write,
+    url-open,
+    terminal,
+    outbound-http,
+    workspace-context,
+    instructions,
+    interaction,
+    skill-service,
+    memory-service,
+    web-search,
+    web-fetch,
+    mcp-client,
+    provider-turn,
+  }
+
+  record capability-state {
+    operation: capability,
+    declared: bool,
+    granted: bool,
+    available: bool,
+  }
+
+  record capability-catalog {
+    generation: u64,
+    operations: list<capability-state>,
+  }
+
+  record invocation-info {
+    id: invocation-id,
+    session: session-id,
+    turn: turn-id,
+    call: option<tool-call-id>,
+    workspaces: list<workspace-id>,
+    limits: invocation-limits,
+  }
+
+  variant invocation-error {
+    invalid-input,
+    duplicate,
+    unavailable,
+    denied,
+    revoked,
+    stale,
+    cancelled,
+    deadline,
+    limit-exceeded,
+    failed,
+  }
+}

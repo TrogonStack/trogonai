@@ -4,6 +4,9 @@ pub(super) struct SelectedLease {
     pub(super) dispatch_req: LeaseRequest,
     pub(super) tag_resolved_digest: Option<Digest>,
     pub(super) selection: ProviderSelection,
+    /// Set when the selection names a worker: that worker counts this lease
+    /// until the dispatch settles the reservation or drops it.
+    pub(super) reservation: Option<WorkerReservation>,
 }
 
 impl BrokerCore {
@@ -31,25 +34,15 @@ impl BrokerCore {
             return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
         }
 
-        let mut provider_pref: Vec<trogon_sandbox_contract::ProviderKind> = match req.isolation_tier {
-            Some(tier) => {
-                let allowed = tier.providers_supporting();
-                let filtered: Vec<_> = req
-                    .provider_pref
-                    .iter()
-                    .copied()
-                    .filter(|k| allowed.contains(k))
-                    .collect();
-                if filtered.is_empty() {
-                    self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
-                        .await;
-                    warn!(tenant = %tenant, ?tier, "lease request denied: no preferred provider supports isolation tier");
-                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
-                }
-                filtered
+        let mut provider_pref = req.provider_pref.clone();
+        provider_pref.retain(|provider| match provider {
+            ProviderKind::Celesto | ProviderKind::Virtax => {
+                req.provider_pref.len() == 1 && req.isolation_tier.is_none_or(|tier| provider.supports_tier(tier))
             }
-            None => req.provider_pref.clone(),
-        };
+            _ => req
+                .isolation_tier
+                .is_none_or(|tier| tier.providers_supporting().contains(provider)),
+        });
         provider_pref.retain(|provider| {
             drive_records.values().all(|record| {
                 record
@@ -136,11 +129,38 @@ impl BrokerCore {
         // against worker profiles even when the registry is not enforced: an
         // unenforced registry only relaxes "a worker must be heartbeating", not
         // "the worker must be able to honour the egress policy".
-        let egress_gate = if self.config.enforce_worker_registry {
+        let verify_capabilities = self.config.enforce_worker_registry || req.spec.platform().guest.is_some();
+        let egress_gate = if verify_capabilities {
             None
         } else {
             required.and_then(egress_requirements_only)
         };
+        if !self.config.enforce_worker_registry {
+            // Unless capability selection runs below, the first listed provider gets the lease
+            // unchecked, so pass over one whose live workers are known unable to run it.
+            let mut fit = required.cloned().unwrap_or_default();
+            fit.lease_lifetime_seconds
+                .get_or_insert(crate::core::capability_inference::lease_lifetime_seconds(
+                    req.ttl_seconds,
+                    req.spec.no_ttl(),
+                ));
+            crate::worker_registry::drop_known_unfit(
+                self.worker_registry.as_ref(),
+                &mut provider_pref,
+                &fit,
+                dispatch_req.spec.image(),
+            )
+            .await;
+        } else {
+            crate::worker_registry::try_unlikely_last(
+                self.worker_registry.as_ref(),
+                &mut provider_pref,
+                required,
+                dispatch_req.spec.image(),
+            )
+            .await;
+        }
+        let preferred_provider = provider_pref.first().copied().unwrap_or(preferred_provider);
         let snapshot_digest = tag_resolved_digest
             .as_ref()
             .or_else(|| dispatch_req.spec.image().snapshot_digest());
@@ -177,7 +197,8 @@ impl BrokerCore {
                     worker.supports_lease_epoch.is_supported()
                         && worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
                 });
-        let selection = if self.config.enforce_worker_registry
+        let mut reservation = None;
+        let selection = if verify_capabilities
             || egress_gate.is_some()
             || !region_order.is_empty()
             || !native_bindings.is_empty()
@@ -187,25 +208,45 @@ impl BrokerCore {
             || crate::worker_registry::requires_targeted_dispatch(preferred_provider)
             || targeted_e2b_available
         {
-            match select_provider_in_regions(
+            let pick = self.worker_reservations.begin_pick().await;
+            let virtax = dispatch_req.native.as_ref().and_then(|native| native.get("virtax"));
+            let ceiling = |key: &str| virtax.and_then(|options| options.get(key)?.as_u64());
+            let selected = select_provider_in_regions(
                 self.worker_registry.as_ref(),
                 &provider_pref,
-                if self.config.enforce_worker_registry {
+                if verify_capabilities {
                     required
                 } else {
                     egress_gate.as_ref()
                 },
                 snapshot_digest,
                 WorkerSelectionConstraints {
+                    guest_spec: Some((&req.tenant, &dispatch_req.spec)),
+                    virtax_most_cpus: ceiling("most_cpus"),
+                    virtax_most_memory_mib: ceiling("most_memory_mib"),
+                    guest: req.spec.platform().guest,
+                    isolation_tier: req.isolation_tier,
                     native_volume_bindings: &native_bindings,
                     snapshot_input,
                     snapshot_output,
                     native_snapshot_input: native_snapshot_provider.is_some(),
+                    reserved: Some(pick.load()),
                 },
                 &region_order,
             )
-            .await
-            {
+            .await;
+            // Reserve, or let the next pick in, before any refund below awaits.
+            reservation = match &selected {
+                Ok((selection, _)) => selection
+                    .worker_id
+                    .clone()
+                    .map(|worker| pick.reserve(selection.provider, worker)),
+                Err(_) => {
+                    drop(pick);
+                    None
+                }
+            };
+            match selected {
                 Ok((selection, chosen_region)) => {
                     if chosen_region.is_some() {
                         dispatch_req.region = chosen_region;
@@ -267,6 +308,7 @@ impl BrokerCore {
             dispatch_req,
             tag_resolved_digest,
             selection,
+            reservation,
         })
     }
 }

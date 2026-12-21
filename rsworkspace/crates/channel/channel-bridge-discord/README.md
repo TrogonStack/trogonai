@@ -17,8 +17,24 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
 - **Direct messages** from a linked user. A DM is keyed on the user's id (not
   the DM channel's), so a user seeded with `CHANNEL_SEED_DISCORD_USERS` is
   recognized there; the reply goes to the DM channel.
-- **Guild messages that mention the bot**, keyed on the channel. As with
-  Telegram groups, a channel needs its own linked endpoint in the KV store.
+- **Guild messages that mention the bot**, keyed on the channel. A channel
+  needs its own linked endpoint in the KV store, or, with
+  `CHANNEL_GROUP_ADMISSION=linked-sender`, is opened in its own name by the
+  first linked user who mentions the bot there or in one of its threads.
+- **Mentions in a thread** of such a channel, keyed as the channel plus the
+  thread: the channel's access, so a thread needs no endpoint of its own, and a
+  conversation of its own, with its own agent session and `/new`; the reply goes
+  in the thread. A thread quiet for `CHANNEL_THREAD_IDLE_HOURS` (a week by
+  default) is forgotten, and its session released; a later mention there starts
+  afresh. A forum or media channel's posts are threads of it, so it is that
+  channel that must be linked or opened. Discord names a thread's parent only
+  through the API, so each guild channel is looked up once (`GET /channels/{id}`,
+  within 3 seconds) and remembered. A lookup that fails leaves the message for
+  redelivery rather than guessing where it belongs, and pauses lookups for 30
+  seconds so an unreachable Discord does not hold up every chat. Meanwhile
+  direct messages and channels already looked up are answered; messages in any
+  other guild channel wait for redelivery too, and, like any failure, one that
+  exhausts its deliveries becomes a dead letter.
 - Never messages from bots, including its own.
 
 The bot's own user id is read from Discord at boot, so mentions and self
@@ -42,7 +58,7 @@ cleanly.
 | `DISCORD_INBOUND_STREAM` | `DISCORD` | Stream the gateway's Discord source provisions. |
 | `DISCORD_INBOUND_SUBJECT` | `discord.message_create` | Filter on that stream. |
 | `CHANNEL_SEED_DISCORD_USERS` | none | Comma-separated Discord user ids to link at boot. |
-| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `ACP_PREFIX`, `NATS_*` | | As for `channel-bridge-telegram`. |
+| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `CHANNEL_MAX_CONCURRENT_TURNS`, `CHANNEL_THREAD_IDLE_HOURS`, `CHANNEL_GROUP_ADMISSION`, `ACP_PREFIX`, `NATS_*` | | As for every bridge (see `docs/architecture/multi-channel-agent-routing.md`). |
 
 The gateway's default intents exclude privileged ones. Discord still sends
 message content for DMs and for messages that mention the bot, which is all
@@ -51,7 +67,8 @@ this bridge reads; enable `MESSAGE_CONTENT` only if that changes.
 ## Known gaps
 
 The same as the Telegram bridge's (no streaming of tool calls or plans,
-permission requests refused, one message at a time), plus: the processing
-pipeline is a copy of Telegram's with the platform calls swapped. Making it
-generic over the platform would let both bridges share it, the way they now
-share the ACP port.
+permission requests refused, `/new` queued behind the turn it is meant to
+rescue); see the architecture doc's Known gaps. The inbound loop, the pipeline
+and the ACP port are shared with the Telegram bridge through
+`channel-acp-port`, so this crate holds only Discord parsing, rendering and
+configuration.

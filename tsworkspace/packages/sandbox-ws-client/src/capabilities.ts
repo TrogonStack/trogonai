@@ -37,6 +37,7 @@ export const SANDBOX_FEATURES = [
   'browser',
   'output_streaming',
   'usage_gauges',
+  'cpu_time_limit',
   'native_auto_stop',
   'native_passthrough',
 ] as const;

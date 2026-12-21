@@ -32,22 +32,66 @@ async fn request_permission_publishes_to_correct_subject() {
     assert_eq!(result.unwrap().outcome, RequestPermissionOutcome::Cancelled);
 }
 
-#[tokio::test]
-async fn session_notification_publishes_to_correct_subject() {
-    let nats = AdvancedMockNatsClient::new();
-    let p = proxy(nats.clone());
+const UPDATE_SUBJECT: &str = "acp.v1.session.s1.client.session.update";
 
-    let notif = SessionNotification::new(
+fn hello() -> SessionNotification {
+    SessionNotification::new(
         "s1",
         SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from("hello"))),
-    );
-    let result = p.session_notification(notif).await;
+    )
+}
 
-    assert!(result.is_ok());
-    assert_eq!(
-        nats.published_messages(),
-        vec!["acp.v1.session.s1.client.session.update"]
+fn message_id(headers: &async_nats::HeaderMap) -> String {
+    headers
+        .get(async_nats::header::NATS_MESSAGE_ID)
+        .expect("a stored update carries a message id")
+        .to_string()
+}
+
+#[tokio::test]
+async fn session_notification_is_stored_in_the_stream_and_waits_for_its_acknowledgement() {
+    let nats = AdvancedMockNatsClient::new();
+    nats.set_response(UPDATE_SUBJECT, r#"{"stream":"ACP_CLIENT_OPS","seq":7}"#.into());
+
+    proxy(nats.clone()).session_notification(hello()).await.expect("stored");
+
+    let requests = nats.requested_headers();
+    assert_eq!(requests.len(), 1);
+    assert!(!message_id(&requests[0]).is_empty());
+    assert!(
+        nats.published_messages().is_empty(),
+        "it is not also published to core NATS"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_notification_sent_again_after_a_lost_acknowledgement_keeps_its_message_id() {
+    let nats = AdvancedMockNatsClient::new();
+    nats.set_response(UPDATE_SUBJECT, r#"{"stream":"ACP_CLIENT_OPS","seq":7}"#.into());
+    nats.fail_next_request();
+
+    proxy(nats.clone()).session_notification(hello()).await.expect("stored");
+
+    let ids: Vec<String> = nats.requested_headers().iter().map(message_id).collect();
+    assert_eq!(ids.len(), 2, "one failed try, then the one that was stored");
+    assert_eq!(ids[0], ids[1], "the stream stores the two tries once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_notification_the_stream_keeps_refusing_fails_at_the_proxy_timeout() {
+    let nats = AdvancedMockNatsClient::new();
+    nats.set_response(
+        UPDATE_SUBJECT,
+        r#"{"error":{"code":503,"err_code":10077,"description":"stream store failed"}}"#.into(),
+    );
+
+    let error = proxy(nats.clone())
+        .session_notification(hello())
+        .await
+        .expect_err("never stored");
+
+    assert_eq!(error.code, ErrorCode::INTERNAL_ERROR, "{error}");
+    assert!(nats.requested_headers().len() > 1, "it tried again before giving up");
 }
 
 #[tokio::test]
@@ -183,18 +227,24 @@ async fn elicitation_create_publishes_to_correct_subject() {
 }
 
 #[tokio::test]
-async fn elicitation_complete_publishes_to_correct_subject() {
+async fn elicitation_complete_is_stored_in_the_stream() {
     let nats = AdvancedMockNatsClient::new();
-    let p = proxy(nats.clone());
+    nats.set_response(
+        "acp.v1.session.s1.client.elicitation.complete",
+        r#"{"stream":"ACP_CLIENT_OPS","seq":3}"#.into(),
+    );
 
-    let result = p
+    proxy(nats.clone())
         .elicitation_complete(CompleteElicitationNotification::new("elicitation-1"))
-        .await;
+        .await
+        .expect("stored");
 
-    assert!(result.is_ok());
-    assert_eq!(
-        nats.published_messages(),
-        vec!["acp.v1.session.s1.client.elicitation.complete"]
+    let requests = nats.requested_headers();
+    assert_eq!(requests.len(), 1);
+    assert!(!message_id(&requests[0]).is_empty());
+    assert!(
+        nats.published_messages().is_empty(),
+        "it is not also published to core NATS"
     );
 }
 

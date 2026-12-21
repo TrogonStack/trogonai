@@ -129,6 +129,7 @@ async fn search_returns_matches() -> TestResult {
     let (client, _) = client_for(&FileOpResponse::SearchResults {
         matches: vec![found.clone()],
         truncated: FileResultTruncation::Complete,
+        skipped: vec![],
         files_scanned: 7,
     })?;
     let op = FileOp::Search {

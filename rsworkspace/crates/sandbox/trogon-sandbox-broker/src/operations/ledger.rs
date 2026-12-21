@@ -18,12 +18,20 @@ use super::operations_error::OperationsError;
 use super::versioned::Versioned;
 use crate::image_labels::operation_kind;
 
+/// Whether two owner ids, `{replica}/{process}`, name the same replica.
+fn same_replica(a: &str, b: &str) -> bool {
+    let replica = |owner: &str| owner.rsplit_once('/').map(|(replica, _)| replica.to_owned());
+    replica(a).is_some_and(|ours| replica(b) == Some(ours))
+}
+
 pub struct Operations {
     pub(super) store: Arc<dyn OperationStore>,
     pub(super) owner: String,
 }
 
 impl Operations {
+    /// `owner` is `{replica}/{process}`: a replica keeps its part across
+    /// restarts, so startup recovery can tell its own earlier claims apart.
     pub fn new(store: Arc<dyn OperationStore>, owner: impl Into<String>) -> Self {
         Self {
             store,
@@ -232,11 +240,14 @@ impl Operations {
 
     /// Whether a record can be taken: queued, or running under a claim that no
     /// driver in this process holds. `is_driven_here` says whether one does.
+    /// Another owner's claim is taken once it stops renewing, or, while this
+    /// process `recovering` at startup, when an earlier process of the same
+    /// replica held it: that process is gone, while another replica's may not be.
     pub fn is_reclaimable(
         &self,
         record: &OperationRecord,
         now: SystemTime,
-        foreign_claims_are_stale: bool,
+        recovering: bool,
         is_driven_here: bool,
     ) -> bool {
         match record.state {
@@ -245,7 +256,7 @@ impl Operations {
                 None => true,
                 Some(claim) if claim.owner == self.owner => !is_driven_here,
                 Some(claim) => {
-                    foreign_claims_are_stale
+                    (recovering && same_replica(&claim.owner, &self.owner))
                         || now
                             .duration_since(claim.renewed_at)
                             .is_ok_and(|age| age >= STALE_CLAIM_AFTER)
@@ -253,6 +264,16 @@ impl Operations {
             },
             _ => false,
         }
+    }
+
+    /// Whether `token` holds the claim on `record`, a running one: the check
+    /// every write under a claim makes.
+    pub(super) fn held_by(&self, record: &OperationRecord, token: &ClaimToken) -> bool {
+        record.state == OperationState::Running
+            && record
+                .claim
+                .as_ref()
+                .is_some_and(|c| c.owner == self.owner && c.generation == token.generation)
     }
 
     /// Takes the operation as running under the next generation. `None` when

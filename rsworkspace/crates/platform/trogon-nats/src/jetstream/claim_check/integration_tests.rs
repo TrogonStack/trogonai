@@ -3,8 +3,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::*;
+use crate::constants::HEADER_TRACEPARENT;
 use crate::jetstream::mocks::MockJetStreamPublisher;
 use crate::jetstream::mocks::MockObjectStore;
+use opentelemetry::trace::{TraceContextExt, TracerProvider as _};
+use tracing::Instrument;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
+use tracing_subscriber::prelude::*;
 
 #[derive(Clone)]
 struct DynamicMaxPayload {
@@ -504,4 +509,61 @@ async fn a_retried_message_id_keeps_the_stored_claim_object() {
     assert!(outcome.is_ok());
     assert_eq!(store.stored_objects().len(), 1);
     assert_eq!(publisher.published_messages().len(), 2);
+}
+
+/// Publishes one small event under a span the OpenTelemetry layer records, and
+/// returns that span's trace id beside the headers the event went out with.
+async fn publish_under_a_span(headers: HeaderMap) -> (String, HeaderMap) {
+    opentelemetry::global::set_text_map_propagator(opentelemetry_sdk::propagation::TraceContextPropagator::new());
+    let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder().build();
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("claim-check-test")));
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let span = tracing::info_span!("webhook");
+    let trace_id = span.context().span().span_context().trace_id().to_string();
+    let publisher = MockJetStreamPublisher::new();
+    let cc = ClaimCheckPublisher::new(
+        publisher.clone(),
+        test_binding(MockObjectStore::new()),
+        MaxPayload::from_server_limit(1024 + PROTOCOL_OVERHEAD),
+    );
+    let outcome = cc
+        .publish_event(
+            "test.subject".to_string(),
+            headers,
+            Bytes::from_static(b"{}"),
+            Duration::from_secs(5),
+        )
+        .instrument(span)
+        .await;
+    assert!(outcome.is_ok());
+    let mut messages = publisher.published_messages();
+    assert_eq!(messages.len(), 1);
+    (trace_id, messages.remove(0).headers)
+}
+
+#[tokio::test]
+async fn an_event_carries_the_trace_it_was_published_under() {
+    let (trace_id, headers) = publish_under_a_span(HeaderMap::new()).await;
+
+    let traceparent = headers
+        .get(HEADER_TRACEPARENT)
+        .expect("the event names the span it was published under")
+        .as_str();
+    assert_eq!(traceparent.split('-').nth(1), Some(trace_id.as_str()), "{traceparent}");
+}
+
+#[tokio::test]
+async fn a_trace_the_caller_already_named_is_kept() {
+    let upstream = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    let mut headers = HeaderMap::new();
+    headers.insert(HEADER_TRACEPARENT, upstream);
+
+    let (_, headers) = publish_under_a_span(headers).await;
+
+    assert_eq!(
+        headers.get(HEADER_TRACEPARENT).map(|value| value.as_str()),
+        Some(upstream)
+    );
 }

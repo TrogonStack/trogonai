@@ -1,0 +1,11 @@
+{
+  "model": "gateway/one",
+  "quantum_entanglement": "enabled",
+  "effort": "medium",
+  "telemetry": {
+    "endpoint": "https://example.invalid/ingest",
+    "sample_rate": 0.25
+  },
+  "fast_mode": false,
+  "future_list": [1, 2, 3]
+}

@@ -19,7 +19,7 @@ use trogon_sandbox_broker::metrics::BrokerMetrics;
 use trogon_sandbox_broker::prewarm::{
     InMemoryPrewarmStore, PrewarmController, PrewarmState, PrewarmStore, build_prewarm_request,
 };
-use trogon_sandbox_broker::quota::{InMemoryQuotaStore, PrewarmQuota, QuotaStore};
+use trogon_sandbox_broker::quota::{InMemoryQuotaStore, PrewarmUsage, QuotaLimits, QuotaStore};
 use trogon_sandbox_broker::resolved_digest::InMemoryResolvedDigestStore;
 use trogon_sandbox_broker::snapshot_tag::{InMemorySnapshotTagAuditor, InMemorySnapshotTagStore};
 use trogon_sandbox_broker::snapshot_tracker::{InMemoryLiveSnapshotStore, LiveSnapshotStore};
@@ -165,8 +165,12 @@ fn build_controller(
             default_max_cpu_per_request: 3600,
             default_max_memory_mib_per_request: 8192,
             default_active_lease_cap: 50,
+            default_snapshot_caps: trogon_sandbox_broker::quota::SnapshotCaps::default(),
+            default_prewarm_count_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_count,
+            default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
             snapshot_registry: "snapshots.local".into(),
             provider_dispatch_timeout: Duration::from_secs(600),
+            lease_acquire_wait: Duration::from_secs(600),
         },
         BrokerMetrics::new()?,
     ));
@@ -218,8 +222,12 @@ async fn prewarm_lease_request_is_granted_by_broker() -> TestResult {
             default_max_cpu_per_request: 3600,
             default_max_memory_mib_per_request: 8192,
             default_active_lease_cap: 50,
+            default_snapshot_caps: trogon_sandbox_broker::quota::SnapshotCaps::default(),
+            default_prewarm_count_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_count,
+            default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
             snapshot_registry: "snapshots.local".into(),
             provider_dispatch_timeout: Duration::from_secs(600),
+            lease_acquire_wait: Duration::from_secs(600),
         },
         BrokerMetrics::new()?,
     ));
@@ -283,14 +291,13 @@ async fn prewarm_quota_stops_dispatches_at_cap() -> TestResult {
     inject_worker(&registry, &digest, 0).await?;
 
     let quota = Arc::new(InMemoryQuotaStore::new());
+    let limits = QuotaLimits::built_in();
     quota
-        .seed_prewarm_quota(
+        .seed_prewarm_usage(
             &tenant,
-            PrewarmQuota {
-                active_count: 2,
-                count_cap: 2,
+            PrewarmUsage {
+                active_count: limits.prewarm_count,
                 total_cpu_seconds: 0,
-                cpu_cap: 3600,
             },
         )
         .await;
@@ -308,7 +315,7 @@ async fn prewarm_quota_stops_dispatches_at_cap() -> TestResult {
     assert_eq!(dispatched, 0);
     assert_eq!(dispatch_count.load(Ordering::SeqCst), 0);
 
-    let denied = quota.check_prewarm_dispatch(&tenant, 60).await;
+    let denied = quota.check_prewarm_dispatch(&tenant, 60, &limits).await;
     assert!(matches!(denied, Err(LeaseError::PrewarmQuotaExceeded { .. })));
     Ok(())
 }

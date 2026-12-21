@@ -80,7 +80,7 @@ jobs:
           install-args: rust github:nats-io/nats-server
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-sandbox-conformance-docker
           workspaces: rsworkspace -> target
@@ -116,7 +116,7 @@ jobs:
           install-args: rust github:nats-io/nats-server
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-sandbox-conformance-subprocess
           workspaces: rsworkspace -> target
@@ -128,8 +128,12 @@ jobs:
       - name: Run the suite against the subprocess worker
         run: mise run --skip-tools github:workflows:ci-sandbox-conformance:run
 
-  benches:
-    name: Sandbox benches build
+  # The subprocess worker's tests that run real bubblewrap. The job installs
+  # bubblewrap and lifts the AppArmor restriction on user namespaces, then runs
+  # with TROGONAI_REQUIRE_BWRAP=1 so a missing or unusable bwrap, python3 or
+  # curl fails the run instead of skipping the tests (#3236).
+  bubblewrap:
+    name: Real-bubblewrap tests (subprocess worker)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -143,11 +147,42 @@ jobs:
           install-args: rust
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-sandbox-conformance-bubblewrap
+          workspaces: rsworkspace -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Run the real-bubblewrap tests
+        run: mise run --skip-tools github:workflows:ci-sandbox-conformance:bwrap-tests
+
+  benches:
+    name: Sandbox benches build
+    # Trusted runs send this build straight to the sunny-go self-hosted
+    # runners, where it waits for a slot instead of in the organization's
+    # hosted queue, the bottleneck on the Free plan. The docker worker suite
+    # drives a real daemon and has only run on hosted runners, and the
+    # subprocess suite needs the user namespaces bubblewrap uses, which a slot
+    # has not been shown to allow, so both stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-sandbox-conformance-benches
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Hosted runs only: the repository's cache budget is full (#3726).
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build the benches
         run: mise run --skip-tools github:workflows:ci-sandbox-conformance:benches

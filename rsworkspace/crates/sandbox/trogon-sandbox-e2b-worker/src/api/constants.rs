@@ -31,3 +31,16 @@ pub(crate) const READY_BUILD_STATUS: &str = "ready";
 
 /// HTTP status reported for an id that cannot be placed in a request path.
 pub(crate) const INVALID_ID_STATUS: u16 = 400;
+
+/// Sandbox states a metadata lookup covers. A pausing sandbox is listed as paused.
+pub(crate) const LISTED_STATES: &str = "running,paused";
+
+/// How many sandboxes one list page asks for: the most E2B hands out per page.
+pub(crate) const LIST_PAGE_LIMIT: u32 = 100;
+
+/// How many pages a metadata lookup follows before it gives up. One attempt matches only a few sandboxes, so the cap
+/// exists only so a cursor that never ends cannot loop forever.
+pub(crate) const MAX_LIST_PAGES: usize = 10;
+
+/// Response header that carries the cursor of the next list page.
+pub(crate) const NEXT_TOKEN_HEADER: &str = "x-next-token";

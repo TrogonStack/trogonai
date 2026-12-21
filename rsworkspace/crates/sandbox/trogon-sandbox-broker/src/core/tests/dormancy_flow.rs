@@ -95,10 +95,6 @@ fn wake_req(tenant: &TenantId, lease_id: &LeaseId) -> WakeLeaseRequest {
     }
 }
 
-async fn stored(core: &BrokerCore, lease_id: &LeaseId) -> Result<LeaseRecord, Box<dyn Error>> {
-    Ok(core.active_leases.get(lease_id).await?.ok_or("lease record missing")?)
-}
-
 #[tokio::test]
 async fn suspend_then_wake_round_trips_at_each_level() -> TestResult {
     for (capability, level) in [
@@ -484,16 +480,6 @@ fn read_req(lease_id: &LeaseId) -> ReadFileRequest {
     }
 }
 
-async fn settle_to_running(core: &BrokerCore, lease_id: &LeaseId) -> TestResult {
-    for _ in 0..200 {
-        if stored(core, lease_id).await?.status == LeaseStatus::Running {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    Err(format!("the wake did not finish: {:?}", stored(core, lease_id).await?.status).into())
-}
-
 async fn assert_wake_on_access(core: BrokerCore, bus: Arc<DormancyBus>) -> TestResult {
     let tenant = TenantId::new("acme")?;
     let lease_id = running_lease_in(&core, &tenant, "wake-on-access").await?;
@@ -536,7 +522,10 @@ async fn a_verb_on_a_suspended_lease_starts_one_wake_and_answers_waking() -> Tes
 async fn wake_on_access_is_one_durable_operation_when_the_store_exists() -> TestResult {
     let (core, bus) = core_offering(DormancyCapability::SUSPEND_MEMORY).await?;
     let store = op_store();
-    let core = core.with_operations(Arc::new(crate::operations::Operations::new(store.clone(), "broker-a")));
+    let core = core.with_operations(Arc::new(crate::operations::Operations::new(
+        store.clone(),
+        "broker-a/1",
+    )));
     assert_wake_on_access(core, bus).await?;
     let operations = crate::operations::Operations::new(store, "reader");
     assert!(operations.list_active().await?.is_empty());

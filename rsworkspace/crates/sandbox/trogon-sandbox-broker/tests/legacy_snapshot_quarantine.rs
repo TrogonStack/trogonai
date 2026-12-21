@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use async_nats::jetstream;
 use chrono::{Datelike, Utc};
-use trogon_sandbox_broker::quota::{NatsKvQuotaStore, QuotaRecord, QuotaStore, SnapshotQuota, quota_kv_key_for_month};
+use trogon_sandbox_broker::quota::{
+    NatsKvQuotaStore, QuotaRecord, QuotaStore, SnapshotCaps, SnapshotUsage, quota_kv_key_for_month,
+};
 use trogon_sandbox_broker::snapshot_tracker::{InMemoryLiveSnapshotStore, account_snapshot_published};
 use trogon_sandbox_contract::SnapshotReceipt;
 use trogon_sandbox_contract::{
@@ -61,22 +63,19 @@ async fn refused_legacy_usage_survives_monthly_expiry_and_fresh_broker_handles()
         .accepted()?;
     store.seal(&reservation).await.accepted()?;
     let event = store.publication(&reservation).await.accepted()?;
-    let mut legacy = QuotaRecord::new(3600, 7200);
-    legacy.snapshot = SnapshotQuota::new(7, 7_000);
-    legacy.snapshot.count_used = 2;
-    legacy.snapshot.bytes_used = 1_000;
+    let legacy = QuotaRecord {
+        snapshot: SnapshotUsage {
+            count_used: 2,
+            bytes_used: 1_000,
+        },
+        ..QuotaRecord::default()
+    };
     let now = Utc::now();
     let key = quota_kv_key_for_month(&tenant, now.year(), now.month());
     original.kv.put(&key, serde_json::to_vec(&legacy)?.into()).await?;
     let live = InMemoryLiveSnapshotStore::new();
     assert!(matches!(
-        account_snapshot_published(
-            live.as_ref(),
-            original.as_ref(),
-            SnapshotQuota::new(100, 1_000_000),
-            &event
-        )
-        .await,
+        account_snapshot_published(live.as_ref(), original.as_ref(), &event, SnapshotCaps::default()).await,
         SnapshotAccountingResponse::Refused {
             reason: SnapshotAccountingRefusal::LegacyUnconfirmed
         }
@@ -96,13 +95,7 @@ async fn refused_legacy_usage_survives_monthly_expiry_and_fresh_broker_handles()
     drop(store);
     drop(original);
     let reopened = quota_handle(server.fresh_client().await).await?;
-    let response = account_snapshot_published(
-        live.as_ref(),
-        reopened.as_ref(),
-        SnapshotQuota::new(100, 1_000_000),
-        &event,
-    )
-    .await;
+    let response = account_snapshot_published(live.as_ref(), reopened.as_ref(), &event, SnapshotCaps::default()).await;
     assert!(
         matches!(
             response,
@@ -113,18 +106,10 @@ async fn refused_legacy_usage_survives_monthly_expiry_and_fresh_broker_handles()
         "expiry and fresh broker handles must not erase an observed unresolved legacy charge or admit defaults: {response:?}"
     );
     let preserved = reopened
-        .legacy_snapshot_quota(&tenant)
+        .legacy_snapshot_usage(&tenant)
         .await?
-        .ok_or("no legacy quota")?;
-    assert_eq!(
-        (
-            preserved.count_used,
-            preserved.bytes_used,
-            preserved.count_cap,
-            preserved.bytes_cap
-        ),
-        (2, 1_000, 7, 7_000)
-    );
+        .ok_or("no legacy usage")?;
+    assert_eq!((preserved.count_used, preserved.bytes_used), (2, 1_000));
     assert!(
         reopened.quota_record(&tenant).await.is_err(),
         "unconfirmed legacy usage cannot become an ordinary default quota record"

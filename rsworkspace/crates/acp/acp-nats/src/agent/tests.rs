@@ -89,3 +89,24 @@ async fn ext_notification_returns_ok_even_when_publish_fails() {
             .is_ok()
     );
 }
+
+// Each method's own tests.
+mod authenticate_tests;
+mod cancel_tests;
+mod close_session_tests;
+mod delete_session_tests;
+mod ext_method_tests;
+mod ext_notification_tests;
+mod fork_session_tests;
+mod initialize_tests;
+mod list_sessions_tests;
+mod load_session_tests;
+mod logout_tests;
+mod new_session_tests;
+mod prompt_tests;
+mod providers_disable_tests;
+mod providers_list_tests;
+mod providers_set_tests;
+mod resume_session_tests;
+mod set_session_config_option_tests;
+mod set_session_mode_tests;

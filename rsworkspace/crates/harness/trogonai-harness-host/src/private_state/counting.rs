@@ -9,13 +9,12 @@
 //! in, for a host that cannot say.
 
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::{HostFailure, LeafName, Mode, Opened, PrivateDirHandle, PrivateFileHandle, Stat};
+use super::{HostFailureError, LeafName, Mode, Opened, PrivateDirHandle, PrivateFileHandle, Stat};
 
 /// How many files were opened.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,6 +60,7 @@ struct Shared {
     read: AtomicU64,
     hide_device: bool,
     on_open: Mutex<Option<OpenHook>>,
+    named: Mutex<Vec<OpenedPath>>,
 }
 
 impl Shared {
@@ -70,6 +70,13 @@ impl Shared {
         if let Some(hook) = hook.as_mut() {
             hook(path);
         }
+    }
+
+    fn naming(&self, path: OpenedPath) {
+        self.named
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(path);
     }
 
     fn stat(&self, mut stat: Stat) -> Stat {
@@ -119,6 +126,7 @@ impl CountingPrivateDir {
                 read: AtomicU64::new(0),
                 hide_device,
                 on_open: Mutex::new(None),
+                named: Mutex::new(Vec::new()),
             }),
             path: OpenedPath(String::new()),
         })
@@ -133,10 +141,29 @@ impl CountingPrivateDir {
         }
     }
 
+    /// Every child described by name through this directory and everything under
+    /// it, in order, one entry per [`PrivateDirHandle::stat_child`] call.
+    ///
+    /// A stat is not an open, so it is not in [`Self::tally`]; a reader that
+    /// promises one look at a file is held to it here.
+    #[must_use]
+    pub fn named_stats(&self) -> Vec<OpenedPath> {
+        self.shared
+            .named
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// Starts counting again from zero.
     pub fn reset(&self) {
         self.shared.opened.store(0, Ordering::Relaxed);
         self.shared.read.store(0, Ordering::Relaxed);
+        self.shared
+            .named
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     /// Runs `hook` just before each file under this directory is opened.
@@ -167,8 +194,8 @@ impl CountingPrivateDir {
 
     fn opened_file(
         &self,
-        opened: Result<Option<Box<dyn PrivateFileHandle>>, HostFailure>,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+        opened: Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError>,
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         Ok(opened?.map(|file| self.child_file(file)))
     }
 
@@ -191,39 +218,39 @@ impl CountingFile {
 
 #[async_trait]
 impl PrivateFileHandle for CountingFile {
-    async fn stat(&self) -> Result<Stat, HostFailure> {
+    async fn stat(&self) -> Result<Stat, HostFailureError> {
         Ok(self.shared.stat(self.inner.stat().await?))
     }
 
-    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailure> {
+    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailureError> {
         self.inner.set_permissions(mode).await
     }
 
-    async fn read_all(&self, limit: usize) -> Result<Vec<u8>, HostFailure> {
+    async fn read_all(&self, limit: usize) -> Result<Vec<u8>, HostFailureError> {
         Ok(self.counted(self.inner.read_all(limit).await?))
     }
 
-    async fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, HostFailure> {
+    async fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, HostFailureError> {
         Ok(self.counted(self.inner.read_range(offset, len).await?))
     }
 
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), HostFailure> {
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), HostFailureError> {
         self.inner.write_all(bytes).await
     }
 
-    async fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), HostFailure> {
+    async fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), HostFailureError> {
         self.inner.write_at(offset, bytes).await
     }
 
-    async fn set_length(&mut self, length: u64) -> Result<(), HostFailure> {
+    async fn set_length(&mut self, length: u64) -> Result<(), HostFailureError> {
         self.inner.set_length(length).await
     }
 
-    async fn sync(&self) -> Result<(), HostFailure> {
+    async fn sync(&self) -> Result<(), HostFailureError> {
         self.inner.sync().await
     }
 
-    async fn try_lock(&self) -> Result<bool, HostFailure> {
+    async fn try_lock(&self) -> Result<bool, HostFailureError> {
         self.inner.try_lock().await
     }
 
@@ -234,19 +261,24 @@ impl PrivateFileHandle for CountingFile {
 
 #[async_trait]
 impl PrivateDirHandle for CountingPrivateDir {
-    async fn stat(&self) -> Result<Stat, HostFailure> {
+    fn wrapped_dir(&self) -> Option<&dyn PrivateDirHandle> {
+        Some(self.inner.as_ref())
+    }
+
+    async fn stat(&self) -> Result<Stat, HostFailureError> {
         Ok(self.shared.stat(self.inner.stat().await?))
     }
 
-    async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailure> {
+    async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailureError> {
+        self.shared.naming(self.path.child(name));
         Ok(self.inner.stat_child(name).await?.map(|stat| self.shared.stat(stat)))
     }
 
-    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailure> {
+    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailureError> {
         self.inner.set_permissions(mode).await
     }
 
-    async fn sync(&self) -> Result<(), HostFailure> {
+    async fn sync(&self) -> Result<(), HostFailureError> {
         self.inner.sync().await
     }
 
@@ -254,7 +286,7 @@ impl PrivateDirHandle for CountingPrivateDir {
         &self,
         name: &LeafName,
         mode: Mode,
-    ) -> Result<Opened<Arc<dyn PrivateDirHandle>>, HostFailure> {
+    ) -> Result<Opened<Arc<dyn PrivateDirHandle>>, HostFailureError> {
         Ok(match self.inner.open_or_create_child_dir(name, mode).await? {
             Opened::Existing(dir) => Opened::Existing(self.child_dir(name, dir)),
             Opened::Created(dir) => Opened::Created(self.child_dir(name, dir)),
@@ -265,7 +297,7 @@ impl PrivateDirHandle for CountingPrivateDir {
         &self,
         name: &LeafName,
         mode: Mode,
-    ) -> Result<Opened<Box<dyn PrivateFileHandle>>, HostFailure> {
+    ) -> Result<Opened<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.before_open(name);
         Ok(match self.inner.open_or_create_child_file(name, mode).await? {
             Opened::Existing(file) => Opened::Existing(self.child_file(file)),
@@ -273,11 +305,11 @@ impl PrivateDirHandle for CountingPrivateDir {
         })
     }
 
-    async fn children(&self) -> Result<Vec<LeafName>, HostFailure> {
+    async fn children(&self) -> Result<Vec<LeafName>, HostFailureError> {
         self.inner.children().await
     }
 
-    async fn open_child_dir(&self, name: &LeafName) -> Result<Option<Arc<dyn PrivateDirHandle>>, HostFailure> {
+    async fn open_child_dir(&self, name: &LeafName) -> Result<Option<Arc<dyn PrivateDirHandle>>, HostFailureError> {
         Ok(self
             .inner
             .open_child_dir(name)
@@ -285,7 +317,7 @@ impl PrivateDirHandle for CountingPrivateDir {
             .map(|dir| self.child_dir(name, dir)))
     }
 
-    async fn open_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    async fn open_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.before_open(name);
         let opened = self.inner.open_child_file(name).await;
         self.opened_file(opened)
@@ -294,13 +326,16 @@ impl PrivateDirHandle for CountingPrivateDir {
     async fn open_existing_child_file(
         &self,
         name: &LeafName,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.before_open(name);
         let opened = self.inner.open_existing_child_file(name).await;
         self.opened_file(opened)
     }
 
-    async fn open_linked_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    async fn open_linked_child_file(
+        &self,
+        name: &LeafName,
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.before_open(name);
         let opened = self.inner.open_linked_child_file(name).await;
         self.opened_file(opened)
@@ -309,7 +344,7 @@ impl PrivateDirHandle for CountingPrivateDir {
     async fn open_existing_linked_child_file(
         &self,
         name: &LeafName,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure> {
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError> {
         self.before_open(name);
         let opened = self.inner.open_existing_linked_child_file(name).await;
         self.opened_file(opened)
@@ -319,17 +354,17 @@ impl PrivateDirHandle for CountingPrivateDir {
         &self,
         base: &LeafName,
         mode: Mode,
-    ) -> Result<(LeafName, Box<dyn PrivateFileHandle>), HostFailure> {
+    ) -> Result<(LeafName, Box<dyn PrivateFileHandle>), HostFailureError> {
         self.before_open(base);
         let (name, file) = self.inner.create_temp_child(base, mode).await?;
         Ok((name, self.child_file(file)))
     }
 
-    async fn rename_child(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailure> {
+    async fn rename_child(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailureError> {
         self.inner.rename_child(from, to).await
     }
 
-    async fn rename_child_exclusive(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailure> {
+    async fn rename_child_exclusive(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailureError> {
         self.inner.rename_child_exclusive(from, to).await
     }
 
@@ -338,102 +373,14 @@ impl PrivateDirHandle for CountingPrivateDir {
         from: &LeafName,
         into: &dyn PrivateDirHandle,
         to: &LeafName,
-    ) -> Result<(), HostFailure> {
-        match (into as &dyn Any).downcast_ref::<Self>() {
-            Some(wrapped) => self.inner.rename_child_into(from, wrapped.inner.as_ref(), to).await,
-            None => self.inner.rename_child_into(from, into, to).await,
-        }
+    ) -> Result<(), HostFailureError> {
+        self.inner.rename_child_into(from, into, to).await
     }
 
-    async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailure> {
+    async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailureError> {
         self.inner.remove_child(name).await
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use futures_executor::block_on;
-
-    use super::super::memory::MemoryPrivateDir;
-    use super::*;
-
-    fn leaf(name: &str) -> LeafName {
-        LeafName::new(name).expect("a leaf name")
-    }
-
-    #[test]
-    fn every_byte_read_at_any_depth_is_counted() {
-        let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        root.put_dir("a", Mode::PRIVATE_DIR)
-            .put_file("b.json", b"0123456789".to_vec(), Mode::PRIVATE_FILE);
-        let counting = CountingPrivateDir::wrap(root);
-
-        let dir = block_on(counting.open_child_dir(&leaf("a")))
-            .expect("opens")
-            .expect("is there");
-        let file = block_on(dir.open_child_file(&leaf("b.json")))
-            .expect("opens")
-            .expect("is there");
-        block_on(file.read_range(2, 3)).expect("reads");
-        block_on(file.read_all(64)).expect("reads");
-
-        assert_eq!(
-            counting.tally(),
-            ReadTally {
-                opened: FilesOpened(1),
-                read: BytesRead(13),
-            }
-        );
-    }
-
-    #[test]
-    fn the_hook_sees_where_each_file_is_opened() {
-        let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        root.put_dir("a", Mode::PRIVATE_DIR)
-            .put_file("b.json", Vec::new(), Mode::PRIVATE_FILE);
-        let counting = CountingPrivateDir::wrap(root);
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&seen);
-        counting.on_open(move |path| sink.lock().expect("a lock").push(path.clone()));
-
-        let dir = block_on(counting.open_child_dir(&leaf("a")))
-            .expect("opens")
-            .expect("is there");
-        block_on(dir.open_child_file(&leaf("b.json"))).expect("opens");
-
-        assert_eq!(*seen.lock().expect("a lock"), vec![OpenedPath("a/b.json".to_owned())]);
-    }
-
-    #[test]
-    fn a_hidden_device_reads_as_zero_everywhere() {
-        let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        root.put_file("b.json", Vec::new(), Mode::PRIVATE_FILE);
-        let counting = CountingPrivateDir::wrap_without_device(root);
-
-        let child = block_on(counting.stat_child(&leaf("b.json")))
-            .expect("stats")
-            .expect("is there");
-
-        assert_eq!(child.device, 0);
-        assert_eq!(block_on(counting.stat()).expect("stats").device, 0);
-    }
-
-    #[test]
-    fn a_move_between_two_wrapped_directories_reaches_the_host() {
-        let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        root.put_dir("from", Mode::PRIVATE_DIR)
-            .put_file("x", b"x".to_vec(), Mode::PRIVATE_FILE);
-        root.put_dir("to", Mode::PRIVATE_DIR);
-        let counting = CountingPrivateDir::wrap(root.clone());
-        let from = block_on(counting.open_child_dir(&leaf("from")))
-            .expect("opens")
-            .expect("is there");
-        let to = block_on(counting.open_child_dir(&leaf("to")))
-            .expect("opens")
-            .expect("is there");
-
-        block_on(from.rename_child_into(&leaf("x"), to.as_ref(), &leaf("y"))).expect("moves");
-
-        assert_eq!(root.dir("to").expect("is there").read("y"), Some(b"x".to_vec()));
-    }
-}
+mod tests;

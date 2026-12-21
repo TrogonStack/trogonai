@@ -721,6 +721,8 @@ pub enum ToolOutcomeKind {
     Failed,
     /// It was never run, and the model was told so.
     Deferred,
+    /// It was dispatched and may have run, but how it ended is not known.
+    Unknown,
 }
 
 #[cfg(test)]

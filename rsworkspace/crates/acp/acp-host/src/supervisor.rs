@@ -185,7 +185,7 @@ async fn initialize_relaunched(
 /// toward the backoff.
 ///
 /// Whether a session survives a relaunch depends on the agent. One that keeps
-/// sessions on disk (fx does) reloads it when the client sends `session/load`;
+/// sessions on disk (trogonai-agent does) reloads it when the client sends `session/load`;
 /// one that keeps them only in memory has never heard of the old id, so the
 /// client's next call on it fails and the client opens a fresh session.
 pub async fn supervise<L, C, S, F, E>(

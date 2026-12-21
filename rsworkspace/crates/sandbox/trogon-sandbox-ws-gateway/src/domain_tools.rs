@@ -13,9 +13,12 @@ pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Resu
     let first = ctx.backend.get_sandbox_domain(ctx.api_key(), &lease_id, port).await?;
     let resolved = match wait_ms.filter(|wait| *wait > 0) {
         Some(wait) => {
-            wait_until_answering(first, wait, || {
-                ctx.backend.get_sandbox_domain(ctx.api_key(), &lease_id, port)
-            })
+            wait_until_answering(
+                first,
+                wait,
+                || super::routed_preview::port_answers(ctx, &lease_id, port),
+                || ctx.backend.get_sandbox_domain(ctx.api_key(), &lease_id, port),
+            )
             .await?
         }
         None => first,
@@ -25,6 +28,9 @@ pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Resu
             preview
                 .decorate(&ctx.session, ctx.sessions.as_ref(), &lease_id, port, resolved)
                 .await?
+        }
+        None if resolved == trogon_sandbox_contract::GetSandboxDomainResponse::BrokerRouted => {
+            trogon_sandbox_contract::GetSandboxDomainResponse::Unsupported
         }
         None => resolved,
     };

@@ -10,7 +10,7 @@ use std::error::Error;
 
 use support::entity::run_entity_checks;
 use support::memory::memory_target;
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_broker::entity_store::SandboxEntityMode;
 use trogon_sandbox_conformance::{CheckFailureError, SuiteFailureError, assert_conforms, run_suite, signer_from_env};
 use trogon_sandbox_memory_worker::{MemoryWorker, MemoryWorkerConfig};
@@ -46,7 +46,7 @@ fn a_require_mode_worker_conforms_only_to_a_signing_suite() -> Result<(), Box<dy
 }
 
 async fn require_mode() -> Result<(), Box<dyn Error>> {
-    let server = CoreTestServer::start().await;
+    let server = JetStreamTestServer::start().await;
     let client = async_nats::connect(server.address()).await?;
     let worker = MemoryWorker::start(client.clone(), MemoryWorkerConfig::default()).await?;
 

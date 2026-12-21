@@ -129,6 +129,43 @@ impl Assignments {
         Ok(updated(revision)?.map(|_| next))
     }
 
+    /// Journal the request before its HTTP future can be polled. Return the clean record
+    /// paired with the new revision so only this caller can restore it.
+    pub(crate) async fn begin_transition(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        sandbox_id: &str,
+        action: trogon_sandbox_contract::FreezeAction,
+    ) -> Result<Stored, AssignmentsError> {
+        let mut stored = self.stored(identity).await?.ok_or(AssignmentsError::LacksOwnership)?;
+        if stored.assignment.sandbox_id.as_deref() != Some(sandbox_id) {
+            return Err(AssignmentsError::NativeIdentityChanged);
+        }
+        if stored.assignment.transition.is_some() {
+            return Err(AssignmentsError::TransitionPending);
+        }
+        let mut pending = stored.assignment.clone();
+        pending.transition = Some(action);
+        stored.revision = self
+            .storage()
+            .await?
+            .update(key(identity)?, pending.bytes()?, stored.revision)
+            .await?;
+        Ok(stored)
+    }
+
+    pub(crate) async fn finish_transition(&self, stored: Stored) -> Result<(), AssignmentsError> {
+        self.storage()
+            .await?
+            .update(
+                key(&stored.assignment.identity)?,
+                stored.assignment.bytes()?,
+                stored.revision,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Records `sandbox_id` as the native sandbox the assignment holds.
     pub(crate) async fn bind_native(
         &self,

@@ -1,0 +1,440 @@
+//! Signed-in text turns for a host-owned Ready Session. The deployment
+//! selects the Session, driver and Wasm release. No request can name them.
+
+mod client;
+pub use client::{MessagesEndpoint, native_responses_model};
+mod storage;
+pub use storage::SessionStorage;
+
+/// A host callback after native model admission. Only the selected model is
+/// passed to the observer, never the request, credentials or caller identity.
+#[derive(Clone, Copy)]
+pub struct ObserveResponses(pub fn(&str));
+
+/// A short hash for joining a response to the relay ledger, kept in
+/// process-local response extensions. It confers no access to the invocation.
+#[derive(Clone, Copy)]
+pub struct InvocationReference([u8; 8]);
+
+impl InvocationReference {
+    pub fn from_invocation(id: Uuid) -> Self {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&Sha256::digest(id.to_string().as_bytes())[..8]);
+        Self(bytes)
+    }
+
+    pub fn to_hex(self) -> String {
+        hex::encode(self.0)
+    }
+}
+
+use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
+use std::collections::BTreeMap;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use grpc_nats_micro::{ContentType, ServiceFault};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
+use trogon_identity_types::PrincipalKind;
+use trogon_nats::{NatsAuth, NatsConfig, NatsTls};
+use trogon_session_plan::{CombinedLease, ManagedReadyPlanIdentity};
+use trogon_session_store::SessionAdmissionLease;
+use trogon_session_store::{
+    AssistantOutcomeAuthority, AssistantStartAuthority, SessionFactCodec, SessionKey, SessionRuntime,
+    UserMessageAuthority,
+};
+use trogonai_harness_gateway::HostProviderBackend;
+use trogonai_harness_host::clock::Clock;
+use trogonai_harness_session::layout::WorkspaceRoot;
+use trogonai_harness_wasmtime_host::{
+    Capability, HostProviderLease, HostState, NativeHostPolicy, StoreScope,
+    headless::{HeadlessExit, ManagedComponent, ManagedTurn, run_managed_component},
+};
+use trogonai_proto::google::rpc::Code;
+use trogonai_proto::model_access::provider_management::v1alpha1::{
+    RunSessionTurnRequest as Request, RunSessionTurnResponse as Response,
+};
+use uuid::Uuid;
+
+pub use super::settings_rpc::Caller;
+use super::settings_rpc::{self, Operation, SettingsError, fault, unavailable};
+use super::validation::session::{
+    ApprovalLease, ApprovedPrimaryAccess, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRoutes, TurnError,
+    TurnHost, TurnRequest,
+};
+
+fn parse(request: &Request) -> Option<TurnRequest<'_>> {
+    let id = Uuid::parse_str(&request.turn_id).ok()?;
+    if id.is_nil()
+        || id.to_string() != request.turn_id
+        || !(1..=256).contains(&request.parent_node_id.len())
+        || !(1..=256).contains(&request.connection_id.len())
+        || request.connection_id.contains(['.', '*', '>'])
+        || request
+            .connection_id
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        || request.prompt.trim().is_empty()
+        || request.prompt.len() > MAX_TURN_PROMPT_BYTES
+    {
+        return None;
+    }
+    Some(TurnRequest {
+        project: &request.parent_node_id,
+        connection: &request.connection_id,
+        revision: StreamPosition::try_new(request.expected_revision).ok()?,
+        id,
+        text: &request.prompt,
+    })
+}
+
+pub fn valid_request(request: &Request) -> bool {
+    parse(request).is_some()
+}
+
+pub fn matches(request: &Request, response: &Response) -> bool {
+    let supported = response
+        .model
+        .split_once('/')
+        .is_some_and(|(provider, model)| match provider {
+            "bedrock" => model == super::bedrock::MODEL,
+            "anthropic" => super::messages::valid_model(model),
+            "openai" => super::validator::is_dated_model(model),
+            _ => false,
+        });
+    supported
+        && response.model.len() <= 512
+        && response.turn_id == request.turn_id
+        && response.parent_node_id == request.parent_node_id
+        && response.connection_id == request.connection_id
+        && response.expected_revision == request.expected_revision
+        && !response.text.trim().is_empty()
+        && response.text.len() <= 65536
+}
+
+/// The host measures the product at installation and retains its revocation handle.
+pub struct BoundHost {
+    pub component: Arc<ManagedComponent>,
+    pub lease: HostProviderLease,
+    pub clock: Arc<dyn Clock>,
+    pub root: WorkspaceRoot,
+}
+
+impl BoundHost {
+    pub async fn deliver(&self, backend: Arc<dyn HostProviderBackend>, prompt: String) -> Result<(), TurnError> {
+        let state = HostState::with_policy(NativeHostPolicy::default())
+            .with_store_scope(StoreScope::isolated(self.root.clone()))
+            .with_available_capabilities([
+                Capability::ConfigStore,
+                Capability::SessionStore,
+                Capability::PromptHistory,
+                Capability::ResultStore,
+                Capability::ToolCatalog,
+                Capability::WorkspaceInfo,
+            ]);
+        let turn = ManagedTurn {
+            backend,
+            lease: self.lease.clone(),
+            clock: self.clock.clone(),
+            prompt,
+            max_duration: Some(Duration::from_secs(45)),
+        };
+        // Return only the model owner's sealed, confirmed completion. The
+        // guest's stdout and diagnostic stream are not authoritative.
+        let exit = run_managed_component(
+            &self.component,
+            state,
+            turn,
+            &mut std::io::sink(),
+            &mut std::io::sink(),
+            std::future::pending(),
+        )
+        .await;
+        if exit != HeadlessExit::Success {
+            return Err(TurnError::OutcomeUnknown);
+        }
+        Ok(())
+    }
+}
+
+pub struct SessionWorker<S, A, C, E, L> {
+    pub routes: Arc<SessionRoutes<E, L>>,
+    pub runtime: Arc<SessionRuntime<S, A, C>>,
+    pub access: Arc<ApprovedPrimaryAccess>,
+    pub host: TurnHost,
+    pub guest: BoundHost,
+}
+
+struct Slot<W, L> {
+    worker: Arc<Mutex<W>>,
+    live: Arc<L>,
+}
+
+// One subscription per person. Keys come from the approved Ready plans.
+struct Turns<W, L> {
+    slots: BTreeMap<(String, String), Slot<W, L>>,
+    stopped: CancellationToken,
+}
+
+impl<W, L: SessionAdmissionLease> Turns<W, L> {
+    fn register(&mut self, key: (String, String), worker: W, live: Arc<L>) -> Result<(), SettingsError> {
+        let std::collections::btree_map::Entry::Vacant(entry) = self.slots.entry(key) else {
+            return Err(SettingsError::Policy);
+        };
+        entry.insert(Slot {
+            worker: Arc::new(Mutex::new(worker)),
+            live,
+        });
+        Ok(())
+    }
+
+    fn select(&self, request: &Request) -> Result<&Slot<W, L>, ServiceFault> {
+        let key = (request.parent_node_id.clone(), request.connection_id.clone());
+        let slot = self.slots.get(&key).ok_or_else(denied)?;
+        slot.live.require_live().map_err(|_| denied())?;
+        Ok(slot)
+    }
+}
+
+fn denied() -> ServiceFault {
+    fault(Code::PERMISSION_DENIED, "Session access denied")
+}
+
+fn failure(error: TurnError) -> ServiceFault {
+    match error {
+        TurnError::Invalid => ServiceFault::invalid_argument("invalid Session turn"),
+        TurnError::Denied => fault(Code::PERMISSION_DENIED, "Session access denied"),
+        TurnError::Unavailable => unavailable(),
+        TurnError::OutcomeUnknown => fault(Code::UNKNOWN, "Session outcome unconfirmed"),
+    }
+}
+
+impl<S, A, C, E, L> Operation for Arc<Turns<SessionWorker<S, A, C, E, L>, CombinedLease<L::Lease, ApprovalLease>>>
+where
+    E: ReadyEvidenceReader + 'static,
+    L: ReadyLaunchAuthority + 'static,
+    L::Lease: 'static,
+    S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+    A: UserMessageAuthority<PlanIdentity = ManagedReadyPlanIdentity>
+        + AssistantStartAuthority
+        + AssistantOutcomeAuthority
+        + 'static,
+    C: SessionFactCodec + 'static,
+{
+    const SERVICE: &'static str = "ProviderSessionService";
+    const METHOD: &'static str = "RunSessionTurn";
+    const DESCRIPTION: &'static str = "Runs an authorized text turn on a Ready Session";
+    const TIMEOUT: Duration = Duration::from_secs(65);
+
+    async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
+        let invalid = || ServiceFault::invalid_argument("invalid Session turn");
+        let request: Request = encoding.decode(bytes).map_err(|_| invalid())?;
+        let turn = parse(&request).ok_or_else(invalid)?;
+        let slot = self.select(&request)?;
+        let worker = slot
+            .worker
+            .try_lock()
+            .map_err(|_| fault(Code::RESOURCE_EXHAUSTED, "Session busy"))?;
+        let execution = worker.routes.execute_turn(
+            &worker.runtime,
+            &worker.access,
+            caller,
+            turn,
+            worker.host.clone(),
+            |backend, prompt| worker.guest.deliver(backend, prompt),
+        );
+        let reply = tokio::select! {
+            biased;
+            () = self.stopped.cancelled() => return Err(denied()),
+            () = slot.live.withdrawn() => return Err(denied()),
+            () = tokio::time::sleep_until(slot.live.deadline().into()) => return Err(denied()),
+            result = Box::pin(execution) => result.map_err(failure)?,
+        };
+        slot.live.require_live().map_err(|_| denied())?;
+        let response = Response {
+            parent_node_id: request.parent_node_id.clone(),
+            connection_id: request.connection_id.clone(),
+            expected_revision: request.expected_revision,
+            turn_id: request.turn_id.clone(),
+            model: reply.model,
+            text: reply.text,
+        };
+        if !matches(&request, &response) {
+            return Err(unavailable());
+        }
+        encoding.encode(&response).map_err(|_| unavailable())
+    }
+}
+
+struct Lifetime<L> {
+    live: Arc<L>,
+    host: HostProviderLease,
+}
+
+impl<L> Drop for Lifetime<L> {
+    fn drop(&mut self) {
+        self.host.revoke();
+    }
+}
+
+pub(crate) struct Installed<L> {
+    service: async_nats::service::Service,
+    messages: Option<(tokio::net::TcpListener, axum::Router)>,
+    lifetimes: Vec<Lifetime<L>>,
+    stopped: tokio_util::sync::DropGuard,
+}
+
+impl<L: SessionAdmissionLease> Installed<L> {
+    pub(crate) async fn run_until(self, shutdown: impl Future<Output = ()>) -> Result<(), SettingsError> {
+        // Retire each guest as soon as its own approval ends. Keep the
+        // subscription for the remaining accounts until the last one exits.
+        let retired = futures_util::future::join_all(self.lifetimes.into_iter().map(|lifetime| async move {
+            tokio::select! {
+                () = lifetime.live.withdrawn() => {},
+                () = tokio::time::sleep_until(lifetime.live.deadline().into()) => {},
+            }
+            drop(lifetime);
+        }));
+        let http = async {
+            match self.messages {
+                Some((listener, router)) => axum::serve(listener, router).await.map_err(|_| SettingsError::Serve),
+                None => std::future::pending().await,
+            }
+        };
+        let result = tokio::select! {
+            () = shutdown => Ok(()),
+            _ = retired => Ok(()),
+            result = http => result,
+        };
+        drop(self.stopped);
+        self.service.stop().await.map_err(|_| SettingsError::Serve)?;
+        result
+    }
+}
+
+impl<S, A, C, E, L> SessionWorker<S, A, C, E, L>
+where
+    E: ReadyEvidenceReader + 'static,
+    L: ReadyLaunchAuthority + 'static,
+    L::Lease: 'static,
+    S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+    A: UserMessageAuthority<PlanIdentity = ManagedReadyPlanIdentity>
+        + AssistantStartAuthority
+        + AssistantOutcomeAuthority
+        + 'static,
+    C: SessionFactCodec + 'static,
+{
+    /// Run one authorized Session for one principal. The caller supplies
+    /// the deployment's workload identity and an attempt shutdown signal.
+    pub async fn run(self, nats: &NatsConfig, shutdown: impl Future<Output = ()>) -> Result<(), SettingsError> {
+        Self::run_many(vec![self], nats, shutdown).await
+    }
+
+    /// Install all approved accounts of one person on their single endpoint.
+    /// Each worker needs a distinct guest lease and a unique project/connection.
+    pub async fn run_many(
+        workers: Vec<Self>,
+        nats: &NatsConfig,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SettingsError> {
+        Self::run_endpoints(workers, nats, None, shutdown).await
+    }
+
+    /// Serve the authenticated local Messages API and the existing Session RPC.
+    /// Both surfaces share one admission lease and busy lock per account.
+    pub async fn run_many_with_messages(
+        workers: Vec<Self>,
+        nats: &NatsConfig,
+        endpoint: MessagesEndpoint,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SettingsError> {
+        Self::run_endpoints(workers, nats, Some(endpoint), shutdown).await
+    }
+
+    async fn run_endpoints(
+        workers: Vec<Self>,
+        nats: &NatsConfig,
+        endpoint: Option<MessagesEndpoint>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), SettingsError> {
+        let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
+            return Err(SettingsError::Connection);
+        };
+        if matches!(nats.auth, NatsAuth::None) && client_cert.is_none() {
+            return Err(SettingsError::Connection);
+        }
+        let client = trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
+            .await
+            .map_err(|_| SettingsError::Connection)?;
+        Self::install(workers, &client, endpoint)
+            .await?
+            .run_until(shutdown)
+            .await
+    }
+
+    pub(crate) async fn install(
+        workers: Vec<Self>,
+        client: &async_nats::Client,
+        endpoint: Option<MessagesEndpoint>,
+    ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
+        let first = &workers.first().ok_or(SettingsError::Policy)?.access;
+        if first.reader.kind() != PrincipalKind::Person
+            || endpoint.as_ref().is_some_and(|local| {
+                !local.belongs_to(first)
+                    || !workers
+                        .iter()
+                        .any(|worker| worker.routes.supports_messages(&worker.access.model))
+            })
+            || workers
+                .iter()
+                .any(|worker| worker.access.tenant != first.tenant || worker.access.reader != first.reader)
+        {
+            return Err(SettingsError::Policy);
+        }
+        let prefix = format!("{}.model_access.v1.{}", first.tenant, first.reader);
+        let stopped = CancellationToken::new();
+        let mut turns = Turns {
+            slots: BTreeMap::new(),
+            stopped: stopped.clone(),
+        };
+        let mut lifetimes = Vec::with_capacity(workers.len());
+        for worker in workers {
+            let (key, lease) = worker
+                .routes
+                .authorize_worker(
+                    &worker.runtime,
+                    &worker.access,
+                    &worker.host,
+                    worker.guest.component.digest().as_bytes(),
+                )
+                .await
+                .map_err(|_| SettingsError::Policy)?;
+            let live = Arc::new(lease);
+            lifetimes.push(Lifetime {
+                live: live.clone(),
+                host: worker.guest.lease.clone(),
+            });
+            turns.register(key, worker, live)?;
+        }
+        for lifetime in &lifetimes {
+            lifetime.live.require_live().map_err(|_| SettingsError::Policy)?;
+        }
+        let turns = Arc::new(turns);
+        let messages = endpoint.map(|local| local.attach(turns.clone()));
+        let service = settings_rpc::serve_on(client, turns, &prefix).await?;
+        Ok(Installed {
+            messages,
+            service,
+            lifetimes,
+            stopped: stopped.drop_guard(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

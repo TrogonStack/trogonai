@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+// Evidence from the authoritative executor receipt, independent of why a
+// request failed. No value alone authorizes another provider dispatch.
+enum ProviderDispatchEvidence {
+  PROVIDER_DISPATCH_EVIDENCE_UNSPECIFIED = 0;
+  // An authoritative receipt/fence proves no provider request was sent.
+  PROVIDER_DISPATCH_EVIDENCE_NOT_SENT = 1;
+  // The provider may have received a request. Timeout, cancellation, filtering,
+  // backoff and credential repair cannot narrow this evidence.
+  PROVIDER_DISPATCH_EVIDENCE_POSSIBLY_SENT = 2;
+  // A response was observed. This does not prove business success, absence of
+  // partial effects, or safe replay. The invocation remains consumed.
+  PROVIDER_DISPATCH_EVIDENCE_RESPONSE_OBSERVED = 3;
+}

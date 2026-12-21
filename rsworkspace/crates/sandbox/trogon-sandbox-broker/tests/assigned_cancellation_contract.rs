@@ -126,8 +126,12 @@ impl Harness {
                 default_max_cpu_per_request: 3600,
                 default_max_memory_mib_per_request: 8192,
                 default_active_lease_cap: 50,
+                default_snapshot_caps: trogon_sandbox_broker::quota::SnapshotCaps::default(),
+                default_prewarm_count_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_count,
+                default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
                 snapshot_registry: "registry.example.test".into(),
                 provider_dispatch_timeout: WAIT,
+                lease_acquire_wait: WAIT,
             },
             BrokerMetrics::new()?,
         )
@@ -206,7 +210,7 @@ impl Harness {
             .subscribe(subjects::worker_dispatch(PROVIDER, worker))
             .await?;
         let mut legacy = self.client.subscribe(subjects::provider_dispatch(PROVIDER)).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let request: trogon_sandbox_contract::LeaseRequest = serde_json::from_value(json!({
             "tenant":"component-tenant", "provider_pref":["local_docker"],
             "spec":spec()?,
@@ -333,7 +337,7 @@ impl Harness {
                 binding.lease_id(),
             ))
             .await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         Ok(subscription)
     }
 
@@ -508,7 +512,7 @@ async fn mixed_pool_grant(selected_strong: bool, later_strong: bool) -> TestResu
         .client
         .subscribe(subjects::worker_dispatch(PROVIDER, &other))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let pending = harness.begin_lease(&selected, "mixed-pool-grant").await?;
     let later_heartbeat = harness.heartbeat(&other, later_strong).await?;
     assert!(later_heartbeat.emitted_at > selected_heartbeat.emitted_at);
@@ -585,7 +589,7 @@ async fn retained_cancellation_after_withdrawal(start_reply_pending: bool) -> Te
         .client
         .subscribe(subjects::provider_cancel_command_launch(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
 
     let healthy_response = CancelCommandLaunchResponse::Canceled {
         execution_id: Some(ExecutionId::new("component-healthy-control")),

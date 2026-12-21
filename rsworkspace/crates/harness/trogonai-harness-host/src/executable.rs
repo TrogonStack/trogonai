@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-/// The marker Linux leaves on `/proc/self/exe` once the file behind it is gone.
-const DELETED_MARKER: &str = " (deleted)";
+mod constants;
+use constants::DELETED_MARKER;
 
 /// Why the running executable could not be located.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -59,36 +59,4 @@ pub fn without_deleted_marker(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Reported(PathBuf);
-
-    impl RunningExecutable for Reported {
-        fn reported_path(&self) -> Result<PathBuf, ExecutablePathError> {
-            Ok(self.0.clone())
-        }
-    }
-
-    #[test]
-    fn a_binary_that_has_already_been_replaced_still_names_the_file_it_replaced() {
-        assert_eq!(
-            without_deleted_marker(Path::new("/usr/local/bin/trogonai (deleted)")),
-            Path::new("/usr/local/bin/trogonai")
-        );
-    }
-
-    #[test]
-    fn a_path_carrying_no_marker_is_left_exactly_as_it_was_reported() {
-        assert_eq!(
-            without_deleted_marker(Path::new("/usr/local/bin/trogonai")),
-            Path::new("/usr/local/bin/trogonai")
-        );
-        assert_eq!(
-            Reported(PathBuf::from("/usr/local/bin/trogonai"))
-                .path()
-                .expect("a reported path"),
-            Path::new("/usr/local/bin/trogonai")
-        );
-    }
-}
+mod tests;

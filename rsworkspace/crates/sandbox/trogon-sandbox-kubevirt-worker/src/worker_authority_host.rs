@@ -28,6 +28,10 @@ impl WorkerAuthorityHost {
 
 #[async_trait]
 impl AuthorityHost for WorkerAuthorityHost {
+    fn loss_ledger(&self) -> Option<Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.provider.dispatch_ledger()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         self.provider.held_leases().await
     }

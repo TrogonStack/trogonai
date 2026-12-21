@@ -25,6 +25,7 @@ use trogon_sandbox_protocol::{
 };
 use trogon_sandbox_subprocess_worker::WorkspaceRegistry;
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
+use trogon_sandbox_subprocess_worker::startup::{Registries, Startup};
 
 mod constants;
 
@@ -50,15 +51,24 @@ pub async fn run(
     client: Client,
     js: jetstream::Context,
     provider: Arc<dyn Provider>,
-    workspaces: WorkspaceRegistry,
-    port_forwards: PortForwardRegistry,
+    startup: Startup,
     cancel: CancellationToken,
-    worker_id: WorkerId,
+    legacy_worker: Option<WorkerId>,
 ) -> anyhow::Result<()> {
+    let Registries {
+        workspaces,
+        port_forwards,
+    } = startup.registries;
     let kind = ProviderKind::Subprocess;
     let any = any_lease();
-    let mut lease_sub = queue_subscribe_verified(&client, provider_dispatch(kind), LEASE_QUEUE).await?;
-    let mut cancel_sub = subscribe_verified(&client, provider_cancel(kind, &any)).await?;
+    let (mut lease_sub, mut cancel_sub) = if legacy_worker.is_some() {
+        (
+            Some(queue_subscribe_verified(&client, provider_dispatch(kind), LEASE_QUEUE).await?),
+            Some(subscribe_verified(&client, provider_cancel(kind, &any)).await?),
+        )
+    } else {
+        (None, None)
+    };
     let mut checkpoint_running_sub = subscribe_verified(&client, provider_checkpoint_running(kind, &any)).await?;
     let mut create_user_sub = subscribe_verified(&client, provider_create_user(kind, &any)).await?;
     let mut create_group_sub = subscribe_verified(&client, provider_create_group(kind, &any)).await?;
@@ -70,6 +80,10 @@ pub async fn run(
     let active: ActiveLeases = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
 
+    // The server must have processed every subscription before anything advertises this worker.
+    confirm_subscribed(&client).await?;
+    let _ = startup.intake_ready.send(());
+
     info!("worker ready");
 
     loop {
@@ -78,7 +92,7 @@ pub async fn run(
                 info!("worker shutting down");
                 break;
             }
-            maybe_msg = lease_sub.next() => {
+            maybe_msg = next_legacy(&mut lease_sub) => {
                 let msg = match maybe_msg {
                     Some(m) => m,
                     None => break,
@@ -89,7 +103,9 @@ pub async fn run(
                 let provider_clone = Arc::clone(&provider);
                 let active_clone = Arc::clone(&active);
                 let grants_clone = Arc::clone(&grants);
-                let lease_worker = worker_id.clone();
+                let Some(lease_worker) = legacy_worker.clone() else {
+                    continue;
+                };
 
                 tokio::spawn(async move {
                     if let Err(e) = handle_lease_msg(msg, client_clone, js_clone, provider_clone, active_clone, grants_clone, lease_worker).await {
@@ -97,7 +113,7 @@ pub async fn run(
                     }
                 });
             }
-            maybe_cancel = cancel_sub.next() => {
+            maybe_cancel = next_legacy(&mut cancel_sub) => {
                 let msg = match maybe_cancel {
                     Some(m) => m,
                     None => break,
@@ -205,6 +221,30 @@ pub async fn run(
     }
 
     Ok(())
+}
+
+/// Returns once the server has processed every subscription `client` made so far. `Client::flush` only writes the
+/// client's buffer to the socket, so a message another connection publishes right after it can still beat a
+/// SUBSCRIBE and be lost. The server reads one connection's commands in order, so hearing back a message the client
+/// publishes to itself means the subscriptions made before it are in place.
+async fn confirm_subscribed(client: &Client) -> anyhow::Result<()> {
+    let sync = client.new_inbox();
+    let mut echoed = client.subscribe(sync.clone()).await?;
+    client.publish(sync, Bytes::new()).await?;
+    echoed
+        .next()
+        .await
+        .ok_or_else(|| anyhow::anyhow!("the connection closed before the server confirmed the intake subscriptions"))?;
+    Ok(())
+}
+
+async fn next_legacy(
+    subscriber: &mut Option<trogon_sandbox_protocol::VerifiedSubscriber>,
+) -> Option<async_nats::Message> {
+    match subscriber {
+        Some(subscriber) => subscriber.next().await,
+        None => std::future::pending().await,
+    }
 }
 
 #[tracing::instrument(skip_all, fields(tenant = %req_ref.tenant, lease_id = %lease_id))]

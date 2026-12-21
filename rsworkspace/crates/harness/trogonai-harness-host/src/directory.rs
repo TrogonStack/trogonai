@@ -13,14 +13,32 @@
 //! implementing this at all. A defaulted method falling back to a path lookup
 //! would keep every caller compiling while quietly giving up the one property
 //! the caller came for.
+//!
+//! # Blocking
+//!
+//! The methods are `async`, but an implementation may block the thread that
+//! polls them for as long as the filesystem takes: the native one makes each
+//! syscall inline. A future here may also finish on its first poll without
+//! ever yielding. So the traits promise nothing about the thread, and offloading
+//! is the caller's job, done once at its own boundary:
+//!
+//! - A caller on an async executor thread that other work shares runs the walk
+//!   on a blocking pool, such as `tokio::task::spawn_blocking`, rather than
+//!   awaiting these methods directly.
+//! - A caller already on a thread of its own, such as a blocking pool thread
+//!   or a plain synchronous test, may drive them where it is.
+//!
+//! An implementation whose futures really yield is welcome, but it is not
+//! required to, and a caller may not rely on it doing so.
 
 use std::any::Any;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use trogonai_harness_types::{FileIdentity, FileKind};
+use trogonai_harness_types::FileIdentity;
 
+pub use crate::child_entry::ChildEntry;
 use crate::fs::{FsError, Metadata};
 use crate::{DirectoryChildrenBatch, DirectoryEntryLimit};
 
@@ -45,26 +63,6 @@ impl fmt::Debug for Child {
     }
 }
 
-/// One name directly inside a directory, and what that name is.
-///
-/// The kind is what the name itself is, with nothing followed: a link to a
-/// directory is a link here. A walk that has to stay inside an area it is
-/// allowed to touch cannot be told that a link is a directory, because by the
-/// time it acted on that answer the question of where the link led would already
-/// have been settled for it.
-///
-/// Unordered as a value, because there is no order between a file and a link
-/// that means anything. A caller that shows a listing sorts it by name, which is
-/// the order a person reading a directory expects and the order two runs agree
-/// on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildEntry {
-    /// The name, with no directory part.
-    pub name: String,
-    /// What the name is, with no link followed.
-    pub kind: FileKind,
-}
-
 /// Whether opening a regular file follows a symbolic link in the final path
 /// component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,12 +80,14 @@ pub enum FinalSymlinkPolicy {
 /// Why an open file handle could not report a usable absolute path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the open file handle has no usable absolute path")]
-pub struct HandlePathUnavailable;
+pub struct HandlePathUnavailableError;
 
 /// A regular file held open for reading.
 ///
 /// The handle, not the path used to open it, is the identity of the read. A
 /// rename or replacement after the open therefore cannot redirect the bytes.
+///
+/// Every method may block its thread; see [Blocking](self#blocking).
 #[async_trait]
 pub trait OpenedRegularFile: Send + Sync {
     /// Describes the held file itself.
@@ -135,15 +135,17 @@ pub trait OpenedRegularFile: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`HandlePathUnavailable`] when the handle was deleted, the host
+    /// Returns [`HandlePathUnavailableError`] when the handle was deleted, the host
     /// cannot recover its path, or the reported path is not absolute.
-    async fn path_evidence(&self) -> Result<PathBuf, HandlePathUnavailable>;
+    async fn path_evidence(&self) -> Result<PathBuf, HandlePathUnavailableError>;
 }
 
 /// One directory, held open.
 ///
 /// Every question is asked of the handle and answered about a name directly
 /// inside it, so nothing here re-resolves a path the caller already walked.
+///
+/// Every method may block its thread; see [Blocking](self#blocking).
 #[async_trait]
 pub trait Directory: Send + Sync + Any {
     /// Returns this implementation for same-tree descriptor operations.
@@ -347,6 +349,9 @@ pub trait Directory: Send + Sync + Any {
 }
 
 /// A host that can hand out directory handles.
+///
+/// Opening the root, like every [`Directory`] method, may block its thread;
+/// see [Blocking](self#blocking).
 #[async_trait]
 pub trait DirectoryTree: Send + Sync {
     /// Opens the filesystem root.

@@ -17,7 +17,7 @@ use trogon_sandbox_contract::{OutputRetention, OutputTruncation};
 
 use crate::k8s_ops::constants::TTY_RESIZE_QUEUE;
 use crate::k8s_ops::patch_bodies::{
-    ConfigMapDataPatch, FencedLabelsPatch, NetworkPolicySpecPatch, OwnerReferencesPatch,
+    ConfigMapDataPatch, FencedLabelsPatch, NetworkPolicySpecPatch, OwnerReferencesPatch, ResumeJobPatch,
 };
 use crate::k8s_ops::{
     ApiServerClock, FencedPatchOutcome, InteractivePodExec, JobListing, JobPhase, K8sOps, PodExecOutput, PodListing,
@@ -148,6 +148,27 @@ impl K8sOps for RealK8sOps {
         name: &str,
     ) -> Result<Option<ObjectMeta>, K8sOpsError> {
         Ok(crate::k8s_ownership_cluster::inspect_resource_metadata(&self.client, kind, namespace, name).await?)
+    }
+
+    async fn resume_owned_job(&self, owner: &K8sResourceReceipt) -> Result<Job, K8sOpsError> {
+        let jobs = Api::<Job>::namespaced(self.client.clone(), owner.namespace());
+        let metadata = jobs.get_metadata(owner.name()).await?.metadata;
+        let mut fence = ObjectMeta {
+            uid: Some(owner.uid().to_owned()),
+            ..Default::default()
+        };
+        if let Some(remaining) = crate::k8s_ownership_cluster::without_receipt_finalizer(&metadata) {
+            fence.resource_version = Some(
+                metadata
+                    .resource_version
+                    .ok_or(crate::K8sOwnershipError::OwnershipRevisionMissing)?,
+            );
+            fence.finalizers = Some(remaining);
+        }
+        let patch = ResumeJobPatch::new(fence);
+        Ok(jobs
+            .patch(owner.name(), &PatchParams::default(), &Patch::Merge(patch))
+            .await?)
     }
 
     async fn delete_resource(

@@ -105,6 +105,11 @@ pub enum ProviderFailureCause {
     NonRetryable,
     /// The provider asked the runtime to slow down.
     RateLimited,
+    /// The answer arrived whole, and what the model wrote in it cannot be used.
+    MalformedAnswer,
+    /// The account is out of credit or over a spend cap, so no wait will clear
+    /// it; the turn ends as it does for the same refusal over HTTP.
+    QuotaExhausted,
 }
 
 /// The settled payload of one provider turn.

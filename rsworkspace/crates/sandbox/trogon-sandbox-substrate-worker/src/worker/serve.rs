@@ -3,6 +3,8 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_protocol::{AttemptLedger, nats_connect};
 use trogon_std::env::ReadEnv;
 
 use crate::actor_index::NatsActorIndex;
@@ -20,10 +22,10 @@ pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationTo
     let config = args.substrate_config(env)?;
     let security = args.connect_security()?;
 
-    let nats = async_nats::connect(&args.nats_url)
+    let nats = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
         .map_err(|source| ServeError::Connect {
-            url: args.nats_url.clone(),
+            url: nats_connect::redact_server_userinfo(&args.nats_url),
             source,
         })?;
     let js = jetstream::new(nats.clone());
@@ -40,10 +42,24 @@ pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationTo
 
     let provider =
         SubstrateProvider::new(config, Arc::new(control), templates, index)?.with_lifecycle_stream(js.clone());
-    let provider = Arc::new(match &args.worker_id {
-        Some(worker_id) => provider.with_worker_id(worker_id.clone()),
-        None => provider,
-    });
+    // A dispatch ledger fixes the worker id across restarts, so recovery adopts the actors this worker held.
+    let provider = match &args.dispatch_ledger_file {
+        Some(path) => {
+            let ledger = Arc::new(AttemptLedger::open_for_adoption(
+                path,
+                ProviderKind::Substrate,
+                args.worker_id.clone(),
+            )?);
+            let provider = provider.with_worker_id(ledger.worker_id().clone());
+            provider.configure_dispatch_ledger(ledger)?;
+            provider
+        }
+        None => match &args.worker_id {
+            Some(worker_id) => provider.with_worker_id(worker_id.clone()),
+            None => provider,
+        },
+    };
+    let provider = Arc::new(provider);
     let worker_id = provider.worker_id().clone();
 
     // Before the first subscription, so no lease or exec request is served while the active

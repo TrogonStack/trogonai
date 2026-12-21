@@ -6,10 +6,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use trogonai_harness_types::hash::ContentHash;
 
-/// Maximum bytes returned by a snapshot-tail load.
-pub const MAX_LOAD_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum events returned by a snapshot-tail load.
-pub const MAX_LOAD_EVENTS: usize = 8192;
+mod constants;
+pub use constants::{MAX_LOAD_BYTES, MAX_LOAD_EVENTS};
 
 /// A host-owned journal namespace.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -109,6 +107,12 @@ pub struct JournalCursor {
 }
 
 impl JournalCursor {
+    /// Where every journal starts: the first epoch, with nothing durable.
+    pub const INITIAL: Self = Self {
+        epoch: JournalEpoch::new(NonZeroU64::MIN),
+        sequence: JournalSequence::new(0),
+    };
+
     /// The receipt required for the next append.
     pub fn successor(self) -> Result<Self, JournalStoreError> {
         Ok(Self {
@@ -182,7 +186,7 @@ pub enum JournalStoreError {
     /// The complete load would exceed its bounds.
     #[error("journal load too large")]
     TooLarge,
-    /// A namespace, bound, or cursor was invalid.
+    /// A namespace, bound, cursor, or stored state was invalid.
     #[error("invalid journal store request")]
     Invalid,
     /// The store does not keep blobs beside its journals.

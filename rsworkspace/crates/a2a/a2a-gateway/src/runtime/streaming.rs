@@ -84,7 +84,7 @@ pub fn classify_streaming_spawn(
     }
 }
 
-/// Extract the resume task id from a `tasks/resubscribe` params
+/// Extract the resume task id from a `SubscribeToTask` params
 /// object. Accepts the three canonical field names (`id`, `task_id`,
 /// `taskId`) so clients written against either the JSON-RPC contract
 /// or the more verbose dispatch schema land at the same typed id.
@@ -98,7 +98,7 @@ pub fn task_id_from_resubscribe_params(params: &Value) -> Option<A2aTaskId> {
         .and_then(|raw| A2aTaskId::new(raw).ok())
 }
 
-/// Extract the resume sequence number from a `tasks/resubscribe`
+/// Extract the resume sequence number from a `SubscribeToTask`
 /// params object. Absence means "start from the latest" -- the pump
 /// treats `None` as "no resume cursor" rather than "resume at 0".
 #[must_use]

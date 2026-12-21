@@ -3,29 +3,30 @@
 use trogon_sandbox_contract::{
     CancelOperationRequest, CancelOperationResponse, CheckpointLeaseRequest, CheckpointLeaseResponse,
     CreateDriveRequest, CreateDriveResponse, DeleteDriveRequest, DeleteDriveResponse, DeleteEntityRequest,
-    DeleteEntityResponse, DeleteLeaseRequest, DeleteLeaseResponse, DeleteNamedSandboxRequest,
-    DeleteNamedSandboxResponse, DeleteSnapshotTagRequest, DeleteSnapshotTagResponse, GetAccountLimitsRequest,
-    GetAccountLimitsResponse, GetEntityRequest, GetEntityResponse, GetLeaseByNameRequest, GetLeaseByNameResponse,
-    GetLeaseUsageRequest, GetLeaseUsageResponse, GetOperationRequest, GetOperationResponse, GetTenantUsageRequest,
-    GetTenantUsageResponse, LeaseForkRequest, LeaseRequest, LeaseResponse, ListDrivesRequest, ListDrivesResponse,
-    ListEntitiesRequest, ListEntitiesResponse, ListLeasesRequest, ListLeasesResponse, NativeSnapshotDeleteRequest,
-    NativeSnapshotDeleteResponse, OperationCapabilitiesRequest, PauseLeaseRequest, PauseLeaseResponse,
-    ReapLeasesRequest, ReapLeasesResponse, ResetLeaseRequest, ResetLeaseResponse, ResumeLeaseRequest,
-    ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse, SetSnapshotTagRequest, SetSnapshotTagResponse,
-    SnapshotDeleteRequest, SnapshotDeleteResponse, SnapshotGetRequest, SnapshotGetResponse, SnapshotLeaseRequest,
-    SnapshotLeaseResponse, SnapshotTagHistoryRequest, SnapshotTagHistoryResponse, SnapshotTreeRequest,
-    SnapshotTreeResponse, StopLeaseRequest, StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse,
-    WakeLeaseRequest, WakeLeaseResponse,
+    DeleteEntityResponse, DeleteLeasePayload, DeleteLeaseReply, DeleteLeaseResponse, DeleteNamedSandboxRequest,
+    DeleteNamedSandboxResponse, DeleteSnapshotTagRequest, DeleteSnapshotTagResponse, DeleteWorkspaceReservationRequest,
+    GetAccountLimitsRequest, GetAccountLimitsResponse, GetEntityRequest, GetEntityResponse, GetLeaseByNameRequest,
+    GetLeaseByNameResponse, GetLeaseUsageRequest, GetLeaseUsageResponse, GetOperationRequest, GetOperationResponse,
+    GetTenantUsageRequest, GetTenantUsageResponse, LeaseForkRequest, LeaseRequest, LeaseResponse, ListDrivesRequest,
+    ListDrivesResponse, ListEntitiesRequest, ListEntitiesResponse, ListLeasesRequest, ListLeasesResponse,
+    NativeSnapshotDeleteRequest, NativeSnapshotDeleteResponse, OperationCapabilitiesRequest, PauseLeaseRequest,
+    PauseLeaseResponse, ReapLeasesRequest, ReapLeasesResponse, ResetLeaseRequest, ResetLeaseResponse,
+    ResumeLeaseRequest, ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse, SetSnapshotTagRequest,
+    SetSnapshotTagResponse, SnapshotDeleteRequest, SnapshotDeleteResponse, SnapshotGetRequest, SnapshotGetResponse,
+    SnapshotLeaseRequest, SnapshotLeaseResponse, SnapshotTagHistoryRequest, SnapshotTagHistoryResponse,
+    SnapshotTreeRequest, SnapshotTreeResponse, StopLeaseRequest, StopLeaseResponse, SuspendLeaseRequest,
+    SuspendLeaseResponse, WakeLeaseRequest, WakeLeaseResponse,
 };
 use trogon_sandbox_protocol::subjects::{
     DELETE_NAMED_SANDBOX_REQUEST, DRIVE_CREATE_REQUEST, DRIVE_DELETE_REQUEST, DRIVE_LIST_REQUEST,
     ENTITY_DELETE_REQUEST, ENTITY_GET_REQUEST, ENTITY_LIST_REQUEST, LEASE_CHECKPOINT_REQUEST, LEASE_DELETE_FILTER,
-    LEASE_FORK_REQUEST, LEASE_GET_BY_NAME_REQUEST, LEASE_LIST_REQUEST, LEASE_PAUSE_FILTER, LEASE_REAP_REQUEST,
-    LEASE_REQUEST, LEASE_RESET_REQUEST, LEASE_RESUME_FILTER, LEASE_ROLLBACK_FILTER, LEASE_SNAPSHOT_FILTER,
-    LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER, LEASE_USAGE_FILTER, LEASE_WAKE_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST,
-    OPERATION_CANCEL_REQUEST, OPERATION_CAPABILITIES_REQUEST, OPERATION_GET_REQUEST, SNAPSHOT_DELETE_REQUEST,
-    SNAPSHOT_GET_REQUEST, SNAPSHOT_TAG_DELETE_REQUEST, SNAPSHOT_TAG_HISTORY_REQUEST, SNAPSHOT_TAG_SET_REQUEST,
-    SNAPSHOT_TREE_REQUEST, TENANT_LIMITS_REQUEST, TENANT_USAGE_REQUEST,
+    LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST, LEASE_FORK_REQUEST, LEASE_GET_BY_NAME_REQUEST, LEASE_LIST_REQUEST,
+    LEASE_PAUSE_FILTER, LEASE_REAP_REQUEST, LEASE_REQUEST, LEASE_RESET_REQUEST, LEASE_RESUME_FILTER,
+    LEASE_ROLLBACK_FILTER, LEASE_SNAPSHOT_FILTER, LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER, LEASE_USAGE_FILTER,
+    LEASE_WAKE_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST, OPERATION_CANCEL_REQUEST, OPERATION_CAPABILITIES_REQUEST,
+    OPERATION_GET_REQUEST, SNAPSHOT_DELETE_REQUEST, SNAPSHOT_GET_REQUEST, SNAPSHOT_TAG_DELETE_REQUEST,
+    SNAPSHOT_TAG_HISTORY_REQUEST, SNAPSHOT_TAG_SET_REQUEST, SNAPSHOT_TREE_REQUEST, TENANT_LIMITS_REQUEST,
+    TENANT_USAGE_REQUEST,
 };
 
 use super::handlers::lease_grant;
@@ -183,13 +184,46 @@ async fn register_leases(router: &Router) -> Result<(), ServeError> {
 async fn register_lease_lifecycle(router: &Router) -> Result<(), ServeError> {
     router
         .tenant(
+            LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST,
+            TenantRoute::new(
+                ClientVerb::DeleteWorkspaceReservation,
+                |r: &DeleteWorkspaceReservationRequest| &r.tenant,
+                |denied| DeleteLeaseReply {
+                    response: DeleteLeaseResponse::Denied(denied.into()),
+                    confirmed_lease_id: None,
+                },
+            ),
+            |c, r| async move { c.broker.handle_delete_workspace_reservation(r).await },
+        )
+        .await?;
+    router
+        .tenant(
             LEASE_DELETE_FILTER,
             TenantRoute::new(
                 ClientVerb::DeleteLease,
-                |r: &DeleteLeaseRequest| &r.tenant,
-                |d| DeleteLeaseResponse::Denied(d.into()),
+                |r: &DeleteLeasePayload| &r.request.tenant,
+                |d| DeleteLeaseReply {
+                    response: DeleteLeaseResponse::Denied(d.into()),
+                    confirmed_lease_id: None,
+                },
             ),
-            |c, r| async move { c.broker.handle_delete_lease(r).await },
+            |c, r| async move {
+                if let Some(key) = r.creation_key {
+                    let lease_id = r.request.lease_id.clone();
+                    let response = c.broker.handle_delete_workspace_lease(r.request, &key).await;
+                    let confirmed_lease_id =
+                        matches!(response, DeleteLeaseResponse::Deleted { .. }).then_some(lease_id);
+                    DeleteLeaseReply {
+                        response,
+                        confirmed_lease_id,
+                    }
+                } else {
+                    DeleteLeaseReply {
+                        response: c.broker.handle_delete_lease(r.request).await,
+                        confirmed_lease_id: None,
+                    }
+                }
+            },
         )
         .await?;
     router

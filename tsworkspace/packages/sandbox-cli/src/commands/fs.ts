@@ -3,6 +3,7 @@ import { Command } from 'commander';
 
 import { connectClient, type GlobalOptions } from '../context.js';
 import { printJson } from '../output.js';
+import { runWorkspaceFileOperation } from './workspace-file.js';
 
 interface FsOptions extends GlobalOptions {
   user?: string;
@@ -29,7 +30,14 @@ function parseOctalMode(mode: string): number {
 export function registerFsCommand(program: Command): void {
   const fsCommand = program
     .command('fs')
-    .description('Filesystem operations inside a sandbox lease (run_command sugar, not a dedicated wire verb)');
+    .description('Guest utilities and structured workspace operations inside a sandbox lease');
+
+  fsCommand
+    .command('workspace-op <lease-id>')
+    .description('Read a structured workspace operation from stdin and print its JSON result')
+    .action((lease: string, _options: GlobalOptions, command: Command) =>
+      runWorkspaceFileOperation(lease, command.optsWithGlobals() as GlobalOptions),
+    );
 
   fsCommand
     .command('stat <lease-id> <path>')

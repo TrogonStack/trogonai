@@ -84,7 +84,11 @@ impl CustodyJournal {
         require(
             record.version == CUSTODY_VERSION
                 && record.worker == self.binding.worker
-                && record.namespace == self.binding.namespace,
+                && record.namespace == self.binding.namespace
+                && record
+                    .target
+                    .as_ref()
+                    .is_none_or(|target| target.worker_id == record.worker),
             CustodyError::ForeignRecord,
         )?;
         require(
@@ -157,6 +161,18 @@ impl CustodyJournal {
             }
         }
         Ok(records)
+    }
+
+    /// The custody directory admits only journal entries. Reject a ledger inside it before SQLite
+    /// creates a database or lock file that would prevent the journal from reopening.
+    pub(crate) fn check_ledger_path(&self, path: &Path) -> Result<(), CustodyError> {
+        let custody = self.path.canonicalize()?;
+        for ancestor in std::path::absolute(path)?.ancestors() {
+            if ancestor.try_exists()? && ancestor.canonicalize()?.starts_with(&custody) {
+                return Err(CustodyError::LedgerInsideCustody);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn binding(&self) -> &CustodyBinding {

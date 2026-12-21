@@ -83,6 +83,24 @@ async fn get_domain(e2b: Provider, sandbox: LeaseSandbox, request: GetSandboxDom
     )
 }
 
+async fn settle_pause(
+    e2b: Provider,
+    _sandbox: LeaseSandbox,
+    request: trogon_sandbox_contract::ExactSandboxFreezeRequest,
+    _max: usize,
+) -> Reply {
+    encode(&e2b.settle_interrupted_pause(&request).await)
+}
+
+async fn inspect_pause(
+    e2b: Provider,
+    _sandbox: LeaseSandbox,
+    request: trogon_sandbox_contract::ExactSandboxFreezeRequest,
+    _max: usize,
+) -> Reply {
+    encode(&e2b.inspect_pause_for_lease(&request).await)
+}
+
 async fn pause(e2b: Provider, _sandbox: LeaseSandbox, request: SandboxFreezeRequest, _max: usize) -> Reply {
     encode(&e2b.set_paused_for_lease(&request.lease_id, true).await)
 }
@@ -192,6 +210,8 @@ pub(crate) async fn serve_lease_verbs(
     serve(client, e2b, cancel, subjects::READ_FILE, true, read_file).await?;
     serve(client, e2b, cancel, subjects::FILE_OP, true, file_op).await?;
     serve(client, e2b, cancel, subjects::GET_DOMAIN, false, get_domain).await?;
+    serve(client, e2b, cancel, subjects::SETTLE_PAUSE, false, settle_pause).await?;
+    serve(client, e2b, cancel, subjects::INSPECT_PAUSE, false, inspect_pause).await?;
     serve(client, e2b, cancel, subjects::PAUSE, false, pause).await?;
     serve(client, e2b, cancel, subjects::RESUME, false, resume).await?;
     serve(client, e2b, cancel, subjects::SUSPEND, false, suspend).await?;

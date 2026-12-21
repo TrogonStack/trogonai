@@ -332,6 +332,4 @@ pub mod evaluation_binding_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::evaluation_binding_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::evaluation_binding_event::Event as EventView;
 }

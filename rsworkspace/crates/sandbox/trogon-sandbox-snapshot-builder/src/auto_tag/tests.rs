@@ -9,7 +9,8 @@ use trogon_sandbox_broker::snapshot_tag::{
 };
 use trogon_sandbox_contract::{
     ArtifactType, Digest, EvictedArtifactAction, LeaseId, LeaseReleased, LeaseReleasedReason, RetentionPolicy,
-    RetentionTagLimit, ServiceAccountId, SnapshotReceipt, SnapshotTag, SnapshotTagName, SnapshotTagRecord, TenantId,
+    RetentionTagLimit, ServiceAccountId, SnapshotPolicy, SnapshotReceipt, SnapshotTag, SnapshotTagName,
+    SnapshotTagRecord, TenantId,
 };
 
 use super::{auto_tag_snapshot, auto_tag_with_retry};
@@ -63,7 +64,7 @@ async fn tag_named(
     store: &dyn SnapshotTagStore,
     event: &LeaseReleased,
     receipt: &SnapshotReceipt,
-    tag_name: &str,
+    tag_name: &SnapshotTagName,
     retention: Option<RetentionPolicy>,
     observed_at: SystemTime,
 ) -> Result<(), SnapshotTagStoreError> {
@@ -81,7 +82,15 @@ async fn tag_at(
     receipt: &SnapshotReceipt,
     observed_at: SystemTime,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    Ok(tag_named(store, &sample_event()?, receipt, "latest", None, observed_at).await?)
+    Ok(tag_named(
+        store,
+        &sample_event()?,
+        receipt,
+        &SnapshotTagName::new("latest")?,
+        None,
+        observed_at,
+    )
+    .await?)
 }
 
 async fn current_digest(store: &dyn SnapshotTagStore) -> Result<Digest, Box<dyn std::error::Error>> {
@@ -108,7 +117,15 @@ async fn broker_release_time_orders_tags_instead_of_delivery_time() -> TestResul
     for (receipt, released_at, delivered_at) in [(&newer, at(2_000), at(9_000)), (&older, at(1_000), at(10_000))] {
         let mut event = sample_event()?;
         event.released_at = Some(released_at);
-        tag_named(&store, &event, receipt, "latest", None, delivered_at).await?;
+        tag_named(
+            &store,
+            &event,
+            receipt,
+            &SnapshotTagName::new("latest")?,
+            None,
+            delivered_at,
+        )
+        .await?;
     }
     assert_eq!(current_digest(&store).await?, newer.digest);
     let tag = latest_tag(&sample_event()?)?;
@@ -138,7 +155,7 @@ async fn tag_retry_converges_after_transient_failures() -> TestResult {
     let release = ReleaseTag {
         event: &event,
         receipt: &receipt,
-        tag_name: "latest",
+        tag_name: &SnapshotTagName::new("latest")?,
         retention: None,
     };
     let backoff = [Duration::from_millis(1), Duration::from_millis(1)];
@@ -155,7 +172,7 @@ async fn tag_retry_is_bounded() -> TestResult {
     let release = ReleaseTag {
         event: &event,
         receipt: &receipt,
-        tag_name: "latest",
+        tag_name: &SnapshotTagName::new("latest")?,
         retention: None,
     };
     let backoff = [Duration::from_millis(1); 2];
@@ -175,7 +192,15 @@ async fn stores_a_record_for_a_valid_tag_name() -> TestResult {
         delete_evicted: EvictedArtifactAction::Delete,
     });
 
-    tag_named(&store, &event, &receipt, "latest", retention, SystemTime::now()).await?;
+    tag_named(
+        &store,
+        &event,
+        &receipt,
+        &SnapshotTagName::new("latest")?,
+        retention,
+        SystemTime::now(),
+    )
+    .await?;
 
     let record = store.get(&latest_tag(&event)?).await?.ok_or("the tag is not set")?;
     assert_eq!(record.digest, receipt.digest);
@@ -185,22 +210,21 @@ async fn stores_a_record_for_a_valid_tag_name() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
-async fn skips_an_invalid_tag_name_without_error() -> TestResult {
-    let (store, audit) = store_with_audit();
-    let receipt = receipt_with('a')?;
-
-    tag_named(
-        &store,
-        &sample_event()?,
-        &receipt,
-        "not a valid tag!",
-        None,
-        SystemTime::now(),
-    )
-    .await?;
-
-    assert!(audit.events().await.is_empty());
+#[test]
+fn a_release_naming_an_invalid_tag_is_refused_before_it_reaches_the_policy() -> TestResult {
+    let mut event = serde_json::to_value(LeaseReleased {
+        snapshot_out: Some(SnapshotPolicy {
+            artifact_type: ArtifactType::SandboxRootfsV1,
+            target_repository: "snapshots/acme".to_string(),
+            retention: None,
+            prewarm: None,
+            tag_name: Some(SnapshotTagName::new("latest")?),
+        }),
+        ..sample_event()?
+    })?;
+    assert!(serde_json::from_value::<LeaseReleased>(event.clone()).is_ok());
+    event["snapshot_out"]["tag_name"] = "not a valid tag!".into();
+    assert!(serde_json::from_value::<LeaseReleased>(event).is_err());
     Ok(())
 }
 
@@ -301,7 +325,15 @@ async fn failure_leaves_the_previous_tag_and_reports_the_error() -> TestResult {
     let old = other_digest_record()?;
     store.inner.set(&tag, old.clone(), None).await?;
 
-    let result = tag_named(&store, &event, &receipt_with('a')?, "latest", None, SystemTime::now()).await;
+    let result = tag_named(
+        &store,
+        &event,
+        &receipt_with('a')?,
+        &SnapshotTagName::new("latest")?,
+        None,
+        SystemTime::now(),
+    )
+    .await;
 
     assert!(matches!(result, Err(SnapshotTagStoreError::Backend(_))));
     let current = store.get(&tag).await?.ok_or("the tag is not set")?;
@@ -317,7 +349,15 @@ async fn retries_revision_conflicts_then_converges() -> TestResult {
     store.inner.set(&tag, other_digest_record()?, None).await?;
     let receipt = receipt_with('a')?;
 
-    tag_named(&store, &event, &receipt, "latest", None, SystemTime::now()).await?;
+    tag_named(
+        &store,
+        &event,
+        &receipt,
+        &SnapshotTagName::new("latest")?,
+        None,
+        SystemTime::now(),
+    )
+    .await?;
 
     let current = store.get(&tag).await?.ok_or("the tag is not set")?;
     assert_eq!(current.digest, receipt.digest);
@@ -331,14 +371,38 @@ async fn gives_up_after_bounded_conflicts_and_is_idempotent_on_retry() -> TestRe
     event.released_at = Some(at(2_000));
     let receipt = receipt_with('a')?;
 
-    let first = tag_named(&store, &event, &receipt, "latest", None, SystemTime::now()).await;
+    let first = tag_named(
+        &store,
+        &event,
+        &receipt,
+        &SnapshotTagName::new("latest")?,
+        None,
+        SystemTime::now(),
+    )
+    .await;
     assert!(matches!(first, Err(SnapshotTagStoreError::RevisionConflict)));
     let tag = latest_tag(&event)?;
     assert!(store.get(&tag).await?.is_none());
 
-    tag_named(&store, &event, &receipt, "latest", None, SystemTime::now()).await?;
+    tag_named(
+        &store,
+        &event,
+        &receipt,
+        &SnapshotTagName::new("latest")?,
+        None,
+        SystemTime::now(),
+    )
+    .await?;
     let revision = store.get_entry(&tag).await?.ok_or("the tag is not set")?.1;
-    tag_named(&store, &event, &receipt, "latest", None, SystemTime::now()).await?;
+    tag_named(
+        &store,
+        &event,
+        &receipt,
+        &SnapshotTagName::new("latest")?,
+        None,
+        SystemTime::now(),
+    )
+    .await?;
     assert_eq!(store.get_entry(&tag).await?.ok_or("the tag is not set")?.1, revision);
     Ok(())
 }

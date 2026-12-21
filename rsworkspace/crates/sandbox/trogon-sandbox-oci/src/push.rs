@@ -74,7 +74,7 @@ impl OciClient {
         }
 
         let reference = tag_reference(target)?;
-        let auth = self.auth().auth_for(target)?;
+        let auth = self.registry_auth(&target.registry)?;
         self.inner()
             .store_auth_if_needed(reference.resolve_registry(), &auth)
             .await;
@@ -83,8 +83,8 @@ impl OciClient {
         let oci_layers = image_layers(&layers);
         let manifest = artifact_manifest(target.artifact_type, &oci_layers, &annotations);
 
-        self.inner()
-            .push(&reference, &oci_layers, empty_config(), &auth, Some(manifest.clone()))
+        self.pusher()
+            .push(&reference, &oci_layers, empty_config(), &auth, manifest.clone())
             .await?;
 
         self.inner()
@@ -107,7 +107,7 @@ impl OciClient {
         let digest = compute_manifest_digest(manifest)?;
         let staging_reference = crate::references::subject_tag_reference(target, &artifact_staging_tag(&digest))?;
 
-        let auth = self.auth().auth_for(target)?;
+        let auth = self.registry_auth(&target.registry)?;
         self.inner()
             .store_auth_if_needed(staging_reference.resolve_registry(), &auth)
             .await;
@@ -115,13 +115,13 @@ impl OciClient {
             .auth(&staging_reference, &auth, RegistryOperation::Push)
             .await?;
 
-        self.inner()
+        self.pusher()
             .push(
                 &staging_reference,
                 &image_layers(layers),
                 empty_config(),
                 &auth,
-                Some(manifest.clone()),
+                manifest.clone(),
             )
             .await?;
 

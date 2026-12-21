@@ -216,3 +216,46 @@ async fn removed_leases_stop_answering() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn retirement_drains_queued_file_and_tracking_work_after_the_request_is_dropped() -> TestResult {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()?;
+    runtime.block_on(async {
+        let registry = WorkspaceRegistry::new();
+        let lease = LeaseId::new("l1");
+        for op in [
+            write("/workspace/queued.txt", b"drained"),
+            json!({"op": "checkpoint", "path": "/workspace", "recursive": true}),
+        ] {
+            let dir = tempfile::TempDir::new()?;
+            let workspace = registry.register(&lease, dir.path().to_path_buf(), false);
+            let (release, blocked) = std::sync::mpsc::channel();
+            let (started, waiting) = tokio::sync::oneshot::channel();
+            let worker = tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                let _ = blocked.recv();
+            });
+            waiting.await?;
+
+            let request = request("l1", op)?;
+            let mut operation = Box::pin(registry.execute(&request));
+            assert!(futures::poll!(&mut operation).is_pending());
+            drop(operation);
+
+            let mut retiring = Box::pin(registry.retire(&lease, &workspace));
+            assert!(futures::poll!(&mut retiring).is_pending());
+            assert!(!registry.contains(&lease));
+
+            release.send(())?;
+            worker.await?;
+            tokio::time::timeout(std::time::Duration::from_secs(5), retiring).await?;
+            if matches!(request.op, trogon_sandbox_contract::FileOp::Write { .. }) {
+                assert_eq!(std::fs::read(dir.path().join("queued.txt"))?, b"drained");
+            }
+        }
+        Ok(())
+    })
+}

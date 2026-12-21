@@ -13,15 +13,31 @@ This guide installs the sandbox control plane from the umbrella chart at `devops
 
 ### From the published chart
 
-Every push to `main` publishes the chart as `0.0.0-sha-<commit>`, and its default images are the ones built from that commit:
+The canary workflow publishes images for a commit on `main` with the `canary` and `<main-sha>` tags on a schedule and on manual dispatch. It publishes the chart for that commit as `0.0.0-sha-<main-sha>`, with default images built from the same commit:
 
 ```bash
 kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
 
 helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
-  --version 0.0.0-sha-<full commit> \
+  --version 0.0.0-sha-<full main commit> \
   --namespace sandbox
 ```
+
+### From a PR preview chart
+
+For an open, same-repository pull request, add the `preview` label. The PR preview workflow builds the pull request head SHA and publishes images tagged `pr-<number>-<head-sha>` and charts versioned `0.0.0-pr-<number>-<head-sha>`. It runs when the label is added and on later synchronize or reopened events while the label remains.
+
+```bash
+: "${PR_NUMBER:?Set the pull request number}"
+: "${PR_HEAD_SHA:?Set the full pull request head SHA}"
+kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
+
+helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
+  --version "0.0.0-pr-${PR_NUMBER}-${PR_HEAD_SHA}" \
+  --namespace sandbox
+```
+
+Preview charts default to the images built from the same pull request head SHA. Previews never publish the `canary` image tag or a `0.0.0-sha-<main-sha>` chart version, and they do not set the `canary/published` commit status.
 
 ### From a checkout
 
@@ -29,7 +45,7 @@ The chart in a checkout carries no tag or digest for the images of this reposito
 
 ```bash
 COMMIT=<full commit sha> mise run --skip-tools \
-  github:workflows:canary-container-images:chart-image-pins > /tmp/sandbox-pins.yaml
+  github:workflows:container-artifacts:chart-image-pins > /tmp/sandbox-pins.yaml
 
 helm dependency update devops/helm/charts/trogon-sandbox
 helm lint devops/helm/charts/trogon-sandbox -f /tmp/sandbox-pins.yaml
@@ -118,11 +134,54 @@ trogon-sandbox-k8s-worker:
 
 Each pod gets its own name, such as `<release>-sandbox-k8s-worker-0`, as `SANDBOX_K8S_WORKER_IDENTITY` through the downward API. Keep the identity stable across restarts and unique among running workers. The same identity appears on resource labels, lease grants, heartbeats and authority queries. An unset identity generates a new value at startup, so a later process cannot automatically recover the earlier process's resources.
 
+To enable signed targeted dispatch on a new StatefulSet, choose a CSI storage class that supports `ReadWriteOncePod` and can reattach a block volume to another eligible node. The worker opens its SQLite ledger in WAL mode, so use a filesystem such as ext4 or XFS on that volume. SQLite documents network filesystems such as NFS as unsupported for WAL. Omit `storageClassName` only when the default class meets these requirements. [SQLite WAL requirements](https://sqlite.org/wal.html#overview)
+
+```yaml
+trogon-sandbox-k8s-worker:
+  workloadKind: StatefulSet
+  replicaCount: 3
+  dispatchStorage:
+    enabled: true
+    size: 1Gi
+    storageClassName: your-csi-class
+```
+
+Each ordinal mounts its own claim at `/var/lib/trogon/dispatch`. It stores the signed-request fence, dispatch attempts and confirmed Kubernetes UIDs there. With `global.dispatchAuth.verify: require` and the broker's public keys configured, the worker advertises targeted dispatch after its subscriptions are ready. The broker can still select a legacy worker during rollout.
+
+The StatefulSet retains claims across scale-down and deletion. Drain an ordinal before retiring it, and preserve its claim when recreating its controller. Kubernetes treats claim templates as immutable, so adding this option to an existing StatefulSet requires a planned controller replacement. Deleting a PVC can also delete its backing volume, depending on the storage class reclaim policy. [StatefulSet storage](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage) · [Persistent volume access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)
+
 Before upgrading an installation with unlabeled resources, inventory its live leases and reconcile each resource with its actual owner. Do not relabel or delete a resource because its name resembles a lease. When scaling down, drain the removed ordinal or preserve its identity for later recovery; other replicas leave its leases untouched. Set `recoverUnlabeledLeases` to `false` once no unlabeled leases remain.
 
 `orphanReclaimGraceSecs` (`SANDBOX_K8S_ORPHAN_RECLAIM_GRACE_SECS`) sets how long a no-deadline lease's owning replica must stay absent before another replica reclaims the lease. Unset uses the worker default; `0` turns the reclaim off.
 
 By default an agent whose lease names no user runs as uid 65532, whatever the image's `USER`, so images that default to root start. Set `honorImageUser: true` (`SANDBOX_K8S_HONOR_IMAGE_USER`) to keep the image's own non-root `USER`. An image whose `USER` is root, unset or not a numeric id falls back to uid 65532 with a warning, so the agent never runs as root. A lease that names a user always gets that user.
+
+### Choose the CPU architecture
+
+By default the Kubernetes scheduler may place a sandbox pod on any node, so the worker does not tell the broker which architecture a sandbox gets, and a lease that names a guest platform (`spec.platform.guest`) is never placed on it. Set `guestArchitecture` (`SANDBOX_K8S_GUEST_ARCHITECTURE`) to `arm64` or `amd64` to pin every sandbox pod, warm ones included, to Linux nodes of that architecture and advertise it:
+
+```yaml
+trogon-sandbox-k8s-worker:
+  guestArchitecture: arm64
+```
+
+In a cluster with both, install one worker release per architecture. They can share a namespace: a worker only claims and counts warm pods of its own architecture. The worker's own pod can run on any node its image supports.
+
+The KubeVirt worker has the same setting, `guestArchitecture` (`SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`). It creates every VM with that `architecture`, and KubeVirt schedules the VM on a matching node. Leave it unset if the cluster enables KubeVirt's `CrossArchitectureVirtualization` feature gate: KubeVirt may then emulate the architecture on another node, and the worker advertises native execution.
+
+The Docker Sandboxes and Daytona workers have a `guestArchitecture` value too. Docker Sandboxes creates every sandbox with it. Daytona only advertises it, because its API takes no architecture. See [Run the Docker Sandboxes worker](./docker-sandboxes-worker.md) and [Run the Daytona worker](./daytona-worker.md).
+
+The broker sends guest leases only to workers with targeted dispatch, so enable `dispatchStorage` and `global.dispatchAuth.verify` as described above.
+
+### Verify cross-node recovery before rollout
+
+Use a disposable cluster with its own kubeconfig and a single-replica worker StatefulSet. Two local VMs with a shared CSI block storage backend can exercise node recovery. Pick two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone. Record the CSI driver, storage class, filesystem, and worker image digest with the result.
+
+1. Grant a signed targeted lease. Record the worker ID, grant, Job UID, worker Pod UID and node, PVC and PV UIDs, and CSI volume handle.
+2. Set the test StatefulSet's Pod template node selector to the second node's `kubernetes.io/hostname` label. Wait for the replacement Pod to become Ready. Check that its Pod UID changed, the ordinal and volume identities stayed the same, and CSI completed the handoff automatically. For a driver that uses `VolumeAttachment`, also check the destination mount. A successful attachment can precede a failed mount.
+3. Check that the worker reports one occupied slot. Sign the same lease request and target again, preserving the attempt ID and epoch. Verify that replay returns the original grant and Kubernetes still has exactly one Job for the lease with the original UID. Send signed cleanup and check that the original Job, Pod, and any lease-owned Secrets or NetworkPolicies disappear and the occupied slot count returns to zero.
+
+To test abrupt loss of the worker node, keep the control plane, CSI controller, storage backend, NATS, and lease Pod on the surviving node. Grant a fresh lease and record the same identifiers. Power off the worker VM from the hypervisor. Verify there that it is off before applying the `node.kubernetes.io/out-of-service` taint with the `NoExecute` effect. A missed heartbeat alone cannot establish that the old writer has stopped. If step 2 left the Pod template's node selector pointing at the powered-off node, remove it or point it at the survivor: the taint does not lift that constraint, so the replacement Pod would stay Pending. Allow the StatefulSet to schedule on the survivor, then repeat the mount, replay, and cleanup checks above. Report the taint and the time from power-off to readiness so the result describes operator-assisted recovery. [Kubernetes non-graceful node shutdown](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown)
 
 ### Size the warm pool
 
@@ -220,7 +279,17 @@ Most control-plane binaries are NATS-only and expose no `/healthz`. The chart us
 
 The snapshot builder creates the JetStream stream and durable consumer named `sandbox-snapshot-tag-recovery` before it accepts lease releases. The consumer first requests durable accounting confirmation from a broker on `sandbox.snapshot.account.published`, then retries the tag update with its original release time and retention policy. A refused, malformed, mismatched, unanswered or timed-out confirmation keeps the queued obligation. Recovery never re-exports the snapshot or republishes an event that is already queued.
 
-Builder replicas share the `sandbox-snapshot-builders` release queue group and the same durable consumer, with at most 64 unacknowledged events.
+Builder replicas share the same tag recovery consumer, with at most 64 unacknowledged events.
+
+## Lease releases wait for a builder
+
+The broker creates the `sandbox-lease-releases` stream on `sandbox.lease.released.>` at startup. Snapshot builder replicas all read it through the durable consumer `trogon-sandbox-snapshot-builders`. A release published while no builder runs waits in the stream, for up to seven days, until a builder starts. The broker counts a release as announced only once the stream has stored it, and retries the announcement until then, so a JetStream outage delays releases instead of losing them. The broker's `Nats-Msg-Id` keeps one copy of a release announced twice within two minutes.
+
+A builder heartbeats each release it works on and acknowledges it once its capture status is recorded. A release whose builder stops is delivered again after 30 seconds. If its capture was reserved but never bound to an export, the builder abandons that reservation and records the capture as failed, without asking the worker to export again, so the tenant's snapshot deletions are no longer refused. A capture whose accounting or snapshot metadata store was unavailable goes back to the stream instead of failing, first for 5 seconds and then for twice as long each time up to 5 minutes, and its next delivery picks up from the capture's record without exporting again. A release still unsettled after 20 deliveries, about 80 minutes, is recorded as failed, except one still waiting to abandon a capture reservation, which keeps coming back so the tenant's deletions are not refused.
+
+```bash
+nats --server "$NATS_URL" consumer info sandbox-lease-releases trogon-sandbox-snapshot-builders
+```
 
 With the NATS CLI and a reachable `NATS_URL`, inspect pending work:
 
@@ -253,9 +322,11 @@ Before retrying unresolved work, locate the original worker allocation and recon
 
 A worker asks the broker which of its leases are still assigned to it with a request on `sandbox.worker.authority.<worker_id>`. Workers carry no credential the broker can verify, so the broker only checks that the worker id in the subject equals the one in the body. Scope every worker's NATS user to publish only on its own `sandbox.worker.authority.<worker_id>` subject, never on the `sandbox.worker.authority.>` wildcard, so one worker cannot query another's leases. See [Client NATS permissions](../../reference/sandbox/client-nats-permissions.md) for the permission model.
 
+The same request also reports the leases a worker lost, for example after a restart destroyed what it held. The broker ends such a lease with reason `failed` only when its own record still runs that exact attempt on the asking worker, so this scoping is also what stops one worker from ending another's leases. A worker reports lost leases in every mode, including `off`.
+
 Set `SANDBOX_WORKER_AUTHORITY` to one of:
 
-- `off`: no authority check.
+- `off`: no authority check; lost leases are still reported.
 - `warn` (the default): log and count only. An older broker that does not serve the verb produces one warning and no change to any lease.
 - `enforce`: freeze, then purge, leases the broker does not assign to the worker. An unavailable authority service starts partition fencing after 45 seconds, and the guard purges suspect leases after a further 60 second grace period.
 

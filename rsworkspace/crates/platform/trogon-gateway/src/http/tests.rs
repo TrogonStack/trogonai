@@ -4,6 +4,9 @@ use crate::credential_runtime_projection::{
     RuntimeCredentialRegistry, RuntimeCredentialResolver, RuntimeIntegrationProjection,
 };
 use crate::source::datadog::constants as datadog_constants;
+use crate::source::enroute::proto::hook_request::Call;
+use crate::source::enroute::proto::{HookRequest, ObjectId, PreReceiveRequest, RefCommand, RepoKey};
+use crate::source::enroute::test_support::{TEST_ENDPOINT_URL, TEST_KEY_ID, TEST_PUBLIC_KEY_PEM, sign};
 use crate::source::github::constants::{HEADER_DELIVERY, HEADER_EVENT, HEADER_SIGNATURE};
 use crate::source::gitlab::GitLabSigningToken;
 use crate::source::gitlab::constants as gitlab_constants;
@@ -22,6 +25,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use buffa::Message as _;
 use hmac::{KeyInit, Mac};
+use prost::Message as _;
+use sha2::Digest as _;
 use std::io::Write;
 use tower::ServiceExt;
 use trogon_credential_domain::{
@@ -178,6 +183,10 @@ secret_token = "zoom-secret-token"
 client_id = "plaid-client-id"
 secret = "plaid-secret"
 environment = "sandbox"
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-api-secret"
 "#
     .to_string()
 }
@@ -418,6 +427,32 @@ fn zoom_webhook_request(uri: &str, body: &[u8], secret: &str) -> Request<Body> {
             zoom_constants::HEADER_SIGNATURE,
             compute_zoom_sig(secret, &timestamp, body),
         )
+        .body(Body::from(body.to_vec()))
+        .unwrap()
+}
+
+fn livekit_webhook_request(uri: &str, body: &[u8], api_key: &str, api_secret: &str) -> Request<Body> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let claims = serde_json::json!({
+        "iss": api_key,
+        "nbf": now,
+        "exp": now + 300,
+        "sha256": STANDARD.encode(sha2::Sha256::digest(body)),
+    });
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(api_secret.as_bytes()),
+    )
+    .unwrap();
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/webhook+json")
+        .header("authorization", token)
         .body(Body::from(body.to_vec()))
         .unwrap()
 }
@@ -1255,6 +1290,130 @@ secret_token = "{zoom_secret_token}"
             "zoom-acme-main.meeting.started"
         ]
     );
+}
+
+#[tokio::test]
+async fn livekit_webhook_stays_mounted_with_runtime_credentials() {
+    let api_secret = random_secret();
+    let toml = format!(
+        r#"
+[sources.livekit.integrations.acme-main.webhook]
+api_key = "APIacme"
+api_secret = "{api_secret}"
+"#
+    );
+    let f = write_toml(&toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    let publisher = MockJetStreamPublisher::new();
+    let app = mount_sources_with_runtime_credentials(
+        cfg,
+        wrap_publisher(publisher.clone()),
+        &AdvancedMockNatsClient::new(),
+        every_runtime_credential_mount(),
+    );
+
+    let response = app
+        .clone()
+        .oneshot(livekit_webhook_request(
+            "/sources/livekit/acme-main/webhook",
+            br#"{"event":"room_started","id":"EV_1"}"#,
+            "APIacme",
+            &api_secret,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let rejected = app
+        .oneshot(livekit_webhook_request(
+            "/sources/livekit/acme-main/webhook",
+            br#"{"event":"room_started","id":"EV_1"}"#,
+            "APIacme",
+            "not-the-api-secret",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+
+    let subjects: Vec<_> = publisher
+        .published_messages()
+        .into_iter()
+        .map(|message| message.subject)
+        .collect();
+    assert_eq!(subjects, ["livekit-acme-main.room_started"]);
+}
+
+#[tokio::test]
+async fn enroute_hook_is_mounted_and_publishes_verified_pushes() {
+    let toml = format!(
+        r#"
+[sources.enroute.integrations.acme-main.webhook]
+endpoint_url = "{TEST_ENDPOINT_URL}"
+public_keys = ["""{TEST_PUBLIC_KEY_PEM}"""]
+"#
+    );
+    let f = write_toml(&toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    let publisher = MockJetStreamPublisher::new();
+    let app = mount_sources_with_runtime_credentials(
+        cfg,
+        wrap_publisher(publisher.clone()),
+        &AdvancedMockNatsClient::new(),
+        every_runtime_credential_mount(),
+    );
+
+    let body = HookRequest {
+        call: Some(Call::PreReceive(PreReceiveRequest {
+            repo: Some(RepoKey {
+                key: "acme/widgets".to_owned(),
+            }),
+            actor: "user-1".to_owned(),
+            commands: vec![RefCommand {
+                refname: "refs/heads/main".to_owned(),
+                old_object_id: None,
+                new_object_id: Some(ObjectId { hex: "a".repeat(40) }),
+                force: false,
+            }],
+            push_options: Vec::new(),
+        })),
+    }
+    .encode_to_vec();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let digest = format!("sha-256=:{}:", STANDARD.encode(sha2::Sha256::digest(&body)));
+    let signed = sign(
+        &body,
+        now,
+        TEST_KEY_ID,
+        r#""@method" "@authority" "@path" "content-digest""#,
+        &digest,
+    );
+    let request = |signature: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/sources/enroute/acme-main/webhook")
+            .header("content-type", "application/x-protobuf")
+            .header("content-digest", &signed.content_digest)
+            .header("signature-input", &signed.signature_input)
+            .header("signature", signature)
+            .body(Body::from(body.clone()))
+            .unwrap()
+    };
+
+    let response = app.clone().oneshot(request(&signed.signature)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let rejected = app.oneshot(request("sig1=:AAAA:")).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+
+    let subjects: Vec<_> = publisher
+        .published_messages()
+        .into_iter()
+        .map(|message| message.subject)
+        .collect();
+    assert_eq!(subjects, ["enroute-acme-main.ref.proposed"]);
 }
 
 #[test]

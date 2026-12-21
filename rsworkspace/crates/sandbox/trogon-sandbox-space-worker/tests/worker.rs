@@ -11,11 +11,19 @@ use support::{Rig, TestResult, cleanup_request, dispatch_json};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::ProviderKind;
-use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, subjects};
+use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, INVALID_CLEANUP_SCOPE, subjects};
 use trogon_sandbox_space_worker::{SpaceWorker, SpaceWorkerError};
 
 const WAIT: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_millis(400);
+
+/// Waits up to [`WAIT`] for `future`, and names what it waited for when that runs out, so a failed run says which phase
+/// stalled instead of only `Elapsed(())`.
+async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> Result<T, Box<dyn std::error::Error>> {
+    tokio::time::timeout(WAIT, future)
+        .await
+        .map_err(|_| format!("timed out after {WAIT:?} waiting for {what}").into())
+}
 
 struct Running {
     _server: nats_common::Server,
@@ -38,11 +46,23 @@ impl Running {
         let worker_client = server.client().await?;
         let heartbeat = subjects::worker_heartbeat(ProviderKind::Space, rig.provider.dispatch_ledger().worker_id());
         let mut beats = client.subscribe(heartbeat).await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let stop = CancellationToken::new();
         let worker = SpaceWorker::new(worker_client, rig.provider.clone(), authority).with_drain(drain);
-        let task = tokio::spawn(worker.run(stop.clone()));
-        tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
+        let mut task = tokio::spawn(worker.run(stop.clone()));
+        // A worker that ends before it beats would otherwise show up only as the wait running out.
+        let first = within("the worker's first heartbeat", async {
+            tokio::select! {
+                beat = beats.next() => Ok(beat),
+                ended = &mut task => Err(ended),
+            }
+        })
+        .await?;
+        match first {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("the heartbeat subscription closed before the first heartbeat".into()),
+            Err(ended) => return Err(format!("the worker ended before its first heartbeat: {ended:?}").into()),
+        }
         Ok(Self {
             _server: server,
             client,
@@ -52,8 +72,9 @@ impl Running {
     }
 
     async fn ask(&self, subject: String, body: &Value) -> Result<Value, Box<dyn std::error::Error>> {
-        let reply = tokio::time::timeout(
-            WAIT,
+        let what = format!("the worker's reply on {subject}");
+        let reply = within(
+            &what,
             self.client.request(subject, Bytes::from(serde_json::to_vec(body)?)),
         )
         .await??;
@@ -62,7 +83,11 @@ impl Running {
 
     async fn finish(self) -> Result<(), Box<dyn std::error::Error>> {
         self.stop.cancel();
-        tokio::time::timeout(WAIT, self.task).await???;
+        within(
+            "the worker to stop after the stop signal (drain, then provider shutdown)",
+            self.task,
+        )
+        .await???;
         Ok(())
     }
 }
@@ -96,7 +121,34 @@ async fn serves_dispatches_cleanups_and_operations() -> TestResult {
             &serde_json::to_value(cleanup_request(&rig, "lease-1", "attempt-1", "release")?)?,
         )
         .await?;
-    assert!(cleaned.to_string().to_lowercase().contains("clean"));
+    // An unsigned cleanup carries no authority, so the shared serve loop refuses it and the sandbox stays.
+    assert_eq!(cleaned["message"], INVALID_CLEANUP_SCOPE, "{cleaned}");
+    assert_eq!(rig.space.state().sandboxes.len(), 1);
+    running.finish().await
+}
+
+#[tokio::test]
+async fn answers_a_dispatch_it_cannot_grant_with_the_reason() -> TestResult {
+    let rig = Rig::start().await?;
+    let running = Running::start(&rig, Duration::from_secs(5)).await?;
+    let worker = rig.worker();
+    let subject = subjects::worker_dispatch(ProviderKind::Space, rig.provider.dispatch_ledger().worker_id());
+
+    let undecodable = running.ask(subject.clone(), &json!({"not": "a dispatch"})).await?;
+    assert!(undecodable.get("decode_error").is_some(), "{undecodable}");
+
+    let untargeted = running.ask(subject.clone(), &dispatch_json("lease-1", None)).await?;
+    assert_eq!(
+        untargeted["provider_error"], "targeted dispatch identity is required",
+        "{untargeted}"
+    );
+
+    rig.space.state().create_status = Some(400);
+    let failed = running
+        .ask(subject, &dispatch_json("lease-2", Some((&worker, "attempt-2"))))
+        .await?;
+    assert!(failed.get("provider_error").is_some(), "{failed}");
+    assert!(rig.space.state().sandboxes.is_empty());
     running.finish().await
 }
 

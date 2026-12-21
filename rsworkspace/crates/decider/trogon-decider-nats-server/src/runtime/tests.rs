@@ -374,6 +374,17 @@ fn the_snapshot_bucket_keeps_only_the_revision_anyone_reads() {
 }
 
 #[test]
+fn the_events_stream_never_enables_direct_or_mirror_reads() {
+    let config = events_stream_config(&config(), &[]).expect("the events stream config");
+
+    assert!(!config.allow_direct, "a query must not read through direct get");
+    assert!(
+        !config.mirror_direct,
+        "a query must not read from a mirror that can lag the stream"
+    );
+}
+
+#[test]
 fn a_host_asked_to_serve_several_tenants_names_the_state_they_would_share() {
     let mut config = config();
     config.endpoint = CommandEndpoint::new(

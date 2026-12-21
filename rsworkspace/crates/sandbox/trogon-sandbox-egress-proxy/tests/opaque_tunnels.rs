@@ -14,6 +14,7 @@ use trogon_sandbox_contract::{
     NetworkPolicy, OpaqueTunnelPolicy, RequestForward,
 };
 use trogon_sandbox_egress_proxy::credential_source::UnconfiguredCredentialSource;
+use trogon_sandbox_egress_proxy::dial::UpstreamMarking;
 use trogon_sandbox_egress_proxy::ingress::{Ingress, IngressLimits, IngressOutcome, ProxyToken};
 use trogon_sandbox_egress_proxy::oidc_signer::OidcSigner;
 use trogon_sandbox_egress_proxy::proxy::{OidcIdentityContext, ProxyOutcome, TlsInterceptContext};
@@ -94,7 +95,8 @@ fn tls_context() -> TestResult<TlsInterceptContext> {
         ),
         Arc::new(UnconfiguredCredentialSource),
         OidcIdentityContext::unconfigured(OidcSigner::generate()?, "test")?,
-    ))
+    )
+    .with_marking(UpstreamMarking::NotNeeded))
 }
 
 struct Harness {

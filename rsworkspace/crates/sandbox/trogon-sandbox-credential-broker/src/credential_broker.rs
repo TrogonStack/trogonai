@@ -1,22 +1,21 @@
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_nats::jetstream;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CredentialAck, CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest,
-    CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, ServiceAccountId,
-    TenantId, TokenId,
+    CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, CredentialScope,
+    LeaseRecord, ShortLivedToken, TenantId, TokenId, WorkloadGrantRequest, WorkloadGrantResponse,
 };
+use trogon_workload_identity::ConfidentialHop;
 
 use crate::{
     AuditLogger, BrokerSetupError, CommittedPolicyStore, CredentialMaterial, CredentialStore, CredentialStoreError,
-    CredentialSummary, FenceMode, FenceRefusalError, JetStreamAuditLogger, KmsProvider, MigrationReport,
-    NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
+    CredentialSummary, FenceMode, FenceRefusalError, GitCredential, GitCredentialBinding, JetStreamAuditLogger,
+    KmsProvider, NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, WorkloadGrants,
+    check_fence,
 };
-
-#[cfg(test)]
-mod tests;
 
 fn backend(error: impl std::fmt::Display) -> CredentialError {
     CredentialError::Backend {
@@ -31,6 +30,7 @@ pub struct CredentialBroker {
     pub audit: Arc<dyn AuditLogger>,
     policies: Option<Arc<dyn CommittedPolicyStore>>,
     fence_mode: FenceMode,
+    grants: Option<WorkloadGrants>,
 }
 
 impl CredentialBroker {
@@ -45,6 +45,7 @@ impl CredentialBroker {
             audit,
             policies: None,
             fence_mode: FenceMode::default(),
+            grants: None,
         }
     }
 
@@ -52,11 +53,9 @@ impl CredentialBroker {
     pub async fn jetstream(
         jetstream: jetstream::Context,
         kms: Arc<dyn KmsProvider>,
-        allow_legacy_credentials: bool,
         fence_mode: FenceMode,
     ) -> Result<Self, BrokerSetupError> {
-        let credentials =
-            NatsKvCredentialStore::new(jetstream.clone(), kms).with_legacy_reads(allow_legacy_credentials);
+        let credentials = NatsKvCredentialStore::new(jetstream.clone(), kms);
         let tokens = NatsKvTokenStore::new(NatsKvTokenStore::open_bucket(&jetstream).await?);
         let audit = JetStreamAuditLogger::new(jetstream.clone()).await?;
         let policies = NatsKvCommittedPolicies::new(NatsKvCommittedPolicies::open_bucket(&jetstream).await?);
@@ -78,28 +77,121 @@ impl CredentialBroker {
         self
     }
 
+    pub(crate) fn signs_grants(&self) -> bool {
+        self.grants.is_some()
+    }
+
+    /// Signs Workload Authorization Grants with `grants`. Without it every grant request is refused.
+    pub fn with_grants(mut self, grants: WorkloadGrants) -> Self {
+        self.grants = Some(grants);
+        self
+    }
+
+    /// Signs a grant for `agent` of `tenant` once `identity`, the caller's JWT-SVID, attests that agent over `hop`;
+    /// see [`BrokerService::grant`](crate::BrokerService::grant).
+    pub async fn grant(
+        &self,
+        tenant: &TenantId,
+        agent: &str,
+        identity: Option<&str>,
+        hop: Option<&ConfidentialHop>,
+        request: &WorkloadGrantRequest,
+    ) -> Result<WorkloadGrantResponse, CredentialError> {
+        let now = SystemTime::now();
+        let grants = self.grants.as_ref().ok_or_else(|| CredentialError::ScopeDenied {
+            message: "this broker signs no grants".to_string(),
+        })?;
+        let (spiffe_id, subject, response) = grants.issue(tenant, agent, identity, hop, request, now).await?;
+        info!(%tenant, %subject, %spiffe_id, resource = %request.resource, "signed workload authorization grant");
+        self.audit(CredentialAuditEvent::GrantIssued {
+            tenant: tenant.clone(),
+            subject,
+            resource: request.resource.clone(),
+            audience: request.audience.clone(),
+            expires_at: response.expires_at,
+            at: now,
+        })
+        .await;
+        Ok(response)
+    }
+
     pub async fn issue(
         &self,
         provider: CredentialProvider,
         tenant: &TenantId,
         request: CredentialIssueRequest,
     ) -> Result<CredentialIssueResponse, CredentialError> {
-        check_fence(
-            self.policies.as_deref(),
-            self.fence_mode,
-            tenant,
-            request.fence.as_ref(),
-            &request.pull_secret_id,
-        )
-        .await
-        .map_err(|refusal| {
-            if refusal == FenceRefusalError::Missing {
-                warn!(%provider, %tenant, "refused an unfenced credential request");
-            }
-            CredentialError::PolicyFenceRefused {
-                message: refusal.to_string(),
-            }
-        })?;
+        if provider == CredentialProvider::Git || matches!(request.scope, CredentialScope::GitRepository { .. }) {
+            return Err(GitCredentialBinding::denied());
+        }
+        let (credential_id, token_value) = self.scoped_material(provider, tenant, &request).await?;
+        let issued = self
+            .tokens
+            .issue(&credential_id, &request.scope, request.ttl_seconds)
+            .await
+            .map_err(backend)?;
+        let response = CredentialIssueResponse {
+            token_id: issued.token_id,
+            token: token_value,
+            expires_at: issued.expires_at,
+        };
+        self.audit(CredentialAuditEvent::Issued {
+            tenant: tenant.clone(),
+            credential_id: credential_id.clone(),
+            token_id: response.token_id.clone(),
+            scope: request.scope,
+            ttl_seconds: request.ttl_seconds,
+            requester: request.requester,
+            at: SystemTime::now(),
+        })
+        .await;
+        info!(%provider, %tenant, token_id = %response.token_id, %credential_id, "issued credential token");
+        Ok(response)
+    }
+
+    /// Issue on the host after the caller has resolved the current lease record and its trusted binding.
+    pub async fn issue_git_credential(
+        &self,
+        record: &LeaseRecord,
+        binding: &GitCredentialBinding,
+        request: CredentialIssueRequest,
+    ) -> Result<GitCredential, CredentialError> {
+        let now = SystemTime::now();
+        binding.authorize(record, &request, now)?;
+        let (credential_id, token) = self
+            .scoped_material(CredentialProvider::Git, &binding.tenant, &request)
+            .await?;
+        let expires_at = now + Duration::from_secs(u64::from(request.ttl_seconds.get()));
+        self.check_request_fence(CredentialProvider::Git, &binding.tenant, &request)
+            .await?;
+        if expires_at <= SystemTime::now() {
+            return Err(GitCredentialBinding::denied());
+        }
+        self.audit(CredentialAuditEvent::GitIssued {
+            tenant: binding.tenant.clone(),
+            credential_id,
+            lease_id: binding.attempt.lease_id.clone(),
+            provider: binding.attempt.provider,
+            worker_id: binding.attempt.target.worker_id.clone(),
+            attempt_id: binding.attempt.target.attempt_id.clone(),
+            epoch: binding.attempt.target.epoch,
+            repository: binding.repository.clone(),
+            operation: binding.operation,
+            requester: request.requester,
+            expires_at,
+            at: now,
+        })
+        .await;
+        Ok(GitCredential::new(token, expires_at))
+    }
+
+    async fn scoped_material(
+        &self,
+        provider: CredentialProvider,
+        tenant: &TenantId,
+        request: &CredentialIssueRequest,
+    ) -> Result<(CredentialId, ShortLivedToken), CredentialError> {
+        self.check_request_fence(provider, tenant, request).await?;
         let credential_id = self
             .credentials
             .resolve_pull_secret(provider, &request.pull_secret_id)
@@ -117,24 +209,31 @@ impl CredentialBroker {
             .map_err(|error| CredentialError::ScopeDenied {
                 message: error.to_string(),
             })?;
-        let response = self
-            .tokens
-            .issue(&credential_id, &request.scope, token_value, request.ttl_seconds)
-            .await
-            .map_err(backend)?;
-        let requester = request.requester.unwrap_or_else(|| ServiceAccountId::new("unknown"));
-        self.audit(CredentialAuditEvent::Issued {
-            tenant: tenant.clone(),
-            credential_id: credential_id.clone(),
-            token_id: response.token_id.clone(),
-            scope: request.scope,
-            ttl_seconds: request.ttl_seconds,
-            requester,
-            at: SystemTime::now(),
+        Ok((credential_id, token_value))
+    }
+
+    async fn check_request_fence(
+        &self,
+        provider: CredentialProvider,
+        tenant: &TenantId,
+        request: &CredentialIssueRequest,
+    ) -> Result<(), CredentialError> {
+        check_fence(
+            self.policies.as_deref(),
+            self.fence_mode,
+            tenant,
+            request.fence.as_ref(),
+            &request.pull_secret_id,
+        )
+        .await
+        .map_err(|refusal| {
+            if refusal == FenceRefusalError::Missing {
+                warn!(%provider, %tenant, "refused an unfenced credential request");
+            }
+            CredentialError::PolicyFenceRefused {
+                message: refusal.to_string(),
+            }
         })
-        .await;
-        info!(%provider, %tenant, token_id = %response.token_id, %credential_id, "issued credential token");
-        Ok(response)
     }
 
     pub async fn revoke(&self, request: CredentialRevokeRequest) -> Result<CredentialAck, CredentialError> {
@@ -164,62 +263,18 @@ impl CredentialBroker {
         Ok(self.audit_rotated(provider, &request.credential_id, version).await)
     }
 
-    /// Rewrites a stored credential in the current envelope format. Envelope records carry their own tenant;
-    /// legacy ones need [`Self::reencrypt_for`].
+    /// Re-seals a stored credential for its own tenant under a fresh data key.
     pub async fn reencrypt(
         &self,
         provider: CredentialProvider,
         request: CredentialRotateRequest,
     ) -> Result<CredentialAck, CredentialError> {
-        self.reencrypt_for(provider, None, request).await
-    }
-
-    pub async fn reencrypt_for(
-        &self,
-        provider: CredentialProvider,
-        tenant: Option<&TenantId>,
-        request: CredentialRotateRequest,
-    ) -> Result<CredentialAck, CredentialError> {
         let version = self
             .credentials
-            .reencrypt_credential(provider, tenant, &request.credential_id)
+            .reencrypt_credential(provider, &request.credential_id)
             .await
             .map_err(backend)?;
         Ok(self.audit_rotated(provider, &request.credential_id, version).await)
-    }
-
-    /// Rewrites every legacy (no-AAD) record of `provider` as an envelope record owned by `tenant`.
-    ///
-    /// Safe to re-run and to resume after a crash: the set of legacy records is re-read on every call, so records
-    /// already migrated are not listed, and a failure on one record does not stop the rest. With `dry_run`
-    /// nothing is written. A legacy record names no tenant, so when several tenants own legacy records, pass
-    /// `only` to migrate each tenant's ids in its own run; an empty `only` takes them all.
-    pub async fn migrate_legacy(
-        &self,
-        provider: CredentialProvider,
-        tenant: &TenantId,
-        only: &[CredentialId],
-        dry_run: bool,
-    ) -> Result<MigrationReport, CredentialStoreError> {
-        let mut report = MigrationReport::default();
-        for credential_id in self.credentials.list_legacy(provider).await? {
-            if !only.is_empty() && !only.contains(&credential_id) {
-                continue;
-            }
-            if dry_run {
-                report.would_migrate.push(credential_id);
-                continue;
-            }
-            let request = CredentialRotateRequest {
-                credential_id: credential_id.clone(),
-            };
-            match self.reencrypt_for(provider, Some(tenant), request).await {
-                Ok(_) => report.migrated.push(credential_id),
-                Err(error) => report.failed.push((credential_id, error)),
-            }
-        }
-        report.remaining = self.credentials.list_legacy(provider).await?.len();
-        Ok(report)
     }
 
     pub async fn validate_token(&self, token_id: &TokenId) -> Result<(), CredentialError> {

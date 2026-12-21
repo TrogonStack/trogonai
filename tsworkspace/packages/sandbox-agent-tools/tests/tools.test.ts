@@ -272,7 +272,11 @@ describe('createSandboxTools', () => {
       },
       async search(path, o) {
         calls.push(`search ${path} ${o.pattern} ${o.glob ?? ''}`);
-        return { matches: [{ path: '/x.ts', line: 4, text: 'needle' }], truncated: true };
+        return {
+          matches: [{ path: '/x.ts', line: 4, text: 'needle' }],
+          truncated: true,
+          skipped: [{ path: '/locked.ts', kind: 'permission_denied' as const, message: 'denied' }],
+        };
       },
       async list(path, o) {
         calls.push(`list ${path} ${o.recursive}`);
@@ -297,6 +301,7 @@ describe('createSandboxTools', () => {
       const search = await run('find_files', { path: '/', pattern: 'needle', glob: '*.ts' });
       expect(search).toContain('/x.ts:4: needle');
       expect(search).toContain('results capped');
+      expect(search).toContain('1 file(s) could not be read and were not searched: /locked.ts');
       expect(await run('find_files', { path: '/', recursive: true })).toContain('/x/\n/x/y.ts');
       expect(calls).toContain('search / needle *.ts');
       expect(calls).toContain('list / true');
@@ -307,7 +312,10 @@ describe('createSandboxTools', () => {
       const ops = nativeFileOps(
         {
           editFile: async (...a: unknown[]) => (seen.push(a), { occurrences: 1, size: 1 }),
-          searchFiles: async (...a: unknown[]) => (seen.push(a), { matches: [], truncated: false, filesScanned: 0 }),
+          searchFiles: async (...a: unknown[]) => (
+            seen.push(a),
+            { matches: [], truncated: false, skipped: [], filesScanned: 0 }
+          ),
           listDir: async (...a: unknown[]) => (seen.push(a), { entries: [], truncated: false }),
         } as never,
         'lease-1' as never,

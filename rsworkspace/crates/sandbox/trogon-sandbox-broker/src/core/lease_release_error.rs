@@ -15,6 +15,8 @@ pub enum LeaseReleaseError {
     NotFound(LeaseId),
     #[error("drive claim release: {0}")]
     DriveClaimRelease(#[source] DriveStoreError),
+    #[error("credential policy revoke: {0}")]
+    CredentialPolicyRevoke(#[from] trogon_sandbox_credential_broker::PolicyStoreError),
     #[error("{message}")]
     Bus { message: String },
     #[error(transparent)]
