@@ -52,6 +52,23 @@ Migration:
 - The `trogon-sandbox-policy-exec` settings key `refuseOpaqueTunnels` keeps its
   own default (`false`), which it writes into the policy explicitly.
 
+## Agent Vault contacts have structured addresses, forms can be submitted, and replacement cards are verified
+
+**Breaking, unreleased feature.** The contact address is now address lines,
+locality, region, postal code and an ISO 3166-1 alpha-2 country, replacing the
+single free-form `address` field of `AddContact`, `ItemView` and the trusted
+fill request. The trusted-fill worker fills the matching autocomplete fields.
+
+A contact use request can set `submit` (default false). The worker presses
+Enter in the form that holds the filled fields only when it is set, and the
+attempt and history record it. A login use always signs in, so `submit` is
+refused for any use that is not a contact fill.
+
+A replacement card is now verified with the payment processor before it takes
+over. A declined card records a typed failure reason, the previous card stays
+in use, and the console shows the outcome. The Stripe adapter verifies with a
+SetupIntent confirmation, including for a card's first capture.
+
 ## Board public API moves to v1alpha1
 
 **Breaking, API.** Rebuild Board clients and the server together. The public
@@ -111,3 +128,41 @@ The subprocess worker starts each lease's proxy daemon with the vault responder 
 daemon through its environment only. A lease opts in with `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS` in
 its spec environment; naming them on a worker without the configuration, or with an egress policy that runs no proxy,
 fails the lease.
+
+A path that cannot have the proxy substitute the secret now refuses such a lease with a typed error instead of running
+it without the binding. The broker infers that either reserved key needs secret substitution and TLS interception, so
+no worker that lacks them is offered the lease (`NoWorkerSatisfiesCapabilities`). As a second line, policy exec
+(`RuntimeError::VaultBindingUnsupported`), the actor agent (a `422` from its bind endpoint), Proxmox, Firecracker and
+the Kubernetes, Modal, Daytona, E2B, Vercel, Fly, Azure Container Apps, KubeVirt, Hyperlight, V8 Wasm, wasmCloud and
+Docker Sandboxes workers (`ProviderError::VaultBindingUnsupported`) refuse it themselves, and so do the Agent37, Celesto, Darwin, Instabox, Memory, Space and Substrate workers and the targeted dispatch of Azure Container Apps, KubeVirt and wasmCloud, each before any backend call. The error names the provider
+and the reason, never a key value.
+
+The Docker worker takes the same `--vault-binding-*` flags and starts each lease's egress sidecar with the vault
+responder for a lease that names the reserved keys, so the sentinels its commands ask for are answered. It refuses such
+a lease when it has no configuration or the lease has no sidecar. The stock egress proxy and subprocess worker images
+now build the proxy daemon with the `vault-binding` feature; it stays inactive unless `EGRESS_PROXY_VAULT_BINDING_NATS_URL`
+is set.
+
+A bind request now carries the secret version and the proxy reads exactly that version instead of scanning for the
+newest one.
+
+The Windows worker takes the same `--vault-binding-*` flags and starts its fenced lease proxy with the vault responder
+for a lease with a fenced `UserDefined` network policy, and refuses a vault lease it cannot serve that way. It has no
+terminal path to inject a sentinel into and does not advertise secret substitution, so the broker does not route a vault
+lease to it.
+
+## Connector control can read project roles from the membership projection
+
+`trogon-connector-control` has a `RoleReader`, `KvProjectRoleReader`, over the `PROJECT_MEMBERSHIPS` bucket that the
+project membership service maintains (ADR 0117). It serves a snapshot that a background task refreshes (every second by
+default) and answers "unavailable" once the snapshot is older than the maximum age (five seconds by default), so an
+unreachable bucket never extends a role.
+
+For an action on a project, an `administrator` gets `ProjectAdmin` and `ProjectAccess` on that project, and a `member`
+gets `ProjectAccess`. No role, or a value that is not exactly one of the two, gives nothing. Platform and catalog
+actions are never granted from project roles. The existing tenant, principal and project checks run first and are
+unchanged.
+
+Nothing in this repository builds a production Connector control authority yet, so the reader is not wired into a
+binary. The bucket name, key encoding and value parsing moved into `trogon-project-membership-domain`, and the Agent
+Vault service and the membership projector use them without any change in behavior.

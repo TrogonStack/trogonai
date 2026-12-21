@@ -227,6 +227,39 @@ async fn a_dispatch_for_another_guest_platform_is_refused_before_an_attempt_is_r
 }
 
 #[tokio::test]
+async fn a_vault_binding_dispatch_is_refused_before_an_attempt_is_recorded() -> TestResult {
+    let rig = Rig::start()?;
+    let env = json!({ "TROGON_VAULT_SESSION_ID": "session-1", "TROGON_VAULT_INJECT_HOSTS": "api.example.com" });
+
+    let refused = rig
+        .provider()
+        .lease_dispatch(&dispatch_of(Lease::empty().env(env), "l1", "attempt-a")?)
+        .await;
+
+    assert!(
+        matches!(refused, Err(AcaDispatchError::VaultBindingUnsupported(_))),
+        "{refused:?}"
+    );
+    assert!(rig.sessions().is_empty());
+    let ledger = rig.provider().dispatch_ledger().ok_or("no ledger")?;
+    assert!(ledger.try_states().await?.is_empty());
+
+    let plain = rig
+        .provider()
+        .lease_dispatch(&dispatch_of(
+            Lease::empty().env(json!({ "PLAIN": "value" })),
+            "l2",
+            "attempt-b",
+        )?)
+        .await;
+    assert!(
+        !matches!(plain, Err(AcaDispatchError::VaultBindingUnsupported(_))),
+        "{plain:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_cleanup_deletes_the_session_once_and_a_repeat_is_confirmed_without_deleting() -> TestResult {
     let rig = Rig::start()?;
     let receipt = rig.provider().lease_dispatch(&dispatch("l1", "attempt-a")?).await?;

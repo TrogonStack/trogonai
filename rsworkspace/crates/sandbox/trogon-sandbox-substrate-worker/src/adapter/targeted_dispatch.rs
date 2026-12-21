@@ -75,6 +75,13 @@ impl SubstrateProvider {
     ) -> Result<ProviderLease, SubstrateDispatchError> {
         let ledger = self.dispatch_ledger().ok_or(SubstrateDispatchError::NotConfigured)?;
         let target = dispatch.target.clone().ok_or(SubstrateDispatchError::Untargeted)?;
+        // Refused before the attempt is recorded, so a refusal leaves no receipt behind.
+        trogon_sandbox_protocol::refuse_vault_binding(
+            ProviderKind::Substrate,
+            dispatch.request.spec.env(),
+            "the substrate provider has no egress proxy path to substitute the sentinel",
+        )
+        .map_err(SubstrateError::from)?;
         if &target.worker_id != ledger.worker_id() {
             return Err(SubstrateDispatchError::TargetMismatch);
         }

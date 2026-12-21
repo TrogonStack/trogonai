@@ -16,10 +16,7 @@ use tokio::process::Command;
 use trogon_sandbox_contract::LeaseId;
 use trogon_std::env::ReadEnv;
 
-/// The lease spec environment key naming the Agent Vault session the lease serves.
-pub const VAULT_SESSION_ID_ENV: &str = "TROGON_VAULT_SESSION_ID";
-/// The lease spec environment key listing, comma-separated, the domain patterns a bound value may be substituted at.
-pub const VAULT_INJECT_HOSTS_ENV: &str = "TROGON_VAULT_INJECT_HOSTS";
+pub use trogon_sandbox_protocol::{VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV};
 
 const NATS_URL: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
 const NATS_CREDS_FILE: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";
@@ -92,14 +89,101 @@ impl VaultBindingWorkerConfig {
     }
 }
 
+/// The vault binding of a lease on a worker that may or may not be configured for one: the endpoint when it is, none
+/// when the lease asks for nothing, and a refusal when the lease asks and the worker is not configured. Both the Unix
+/// and the Windows worker resolve a lease through this.
+pub fn resolve_for_lease(
+    config: Option<&VaultBindingWorkerConfig>,
+    spec_env: &BTreeMap<String, String>,
+    lease_id: &LeaseId,
+) -> anyhow::Result<Option<VaultBindingEndpoint>> {
+    match config {
+        Some(config) => config.endpoint_for(spec_env, lease_id),
+        None => {
+            refuse_unconfigured(spec_env)?;
+            Ok(None)
+        }
+    }
+}
+
+/// Refuses a lease that has a vault binding but whose egress route runs no lease proxy, since the binding lives in
+/// the proxy's responder. `route` says what the route is, for the message.
+pub fn require_lease_proxy(vault: Option<&VaultBindingEndpoint>, proxy_runs: bool, route: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        vault.is_none() || proxy_runs,
+        "an Agent Vault runtime binding needs the lease proxy, which {route} does not run"
+    );
+    Ok(())
+}
+
 /// Refuses a lease that asks for a vault binding on a worker that is not configured for one, rather than starting it
 /// without the binding.
 pub fn refuse_unconfigured(spec_env: &BTreeMap<String, String>) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !spec_env.contains_key(VAULT_SESSION_ID_ENV) && !spec_env.contains_key(VAULT_INJECT_HOSTS_ENV),
+        !trogon_sandbox_protocol::requests_vault_binding(spec_env),
         "the lease asks for an Agent Vault runtime binding but this worker has no vault binding configured"
     );
     Ok(())
+}
+
+/// The worker's vault binding command line flags, shared by the Unix and the Windows worker binaries. Turned on by
+/// `--vault-binding-nats-url`; every other flag needs it.
+#[derive(Debug, Clone, clap::Args)]
+pub struct VaultBindingArgs {
+    /// NATS server the egress proxy's Agent Vault responder listens on. Turns the vault runtime binding on.
+    #[arg(long, env = "SANDBOX_VAULT_BINDING_NATS_URL")]
+    pub vault_binding_nats_url: Option<String>,
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_NATS_CREDS_FILE",
+        requires = "vault_binding_nats_url"
+    )]
+    pub vault_binding_nats_creds_file: Option<PathBuf>,
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_OPENBAO_ADDR",
+        requires = "vault_binding_nats_url"
+    )]
+    pub vault_binding_openbao_addr: Option<String>,
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT",
+        requires = "vault_binding_nats_url",
+        default_value_t = false
+    )]
+    pub vault_binding_openbao_allow_plaintext: bool,
+    /// The NAME of the environment variable holding the OpenBao token. The token itself is never a flag.
+    #[arg(
+        long,
+        env = "SANDBOX_VAULT_BINDING_OPENBAO_TOKEN_ENV",
+        requires = "vault_binding_nats_url"
+    )]
+    pub vault_binding_openbao_token_env: Option<String>,
+}
+
+impl VaultBindingArgs {
+    /// The worker config, when `--vault-binding-nats-url` turns it on. Refuses to start without the other settings it
+    /// needs or without the token variable set.
+    pub fn into_config(&self, env: &impl ReadEnv) -> anyhow::Result<Option<VaultBindingWorkerConfig>> {
+        let Some(nats_url) = self.vault_binding_nats_url.clone() else {
+            return Ok(None);
+        };
+        let config = VaultBindingWorkerConfig {
+            nats_url,
+            nats_creds_file: self.vault_binding_nats_creds_file.clone(),
+            openbao_addr: self
+                .vault_binding_openbao_addr
+                .clone()
+                .context("--vault-binding-openbao-addr is required with --vault-binding-nats-url")?,
+            openbao_allow_plaintext: self.vault_binding_openbao_allow_plaintext,
+            openbao_token_env: self
+                .vault_binding_openbao_token_env
+                .clone()
+                .context("--vault-binding-openbao-token-env is required with --vault-binding-nats-url")?,
+        };
+        config.ensure_token_is_set(env)?;
+        Ok(Some(config))
+    }
 }
 
 impl VaultBindingEndpoint {

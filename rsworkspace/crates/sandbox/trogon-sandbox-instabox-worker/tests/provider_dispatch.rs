@@ -248,3 +248,42 @@ async fn lifecycle_mutations_carry_bounded_printable_idempotency_keys() -> TestR
     }
     Ok(())
 }
+
+fn with_vault_binding(wire: &mut serde_json::Value) {
+    wire["spec"]["env"] = serde_json::json!({
+        "TROGON_VAULT_SESSION_ID": "session-1",
+        "TROGON_VAULT_INJECT_HOSTS": "api.example.com",
+    });
+}
+
+#[tokio::test]
+async fn refuses_a_vault_binding_lease_before_any_backend_call() -> TestResult {
+    let env = Env::start().await?;
+    let request = request_with(with_vault_binding)?;
+    let result = env.provider.lease(&request, &LeaseId::new("lease-vault")).await;
+    assert!(matches!(
+        result,
+        Err(trogon_sandbox_protocol::ProviderError::VaultBindingUnsupported(_))
+    ));
+    assert!(env.fake.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_targeted_vault_binding_lease_before_any_backend_call() -> TestResult {
+    let env = Env::start().await?;
+    let mut wire = request_json();
+    with_vault_binding(&mut wire);
+    let payload = dispatch_payload(&env, "lease-vault", Some("attempt-vault"), wire)?;
+    assert!(env.provider.lease_dispatch(&payload).await.is_err());
+    assert!(env.fake.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_without_the_vault_keys_is_not_refused_by_the_guard() -> TestResult {
+    let env = Env::start().await?;
+    let request = request_with(|wire| wire["spec"]["env"] = serde_json::json!({"PLAIN": "value"}))?;
+    env.provider.lease(&request, &LeaseId::new("lease-plain")).await?;
+    Ok(())
+}

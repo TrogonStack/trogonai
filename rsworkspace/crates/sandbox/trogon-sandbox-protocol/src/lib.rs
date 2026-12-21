@@ -197,6 +197,8 @@ mod tls_trust;
 mod unknown_provider_kind_error;
 mod unpaired_reason;
 mod unsigned_dispatch;
+mod vault_binding_request;
+mod vault_binding_unsupported_error;
 mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
@@ -433,6 +435,11 @@ pub use trogon_sandbox_contract::HostMatch;
 pub use unknown_provider_kind_error::UnknownProviderKindError;
 pub use unpaired_reason::UnpairedReason;
 pub use unsigned_dispatch::UnsignedDispatch;
+pub use vault_binding_request::{
+    VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV, is_vault_binding_key, refuse_vault_binding,
+    reject_unsupported_vault_binding, requests_vault_binding,
+};
+pub use vault_binding_unsupported_error::VaultBindingUnsupportedError;
 pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;

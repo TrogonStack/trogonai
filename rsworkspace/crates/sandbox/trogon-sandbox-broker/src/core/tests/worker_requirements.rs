@@ -970,3 +970,38 @@ async fn guest_metal_requires_an_attached_device_on_named_and_idempotent_reuse()
     }
     Ok(())
 }
+
+#[test]
+fn a_vault_binding_env_infers_secret_substitution_and_tls_interception() -> TestResult {
+    let req = edit_request_spec(make_request(vec![ProviderKind::Modal])?, |parts| {
+        parts.env.insert(
+            trogon_sandbox_protocol::VAULT_SESSION_ID_ENV.to_string(),
+            "session-1".to_string(),
+        );
+    })?;
+    let inferred = infer_capability_requirements(&req).ok_or("requirement inferred")?;
+    assert!(inferred.needs_secret_substitution.is_required());
+    assert!(inferred.needs_tls_intercept.is_required());
+    let cleared = edit_request_spec(req, |parts| parts.env.clear())?;
+    assert_eq!(infer_capability_requirements(&cleared), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_vault_binding_lease_is_refused_when_no_worker_substitutes_secrets() -> TestResult {
+    let registry = thirty_second_registry();
+    let mut profile = default_capability_profile();
+    profile.provider = ProviderKind::Modal;
+    profile.isolation.supports_secret_substitution = CapabilitySupport::Unsupported;
+    inject_worker(&registry, "modal-w1", ProviderKind::Modal, profile).await?;
+    let core = make_core_with_registry(mock_provider_response()?, registry, true)?;
+    let req = edit_request_spec(make_request(vec![ProviderKind::Modal])?, |parts| {
+        parts.env.insert(
+            trogon_sandbox_protocol::VAULT_INJECT_HOSTS_ENV.to_string(),
+            "api.example.com".to_string(),
+        );
+    })?;
+    let requirements = unsatisfied(core.handle_lease_request(req).await)?;
+    assert!(requirements.needs_secret_substitution.is_required());
+    Ok(())
+}

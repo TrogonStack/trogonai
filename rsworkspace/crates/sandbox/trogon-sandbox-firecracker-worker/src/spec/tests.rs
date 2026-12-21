@@ -451,6 +451,20 @@ fn secret_binding_security_requirements_are_not_ignored() -> anyhow::Result<()> 
 }
 
 #[test]
+fn a_vault_binding_request_is_refused_with_a_typed_error_and_no_value() -> anyhow::Result<()> {
+    for key in ["TROGON_VAULT_SESSION_ID", "TROGON_VAULT_INJECT_HOSTS"] {
+        let req = request(|p| {
+            p.env.insert(key.to_string(), "value-under-test".to_string());
+            Ok(())
+        })?;
+        let error = refusal(&networked_config()?, &req)?;
+        assert!(matches!(error, ProviderError::VaultBindingUnsupported(_)), "{error}");
+        assert!(!format!("{error} {error:?}").contains("value-under-test"));
+    }
+    Ok(())
+}
+
+#[test]
 fn filesystem_security_requirements_are_not_ignored() -> anyhow::Result<()> {
     let entry = FsPathEntry::Literal {
         path: LiteralPath::new("/private")?,

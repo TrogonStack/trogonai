@@ -130,3 +130,42 @@ async fn refuses_native_volumes() -> TestResult {
     assert!(matches!(refused(payload).await?, LeaseViolationError::Volumes));
     Ok(())
 }
+
+fn with_vault_keys(body: &mut Value) {
+    body["request"]["spec"]["env"] = json!({
+        "TROGON_VAULT_SESSION_ID": "session-1",
+        "TROGON_VAULT_INJECT_HOSTS": "api.example.com",
+    });
+}
+
+#[tokio::test]
+async fn refuses_a_vault_binding_lease_before_calling_space() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = with(with_vault_keys)?;
+    match rig.provider.lease_dispatch(&payload).await {
+        Err(SpaceProviderError::Violation(LeaseViolationError::VaultBinding(_))) => {}
+        other => return Err(format!("expected a vault binding refusal, got {other:?}").into()),
+    }
+    assert!(rig.space.state().log.is_empty());
+    assert!(rig.space.state().sandboxes.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_vault_binding_lease_through_the_provider_trait() -> TestResult {
+    use trogon_sandbox_protocol::{Provider, ProviderError};
+    let rig = Rig::start().await?;
+    let payload = with(with_vault_keys)?;
+    let result = rig.provider.lease(&payload.request, &payload.lease_id).await;
+    assert!(matches!(result, Err(ProviderError::VaultBindingUnsupported(_))));
+    assert!(rig.space.state().log.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_without_the_vault_keys_is_not_refused_by_the_guard() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = with(|body| body["request"]["spec"]["env"] = json!({"PLAIN": "value"}))?;
+    rig.provider.lease_dispatch(&payload).await?;
+    Ok(())
+}

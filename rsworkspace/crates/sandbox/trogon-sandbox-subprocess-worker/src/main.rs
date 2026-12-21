@@ -148,35 +148,8 @@ struct Args {
     #[arg(long, env = "SANDBOX_REQUIRE_COMMITTED_POLICY", default_value_t = false)]
     require_committed_policy: bool,
 
-    /// NATS server the egress proxy's Agent Vault responder listens on. Turns the vault runtime binding on.
-    #[arg(long, env = "SANDBOX_VAULT_BINDING_NATS_URL")]
-    vault_binding_nats_url: Option<String>,
-    #[arg(
-        long,
-        env = "SANDBOX_VAULT_BINDING_NATS_CREDS_FILE",
-        requires = "vault_binding_nats_url"
-    )]
-    vault_binding_nats_creds_file: Option<PathBuf>,
-    #[arg(
-        long,
-        env = "SANDBOX_VAULT_BINDING_OPENBAO_ADDR",
-        requires = "vault_binding_nats_url"
-    )]
-    vault_binding_openbao_addr: Option<String>,
-    #[arg(
-        long,
-        env = "SANDBOX_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT",
-        requires = "vault_binding_nats_url",
-        default_value_t = false
-    )]
-    vault_binding_openbao_allow_plaintext: bool,
-    /// The NAME of the environment variable holding the OpenBao token. The token itself is never a flag.
-    #[arg(
-        long,
-        env = "SANDBOX_VAULT_BINDING_OPENBAO_TOKEN_ENV",
-        requires = "vault_binding_nats_url"
-    )]
-    vault_binding_openbao_token_env: Option<String>,
+    #[command(flatten)]
+    vault_binding: trogon_sandbox_subprocess_worker::lease_proxy::VaultBindingArgs,
 
     #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
@@ -246,32 +219,6 @@ fn bwrap_binary_path(_args: &Args) -> Option<PathBuf> {
     None
 }
 
-/// The vault runtime binding config, when `--vault-binding-nats-url` turns it on. Refuses to start without the other
-/// settings it needs or without the token variable set.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn vault_binding_config(
-    args: &Args,
-) -> anyhow::Result<Option<trogon_sandbox_subprocess_worker::lease_proxy::VaultBindingWorkerConfig>> {
-    let Some(nats_url) = args.vault_binding_nats_url.clone() else {
-        return Ok(None);
-    };
-    let config = trogon_sandbox_subprocess_worker::lease_proxy::VaultBindingWorkerConfig {
-        nats_url,
-        nats_creds_file: args.vault_binding_nats_creds_file.clone(),
-        openbao_addr: args
-            .vault_binding_openbao_addr
-            .clone()
-            .context("--vault-binding-openbao-addr is required with --vault-binding-nats-url")?,
-        openbao_allow_plaintext: args.vault_binding_openbao_allow_plaintext,
-        openbao_token_env: args
-            .vault_binding_openbao_token_env
-            .clone()
-            .context("--vault-binding-openbao-token-env is required with --vault-binding-nats-url")?,
-    };
-    config.ensure_token_is_set(&SystemEnv)?;
-    Ok(Some(config))
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::main]
 async fn serve() -> anyhow::Result<()> {
@@ -290,7 +237,7 @@ async fn serve() -> anyhow::Result<()> {
     let js = jetstream::new(nats.clone());
 
     let bwrap_binary_path = bwrap_binary_path(&args);
-    let vault_binding = vault_binding_config(&args)?;
+    let vault_binding = args.vault_binding.into_config(&SystemEnv)?;
     let config = WorkerConfig {
         agent_binary_default: PathBuf::from(args.agent_binary),
         workspace_root: args.workspace_root,

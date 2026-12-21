@@ -8,6 +8,8 @@ use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
     AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, reject_unsupported_guest,
     reject_unsupported_privileged,
+    AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, reject_unsupported_privileged,
+    reject_unsupported_vault_binding,
 };
 
 use crate::constants::CLEANUP_CREDENTIAL_TTL_SECONDS;
@@ -50,6 +52,7 @@ impl AcaWorkerProvider {
         }
         reject_unsupported_privileged(&dispatch.request.spec, &PROFILE)?;
         reject_unsupported_guest(&dispatch.request.spec, PROFILE.placement.guest)?;
+        reject_unsupported_vault_binding(&dispatch.request.spec, &PROFILE)?;
         let identity = LeaseAttemptIdentity {
             lease_id: dispatch.lease_id.clone(),
             provider: ProviderKind::AzureContainerApps,

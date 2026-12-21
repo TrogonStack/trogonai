@@ -16,6 +16,9 @@ pub enum SubstrateError {
     /// is the defensive copy, because a worker must not assume the broker validated.
     #[error("{0}")]
     InvalidSpec(String),
+    /// The lease asks for an Agent Vault runtime binding, which needs an egress proxy this provider has no path to.
+    #[error(transparent)]
+    VaultBindingUnsupported(#[from] trogon_sandbox_protocol::VaultBindingUnsupportedError),
     #[error(transparent)]
     GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]
@@ -58,4 +61,28 @@ pub enum SubstrateError {
         wanted: String,
         found: String,
     },
+}
+
+impl From<SubstrateError> for trogon_sandbox_protocol::ProviderError {
+    fn from(error: SubstrateError) -> Self {
+        match error {
+            SubstrateError::VaultBindingUnsupported(refused) => Self::VaultBindingUnsupported(refused),
+            other => Self::backend(other),
+        }
+    }
+}
+
+/// Refuses a spec environment: an Agent Vault binding as such, any other variable as an invalid spec.
+pub(super) fn refuse_env(env: &std::collections::BTreeMap<String, String>) -> Result<(), SubstrateError> {
+    trogon_sandbox_protocol::refuse_vault_binding(
+        trogon_sandbox_contract::ProviderKind::Substrate,
+        env,
+        "the substrate provider has no egress proxy path to substitute the sentinel",
+    )?;
+    if !env.is_empty() {
+        return Err(SubstrateError::InvalidSpec(
+            "spec.env is not supported on the substrate provider".to_string(),
+        ));
+    }
+    Ok(())
 }

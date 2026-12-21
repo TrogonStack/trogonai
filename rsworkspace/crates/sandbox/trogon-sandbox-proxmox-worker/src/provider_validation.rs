@@ -2,6 +2,9 @@ use trogon_sandbox_contract::{
     LeasePersistence, LeasePrewarm, LeaseRequest, NetworkPolicy, SandboxImage, WorkspaceSource,
 };
 
+use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_protocol::refuse_vault_binding;
+
 use crate::ProxmoxProvider;
 use crate::ProxmoxProviderError;
 use crate::check::ensure;
@@ -10,6 +13,11 @@ impl ProxmoxProvider {
     /// Refuses everything this worker cannot honor, so a lease never starts with options it would ignore.
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<(), ProxmoxProviderError> {
         let spec = &request.spec;
+        refuse_vault_binding(
+            ProviderKind::Proxmox,
+            spec.env(),
+            "the guest proxy is in-process and answers no runtime environment, so no sentinel can be injected into guest commands",
+        )?;
         ensure(
             matches!(spec.image(), SandboxImage::Registry { reference, .. } if reference.allowlist_string() == self.config.image),
             ProxmoxProviderError::Rejected("image must match the configured Proxmox template"),

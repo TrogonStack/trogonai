@@ -43,6 +43,7 @@ pub use active_lease::ActiveLease;
 pub use purge_outcome::PurgeOutcome;
 pub use substrate_dispatch_error::SubstrateDispatchError;
 pub use substrate_error::SubstrateError;
+use substrate_error::refuse_env;
 
 use constants::RESUME_POLL_INTERVAL;
 use image_reference::image_reference;
@@ -1108,7 +1109,7 @@ impl Provider for SubstrateProvider {
     }
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        self.lease_inner(req, lease_id).await.map_err(ProviderError::backend)
+        self.lease_inner(req, lease_id).await.map_err(ProviderError::from)
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {
@@ -1128,6 +1129,55 @@ impl Provider for SubstrateProvider {
 /// not populated `status` at all (never observed in practice, but `status` is `optional`).
 fn actor_state(actor: &proto::Actor) -> proto::ActorState {
     actor.status.as_ref().map(|status| status.state()).unwrap_or_default()
+}
+
+/// The worker's own copy of the broker's pre-dispatch checks.
+///
+/// Duplicated on purpose. The broker rejects these as `InvalidSpec`, which is what a tenant
+/// should see; by the time a spec reaches here a rejection can only surface as a backend
+/// error. That makes this the wrong place to *report* the problem but the right place to
+/// stop it, because a worker that trusts its input has no defence against a broker bug.
+fn validate_spec(spec: &SandboxSpec) -> Result<(), SubstrateError> {
+    if spec.vcpu_millis().is_some() {
+        return Err(SubstrateError::InvalidSpec(
+            "vcpu_millis is unsupported by the substrate worker; actor CPU capacity is configured by the operator"
+                .into(),
+        ));
+    }
+    refuse_env(spec.env())?;
+    if !spec.mounts().is_empty() {
+        return Err(SubstrateError::InvalidSpec(
+            "remote mounts are not supported on the substrate provider: the actor sandbox has no FUSE".to_string(),
+        ));
+    }
+    if !spec.drives().is_empty() {
+        return Err(SubstrateError::InvalidSpec(
+            "persistent drives are not supported on the substrate provider: actor volumes do not outlive the actor"
+                .to_string(),
+        ));
+    }
+    if spec.privileged().is_granted() {
+        return Err(SubstrateError::InvalidSpec(
+            "privileged: true is not supported on the substrate provider: it has no capability plumbing".to_string(),
+        ));
+    }
+    if spec.user().is_some() {
+        return Err(SubstrateError::InvalidSpec(
+            "user overrides are not supported on the substrate provider: the container user is frozen into the actor template".to_string(),
+        ));
+    }
+    if spec.exposed_ports().len() > 1 {
+        return Err(SubstrateError::InvalidSpec(format!(
+            "the substrate provider exposes at most one port per sandbox, {} were requested",
+            spec.exposed_ports().len()
+        )));
+    }
+    if let WorkspaceSource::HostMount { .. } = spec.workspace() {
+        return Err(SubstrateError::InvalidSpec(
+            "host_mount workspaces are not supported on the substrate provider".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether a tier is one this provider advertises. Used by the worker's capability replies.

@@ -323,19 +323,10 @@ impl SubprocessWorker {
         // would pull the directory out from under file operations served from the host.
         let scratch = workspace._scratch.take();
         let route = map_egress_route(req.spec.network_policy());
-        let vault = match &self.vault_binding {
-            Some(config) => config.endpoint_for(req.spec.env(), lease_id)?,
-            None => {
-                crate::lease_proxy::refuse_unconfigured(req.spec.env())?;
-                None
-            }
-        };
+        let vault = crate::lease_proxy::resolve_for_lease(self.vault_binding.as_ref(), req.spec.env(), lease_id)?;
         let (egress_policy, lease_proxy) = match route {
             EgressRoute::Direct(policy) => {
-                anyhow::ensure!(
-                    vault.is_none(),
-                    "an Agent Vault runtime binding needs the lease proxy, which this egress policy does not run"
-                );
+                crate::lease_proxy::require_lease_proxy(vault.as_ref(), false, "this egress policy")?;
                 anyhow::ensure!(
                     !secrets.has_masked_secrets(),
                     "masked secrets need the lease proxy, which this egress policy does not run"

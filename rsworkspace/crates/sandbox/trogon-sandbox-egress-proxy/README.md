@@ -77,9 +77,12 @@ secret store address) stops the daemon; it never skips the feature silently. A v
 | `EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT` | `true` allows a plaintext address; TLS is required otherwise. |
 
 The binary builds the responder only with the `vault-binding` cargo feature, which is off by default because it links
-the Agent Vault contract and the secret store client (an HTTP and TLS stack) into every sidecar. A build without the
-feature that is given the URL exits with an error. The stock images do not enable it; a deployment that serves the Agent
-Vault builds the daemon with `--features vault-binding`. Without a secrets handoff the registry starts empty and
+the Agent Vault contract and the secret store client (an HTTP and TLS stack) into every library crate that depends on
+this one. A build without the feature that is given the URL exits with an error. The stock images (the egress proxy
+image and the subprocess worker image) and the prebuilt Bazel binaries build the daemon with the feature, and it stays
+inactive until `EGRESS_PROXY_VAULT_BINDING_NATS_URL` is set; vault variables without the URL are refused. Any other
+build of the daemon passes `--features vault-binding`. A bind request names the exact secret version to read, so a
+rotated secret never changes what an earlier bind resolves to. Without a secrets handoff the registry starts empty and
 bindings fill it.
 
 ### Getting the sentinel into a command
@@ -103,11 +106,38 @@ and the two layering functions `layer_over_lease_env` and `layer_under_command_e
 | Docker worker detached or process command, including the native-supervised and controlled paths | Yes | The supervised path layers the sentinels between the supervisor's environment and the command's. |
 | Docker worker terminal | Yes | |
 | Subprocess worker lease agent | No | It starts with the lease, before any binding exists. The subprocess worker has no separate per-command exec; commands go through terminals. |
-| Policy exec | No | A library with no message bus. Its proxy runs in process and answers no NATS subject. |
-| Actor agent | No | An in-guest HTTP agent with no NATS connection. |
-| Proxmox | No | The proxy runs inside the worker with no daemon, so nothing serves the subject. |
-| Firecracker | No | Commands run through the guest agent over vsock, and masked secrets are not supported there. |
-| Kubernetes, Modal, Daytona, E2B and the other API-exec providers | No | The provider runs the command, and the worker spawns no proxy daemon that serves the subject. |
+| Windows worker lease agent | No | The Windows worker starts only the lease agent, with the lease, before any binding exists, and has no terminal path. See the paths that cannot carry a binding. |
+
+### Paths that cannot carry a binding
+
+A path where no proxy daemon answers `sandbox.egress.runtime_env.{lease_id}`, or where no command is started after the
+bind, cannot get a sentinel into a command. It refuses a lease that asks for a binding (either reserved key, even with
+an empty value) with a typed error instead of running it without one. The error names the provider and the reason and
+never carries a key value.
+
+| Path | What happens to a lease with `TROGON_VAULT_SESSION_ID` or `TROGON_VAULT_INJECT_HOSTS` | Why |
+| --- | --- | --- |
+| Policy exec | `RuntimeError::VaultBindingUnsupported` from `run`, `spawn` and the Windows `run`, before anything starts. | A library with no message bus. Its proxy runs in process and answers no NATS subject. |
+| Actor agent | `422` from the bind endpoint, so the agent stays unbound and every command is denied. | An in-guest HTTP agent with no NATS connection and no proxy. |
+| Proxmox | `ProxmoxProviderError::VaultBindingUnsupported`, before any backend call. | The proxy runs inside the worker with no daemon, so nothing serves the subject. |
+| Firecracker | `ProviderError::VaultBindingUnsupported`, before any VM starts. | Commands run through the guest agent over vsock, and the in-process proxy answers no runtime environment. |
+| Kubernetes, Modal, Daytona, E2B, Vercel, Fly, Azure Container Apps, KubeVirt, Hyperlight, V8 Wasm, wasmCloud, Docker Sandboxes | `ProviderError::VaultBindingUnsupported` from `lease`, because none advertises secret substitution. | The provider runs the command through its own API and the worker spawns no proxy daemon that serves the subject. |
+| Agent37, Celesto, Darwin, Instabox, Memory, Space, Substrate | The typed refusal (`ProviderError::VaultBindingUnsupported`, or the crate's own variant for a dispatch-only worker), before any backend call, on both the lease and the targeted dispatch path. | None advertises secret substitution and none runs a proxy daemon that serves the subject. |
+| Targeted dispatch of Azure Container Apps, KubeVirt, wasmCloud | The same refusal, before the attempt is recorded where the path allows. | The targeted path skips the broker's capability check. |
+
+The broker refuses these earlier: a lease with either reserved key needs secret substitution and TLS interception, so
+only a worker that advertises both is offered it, and a lease no worker can satisfy fails with
+`NoWorkerSatisfiesCapabilities`. The per-worker refusals above are the second line, for a broker that does not enforce
+the worker registry or a targeted dispatch that skips it. Every targeted dispatch path now refuses it too.
+
+### The Windows worker
+
+The Windows worker accepts the same vault flags as the Unix worker (`--vault-binding-nats-url` and the flags that
+need it) and, for a lease with a fenced `UserDefined` network policy, starts the lease's `trogon-sandbox-egress-proxyd`
+with the vault responder, so the proxy holds the binding and substitutes it on the allowed hosts. A lease that asks for
+a binding on a worker with no vault configuration, or without a fenced proxy (no network fence installed, or a policy
+that is not `UserDefined`), is refused. The Windows worker has no terminal path, so no sentinel is injected into a
+command, and its profile does not advertise secret substitution, so the broker does not route a vault lease to it.
 
 The Docker worker asks on every start, but the egress sidecar the Docker provider launches is not given vault binding
 configuration yet, so its commands receive nothing until it is.

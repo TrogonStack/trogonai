@@ -141,6 +141,7 @@ pub struct WindowsWorker {
     fence: Option<Fence>,
     active: ActiveLeases,
     workspaces: crate::file_ops::WorkspaceRegistry,
+    vault_binding: Option<crate::lease_proxy::VaultBindingWorkerConfig>,
 }
 
 impl WindowsWorker {
@@ -155,7 +156,15 @@ impl WindowsWorker {
             fence,
             active: Arc::default(),
             workspaces: crate::file_ops::WorkspaceRegistry::new(),
+            vault_binding: None,
         })
+    }
+
+    /// Starts each fenced lease proxy's Agent Vault responder, for a lease that names a session in its spec
+    /// environment. A lease that names one without this, or without a fenced proxy to run it, is refused.
+    pub fn with_vault_binding(mut self, config: crate::lease_proxy::VaultBindingWorkerConfig) -> Self {
+        self.vault_binding = Some(config);
+        self
     }
 
     /// Shares the registry the file_op handler reads, so it can serve the
@@ -197,6 +206,10 @@ impl WindowsWorker {
             Egress::Denied
         };
         admit_with(req, self.profile(), egress)?;
+        let vault = crate::lease_proxy::resolve_for_lease(self.vault_binding.as_ref(), req.spec.env(), lease_id)?;
+        let fenced_proxy =
+            self.fence.is_some() && matches!(req.spec.network_policy(), Some(NetworkPolicy::UserDefined { .. }));
+        crate::lease_proxy::require_lease_proxy(vault.as_ref(), fenced_proxy, "this lease's network policy or fence")?;
 
         let binary = resolve_agent_binary(&self.config.agent_binary_default, req.spec.image())?;
         let workspace = materialize_workspace(req, &self.config.workspace_root).await?;
@@ -220,7 +233,7 @@ impl WindowsWorker {
 
         let (process, proxy) = match (&self.fence, req.spec.network_policy()) {
             (Some(fence), Some(policy @ NetworkPolicy::UserDefined { .. })) => {
-                let (process, proxy) = launch_fenced(fence, spec, policy).await?;
+                let (process, proxy) = launch_fenced(fence, spec, policy, vault).await?;
                 (LeaseProcess::Fenced(process), Some(proxy))
             }
             (Some(fence), _) if spec.fs_policy.is_some() => {
@@ -323,6 +336,7 @@ async fn launch_fenced(
     fence: &Fence,
     mut spec: LaunchSpec,
     policy: &NetworkPolicy,
+    vault: Option<crate::lease_proxy::VaultBindingEndpoint>,
 ) -> anyhow::Result<(FencedProcess, LeaseProxy)> {
     let ca = if policy.requires_tls_intercept() {
         Some(fence.ca().await?)
@@ -335,6 +349,7 @@ async fn launch_fenced(
         fence.ports,
         LeaseProxyExtras {
             ca: ca.as_ref().map(|ca| ca.files.clone()),
+            vault,
             ..LeaseProxyExtras::default()
         },
     )

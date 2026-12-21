@@ -496,3 +496,71 @@ fn a_half_specified_binding_or_an_unconfigured_worker_is_refused() -> Result<(),
     assert!(super::refuse_unconfigured(&std::collections::BTreeMap::new()).is_ok());
     Ok(())
 }
+
+#[test]
+fn resolve_for_lease_refuses_an_unconfigured_worker_and_builds_the_endpoint_for_a_configured_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-10");
+    let none = std::collections::BTreeMap::new();
+    assert!(super::resolve_for_lease(None, &none, &lease_id)?.is_none());
+    assert!(super::resolve_for_lease(None, &vault_spec_env(), &lease_id).is_err());
+    let config = vault_worker_config();
+    assert!(super::resolve_for_lease(Some(&config), &none, &lease_id)?.is_none());
+    assert!(
+        super::resolve_for_lease(Some(&config), &vault_spec_env(), &lease_id)?.is_some(),
+        "a configured worker serves a lease naming a session"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_vault_lease_is_refused_where_no_lease_proxy_runs() -> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-11");
+    let endpoint = vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?;
+    let error = super::require_lease_proxy(endpoint.as_ref(), false, "this fence")
+        .err()
+        .ok_or("expected a refusal")?
+        .to_string();
+    assert!(error.contains("this fence"), "{error}");
+    assert!(super::require_lease_proxy(endpoint.as_ref(), true, "this fence").is_ok());
+    assert!(super::require_lease_proxy(None, false, "this fence").is_ok());
+    Ok(())
+}
+
+#[test]
+fn the_worker_flags_build_the_config_and_check_the_token_variable() -> Result<(), Box<dyn std::error::Error>> {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        vault: super::VaultBindingArgs,
+    }
+
+    let off = Cli::try_parse_from(["worker"])?;
+    assert!(off.vault.into_config(&InMemoryEnv::new())?.is_none());
+
+    let flags = [
+        "worker",
+        "--vault-binding-nats-url=nats://vault:4222",
+        "--vault-binding-openbao-addr=https://bao:8200",
+        "--vault-binding-openbao-token-env=WORKER_BAO_TOKEN",
+    ];
+    let on = Cli::try_parse_from(flags)?;
+    assert!(
+        on.vault.into_config(&InMemoryEnv::new()).is_err(),
+        "the token variable is unset"
+    );
+    let env = InMemoryEnv::new();
+    env.set("WORKER_BAO_TOKEN", "token-under-test");
+    let config = Cli::try_parse_from(flags)?
+        .vault
+        .into_config(&env)?
+        .ok_or("expected a config")?;
+    assert_eq!(config.openbao_token_env, "WORKER_BAO_TOKEN");
+
+    let no_addr = Cli::try_parse_from(["worker", "--vault-binding-nats-url=nats://vault:4222"])?;
+    assert!(no_addr.vault.into_config(&env).is_err());
+    assert!(Cli::try_parse_from(["worker", "--vault-binding-openbao-addr=https://bao:8200"]).is_err());
+    Ok(())
+}
