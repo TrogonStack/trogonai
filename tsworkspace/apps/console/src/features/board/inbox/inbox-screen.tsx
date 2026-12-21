@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
-import { inboxKey, useInboxAction, useInboxQuery, type InboxActionKind } from './queries';
+import { inboxKey, inboxTarget, useInboxAction, useInboxQuery, type InboxActionKind } from './queries';
 
 const reasonLabels: Record<string, string> = {
   mention: 'Mentioned',
@@ -44,13 +44,14 @@ function InboxRow({
   navigation: InboxNavigation;
 }) {
   const action = useInboxAction(boardId);
-  const taskOnly = item.threadId !== '' && item.issueNumber === 0n;
+  const issueId = item.issueId;
+  const taskOnly = issueId === undefined;
   const permission =
     item.threadId !== '' &&
     item.reasons.some((reason) => reason.kind === 'review_request' && reason.sourceId.startsWith('permission:'));
   const open = () => {
-    if (taskOnly) navigation.openTask(item.threadId, item.commentId);
-    else navigation.openIssue(item.issueId, item.commentId);
+    if (issueId === undefined) navigation.openTask(item.threadId, item.commentId);
+    else navigation.openIssue(issueId, item.commentId);
   };
   return (
     <li className="border-border flex flex-col gap-2 border-b px-4 py-3 last:border-0">
@@ -88,7 +89,7 @@ function InboxRow({
             size="sm"
             variant="outline"
             disabled={action.isPending && action.variables.kind === kind}
-            onClick={() => action.mutate({ kind, issueId: item.issueId, revision: item.revision })}
+            onClick={() => action.mutate({ kind, target: inboxTarget(item), revision: item.revision })}
           >
             {label}
           </Button>

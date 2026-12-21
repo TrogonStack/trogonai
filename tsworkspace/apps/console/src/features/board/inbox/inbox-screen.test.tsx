@@ -58,7 +58,11 @@ describe('InboxScreen', () => {
     setup({ readInbox, markInboxRead });
     await userEvent.click(await screen.findByRole('button', { name: 'Mark read' }));
     expect(await screen.findByText('No unread attention.')).toBeInTheDocument();
-    expect(markInboxRead).toHaveBeenCalledWith({ boardId: 'brd-1', issueId: 'iss-1', throughRevision: 7n });
+    expect(markInboxRead).toHaveBeenCalledWith({
+      boardId: 'brd-1',
+      target: { case: 'issueId', value: 'iss-1' },
+      throughRevision: 7n,
+    });
     expect(screen.queryByLabelText('1 unread')).not.toBeInTheDocument();
   });
 
@@ -70,7 +74,11 @@ describe('InboxScreen', () => {
     setup({ readInbox, dismissInboxItem, snoozeInboxItem, setInboxReminder });
     const before = Date.now();
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
-    expect(dismissInboxItem).toHaveBeenCalledWith({ boardId: 'brd-1', issueId: 'iss-1', throughRevision: 7n });
+    expect(dismissInboxItem).toHaveBeenCalledWith({
+      boardId: 'brd-1',
+      target: { case: 'issueId', value: 'iss-1' },
+      throughRevision: 7n,
+    });
     await userEvent.click(await screen.findByRole('button', { name: 'Snooze 1 hour' }));
     const until = (snoozeInboxItem.mock.calls[0] as unknown as [{ untilMs: bigint }])[0].untilMs;
     expect(Number(until)).toBeGreaterThanOrEqual(before + 3_600_000);
@@ -86,7 +94,7 @@ describe('InboxScreen', () => {
   });
 
   it('sends task-only attention to the channel inspector and offers permission review', async () => {
-    const task = item({ issueId: 'thr-1', issueNumber: 0n, threadId: 'thr-1', title: 'Task', commentId: 'm-1' });
+    const task = item({ issueId: undefined, issueNumber: 0n, threadId: 'thr-1', title: 'Task', commentId: 'm-1' });
     const withPermission = item({
       issueId: 'iss-2',
       threadId: 'thr-2',
@@ -101,6 +109,18 @@ describe('InboxScreen', () => {
     expect(within(rows[0]!).queryByRole('button', { name: 'Review permission' })).not.toBeInTheDocument();
     await userEvent.click(within(rows[1]!).getByRole('button', { name: 'Review permission' }));
     expect(nav.openTask).toHaveBeenLastCalledWith('thr-2', undefined);
+  });
+
+  it('addresses task-only attention by its thread', async () => {
+    const task = item({ issueId: undefined, issueNumber: 0n, threadId: 'thr-1', title: 'Task' });
+    const markInboxRead = vi.fn(async () => inbox([]));
+    setup({ readInbox: vi.fn(async () => inbox([task])), markInboxRead });
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark read' }));
+    expect(markInboxRead).toHaveBeenCalledWith({
+      boardId: 'brd-1',
+      target: { case: 'threadId', value: 'thr-1' },
+      throughRevision: 7n,
+    });
   });
 
   it('empties the list and the badge when a refresh fails, then recovers', async () => {

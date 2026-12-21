@@ -25,7 +25,7 @@ const readInbox = async () =>
     unreadCount: 2n,
     items: [
       { issueId: 'iss-1', issueNumber: 1n, title: 'An issue', commentId: 'c-1', reasons: [] },
-      { issueId: 'thr-2', issueNumber: 0n, threadId: 'thr-2', title: 'A task', commentId: 'm-2', reasons: [] },
+      { issueNumber: 0n, threadId: 'thr-2', title: 'A task', commentId: 'm-2', reasons: [] },
     ],
   });
 
