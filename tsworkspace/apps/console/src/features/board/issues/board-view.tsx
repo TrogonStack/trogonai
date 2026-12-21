@@ -14,7 +14,7 @@ import { DashboardDialog } from './dashboard';
 import { DuplicateDialog } from './duplicate-dialog';
 import { boardFieldDefinitions, tenantDefinitions } from './fields';
 import { FormsDialog } from './forms';
-import { BoardColumns, IssueRows } from './issue-board';
+import { BoardColumns, IssueRows, visibleColumns } from './issue-board';
 import {
   activeSteps,
   columnsOf,
@@ -88,6 +88,11 @@ export function IssuesBoard({
   const byId = new Map(shown.map((issue) => [issue.id, issue]));
   const selectedIssues = [...selected].map((id) => byId.get(id)).filter((issue): issue is Issue => Boolean(issue));
   const active = layout === 'board' ? board_ : search;
+  const total =
+    layout === 'board'
+      ? visibleColumns(columns, options).reduce((sum, column) => sum + column.total, 0)
+      : new Set(listIssues.map((issue) => issue.id)).size;
+  const summary = `${total} ${total === 1 ? 'issue' : 'issues'}${layout === 'list' && search.hasNextPage ? ' loaded' : ''}`;
   const tenant = tenantDefinitions(definitions.data ?? []);
   const boardFields = boardFieldDefinitions(metadata.data ?? []);
   const multi = (list: typeof tenant.fields) => list.filter((field) => field.kind === 'multiSelect');
@@ -256,6 +261,11 @@ export function IssuesBoard({
           <BulkBar boardId={boardId} selected={selectedIssues} steps={steps} onDone={() => setSelected(new Set())} />
           {changeStep.error ? <FaultAlert error={changeStep.error} /> : null}
           {active.error ? <FaultAlert error={active.error} /> : null}
+          {active.isPending ? null : (
+            <p role="status" aria-label="Issue count" className="text-muted-foreground text-xs">
+              {summary}
+            </p>
+          )}
           {active.isPending ? (
             <div role="status" aria-busy="true">
               <span className="sr-only">Loading issues</span>
