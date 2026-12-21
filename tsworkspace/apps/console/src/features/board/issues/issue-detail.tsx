@@ -206,6 +206,7 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
               />
             ))}
             <TenantFields
+              issue={issue}
               types={tenant.types}
               fields={tenant.fields}
               typeId={values.tenantTypeId}

@@ -111,9 +111,11 @@ interface ControlProps {
   readonly value: board.IssueField | undefined;
   readonly onChange: (value: board.IssueField | undefined) => void;
   readonly disabled?: boolean;
+  /** Name the issue stored for a selected option the definition no longer lists. */
+  readonly missingName?: string;
 }
 
-export function FieldControl({ def, value, onChange, disabled }: ControlProps) {
+export function FieldControl({ def, value, onChange, disabled, missingName }: ControlProps) {
   const id = useId();
   const current = fieldValue(value);
   if (def.kind === 'text' || def.kind === 'number' || def.kind === 'date') {
@@ -154,6 +156,9 @@ export function FieldControl({ def, value, onChange, disabled }: ControlProps) {
               value: option.id,
               label: option.retired ? `${option.name} (retired)` : option.name,
             })),
+            ...(selected && !options.some((option) => option.id === selected)
+              ? [{ value: selected, label: `${missingName || selected} (unavailable)` }]
+              : []),
           ]}
           onChange={(next) => onChange(next === '' ? undefined : singleField(next))}
         />
@@ -215,13 +220,25 @@ interface TenantFieldsProps {
   readonly values: FieldValues;
   readonly onField: (id: string, value: board.IssueField | undefined) => void;
   readonly disabled?: boolean;
+  /** The saved issue being edited, whose stored type, pins and option names the form starts from. */
+  readonly issue?: board.Issue;
 }
 
 /** Shared issue type plus the shared fields, with the fields pinned to the chosen type shown first. */
-export function TenantFields({ types, fields, typeId, onType, values, onField, disabled }: TenantFieldsProps) {
+export function TenantFields({ types, fields, typeId, onType, values, onField, disabled, issue }: TenantFieldsProps) {
   const id = useId();
   const usable = fields.filter((field) => !field.retired || values[field.id]);
-  const pinned = usable.filter((field) => (typeId ? field.pinnedTypeIds.includes(typeId) : field.pinUntyped));
+  const savedType = issue ? (issue.tenantTypeId ?? '') : undefined;
+  // A saved issue keeps the server's pins while its type is unchanged, and a field it already holds stays in view.
+  const pinnedField = (field: FieldDef) =>
+    issue?.tenantFields[field.id] !== undefined ||
+    (typeId === savedType
+      ? (issue?.pinnedTenantFieldIds.includes(field.id) ?? false)
+      : typeId
+        ? field.pinnedTypeIds.includes(typeId)
+        : field.pinUntyped);
+  const pinned = usable.filter(pinnedField);
+  const known = types.some((type) => type.id === typeId);
   const rest = usable.filter((field) => !pinned.includes(field));
   const render = (field: FieldDef) => (
     <FieldControl
@@ -230,6 +247,7 @@ export function TenantFields({ types, fields, typeId, onType, values, onField, d
       value={values[field.id]}
       disabled={disabled}
       onChange={(value) => onField(field.id, value)}
+      missingName={issue?.tenantOptionNames[field.id]}
     />
   );
   return (
@@ -248,6 +266,9 @@ export function TenantFields({ types, fields, typeId, onType, values, onField, d
               ...types
                 .filter((type) => !type.retired || type.id === typeId)
                 .map((type) => ({ value: type.id, label: type.name })),
+              ...(typeId && !known
+                ? [{ value: typeId, label: `${issue?.tenantTypeName || typeId} (unavailable)` }]
+                : []),
             ]}
             onChange={onType}
           />

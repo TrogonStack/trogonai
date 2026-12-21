@@ -72,6 +72,32 @@ describe('IssuesBoard', () => {
     expect(first.ifRevision).toBe(3n);
   });
 
+  it('applies a shared field in bulk as soon as it is edited', async () => {
+    const updateIssue = vi.fn(async () => issue(1n, 'Fix login'));
+    const owner = create(board.TenantIssueDefinitionSchema, {
+      id: 'f-owner',
+      name: 'Owner',
+      definition: { case: 'field', value: { kind: { case: 'text', value: {} } } },
+    });
+    const listTenantIssueDefinitions = vi.fn(async () =>
+      create(board.TenantIssueDefinitionsSchema, { entries: [owner] }),
+    );
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client({ updateIssue, listTenantIssueDefinitions }),
+    );
+    await screen.findByText('Fix login');
+    await userEvent.click(screen.getByLabelText('Select #1'));
+    await userEvent.selectOptions(screen.getByLabelText('Bulk action'), 'sharedFields');
+    expect(await screen.findByLabelText('Apply Owner')).not.toBeChecked();
+    await userEvent.type(screen.getByLabelText('Owner'), 'platform');
+    expect(screen.getByLabelText('Apply Owner')).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalled());
+    const request = (updateIssue.mock.calls[0] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(request.patch?.tenantFields['f-owner']?.value).toEqual({ case: 'text', value: 'platform' });
+  });
+
   it('keeps the bulk status list free of duplicate steps', async () => {
     renderWithClient(<IssuesBoard boardId="brd" onOpenIssue={open} />, client());
     await screen.findByText('Fix login');

@@ -120,7 +120,10 @@ export function BulkBar({
                 <FieldControl
                   def={field}
                   value={fieldValues[field.id]}
-                  onChange={(next) => setFieldValues((current) => ({ ...current, [field.id]: next }))}
+                  onChange={(next) => {
+                    setFieldValues((current) => ({ ...current, [field.id]: next }));
+                    setApplied((current) => ({ ...current, [field.id]: true }));
+                  }}
                 />
               </div>
             ))}
