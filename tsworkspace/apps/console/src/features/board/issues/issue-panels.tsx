@@ -242,7 +242,13 @@ export function SuggestionsSection({ boardId, issue }: { boardId: string; issue:
     if (changesIssue) void queryClient.invalidateQueries({ queryKey: issueKeys.all(boardId) });
   };
   const argument = kind === 'closeIssue' ? reason : value.trim();
-  const ready = kind === 'closeIssue' || (argument !== '' && (kind !== 'addField' || fieldName.trim() !== ''));
+  // A typed field value must read as its type, so a date is YYYY-MM-DD and a number is finite.
+  const typed =
+    kind !== 'addField' ||
+    (fieldType === 'date'
+      ? /^\d{4}-\d{2}-\d{2}$/.test(argument)
+      : fieldType !== 'number' || Number.isFinite(Number(argument)));
+  const ready = kind === 'closeIssue' || (argument !== '' && typed && (kind !== 'addField' || fieldName.trim() !== ''));
   const propose = useMutation({
     mutationFn: () => {
       const request = {
