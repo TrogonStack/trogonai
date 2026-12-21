@@ -5,8 +5,10 @@ import { get } from 'node:http';
 import { request } from 'node:https';
 import { join } from 'node:path';
 
+import { consolePins } from '../../../../tsworkspace/apps/console/src/server/console-certificates.ts';
 import { startBridge } from './codex-bridge.mjs';
 import { workerRequest } from './codex.mjs';
+import { startIssuer, signIn, verifySingleSignOn } from './verify-sign-in.mjs';
 import { readSpans, verifyCodex, verifyConsole, verifyDiscovery, verifyWorkers } from './verify-traces.mjs';
 
 const env = process.env;
@@ -19,8 +21,11 @@ const compose = [
   '-f',
   join(import.meta.dirname, 'check.yaml'),
 ];
+// Allow for cold Keycloak startup on a busy Docker host. Compose returns as soon as all probes pass.
+const ready = ['up', '-d', '--no-build', '--wait', '--wait-timeout', '210'];
 const origin = 'https://localhost:' + env.TROGONAI_LOCAL_CONSOLE_PORT;
 const ca = readFileSync(join(env.CAROOT, 'rootCA.pem'));
+const login = (user) => signIn(call, ca, origin, user);
 
 function check(value, message) {
   if (!value) throw new Error(message);
@@ -38,16 +43,16 @@ function run(args, input) {
 
 function restart() {
   run(['down']);
-  run(['up', '-d', '--no-build', '--wait', '--wait-timeout', '90']);
+  run(ready);
 }
 
-function call(path, cookie = '', fields, expected = 200, accept = 'application/json') {
+function call(path, cookie = '', fields, expected = 200, accept = 'application/json', onData) {
   const body = fields && new URLSearchParams(fields).toString();
   return new Promise((resolve, reject) => {
     const req = request(
       origin + path,
       {
-        method: body ? 'POST' : 'GET',
+        method: fields ? 'POST' : 'GET',
         agent: false,
         family: 4,
         ca,
@@ -64,18 +69,22 @@ function call(path, cookie = '', fields, expected = 200, accept = 'application/j
         res.setEncoding('utf8');
         res.on('data', (chunk) => {
           text += chunk;
+          onData?.(text);
         });
         res.on('error', reject);
         res.on('end', () => {
           if (res.statusCode !== expected) {
-            reject(new Error('Unexpected HTTP ' + res.statusCode + ' for ' + path.split('?')[0]));
+            reject(
+              new Error('Unexpected HTTP ' + res.statusCode + ' for ' + path.split('?')[0] + ', expected ' + expected),
+            );
             return;
           }
           try {
             resolve({
               binding: res.headers['set-cookie']?.[0]?.split(';')[0],
               location: res.headers.location,
-              data: accept === 'text/event-stream' ? readTestStream(res, text) : text ? JSON.parse(text) : {},
+              data: accept === 'text/event-stream' ? readTestStream(res, text)
+                : accept !== 'application/json' ? text : text ? JSON.parse(text) : {},
             });
           } catch {
             reject(new Error('Bad test response'));
@@ -88,12 +97,14 @@ function call(path, cookie = '', fields, expected = 200, accept = 'application/j
   });
 }
 
+const readyDelta = 'event: delta\ndata: {"text":"ready"}';
+
 function readTestStream(res, text) {
   check(res.headers['content-type'] === 'text/event-stream; charset=utf-8', 'Expected Console event stream');
   const frames = text.split('\n\n');
   check(frames.pop() === '' && frames.length === 2, 'Expected two complete Console events');
   const [delta, completed] = frames;
-  check(delta === 'event: delta\ndata: {"text":"ready"}', 'Missing text delta');
+  check(delta === readyDelta, 'Missing text delta');
   const prefix = 'event: completed\ndata: ';
   check(completed.startsWith(prefix), 'Missing completed response');
   const answer = JSON.parse(completed.slice(prefix.length));
@@ -103,21 +114,24 @@ function readTestStream(res, text) {
 
 // The web bridge pins the real issuer. Use the backend socket to visit the simulated issuer
 // and complete the resulting OAuth callback through the actual published loopback port.
-async function chatgpt(browser) {
+async function chatgpt(browser, slot = 'personal') {
   const authorize = `
     import { managedLocal } from './src/server/managed-local.ts';
     let cookie = '';
     for await (const part of process.stdin) cookie+=part;
     const port = process.env.TROGONAI_LOCAL_CONSOLE_PORT;
-    const backend = managedLocal(process.env.HOME+'/.local/share/trogonai/console/backend-'+port+'.sock','https://localhost:'+port);
-    const start = await backend.request('/auth/chatgpt/connect','slot=personal&intent=register&deployment=trogonai.local',cookie);
+    const backend = managedLocal(process.env.HOME+'/.local/share/trogonai/console/backend-'+port+'.sock','https://localhost:'+port,true);
+    const start = await backend.request('/auth/chatgpt/connect','slot='+process.argv[1]+'&intent=register&deployment=trogonai.local',cookie);
     const url = new URL(start.headers.get('location'));
     if (url.hostname !== '127.0.0.1') process.exit(1);
     const result = await fetch(url,{redirect:'manual'});
     process.stdout.write(result.headers.get('location'));
   `;
-  const callback = new URL(run(['exec', '-T', 'backend', 'node', '--input-type=module', '-e', authorize], browser));
-  check(callback.origin === 'http://127.0.0.1:' + env.PROVIDER_PERSONAL_CALLBACK_PORT, 'Wrong callback origin');
+  const callback = new URL(
+    run(['exec', '-T', 'backend', 'node', '--input-type=module', '-e', authorize, slot], browser),
+  );
+  const port = slot === 'personal' ? env.PROVIDER_PERSONAL_CALLBACK_PORT : env.PROVIDER_WORK_CALLBACK_PORT;
+  check(callback.origin === 'http://127.0.0.1:' + port, 'Wrong callback origin');
   const location = await new Promise((resolve, reject) => {
     get(callback, { signal: AbortSignal.timeout(5000) }, (res) => {
       res.resume();
@@ -462,11 +476,146 @@ function discoverWithoutConsole() {
   console.log('Verified SPIRE authentication, audience, isolated permissions, unattended refresh and withdrawal.');
 }
 
-async function unlockSavedAccount(owner, history, account, turn) {
+const workers = '/auth/chatgpt/workers';
+const workerAccess = '/auth/chatgpt/worker-access';
+
+async function manageWorkers(owner, expired, account) {
+  const read = async () => (await call(workers, owner, account)).data;
+  const initial = inventory(0);
+  const page = await read();
+  const [a, b, c] = page.workers;
+  check(
+    a.agent === 'worker-a' &&
+      a.access === 'responses' &&
+      a.model === 'gpt-6' &&
+      b.agent === 'worker-b' &&
+      b.access === 'models' &&
+      !b.model &&
+      c.agent === 'worker-c' &&
+      c.access === 'off' &&
+      c.revision === '0',
+    'Expected the Console to read existing CLI grants and an unassigned worker',
+  );
+  check(
+    page.activity?.some((entry) => entry.agent === a.agent && entry.decision === 'deny' && entry.trace) &&
+      page.activity.some(
+        (entry) => entry.agent === a.agent && entry.decision === 'allow' && entry.operation === 'models',
+      ) &&
+      !page.activity.some((entry) => entry.agent === b.agent),
+    'Expected only decisions attributed to this connection, including denied requests',
+  );
+  const grant = { ...account, agent: c.agent, revision: c.revision, access: 'both', model: 'gpt-6' };
+  await call(workers, '', account, 401);
+  await call(workers, expired, account, 401);
+  await call(workers, owner, { ...account, ...work }, 409);
+  await call(workerAccess, expired, grant, 401);
+  await call(workerAccess, owner, { ...grant, ...work }, 409);
+  await call(workerAccess, owner, { ...grant, connectionId: 'A'.repeat(43) }, 409);
+  await call(workerAccess, owner, { ...grant, agent: 'worker-d' }, 400);
+  await call(workerAccess, owner, { ...grant, access: 'models' }, 400);
+  await call(workerAccess, owner, { ...grant, revision: '00' }, 400);
+  worker(c.agent, 403, 'responses');
+  await call(workerAccess, owner, grant, 204);
+  const saved = (await read()).workers[2];
+  check(saved.access === 'both' && saved.model === grant.model && saved.revision !== '0', 'Expected a saved grant');
+  await call(workerAccess, owner, { ...grant, revision: saved.revision }, 204);
+  check((await read()).workers[2].revision === saved.revision, 'Expected an unchanged grant to preserve its revision');
+  assign(c.agent, 'personal', 'models');
+  const revoke = { ...account, agent: c.agent, access: 'off', revision: saved.revision };
+  await call(workerAccess, owner, revoke, 412);
+  const changed = (await read()).workers[2];
+  check(
+    changed.access === 'models' && changed.revision !== saved.revision,
+    'Expected stale edits to preserve CLI changes',
+  );
+  await call(workerAccess, owner, { ...grant, access: 'responses', revision: changed.revision }, 204);
+  // Leave a Console grant in place through the headless restart test.
+  await call(workerAccess, owner, { ...account, agent: a.agent, revision: a.revision, access: 'models' }, 204);
+  const updated = (await read()).workers[0];
+  await call(workerAccess, owner, { ...grant, agent: a.agent, revision: updated.revision, access: 'responses' }, 204);
+  worker(c.agent, 403, 'models');
+  worker(c.agent, 403, 'responses', crypto.randomUUID(), 'other');
+  const beforeUse = inventory(0);
+  check(
+    Object.entries(initial).every(([stream, position]) => beforeUse[stream] === position),
+    'Expected policy changes and denied requests to leave the account and credential untouched',
+  );
+  worker(c.agent, 200, 'responses');
+  const current = (await read()).workers[2];
+  await call(workerAccess, owner, { ...revoke, revision: current.revision }, 204);
+  worker(c.agent, 403, 'responses');
+  const revoked = await read();
+  check(revoked.workers[2].access === 'off' && !revoked.workers[2].model, 'Expected revocation to clear the model');
+  const latest = revoked.activity?.[0];
+  check(
+    latest?.agent === c.agent &&
+      latest.decision === 'allow' &&
+      latest.outcome === 'completed' &&
+      latest.inputTokens === 1 &&
+      latest.outputTokens === 1 &&
+      latest.trace?.length === 16 &&
+      revoked.activity[1].decision === 'deny' &&
+      !revoked.activity[1].outcome,
+    'Expected the authorized stream to report usage and the refused model to have no completion',
+  );
+  check(!JSON.stringify(revoked).includes(account.connectionId), 'Expected no raw connection ID in worker activity');
+  console.log('Verified Console grants, CLI conflicts, model enforcement, withdrawal and worker usage.');
+}
+
+async function isolatedWorkAccount(owner, account) {
+  const personalView = (await call(workers, owner, account)).data;
+  const browser = await login();
+  await call('/auth/chatgpt/status', browser, work);
+  await chatgpt(browser, 'work');
+  const { data } = await call('/auth/chatgpt/status', browser, work);
+  check(data.state === 'active' && data.connectionId !== account.connectionId, 'Expected an independent Work account');
+  const selected = { ...work, connectionId: data.connectionId };
+  const snapshot = (await call(workers, browser, selected)).data;
+  check(
+    snapshot.workers[0].access === 'elsewhere' &&
+      !snapshot.workers[0].model &&
+      snapshot.workers[0].revision === '0' &&
+      snapshot.activity?.length === 0,
+    'Expected Work to hide Personal model pins, revisions and decisions',
+  );
+  const target = { ...selected, agent: 'worker-a', revision: personalView.workers[0].revision };
+  await call(workerAccess, browser, { ...target, access: 'off' }, 412);
+  await call(workerAccess, browser, { ...target, access: 'models' }, 412);
+  // Both sessions represent the same verified owner, and neither can move a foreign grant.
+  await call(workers, owner, selected);
+  await call(workers, browser, account);
+  check(
+    (await call(workers, owner, account)).data.workers[0].revision === target.revision,
+    'Expected a foreign grant to remain unchanged',
+  );
+  const agent = 'worker-c';
+  await call(
+    workerAccess,
+    browser,
+    { ...selected, agent, revision: snapshot.workers[2].revision, access: 'models' },
+    204,
+  );
+  check((await call(workers, owner, account)).data.workers[2].access === 'elsewhere', 'Expected a separate Work grant');
+  await call('/auth/chatgpt/disconnect', browser, selected, 204);
+  worker(agent, 403, 'models');
+  const released = (await call(workers, owner, account)).data.workers[2];
+  check(released.access === 'off', 'Expected terminal revocation to free the worker without transferring access');
+  await call(workerAccess, owner, { ...account, agent, revision: released.revision, access: 'models' }, 204);
+  const reassigned = (await call(workers, owner, account)).data.workers[2];
+  check(reassigned.access === 'models', 'Expected an explicit new grant after disconnection');
+  await call(workerAccess, owner, { ...account, agent, revision: reassigned.revision, access: 'off' }, 204);
+  console.log('Verified separate Personal and Work grants, activity and owner controls.');
+}
+
+async function resumeSavedAccount(owner, history, account, turn) {
   const before = await ledger(history, owner, account, 0);
   const baseline = inventory(0);
-  ownerControl(204, 'expire', 'personal');
-  await call(history, owner, account, 403);
+  await call('/auth/logout', owner, {}, 204);
+  await call('/auth/session', owner, {}, 401);
+  await call('/projects', owner, undefined, 303);
+  await call('/__console/llm-gateway', owner, undefined, 401);
+  await call(history, owner, account, 401);
+  await call(workers, owner, account, 401);
   const key = crypto.randomUUID();
   worker('worker-a', 200, 'responses', key);
   worker('worker-a', 409, 'responses', key);
@@ -480,7 +629,7 @@ async function unlockSavedAccount(owner, history, account, turn) {
   const served = inventory(0);
   check(
     served.BROKER_TEST_EXECUTORS === baseline.BROKER_TEST_EXECUTORS,
-    'Expected browser expiry to leave the running executor unchanged',
+    'Expected Console logout to leave the running executor unchanged',
   );
   ownerControl(204, 'expire-executor', 'personal');
   worker('worker-b', 200, 'models');
@@ -488,35 +637,21 @@ async function unlockSavedAccount(owner, history, account, turn) {
     inventory(0).BROKER_TEST_EXECUTORS === served.BROKER_TEST_EXECUTORS + 1,
     'Expected authorized worker to replace an expired executor without a browser',
   );
-  const expired = await plan(owner);
-  check(
-    expired.binding &&
-      expired.binding !== owner &&
-      expired.data.state === 'locked' &&
-      /^[0-9a-f]{24}$/.test(expired.data.requestId) &&
-      !expired.data.connectionId &&
-      !expired.data.models,
-    'Expected a new, unapproved browser after session expiry',
-  );
-  await call('/auth/chatgpt/unlock', expired.binding, { ...personal, requestId: expired.data.requestId }, 404);
-  await call(history, expired.binding, account, 409);
-  await call('/auth/chatgpt/models', expired.binding, account, 409);
-  await call('/auth/chatgpt/test', expired.binding, turn, 409);
-  await call('/auth/chatgpt/disconnect', expired.binding, account, 409);
-  await call(
-    '/auth/chatgpt/connect',
-    expired.binding,
-    { ...personal, intent: 'reconnect', deployment: 'trogonai.local' },
-    409,
-  );
+  await call('/auth/chatgpt/status', owner, personal, 401);
+  await call('/auth/chatgpt/unlock', owner, personal, 404);
+  await call(workerAccess, owner, { ...account, agent: 'worker-a', revision: '0', access: 'off' }, 401);
+  await call('/auth/chatgpt/models', owner, account, 401);
+  await call('/auth/chatgpt/test', owner, turn, 401);
+  await call('/auth/chatgpt/disconnect', owner, account, 401);
+  await call('/auth/chatgpt/connect', owner, { ...personal, intent: 'reconnect', deployment: 'trogonai.local' }, 401);
   run(['down']);
-  run(['up', '-d', '--no-build', '--wait', '--wait-timeout', '90', 'backend']);
+  run([...ready, 'backend']);
   const cold = inventory(0);
   const priorTraces = readSpans(run);
   check(
     cold.BROKER_TEST_EXECUTORS === served.BROKER_TEST_EXECUTORS + 1 &&
       cold.SECRETS_CREDENTIAL_HISTORY === baseline.SECRETS_CREDENTIAL_HISTORY,
-    'Expected no new executor or OAuth refresh on startup with an expired browser',
+    'Expected no new executor or OAuth refresh on startup with a signed-out browser',
   );
   worker('worker-c', 403, 'responses');
   worker('worker-a', 403, 'models');
@@ -539,7 +674,7 @@ async function unlockSavedAccount(owner, history, account, turn) {
   );
   // Reader cancellation can finish the HTTP trace before the relay journals
   // its terminal event. Wait for claim, acceptance, send intent and terminal
-  // before taking the exact baseline for a browser unlock.
+  // before taking the exact baseline for a Console sign-in.
   const deadline = performance.now() + 15000;
   let serviceHistory = inventory(0);
   while (serviceHistory.CONNECTOR_RELAY_JOURNAL < beforeCancel + 4 && performance.now() < deadline) {
@@ -553,46 +688,18 @@ async function unlockSavedAccount(owner, history, account, turn) {
     'Expected one shared executor on demand after headless restart',
   );
   run(['up', '-d', '--no-build', '--no-deps', '--wait', 'console']);
-  console.log('Verified native streaming after browser expiry and a cold backend restart with no Console or unlock.');
-  ownerControl(409, 'unlock', 'personal', expired.data.requestId);
-  const { binding, data } = await plan();
-  check(
-    binding &&
-      binding !== expired.binding &&
-      binding !== owner &&
-      data.state === 'locked' &&
-      /^[0-9a-f]{24}$/.test(data.requestId) &&
-      data.requestId !== expired.data.requestId,
-    'Expected a fresh approval request for the saved account after restart',
-  );
-  const competing = await plan();
-  check(
-    competing.data.state === 'locked' &&
-      competing.data.requestId !== data.requestId &&
-      (await plan(binding)).data.requestId === data.requestId,
-    'Expected one stable approval request per browser',
-  );
-  ownerControl(409, 'unlock', 'work', data.requestId);
-  ownerControl(409, 'unlock', 'personal', '0'.repeat(24));
-  await call(history, binding, account, 409);
-
-  // Exercise the operator's command against this isolated project. Only the public selector is passed.
-  const root = join(import.meta.dirname, '../../../..');
-  const task = join(root, '.config/mise/tasks/provider-demo/unlock');
-  const approved = spawnSync('bash', [task, 'personal', data.requestId], {
-    env: { ...env, MISE_PROJECT_ROOT: root },
-    stdio: 'ignore',
-  });
-  check(approved.status === 0, 'Expected operator approval to succeed');
-  ownerControl(409, 'unlock', 'personal', data.requestId);
-  ownerControl(409, 'unlock', 'personal', competing.data.requestId);
-  await call(history, competing.binding, account, 409);
-  const unlocked = inventory(0);
+  console.log('Verified native streaming after Console logout and a cold backend restart with no Console or sign-in.');
+  await call('/auth/session', owner, {}, 401);
+  const other = await login('other');
+  await call(history, other, account, 401);
+  await call(workers, other, account, 401);
+  const binding = await login();
+  await call(workers, binding, account);
+  const signedIn = inventory(0);
   for (const [stream, position] of Object.entries(serviceHistory)) {
-    check(unlocked[stream] === position, 'Expected no account activity during browser unlock in ' + stream);
+    check(signedIn[stream] === position, 'Expected no account activity during Console sign-in in ' + stream);
   }
-  await call(history, owner, account, 403);
-  await call(history, expired.binding, account, 403);
+  await call(history, owner, account, 401);
   const resumed = (await plan(binding)).data;
   check(
     resumed.state === 'active' && resumed.connectionId === account.connectionId && resumed.models?.[0] === 'gpt-6',
@@ -619,25 +726,73 @@ async function unlockSavedAccount(owner, history, account, turn) {
     'Expected the original ledger and unchanged OAuth credential after recovery',
   );
   restart();
-  await call(history, owner, account, 403);
-  const restored = await plan(binding);
+  await call(history, binding, account, 401);
+  const signedBackIn = await login();
+  const restored = await plan(signedBackIn);
+  const access = (await call(workers, signedBackIn, account)).data;
+  check(
+    access.workers[0].access === 'responses' &&
+      access.workers[0].model === 'gpt-6' &&
+      access.workers[2].access === 'off' &&
+      access.activity?.some((row) => row.agent === 'worker-a' && row.outcome === 'usage_limit') &&
+      access.activity.some((row) => row.agent === 'worker-a' && row.outcome === 'completed' && row.inputTokens === 1),
+    'Expected worker permissions and stream outcomes to survive restart',
+  );
   check(
     !restored.binding &&
       restored.data.state === 'active' &&
       restored.data.connectionId === account.connectionId &&
       restored.data.models?.[0] === 'gpt-6' &&
       inventory(0).SECRETS_CREDENTIAL_HISTORY === baseline.SECRETS_CREDENTIAL_HISTORY,
-    'Expected only the approved browser to reopen the original connection after a second restart',
+    'Expected the signed-in owner to reopen the original connection after a second restart',
   );
-  console.log('Verified browser expiry, restart and one-time owner approval without another sign-in or token refresh.');
-  return binding;
+  console.log('Verified Console logout, restart and owner sign-in without another ChatGPT consent or token refresh.');
+  return signedBackIn;
+}
+
+// Check the actual production chunks, including dynamically split sample pages.
+async function verifyDashboard(owner) {
+  const manifest = JSON.parse(run(['exec', '-T', 'console', 'cat', 'dist/.vite/manifest.json']));
+  const entry = '/' + manifest['index.html'].file;
+  const chunks = Object.values(manifest).filter((chunk) => chunk.isDynamicEntry);
+  check(chunks.some((chunk) => chunk.src === 'src/demo.tsx'), 'Missing sample dashboard entry');
+  await call(entry, '', undefined, 200, 'text/javascript');
+  for (const { file } of chunks) {
+    await call('/' + file, '', undefined, 401);
+    await call('/' + file, owner, undefined, 200, 'text/javascript');
+  }
+  for (const path of ['/projects', '/gateway', '/setup', '/secrets', '/keys/backends']) {
+    const result = await call(path + '?return_to=https://other.example', '', undefined, 303);
+    check(result.location === '/provider-settings?view=personal#' + path, 'Invalid dashboard sign-in destination');
+    const page = await call(path, owner, undefined, 200, 'text/html');
+    check(page.data.includes('trogonai-console-sign-in') && page.data.includes(entry), 'Missing dashboard sign-in');
+  }
+  await call('/__console/llm-gateway', '', undefined, 401);
+  await call('/__console/llm-gateway', owner);
 }
 
 async function exercise() {
-  const { binding: owner } = await plan();
-  const { binding: other } = await plan();
-  const { binding: keyOwner } = await router();
-  check(owner && other && owner !== other && keyOwner, 'Missing browser bindings');
+  startIssuer();
+  const pins = () => consolePins(origin + '/provider-settings?view=personal', ca, 'local', env.PROVIDER_SIGN_IN_PORT);
+  run(ready);
+  const initialPins = await pins();
+  check(new Set(initialPins.split(',')).size === 2, 'Expected different verified Console and Keycloak certificates');
+  startIssuer();
+  await call('/auth/session', '', {}, 401);
+  await call('/auth/chatgpt/status', '', personal, 401);
+  await call('/auth/provider/status', '', work, 401);
+  const other = await verifySingleSignOn(call, ca, origin, 'other');
+  await call('/auth/chatgpt/status', other, personal, 401);
+  await verifySingleSignOn(call, ca, origin);
+  console.log('Verified Keycloak SSO after Console logout, denied non-owner SSO and explicit account switching.');
+  let owner = await login();
+  await verifyDashboard(owner);
+  console.log('Verified signed-in dashboards, private route chunks and gateway checks.');
+  await plan(owner);
+  const keyCookie = (await router(owner)).binding;
+  check(keyCookie, 'Missing router binding');
+  let keyOwner = owner + '; ' + keyCookie;
+  console.log('Verified Keycloak sign-in, tenant owner, callback replay and denial of a different person.');
   await chatgpt(owner);
   discoverWithoutConsole();
   const first = (await plan(owner)).data;
@@ -657,8 +812,8 @@ async function exercise() {
     grants.length === 2 && grants.every((row) => row.operation === 'models'),
     'First discovery should only prepare and activate model-list access',
   );
-  await call(history, '', account, 403);
-  await call(history, other, account, 409);
+  await call(history, '', account, 401);
+  await call(history, other, account, 401);
   await call(history, owner, { ...account, ...work }, 409);
   await call(history, owner, { ...account, connectionId: key.connectionId }, 409);
   console.log('Activated both simulated providers, verified model discovery and refresh.');
@@ -695,11 +850,15 @@ async function exercise() {
   );
   const preRestart = inventory(0);
   restart();
+  check((await pins()) === initialPins, 'Expected the existing Chrome profile to trust both services after restart');
   check(
     readSpans(run).some((s) => s.traceId === rejected.data.trace.id && s.service === 'trogonai-llm-gateway'),
     'Exported gateway trace lost across restart',
   );
   check(inventory(0).GRANTS === preRestart.GRANTS, 'Restart issued access before a request');
+  await call('/auth/session', owner, {}, 401);
+  owner = await login();
+  keyOwner = owner + '; ' + keyCookie;
   const resumed = (await plan(owner)).data;
   check(resumed.state === 'active', 'ChatGPT recovery lost the active state');
   check(resumed.connectionId === first.connectionId, 'ChatGPT recovery changed connection');
@@ -724,7 +883,7 @@ async function exercise() {
     'Expected key verification events',
   );
   const turn = { ...account, model: 'gpt-6', prompt: 'demo' };
-  await call('/auth/chatgpt/test', other, turn, 409);
+  await call('/auth/chatgpt/test', other, turn, 401);
   const answer = await call('/auth/chatgpt/test', owner, turn);
   check(answer.data.text === 'ready' && answer.data.trace?.via === 'llm-gateway', 'Simulated gateway stream failed');
   const requests = [[answer.data.trace, 'completed', 'text']];
@@ -756,6 +915,25 @@ async function exercise() {
     'text/event-stream',
   );
   check(generic.data.text === 'ready', 'Simulated generic stream did not complete');
+  const started = performance.now();
+  let earlyDelta = false;
+  const slow = await call(
+    '/auth/chatgpt/test',
+    owner,
+    { ...turn, prompt: 'fixture-slow-stream' },
+    200,
+    'text/event-stream',
+    (text) => {
+      if (text.startsWith(readyDelta + '\n\n') && performance.now() - started < 30_000) earlyDelta = true;
+    },
+  );
+  check(earlyDelta, 'Expected a complete text delta before the 30-second relay cutoff');
+  check(
+    slow.data.text === 'ready' && slow.data.trace?.durationMs > 30_000,
+    'Expected the model stream to complete beyond the 30-second buffered HTTP deadline',
+  );
+  requests.push([slow.data.trace, 'completed', 'text']);
+  console.log('Verified incremental Console delivery and confirmed completion beyond 30 seconds.');
   const tool = await call('/auth/chatgpt/test', owner, { ...turn, prompt: 'fixture-tool' });
   check(
     tool.data.text === null &&
@@ -766,7 +944,9 @@ async function exercise() {
     'Simulated tool output was lost or disclosed',
   );
   console.log('Verified HTTP 200 plan limit, HTTP 429 quota, rejected response and generic stream.');
-  console.log('Verified streaming and non-text output via the LLM Gateway after restart. Another browser was denied.');
+  console.log(
+    'Verified streaming and non-text output via the LLM Gateway after restart. A different person was denied.',
+  );
   requests.push([generic.data.trace, 'completed', 'text'], [tool.data.trace, 'completed', 'non_text']);
   const rows = await ledger(history, owner, account, 0, {}, async (cursor) => {
     await call(history, owner, { ...account, cursor: 'x' + cursor }, 400);
@@ -826,29 +1006,37 @@ async function exercise() {
     'Expected a single invocation to join the relay and custody histories',
   );
   console.log('Verified all', rows.length, 'ChatGPT ledger events against JetStream, including failures and refresh.');
-  const unlocked = await unlockSavedAccount(owner, history, account, turn);
+  await manageWorkers(owner, other, account);
+  const authenticated = await resumeSavedAccount(owner, history, account, turn);
+  keyOwner = authenticated + '; ' + keyCookie;
+  await isolatedWorkAccount(authenticated, account);
   await call(
     '/auth/provider/disconnect',
     keyOwner,
     { ...work, connectionId: key.connectionId, revision: key.revision },
     204,
   );
-  await call('/auth/chatgpt/disconnect', unlocked, account, 204);
+  await call('/auth/chatgpt/disconnect', authenticated, account, 204);
+  await call(workers, authenticated, account, 409);
   worker('worker-a', 403, 'responses');
   worker('worker-b', 403, 'models');
-  await call(history, unlocked, account, 409);
+  await call(history, authenticated, account, 409);
   const closed = inventory(3);
   restart();
   worker('worker-a', 403, 'responses');
-  check((await plan(unlocked)).data.intent === 'reconnect', 'Lost saved registration or resurrected connection');
+  const finalOwner = await login();
+  keyOwner = finalOwner + '; ' + keyCookie;
+  check((await plan(finalOwner)).data.intent === 'reconnect', 'Lost saved registration or resurrected connection');
   check((await router(keyOwner)).data.state === 'available', 'OpenRouter disconnect was lost');
-  const nextOwner = (await router()).binding;
+  const revisedCookie = (await router(finalOwner)).binding;
+  let nextOwner = finalOwner + '; ' + revisedCookie;
   const fresh = await connectRouter(nextOwner);
   check(fresh.connectionId !== key.connectionId && fresh.revision !== key.revision, 'Reused stale connection');
   const replacement = { ...work, connectionId: fresh.connectionId };
   await ledger(keyHistory, nextOwner, replacement, 3, closed);
   await call(keyHistory, nextOwner, keyAccount, 409);
   restart();
+  nextOwner = (await login()) + '; ' + revisedCookie;
   await ledger(keyHistory, nextOwner, replacement, 3, closed);
   await call(
     '/auth/provider/disconnect',
@@ -859,13 +1047,11 @@ async function exercise() {
   console.log('Disconnect persisted. New enrollment uses a new connection and revision.');
 }
 exercise().catch((error) => {
-  console.error(
-    'Provider demo check failed at',
-    error.stack
-      ?.split('\n')
-      .find((line) => line.includes('verify.mjs:'))
-      ?.trim(),
-  );
+  const location = error.stack
+    ?.split('\n')
+    .find((frame) => !frame.includes('at check (') && frame.includes('verify'))
+    ?.match(/verify(?:-sign-in)?\.mjs:\d+:\d+/);
+  console.error('Provider demo check failed at', location?.[0] ?? 'setup');
   if (
     /^(Unexpected HTTP|Expected |ChatGPT |OpenRouter |Simulated |Missing browser|Wrong |Reused |Lost saved)/.test(
       error.message,

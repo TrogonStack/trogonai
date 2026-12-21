@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+mod stream_deadlines;
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -386,6 +388,7 @@ impl HttpEffectPort<TestRequest> for FakeEffect {
 
 struct FaultyJournal<J> {
     inner: J,
+    terminal_delay: Option<std::time::Duration>,
     fail_acceptance_after_commit: AtomicBool,
     fail_send_intent_after_commit: AtomicBool,
     fail_terminal_after_commit: AtomicBool,
@@ -396,6 +399,7 @@ impl<J> FaultyJournal<J> {
     fn new(inner: J) -> Self {
         Self {
             inner,
+            terminal_delay: None,
             fail_acceptance_after_commit: AtomicBool::new(false),
             fail_send_intent_after_commit: AtomicBool::new(false),
             fail_terminal_after_commit: AtomicBool::new(false),
@@ -462,6 +466,9 @@ where
     }
 
     async fn record_terminal(&self, command: RecordTerminal) -> Result<(), Self::Error> {
+        if let Some(delay) = self.terminal_delay {
+            tokio::time::sleep(delay).await;
+        }
         self.inner
             .record_terminal(command)
             .await
