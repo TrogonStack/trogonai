@@ -12,6 +12,7 @@ use buffa::{EnumValue, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use chrono::DateTime;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_proto::rex::v1::{
@@ -285,22 +286,22 @@ impl<C: EpochClock> EventNormalizer<C> {
     /// Extracts a live-only redraw hint from the Rex events that carry one.
     /// The payload's terminal contents are never copied.
     pub fn screen_invalidated(&self, raw: &RexEvent) -> Option<ScreenInvalidated> {
-        let parsed: RawRexEvent = serde_json::from_value(raw.payload.clone()).ok()?;
-        let (session_id, block_id) = match parsed.kind.as_str() {
+        let parsed = RawRexEvent::parse(&raw.payload).ok()?;
+        let (session_id, block_id) = match parsed.kind {
             "screen_invalidated" => (
                 parsed.payload.get("session_id")?.as_str()?.to_owned(),
                 parsed.payload.get("block_id")?.as_str()?.to_owned(),
             ),
             "block_event" => {
-                let envelope: BlockEventEnvelope = serde_json::from_value(parsed.payload).ok()?;
+                let envelope = BlockEventEnvelope::parse(parsed.payload).ok()?;
                 screen_invalidation_ids(None, envelope)?
             }
             "session_event" => {
-                let envelope: SessionEventEnvelope = serde_json::from_value(parsed.payload).ok()?;
+                let envelope = SessionEventEnvelope::parse(parsed.payload).ok()?;
                 if envelope.event.kind != "block_event" {
                     return None;
                 }
-                let block: BlockEventEnvelope = serde_json::from_value(envelope.event.payload).ok()?;
+                let block = BlockEventEnvelope::parse(envelope.event.payload).ok()?;
                 screen_invalidation_ids(Some(envelope.session_id), block)?
             }
             _ => return None,
@@ -348,19 +349,18 @@ impl<C: EpochClock> EventNormalizer<C> {
         enrichment: &dyn EventEnrichment,
     ) -> Result<Vec<NormalizedEvent>, NormalizeError> {
         let observed_at = self.now();
-        let parsed: RawRexEvent = serde_json::from_value(raw.payload.clone())
-            .map_err(|error| NormalizeError::Malformed(error.to_string()))?;
+        let parsed = RawRexEvent::parse(&raw.payload)?;
 
-        match parsed.kind.as_str() {
+        match parsed.kind {
             "session_created" => self.session_created(raw, parsed.payload, observed_at),
             "session_destroyed" => self.session_destroyed(raw, parsed.payload, observed_at),
             "session_event" => {
-                let envelope: SessionEventEnvelope = decode(parsed.payload)?;
+                let envelope = SessionEventEnvelope::parse(parsed.payload)?;
                 self.session_event(raw, envelope, held, enrichment, observed_at).await
             }
             "block_event" => {
-                let envelope: BlockEventEnvelope = decode(parsed.payload)?;
-                let session_id = envelope.session_id.clone().unwrap_or_default();
+                let envelope = BlockEventEnvelope::parse(parsed.payload)?;
+                let session_id = envelope.session_id.unwrap_or_default().to_owned();
                 self.block_event(raw, session_id, None, envelope, held, observed_at)
                     .await
             }
@@ -374,7 +374,7 @@ impl<C: EpochClock> EventNormalizer<C> {
     fn session_created(
         &self,
         raw: &RexEvent,
-        payload: serde_json::Value,
+        payload: &Value,
         observed_at: Timestamp,
     ) -> Result<Vec<NormalizedEvent>, NormalizeError> {
         let payload: SessionCreatedPayload = decode(payload)?;
@@ -405,7 +405,7 @@ impl<C: EpochClock> EventNormalizer<C> {
     fn session_destroyed(
         &self,
         raw: &RexEvent,
-        payload: serde_json::Value,
+        payload: &Value,
         observed_at: Timestamp,
     ) -> Result<Vec<NormalizedEvent>, NormalizeError> {
         let payload: SessionDestroyedPayload = decode(payload)?;
@@ -436,17 +436,17 @@ impl<C: EpochClock> EventNormalizer<C> {
     async fn session_event(
         &self,
         raw: &RexEvent,
-        envelope: SessionEventEnvelope,
+        envelope: SessionEventEnvelope<'_>,
         held: &HeldState,
         enrichment: &dyn EventEnrichment,
         observed_at: Timestamp,
     ) -> Result<Vec<NormalizedEvent>, NormalizeError> {
-        let session_id = envelope.session_id;
+        let session_id = envelope.session_id.to_owned();
         let session = SessionKey::new(key_part(&session_id)).map_err(|_| NormalizeError::InvalidTargetId {
             kind: "session",
             id: session_id.clone(),
         })?;
-        match envelope.event.kind.as_str() {
+        match envelope.event.kind {
             "session_label_changed" => {
                 let payload: SessionLabelChangedPayload = decode(envelope.event.payload)?;
                 let event = EventKind::SessionRenamed;
@@ -489,33 +489,29 @@ impl<C: EpochClock> EventNormalizer<C> {
                         observed_at,
                     )?]);
                 };
+                let renames = if let Some(held_view) = &held.session_view {
+                    self.renames_from_view(raw, &session_id, &session, held_view, &view, observed_at.clone())?
+                } else {
+                    Vec::new()
+                };
                 let event = EventKind::SessionViewChanged;
                 let target = format!("session:{session_id}");
-                let data = SessionViewChanged {
-                    view: MessageField::some(view.clone()),
-                };
                 let envelope = self.envelope(
                     self.event_id(raw.seq, 0, event, &target),
                     event,
                     raw.seq,
                     view.revision,
                     EventSource::Rex,
-                    event_envelope::Data::SessionViewChanged(Box::new(data)),
-                    observed_at.clone(),
+                    SessionViewChanged {
+                        view: MessageField::some(view),
+                    }
+                    .into(),
+                    observed_at,
                 );
-                let subject =
-                    EventSubject::new(self.context.host.clone(), EventTarget::Session(session.clone()), event)?;
-                let mut events = vec![self.build(subject, envelope)?];
-                if let Some(held_view) = &held.session_view {
-                    events.extend(self.renames_from_view(
-                        raw,
-                        &session_id,
-                        &session,
-                        held_view,
-                        &view,
-                        observed_at.clone(),
-                    )?);
-                }
+                let subject = EventSubject::new(self.context.host.clone(), EventTarget::Session(session), event)?;
+                let mut events = Vec::with_capacity(1 + renames.len());
+                events.push(self.build(subject, envelope)?);
+                events.extend(renames);
                 Ok(events)
             }
             "window_created" => {
@@ -683,7 +679,7 @@ impl<C: EpochClock> EventNormalizer<C> {
                 Ok(vec![self.build(subject, envelope)?])
             }
             "block_event" => {
-                let envelope: BlockEventEnvelope = decode(envelope.event.payload)?;
+                let envelope = BlockEventEnvelope::parse(envelope.event.payload)?;
                 self.block_event(raw, session_id, Some(session), envelope, held, observed_at)
                     .await
             }
@@ -817,16 +813,16 @@ impl<C: EpochClock> EventNormalizer<C> {
         raw: &RexEvent,
         session_id: String,
         session: Option<SessionKey>,
-        envelope: BlockEventEnvelope,
+        envelope: BlockEventEnvelope<'_>,
         held: &HeldState,
         observed_at: Timestamp,
     ) -> Result<Vec<NormalizedEvent>, NormalizeError> {
-        if let Some(creator) = &envelope.creator_name
+        if let Some(creator) = envelope.creator_name
             && creator != TERMINAL_CREATOR
         {
             return Ok(Vec::new());
         }
-        let block_id = envelope.block_id;
+        let block_id = envelope.block_id.to_owned();
         let block = BlockKey::new(key_part(&block_id)).map_err(|_| NormalizeError::InvalidTargetId {
             kind: "block",
             id: block_id.clone(),
@@ -842,7 +838,7 @@ impl<C: EpochClock> EventNormalizer<C> {
             })?,
         };
         let target = format!("session:{session_id}/block:{block_id}");
-        match envelope.name.as_str() {
+        match envelope.name {
             "pwd_changed" => {
                 let payload: PwdChangedPayload = decode(envelope.payload)?;
                 let event = EventKind::BlockCwdChanged;
@@ -960,8 +956,8 @@ pub(crate) fn key_part(id: &str) -> &str {
     id.split_once(':').map_or(id, |(_, key)| key)
 }
 
-fn decode<T: for<'de> Deserialize<'de>>(value: serde_json::Value) -> Result<T, NormalizeError> {
-    serde_json::from_value(value).map_err(|error| NormalizeError::Malformed(error.to_string()))
+fn decode<'a, T: Deserialize<'a>>(value: &'a Value) -> Result<T, NormalizeError> {
+    T::deserialize(value).map_err(|error| NormalizeError::Malformed(error.to_string()))
 }
 
 pub(crate) fn timestamp_from_system_time(time: std::time::SystemTime) -> Timestamp {
@@ -1073,37 +1069,64 @@ impl From<WindowRenamed> for WindowEventData {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct RawRexEvent {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    payload: serde_json::Value,
+// Read routing fields without duplicating the JSON tree. Only recognized
+// events deserialize their payload, which can contain large terminal data.
+struct RawRexEvent<'a> {
+    kind: &'a str,
+    payload: &'a Value,
 }
 
-#[derive(Debug, Deserialize)]
-struct SessionEventEnvelope {
-    session_id: String,
-    event: RawRexEvent,
+impl<'a> RawRexEvent<'a> {
+    fn parse(value: &'a Value) -> Result<Self, NormalizeError> {
+        Ok(Self {
+            kind: decode(&value["type"])?,
+            payload: &value["payload"],
+        })
+    }
 }
 
-#[derive(Debug, Deserialize)]
-struct BlockEventEnvelope {
-    #[serde(default)]
-    session_id: Option<String>,
-    block_id: String,
-    #[serde(default)]
-    creator_name: Option<String>,
-    name: String,
-    #[serde(default)]
-    payload: serde_json::Value,
+struct SessionEventEnvelope<'a> {
+    session_id: &'a str,
+    event: RawRexEvent<'a>,
 }
 
-fn screen_invalidation_ids(session_id: Option<String>, envelope: BlockEventEnvelope) -> Option<(String, String)> {
+impl<'a> SessionEventEnvelope<'a> {
+    fn parse(value: &'a Value) -> Result<Self, NormalizeError> {
+        Ok(Self {
+            session_id: decode(&value["session_id"])?,
+            event: RawRexEvent::parse(&value["event"])?,
+        })
+    }
+}
+
+struct BlockEventEnvelope<'a> {
+    session_id: Option<&'a str>,
+    block_id: &'a str,
+    creator_name: Option<&'a str>,
+    name: &'a str,
+    payload: &'a Value,
+}
+
+impl<'a> BlockEventEnvelope<'a> {
+    fn parse(value: &'a Value) -> Result<Self, NormalizeError> {
+        Ok(Self {
+            session_id: decode(&value["session_id"])?,
+            block_id: decode(&value["block_id"])?,
+            creator_name: decode(&value["creator_name"])?,
+            name: decode(&value["name"])?,
+            payload: &value["payload"],
+        })
+    }
+}
+
+fn screen_invalidation_ids<'a>(
+    session_id: Option<&'a str>,
+    envelope: BlockEventEnvelope<'a>,
+) -> Option<(String, String)> {
     if envelope.name != "screen_invalidated" {
         return None;
     }
-    if let Some(creator) = envelope.creator_name.as_deref()
+    if let Some(creator) = envelope.creator_name
         && creator != TERMINAL_CREATOR
     {
         return None;
@@ -1111,8 +1134,8 @@ fn screen_invalidation_ids(session_id: Option<String>, envelope: BlockEventEnvel
     let session_id = envelope
         .session_id
         .or(session_id)
-        .or_else(|| envelope.payload.get("session_id")?.as_str().map(str::to_owned))?;
-    Some((session_id, envelope.block_id))
+        .or_else(|| envelope.payload.get("session_id")?.as_str())?;
+    Some((session_id.to_owned(), envelope.block_id.to_owned()))
 }
 
 #[derive(Debug, Deserialize)]

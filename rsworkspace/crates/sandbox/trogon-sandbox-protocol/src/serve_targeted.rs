@@ -11,7 +11,7 @@ use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderDispatchPayload, P
 
 use crate::{
     TargetedHost, VerifiedRequest, answer_signed_cleanup, decode_verified, nats_transfer, publish_json, subjects,
-    subscribe_verified, subscribe_verified_context, targeted_failure_reply,
+    subscribe_verified, subscribe_verified_context,
 };
 
 /// Serves the assignments addressed to this worker alone until `cancel` fires: dispatches on its intake subject and
@@ -82,7 +82,7 @@ impl TargetedServing {
 
 /// Answers one dispatch: a payload that cannot be received is unavailable, one that cannot be verified for this
 /// worker is rejected, and any other is leased by the host, which replies with the lease or the reason it could not
-/// grant one (see [`targeted_failure_reply`]).
+/// grant one (see [`TargetedHost::dispatch_failure`]).
 async fn answer_dispatch<H: TargetedHost>(client: Client, host: Arc<H>, worker_id: WorkerId, message: Message) {
     let reply = match nats_transfer::receive(&client, &message).await {
         Err(error) => ProviderDispatchReply::Unavailable {
@@ -94,7 +94,7 @@ async fn answer_dispatch<H: TargetedHost>(client: Client, host: Arc<H>, worker_i
             },
             Ok(payload) => match host.dispatch(payload).await {
                 Ok(lease) => ProviderDispatchReply::Granted(lease),
-                Err(error) => targeted_failure_reply(&error),
+                Err(error) => H::dispatch_failure(&error),
             },
         },
     };

@@ -128,6 +128,14 @@ describe('SandboxWsClient tool dispatch over a fake gateway', () => {
     await client.lease(guestRequest, { timeoutSeconds: 90 });
     expect(latestPayload().timeout_seconds).toBe(90);
 
+    const virtaxRequest: LeaseRequest = { ...request, provider_pref: ['virtax'] };
+    await client.lease(virtaxRequest);
+    expect(latestPayload().timeout_seconds).toBe(600);
+    await client.lease(virtaxRequest, { timeoutSeconds: 60 });
+    expect(latestPayload().timeout_seconds).toBe(60);
+    await client.lease({ ...request, provider_pref: ['mock', 'virtax'] });
+    expect(latestPayload()).not.toHaveProperty('timeout_seconds');
+
     client.close();
   });
 
