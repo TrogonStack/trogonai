@@ -1,3 +1,5 @@
+use trogonai_proto::rex::v1::SessionCreated;
+
 use super::*;
 use crate::subjects::{BlockKey, EventKind, EventTarget, HostAlias, SessionKey};
 
@@ -38,4 +40,18 @@ fn envelope_requires_an_event_id() {
         NormalizedEvent::new(subject, envelope),
         Err(EventSinkError::MissingEventId)
     );
+}
+
+#[test]
+fn rex_contract_event_rejects_missing_data_and_wrong_targets_with_shared_terminals() {
+    for data in [None, Some(SessionCreated::default().into())] {
+        let envelope = EventEnvelope {
+            event_id: Some("evt-1".to_owned()),
+            event_type: Some("created".to_owned()),
+            data,
+            ..EventEnvelope::default()
+        };
+
+        assert!(NormalizedEvent::new(block_subject(EventKind::BlockCreated), envelope).is_err());
+    }
 }

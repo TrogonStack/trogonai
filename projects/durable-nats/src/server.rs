@@ -556,13 +556,34 @@ async fn process_message_with_limit(
     };
 
     // Respond and ack.
-    if let Some(resp_bytes) = resp {
+    if let Some(mut resp_bytes) = resp {
+        if req.kind == "promise.get" {
+            resp_bytes = fit_journal_reply(resp_bytes, nc.server_info().max_payload);
+        }
         publish_reply(nc, reply_to, resp_bytes).await;
     }
     if let Err(e) = msg.ack().await {
         durable_nats_tracing::error();
         tracing::warn!(err = %e, "msg ack");
     }
+}
+
+fn fit_journal_reply(response: Vec<u8>, limit: usize) -> Vec<u8> {
+    if limit == 0 || response.len() <= limit {
+        return response;
+    }
+    let Ok(mut envelope) = serde_json::from_slice::<serde_json::Value>(&response) else {
+        return response;
+    };
+    if let Some(data) = envelope
+        .get_mut("data")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        if data.remove("journalTail").is_some() {
+            return serde_json::to_vec(&envelope).unwrap_or(response);
+        }
+    }
+    response
 }
 
 async fn publish_reply(nc: &async_nats::Client, reply_to: String, response: Vec<u8>) {
@@ -756,4 +777,29 @@ pub async fn publish_timeouts(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod journal_reply_tests {
+    use super::fit_journal_reply;
+
+    #[test]
+    fn journal_get_discards_only_the_tail_if_the_broker_limit_is_smaller() {
+        let full = crate::protocol::response(
+            "promise.get",
+            "c",
+            200,
+            serde_json::json!({"promise":{"id":"p/0"},"journalTail":[{"id":"p/1"}]}),
+        );
+        assert_eq!(fit_journal_reply(full.clone(), full.len()), full);
+        let limit = full.len() - 1;
+        let single = fit_journal_reply(full, limit);
+        assert!(single.len() <= limit);
+        let envelope: serde_json::Value = serde_json::from_slice(&single).unwrap();
+        assert_eq!(envelope["head"]["corrId"], "c");
+        assert_eq!(
+            envelope["data"],
+            serde_json::json!({"promise":{"id":"p/0"}})
+        );
+    }
 }

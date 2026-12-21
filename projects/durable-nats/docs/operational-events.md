@@ -163,7 +163,9 @@ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces \
 ```
 
 Find `process task` in service `durable-nats-checkpoint`. Expand `load journal`
-and select a `read journal entry` on the same trace. Checkpoint recovery also
+and select a `read journal batch` on the same trace. Each batch reads up to
+32 consecutive children. The final lookup that finds no child also emits
+a span. Checkpoint recovery also
 shows `search checkpoints` and, when a marker exists, `read checkpoint`.
 Keep traces off for baseline latency measurements.
 
