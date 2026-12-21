@@ -1,11 +1,11 @@
 const BUILTIN_VALUES = {
-  "wfs-backlog":"ISSUE_STATUS_BACKLOG",
-  "wfs-todo":"ISSUE_STATUS_TODO",
-  "wfs-in-progress":"ISSUE_STATUS_IN_PROGRESS",
-  "wfs-in-review":"ISSUE_STATUS_IN_REVIEW",
-  "wfs-done":"ISSUE_STATUS_DONE",
-  "wfs-not-planned":"ISSUE_STATUS_NOT_PLANNED",
-  "wfs-duplicate":"ISSUE_STATUS_DUPLICATE",
+  "wfs_backlog":"ISSUE_STATUS_BACKLOG",
+  "wfs_todo":"ISSUE_STATUS_TODO",
+  "wfs_in-progress":"ISSUE_STATUS_IN_PROGRESS",
+  "wfs_in-review":"ISSUE_STATUS_IN_REVIEW",
+  "wfs_done":"ISSUE_STATUS_DONE",
+  "wfs_not-planned":"ISSUE_STATUS_NOT_PLANNED",
+  "wfs_duplicate":"ISSUE_STATUS_DUPLICATE",
 };
 const COLORS = {
   ISSUE_STATUS_BACKLOG:"#808987",

@@ -55,8 +55,8 @@ use crate::test_support::Server;
 
 const BOARD: &str = "brd_01jd0000000000000000000a01";
 const OTHER_BOARD: &str = "brd_01jd0000000000000000000a02";
-const THREAD: &str = "thr-01jd0000000000000000000b01";
-const OTHER_THREAD: &str = "thr-01jd0000000000000000000b02";
+const THREAD: &str = "thr_01jd0000000000000000000b01";
+const OTHER_THREAD: &str = "thr_01jd0000000000000000000b02";
 const ATTACHMENT: &str = "attachment-a";
 const OTHER_ATTACHMENT: &str = "attachment-b";
 
@@ -784,7 +784,7 @@ async fn reconcile_settles_an_entry_without_an_event_and_resumes_a_crashed_step(
     );
 
     let attachment = provider_attachment(ATTACHMENT, "F2");
-    let thread = "thr-01jd0000000000000000000b03";
+    let thread = "thr_01jd0000000000000000000b03";
     add_attachment(&store, &who, BOARD, thread, &attachment).await;
     let import_id = file_import_id("F2").to_string();
     files.state.lock().unwrap().fail_imports = true;

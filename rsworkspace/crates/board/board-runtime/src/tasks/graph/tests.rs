@@ -10,7 +10,7 @@ async fn obsolete_proposals_abandon_and_unchanged_rejections_first_fence_the_thr
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     let board = "brd_01jd0000000000000000000000";
-    let id = "thr-01jd0000000000000000000001";
+    let id = "thr_01jd0000000000000000000001";
     store
         .board(&BoardCommand {
             board_id: board.into(),

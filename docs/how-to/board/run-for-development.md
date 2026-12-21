@@ -63,9 +63,8 @@ For an MCP client, see the [`board-mcp` README](https://github.com/TrogonStack/t
 
 ## Identifiers
 
-Board uses these prefixes for new IDs. For example, a board ID looks like
+Board uses these ID prefixes. For example, a board ID looks like
 `brd_01hzx3k5m7n9p1q3r5s7t9v0w2`.
-Use existing IDs exactly as issued, including their original hyphen if present.
 
 | Object | Prefix |
 | --- | --- |
@@ -75,13 +74,12 @@ Use existing IDs exactly as issued, including their original hyphen if present.
 | Schedule | `sch_` |
 | Board project | `bpr_` |
 | Artifact | `art_` |
-| Custom workflow step | `wfs_` |
+| Workflow step | `wfs_` |
 | Triage entry | `tre_` |
 
-A thread's first message has the thread ID. You can also look up an issue by
-its number within the board, such as `42` or `#42`. Built-in workflow steps keep
-their original names. Connector imports and schedule deliveries can reproduce
-older hyphenated IDs when replaying work.
+A thread's first message has the thread ID. You can look up a thread by a
+reply's `msg_` ID or an issue by its number within the board, such as `42` or
+`#42`. Built-in workflow steps use names such as `wfs_todo`.
 
 Board, thread, reply and schedule IDs have a 26-character ULID after the prefix.
 The ULID uses lowercase Crockford base32

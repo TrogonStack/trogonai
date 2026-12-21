@@ -257,7 +257,7 @@ async fn vercel_discovery_and_thread_read_use_current_board_authority() -> anyho
     let mut agent = owner.clone();
     agent.profile = Some("reviewer".into());
     for actor in [&machine, &agent] {
-        let thread = format!("thr-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let thread = format!("thr_{}", Ulid::generate().to_string().to_ascii_lowercase());
         gateway
             .store
             .write_message(

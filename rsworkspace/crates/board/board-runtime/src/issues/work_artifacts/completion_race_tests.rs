@@ -6,7 +6,7 @@ use board_domain::issue::NewIssue;
 use board_domain::thread::Content;
 
 const BOARD: &str = "brd_01jd0000000000000000000070";
-const TASK: &str = "thr-01jd0000000000000000000071";
+const TASK: &str = "thr_01jd0000000000000000000071";
 
 fn holder() -> Caller {
     Caller {

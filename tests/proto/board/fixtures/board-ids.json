@@ -8,10 +8,10 @@
   {
     "name": "get board rejects a thread ID",
     "type": "trogonai.board.v1.GetBoardRequest",
-    "message": { "boardId": "thr-01hzx3k5m7n9p1q3r5s7t9v0w2" },
+    "message": { "boardId": "thr_01hzx3k5m7n9p1q3r5s7t9v0w2" },
     "valid": false,
     "expectedViolations": [
-      { "ruleId": "string.pattern", "fieldPath": [{ "fieldName": "board_id" }] }
+      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
     ]
   },
   {
@@ -26,7 +26,7 @@
     "message": { "boardId": "01hzx3k5m7n9p1q3r5s7t9v0w2" },
     "valid": false,
     "expectedViolations": [
-      { "ruleId": "string.pattern", "fieldPath": [{ "fieldName": "board_id" }] }
+      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
     ]
   },
   {
@@ -39,28 +39,13 @@
     "valid": true
   },
   {
-    "name": "creation rejects the legacy separator",
-    "type": "trogonai.board.v1.MutateBoardRequest",
-    "message": {
-      "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2",
-      "createName": "Operations"
-    },
+    "name": "board reads reject a hyphenated ID",
+    "type": "trogonai.board.v1.GetBoardRequest",
+    "message": { "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2" },
     "valid": false,
     "expectedViolations": [
-      {
-        "ruleId": "board.create.id_prefix",
-        "fieldPath": []
-      }
+      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
     ]
-  },
-  {
-    "name": "existing boards retain their original IDs",
-    "type": "trogonai.board.v1.MutateBoardRequest",
-    "message": {
-      "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2",
-      "createChannel": "operations"
-    },
-    "valid": true
   },
   {
     "name": "ListIssueViews allows dashboard scope",

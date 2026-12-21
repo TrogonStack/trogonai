@@ -12,7 +12,7 @@ use board_runtime::Store;
 use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 /// A fixed expiry far in the future (2100-01-01 UTC). Deriving it from the clock on each call
 /// made two owners built a second apart compare unequal, so a repeated reservation or a
@@ -98,7 +98,7 @@ async fn only_the_holder_releases_an_issued_handle() {
         store.handles.resolve(&token, BOARD).await.unwrap(),
         Some(owner("alice"))
     );
-    assert_eq!(store.handles.resolve(&token, "brd-other").await.unwrap(), None);
+    assert_eq!(store.handles.resolve(&token, "brd_other").await.unwrap(), None);
     let denied = store.handles.release(&token, holder("bruno")).await.unwrap_err();
     assert_eq!(denied.downcast_ref::<HandleError>(), Some(&HandleError::NotOwner));
     store.handles.release(&token, holder("alice")).await.unwrap();

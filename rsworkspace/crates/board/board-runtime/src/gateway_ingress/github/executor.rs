@@ -24,7 +24,7 @@ impl GitHubCommandExecutor {
         external_thread: &str,
         context: &GatewayCommandContext<'_>,
     ) -> Result<String, GatewayCommandError> {
-        root_id(context.board, context.caller, external_thread).map_err(GatewayCommandError::retry)
+        root_id(context.caller, external_thread).map_err(GatewayCommandError::retry)
     }
 
     async fn state(

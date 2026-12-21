@@ -72,9 +72,7 @@ pub mod watchers;
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
-use board_domain::board::{
-    Board, BoardAction, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id,
-};
+use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id};
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
@@ -103,11 +101,11 @@ pub fn board_id(value: &str) -> Result<()> {
 }
 
 pub fn valid_thread_id(id: &str) -> bool {
-    valid_id(id, "thr_") || valid_id(id, "thr-")
+    valid_id(id, "thr_")
 }
 
 pub fn valid_reply_id(id: &str) -> bool {
-    valid_id(id, "msg_") || valid_id(id, "msg-")
+    valid_id(id, "msg_")
 }
 
 /// A thread's first message shares its thread ID.
@@ -116,12 +114,7 @@ pub fn valid_message_id(id: &str) -> bool {
 }
 
 pub fn valid_schedule_id(id: &str) -> bool {
-    valid_id(id, "sch_") || valid_id(id, "sch-")
-}
-
-/// Retries must derive the same IDs as the original writes on legacy boards.
-pub(crate) fn replay_id_separator(board: &str) -> char {
-    if board.starts_with("brd-") { '-' } else { '_' }
+    valid_id(id, "sch_")
 }
 
 pub(crate) fn thread_id(value: &str) -> Result<()> {
@@ -528,18 +521,8 @@ impl Store {
         }
     }
 
-    fn board_command_aggregate(&self, board: &str, action: &BoardAction) -> Result<aggregate::Aggregate> {
-        if matches!(action, BoardAction::Create { .. }) {
-            ensure!(
-                board_domain::board::valid_new_board_id(board),
-                InvalidRequest(constants::INVALID_BOARD_ID)
-            );
-        }
-        self.aggregate(board, Family::Board)
-    }
-
     pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
-        let adapter = self.board_command_aggregate(&cmd.board_id, &cmd.action)?;
+        let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
         let snapshots = self.snapshot(&cmd.board_id);
         let execution = snapshots.command(&adapter, cmd);
         Ok(Box::pin(execution.execute()).await?)

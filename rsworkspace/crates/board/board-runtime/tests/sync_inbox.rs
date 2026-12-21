@@ -10,7 +10,7 @@ use board_runtime::{
 use futures_util::future::join_all;
 use serde_json::json;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 #[tokio::test]
 async fn inbox_import_proof_requires_a_current_unexpired_pending_lease() -> anyhow::Result<()> {
@@ -74,7 +74,7 @@ async fn inbox_import_proof_requires_a_current_unexpired_pending_lease() -> anyh
     assert!(matches!(wrong.downcast_ref(), Some(PullWatcherError::StaleLease)));
     assert!(
         queue
-            .verify_inbox_lease("brd-01jd0000000000000000000001", &owner, "fixture", proof(), 101)
+            .verify_inbox_lease("brd_01jd0000000000000000000001", &owner, "fixture", proof(), 101)
             .await
             .is_err()
     );
@@ -559,7 +559,7 @@ async fn inbox_visibility_is_explicit_and_scoped_by_owner_board_and_key() -> any
     );
     assert!(
         queue
-            .snapshot("brd-01jd0000000000000000000001", &owner)
+            .snapshot("brd_01jd0000000000000000000001", &owner)
             .await?
             .inbox_event("fixture", &head.id)
             .is_none()

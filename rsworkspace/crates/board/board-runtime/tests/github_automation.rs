@@ -920,11 +920,11 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
 
     let merge_first = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
     fixture.link(&merge_first.id, 71, IssueLinkRole::Closing, true).await?;
-    create_task(&fixture, "thr-01jd0000000000000000000011").await?;
+    create_task(&fixture, "thr_01jd0000000000000000000011").await?;
     link_execution(
         &fixture,
         &merge_first.id,
-        "thr-01jd0000000000000000000011",
+        "thr_01jd0000000000000000000011",
         merge_first.revision,
     )
     .await?;
@@ -951,7 +951,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000011",
+            "thr_01jd0000000000000000000011",
             Some("claim-1".into()),
             ThreadAction::Task {
                 command: TaskCommand::Claim { lease_ms: 60_000 },
@@ -959,7 +959,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
             },
         )
         .await?;
-    finish_task(&fixture, "thr-01jd0000000000000000000011", "finish-1").await?;
+    finish_task(&fixture, "thr_01jd0000000000000000000011", "finish-1").await?;
     timeout(Duration::from_secs(5), async {
         loop {
             let work = fixture
@@ -978,11 +978,11 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
 
     let task_first = fixture.issue(IssueStatus::InProgress, Default::default()).await?;
     fixture.link(&task_first.id, 72, IssueLinkRole::Closing, true).await?;
-    create_task(&fixture, "thr-01jd0000000000000000000012").await?;
+    create_task(&fixture, "thr_01jd0000000000000000000012").await?;
     link_execution(
         &fixture,
         &task_first.id,
-        "thr-01jd0000000000000000000012",
+        "thr_01jd0000000000000000000012",
         task_first.revision,
     )
     .await?;
@@ -991,7 +991,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000012",
+            "thr_01jd0000000000000000000012",
             Some("claim-2".into()),
             ThreadAction::Task {
                 command: TaskCommand::Claim { lease_ms: 60_000 },
@@ -999,7 +999,7 @@ async fn task_completion_and_merge_preserve_one_issue_completion() -> Result<()>
             },
         )
         .await?;
-    finish_task(&fixture, "thr-01jd0000000000000000000012", "finish-2").await?;
+    finish_task(&fixture, "thr_01jd0000000000000000000012", "finish-2").await?;
     timeout(Duration::from_secs(5), async {
         loop {
             let work = fixture
@@ -1179,7 +1179,7 @@ async fn custom_targets_follow_rename_retirement_and_replay_with_accurate_steps(
         .iter()
         .find(|audit| audit.resulting_step_id.as_deref() == Some("review-step"))
         .unwrap();
-    assert_eq!(first.previous_step_id.as_deref(), Some("wfs-in-progress"));
+    assert_eq!(first.previous_step_id.as_deref(), Some("wfs_in-progress"));
     let second = applied
         .iter()
         .find(|audit| audit.resulting_step_id.as_deref() == Some("review-step-2"))

@@ -82,6 +82,14 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     let canceled = post("/schedules", json!({"re":root,"text":"Canceled wake","in":"0s"})).await?;
     let canceled_id = canceled["schedule"]["id"].as_str().unwrap();
     let cancel_path = format!("/schedules/{canceled_id}/cancel");
+    let wrong_prefix = canceled_id.replacen("sch_", "sch-", 1);
+    let rejected = http
+        .post(format!("{mount}/schedules/{wrong_prefix}/cancel"))
+        .bearer_auth(&auth.owner)
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), 404);
     let list_scoped = async |scope: &str| -> anyhow::Result<Value> {
         Ok(http
             .get(format!("{mount}/schedules"))

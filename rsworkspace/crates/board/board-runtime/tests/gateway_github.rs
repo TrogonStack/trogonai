@@ -927,7 +927,7 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
         })
         .collect();
     assert!(
-        steps.ends_with(&["wfs-in-progress", "review", "implementing", "review", "done"]),
+        steps.ends_with(&["wfs_in-progress", "review", "implementing", "review", "done"]),
         "{steps:?}"
     );
     assert_eq!(steps.iter().filter(|step| **step == "done").count(), 1);

@@ -211,7 +211,7 @@ impl Store {
             .await?;
         let thread = match &claimed {
             Some(thread) => thread.clone(),
-            None => crate::connector_identity::root_id(board, caller, external_thread)?,
+            None => crate::connector_identity::root_id(caller, external_thread)?,
         };
         let aggregate = self.aggregate(board, Family::Thread)?;
         let physical = aggregate

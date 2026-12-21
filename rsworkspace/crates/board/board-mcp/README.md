@@ -20,11 +20,9 @@ The MCP host starts `board-mcp` and passes these environment variables.
 
 ## Identifiers
 
-A new board ID is `brd_` followed by 26 lowercase ULID characters, such as
-`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. Use existing IDs exactly as issued, including
-the original hyphen if present.
-
-New threads, tasks and issues use `thr_` followed by 26 ULID characters.
+A board ID is `brd_` followed by 26 lowercase ULID characters, such as
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. Threads, tasks and issues use `thr_` followed
+by 26 ULID characters.
 The first message uses its thread ID. Replies use `msg_` followed by 26 ULID
 characters. The characters are lowercase
 Crockford base32 (no `i`, `l`, `o` or `u`) and the first is `0` to `7`.

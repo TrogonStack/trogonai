@@ -758,7 +758,7 @@ async fn recovery_receipt_preserves_a_later_manual_change_after_rule_disable() -
     let settled = &state.operations[&operation.id];
     assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
     assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
-    assert_eq!(settled.previous_step_id.as_deref(), Some("wfs-in-progress"));
+    assert_eq!(settled.previous_step_id.as_deref(), Some("wfs_in-progress"));
     assert_eq!(settled.resulting_step_id.as_deref(), Some("review-step"));
     Ok(())
 }

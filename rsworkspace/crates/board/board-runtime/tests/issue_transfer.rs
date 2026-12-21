@@ -26,7 +26,7 @@ use board_runtime::{
 
 const A: &str = "brd_01jd0000000000000000000050";
 const B: &str = "brd_01jd0000000000000000000051";
-const TRANSFER_COMMENT: &str = "msg-01jd0000000000000000000050";
+const TRANSFER_COMMENT: &str = "msg_01jd0000000000000000000050";
 
 struct Credentials(Caller, Option<&'static str>);
 impl BoardCallers for Credentials {
@@ -364,7 +364,7 @@ async fn verify_transferred_history(
         &caller,
         B,
         &id,
-        "msg-01jd0000000000000000000052",
+        "msg_01jd0000000000000000000052",
         "after transfer",
     )
     .await?;
@@ -519,7 +519,7 @@ async fn linked_work_remains_on_the_source_and_aliases_follow_a_return_transfer(
     let all = Credentials(caller.clone(), None);
     boards(&store, &caller).await?;
     let linked = store.create_issue(A, &caller, data("Linked"), None).await?;
-    let task = "thr-01jd0000000000000000000001";
+    let task = "thr_01jd0000000000000000000001";
     store
         .write_message(
             A,
@@ -600,7 +600,7 @@ async fn destination_reply_ids_stay_unique_when_posting_races_a_transfer() -> Re
     boards(&store, &caller).await?;
     let already = store.create_issue(B, &caller, data("Native"), None).await?;
     let source = store.create_issue(A, &caller, data("Has collision"), None).await?;
-    let duplicate = "msg-01jd0000000000000000000001";
+    let duplicate = "msg_01jd0000000000000000000001";
     reply(&store, &caller, A, &source.id, duplicate, "Source").await?;
     reply(&store, &caller, B, &already.id, duplicate, "Destination").await?;
     let rejected = store
@@ -612,7 +612,7 @@ async fn destination_reply_ids_stay_unique_when_posting_races_a_transfer() -> Re
         Some(TransferError::MessageConflict)
     ));
     let other_source = store.create_issue(A, &caller, data("Concurrent"), None).await?;
-    let contested = "msg-01jd0000000000000000000002";
+    let contested = "msg_01jd0000000000000000000002";
     reply(&store, &caller, A, &other_source.id, contested, "Source").await?;
     let (moved, posted) = tokio::join!(
         store.transfer_issue(A, &all, &other_source.id, B, None, "race"),

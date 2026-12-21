@@ -35,7 +35,7 @@ use crate::{
 };
 
 const SCH: &str = "sch_01jd0000000000000000000002";
-const THREAD: &str = "thr-01jd0000000000000000000001";
+const THREAD: &str = "thr_01jd0000000000000000000001";
 const TARGET: &str = "board.watchers.targets.reactors";
 /// How long a send counter waits for one more send before it concludes there are no more.
 const QUIET: Duration = Duration::from_millis(300);
@@ -746,7 +746,7 @@ async fn a_stale_observation_never_skips_a_newer_delivery() {
     let board = "brd_01jd0000000000000000000a09";
     let (server, store, who) = started(board).await;
     watched(&server, &store, board, &who).await;
-    post(&store, board, &who, "thr-01jd0000000000000000000002").await;
+    post(&store, board, &who, "thr_01jd0000000000000000000002").await;
     let mut sends = sends(&server).await;
     let stale = Watchers::with_egress(&store, egress()).await.unwrap();
     let current = Watchers::with_egress(&store, egress()).await.unwrap();

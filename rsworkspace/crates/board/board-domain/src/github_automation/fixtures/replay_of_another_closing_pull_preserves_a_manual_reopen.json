@@ -35,7 +35,7 @@
         "previous_status": null,
         "resulting_status": null,
         "step_id": null,
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "merged-7",
         "observed_at_ms": 1796202000000,
@@ -79,7 +79,7 @@
         "trigger": "merged",
         "expected_issue_revision": 3,
         "previous_status": "in_progress",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "done",
           "step_id": "done"
@@ -103,7 +103,7 @@
         "state": "applied",
         "reason": null,
         "resulting_issue_revision": 4,
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "resulting_step_id": "done",
         "settled_at_ms": 11
       }
@@ -122,7 +122,7 @@
         "previous_status": "in_progress",
         "resulting_status": "done",
         "step_id": "done",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "resulting_step_id": "done",
         "actor": "workload:connector",
         "delivery_id": "merged-8",
@@ -147,7 +147,7 @@
         "previous_status": "in_progress",
         "resulting_status": null,
         "step_id": null,
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "merged-7",
         "observed_at_ms": 1796202000000,

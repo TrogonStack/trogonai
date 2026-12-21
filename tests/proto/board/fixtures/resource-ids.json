@@ -9,13 +9,23 @@
     "valid": true
   },
   {
-    "name": "legacy issue IDs remain valid",
+    "name": "issue lookup rejects a hyphenated ID",
     "type": "trogonai.board.v1.GetIssueRequest",
     "message": {
       "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
       "issueId": "thr-01hzx3k5m7n9p1q3r5s7t9v0w2"
     },
-    "valid": true
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.pattern",
+        "fieldPath": [
+          {
+            "fieldName": "issue_id"
+          }
+        ]
+      }
+    ]
   },
   {
     "name": "board-local decimal issue number",
@@ -105,7 +115,7 @@
     "valid": false,
     "expectedViolations": [
       {
-        "ruleId": "string.pattern",
+        "ruleId": "string.prefix",
         "fieldPath": [
           {
             "fieldName": "schedule_id"
@@ -140,5 +150,24 @@
       "issueId": "thr_01hzx3k5m7n9p1q3r5s7t9v0w2"
     },
     "valid": true
+  },
+  {
+    "name": "thread lookup rejects a hyphenated reply ID",
+    "type": "trogonai.board.v1.GetThreadRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "threadId": "msg-01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.pattern",
+        "fieldPath": [
+          {
+            "fieldName": "thread_id"
+          }
+        ]
+      }
+    ]
   }
 ]

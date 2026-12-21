@@ -29,7 +29,7 @@ fn bound() -> v1::GatewayBindingEvent {
             v1::GatewayLocationBound {
                 integration: integration().into(),
                 location: location().into(),
-                board_id: "brd-01jd0000000000000000000001".into(),
+                board_id: "brd_01jd0000000000000000000001".into(),
             },
         ))),
     }
@@ -207,7 +207,7 @@ fn state_snapshots_round_trip_and_use_generated_full_names() {
     let binding = state_v1::GatewayBindingStateSnapshot {
         integration: integration().into(),
         location: location().into(),
-        board_id: "brd-01jd0000000000000000000001".into(),
+        board_id: "brd_01jd0000000000000000000001".into(),
     };
     let encoded = SnapshotPayloadEncode::encode(&binding).unwrap();
     let decoded =

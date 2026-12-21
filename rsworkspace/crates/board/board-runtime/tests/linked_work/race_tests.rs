@@ -175,7 +175,7 @@ async fn interrupted_link(store: &mut Store, owner: &Caller, issue: &str, revisi
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn a_missing_linked_task_does_not_block_later_links() -> Result<()> {
-    const MISSING: &str = "thr-01jd0000000000000000000002";
+    const MISSING: &str = "thr_01jd0000000000000000000002";
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let mut store = Store::open(js.clone()).await?;

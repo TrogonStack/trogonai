@@ -88,6 +88,15 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
     let observer = caller("observer");
     let owner_credentials = Credentials(owner.clone());
     let observer_credentials = Credentials(observer.clone());
+    let malformed = PROJECT.replacen("bpr_", "bpr-", 1);
+    let error = store
+        .get_project(&owner_credentials, &owner, &malformed)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<board_domain::project::ProjectError>(),
+        Some(&board_domain::project::ProjectError::Invalid("project id"))
+    );
     for board in [A, B] {
         store
             .mutate_board(board, &owner, BoardAction::Create { name: board.into() })

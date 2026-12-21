@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::caller::{AccessError, Caller};
 
-pub(crate) fn root_id(board: &str, caller: &Caller, external_thread: &str) -> Result<String> {
+pub(crate) fn root_id(caller: &Caller, external_thread: &str) -> Result<String> {
     let Principal::Workload(workload) = &caller.access.principal else {
         return Err(AccessError::Denied.into());
     };
@@ -12,8 +12,7 @@ pub(crate) fn root_id(board: &str, caller: &Caller, external_thread: &str) -> Re
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&digest[..16]);
     Ok(format!(
-        "thr{}{}",
-        crate::replay_id_separator(board),
+        "thr_{}",
         ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase()
     ))
 }
@@ -24,7 +23,6 @@ pub(crate) fn root_id(board: &str, caller: &Caller, external_thread: &str) -> Re
 /// import claims its connector locations and message id as the same owner. A retry after an attempt
 /// that reserved them but never appended therefore finishes the import instead of being refused.
 pub(crate) fn imported_reply_id(
-    board: &str,
     caller: &Caller,
     root: &str,
     external_thread: &str,
@@ -43,8 +41,7 @@ pub(crate) fn imported_reply_id(
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&digest[..16]);
     Ok(format!(
-        "msg{}{}",
-        crate::replay_id_separator(board),
+        "msg_{}",
         ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase()
     ))
 }

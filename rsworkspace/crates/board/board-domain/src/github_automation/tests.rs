@@ -96,7 +96,7 @@ fn context(access: AutomationAccess) -> EvaluationContext {
                 issue_id: link.issue_id.clone(),
                 revision: 3,
                 status: IssueStatus::InProgress,
-                workflow_step_id: Some(WorkflowStepId::parse("wfs-in-progress").unwrap()),
+                workflow_step_id: Some(WorkflowStepId::parse("wfs_in-progress").unwrap()),
                 assignees: BTreeSet::new(),
                 channel: "eng".into(),
             },
@@ -500,7 +500,7 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
             operation_id,
             outcome: Settlement::Applied {
                 issue_revision: 4,
-                previous_step_id: Some("wfs-in-progress".into()),
+                previous_step_id: Some("wfs_in-progress".into()),
                 resulting_step_id: Some("done".into()),
             },
             actor: facts.actor.clone(),

@@ -769,6 +769,16 @@ async fn invalid_intake_decisions_leave_the_entry_pending() -> Result<()> {
         .await?;
     let submitted = intake(&store, &reviewers, "invalid").await?;
     let entry = submitted.triage_entry.unwrap();
+    assert!(entry.id.starts_with("tre_"));
+    let malformed = entry.id.replacen("tre_", "tre-", 1);
+    let error = store
+        .take_triage_entry(BOARD, &billing, &malformed, entry.revision)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<board_domain::triage::TriageError>(),
+        Some(board_domain::triage::TriageError::Invalid("triage entry ID"))
+    ));
     let error = store
         .accept_triage_entry(
             BOARD,
@@ -923,8 +933,8 @@ async fn triage_workflow_records_the_step_on_assignment_and_duplicate() -> Resul
     let canonical = intake(&store, &BTreeMap::new(), "canonical").await?;
     let copy = intake(&store, &BTreeMap::new(), "copy").await?;
     for (revision, base_status, id, name) in [
-        (0, WorkflowBaseStatus::InProgress, "wfs-investigating", "Investigating"),
-        (1, WorkflowBaseStatus::Duplicate, "wfs-reported", "Already reported"),
+        (0, WorkflowBaseStatus::InProgress, "wfs_investigating", "Investigating"),
+        (1, WorkflowBaseStatus::Duplicate, "wfs_reported", "Already reported"),
     ] {
         store
             .change_workflow(
@@ -974,8 +984,8 @@ async fn triage_workflow_records_the_step_on_assignment_and_duplicate() -> Resul
         .read(BOARD, &who.access, None, &EventFilter::default(), 64)
         .await?;
     for (source, expected_step, name) in [
-        (canonical.issue, "wfs-investigating", "Investigating"),
-        (copy.issue, "wfs-reported", "Already reported"),
+        (canonical.issue, "wfs_investigating", "Investigating"),
+        (copy.issue, "wfs_reported", "Already reported"),
     ] {
         let issue = store.get_issue(BOARD, &who, &source.id).await?;
         assert_eq!(issue.workflow_step_id, Some(WorkflowStepId::parse(expected_step)?));

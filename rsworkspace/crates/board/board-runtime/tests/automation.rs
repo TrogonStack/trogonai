@@ -26,7 +26,7 @@ use trogon_decider::{EventData, EventDecode, EventDecodeOutcome};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
-const THREAD: &str = "thr-01jd0000000000000000000001";
+const THREAD: &str = "thr_01jd0000000000000000000001";
 const SCH: &str = "sch_01jd0000000000000000000002";
 const DLQ_STREAM: &str = "BOARD_WATCHER_DLQ";
 const DLQ_SUBJECT: &str = "trogonai.board.v1.watchers.dlq.hook";
@@ -208,7 +208,7 @@ async fn watcher_delivers_to_nats_and_suppresses_its_authenticated_callback() {
             BOARD,
             &who,
             "notifications",
-            "thr-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002",
             Some(event.cursor.0),
             post(),
         )
@@ -473,7 +473,7 @@ async fn watcher_resumes_filtered_backlog_beyond_a_scan_batch() {
         .map(|n| {
             let (store, who) = (&store, &who);
             async move {
-                let thread = format!("thr-{}", ulid::Ulid::from(n).to_string().to_lowercase());
+                let thread = format!("thr_{}", ulid::Ulid::from(n).to_string().to_lowercase());
                 Box::pin(store.write_message(BOARD, who, &thread, None, post()))
                     .await
                     .map(|_| ())
@@ -651,7 +651,7 @@ async fn platform_audit_gates_permits_and_records_refusals() {
 #[tokio::test]
 async fn scheduled_reply_resolves_a_readable_message_to_its_thread() {
     let (_server, store, who) = setup().await;
-    let message = "msg-01jd0000000000000000000010";
+    let message = "msg_01jd0000000000000000000010";
     store.write_message(BOARD, &who, THREAD, None, post()).await.unwrap();
     store
         .write_message(

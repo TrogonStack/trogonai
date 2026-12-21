@@ -795,7 +795,7 @@ async fn generic_changes_do_not_expand_to_ordinary_messages_or_other_actors_and_
         .write_message(
             BOARD,
             &fixture.connector,
-            "thr-01jd0000000000000000000007",
+            "thr_01jd0000000000000000000007",
             None,
             ThreadAction::Post {
                 channel: fixture.channel.as_str().into(),
@@ -959,7 +959,7 @@ async fn generic_wire_revisions_follow_content_changes_through_native_task_updat
 
 impl Fixture {
     async fn native_copy(&self) -> anyhow::Result<String> {
-        let root = "thr-01jd0000000000000000000009";
+        let root = "thr_01jd0000000000000000000009";
         let manager = caller(Principal::Person("manager".to_owned().try_into()?));
         self.store
             .write_message(
@@ -1209,7 +1209,7 @@ async fn generic_sync_can_react_label_and_link_native_messages_without_taking_ed
         .write_message(
             BOARD,
             &manager,
-            "thr-01jd0000000000000000000010",
+            "thr_01jd0000000000000000000010",
             None,
             board_domain::thread::ThreadAction::Post {
                 channel: fixture.channel.as_str().into(),

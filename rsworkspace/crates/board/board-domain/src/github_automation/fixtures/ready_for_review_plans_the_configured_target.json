@@ -34,7 +34,7 @@
         "trigger": "ready_for_review",
         "expected_issue_revision": 3,
         "previous_status": "in_progress",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "in_review",
           "step_id": "review"

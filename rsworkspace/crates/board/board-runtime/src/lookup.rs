@@ -45,7 +45,8 @@ use crate::lookup_index::{dimension, rows};
 
 impl Store {
     pub async fn resolve_thread_id(&self, board: &str, caller: &AccessContext, id: &str) -> Result<String> {
-        if !id.starts_with("msg_") && !id.starts_with("msg-") {
+        if !crate::valid_reply_id(id) {
+            crate::thread_id(id)?;
             return Ok(id.into());
         }
         let lookups = Box::pin(Lookups::open(self)).await?;

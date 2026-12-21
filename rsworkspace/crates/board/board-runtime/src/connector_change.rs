@@ -117,7 +117,7 @@ impl Store {
                 } else if let Some(native) = self.connector_claimed_thread(board, caller, input.key, thread).await? {
                     native
                 } else {
-                    crate::connector_identity::root_id(board, caller, thread)?
+                    crate::connector_identity::root_id(caller, thread)?
                 }
             }
             ConnectorTargetInput::RootOrigin(thread) => {
@@ -131,7 +131,7 @@ impl Store {
                     confirmed = Some(native.clone());
                     native
                 } else {
-                    crate::connector_identity::root_id(board, caller, thread)?
+                    crate::connector_identity::root_id(caller, thread)?
                 }
             }
         };

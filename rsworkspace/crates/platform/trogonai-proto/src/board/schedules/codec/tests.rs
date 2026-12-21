@@ -98,7 +98,7 @@ fn principal() -> board_v1::Principal {
 
 fn full_state() -> state_v1::ScheduleStateSnapshot {
     let view = v1::ScheduleView {
-        id: "sch-1".to_owned(),
+        id: "sch_1".to_owned(),
         channel: MessageField::some(channel("ops")),
         owner: MessageField::some(board_v1::Owner {
             principal: MessageField::some(principal()),
@@ -146,7 +146,7 @@ fn full_state() -> state_v1::ScheduleStateSnapshot {
             }],
         }),
         delivered: 1,
-        last_message: Some("msg-1".to_owned()),
+        last_message: Some("msg_1".to_owned()),
         vercel: MessageField::some(v1::VercelSchedule {
             no_sync: true,
             author_profile: MessageField::some(v1::ActorProfile {

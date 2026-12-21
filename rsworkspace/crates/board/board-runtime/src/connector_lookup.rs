@@ -52,7 +52,7 @@ impl Store {
                 .filter(|message| !message.is_deleted())
                 .map(|_| (thread, message)));
         }
-        let thread = crate::connector_identity::root_id(board, caller, external_thread)?;
+        let thread = crate::connector_identity::root_id(caller, external_thread)?;
         let state = self.thread_state(board, &thread).await?;
         let Some(root) = state
             .root()

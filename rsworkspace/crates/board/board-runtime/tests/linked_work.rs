@@ -17,7 +17,7 @@ use board_runtime::{
 };
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
-const TASK: &str = "thr-01jd0000000000000000000001";
+const TASK: &str = "thr_01jd0000000000000000000001";
 
 fn caller(workload: bool) -> Caller {
     let id = "holder".to_owned().try_into().unwrap();
@@ -400,7 +400,7 @@ async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_ap
     queue.tick_tenant().await?;
     let done = store.get_issue(BOARD, &owner, "1").await?;
     assert_eq!(done.data.status, IssueStatus::Done);
-    assert_eq!(done.workflow_step_id.as_ref().map(|id| id.as_str()), Some("wfs-done"));
+    assert_eq!(done.workflow_step_id.as_ref().map(|id| id.as_str()), Some("wfs_done"));
     assert_eq!(done.revision, linked.issue_revision + 1);
     assert_eq!(
         store.list_issue_work(BOARD, &owner, "1").await?[0].completed_epoch,

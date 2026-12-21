@@ -9,7 +9,7 @@ fn reserved() -> v1::ReservationEvent {
     v1::ReservationEvent {
         event: Some(
             v1::Reserved {
-                owner: "thr-1".to_owned(),
+                owner: "thr_1".to_owned(),
                 fingerprint: None,
             }
             .into(),
@@ -41,7 +41,7 @@ fn released_round_trips_with_its_public_kind() {
     let event = v1::ReservationEvent {
         event: Some(
             v1::Released {
-                owner: "thr-1".to_owned(),
+                owner: "thr_1".to_owned(),
             }
             .into(),
         ),
@@ -67,7 +67,7 @@ fn shared_round_trips_with_its_public_kind() {
     let event = v1::ReservationEvent {
         event: Some(
             v1::Shared {
-                owner: "thr-1".to_owned(),
+                owner: "thr_1".to_owned(),
             }
             .into(),
         ),
@@ -126,7 +126,7 @@ fn state_snapshot_round_trips_with_its_generated_type_name() {
     let state = state_v1::ReservationStateSnapshot {
         provisional: Default::default(),
         settled: Vec::new(),
-        owner: Some("thr-1".to_owned()),
+        owner: Some("thr_1".to_owned()),
         fingerprint: None,
     };
 

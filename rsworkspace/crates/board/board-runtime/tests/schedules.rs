@@ -64,8 +64,11 @@ async fn resubmitting_an_attached_schedule_reuses_the_stored_definition() -> any
     };
     let schedules = Box::pin(Schedules::open(&store)).await?;
 
-    let legacy = SCHEDULE.replacen("sch_", "sch-", 1);
-    let error = schedules.create(BOARD, &legacy, &who, spec.clone()).await.unwrap_err();
+    let malformed = SCHEDULE.replacen("sch_", "sch-", 1);
+    let error = schedules
+        .create(BOARD, &malformed, &who, spec.clone())
+        .await
+        .unwrap_err();
     assert!(error.is::<board_runtime::InvalidRequest>());
 
     schedules

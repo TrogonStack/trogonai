@@ -43,7 +43,7 @@ fn issue() -> v1::Issue {
             size: 42,
         }],
         attachment_origin: Some("board-1".to_owned()),
-        id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+        id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
         number: 7,
         revision: 3,
         pinned: true,
@@ -97,7 +97,7 @@ fn receipt() -> v1::Receipt {
 fn applied() -> v1::Applied {
     v1::Applied {
         fingerprint: vec![9; 32],
-        id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+        id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
         revision: 3,
     }
 }
@@ -124,8 +124,8 @@ fn mutation() -> v1::IssueMutation {
         }
         .into(),
         work: v1::LinkedWork {
-            issue_id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
-            task_id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bd".to_owned(),
+            issue_id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+            task_id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bd".to_owned(),
             kind: v1::WorkKind::Execution.into(),
             closes_issue: true,
             assignee: principal("user-2").into(),
@@ -190,7 +190,7 @@ fn catalog_event() -> v1::CatalogEvent {
 fn suggestion() -> v1::Suggestion {
     v1::Suggestion {
         id: "suggestion-1".to_owned(),
-        issue_id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+        issue_id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
         actor_id: "user-1".to_owned(),
         proposal: v1::Proposal {
             action: v1::SuggestionAction {
@@ -240,13 +240,13 @@ fn transfer() -> v1::Transfer {
             transfer_id: TRANSFER_ID.to_owned(),
             source: v1::IssueLocation {
                 board: "board-1".to_owned(),
-                id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+                id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
                 number: 7,
             }
             .into(),
             destination: v1::IssueLocation {
                 board: "board-2".to_owned(),
-                id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+                id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
                 number: 9,
             }
             .into(),
@@ -269,7 +269,7 @@ fn transfer_identity() -> v1::TransferIdentity {
     v1::TransferIdentity {
         source: v1::IssueLocation {
             board: "board-1".to_owned(),
-            id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+            id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
             number: 7,
         }
         .into(),
@@ -313,7 +313,7 @@ fn transfer_rejection() -> v1::TransferRejection {
 
 fn deleted_issue() -> v1::DeletedIssue {
     v1::DeletedIssue {
-        id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+        id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
         number: 7,
         revision: 4,
         channel: channel("engineering").into(),
@@ -353,7 +353,7 @@ fn full_state() -> state_v1::IssueBookState {
             deleted: deleted_issue().into(),
         }],
         work: vec![state_v1::WorkEntry {
-            task_id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bd".to_owned(),
+            task_id: "thr_01hzy6m6w2x8v4k9n3q7r5t8bd".to_owned(),
             links: vec![state_v1::WorkLinkEntry {
                 issue_id: issue().id.clone(),
                 work: mutation().work.into_option().unwrap().into(),
@@ -562,7 +562,7 @@ fn every_issue_book_event_case_round_trips_with_its_public_kind() {
     assert_case(
         v1::TriageChanged {
             entry: v1::TriageEntry {
-                id: "tre-1".to_owned(),
+                id: "tre_1".to_owned(),
                 issue_id: issue().id,
                 revision: 1,
                 form_id: "intake".to_owned(),

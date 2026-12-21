@@ -21,8 +21,8 @@ use board_runtime::{
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 const OTHER: &str = "brd_01jd0000000000000000000001";
-const THREAD: &str = "thr-01jd0000000000000000000001";
-const REPLY: &str = "msg-01jd0000000000000000000002";
+const THREAD: &str = "thr_01jd0000000000000000000001";
+const REPLY: &str = "msg_01jd0000000000000000000002";
 
 async fn board(store: &Store, action: BoardAction) {
     store

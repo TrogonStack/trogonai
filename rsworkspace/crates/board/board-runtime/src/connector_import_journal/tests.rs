@@ -15,7 +15,7 @@ use crate::{
     access::Caller,
     connector_claims::commit_pause_test_hook,
     connector_delivery::ConnectorDeliveryError,
-    connector_identity::{imported_reply_id, root_id},
+    connector_identity::imported_reply_id,
     connector_import::ConnectorPostInput,
     lookup_index::connector_locations::Location,
     pull_watchers::SyncRegistration,
@@ -166,19 +166,6 @@ async fn copies_of(store: &Store, root: &str, message: &str) -> Result<usize> {
         .count())
 }
 
-#[test]
-fn legacy_connector_retries_rebuild_the_original_thread_and_message_ids() -> Result<()> {
-    let board = "brd-01jd0000000000000000000000";
-    let connector = caller(Principal::Workload("connector".to_owned().try_into()?));
-    let root = root_id(board, &connector, EXTERNAL_THREAD)?;
-    assert_eq!(root, "thr-6z3d5a0vhehmqk6d5a9pej6vtq");
-    assert_eq!(
-        imported_reply_id(board, &connector, &root, EXTERNAL_THREAD, EXTERNAL_REPLY)?,
-        "msg-6evc3kwhx1mqhsb280k3nznpxc"
-    );
-    Ok(())
-}
-
 #[tokio::test]
 async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> Result<()> {
     let (_server, store, connector, channel) = started().await?;
@@ -254,7 +241,7 @@ async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() 
         .reserve(
             BOARD,
             &location_identity(&connector, Location::Message(thread, message))?,
-            "thr-01jd0000000000000000000001/msg-01jd0000000000000000000001",
+            "thr_01jd0000000000000000000001/msg_01jd0000000000000000000001",
         )
         .await?;
     assert!(matches!(blocker, Reserved::Acquired));
@@ -318,7 +305,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
                 &root,
                 None,
                 ThreadAction::Reply {
-                    id: "msg-01jd0000000000000000000003".into(),
+                    id: "msg_01jd0000000000000000000003".into(),
                     content: Content {
                         markdown: "native reply".into(),
                         ..Default::default()
@@ -353,7 +340,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
         .reserve(
             BOARD,
             &location_identity(&connector, location)?,
-            "thr-01jd0000000000000000000002/msg-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002/msg_01jd0000000000000000000002",
         )
         .await?;
     assert!(
@@ -374,7 +361,7 @@ async fn a_reply_refused_by_its_own_landed_retry_keeps_the_location() -> Result<
     ))
     .await?
     .thread_id;
-    let reply_id = imported_reply_id(BOARD, &connector, &root, RETRY_THREAD, external)?;
+    let reply_id = imported_reply_id(&connector, &root, RETRY_THREAD, external)?;
 
     // A retry of the same import finds the paused attempt's reservation held and lands first, so the
     // paused attempt is refused on its retry. The landed retry still relies on the reservation.
@@ -439,7 +426,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_its_message_id() -
     ))
     .await?;
     let root = receipt.thread_id;
-    let reply_id = imported_reply_id(BOARD, &connector, &root, RELEASE_THREAD, external)?;
+    let reply_id = imported_reply_id(&connector, &root, RELEASE_THREAD, external)?;
 
     // The first attempt reserves the reply's message id, then a native reply moves the root past the
     // import's anchor, so the retry is refused before it appends.
@@ -461,7 +448,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_its_message_id() -
                 &manager,
                 &root,
                 None,
-                native_reply("msg-01jd0000000000000000000004"),
+                native_reply("msg_01jd0000000000000000000004"),
             ))
             .await;
             pause.resume.notify_one();
@@ -489,7 +476,7 @@ async fn another_pending_import_keeps_its_shared_message_id() -> Result<()> {
     ))
     .await?;
     let root = receipt.thread_id;
-    let reply_id = imported_reply_id(BOARD, &connector, &root, SHARED_THREAD, external)?;
+    let reply_id = imported_reply_id(&connector, &root, SHARED_THREAD, external)?;
 
     // The anchored import reserves the reply's message id and waits before its append.
     let first = commit_pause_test_hook::arm(&root);
@@ -511,7 +498,7 @@ async fn another_pending_import_keeps_its_shared_message_id() -> Result<()> {
         &manager,
         &root,
         None,
-        native_reply("msg-01jd0000000000000000000005"),
+        native_reply("msg_01jd0000000000000000000005"),
     ))
     .await?;
 

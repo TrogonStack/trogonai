@@ -46,13 +46,8 @@ pub fn valid_prefixed_ulid(value: &str, prefix: &str) -> bool {
         && id.bytes().all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
 }
 
-pub fn valid_new_board_id(value: &str) -> bool {
-    valid_prefixed_ulid(value, "brd_")
-}
-
-/// Existing boards retain their original stream keys.
 pub fn valid_board_id(value: &str) -> bool {
-    valid_new_board_id(value) || valid_prefixed_ulid(value, "brd-")
+    valid_prefixed_ulid(value, "brd_")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

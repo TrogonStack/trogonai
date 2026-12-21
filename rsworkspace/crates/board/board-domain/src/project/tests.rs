@@ -4,7 +4,7 @@ use super::*;
 
 fn create_intent() -> ProjectIntent {
     ProjectIntent::Create(CreateProject {
-        home_board_id: "brd-00000000000000000000000001".into(),
+        home_board_id: "brd_00000000000000000000000001".into(),
         name: "Billing reliability".into(),
         outcome: "Duplicate invoices stop before they reach customers.".into(),
         lead_id: "lead".into(),
@@ -16,7 +16,7 @@ fn create_intent() -> ProjectIntent {
 fn command(intent: ProjectIntent) -> ProjectCommand {
     ProjectCommand {
         tenant_id: "tenant-a".into(),
-        project_id: "bpr-00000000000000000000000001".into(),
+        project_id: "bpr_00000000000000000000000001".into(),
         expected_revision: 0,
         actor: "lead".into(),
         can_edit: true,
@@ -30,8 +30,8 @@ fn created_event() -> ProjectEvent {
         operation: "created".into(),
         project: Project {
             tenant_id: "tenant-a".into(),
-            home_board_id: "brd-00000000000000000000000001".into(),
-            id: "bpr-00000000000000000000000001".into(),
+            home_board_id: "brd_00000000000000000000000001".into(),
+            id: "bpr_00000000000000000000000001".into(),
             revision: 1,
             name: "Billing reliability".into(),
             outcome: "Duplicate invoices stop before they reach customers.".into(),
@@ -66,23 +66,10 @@ fn issue_status(status: IssueStatus) -> ProjectProgress {
 }
 
 #[test]
-fn project_ids_distinguish_new_ids_from_legacy_references() {
-    let current = "bpr_fedcba98765432100000000001";
-    let legacy = "bpr-00000000000000000000000001";
-    assert!(valid_new_project_id(current));
-    assert!(valid_project_id(current));
-    assert!(valid_project_id(legacy));
-    assert!(!valid_new_project_id(legacy));
+fn project_ids_accept_browser_hex_and_require_the_project_prefix() {
+    assert!(!valid_project_id("bpr-00000000000000000000000001"));
+    assert!(valid_project_id("bpr_fedcba98765432100000000001"));
     assert!(!valid_project_id("bpr_0000000000000000000000000!"));
-}
-
-#[test]
-fn project_replay_preserves_legacy_board_references_and_checks_new_ulids() {
-    let mut created = created_event();
-    created.project.home_board_id = "brd-0000000000000000000000000I".into();
-    assert!(ProjectState::default().evolve(&created).is_ok());
-    created.project.home_board_id = "brd_0000000000000000000000000I".into();
-    assert!(ProjectState::default().evolve(&created).is_err());
 }
 
 #[test]
@@ -118,7 +105,7 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         .then([created_event()]);
     let membership = ProjectMembership {
         board_id: "brd_00000000000000000000000002".into(),
-        issue_id: "thr-00000000000000000000000002".into(),
+        issue_id: "thr_00000000000000000000000002".into(),
         planned_start_date: Some("2026-12-02".into()),
         planned_target_date: Some("2026-12-03".into()),
         linked_at_ms: 2,
@@ -163,7 +150,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
         IssueStatus::Done,
         IssueStatus::InProgress,
         IssueStatus::Duplicate {
-            canonical: "thr-00000000000000000000000003".into(),
+            canonical: "thr_00000000000000000000000003".into(),
         },
     ];
     let progress = project().progress(statuses.iter());
@@ -176,7 +163,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
     let excluded = [
         IssueStatus::NotPlanned,
         IssueStatus::Duplicate {
-            canonical: "thr-00000000000000000000000003".into(),
+            canonical: "thr_00000000000000000000000003".into(),
         },
     ];
     let empty = project().progress(excluded.iter());

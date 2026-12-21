@@ -782,7 +782,7 @@ async fn import_teamless_root(
         profile: Some(format!("{KEY}:user:U0123")),
         ..connector.clone()
     };
-    let thread = root_id(BOARD, connector, external_thread)?;
+    let thread = root_id(connector, external_thread)?;
     let command = ThreadCommand {
         can_write_locked: false,
         actor_is_workload: true,

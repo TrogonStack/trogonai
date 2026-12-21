@@ -2,8 +2,8 @@ use super::*;
 use crate::test_support::Server;
 use tokio::sync::Barrier;
 
-const BOARD: &str = "brd-01jd0000000000000000000060";
-const ROOT: &str = "thr-01jd000000brd0000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000060";
+const ROOT: &str = "thr_01jd000000brd0000000000000";
 
 fn home(board: &str) -> Binding {
     Binding::Home(v1::IssueLocation {
@@ -26,10 +26,10 @@ async fn divergent_home_bindings_race_on_the_issue_home_subject() -> Result<()> 
             store.bind_issue_record(BOARD, "actor", ROOT, home(board)).await
         }
     };
-    let (left, right) = tokio::join!(attempt(BOARD), attempt("brd-01jd0000000000000000000061"));
+    let (left, right) = tokio::join!(attempt(BOARD), attempt("brd_01jd0000000000000000000061"));
     let (winner, error) = match (left, right) {
         (Ok(()), Err(e)) => (BOARD, e),
-        (Err(e), Ok(())) => ("brd-01jd0000000000000000000061", e),
+        (Err(e), Ok(())) => ("brd_01jd0000000000000000000061", e),
         _ => anyhow::bail!("expected one conflicting home binding"),
     };
     assert!(matches!(

@@ -235,19 +235,9 @@ pub(super) async fn cancel(
 ) -> Result<Json<Value>, ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     let Path(id) = path.map_err(|_| MISSING)?;
-    let suffix = id
-        .strip_prefix("sch_")
-        .or_else(|| id.strip_prefix("sch-"))
-        .ok_or(MISSING)?;
-    let native = Ulid::from_string(suffix).map_err(|_| MISSING)?;
-    let suffix = native.to_string().to_ascii_lowercase();
-    let current = format!("sch_{suffix}");
-    let legacy = format!("sch-{suffix}");
-    let (current_record, legacy_record) = tokio::join!(
-        Box::pin(Schedules::created_at(&reads.gateway.store, &reads.board, &current)),
-        Box::pin(Schedules::created_at(&reads.gateway.store, &reads.board, &legacy)),
-    );
-    let id = cancellation_id(current_record.map(|_| current), legacy_record.map(|_| legacy))?;
+    if !board_runtime::valid_schedule_id(&id) {
+        return Err(MISSING);
+    }
     let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
@@ -261,18 +251,6 @@ pub(super) async fn cancel(
         schedule: view(&reads, &schedule).await?,
         canceled,
     })?))
-}
-
-// Both native formats have the same Vercel wire ID. Never cancel an ambiguous target.
-fn cancellation_id(current: anyhow::Result<String>, legacy: anyhow::Result<String>) -> Result<String, ReadError> {
-    fn present(record: anyhow::Result<String>) -> Result<Option<String>, ReadError> {
-        match record {
-            Ok(id) => Ok(Some(id)),
-            Err(error) if matches!(error.downcast_ref::<ScheduleError>(), Some(ScheduleError::Missing)) => Ok(None),
-            Err(error) => Err(schedule_error(error)),
-        }
-    }
-    present(current)?.xor(present(legacy)?).ok_or(MISSING)
 }
 
 pub(super) async fn pending_for_thread(
@@ -289,10 +267,6 @@ pub(super) async fn pending_for_thread(
         shown.push(view(reads, schedule).await?);
     }
     Ok(shown)
-}
-
-pub(super) fn wire_id(id: &str) -> String {
-    id.replacen("sch-", "sch_", 1)
 }
 
 #[cfg_attr(
@@ -353,7 +327,7 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
         .map(|(_, view)| view)
         .or_else(|| actor_view(&actor, workload, details));
     Ok(json!({
-        "id": wire_id(&schedule.id),
+        "id": schedule.id,
         "channel": schedule.channel,
         "re": match &schedule.spec.target {
             ScheduleTarget::Post { .. } => None,
@@ -488,6 +462,3 @@ fn schedule_error(error: anyhow::Error) -> ReadError {
     }
     write_error(error)
 }
-
-#[cfg(test)]
-mod tests;

@@ -387,7 +387,7 @@ impl Store {
             None => input
                 .origin
                 .as_ref()
-                .map(|origin| crate::connector_identity::root_id(board, caller, origin.thread()))
+                .map(|origin| crate::connector_identity::root_id(caller, origin.thread()))
                 .transpose()?
                 .unwrap_or_default(),
         };
@@ -438,7 +438,6 @@ impl Store {
         // one logical import is the same reservation owner as the attempt it repeats.
         let reply_id = match (&receipt_key, reply, &input.origin) {
             (None, Some(_), Some(origin)) => crate::connector_identity::imported_reply_id(
-                board,
                 caller,
                 &thread,
                 origin.subthread().unwrap_or(origin.thread()),

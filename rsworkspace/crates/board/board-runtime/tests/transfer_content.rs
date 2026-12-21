@@ -15,7 +15,7 @@ use board_runtime::{Store, access::Caller, issue_relationships::BoardCallers};
 
 const A: &str = "brd_01jd0000000000000000000060";
 const B: &str = "brd_01jd0000000000000000000061";
-const MESSAGE: &str = "msg-01jd0000000000000000000060";
+const MESSAGE: &str = "msg_01jd0000000000000000000060";
 
 #[derive(Clone)]
 struct Credentials(Caller);

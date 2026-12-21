@@ -334,7 +334,7 @@ impl Store {
     }
 
     async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<ExecutionResult<Board, BoardEvent>> {
-        let adapter = self.board_command_aggregate(&cmd.board, &cmd.action)?;
+        let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
         let snapshots = self.snapshot(&cmd.board);
         let execution = snapshots

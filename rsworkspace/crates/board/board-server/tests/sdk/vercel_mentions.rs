@@ -117,7 +117,7 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
         name: "Reviewer".into(),
         avatar: None,
     });
-    let profile_thread = format!("thr-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let profile_thread = format!("thr_{}", Ulid::generate().to_string().to_ascii_lowercase());
     gateway
         .store
         .write_message(
@@ -156,7 +156,7 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
             name: display.into(),
             avatar: None,
         });
-        let thread = format!("thr-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let thread = format!("thr_{}", Ulid::generate().to_string().to_ascii_lowercase());
         gateway
             .store
             .write_message(

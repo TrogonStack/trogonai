@@ -978,7 +978,7 @@ fn message_view(
         }
     }
     if let Some(schedule) = &metadata.schedule {
-        view["schedule"] = json!({ "id": schedules::wire_id(&schedule.id), "n": schedule.n });
+        view["schedule"] = json!({ "id": schedule.id, "n": schedule.n });
     }
     if message.id == root
         && !message.is_deleted()

@@ -22,31 +22,14 @@ fn cli_supports_scoped_handles_and_reference_entry_points() {
         Cli::try_parse_from(["board", "boards"]).unwrap().command,
         Command::Boards
     ));
-    for anchor in ["msg_anchor", "msg-anchor"] {
-        assert!(Cli::try_parse_from(["board", "wait", anchor]).is_ok());
-    }
-}
-
-#[test]
-fn create_generates_an_underscore_board_id_and_reads_preserve_existing_ids() {
-    let create = Command::Create { name: "work".into() };
-    let id = select_board(None, &create).unwrap();
-    let payload = id.strip_prefix("brd_").unwrap();
-    assert_eq!(
-        payload.parse::<Ulid>().unwrap().to_string().to_ascii_lowercase(),
-        payload
-    );
-
-    let existing = "brd-01hzx3k5m7n9p1q3r5s7t9v0w2";
-    assert_eq!(
-        select_board(Some(existing.into()), &Command::Channels).unwrap(),
-        existing
-    );
+    assert!(Cli::try_parse_from(["board", "wait", "msg_01hzx3k5m7n9p1q3r5s7t9v0w2"]).is_ok());
 }
 
 #[test]
 fn generated_write_ids_use_underscores_and_lowercase_ulids() {
+    let create = Command::Create { name: "work".into() };
     for (id, prefix) in [
+        (select_board(None, &create).unwrap(), "brd_"),
         (write_id(None, new_thread_id, None), "thr_"),
         (write_id(None, new_message_id, None), "msg_"),
         (new_schedule_id(), "sch_"),
@@ -63,8 +46,8 @@ fn generated_write_ids_use_underscores_and_lowercase_ulids() {
 fn retryable_creates_request_server_assigned_ids() {
     assert_eq!(write_id(None, new_thread_id, Some("post")), "");
     assert_eq!(write_id(None, new_message_id, Some("reply")), "");
-    let existing = "thr-01hzx3k5m7n9p1q3r5s7t9v0w2";
-    assert_eq!(write_id(Some(existing.into()), new_thread_id, Some("post")), existing);
+    let supplied = "thr_01hzx3k5m7n9p1q3r5s7t9v0w2";
+    assert_eq!(write_id(Some(supplied.into()), new_thread_id, Some("post")), supplied);
     let cli = Cli::try_parse_from(["board", "--idempotency-key", "task", "tasks", "create", "dev", "work"]).unwrap();
     let Command::Tasks { task } = cli.command else {
         panic!("expected tasks")

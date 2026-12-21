@@ -12,7 +12,7 @@ fn command(action: ThreadAction) -> ThreadCommand {
         actor_profile: None,
         actor_is_workload: false,
         can_write_locked: false,
-        thread_id: "thr-1".into(),
+        thread_id: "thr_1".into(),
         actor: "ada".into(),
         idempotency_key: None,
         action,
@@ -46,7 +46,7 @@ fn claimed() -> ThreadState {
 
 fn intent() -> TaskOutputIntent {
     TaskOutputIntent {
-        issue_id: "thr-issue".into(),
+        issue_id: "thr_issue".into(),
         created_at_ms: 20,
         ..Default::default()
     }
@@ -104,7 +104,7 @@ fn a_reply_and_completion_are_one_decision_only_for_the_live_holder() {
         command(ThreadAction::Task {
             command: TaskCommand::CompleteWithReply {
                 epoch: 1,
-                id: "msg-answer".into(),
+                id: "msg_answer".into(),
                 markdown: "done".into(),
             },
             now_ms,
@@ -125,8 +125,8 @@ fn a_reply_and_completion_are_one_decision_only_for_the_live_holder() {
     let (completed, events) = evaluate_decision(state, &finish(109)).unwrap();
     let events = events.into_vec();
     assert_eq!(events.len(), 2);
-    assert_eq!(events[0].message().unwrap().id, "msg-answer");
+    assert_eq!(events[0].message().unwrap().id, "msg_answer");
     assert_eq!(events[1].change.kind(), "task.completed");
-    assert_eq!(completed.message("msg-answer").unwrap().author, "ada");
+    assert_eq!(completed.message("msg_answer").unwrap().author, "ada");
     assert_eq!(completed.task().unwrap().completion.as_option().unwrap().epoch, 1);
 }

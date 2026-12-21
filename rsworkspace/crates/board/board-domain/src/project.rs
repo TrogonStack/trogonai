@@ -1,5 +1,6 @@
 //! Board projects: a tenant-scoped outcome, timeline, membership set, and health history.
 
+use crate::board::valid_board_id;
 use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -596,24 +597,10 @@ pub enum ProjectError {
     Invalid(&'static str),
 }
 
-fn valid_project_suffix(id: &str) -> bool {
-    id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-pub fn valid_new_project_id(value: &str) -> bool {
-    value.strip_prefix("bpr_").is_some_and(valid_project_suffix)
-}
-
 pub fn valid_project_id(value: &str) -> bool {
-    valid_new_project_id(value) || value.strip_prefix("bpr-").is_some_and(valid_project_suffix)
-}
-
-fn valid_board_id(value: &str) -> bool {
-    // Project replay must still accept the original alphanumeric references.
-    crate::board::valid_new_board_id(value)
-        || value
-            .strip_prefix("brd-")
-            .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    value
+        .strip_prefix("bpr_")
+        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn valid_id(value: &str) -> bool {

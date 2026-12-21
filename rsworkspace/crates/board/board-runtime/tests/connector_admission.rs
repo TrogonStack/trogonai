@@ -605,7 +605,7 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002",
             None,
             ThreadAction::Post {
                 channel: fixture.channel.as_str().into(),
@@ -741,7 +741,7 @@ async fn generic_native_message_callbacks_require_the_live_source_lease_through_
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002",
             None,
             ThreadAction::Post {
                 channel: fixture.channel.as_str().into(),

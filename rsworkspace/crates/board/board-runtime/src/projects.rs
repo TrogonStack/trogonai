@@ -154,6 +154,10 @@ impl Store {
         viewer: &Caller,
         project_id: &str,
     ) -> Result<(Project, Rights)> {
+        ensure!(
+            board_domain::project::valid_project_id(project_id),
+            ProjectError::Invalid("project id")
+        );
         let project = self
             .project_state()
             .await?
@@ -289,10 +293,6 @@ impl Store {
             ensure!(same, ProjectError::AlreadyExists);
             return self.get_project(callers, viewer, &id).await;
         }
-        ensure!(
-            board_domain::project::valid_new_project_id(&id),
-            ProjectError::Invalid("project id")
-        );
         let command = ProjectCommand {
             tenant_id: self.tenant_id().to_owned(),
             project_id: id.clone(),

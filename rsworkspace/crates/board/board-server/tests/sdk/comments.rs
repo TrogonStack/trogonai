@@ -59,7 +59,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
             message["cursor"].as_str().context("reply cursor")?.to_string(),
         ));
     }
-    let ordinary = format!("thr-{}", Ulid::generate().to_string().to_lowercase());
+    let ordinary = format!("thr_{}", Ulid::generate().to_string().to_lowercase());
     for action in [
         json!({"post":{"channel":"shared","content":{"markdown":"Independent discussion"}}}),
         json!({"reply":{"content":{"markdown":"Ordinary reply"}}}),

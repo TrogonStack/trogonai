@@ -6,10 +6,10 @@ use super::{DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRec
 
 fn command(step: DeletionStep) -> RecordDeletionStep {
     RecordDeletionStep {
-        stream_id: "board.issue_deleted.thr-1".into(),
+        stream_id: "board.issue_deleted.thr_1".into(),
         step,
         record: v1::DeletedIssue {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             ..Default::default()
         },
     }

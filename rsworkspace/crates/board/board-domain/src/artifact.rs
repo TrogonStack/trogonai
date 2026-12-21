@@ -302,6 +302,9 @@ fn create_artifact(
     now_ms: u64,
     content: &NewArtifact,
 ) -> Result<Artifact, ArtifactError> {
+    if !new_id.starts_with("art_") {
+        return Err(ArtifactError::Invalid("artifact id"));
+    }
     let number = last_number
         .checked_add(1)
         .ok_or(ArtifactError::Invalid("number overflow"))?;

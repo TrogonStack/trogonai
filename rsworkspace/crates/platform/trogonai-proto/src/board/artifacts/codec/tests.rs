@@ -16,7 +16,7 @@ fn artifact(revision: u64) -> v1::Artifact {
             size: 42,
             uploaded_revision: revision,
         }],
-        id: "art-1".to_owned(),
+        id: "art_1".to_owned(),
         number: 1,
         issue_id: "issue-1".to_owned(),
         revision,

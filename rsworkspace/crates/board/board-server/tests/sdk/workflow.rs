@@ -54,7 +54,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         .create_board_workflow_step(api::CreateBoardWorkflowStepRequest {
             board_id: board.clone(),
             if_revision: 0,
-            step_id: "wfs-api-investigating".into(),
+            step_id: "wfs_api-investigating".into(),
             name: "Investigating".into(),
             base_status: api::IssueStatus::InProgress.into(),
             position: Some(3),
@@ -89,7 +89,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
             .create_board_workflow_step(api::CreateBoardWorkflowStepRequest {
                 board_id: board.clone(),
                 if_revision: 2,
-                step_id: "wfs-api-duplicate".into(),
+                step_id: "wfs_api-duplicate".into(),
                 name: "Investigating".into(),
                 base_status: api::IssueStatus::InProgress.into(),
                 position: Some(5),
@@ -104,7 +104,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
     let stale = owner
         .update_board_workflow_step(api::UpdateBoardWorkflowStepRequest {
             board_id: board.clone(),
-            step_id: "wfs-api-investigating".into(),
+            step_id: "wfs_api-investigating".into(),
             if_revision: 0,
             name: Some("Research".into()),
             position: None,
@@ -126,7 +126,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         latest
             .steps
             .iter()
-            .find(|step| step.id == "wfs-api-investigating")
+            .find(|step| step.id == "wfs_api-investigating")
             .unwrap()
             .name,
         "Investigating"
@@ -135,7 +135,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         reader
             .update_board_workflow_step(api::UpdateBoardWorkflowStepRequest {
                 board_id: board.clone(),
-                step_id: "wfs-api-investigating".into(),
+                step_id: "wfs_api-investigating".into(),
                 if_revision: latest.revision,
                 name: Some("Reader".into()),
                 position: None,
@@ -159,7 +159,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         .await?
         .into_owned();
     assert_eq!(issue.status.as_known(), Some(api::IssueStatus::InProgress));
-    assert_eq!(issue.workflow_step_id.as_deref(), Some("wfs-in-progress"));
+    assert_eq!(issue.workflow_step_id.as_deref(), Some("wfs_in-progress"));
     let started_at = issue.started_at_ms;
     assert!(started_at.is_some());
     let moved = owner
@@ -168,7 +168,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
             issue_id: issue.id.clone(),
             if_revision: Some(issue.revision),
             patch: Some(api::IssuePatch {
-                workflow_step_id: Some("wfs-api-investigating".into()),
+                workflow_step_id: Some("wfs_api-investigating".into()),
                 ..Default::default()
             })
             .into(),
@@ -177,14 +177,14 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         .await?
         .into_owned();
     assert_eq!(moved.status.as_known(), Some(api::IssueStatus::InProgress));
-    assert_eq!(moved.workflow_step_id.as_deref(), Some("wfs-api-investigating"));
+    assert_eq!(moved.workflow_step_id.as_deref(), Some("wfs_api-investigating"));
     assert_eq!(moved.started_at_ms, started_at);
 
     let filtered = owner
         .get_repository_board(api::GetRepositoryBoardRequest {
             board_id: board.clone(),
             filter: Some(api::IssueFilter {
-                workflow_step_ids: vec!["wfs-api-investigating".into()],
+                workflow_step_ids: vec!["wfs_api-investigating".into()],
                 ..Default::default()
             })
             .into(),
@@ -196,7 +196,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         column
             .step
             .as_option()
-            .is_some_and(|step| step.id == "wfs-api-investigating")
+            .is_some_and(|step| step.id == "wfs_api-investigating")
             && column.issues.iter().any(|issue| issue.id == moved.id)
     }));
     assert!(filtered.workflow_columns.iter().any(|column| {

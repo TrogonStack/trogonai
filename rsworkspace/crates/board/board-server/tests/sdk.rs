@@ -289,13 +289,13 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
         anonymous.get_board(request.clone()).await.unwrap_err().code,
         ErrorCode::Unauthenticated
     );
-    let legacy_create = api::MutateBoardRequest {
-        board_id: board.replacen("brd_", "brd-", 1),
+    let invalid_create = api::MutateBoardRequest {
+        board_id: board.replacen("brd_", "thr_", 1),
         action: Some(api::mutate_board_request::Action::CreateName("Legacy".into())),
         ..Default::default()
     };
     assert_eq!(
-        client.mutate_board(legacy_create).await.unwrap_err().code,
+        client.mutate_board(invalid_create).await.unwrap_err().code,
         ErrorCode::InvalidArgument
     );
     let created = client

@@ -4,10 +4,10 @@ use crate::test_support::Server;
 use anyhow::Context;
 use buffa::Message;
 
-const A: &str = "brd-01jd0000000000000000000050";
-const B: &str = "brd-01jd0000000000000000000051";
-const C: &str = "brd-01jd0000000000000000000052";
-const ISSUE: &str = "thr-01jd0000000000000000000050";
+const A: &str = "brd_01jd0000000000000000000050";
+const B: &str = "brd_01jd0000000000000000000051";
+const C: &str = "brd_01jd0000000000000000000052";
+const ISSUE: &str = "thr_01jd0000000000000000000050";
 
 fn moved(home: &str, source: &str, destination: &str, revision: u64) -> Result<Transfer> {
     let location = |board: &str| IssueLocation {

@@ -591,6 +591,10 @@ impl Store {
         callers: &impl BoardCallers,
         entry_id: &str,
     ) -> Result<(Book, TriageEntry, Caller, Board)> {
+        ensure!(
+            crate::valid_id(entry_id, "tre_"),
+            TriageError::Invalid("triage entry ID")
+        );
         Box::pin(self.wake_due_triage(board)).await?;
         let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
         let grants = self.board_state(board).await?;

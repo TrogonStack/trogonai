@@ -32,7 +32,7 @@ async fn tenant_permission_bootstraps_the_principal_and_role_changes_cap_existin
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
     let board = "brd_01jd0000000000000000000000";
-    let thread = "thr-01jd0000000000000000000001";
+    let thread = "thr_01jd0000000000000000000001";
     let mut caller = Caller {
         access: AccessContext {
             github: None,
@@ -185,7 +185,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     let boards = ["brd_01jd0000000000000000000000", "brd_01jd0000000000000000000001"];
-    let thread = "thr-01jd0000000000000000000001";
+    let thread = "thr_01jd0000000000000000000001";
     let command = |action| ThreadCommand {
         actor_profile: None,
         actor_is_workload: false,

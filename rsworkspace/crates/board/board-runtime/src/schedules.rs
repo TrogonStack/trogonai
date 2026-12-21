@@ -238,7 +238,7 @@ impl Schedules {
     }
 
     pub(crate) async fn load(store: &Store, board: &str, id: &str) -> Result<ScheduleView> {
-        ensure!(valid_schedule_id(id), "invalid schedule id");
+        ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
         store
             .state::<ScheduleState, ScheduleEvent>(board, Family::Schedule, id)
             .await?
@@ -342,7 +342,7 @@ impl Schedules {
         vercel: Option<VercelSchedule>,
         attachment_ids: Vec<String>,
     ) -> Result<ScheduleView> {
-        ensure!(valid_schedule_id(id), "invalid schedule id");
+        ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
         spec.validate()?;
         if let ScheduleTarget::Reply { thread } = &mut spec.target {
             *thread = Box::pin(self.store.resolve_thread_id(board, &caller.access, thread)).await?;
@@ -414,16 +414,6 @@ impl Schedules {
                 view
             }
             Err(e) if e.downcast_ref::<ScheduleError>() == Some(&ScheduleError::Missing) => {
-                // Vercel exposes both spellings as sch_<suffix>. Reserve a legacy
-                // schedule's wire ID even after cancellation.
-                let suffix = id
-                    .strip_prefix("sch_")
-                    .ok_or(crate::InvalidRequest("new schedule IDs require sch_"))?;
-                match Self::created_at(&self.store, board, &format!("sch-{suffix}")).await {
-                    Ok(_) => return Err(crate::InvalidRequest("schedule id already exists").into()),
-                    Err(e) if e.downcast_ref::<ScheduleError>() == Some(&ScheduleError::Missing) => {}
-                    Err(e) => return Err(e),
-                }
                 let (thread, action) = action(board, id, spec.first_at_ms, &spec)?;
                 self.store.schemas.check_action(&action).await?;
                 let state = match spec.target {
@@ -626,7 +616,7 @@ impl Schedules {
                 .as_str()
                 .strip_prefix(&prefix)
                 .context("invalid schedule subject")?;
-            ensure!(valid_schedule_id(id), "invalid schedule id");
+            ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
             ids.push(id.into());
         }
         Ok(ids)
@@ -1179,12 +1169,10 @@ impl Occurrence {
 }
 
 fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(String, ThreadAction)> {
-    // A resumed occurrence must reproduce the IDs derived before the cutover.
-    let separator = if id.starts_with("sch-") { '-' } else { '_' };
     let occurrence = occurrence_id(board, id, due).to_string().to_ascii_lowercase();
     Ok(match &spec.target {
         ScheduleTarget::Post { channel } => (
-            format!("thr{separator}{occurrence}"),
+            format!("thr_{occurrence}"),
             ThreadAction::Post {
                 channel: channel.as_str().into(),
                 content: spec.content.clone(),
@@ -1198,7 +1186,7 @@ fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(Strin
                 ThreadAction::Reply {
                     no_sync: None,
                     reply_to: None,
-                    id: format!("msg{separator}{occurrence}"),
+                    id: format!("msg_{occurrence}"),
                     after: None,
                     content: spec.content.clone(),
                     labels: spec.labels.clone(),

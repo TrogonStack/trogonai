@@ -156,7 +156,7 @@ async fn pending_permission(
         )
         .await?;
 
-    let thread = format!("thr-{}", ulid::Ulid::generate().to_string().to_lowercase());
+    let thread = format!("thr_{}", ulid::Ulid::generate().to_string().to_lowercase());
     let create = ThreadCommand {
         actor_profile: None,
         actor_is_workload: false,

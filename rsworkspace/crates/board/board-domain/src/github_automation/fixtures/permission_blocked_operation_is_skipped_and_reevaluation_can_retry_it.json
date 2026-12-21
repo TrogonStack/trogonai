@@ -34,7 +34,7 @@
         "trigger": "ready_for_review",
         "expected_issue_revision": 3,
         "previous_status": "in_progress",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "in_review",
           "step_id": "review"
@@ -73,7 +73,7 @@
         "previous_status": "in_progress",
         "resulting_status": null,
         "step_id": "review",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "delivery-1",
         "observed_at_ms": 1796202000000,
@@ -96,7 +96,7 @@
         "trigger": "reevaluation",
         "expected_issue_revision": 3,
         "previous_status": "in_progress",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "in_review",
           "step_id": "review"

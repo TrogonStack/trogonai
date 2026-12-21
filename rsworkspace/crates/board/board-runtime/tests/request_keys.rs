@@ -16,8 +16,8 @@ use trogonai_proto::board::requests;
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 const OTHER: &str = "brd_01jd0000000000000000000001";
-const A: &str = "thr-01jd0000000000000000000001";
-const B: &str = "thr-01jd0000000000000000000002";
+const A: &str = "thr_01jd0000000000000000000001";
+const B: &str = "thr_01jd0000000000000000000002";
 
 fn post(text: &str) -> ThreadAction {
     ThreadAction::Post {
@@ -108,6 +108,16 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
     let r1 = r1.unwrap();
     let r2 = r2.unwrap();
     assert!(r1.message_id.starts_with("msg_"));
+    for malformed in [
+        one.thread_id.replacen("thr_", "thr-", 1),
+        r1.message_id.replacen("msg_", "msg-", 1),
+    ] {
+        let error = store
+            .resolve_thread_id(BOARD, &owner.access, &malformed)
+            .await
+            .unwrap_err();
+        assert!(error.is::<board_runtime::InvalidRequest>());
+    }
     assert_eq!(
         store
             .resolve_thread_id(BOARD, &owner.access, &r1.message_id)
