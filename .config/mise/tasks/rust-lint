@@ -100,7 +100,7 @@ ensure_wrapped_target
 # Mirrors CI 'Run repo Rust policy lints': note `--all-targets` so test-target
 # violations (inline test modules, function-local `use`, ...) are caught too.
 step "policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" rustup run "$DYLINT_TOOLCHAIN" \
-    cargo dylint --all --workspace --no-deps -- --all-features --all-targets
+    python3 "$ROOT/.config/mise/lib/dylint-target-lock.py" cargo dylint --all --workspace --no-deps -- --all-features --all-targets
 
 # 5. clippy: mirrors CI 'Run clippy'.
 step "clippy" cargo clippy --all-targets --all-features
