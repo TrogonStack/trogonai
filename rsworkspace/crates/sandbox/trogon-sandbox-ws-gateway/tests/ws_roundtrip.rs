@@ -17,15 +17,19 @@ fn digest(fill: &str) -> String {
 }
 
 #[tokio::test]
-async fn celesto_is_discovered_as_an_explicit_microvm_provider() -> TestResult {
+async fn explicit_providers_are_discovered_with_their_isolation_tiers() -> TestResult {
     let capabilities = CapabilityRegistry::new().snapshot().await;
-    let celesto = capabilities
-        .providers
-        .iter()
-        .find(|entry| entry.kind == ProviderKind::Celesto)
-        .ok_or("Celesto missing from gateway discovery")?;
-
-    assert_eq!(celesto.isolation_tiers, vec![IsolationTier::MicroVm]);
+    for (kind, tier) in [
+        (ProviderKind::Celesto, IsolationTier::MicroVm),
+        (ProviderKind::Virtax, IsolationTier::FullVm),
+    ] {
+        let entry = capabilities
+            .providers
+            .iter()
+            .find(|entry| entry.kind == kind)
+            .ok_or_else(|| format!("{kind:?} missing from gateway discovery"))?;
+        assert_eq!(entry.isolation_tiers, vec![tier]);
+    }
     Ok(())
 }
 

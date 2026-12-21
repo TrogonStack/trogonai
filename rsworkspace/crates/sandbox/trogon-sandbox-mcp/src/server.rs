@@ -83,7 +83,7 @@ impl SandboxMcpServer {
     async fn live_providers(&self) -> Result<Vec<ProviderKind>, ToolError> {
         let mut providers = Vec::new();
         for profile in self.client()?.list_capabilities(None).await? {
-            if !providers.contains(&profile.provider) {
+            if profile.provider != ProviderKind::Virtax && !providers.contains(&profile.provider) {
                 providers.push(profile.provider);
             }
         }
@@ -95,7 +95,7 @@ impl SandboxMcpServer {
         if providers.is_empty() {
             return Err(ToolError::Rejected {
                 field: "provider_pref",
-                message: "no provider has a live worker; start one or name `provider_pref`".to_string(),
+                message: "no default provider has a live worker; start one or name `provider_pref`".to_string(),
             });
         }
         Ok(providers)
