@@ -9,15 +9,18 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('shows the sign-in prerequisite without collecting a callback on a development origin', () => {
+it('keeps the signed-in session on the current Console and ignores query destinations', () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
-  window.history.replaceState(null, '', '/provider-settings?view=personal');
+  window.history.replaceState(null, '', '/setup?view=personal&origin=https://other.test');
   render(<AccountLauncher />);
-  expect(screen.getByRole('dialog', { name: 'Provider OAuth' })).toBeVisible();
-  expect(screen.getByText('Sign-in service required')).toBeVisible();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Callback URL')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'View setup' }));
-  expect(screen.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/gateway');
+  expect(screen.getByRole('link', { name: 'local Provider Settings' })).toHaveAttribute(
+    'href',
+    '/provider-settings?view=personal',
+  );
+  expect(document.querySelector('a[href^="https://other.test"]')).toBeNull();
 });
 
 it('links to personal OAuth and project settings on the entered HTTPS origin', () => {
@@ -49,17 +52,4 @@ it.each([
   'other',
 ])('rejects an invalid Console origin %s', (value) => {
   expect(consoleOrigin(value)).toBeUndefined();
-});
-
-it('directs local users to the Compose demo in their saved Chrome profile', () => {
-  vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
-  render(<AccountLauncher />);
-  fireEvent.click(screen.getByText('Set up local sign-in'));
-  expect(screen.getByText('mise run provider-demo:up')).toBeVisible();
-  expect(screen.getByText('mise run provider-demo:open').parentElement).toHaveTextContent('saved Chrome profile');
-  expect(screen.getByRole('link', { name: 'local Provider Settings' })).toHaveAttribute(
-    'href',
-    'https://localhost:8444/provider-settings?view=personal',
-  );
-  expect(screen.queryByText(/pnpm run serve:/)).not.toBeInTheDocument();
 });

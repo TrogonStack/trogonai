@@ -2,9 +2,10 @@
 mod authentication;
 mod constants;
 mod oauth;
-mod oidc;
+#[cfg(test)]
+#[path = "console/oidc/tests.rs"]
+mod oidc_tests;
 mod relay;
-mod sessions;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -27,8 +28,9 @@ use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
 use url::Url;
 
-use self::{authentication::Authenticator, oidc::Oidc, relay::Relay, sessions::Sessions};
+use self::{authentication::Authenticator, relay::Relay};
 use crate::server;
+use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
 use trogon_provider_gateway::operator::validate_nats_security;
 
 #[derive(Debug, thiserror::Error)]
@@ -45,8 +47,7 @@ pub(crate) enum ConsoleError {
 
 struct Console {
     origin: HeaderValue,
-    oidc: Oidc,
-    sessions: Sessions,
+    sessions: ConsoleIdentity,
     oauth: Option<oauth::Personal>,
 }
 
@@ -73,11 +74,10 @@ async fn login(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response 
     if !same_origin(&headers, &app.origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(login) = app.sessions.begin(&headers) else {
+    let Some((cookie, url)) = app.sessions.begin(&headers) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let url = app.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
-    ([(header::SET_COOKIE, login.cookie)], Redirect::to(url.as_str())).into_response()
+    ([(header::SET_COOKIE, cookie)], Redirect::to(url.as_str())).into_response()
 }
 
 async fn authentication_config(
@@ -109,19 +109,30 @@ async fn callback(
     let Ok(Query(query)) = query else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Some(pending) = app.sessions.consume(&headers, &query.state) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    if query.error.is_some() {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let Ok((person, expiry)) = app.oidc.exchange(&query.code, &pending.verifier, &pending.nonce).await else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let Some(cookie) = app.sessions.establish(pending, person, expiry) else {
+    let code = if query.error.is_some() { "" } else { &query.code };
+    let Ok(cookie) = app.sessions.finish(&headers, code, &query.state).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ([(header::SET_COOKIE, cookie)], Redirect::to("/provider-settings")).into_response()
+}
+
+async fn session(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers, &app.origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(seconds) = app
+        .sessions
+        .remaining(&headers)
+        .map(|ttl| ttl.as_secs())
+        .filter(|ttl| *ttl > 0)
+    else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    (
+        StatusCode::NO_CONTENT,
+        [("x-trogonai-session-seconds", seconds.to_string())],
+    )
+        .into_response()
 }
 
 async fn logout(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
@@ -160,11 +171,12 @@ fn router(mut app: Console, relay: Relay) -> Router {
         auth: Authenticator::Direct(app.sessions.clone()),
         oauth: app.oauth.take(),
     };
-    let config = app.oidc.authentication.clone();
+    let config = app.sessions.authentication().clone();
     let routes = Router::new()
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
+        .route("/auth/session", post(session))
         .with_state(Arc::new(app));
     provider_router(routes, config, providers, relay)
 }
@@ -236,16 +248,17 @@ pub(crate) async fn run(
     };
     let routes = match (client_id, proxy_audience) {
         (Some(client_id), None) => {
-            Oidc::authentication_contract(issuer, client_id, origin).map_err(|_| ConsoleError::Configuration)?;
-            let oidc = Oidc::discover(issuer, client_id, origin, &relay.tenant)
+            let sessions = ConsoleIdentity::discover_for_tenant(issuer, client_id, origin, &relay.tenant, None)
                 .await
-                .map_err(|_| ConsoleError::Discovery)?;
+                .map_err(|error| match error {
+                    OidcError::Configuration => ConsoleError::Configuration,
+                    _ => ConsoleError::Discovery,
+                })?;
             router(
                 Console {
                     origin: public,
                     oauth: load_oauth().await?,
-                    oidc,
-                    sessions: Sessions::default(),
+                    sessions,
                 },
                 relay,
             )

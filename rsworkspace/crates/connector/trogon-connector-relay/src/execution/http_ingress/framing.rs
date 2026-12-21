@@ -6,6 +6,7 @@
 //! transfer-coded body bytes, and only it can produce a
 //! [`ParsedIngressRequest`] for the ingress adapter.
 
+use super::super::http_admission::StreamSender;
 use super::super::http_transport::{is_field_name, is_valid_field_value};
 use super::{IngressError, IngressLimits, TrustedHttpsEndpoint};
 
@@ -120,7 +121,7 @@ impl ParsedHead {
 /// have all been proven by [`FiniteHttp1Parser`].
 #[derive(Clone, Debug)]
 pub struct ParsedIngressRequest {
-    stream: Option<tokio::sync::mpsc::Sender<Vec<u8>>>,
+    stream: Option<StreamSender>,
     method: String,
     target_uri: String,
     headers: Vec<(String, String)>,
@@ -129,7 +130,7 @@ pub struct ParsedIngressRequest {
 }
 
 impl ParsedIngressRequest {
-    pub(crate) fn with_stream_sender(mut self, sender: tokio::sync::mpsc::Sender<Vec<u8>>) -> Self {
+    pub(crate) fn with_stream_sender(mut self, sender: StreamSender) -> Self {
         self.stream = Some(sender);
         self
     }
