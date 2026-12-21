@@ -826,7 +826,7 @@ fn kitty_unicode_key_action(keycode: u16, modifiers: u16, meta_pref: bool) -> Ac
     if keycode == 127 && modifiers & SUPER_MODIFIER != 0 {
         return Action::DeleteToLineStart;
     }
-    if keycode == 127 && modifiers & ALT_MODIFIER != 0 {
+    if keycode == 127 && modifiers & (ALT_MODIFIER | CTRL_MODIFIER) != 0 {
         return Action::DeleteWordLeft;
     }
     match keycode {
