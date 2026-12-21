@@ -233,12 +233,12 @@ impl PromiseService for PromiseServiceImpl {
                 "origin required".to_owned(),
             ));
         }
-        let raw = make_req(
-            "promise.get",
-            &req.origin,
-            serde_json::json!({ "id": req.id }),
-        )
-        .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
+        let mut data = serde_json::json!({ "id": req.id });
+        if req.journal_limit != 0 {
+            data["journalLimit"] = req.journal_limit.into();
+        }
+        let raw = make_req("promise.get", &req.origin, data)
+            .map_err(|e| ConnectError::new(ErrorCode::InvalidArgument, e.to_string()))?;
         let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
         let status = extract_status(&resp);
         if status != 200 {
@@ -247,15 +247,13 @@ impl PromiseService for PromiseServiceImpl {
                 &extract_error_message(&resp, "promise.get failed"),
             ));
         }
-        let promise_json: Option<serde_json::Value> = extract_data(&resp, "promise");
-        let promise = promise_json.and_then(|v| {
-            let sp: crate::store::StoredPromise = serde_json::from_value(v).ok()?;
-            Some(stored_promise_to_proto(&sp))
-        });
-        Response::ok(PromiseServiceGetResponse {
-            promise: buffa::MessageField::from(promise),
-            ..Default::default()
-        })
+        let reply = super::bridge::promise_get_response(&resp).map_err(|_| {
+            ConnectError::new(
+                ErrorCode::Internal,
+                "invalid promise.get response".to_owned(),
+            )
+        })?;
+        Response::ok(reply)
     }
 
     async fn create<'a>(

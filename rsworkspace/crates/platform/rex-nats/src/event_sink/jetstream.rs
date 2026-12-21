@@ -32,6 +32,7 @@ where
     P: JetStreamPublisher,
 {
     async fn publish(&self, event: NormalizedEvent) -> Result<PublishReceipt, EventSinkError> {
+        event.validate()?;
         let subject = event.subject.to_string();
         let mut headers = trogon_nats::headers_with_trace_context();
         headers.insert(async_nats::header::NATS_MESSAGE_ID, event.event_id());
