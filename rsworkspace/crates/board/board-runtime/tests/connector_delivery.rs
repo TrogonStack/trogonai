@@ -23,7 +23,7 @@ use board_runtime::{
 };
 use ulid::Ulid;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "delivery";
 
 fn caller(principal: Principal) -> Caller {

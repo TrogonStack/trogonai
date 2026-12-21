@@ -42,7 +42,7 @@ use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
 use uuid::Uuid;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "github";
 const EXTERNAL_CHANNEL: &str = "github:acme:repository:987654321";
 

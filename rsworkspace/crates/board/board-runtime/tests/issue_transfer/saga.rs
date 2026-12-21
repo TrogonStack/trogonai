@@ -9,7 +9,7 @@ use buffa::Message;
 use futures_util::StreamExt;
 use trogonai_proto::issues::v1::IssueTransferRejected;
 
-const C: &str = "brd-01jd0000000000000000000062";
+const C: &str = "brd_01jd0000000000000000000062";
 
 async fn capacity_limited_stream(js: &jetstream::Context) -> Result<Stream> {
     Ok(js

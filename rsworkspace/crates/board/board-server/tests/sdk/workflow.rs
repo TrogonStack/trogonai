@@ -19,7 +19,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reader = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),

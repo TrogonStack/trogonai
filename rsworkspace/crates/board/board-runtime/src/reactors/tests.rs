@@ -156,7 +156,7 @@ fn crash(board: &str, point: FaultPoint) -> fault_test_hook::Installed {
 
 #[tokio::test]
 async fn a_schedule_that_crashed_after_posting_resumes_as_delivered() {
-    let board = "brd-01jd0000000000000000000a01";
+    let board = "brd_01jd0000000000000000000a01";
     let (_server, store, who) = started(board).await;
     let schedules = due_schedule(&store, board, &who).await;
     let fault = crash(board, FaultPoint::Ran);
@@ -187,7 +187,7 @@ async fn a_schedule_that_crashed_after_posting_resumes_as_delivered() {
 
 #[tokio::test]
 async fn a_schedule_that_crashed_after_recording_its_command_posts_once() {
-    let board = "brd-01jd0000000000000000000a02";
+    let board = "brd_01jd0000000000000000000a02";
     let (_server, store, who) = started(board).await;
     let schedules = due_schedule(&store, board, &who).await;
     let fault = crash(board, FaultPoint::Issued);
@@ -210,7 +210,7 @@ async fn a_schedule_that_crashed_after_recording_its_command_posts_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_schedule_workers_issue_and_post_an_occurrence_once() {
-    let board = "brd-01jd0000000000000000000a03";
+    let board = "brd_01jd0000000000000000000a03";
     let (_server, store, who) = started(board).await;
     let first = due_schedule(&store, board, &who).await;
     let second = Box::pin(Schedules::open(&store)).await.unwrap();
@@ -242,7 +242,7 @@ fn outcomes_of(events: &[ReactorEvent]) -> Vec<Option<v1::StepOutcome>> {
 
 #[tokio::test]
 async fn a_schedule_that_crashed_after_revoking_settles_as_revoked() {
-    let board = "brd-01jd0000000000000000000a10";
+    let board = "brd_01jd0000000000000000000a10";
     let (_server, store, who) = started(board).await;
     let schedules = due_schedule(&store, board, &who).await;
     // The owner lost access, so the step revokes the occurrence and crashes before settling.
@@ -266,7 +266,7 @@ async fn a_schedule_that_crashed_after_revoking_settles_as_revoked() {
 
 #[tokio::test]
 async fn a_schedule_canceled_before_its_delivery_starts_settles_as_skipped_without_posting() {
-    let board = "brd-01jd0000000000000000000a11";
+    let board = "brd_01jd0000000000000000000a11";
     let (_server, store, who) = started(board).await;
     let schedules = due_schedule(&store, board, &who).await;
     let pause = Pause::new();
@@ -330,7 +330,7 @@ async fn schedule_lane(store: &Store, board: &str) -> Lane {
 
 #[tokio::test]
 async fn a_step_that_read_before_the_schedule_moved_on_never_skips_the_next_occurrence() {
-    let board = "brd-01jd0000000000000000000a12";
+    let board = "brd_01jd0000000000000000000a12";
     let (_server, store, who) = started(board).await;
     let slow = twice_due_schedule(&store, board, &who).await;
     let fast = Box::pin(Schedules::open(&store))
@@ -373,7 +373,7 @@ async fn a_step_that_read_before_the_schedule_moved_on_never_skips_the_next_occu
 
 #[tokio::test]
 async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending() {
-    let board = "brd-01jd0000000000000000000a13";
+    let board = "brd_01jd0000000000000000000a13";
     let (_server, store, who) = Box::pin(started(board)).await;
     let schedules = Box::new(Box::pin(due_schedule(&store, board, &who)).await);
     let lapsed = Box::new(
@@ -425,7 +425,7 @@ async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending
 
 #[tokio::test]
 async fn a_step_never_skips_an_attempt_another_step_holds_the_lease_on() {
-    let board = "brd-01jd0000000000000000000a14";
+    let board = "brd_01jd0000000000000000000a14";
     let (_server, store, who) = started(board).await;
     let holder = due_schedule(&store, board, &who).await;
     let other = Box::pin(Schedules::open(&store)).await.unwrap();
@@ -471,7 +471,7 @@ async fn tick(schedules: &Schedules, who: &Caller) {
 
 #[tokio::test]
 async fn a_command_a_crash_left_pending_settles_on_a_later_tick_once_its_lease_lapses() {
-    let board = "brd-01jd0000000000000000000a17";
+    let board = "brd_01jd0000000000000000000a17";
     let (_server, store, who) = started(board).await;
     let schedules = due_schedule(&store, board, &who).await;
     let lease = Duration::from_secs(1);
@@ -502,7 +502,7 @@ async fn a_command_a_crash_left_pending_settles_on_a_later_tick_once_its_lease_l
 
 #[tokio::test]
 async fn a_step_that_read_an_occurrence_before_its_timer_was_retired_never_leaves_a_command_behind() {
-    let board = "brd-01jd0000000000000000000a18";
+    let board = "brd_01jd0000000000000000000a18";
     let (_server, store, who) = started(board).await;
     let slow = due_schedule(&store, board, &who).await;
     let ticker = Box::pin(Schedules::open(&store)).await.unwrap();
@@ -624,7 +624,7 @@ async fn post(store: &Store, board: &str, who: &Caller, thread: &str) {
 
 #[tokio::test]
 async fn a_watcher_that_crashed_after_delivering_resends_under_the_same_delivery_id() {
-    let board = "brd-01jd0000000000000000000a04";
+    let board = "brd_01jd0000000000000000000a04";
     let (server, store, who) = started(board).await;
     let mut captured = watched(&server, &store, board, &who).await;
     let mut sends = sends(&server).await;
@@ -654,7 +654,7 @@ async fn a_watcher_that_crashed_after_delivering_resends_under_the_same_delivery
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_watcher_workers_send_a_delivery_once() {
-    let board = "brd-01jd0000000000000000000a05";
+    let board = "brd_01jd0000000000000000000a05";
     let (server, store, who) = started(board).await;
     let mut captured = watched(&server, &store, board, &who).await;
     let mut sends = sends(&server).await;
@@ -689,7 +689,7 @@ async fn two_watcher_workers_send_a_delivery_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_workers_resuming_a_crashed_delivery_send_it_once() {
-    let board = "brd-01jd0000000000000000000a07";
+    let board = "brd_01jd0000000000000000000a07";
     let (server, store, who) = started(board).await;
     watched(&server, &store, board, &who).await;
     let mut sends = sends(&server).await;
@@ -717,7 +717,7 @@ async fn two_workers_resuming_a_crashed_delivery_send_it_once() {
 
 #[tokio::test]
 async fn a_worker_never_takes_over_a_delivery_inside_its_lease() {
-    let board = "brd-01jd0000000000000000000a08";
+    let board = "brd_01jd0000000000000000000a08";
     let (server, store, who) = started(board).await;
     watched(&server, &store, board, &who).await;
     let mut sends = sends(&server).await;
@@ -743,7 +743,7 @@ async fn a_worker_never_takes_over_a_delivery_inside_its_lease() {
 
 #[tokio::test]
 async fn a_stale_observation_never_skips_a_newer_delivery() {
-    let board = "brd-01jd0000000000000000000a09";
+    let board = "brd_01jd0000000000000000000a09";
     let (server, store, who) = started(board).await;
     watched(&server, &store, board, &who).await;
     post(&store, board, &who, "thr-01jd0000000000000000000002").await;
@@ -793,7 +793,7 @@ async fn a_stale_observation_never_skips_a_newer_delivery() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_late_attempt_never_resends_a_delivery_a_takeover_settled() {
-    let board = "brd-01jd0000000000000000000a15";
+    let board = "brd_01jd0000000000000000000a15";
     let (server, store, who) = started(board).await;
     watched(&server, &store, board, &who).await;
     let mut sends = sends(&server).await;
@@ -823,7 +823,7 @@ async fn a_late_attempt_never_resends_a_delivery_a_takeover_settled() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_delivery_backs_off_from_when_it_failed() {
-    let board = "brd-01jd0000000000000000000a16";
+    let board = "brd_01jd0000000000000000000a16";
     let (server, store, who) = started(board).await;
     watched(&server, &store, board, &who).await;
     let denied = Watchers::with_egress(&store, Egress::new(["board.elsewhere"], []).unwrap())

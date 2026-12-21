@@ -633,6 +633,25 @@ impl TaskOp {
         })
     }
 }
+
+fn select_board(board: Option<String>, command: &Command) -> Result<String> {
+    match (board, command) {
+        (_, Command::Views { dashboard: true, .. }) => Ok(String::new()),
+        (_, Command::Gateway { operation }) if operation.is_tenant_scoped() => Ok(String::new()),
+        (Some(id), _) => Ok(id),
+        (None, Command::Create { .. }) => Ok(board_client::new_board_id()),
+        (
+            None,
+            Command::Boards
+            | Command::Schemas { .. }
+            | Command::Issues {
+                operation: issues::Operation::Discover { .. } | issues::Operation::Definitions { .. },
+            },
+        ) => Ok(String::new()),
+        (None, _) => bail!("select a board with --board or BOARD_ID"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -647,24 +666,7 @@ async fn main() -> Result<()> {
             None
         },
     )?;
-    let board = match cli.board {
-        _ if matches!(cli.command, Command::Views { dashboard: true, .. }) => String::new(),
-        _ if matches!(&cli.command, Command::Gateway { operation } if operation.is_tenant_scoped()) => String::new(),
-        Some(id) => id,
-        None if matches!(cli.command, Command::Create { .. }) => new_id("brd"),
-        None if matches!(
-            cli.command,
-            Command::Boards
-                | Command::Schemas { .. }
-                | Command::Issues {
-                    operation: issues::Operation::Discover { .. } | issues::Operation::Definitions { .. }
-                }
-        ) =>
-        {
-            String::new()
-        }
-        None => bail!("select a board with --board or BOARD_ID"),
-    };
+    let board = select_board(cli.board, &cli.command)?;
     let rpc = if cli.can.is_empty() {
         rpc
     } else {

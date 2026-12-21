@@ -280,7 +280,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     let grpc = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.owner), None).unwrap();
     let denied = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None).unwrap();
     let anonymous = board_client::connect(&endpoint, Protocol::Connect, None, None).unwrap();
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let request = api::GetBoardRequest {
         board_id: board.clone(),
         ..Default::default()
@@ -288,6 +288,15 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     assert_eq!(
         anonymous.get_board(request.clone()).await.unwrap_err().code,
         ErrorCode::Unauthenticated
+    );
+    let legacy_create = api::MutateBoardRequest {
+        board_id: board.replacen("brd_", "brd-", 1),
+        action: Some(api::mutate_board_request::Action::CreateName("Legacy".into())),
+        ..Default::default()
+    };
+    assert_eq!(
+        client.mutate_board(legacy_create).await.unwrap_err().code,
+        ErrorCode::InvalidArgument
     );
     let created = client
         .mutate_board(api::MutateBoardRequest {
@@ -743,7 +752,7 @@ async fn assert_metadata_api(
     credential: &str,
     board: &str,
 ) {
-    let catalog_board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let catalog_board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: catalog_board.clone(),

@@ -823,7 +823,14 @@ message SetConnectorSource {
   }
 }
 message MutateBoardRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  // Existing boards keep their original brd- IDs in storage and references.
+  option (buf.validate.message).cel = {
+    id: "board.create.id_prefix"
+    message: "new board IDs must start with brd_"
+    expression: "!has(this.create_name) || this.board_id.startsWith('brd_')"
+  };
+
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   oneof action {
     string create_name = 2;
     string create_channel = 3;
@@ -846,15 +853,15 @@ message ListBoardsResponse {
   repeated BoardSummary boards = 1;
 }
 message BoardSummary {
-  string id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string name = 2;
 }
 message GetBoardRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional bool include_activity = 2;
 }
 message Board {
-  string id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string name = 2;
   repeated string channels = 3;
   // Latest visible new-message position by readable channel, included on request.
@@ -864,7 +871,7 @@ message Board {
   repeated ConnectorSourceBinding connector_sources = 6;
 }
 message ExplainAccessRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string channel = 2;
   optional string connector_key = 3;
 }
@@ -928,7 +935,7 @@ message ChangeLabels {
   repeated LabelChange changes = 2;
 }
 message WriteMessageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
   string thread_id = 2;
   optional string idempotency_key = 3;
@@ -948,7 +955,7 @@ message WriteResponse {
   Lease lease = 5;
 }
 message ChangeMessageReactionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string thread_id = 2;
   string message_id = 3;
   string emoji = 4;
@@ -1019,7 +1026,7 @@ message Task {
   optional TaskLiveRun live_run = 9;
 }
 message GetThreadRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string thread_id = 2;
   bool include_task_access = 3;
 }
@@ -1126,7 +1133,7 @@ message ChangeNeeds {
   repeated string needs = 1;
 }
 message ChangeTaskRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
   string thread_id = 2;
   optional string idempotency_key = 3;
@@ -1160,7 +1167,7 @@ message TaskArtifactOutput {
   IssueArtifactKind kind = 3;
 }
 message CompleteTaskWithArtifactsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   string task_id = 3;
   uint64 epoch = 4;
@@ -1170,12 +1177,12 @@ message TaskArtifactReceipt {
   repeated uint64 artifact_numbers = 1;
 }
 message DeleteIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 if_revision = 3;
 }
 message GetIssueDeletionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
 }
 message IssueDeletion {
@@ -1186,7 +1193,7 @@ message IssueDeletion {
   uint64 deleted_at_ms = 5;
 }
 message ClaimNextRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // Required. The channel to claim from: a `/`-separated path such as `agents`. GetBoard lists
   // the board's channels; ListTasks with channel `*` shows tasks in all of them.
   string channel = 2;
@@ -1219,7 +1226,7 @@ message Filter {
 message Event {
   string cursor = 1;
   string kind = 2;
-  string board_id = 3 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 3 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string thread_id = 4;
   optional string channel = 5;
   string actor = 6;
@@ -1266,7 +1273,7 @@ message WorkflowStepStatus {
   uint32 position = 5;
 }
 message ReadEventsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string after = 2;
   Filter filter = 3;
   uint32 limit = 4;
@@ -1284,7 +1291,7 @@ message ReadEventsResponse {
   string cursor = 2;
 }
 message WaitRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string after = 2;
   Filter filter = 3;
   uint64 timeout_ms = 4;
@@ -1295,7 +1302,7 @@ message WaitResponse {
   string cursor = 2;
 }
 message TailRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string after = 2;
   Filter filter = 3;
 }
@@ -1314,7 +1321,7 @@ message PlanTask {
   optional string assignee = 5;
 }
 message CreatePlanRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string channel = 2;
   string idempotency_key = 3;
   repeated PlanTask tasks = 4;
@@ -1324,7 +1331,7 @@ message CreatePlanResponse {
 }
 
 message ListActorsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string handle = 2;
   uint32 limit = 3;
 }
@@ -1340,7 +1347,7 @@ message Watcher {
   }
 }
 message ListWatchersRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 message ListWatchersResponse {
   repeated Watcher watchers = 1;
@@ -1388,20 +1395,20 @@ message Schedule {
   optional uint64 due_at_ms = 7;
 }
 message CreateScheduleRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string schedule_id = 2;
   ScheduleSpec spec = 3;
 }
 message GetScheduleRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string schedule_id = 2;
 }
 message CancelScheduleRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string schedule_id = 2;
 }
 message ListSchedulesRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   uint32 limit = 2;
 }
 message ListSchedulesResponse {
@@ -1409,7 +1416,7 @@ message ListSchedulesResponse {
 }
 
 message ListThreadsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // Exact channel, a subtree ending in /, or empty or * for all readable channels.
   string channel = 2;
   uint32 limit = 3;
@@ -1429,7 +1436,7 @@ message ListThreadsResponse {
 }
 
 message ListTasksRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // State defaults to open. Use all to include terminal tasks.
   optional string state = 2;
   // Exact channel, a subtree ending in /, or empty or * for all readable channels.
@@ -1456,7 +1463,7 @@ message ListTasksResponse {
 }
 
 message NarrowHandleRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string profile = 2;
   repeated Permission can = 3;
   uint32 ttl_seconds = 4;
@@ -1529,7 +1536,7 @@ message Issue {
   optional uint64 started_at_ms = 29;
 }
 message CreateIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string channel = 2;
   string title = 3;
   string body = 4;
@@ -1545,7 +1552,7 @@ message CreateIssueRequest {
   optional string workflow_step_id = 14;
 }
 message GetIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // Canonical thread ID or decimal issue number within the selected board.
   string issue_id = 2;
 }
@@ -1578,7 +1585,7 @@ message IssuePatch {
   optional string workflow_step_id = 17;
 }
 message UpdateIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   IssuePatch patch = 3;
   optional uint64 if_revision = 4;
@@ -1591,34 +1598,34 @@ enum IssueCloseReason {
   ISSUE_CLOSE_REASON_DUPLICATE = 3;
 }
 message PrepareIssueCloneRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
-  string destination_board_id = 3 [(buf.validate.field).string.prefix = "brd-"];
+  string destination_board_id = 3 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string destination_channel = 4;
 }
 
 // An editable proposal. Preparation does not create an issue.
 message CloneIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 source_revision = 3;
   CreateIssueRequest draft = 4;
 }
 message TransferIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
-  string destination_board_id = 3 [(buf.validate.field).string.prefix = "brd-"];
+  string destination_board_id = 3 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
   // Required when the destination cannot infer one compatible step.
   optional string destination_step_id = 6;
 }
 message ResolveIssueLocationRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
 }
 message IssueLocation {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 number = 3;
 }
@@ -1636,7 +1643,7 @@ message QuarantinedIssueTransferEdge {
   repeated string conflicting_path = 5;
 }
 message CloseIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   IssueCloseReason reason = 3;
   optional string duplicate_of = 4;
@@ -1645,7 +1652,7 @@ message CloseIssueRequest {
   optional string workflow_step_id = 7;
 }
 message ReopenIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   IssueStatus status = 3;
   optional uint64 if_revision = 4;
@@ -1669,7 +1676,7 @@ message IssueFilter {
   repeated string workflow_step_ids = 12;
 }
 message ListIssuesRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // open, closed, or all. Defaults to open.
   optional string state = 2;
   optional string label = 3;
@@ -1682,7 +1689,7 @@ message ListIssuesRequest {
   optional string page_token = 10;
 }
 message GetBoardInsightsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // Inclusive UTC calendar date, formatted as YYYY-MM-DD.
   string start_date = 2;
   // Exclusive UTC calendar date, formatted as YYYY-MM-DD.
@@ -1705,7 +1712,7 @@ message InsightIssue {
   string exclusion_reason = 7;
 }
 message BoardInsights {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string start_date = 2;
   string end_date = 3;
   uint64 start_at_ms = 4;
@@ -1722,7 +1729,7 @@ message BoardInsights {
   repeated InsightIssue excluded_completions = 14;
 }
 message SearchIssuesRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string query = 2;
   IssueFilter filter = 3;
   uint32 page_size = 4;
@@ -1744,7 +1751,7 @@ message DiscoverIssuesRequest {
   optional string page_token = 5;
 }
 message DiscoveredIssue {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string board_name = 2;
   Issue issue = 3;
 }
@@ -1762,13 +1769,13 @@ message IssueAssignee {
   IssueAssigneeKind kind = 2;
 }
 message ListIssueAssigneesRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string channel = 2;
   uint32 page_size = 3;
   optional string after_principal_id = 4;
 }
 message GetIssueAssigneeRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string channel = 2;
   string principal_id = 3;
 }
@@ -1777,7 +1784,7 @@ message IssueAssigneePage {
   optional string next_after_principal_id = 2;
 }
 message AssignIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   string principal_id = 3;
   bool enqueue = 4;
@@ -1791,7 +1798,7 @@ message IssueComment {
   string created_cursor = 4;
 }
 message ListIssueCommentsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   uint32 page_size = 2;
   optional string after = 3;
 }
@@ -1800,28 +1807,28 @@ message IssueCommentPage {
   optional string next_cursor = 2;
 }
 message GetIssueCommentRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string comment_id = 2;
 }
 message UpdateIssueCommentRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string comment_id = 2;
   Content content = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
 }
 message DeleteIssueCommentRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string comment_id = 2;
   optional uint64 if_revision = 3;
   optional string idempotency_key = 4;
 }
 message GetBoardEventRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string cursor = 2;
 }
 message ListMilestoneLabelsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string milestone = 2;
   uint32 page_size = 3;
   optional string after_label = 4;
@@ -1835,7 +1842,7 @@ message IssuePage {
   optional string next_page_token = 2;
 }
 message GetRepositoryBoardRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   IssueFilter filter = 2;
   string query = 3;
   uint32 page_size = 4;
@@ -1861,7 +1868,7 @@ message WorkflowColumn {
 }
 
 message GetBoardWorkflowRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 
 message BoardWorkflow {
@@ -1889,7 +1896,7 @@ message BoardWorkflowDefault {
 }
 
 message CreateBoardWorkflowStepRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   uint64 if_revision = 2;
   // Optional client-generated stable ID makes retries idempotent.
   string step_id = 3;
@@ -1900,7 +1907,7 @@ message CreateBoardWorkflowStepRequest {
 }
 
 message UpdateBoardWorkflowStepRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string step_id = 2;
   uint64 if_revision = 3;
   optional string name = 4;
@@ -1909,7 +1916,7 @@ message UpdateBoardWorkflowStepRequest {
 }
 
 message RetireBoardWorkflowStepRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string step_id = 2;
   uint64 if_revision = 3;
   optional string replacement_step_id = 4;
@@ -1918,7 +1925,7 @@ message RetireBoardWorkflowStepRequest {
 }
 
 message SetBoardWorkflowReferenceRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   uint64 if_revision = 2;
   string reference_id = 3;
   string kind = 4;
@@ -1926,7 +1933,7 @@ message SetBoardWorkflowReferenceRequest {
 }
 
 message ClearBoardWorkflowReferenceRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string reference_id = 2;
   uint64 if_revision = 3;
 }
@@ -1958,14 +1965,14 @@ message ArtifactMedia {
   uint32 size = 4;
 }
 message GetArtifactMediaRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   uint64 revision = 4;
   string media_id = 5;
 }
 message CreateIssueArtifactRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   IssueArtifactKind kind = 3;
   string name = 4;
@@ -1974,12 +1981,12 @@ message CreateIssueArtifactRequest {
   repeated IssueFormUpload attachments = 7;
 }
 message GetIssueArtifactRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
 }
 message ListIssueArtifactsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint32 page_size = 3;
   uint64 after_number = 4;
@@ -1992,7 +1999,7 @@ message IssueArtifactPage {
   optional string order_token = 3;
 }
 message UpdateIssueArtifactRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   optional string name = 4;
@@ -2002,7 +2009,7 @@ message UpdateIssueArtifactRequest {
   repeated IssueFormUpload attachments = 8;
 }
 message DeleteIssueArtifactRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   optional uint64 if_revision = 4;
@@ -2013,7 +2020,7 @@ message DeletedIssueArtifact {
   uint64 revision = 2;
 }
 message GetIssueRelationshipsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
 }
 message SetParent {
@@ -2037,7 +2044,7 @@ message MarkDuplicate {
   string canonical = 1;
 }
 message ChangeIssueRelationshipsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   oneof action {
     SetParent set_parent = 3;
@@ -2059,7 +2066,7 @@ message IssueProgress {
   uint32 percent_completed = 3;
 }
 message HierarchyIssue {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 number = 3;
   string title = 4;
@@ -2080,7 +2087,11 @@ message IssueRelationships {
 }
 
 message ListIssueViewsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  // An empty board selects the dashboard.
+  string board_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^brd[_-]"
+  ];
 }
 message IssueViews {
   repeated IssueView views = 1;
@@ -2124,7 +2135,11 @@ message IssueView {
   optional string icon = 12;
 }
 message SaveIssueViewRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  // An empty board selects the dashboard.
+  string board_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^brd[_-]"
+  ];
   // personal or shared. Shared writes require board management.
   string scope = 2;
   string view_id = 3;
@@ -2148,14 +2163,18 @@ message DuplicateDashboardViewRequest {
   string name = 4;
 }
 message SetIssueViewPinRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string scope = 2;
   string view_id = 3;
   uint64 if_revision = 4;
   bool pinned = 5;
 }
 message DeleteIssueViewRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  // An empty board selects the dashboard.
+  string board_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^brd[_-]"
+  ];
   string scope = 2;
   string view_id = 3;
   uint64 if_revision = 4;
@@ -2170,7 +2189,7 @@ message IssueRelationshipEvent {
 }
 
 message EnqueueIssueRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   optional string idempotency_key = 3;
 }
@@ -2197,7 +2216,7 @@ message LockConversation {
   optional string reason = 1;
 }
 message ChangeIssueCollaborationRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   optional string idempotency_key = 3;
   oneof action {
@@ -2210,19 +2229,19 @@ message ChangeIssueCollaborationRequest {
   }
 }
 message SetIssueSubscriptionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   bool subscribed = 3;
 }
 message ReadIssueNotificationsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   optional string after = 3;
   uint32 limit = 4;
 }
 
 message ReadInboxRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   bool include_read = 2;
   bool include_snoozed = 3;
   bool include_dismissed = 4;
@@ -2230,7 +2249,7 @@ message ReadInboxRequest {
 }
 
 message MarkInboxReadRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   // Acknowledge only attention through this recipient-local revision.
   optional uint64 through_revision = 3;
@@ -2239,14 +2258,14 @@ message MarkInboxReadRequest {
 }
 
 message DismissInboxItemRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   optional uint64 through_revision = 3;
   optional uint64 if_revision = 4;
 }
 
 message SnoozeInboxItemRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   // Zero clears the snooze.
   uint64 until_ms = 3;
@@ -2254,7 +2273,7 @@ message SnoozeInboxItemRequest {
 }
 
 message SetInboxReminderRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   // Stable retry identity. When omitted, the server derives one from the
   // issue and requested time.
@@ -2334,24 +2353,24 @@ message IssueMetadata {
   }
 }
 message ListIssueMetadataRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional MetadataKind kind = 2;
 }
 message IssueMetadataList {
   repeated IssueMetadata entries = 1;
 }
 message GetIssueMetadataRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
 }
 message SaveIssueMetadataRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
   uint64 if_revision = 3;
   IssueMetadata entry = 4;
 }
 message DeleteIssueMetadataRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
   uint64 if_revision = 3;
 }
@@ -2373,7 +2392,7 @@ message LinkedIssueWork {
   optional uint64 completed_epoch = 10;
 }
 message LinkIssueWorkRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   string task_id = 3;
   // execution or review. A review request moves an open issue to In review.
@@ -2382,7 +2401,7 @@ message LinkIssueWorkRequest {
   uint64 if_revision = 6;
 }
 message ListIssueWorkRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
 }
 message IssueWorkList {
@@ -2482,15 +2501,15 @@ message GitHubAutomationSnapshot {
   repeated GitHubAutomationRuleTargetReference target_references = 7;
 }
 message GetGitHubAutomationRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 message SaveGitHubAutomationRuleRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   uint64 if_revision = 2;
   GitHubAutomationRule rule = 3;
 }
 message SaveGitHubIssueLinkRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 repository_id = 3;
   uint64 pull_number = 4;
@@ -2499,7 +2518,7 @@ message SaveGitHubIssueLinkRequest {
   bool confirmed = 7;
 }
 message RevokeGitHubIssueLinkRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 repository_id = 3;
   uint64 pull_number = 4;
@@ -2507,7 +2526,7 @@ message RevokeGitHubIssueLinkRequest {
 }
 message GitHubAutomationRevoked {}
 message ReevaluateGitHubAutomationRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string issue_id = 2;
 }
 
@@ -2540,7 +2559,7 @@ message IssueSuggestion {
   optional uint64 issue_event_revision = 11;
 }
 message ProposeIssueSuggestionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   SuggestionAction action = 3;
   optional string rationale = 4;
@@ -2548,7 +2567,7 @@ message ProposeIssueSuggestionRequest {
   optional string idempotency_key = 6;
 }
 message ListIssueSuggestionsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   // pending (default), applied, approved, dismissed, replaced, invalidated or all.
   optional string state = 3;
@@ -2558,7 +2577,7 @@ message IssueSuggestionPage {
   repeated IssueSuggestion suggestions = 1;
 }
 message ReviewIssueSuggestionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   string id = 3;
   optional string idempotency_key = 4;
@@ -2601,7 +2620,7 @@ message TenantIssueDefinition {
 message ListTenantIssueDefinitionsRequest {
   bool include_retired = 1;
   // Supply a board and channel to discover definitions through a scoped credential.
-  optional string board_id = 2 [(buf.validate.field).string.prefix = "brd-"];
+  optional string board_id = 2 [(buf.validate.field).string.pattern = "^brd[_-]"];
   optional string channel = 3;
 }
 message TenantIssueDefinitions {
@@ -2632,10 +2651,10 @@ message GatewayLocation {
 message GatewayLocationBinding {
   GatewayIntegration integration = 1;
   GatewayLocation location = 2;
-  string board_id = 3 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 3 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 message BindGatewayLocationRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   GatewayIntegration integration = 2;
   GatewayLocation location = 3;
 }
@@ -2643,7 +2662,7 @@ message BindGatewayLocationRequest {
 // UnbindGatewayLocationRequest releases a location bound to `board_id`. A
 // location bound to another board is refused.
 message UnbindGatewayLocationRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   GatewayIntegration integration = 2;
   GatewayLocation location = 3;
 }
@@ -2654,7 +2673,7 @@ message UnboundGatewayLocation {
   bool was_bound = 3;
 }
 message ListGatewayBindingsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 message GatewayLocationBindings {
   repeated GatewayLocationBinding entries = 1;
@@ -2741,7 +2760,7 @@ message IssueAttachment {
   uint32 size = 3;
 }
 message GetIssueAttachmentRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint32 number = 3;
 }
@@ -2809,23 +2828,23 @@ message IssueFormTriageRule {
   string reviewer = 3;
 }
 message ListIssueFormsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 message IssueForms {
   repeated IssueFormDefinition forms = 1;
 }
 message GetIssueFormRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
 }
 message SaveIssueFormRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
   uint64 if_revision = 3;
   IssueFormDefinition form = 4;
 }
 message DeleteIssueFormRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
   uint64 if_revision = 3;
 }
@@ -2834,7 +2853,7 @@ message DeletedIssueForm {
   uint64 revision = 2;
 }
 message SubmitIssueFormRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string id = 2;
   uint64 form_revision = 3;
   optional string title = 4;
@@ -2881,16 +2900,16 @@ message IssueTriageEntries {
 }
 
 message ListBoardProjectsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
 }
 
 message GetBoardProjectRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string project_id = 2;
 }
 
 message CreateBoardProjectRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // Supply a stable bpr- identifier when retrying a creation.
   optional string project_id = 2;
   string name = 3;
@@ -2901,7 +2920,7 @@ message CreateBoardProjectRequest {
 }
 
 message ChangeBoardProjectRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string project_id = 2;
   uint64 if_revision = 3;
   oneof action {
@@ -2930,7 +2949,7 @@ message ProjectLinks {
 }
 
 message ProjectIssueRef {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   optional string planned_start_date = 3;
   optional string planned_target_date = 4;
@@ -2957,7 +2976,7 @@ message BoardProjects {
 
 message BoardProject {
   string id = 1;
-  string home_board_id = 2 [(buf.validate.field).string.prefix = "brd-"];
+  string home_board_id = 2 [(buf.validate.field).string.pattern = "^brd[_-]"];
   uint64 revision = 3;
   string name = 4;
   string outcome = 5;
@@ -2984,7 +3003,7 @@ message ProjectHealthUpdate {
 }
 
 message ProjectMember {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 number = 3;
   string title = 4;
@@ -3003,25 +3022,25 @@ message ProjectProgress {
 }
 
 message GetIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
 }
 
 message ListIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   // active, unassigned, snoozed, or all. Empty means active.
   string view = 2;
 }
 
 message TakeIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string entry_id = 2;
   uint64 if_revision = 3;
   optional string idempotency_key = 4;
 }
 
 message ReassignIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string entry_id = 2;
   uint64 if_revision = 3;
   string reviewer = 4;
@@ -3029,7 +3048,7 @@ message ReassignIssueTriageRequest {
 }
 
 message AcceptIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string entry_id = 2;
   uint64 if_revision = 3;
   string classification = 4;
@@ -3038,7 +3057,7 @@ message AcceptIssueTriageRequest {
 }
 
 message DeclineIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string entry_id = 2;
   uint64 if_revision = 3;
   string reason = 4;
@@ -3046,7 +3065,7 @@ message DeclineIssueTriageRequest {
 }
 
 message DuplicateIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string entry_id = 2;
   uint64 if_revision = 3;
   string target = 4;
@@ -3054,7 +3073,7 @@ message DuplicateIssueTriageRequest {
 }
 
 message SnoozeIssueTriageRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string entry_id = 2;
   uint64 if_revision = 3;
   uint64 until_ms = 4;
@@ -3062,7 +3081,7 @@ message SnoozeIssueTriageRequest {
 }
 
 message ListArtifactVersionsRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   uint64 after_revision = 4;
@@ -3079,13 +3098,13 @@ message ArtifactVersionPage {
   optional uint64 next_after_revision = 2;
 }
 message GetArtifactVersionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   uint64 revision = 4;
 }
 message RestoreArtifactVersionRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   uint64 revision = 4;
@@ -3094,7 +3113,7 @@ message RestoreArtifactVersionRequest {
 }
 
 message MoveIssueArtifactRequest {
-  string board_id = 1 [(buf.validate.field).string.prefix = "brd-"];
+  string board_id = 1 [(buf.validate.field).string.pattern = "^brd[_-]"];
   string issue_id = 2;
   uint64 artifact_number = 3;
   optional uint64 before_number = 4;

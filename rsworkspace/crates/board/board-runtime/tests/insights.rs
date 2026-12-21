@@ -9,7 +9,7 @@ use board_domain::issue::{IssueChange, IssueStatus, NewIssue};
 use board_runtime::Store;
 use board_runtime::access::Caller;
 
-const A: &str = "brd-01jd0000000000000000000100";
+const A: &str = "brd_01jd0000000000000000000100";
 
 fn caller(id: &str, permissions: impl IntoIterator<Item = Permission>) -> Caller {
     Caller {

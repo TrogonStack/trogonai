@@ -38,7 +38,7 @@ impl Fixture {
             observer: Ulid::generate().to_string(),
         });
         let (endpoint, server) = serve(&broker, auth.clone()).await?;
-        let board_id = || format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let board_id = || format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let fixture = Self {
             broker,
             endpoint,

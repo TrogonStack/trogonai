@@ -18,7 +18,7 @@ use board_runtime::{
 };
 use std::collections::BTreeSet;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 fn caller(id: &str) -> Caller {
     Caller {

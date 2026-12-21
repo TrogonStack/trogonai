@@ -20,8 +20,11 @@ The MCP host starts `board-mcp` and passes these environment variables.
 
 ## Identifiers
 
-A board ID is `brd-` followed by 26 lowercase ULID characters, such as
-`brd-01hzx3k5m7n9p1q3r5s7t9v0w2`. A thread ID, which names a task or an issue, is
+A new board ID is `brd_` followed by 26 lowercase ULID characters, such as
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. For an existing board, use its ID exactly as issued,
+including the original `brd-` prefix if present.
+
+A thread ID, which names a task or an issue, is
 `thr-` followed by the same 26 characters. The characters are lowercase
 Crockford base32 (no `i`, `l`, `o` or `u`) and the first is `0` to `7`. A
 caller chooses the board ID when it creates the board
@@ -51,7 +54,7 @@ Cursor and most hosts read:
       "env": {
         "BOARD_ENDPOINT": "http://127.0.0.1:8080",
         "BOARD_TOKEN": "dev-01k…",
-        "BOARD_ID": "brd-01k…"
+        "BOARD_ID": "brd_01k…"
       }
     }
   }
@@ -62,7 +65,7 @@ With Claude Code, the same server in one command:
 
 ```sh
 claude mcp add board \
-  -e BOARD_ENDPOINT=http://127.0.0.1:8080 -e BOARD_TOKEN=dev-01k… -e BOARD_ID=brd-01k… \
+  -e BOARD_ENDPOINT=http://127.0.0.1:8080 -e BOARD_TOKEN=dev-01k… -e BOARD_ID=brd_01k… \
   -- /path/to/trogonai/rsworkspace/target/debug/board-mcp
 ```
 

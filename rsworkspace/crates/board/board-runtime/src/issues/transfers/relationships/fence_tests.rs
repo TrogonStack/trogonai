@@ -11,8 +11,8 @@ use crate::issue_relationships::OneBoard;
 use crate::relationship_graph::Guarded;
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000070";
-const DESTINATION: &str = "brd-01jd0000000000000000000071";
+const BOARD: &str = "brd_01jd0000000000000000000070";
+const DESTINATION: &str = "brd_01jd0000000000000000000071";
 
 fn owner() -> Caller {
     Caller {

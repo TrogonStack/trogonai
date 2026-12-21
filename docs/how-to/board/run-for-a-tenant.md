@@ -386,7 +386,7 @@ across replicas. Each board has one authoritative store.
 ```json
 [
   {
-    "boards": ["brd-01jd0000000000000000000051"],
+    "boards": ["brd_01jd0000000000000000000051"],
     "natsUrl": "tls://board-peer:4222",
     "credentialsFile": "/run/secrets/board-peer.creds"
   }

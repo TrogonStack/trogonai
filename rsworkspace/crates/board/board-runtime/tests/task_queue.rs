@@ -22,7 +22,7 @@ use board_runtime::{
 };
 use std::collections::BTreeSet;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const WORK: &str = "thr-01jd0000000000000000000001";
 const REVIEW: &str = "thr-01jd0000000000000000000002";
 

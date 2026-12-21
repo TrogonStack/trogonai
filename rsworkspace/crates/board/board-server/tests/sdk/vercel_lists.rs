@@ -19,7 +19,7 @@ async fn lists_readable_channels_and_threads_by_latest_live_reply() -> anyhow::R
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;

@@ -21,7 +21,7 @@ use crate::github_automation::{
 };
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const REPOSITORY: u64 = 987654321;
 const INTEGRATION: &str = "acme";
 

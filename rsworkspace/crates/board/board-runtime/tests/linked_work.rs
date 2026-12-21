@@ -16,7 +16,7 @@ use board_runtime::{
     tasks::TaskQueue,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const TASK: &str = "thr-01jd0000000000000000000001";
 
 fn caller(workload: bool) -> Caller {

@@ -30,7 +30,7 @@ use crate::gateway_ingress::{
 use crate::pull_watchers::SyncRegistration;
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "slack-support";
 const TEAM: &str = "T0123";
 const CHANNEL: &str = "C0123";

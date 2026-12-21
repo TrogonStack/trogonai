@@ -131,7 +131,7 @@ async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() ->
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.0.owner), None)?
@@ -674,7 +674,7 @@ async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_l
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.0.owner), None)?
@@ -822,7 +822,7 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -994,7 +994,7 @@ async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;

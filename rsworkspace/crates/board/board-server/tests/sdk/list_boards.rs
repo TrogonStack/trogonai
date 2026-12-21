@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ulid::Ulid;
 
 fn board_id() -> String {
-    format!("brd-{}", Ulid::generate().to_string().to_lowercase())
+    format!("brd_{}", Ulid::generate().to_string().to_lowercase())
 }
 
 fn listed(response: &api::ListBoardsResponse) -> Vec<(String, String)> {

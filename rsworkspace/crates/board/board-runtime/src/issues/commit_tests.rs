@@ -2,8 +2,8 @@ use super::*;
 use crate::test_support::Server;
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
 
-const BOARD: &str = "brd-01jd0000000000000000000060";
-const OTHER: &str = "brd-01jd0000000000000000000061";
+const BOARD: &str = "brd_01jd0000000000000000000060";
+const OTHER: &str = "brd_01jd0000000000000000000061";
 
 fn author() -> Caller {
     Caller {

@@ -22,7 +22,7 @@ async fn repository_board_in_chromium() -> anyhow::Result<()> {
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let client = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),

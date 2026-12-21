@@ -97,7 +97,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
-        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let bindings = VercelBindings {
             projects: if configured {
                 vec![VercelProjectBinding {

@@ -15,8 +15,8 @@ use board_runtime::issue_relationships::BoardCallers;
 #[cfg(feature = "test-support")]
 use board_runtime::issues::transfers::test_hook::{CrashAfter, INTERRUPT};
 
-const A: &str = "brd-01jd0000000000000000000100";
-const B: &str = "brd-01jd0000000000000000000101";
+const A: &str = "brd_01jd0000000000000000000100";
+const B: &str = "brd_01jd0000000000000000000101";
 
 struct Credentials(Caller, Option<&'static str>);
 

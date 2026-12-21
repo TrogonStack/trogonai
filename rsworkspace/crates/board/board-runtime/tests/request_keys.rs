@@ -14,8 +14,8 @@ use buffa::Message as _;
 use std::collections::BTreeSet;
 use trogonai_proto::board::requests;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
-const OTHER: &str = "brd-01jd0000000000000000000001";
+const BOARD: &str = "brd_01jd0000000000000000000000";
+const OTHER: &str = "brd_01jd0000000000000000000001";
 const A: &str = "thr-01jd0000000000000000000001";
 const B: &str = "thr-01jd0000000000000000000002";
 

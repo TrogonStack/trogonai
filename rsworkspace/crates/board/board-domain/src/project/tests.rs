@@ -66,6 +66,15 @@ fn issue_status(status: IssueStatus) -> ProjectProgress {
 }
 
 #[test]
+fn project_replay_preserves_legacy_board_references_and_checks_new_ulids() {
+    let mut created = created_event();
+    created.project.home_board_id = "brd-0000000000000000000000000I".into();
+    assert!(ProjectState::default().evolve(&created).is_ok());
+    created.project.home_board_id = "brd_0000000000000000000000000I".into();
+    assert!(ProjectState::default().evolve(&created).is_err());
+}
+
+#[test]
 fn create_requires_name_outcome_lead_and_valid_dates() {
     let mut missing = create_intent();
     let ProjectIntent::Create(create) = &mut missing else {
@@ -97,7 +106,7 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         .when(create.clone())
         .then([created_event()]);
     let membership = ProjectMembership {
-        board_id: "brd-00000000000000000000000002".into(),
+        board_id: "brd_00000000000000000000000002".into(),
         issue_id: "thr-00000000000000000000000002".into(),
         planned_start_date: Some("2026-12-02".into()),
         planned_target_date: Some("2026-12-03".into()),

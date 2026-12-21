@@ -7,7 +7,7 @@ use board_domain::{
     issue::{IssueStatus, NewIssue},
 };
 use board_runtime::{Store, access::Caller};
-const BOARD: &str = "brd-01jd0000000000000000000012";
+const BOARD: &str = "brd_01jd0000000000000000000012";
 
 fn caller(name: &str) -> Caller {
     Caller {

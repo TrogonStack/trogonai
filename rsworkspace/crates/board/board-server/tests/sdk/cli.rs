@@ -64,7 +64,7 @@ async fn fixture() -> Result<(Cli, common::Server, tokio::task::JoinHandle<std::
                     .join(format!("board{}", std::env::consts::EXE_SUFFIX))
             }),
         endpoint,
-        board: format!("brd-{}", Ulid::generate().to_string().to_lowercase()),
+        board: format!("brd_{}", Ulid::generate().to_string().to_lowercase()),
         owner: auth.owner.clone(),
     };
     Ok((cli, broker, server))

@@ -22,7 +22,7 @@ serving until you press Ctrl-C:
 ```text
 BOARD_ENDPOINT=http://127.0.0.1:8080
 BOARD_TOKEN=dev-01k…
-BOARD_ID=brd-01k…
+BOARD_ID=brd_01k…
 ```
 
 | Option | Default | Purpose |
@@ -55,7 +55,7 @@ refuses to start when:
 Set the printed values and use the `board` CLI:
 
 ```sh
-export BOARD_ENDPOINT=http://127.0.0.1:8080 BOARD_TOKEN=… BOARD_ID=brd-…
+export BOARD_ENDPOINT=http://127.0.0.1:8080 BOARD_TOKEN=… BOARD_ID=brd_…
 cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board -- post operations/builds "Hello"
 ```
 
@@ -63,8 +63,11 @@ For an MCP client, see the [`board-mcp` README](https://github.com/TrogonStack/t
 
 ## Identifiers
 
-A board ID is `brd-` followed by 26 lowercase ULID characters, such as
-`brd-01hzx3k5m7n9p1q3r5s7t9v0w2`. A thread ID, which is also a task or issue
+A new board ID is `brd_` followed by 26 lowercase ULID characters, such as
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. For an existing board, use its ID exactly as issued,
+including the original `brd-` prefix if present.
+
+A thread ID, which is also a task or issue
 ID, is `thr-` followed by the same 26 characters, such as
 `thr-01hzx3k5m7n9p1q3r5s7t9v0w2`. The characters are Crockford base32 in lowercase
 (`0123456789abcdefghjkmnpqrstvwxyz`, no `i`, `l`, `o` or `u`), and the first

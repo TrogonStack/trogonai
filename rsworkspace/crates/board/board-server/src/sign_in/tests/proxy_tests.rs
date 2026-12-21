@@ -199,7 +199,7 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
     };
     let router = gateway
         .router_with_vercel_reads(
-            &format!("brd-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+            &format!("brd_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
             format!("{ORIGIN}/compat/vercel").parse().unwrap(),
             BEARER_AUDIENCE,
         )

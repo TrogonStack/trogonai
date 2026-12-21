@@ -30,7 +30,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer_rpc = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),

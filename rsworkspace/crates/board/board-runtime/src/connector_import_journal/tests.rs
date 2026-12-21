@@ -23,7 +23,7 @@ use crate::{
     test_support::Server,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "journal";
 const EXTERNAL_THREAD: &str = "journal:room:root";
 const EXTERNAL_REPLY: &str = "external/keyless";

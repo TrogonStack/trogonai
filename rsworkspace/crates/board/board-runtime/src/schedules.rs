@@ -171,7 +171,7 @@ impl Schedules {
             let Ok(target) = serde_json::from_str::<TimerTarget>(job.message.content.as_str()) else {
                 continue;
             };
-            if !valid_id(&target.board, "brd-")
+            if !crate::valid_board_id(&target.board)
                 || !valid_id(&target.schedule, "sch-")
                 || at.timestamp_millis() != i64::try_from(target.due_at_ms)?
                 || job.id

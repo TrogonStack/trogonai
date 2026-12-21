@@ -5242,6 +5242,7 @@ paths:
       parameters:
         - name: boardId
           in: path
+          description: An empty board selects the dashboard.
           required: true
           schema:
             type: string
@@ -5263,6 +5264,7 @@ paths:
       parameters:
         - name: boardId
           in: path
+          description: An empty board selects the dashboard.
           required: true
           schema:
             type: string
@@ -5342,6 +5344,7 @@ paths:
       parameters:
         - name: boardId
           in: path
+          description: An empty board selects the dashboard.
           required: true
           schema:
             type: string
@@ -5822,6 +5825,7 @@ paths:
       parameters:
         - name: boardId
           in: query
+          description: An empty board selects the dashboard.
           schema:
             type: string
             title: board_id
@@ -5897,6 +5901,7 @@ paths:
                 boardId:
                   type: string
                   title: board_id
+                  description: An empty board selects the dashboard.
                 scope:
                   type: string
                   title: scope
@@ -5963,6 +5968,7 @@ paths:
             title: view_id
         - name: boardId
           in: query
+          description: An empty board selects the dashboard.
           schema:
             type: string
             title: board_id
@@ -8068,6 +8074,7 @@ components:
         boardId:
           type: string
           title: board_id
+          description: An empty board selects the dashboard.
         scope:
           type: string
           title: scope
@@ -11593,6 +11600,7 @@ components:
         boardId:
           type: string
           title: board_id
+          description: An empty board selects the dashboard.
       title: ListIssueViewsRequest
       additionalProperties: false
     trogonai.board.v1.ListIssueWorkRequest:
@@ -13266,6 +13274,7 @@ components:
         boardId:
           type: string
           title: board_id
+          description: An empty board selects the dashboard.
         scope:
           type: string
           title: scope

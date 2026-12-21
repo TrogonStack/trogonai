@@ -217,7 +217,7 @@ async fn stock_hosted_connector_preserves_writes_and_acknowledgments_across_rest
         external_channel: "hosted-inbox:C0123ABC".into(),
         external_thread: "hosted-inbox:C0123ABC:1730000000.000001".into(),
     };
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let broker = common::Server::start_restartable().await;
     let mount = NativeMount::open(&broker, fixture.auth.clone(), &board).await?;
     let root = fixture.root(&mount).await?;

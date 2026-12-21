@@ -370,7 +370,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     let authority = TenantAuthority::with_verifier(primary, ACCOUNT, &graph.endpoint, graph.token.clone())?
         .with_github_verifier(github);
     let store = Store::open(broker.jetstream().await).await?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
 
     let person_caller = authority.caller(&store, &board, person, None).await?;
     assert!(matches!(
@@ -794,7 +794,7 @@ async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let team = "team_identityfixture";
     let router = gateway.router_with_vercel_config(
         &board,
@@ -1248,7 +1248,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let router = gateway.clone().router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let sdk = board_client::connect(&endpoint, Protocol::Connect, Some(&token), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let create = api::MutateBoardRequest {
         board_id: board.clone(),
         action: Some(api::mutate_board_request::Action::CreateName("Access".into())),
@@ -1353,7 +1353,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         ErrorCode::PermissionDenied
     );
     let other = api::GetBoardRequest {
-        board_id: format!("brd-{}", Ulid::generate().to_string().to_lowercase()),
+        board_id: format!("brd_{}", Ulid::generate().to_string().to_lowercase()),
         ..Default::default()
     };
     assert_eq!(
@@ -1555,7 +1555,7 @@ async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bea
         .await?;
     let auth = TenantAuthority::with_verifier(verifier, ACCOUNT, &graph.endpoint, graph.token.clone())?
         .with_browser_sessions(sessions);
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
 
     let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
     let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();

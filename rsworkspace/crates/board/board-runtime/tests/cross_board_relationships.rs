@@ -11,8 +11,8 @@ use board_domain::{
 use board_runtime::{Store, access::Caller, issue_relationships::BoardCallers};
 use trogon_decider::{EventEncode, EventType};
 
-const FIRST: &str = "brd-01jd0000000000000000000030";
-const SECOND: &str = "brd-01jd0000000000000000000031";
+const FIRST: &str = "brd_01jd0000000000000000000030";
+const SECOND: &str = "brd_01jd0000000000000000000031";
 
 struct Credentials {
     who: Caller,

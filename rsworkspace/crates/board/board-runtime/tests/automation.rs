@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const THREAD: &str = "thr-01jd0000000000000000000001";
 const SCH: &str = "sch-01jd0000000000000000000002";
 const DLQ_STREAM: &str = "BOARD_WATCHER_DLQ";

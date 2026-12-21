@@ -2,7 +2,7 @@
   {
     "name": "get board accepts a canonical board ID",
     "type": "trogonai.board.v1.GetBoardRequest",
-    "message": { "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2" },
+    "message": { "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2" },
     "valid": true
   },
   {
@@ -11,7 +11,7 @@
     "message": { "boardId": "thr-01hzx3k5m7n9p1q3r5s7t9v0w2" },
     "valid": false,
     "expectedViolations": [
-      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
+      { "ruleId": "string.pattern", "fieldPath": [{ "fieldName": "board_id" }] }
     ]
   },
   {
@@ -26,7 +26,58 @@
     "message": { "boardId": "01hzx3k5m7n9p1q3r5s7t9v0w2" },
     "valid": false,
     "expectedViolations": [
-      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
+      { "ruleId": "string.pattern", "fieldPath": [{ "fieldName": "board_id" }] }
     ]
+  },
+  {
+    "name": "new boards use the underscore separator",
+    "type": "trogonai.board.v1.MutateBoardRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "createName": "Operations"
+    },
+    "valid": true
+  },
+  {
+    "name": "creation rejects the legacy separator",
+    "type": "trogonai.board.v1.MutateBoardRequest",
+    "message": {
+      "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "createName": "Operations"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "board.create.id_prefix",
+        "fieldPath": []
+      }
+    ]
+  },
+  {
+    "name": "existing boards retain their original IDs",
+    "type": "trogonai.board.v1.MutateBoardRequest",
+    "message": {
+      "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "createChannel": "operations"
+    },
+    "valid": true
+  },
+  {
+    "name": "ListIssueViews allows dashboard scope",
+    "type": "trogonai.board.v1.ListIssueViewsRequest",
+    "message": {},
+    "valid": true
+  },
+  {
+    "name": "SaveIssueView allows dashboard scope",
+    "type": "trogonai.board.v1.SaveIssueViewRequest",
+    "message": {},
+    "valid": true
+  },
+  {
+    "name": "DeleteIssueView allows dashboard scope",
+    "type": "trogonai.board.v1.DeleteIssueViewRequest",
+    "message": {},
+    "valid": true
   }
 ]

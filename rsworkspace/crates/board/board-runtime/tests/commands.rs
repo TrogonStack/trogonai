@@ -7,7 +7,7 @@ use board_domain::task::{TaskCommand, TaskStatusCase};
 use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand};
 use board_runtime::Store;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const THREAD: &str = "thr-01jd0000000000000000000001";
 
 fn command(actor: &str, key: &str, action: ThreadAction) -> ThreadCommand {

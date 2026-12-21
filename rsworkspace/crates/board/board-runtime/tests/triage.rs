@@ -24,7 +24,7 @@ use board_runtime::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 fn caller(id: &str, permissions: &[Permission]) -> Caller {
     Caller {

@@ -603,9 +603,11 @@ pub fn valid_project_id(value: &str) -> bool {
 }
 
 fn valid_board_id(value: &str) -> bool {
-    value
-        .strip_prefix("brd-")
-        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    // Project replay must still accept the original alphanumeric references.
+    crate::board::valid_new_board_id(value)
+        || value
+            .strip_prefix("brd-")
+            .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn valid_id(value: &str) -> bool {

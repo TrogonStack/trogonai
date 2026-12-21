@@ -10,8 +10,8 @@ use crate::Store;
 use crate::access::Caller;
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000a01";
-const OTHER_BOARD: &str = "brd-01jd0000000000000000000a02";
+const BOARD: &str = "brd_01jd0000000000000000000a01";
+const OTHER_BOARD: &str = "brd_01jd0000000000000000000a02";
 
 fn caller() -> Caller {
     Caller {

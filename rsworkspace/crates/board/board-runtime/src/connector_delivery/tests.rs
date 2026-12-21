@@ -18,7 +18,7 @@ use crate::{
     pull_watchers::SyncRegistration, test_support::Server,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "delivery";
 const TARGET: &str = "delivery:destination";
 

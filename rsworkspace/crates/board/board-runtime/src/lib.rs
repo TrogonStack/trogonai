@@ -25,6 +25,8 @@ mod schedule_occurrence;
 mod subject_journal;
 pub use issues::artifacts;
 pub mod attachments;
+#[cfg(test)]
+mod board_id_tests;
 pub mod board_schemas;
 mod board_stores;
 pub mod collaboration;
@@ -70,7 +72,9 @@ pub mod watchers;
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
-use board_domain::board::{Board, BoardCommand, BoardEvent};
+use board_domain::board::{
+    Board, BoardAction, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id,
+};
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
@@ -84,15 +88,6 @@ use trogon_decider_runtime::{
     SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
-fn valid_id(value: &str, prefix: &str) -> bool {
-    let Some(id) = value.strip_prefix(prefix) else {
-        return false;
-    };
-    id.len() == 26
-        && matches!(id.as_bytes()[0], b'0'..=b'7')
-        && id.bytes().all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct InvalidRequestError(pub &'static str);
@@ -103,7 +98,7 @@ pub use InvalidRequestError as InvalidRequest;
 pub struct SupervisionWritesDisabledError;
 
 pub fn board_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "brd-"), InvalidRequest(constants::INVALID_BOARD_ID));
+    ensure!(valid_board_id(value), InvalidRequest(constants::INVALID_BOARD_ID));
     Ok(())
 }
 
@@ -513,8 +508,18 @@ impl Store {
         }
     }
 
+    fn board_command_aggregate(&self, board: &str, action: &BoardAction) -> Result<aggregate::Aggregate> {
+        if matches!(action, BoardAction::Create { .. }) {
+            ensure!(
+                board_domain::board::valid_new_board_id(board),
+                InvalidRequest(constants::INVALID_BOARD_ID)
+            );
+        }
+        self.aggregate(board, Family::Board)
+    }
+
     pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
-        let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
+        let adapter = self.board_command_aggregate(&cmd.board_id, &cmd.action)?;
         let snapshots = self.snapshot(&cmd.board_id);
         let execution = snapshots.command(&adapter, cmd);
         Ok(Box::pin(execution.execute()).await?)

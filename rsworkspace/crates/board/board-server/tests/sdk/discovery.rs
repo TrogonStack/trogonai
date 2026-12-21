@@ -26,7 +26,7 @@ async fn discovery_inboxes_and_typed_workload_handoff() -> Result<()> {
     let http = reqwest::Client::new();
     let mut boards = Vec::new();
     for name in ["Visible", "Hidden"] {
-        let b = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+        let b = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
         owner
             .mutate_board(serde_json::from_value(json!({"boardId":b,"createName":name}))?)
             .await?;

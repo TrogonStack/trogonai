@@ -31,7 +31,7 @@ async fn snapshot_bytes(bucket: &async_nats::jetstream::kv::Store, key: &str) ->
 async fn tenant_permission_bootstraps_the_principal_and_role_changes_cap_existing_grants() {
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let thread = "thr-01jd0000000000000000000001";
     let mut caller = Caller {
         access: AccessContext {
@@ -184,7 +184,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
-    let boards = ["brd-01jd0000000000000000000000", "brd-01jd0000000000000000000001"];
+    let boards = ["brd_01jd0000000000000000000000", "brd_01jd0000000000000000000001"];
     let thread = "thr-01jd0000000000000000000001";
     let command = |action| ThreadCommand {
         actor_profile: None,
@@ -259,7 +259,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let cmd = |action| BoardCommand {
         board_id: board.into(),
         action,
@@ -320,7 +320,7 @@ async fn invalid_board_snapshot_replays_history_for_reads_and_commands() {
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let cmd = |action| BoardCommand {
         board_id: board.into(),
         action,

@@ -10,8 +10,8 @@ use board_runtime::access::Caller;
 use board_runtime::issue_relationships::BoardCallers;
 use board_runtime::projects::{MembershipRequest, NewHealthUpdate, NewProject};
 
-const A: &str = "brd-0000000000000000000000000a";
-const B: &str = "brd-0000000000000000000000000b";
+const A: &str = "brd_0000000000000000000000000a";
+const B: &str = "brd_0000000000000000000000000b";
 const PROJECT: &str = "bpr-00000000000000000000000001";
 
 #[derive(Clone)]

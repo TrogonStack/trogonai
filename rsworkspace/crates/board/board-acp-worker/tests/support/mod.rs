@@ -82,7 +82,7 @@ pub async fn board_with_router(wrap: impl FnOnce(axum::Router) -> axum::Router) 
     let router = wrap(gateway.router());
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let client = board_client::connect(&endpoint, connectrpc::Protocol::Connect, Some(&owner), None).unwrap();
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = board_client::new_board_id();
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),

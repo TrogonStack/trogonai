@@ -10,7 +10,7 @@ use crate::{Store, test_support::Server};
 use futures_util::StreamExt;
 use tokio::sync::Barrier;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const LEFT: &str = "thr-01jd0000000000000000000001";
 const RIGHT: &str = "thr-01jd0000000000000000000002";
 const MESSAGE: &str = "msg-01jd0000000000000000000001";

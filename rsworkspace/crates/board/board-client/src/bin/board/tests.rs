@@ -26,6 +26,23 @@ fn cli_supports_scoped_handles_and_reference_entry_points() {
 }
 
 #[test]
+fn create_generates_an_underscore_board_id_and_reads_preserve_existing_ids() {
+    let create = Command::Create { name: "work".into() };
+    let id = select_board(None, &create).unwrap();
+    let payload = id.strip_prefix("brd_").unwrap();
+    assert_eq!(
+        payload.parse::<Ulid>().unwrap().to_string().to_ascii_lowercase(),
+        payload
+    );
+
+    let existing = "brd-01hzx3k5m7n9p1q3r5s7t9v0w2";
+    assert_eq!(
+        select_board(Some(existing.into()), &Command::Channels).unwrap(),
+        existing
+    );
+}
+
+#[test]
 fn retryable_creates_request_server_assigned_ids() {
     assert_eq!(write_id(None, "thr", Some("post")), "");
     assert_eq!(write_id(None, "msg", Some("reply")), "");
@@ -36,7 +53,7 @@ fn retryable_creates_request_server_assigned_ids() {
         panic!("expected tasks")
     };
     assert!(
-        task.request("brd-1", cli.idempotency_key.as_deref())
+        task.request("brd_1", cli.idempotency_key.as_deref())
             .unwrap()
             .thread_id
             .is_empty()
@@ -50,7 +67,7 @@ fn common_task_flags_produce_a_typed_protobuf_oneof() {
         epoch: 4,
         lease_ms: 8000,
     };
-    let request = task.request("brd-1", Some("renew")).unwrap();
+    let request = task.request("brd_1", Some("renew")).unwrap();
     assert_eq!(request.thread_id, "thr-1");
     assert_eq!(request.idempotency_key.as_deref(), Some("renew"));
     let wire = serde_json::to_value(request).unwrap();

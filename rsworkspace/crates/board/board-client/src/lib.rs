@@ -22,6 +22,11 @@ use trogon_std::post_quantum_preferred_provider;
 
 pub type BoardClient = trogonai::board::v1::BoardServiceClient<HttpClient>;
 
+/// Generate an ID for a new board.
+pub fn new_board_id() -> String {
+    format!("brd_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
+}
+
 /// Connect with the host trust store. The server verifies the bearer and any requested profile.
 pub fn connect(endpoint: &str, protocol: Protocol, token: Option<&str>, profile: Option<&str>) -> Result<BoardClient> {
     let uri = endpoint.parse::<Uri>().context("invalid Board endpoint")?;

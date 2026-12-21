@@ -85,7 +85,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             serde_json::json!({"boardId":board,"createName":"Automation"}),
@@ -345,7 +345,7 @@ async fn github_automation_in_chromium() -> Result<()> {
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             serde_json::json!({"boardId":board,"createName":"Automation"}),

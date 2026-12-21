@@ -45,7 +45,7 @@ use board_runtime::connector_delivery::{
     ConnectorCopyInput, ConnectorFilesInput, ConnectorReceiptInput, ConnectorSyncCause, ConnectorTargetKind,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "generic";
 
 fn caller(principal: Principal) -> Caller {
@@ -1422,7 +1422,7 @@ async fn transfer_and_connector_import_compete_for_one_message_id() -> anyhow::R
     let root = store
         .import_connector_root(BOARD, &fixture.connector, fixture.post())
         .await?;
-    let source_board = "brd-01jd0000000000000000000009";
+    let source_board = "brd_01jd0000000000000000000009";
     store
         .mutate_board(source_board, &manager, BoardAction::Create { name: "Source".into() })
         .await?;
@@ -1557,7 +1557,7 @@ async fn transfer_keeps_a_provider_attachment_as_a_reference_without_copying_byt
     let fixture = Fixture::start().await?;
     let manager = caller(Principal::Person("manager".to_owned().try_into()?));
     let store = &fixture.store;
-    let destination_board = "brd-01jd0000000000000000000010";
+    let destination_board = "brd_01jd0000000000000000000010";
     store
         .mutate_board(
             destination_board,

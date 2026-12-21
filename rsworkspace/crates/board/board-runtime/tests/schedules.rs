@@ -9,7 +9,7 @@ use board_domain::{
 };
 use board_runtime::{Store, access::Caller, schedules::Schedules};
 
-const BOARD: &str = "brd-01jd0000000000000000000a01";
+const BOARD: &str = "brd_01jd0000000000000000000a01";
 const SCHEDULE: &str = "sch-01jd0000000000000000000a02";
 
 fn caller() -> Caller {

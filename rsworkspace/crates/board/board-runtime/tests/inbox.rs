@@ -17,7 +17,7 @@ use board_runtime::{
 };
 use std::time::Duration;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 fn caller(id: &str, workload: bool) -> Caller {
     let id = id.to_owned().try_into().unwrap();

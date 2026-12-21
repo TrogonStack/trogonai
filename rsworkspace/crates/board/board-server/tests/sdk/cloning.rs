@@ -29,7 +29,7 @@ async fn editable_clones_match_catalogs_and_recheck_both_boards_and_source_revis
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = || format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = || format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let from = board();
     let to = board();
     let grant = |b: &str, permissions: &[&str]| {

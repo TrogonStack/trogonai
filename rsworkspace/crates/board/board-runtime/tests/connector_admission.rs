@@ -9,7 +9,7 @@ use board_domain::board::{
 };
 use board_runtime::{Store, access::Caller, test_support::Server};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const CHANNEL: &str = "support/slack";
 const KEY: &str = "support";
 

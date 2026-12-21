@@ -53,8 +53,8 @@ use crate::attachment_claims::AttachmentClaims;
 use crate::reactors::{ProcessManager, ReactorKind};
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000a01";
-const OTHER_BOARD: &str = "brd-01jd0000000000000000000a02";
+const BOARD: &str = "brd_01jd0000000000000000000a01";
+const OTHER_BOARD: &str = "brd_01jd0000000000000000000a02";
 const THREAD: &str = "thr-01jd0000000000000000000b01";
 const OTHER_THREAD: &str = "thr-01jd0000000000000000000b02";
 const ATTACHMENT: &str = "attachment-a";

@@ -74,7 +74,7 @@ async fn personal_tenant_administrator_can_onboard_before_creating_a_board() -> 
         assert!(catalog[id]["field"]["date"].is_object());
         assert_eq!(catalog[id]["field"]["pinnedTypeIds"], json!(["feature"]));
     }
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             json!({"boardId":board,"createName":"Personal"}),
@@ -154,7 +154,7 @@ async fn shared_fields_and_type_filters_use_current_tenant_and_board_permissions
     assert_eq!(all.entries.len(), 4);
     let mut boards = Vec::new();
     for name in ["Visible", "Private"] {
-        let b = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+        let b = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
         owner
             .mutate_board(serde_json::from_value(json!({"boardId":b,"createName":name}))?)
             .await?;

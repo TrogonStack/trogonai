@@ -32,7 +32,7 @@ use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
 use uuid::Uuid;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const REPOSITORY: u64 = 987654321;
 const INTEGRATION: &str = "acme";
 

@@ -182,7 +182,7 @@ fn saga_snapshots_restore_the_fencing_and_decision_indexes() {
 async fn an_ambiguous_snapshot_is_rejected_and_replayed_from_the_stream() -> Result<()> {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
-    let board = "brd-01jd0000000000000000000063";
+    let board = "brd_01jd0000000000000000000063";
     let who = Caller {
         access: AccessContext {
             github: None,
@@ -338,7 +338,7 @@ fn catalog_changes_that_would_invalidate_a_locked_suggestion_are_fenced() {
 async fn concurrent_starts_append_one_lock_receipt() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let lock = lock();
     let command = RecordTransferProgress {
         event: v1::TransferProcessEvent {

@@ -137,7 +137,7 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
     let tools = list["tools"].as_array().context("tool catalog")?;
     assert!(tools.iter().any(|tool| tool["name"] == "board_mutate_board"));
     assert!(tools.iter().all(|tool| tool["name"] != "board_narrow_handle"));
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = board_client::new_board_id();
     let created = authorized
         .request(
             3,
@@ -463,13 +463,13 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
         .request(
             35,
             "tools/call",
-            json!({"name":"board_claim_next","arguments":{"boardId":"brd-1767225600","channel":"work"}}),
+            json!({"name":"board_claim_next","arguments":{"boardId":"brd_1767225600","channel":"work"}}),
         )
         .await?;
     assert_eq!(bad_board["isError"], true);
     let message = bad_board["structuredContent"]["error"].as_str().unwrap_or_default();
     assert!(
-        message.contains("`brd-` followed by 26 lowercase ULID characters"),
+        message.contains("`brd_` followed by 26 lowercase ULID characters"),
         "{message}"
     );
     let mut untrusted = Mcp::open(&endpoint, &Ulid::generate().to_string()).await?;

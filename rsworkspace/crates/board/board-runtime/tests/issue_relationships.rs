@@ -13,7 +13,7 @@ use board_runtime::{
     feed::{EventFilter, Feed, FeedPayload},
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000010";
+const BOARD: &str = "brd_01jd0000000000000000000010";
 
 fn caller(id: &str) -> Caller {
     Caller {

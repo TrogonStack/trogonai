@@ -17,7 +17,7 @@ use board_runtime::{
     issues::suggestions::{Action, CloseReason, Command, Confidence, Proposal, State, Suggestion},
 };
 use std::collections::BTreeSet;
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 struct Scope(Caller);
 #[tokio::test]

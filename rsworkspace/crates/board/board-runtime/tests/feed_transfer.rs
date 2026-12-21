@@ -15,9 +15,9 @@ use board_runtime::{
     issue_relationships::BoardCallers,
 };
 
-const A: &str = "brd-01jd0000000000000000000060";
-const B: &str = "brd-01jd0000000000000000000061";
-const C: &str = "brd-01jd0000000000000000000062";
+const A: &str = "brd_01jd0000000000000000000060";
+const B: &str = "brd_01jd0000000000000000000061";
+const C: &str = "brd_01jd0000000000000000000062";
 
 struct Credentials(Caller, Option<&'static str>);
 

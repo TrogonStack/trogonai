@@ -260,7 +260,7 @@ async fn incoming_projection_snapshot_rebuilds_at_each_stores_position() -> Resu
 
 #[tokio::test]
 async fn duplicate_projection_recovers_its_canonical_on_an_independent_return() -> Result<()> {
-    const C: &str = "brd-01jd0000000000000000000052";
+    const C: &str = "brd_01jd0000000000000000000052";
     let (first, second, third) = tokio::join!(
         common::Server::start(),
         common::Server::start(),
