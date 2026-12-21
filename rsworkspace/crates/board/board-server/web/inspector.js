@@ -4,8 +4,10 @@ import {reactionCatalog} from "/board/inspect-emojis.js";
 import {adoptToken, mountSession, sessionFetch} from "/session.js";
 
 const byId = id => document.getElementById(id);
-const terminal = terminalPanel(async (threadId, signal) =>
-  request("/threads/" + encodeURIComponent(threadId), "GET", undefined, signal));
+const terminal = terminalPanel(
+  async (threadId, signal) => request("/threads/" + encodeURIComponent(threadId), "GET", undefined, signal),
+  async (threadId, signal) =>
+    request("/threads/" + encodeURIComponent(threadId) + "/live-run", "GET", undefined, signal));
 const credentials = byId("credentials");
 const workspace = byId("workspace");
 const search = byId("search");
