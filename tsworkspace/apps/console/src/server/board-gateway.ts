@@ -3,10 +3,10 @@ import { request as httpsRequest } from 'node:https';
 
 import { RelayStartupError } from './provider-relay.ts';
 
-export const boardServiceName = 'trogonai.board.v1.BoardService';
+export const boardServiceName = 'trogonai.board.v1alpha1.BoardService';
 export const boardStatusPath = '/board/status';
 
-// Every unary and streaming method of trogonai.board.v1.BoardService. The test beside this file compares the
+// Every unary and streaming method of trogonai.board.v1alpha1.BoardService. The test beside this file compares the
 // list with the generated service descriptor in both directions, so a method added to the proto fails the
 // build until it is reviewed here.
 export const boardMethods = [

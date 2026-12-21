@@ -166,12 +166,13 @@ describe('Board forwarding in trusted-proxy mode', () => {
     const call = await consoleFor('trusted-proxy', upstream);
     for (const path of [
       `/${boardServiceName}/NotAMethod`,
-      '/trogonai.board.v1.BoardService/',
-      '/v1/boards',
+      '/trogonai.board.v1alpha1.BoardService/',
+      '/trogonai.board.v1.BoardService/ListIssues',
+      '/v1alpha1/boards',
       '/v1/ws',
       `${listMethod}?x=1`,
       `${listMethod}/`,
-      '/trogonai.board.v1.OtherService/ListIssues',
+      '/trogonai.board.v1alpha1.OtherService/ListIssues',
     ]) {
       expect((await call('POST', path, { ...post, authorization: jwt })).status).toBe(404);
     }
