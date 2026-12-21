@@ -40,6 +40,7 @@ Leases are the unit of identity: there is no separate sandbox name and no accoun
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox login`                                             | No prompts, no OAuth; writes a named profile with gateway URLs + bearer API key + tenant.                                                                                         |
 | `sandbox logout`                                            | Removes one profile from the config file.                                                                                                                                         |
+| `sandbox status` | Checks gateway connectivity and reports provider worker heartbeats without listing or changing sandbox resources. |
 | `sandbox list` / `ls`                                       | Table of live leases via `listLeases()`.                                                                                                                                          |
 | `sandbox create`                                            | Creates a lease from an OCI image ref; no persistent "sandbox name" identity beyond the lease id (an optional `--name` tag is supported by the wire protocol and passed through). |
 | `sandbox fork <lease-id>`                                   | Forks an existing lease into a new one.                                                                                                                                           |
@@ -66,6 +67,18 @@ Not offered, with reasons:
 - No account, project or scope flags: there is no hierarchy above a tenant, so `--tenant` plus `--api-key` cover the same ground.
 - No runtime selection or port publishing: the wire protocol has neither concept.
 - No atomic get-or-create for drives: the wire protocol has no such call; see Limitations for what `sandbox drives create` does instead.
+
+## Check the gateway and worker presence
+
+```sh
+sandbox --profile default --json status
+```
+
+The versioned JSON receipt contains `version`, `connection`, and provider entries with
+`kind` and `live_workers`. A connected gateway with no worker heartbeats still returns
+success. Worker counts report presence from recent heartbeats, not available capacity
+or proof that provisioning succeeds. Configuration, connection, and unsupported-protocol
+failures return a safe receipt and a nonzero exit code without raw server diagnostics.
 
 ## Limitations
 
