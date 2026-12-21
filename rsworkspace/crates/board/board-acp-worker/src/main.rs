@@ -206,17 +206,19 @@ async fn main() -> Result<()> {
 
     let bridge = Arc::new(Bridge::new(nats.clone(), jetstream, SystemClock, &meter, config));
     let client = if args.supervised_permissions {
-        Arc::new(TaskClient::with_broker(
+        TaskClient::with_broker(
             policy,
             Arc::new(BoardPermissionResponder::new(
                 board.clone(),
                 args.board.clone(),
                 args.permission_timeout,
             )),
-        ))
+        )
     } else {
-        Arc::new(TaskClient::new(policy))
+        TaskClient::new(policy)
     };
+    client.answer_live_probes(nats.clone());
+    let client = Arc::new(client);
     let client_task = tokio::spawn(acp_nats::client::run(nats, client.clone(), bridge.clone()));
     run_shared(&board, bridge, client, client_task, &settings, args.host_wait, &stop).await
 }

@@ -13,6 +13,10 @@ use trogon_sandbox_auth::{ApiKeyRecord, BearerToken, InMemoryApiKeyStore};
 use trogon_sandbox_contract::{ServiceAccountId, TenantId, TerminalOp};
 
 async fn gateway(mock: Arc<MockSandboxBackend>) -> TestResult<SocketAddr> {
+    serve(authority(mock).await?).await
+}
+
+async fn authority(mock: Arc<MockSandboxBackend>) -> TestResult<trogon_sandbox_ws_gateway::AppState> {
     let mut state = test_state(&api_key("owner"), "tenant-test", mock).await?;
     let keys = Arc::new(InMemoryApiKeyStore::new());
     for (label, tenant, account) in [
@@ -29,7 +33,7 @@ async fn gateway(mock: Arc<MockSandboxBackend>) -> TestResult<SocketAddr> {
         keys.insert(BearerToken::new(api_key(label))?.hash(), record).await;
     }
     state.api_keys = keys;
-    serve(state).await
+    Ok(state)
 }
 
 async fn connect(addr: SocketAddr, label: &str) -> TestResult<Socket> {
@@ -291,5 +295,132 @@ async fn an_invalid_cursor_does_not_claim_the_writer_or_start_a_replacement() ->
     assert_eq!(event(&mut viewer, &id).await?["type"], "exit");
     call_err(&mut socket, "sandbox_terminal_attach", handle).await?;
     assert_eq!(mock.terminal_ops().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lost_gateway_runtime_recovers_only_its_live_terminals_through_jetstream() -> TestResult {
+    use std::time::Duration;
+    use trogon_nats::test_support::JetStreamTestServer;
+    use trogon_sandbox_ws_gateway::NatsKvSessionStore;
+
+    let server = JetStreamTestServer::start().await;
+    let mock = Arc::new(MockSandboxBackend::new());
+    let mut first = authority(mock.clone()).await?;
+    first.sessions = Arc::new(NatsKvSessionStore::new(server.jetstream().await, first.session_ttl).await?);
+    let (ready, address) = tokio::sync::oneshot::channel();
+    let (shutdown, stopped) = tokio::sync::oneshot::channel();
+    // Dropping the isolated runtime kills socket and directory tasks without a graceful detach.
+    let runtime = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(async move {
+                let addr = serve(first).await.map_err(|e| e.to_string())?;
+                let _ = ready.send(addr);
+                let _ = stopped.await;
+                Ok(())
+            })
+    });
+    let mut original = connect(address.await?, "owner").await?;
+    let id = open(&mut original).await?;
+    let missing = open(&mut original).await?;
+    let raced = open(&mut original).await?;
+    let expired = open(&mut original).await?;
+    assert!(mock.emit_terminal_data(&id));
+    assert!(mock.emit_terminal_data(&id));
+    assert_eq!(event(&mut original, &id).await?["seq"], 1);
+    assert_eq!(event(&mut original, &id).await?["seq"], 2);
+
+    let mut next = authority(mock.clone()).await?;
+    next.sessions = Arc::new(NatsKvSessionStore::new(server.jetstream().await, next.session_ttl).await?);
+    let store = next.sessions.terminal_bucket().ok_or("missing terminal bucket")?;
+    let other = serve(next.clone()).await?;
+    let addr = serve(next).await?;
+    let mut writer = connect(addr, "owner").await?;
+    let handle = json!({"lease_id":"lease-test","terminal_id":id,"resume_from":0});
+    call_err(&mut writer, "sandbox_terminal_attach", handle.clone()).await?;
+    let _ = shutdown.send(());
+    runtime.await??;
+    drop(original);
+
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    for (label, lease) in [
+        ("peer", "lease-test"),
+        ("outsider", "lease-test"),
+        ("owner", "lease-other"),
+    ] {
+        let mut socket = connect(addr, label).await?;
+        call_err(
+            &mut socket,
+            "sandbox_terminal_attach",
+            json!({"lease_id":lease,"terminal_id":id,"read_only":true}),
+        )
+        .await?;
+    }
+    let bytes = store.get(&expired).await?.ok_or("missing binding")?;
+    let mut binding: Value = serde_json::from_slice(&bytes)?;
+    assert!(binding.get("api_key").is_none());
+    binding["expires_at"] = json!(0);
+    store.put(&expired, serde_json::to_vec(&binding)?.into()).await?;
+    call_err(
+        &mut writer,
+        "sandbox_terminal_attach",
+        json!({"lease_id":"lease-test","terminal_id":expired}),
+    )
+    .await?;
+    assert_eq!(mock.terminal_subscriptions().len(), 4);
+    mock.set_terminal_fault(Some(support::TerminalFault::Denied));
+    call_err(&mut writer, "sandbox_terminal_attach", handle.clone()).await?;
+    mock.set_terminal_fault(None);
+    let mut viewer = connect(addr, "owner").await?;
+    attach(&mut viewer, &id, true).await?;
+    assert_eq!(event(&mut viewer, &id).await?, json!({"type":"resync","from_seq":2}));
+    assert_eq!(event(&mut viewer, &id).await?["seq"], 2);
+    let input = json!({"terminal_id":id,"data":"eA=="});
+    call_err(&mut viewer, "sandbox_terminal_input", input.clone()).await?;
+    attach(&mut writer, &id, false).await?;
+    assert_eq!(event(&mut writer, &id).await?["type"], "resync");
+    assert_eq!(event(&mut writer, &id).await?["seq"], 2);
+    let mut rival = connect(other, "owner").await?;
+    call_err(&mut rival, "sandbox_terminal_attach", handle.clone()).await?;
+    call_ok(&mut writer, "sandbox_terminal_input", input).await?;
+    assert!(mock.emit_terminal_data(&id));
+    assert_eq!(event(&mut writer, &id).await?["seq"], 3);
+    call_ok(&mut writer, "sandbox_terminal_close", json!({"terminal_id":id})).await?;
+    call_err(&mut rival, "sandbox_terminal_attach", handle).await?;
+
+    let revision = store.entry(&raced).await?.ok_or("missing original revision")?.revision;
+    let request = json!({"lease_id":"lease-test","terminal_id":raced,"resume_from":0});
+    let (a, b) = tokio::join!(
+        support::call(&mut writer, "sandbox_terminal_attach", request.clone()),
+        support::call(&mut rival, "sandbox_terminal_attach", request)
+    );
+    let a_won = a?["result"]["outcome"] == "opened";
+    assert_ne!(a_won, b?["result"]["outcome"] == "opened");
+    assert!(store.delete_expect_revision(&raced, Some(revision)).await.is_err());
+    let winner = if a_won { &mut writer } else { &mut rival };
+    call_ok(winner, "sandbox_terminal_close", json!({"terminal_id":raced})).await?;
+
+    mock.set_terminal_fault(Some(support::TerminalFault::Failed));
+    let lost = json!({"lease_id":"lease-test","terminal_id":missing});
+    call_err(&mut writer, "sandbox_terminal_attach", lost.clone()).await?;
+    mock.set_terminal_fault(None);
+    call_err(&mut writer, "sandbox_terminal_attach", lost).await?;
+    assert_eq!(
+        mock.terminal_ops()
+            .iter()
+            .filter(|(_, _, op)| matches!(op, TerminalOp::Open { .. }))
+            .count(),
+        4
+    );
+    assert_eq!(
+        mock.terminal_ops()
+            .iter()
+            .filter(|(_, _, op)| matches!(op, TerminalOp::Attach { .. }))
+            .count(),
+        4
+    );
     Ok(())
 }
