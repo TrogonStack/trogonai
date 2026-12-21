@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package trogonai.verification.v1;
+package trogonai.verification.v1alpha1;
 
 message ReportCommand {
   string schedule_id = 1;
