@@ -719,6 +719,53 @@ it.each([
   });
 });
 
+it.each([
+  ['date', '2026-12-31', { case: 'date', value: '2026-12-31' }],
+  ['singleSelect', 'high', { case: 'singleSelect', value: 'high' }],
+  ['multiSelect', 'linux, mac ,', { case: 'multiSelect', value: { values: ['linux', 'mac'] } }],
+] as const)('proposes a typed %s field value', async (type, input, expected) => {
+  const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
+    create(board.IssueSuggestionSchema, {}),
+  );
+  renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+  await userEvent.selectOptions(await screen.findByLabelText('Suggested change'), 'addField');
+  await userEvent.type(screen.getByLabelText('Field name'), 'Priority');
+  await userEvent.selectOptions(screen.getByLabelText('Field type'), type);
+  await userEvent.type(screen.getByLabelText('Field value'), input);
+  await userEvent.click(screen.getByRole('button', { name: 'Propose suggestion' }));
+  await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalled());
+  expect(proposeIssueSuggestion.mock.calls[0]![0].action?.change).toMatchObject({
+    case: 'addField',
+    value: { name: 'Priority', value: { value: expected } },
+  });
+});
+
+it('blocks a date proposal that does not parse', async () => {
+  const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
+    create(board.IssueSuggestionSchema, {}),
+  );
+  renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+  await userEvent.selectOptions(await screen.findByLabelText('Suggested change'), 'addField');
+  await userEvent.type(screen.getByLabelText('Field name'), 'Due');
+  await userEvent.selectOptions(screen.getByLabelText('Field type'), 'date');
+  await userEvent.type(screen.getByLabelText('Field value'), 'next week');
+  expect(screen.getByRole('button', { name: 'Propose suggestion' })).toBeDisabled();
+  expect(proposeIssueSuggestion).not.toHaveBeenCalled();
+});
+
+it('submits the default close reason without reselecting it after another value was typed', async () => {
+  const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
+    create(board.IssueSuggestionSchema, {}),
+  );
+  renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+  await userEvent.type(await screen.findByLabelText('Label name'), 'release');
+  await userEvent.selectOptions(screen.getByLabelText('Suggested change'), 'closeIssue');
+  expect(screen.getByLabelText('Close reason')).toHaveValue('completed');
+  await userEvent.click(screen.getByRole('button', { name: 'Propose suggestion' }));
+  await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalled());
+  expect(proposeIssueSuggestion.mock.calls[0]![0].action?.change).toEqual({ case: 'closeIssue', value: 'completed' });
+});
+
 it('moves between custom steps of the same status and closes as a duplicate at the latest revision', async () => {
   const steps = workflow().steps;
   steps.push(
