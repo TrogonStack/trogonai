@@ -60,6 +60,8 @@ Only the unused simplification argument lint is relaxed for mutations.
   no ordering across origins. At `u64::MAX`, allocation returns no successor
   in Lean. Rust's checked increment panics through `expect`. This assumes
   no partial attempt commits and gives no recovery guarantee.
+  A zero counter is not serialized and reads back as zero, so the stored
+  form is not part of this model.
 - **Expiry** proves deadline priority and the ID tie break for a pair of
   due entries, in either input order for a tie. IDs are ranks in Rust
   string order. The model assumes distinct pending entries, enough counter
@@ -119,5 +121,7 @@ Compare the [handlers](../src/tasks.rs) and
   after reload, including loss of clock availability. Resampling means
   another deadline read and need not start a network probe. The
   [pipeline](../src/pipeline.rs) must discard the failed attempt, reload,
-  and supply the new reading. Lean does not verify async control flow,
+  and supply the new reading. Read-only request kinds drop cached origin
+  state before the first attempt, so a read begins from fresh state and the
+  projection starts at the reload. Lean does not verify async control flow,
   transport errors or the [Rust conflict fixture](../src/pipeline/deadline_tests.rs).

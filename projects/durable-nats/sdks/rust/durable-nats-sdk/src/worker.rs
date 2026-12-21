@@ -947,6 +947,7 @@ pub enum WorkerStopResult {
 
 /// Transport named by a [`WorkerReadiness::Degraded`] value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerTransport {
     Delivery,
     Request,
@@ -969,6 +970,7 @@ impl std::fmt::Display for WorkerTransport {
 
 /// Terminal reason reported by [`WorkerReadiness::Closed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerClosedReason {
     Stopped,
     StartFailed,
@@ -995,6 +997,7 @@ impl std::fmt::Display for WorkerClosedReason {
 
 /// Synchronous point-in-time readiness of one worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerReadiness {
     Startup,
     Healthy,
