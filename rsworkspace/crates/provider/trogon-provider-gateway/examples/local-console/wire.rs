@@ -13,6 +13,8 @@ pub(super) struct Ready<'a> {
     pub organization: &'a str,
     pub environment: &'a str,
     pub display_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<&'a str>,
 }
 
 #[derive(Serialize)]
