@@ -21,6 +21,8 @@
   ],
   "scripts": {
     "build": "tsc",
+    "demo:support": "pnpm run build && node docs/samples/support-recovery.ts",
+    "demo:support:local": "pnpm run build && node docs/samples/support-local.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:samples": "tsc --noEmit -p docs/samples/tsconfig.json",
     "typecheck:fixtures": "tsc --noEmit -p tsconfig.fixtures.json",
