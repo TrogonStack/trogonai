@@ -65,12 +65,17 @@ function callbackBody(url: string, issuer: string) {
     return new URLSearchParams({ code, state }).toString();
 }
 
+const sessionAttributes = ['Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax'];
+
 function checkedCookie(path: string, cookie: string | null) {
   if (!cookie) return;
-  const match =
-    /^__Host-trogon_console=([\w-]*); Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=(0|[1-9]\d{0,3})$/.exec(cookie);
-  if (!match) return;
-  const [, value, maxAge] = match;
+  const [pair, ...attributes] = cookie.split(/; */);
+  if (!pair.startsWith(sessionName + '=') || attributes.length !== sessionAttributes.length + 1) return;
+  if (!sessionAttributes.every((attribute) => attributes.includes(attribute))) return;
+  const age = attributes.find((attribute) => attribute.startsWith('Max-Age='));
+  if (!age || !/^Max-Age=(0|[1-9]\d{0,3})$/.test(age)) return;
+  const maxAge = age.slice('Max-Age='.length);
+  const value = pair.slice(sessionName.length + 1);
   if (path === logout) return !value && maxAge === '0' ? cookie : undefined;
   if (opaque.test(value) && Number(maxAge) > 0 && Number(maxAge) <= (path === login ? 300 : 3600)) return cookie;
 }

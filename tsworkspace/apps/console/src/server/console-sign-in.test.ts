@@ -111,6 +111,31 @@ it('relays only Console login fields and rotates and clears the authenticated co
   ]);
 });
 
+it('accepts the required session attributes in any order without relaxing the lifetime for each route', async () => {
+  const reordered = '; HttpOnly; Max-Age=300; SameSite=Lax; Path=/; Secure';
+  let issued = loginCookie + reordered;
+  const { send } = await fixture(
+    ({ path }, res) => {
+      if (path === '/auth/logout') return res.writeHead(204, { 'set-cookie': issued }).end();
+      const location = path === '/auth/login' ? authorized : settings;
+      res.writeHead(303, { location, 'set-cookie': issued }).end();
+    },
+    origin,
+    gateway,
+  );
+  expect((await send('/auth/login')).headers['set-cookie']).toEqual([issued]);
+  const finish = () => send(returned, { method: 'GET', cookie: loginCookie });
+  issued = session + reordered.replace('300', '3600');
+  expect((await finish()).headers['set-cookie']).toEqual([issued]);
+  expect((await send('/auth/login')).status).toBe(503);
+  expect((await send('/auth/logout')).status).toBe(503);
+  issued = session + attributes + '3601';
+  expect((await finish()).status).toBe(503);
+  issued = '__Host-trogon_console=' + reordered.replace('300', '0');
+  expect((await finish()).status).toBe(503);
+  expect((await send('/auth/logout')).headers['set-cookie']).toEqual([issued]);
+});
+
 it('only requests a fresh Keycloak login for an explicit switch and checks the returned prompt', async () => {
   let location = authorized + '&prompt=login';
   const { send, calls } = await fixture(
@@ -227,6 +252,15 @@ it('refuses unexpected cookies and untrusted session lifetime values', async () 
     [valid, valid],
     browser + attributes + '300',
     loginCookie + attributes + '301',
+    loginCookie + attributes + '0300',
+    loginCookie + attributes + '0',
+    valid.replace('Path=/', 'Path=/auth'),
+    valid.replace('Path=/', '__Host-; Path=/'),
+    valid.replace('Secure', 'HttpOnly'),
+    valid.replace('Secure', 'Max-Age=1'),
+    valid + '; Max-Age=1',
+    valid + '; Secure',
+    valid + '; SameSite=None',
     valid + '; Domain=localhost',
     valid.replace('Secure; ', ''),
     valid.replace('HttpOnly; ', ''),

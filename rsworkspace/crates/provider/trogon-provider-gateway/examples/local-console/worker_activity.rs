@@ -204,6 +204,7 @@ mod tests {
         record.attribution.as_option_mut().unwrap().projection_revision = None;
         assert!(!visible(&record));
         let mut deny = decision(DecisionOutcome::Deny, "models", "worker-b");
+        deny.attribution.as_option_mut().unwrap().projection_revision = None;
         assert!(visible(&deny));
         deny.attribution.as_option_mut().unwrap().rule_ids.clear();
         assert!(!visible(&deny));
