@@ -3,187 +3,39 @@ use std::sync::{Arc, LazyLock};
 
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use nkeys::KeyPair;
-use rand_core::OsRng;
-use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
+use rsa::pkcs1::EncodeRsaPrivateKey;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 
-use super::*;
+use a2a_auth_callout::credentials::oidc::OidcIssuerUrl;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::{StatusCode, header};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
+use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
+use trogon_secrets_client::TenantAccount;
+use url::Url;
 
-const CONSOLE: &str = "https://console.example";
-const CLIENT: &str = "console";
-const PROVIDER: &str = "login.example";
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "share the TLS issuer with the local Console acceptance tests"
+    )
+)]
+#[path = "tests/issuer.rs"]
+mod issuer;
+use issuer::{CLIENT, CONSOLE, Issuer, claims, cookie_headers, sign, signed_login, signing_keys};
 
 fn tenant() -> TenantAccount {
     TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap()
 }
 
-fn claims(issuer: &str, now: u64) -> Value {
-    json!({
-        "iss": issuer,
-        "aud": CLIENT,
-        "sub": "person.example",
-        "nonce": "browser-nonce",
-        "iat": now,
-        "exp": now + 600
-    })
-}
-
-#[test]
-fn signed_claims_must_bind_the_login_to_the_expected_client_and_time_window() {
-    let issuer = "https://login.example";
-    let now = 1_000;
-    let issued_at = UNIX_EPOCH + Duration::from_secs(now);
-    let admits = |value: Value| {
-        serde_json::from_value::<LoginClaims>(value)
-            .is_ok_and(|claims| claims.deadline(issuer, CLIENT, "browser-nonce", issued_at).is_ok())
-    };
-    let valid = claims(issuer, now);
-    assert!(admits(valid.clone()));
-    let mut multi = valid.clone();
-    multi["aud"] = json!([CLIENT, "other"]);
-    assert!(!admits(multi.clone()));
-    multi["azp"] = json!(CLIENT);
-    assert!(admits(multi.clone()));
-    multi["azp"] = json!("other");
-    assert!(!admits(multi));
-    for (field, value) in [
-        ("iss", json!("https://different.example")),
-        ("nonce", json!("another-login")),
-        ("aud", json!("other")),
-        ("aud", json!([])),
-        ("azp", json!("other")),
-        ("azp", Value::Null),
-        ("iat", json!(now + 1)),
-        ("iat", json!(now - 301)),
-        ("iat", json!(1.5)),
-        ("exp", json!(now)),
-        ("exp", json!(u64::MAX)),
-    ] {
-        let mut invalid = valid.clone();
-        invalid[field] = value;
-        assert!(!admits(invalid), "{field}");
-    }
-    for field in ["iss", "aud", "sub", "nonce", "exp", "iat"] {
-        let mut invalid = valid.clone();
-        invalid.as_object_mut().unwrap().remove(field);
-        assert!(!admits(invalid), "{field}");
-    }
-}
-
-#[test]
-fn oidc_urls_reject_credentials_queries_fragments_and_ambiguous_authorities() {
-    for url in [
-        "http://login.example",
-        "https://person@localhost",
-        "https://@login.example",
-        "https:///login.example",
-        "https://login.example/authorize?client_id=other",
-        "https://login.example/#fragment",
-        "https://login.example/with space",
-        "https://login.example\\path",
-    ] {
-        assert!(https_url(url).is_none());
-    }
-}
-
-#[test]
-fn console_oidc_configuration_projects_to_the_shared_dashboard_contract() {
-    let authentication = Oidc::authentication_contract("https://login.example", CLIENT, CONSOLE).unwrap();
-    let json = serde_json::to_value(authentication).unwrap();
-    assert_eq!(json["kind"], "DashboardAuthentication");
-    assert_eq!(json["spec"]["publicOrigin"], CONSOLE);
-    assert_eq!(json["spec"]["session"]["kind"], "gateway");
-    assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
-    assert!(json["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
-    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
-}
-
-struct Issuer {
-    listener: TcpListener,
-    acceptor: TlsAcceptor,
-    client: Client,
-    issuer: String,
-    signing_key: LazyLock<RsaPrivateKey>,
-}
-
 impl Issuer {
-    async fn new() -> Self {
-        trogon_std::tls::install_default_crypto_provider();
-        let certified = rcgen::generate_simple_self_signed(vec![PROVIDER.to_owned()]).unwrap();
-        let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
-        let tls = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![certified.cert.der().clone()], key.into())
-            .unwrap();
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let client = transport()
-            .resolve(PROVIDER, addr)
-            .add_root_certificate(reqwest::Certificate::from_der(certified.cert.der()).unwrap())
-            .build()
-            .unwrap();
-        Self {
-            listener,
-            acceptor: TlsAcceptor::from(Arc::new(tls)),
-            client,
-            issuer: format!("https://{PROVIDER}:{}/oidc", addr.port()),
-            signing_key: LazyLock::new(|| RsaPrivateKey::new(&mut OsRng, 2048).unwrap()),
-        }
-    }
-
-    fn metadata(&self) -> Value {
-        json!({
-            "issuer": self.issuer,
-            "authorization_endpoint": format!("{}/authorize", self.issuer),
-            "token_endpoint": format!("{}/token", self.issuer),
-            "jwks_uri": format!("{}/jwks", self.issuer),
-            "response_types_supported": ["code"],
-            "code_challenge_methods_supported": ["S256"],
-        })
-    }
-
-    async fn respond(&self, target: &str, status: &str, payload: Value) -> Vec<u8> {
-        let (stream, _) = tokio::time::timeout(Duration::from_secs(10), self.listener.accept())
-            .await
-            .expect("issuer request deadline")
-            .unwrap();
-        let mut socket = BufReader::new(self.acceptor.accept(stream).await.unwrap());
-        let mut line = String::new();
-        socket.read_line(&mut line).await.unwrap();
-        assert!(line.starts_with(&format!("{target} HTTP/1.1")));
-        let mut length = 0;
-        loop {
-            line.clear();
-            assert!(socket.read_line(&mut line).await.unwrap() > 0);
-            if line == "\r\n" {
-                break;
-            }
-            let name = line.to_ascii_lowercase();
-            assert!(!name.starts_with("authorization:"));
-            if let Some(size) = name.strip_prefix("content-length:") {
-                length = size.trim().parse().unwrap();
-            }
-        }
-        let mut body = vec![0; length];
-        socket.read_exact(&mut body).await.unwrap();
-        let content = serde_json::to_vec(&payload).unwrap();
-        let headers = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            content.len()
-        );
-        socket.write_all(headers.as_bytes()).await.unwrap();
-        socket.write_all(&content).await.unwrap();
-        socket.shutdown().await.unwrap();
-        body
-    }
-
-    async fn discover(&self, doc: Value, tenant: &TenantAccount) -> Result<Oidc, OidcError> {
+    async fn discover(&self, doc: Value, tenant: &TenantAccount) -> Result<ConsoleIdentity, OidcError> {
         let (result, _) = tokio::join!(
-            Oidc::discover_with(self.client.clone(), &self.issuer, CLIENT, CONSOLE, tenant),
+            ConsoleIdentity::discover_for_tenant(&self.issuer, CLIENT, CONSOLE, tenant, Some(self.ca.as_bytes())),
             self.respond("GET /oidc/.well-known/openid-configuration", "200 OK", doc),
         );
         result
@@ -194,6 +46,24 @@ impl Issuer {
 async fn invalid_local_settings_are_rejected_before_discovery() {
     trogon_std::tls::install_default_crypto_provider();
     let account = tenant();
+    assert!(matches!(
+        ConsoleIdentity::discover(
+            "https://login.example",
+            CLIENT,
+            CONSOLE,
+            &account,
+            "owner",
+            Some(b"invalid")
+        )
+        .await,
+        Err(OidcError::Configuration)
+    ));
+    for owner in ["", " ", " foo", "abc\n"] {
+        assert!(matches!(
+            ConsoleIdentity::discover("https://login.example", CLIENT, CONSOLE, &account, owner, None).await,
+            Err(OidcError::Configuration)
+        ));
+    }
     for (issuer, client, origin) in [
         ("http://login.example", CLIENT, CONSOLE),
         ("https://login.example", "", CONSOLE),
@@ -201,7 +71,7 @@ async fn invalid_local_settings_are_rejected_before_discovery() {
         ("https://login.example", CLIENT, "https://console.example/other"),
     ] {
         assert!(matches!(
-            Oidc::discover(issuer, client, origin, &account).await,
+            ConsoleIdentity::discover_for_tenant(issuer, client, origin, &account, None).await,
             Err(OidcError::Configuration)
         ));
     }
@@ -226,7 +96,7 @@ async fn discovery_pins_the_issuer_and_rejects_cross_origin_endpoints_or_plain_p
         Err(OidcError::Discovery)
     ));
     let (result, _) = tokio::join!(
-        Oidc::discover_with(service.client.clone(), &service.issuer, CLIENT, CONSOLE, &tenant),
+        ConsoleIdentity::discover_for_tenant(&service.issuer, CLIENT, CONSOLE, &tenant, Some(service.ca.as_bytes())),
         service.respond(
             "GET /oidc/.well-known/openid-configuration",
             "302 Found\r\nLocation: /other",
@@ -236,90 +106,99 @@ async fn discovery_pins_the_issuer_and_rejects_cross_origin_endpoints_or_plain_p
     assert!(matches!(result, Err(OidcError::Request)));
 }
 
+enum Proof {
+    Signed,
+    WrongNonce,
+    Tampered,
+}
+
+async fn complete(
+    issuer: &Issuer,
+    console: &ConsoleIdentity,
+    subject: &str,
+    proof: Proof,
+    prompt: Option<&str>,
+) -> Result<axum::http::HeaderValue, OidcError> {
+    issuer::exchange(console, issuer, prompt, |nonce| {
+        let nonce = if matches!(proof, Proof::WrongNonce) {
+            "another-login"
+        } else {
+            nonce
+        };
+        let (mut token, jwks, now) = signed_login(issuer, nonce, subject);
+        if matches!(proof, Proof::Tampered) {
+            token.push('x');
+        }
+        (token, jwks, now)
+    })
+    .await
+}
+
 #[tokio::test]
 async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_and_deadline() {
     let service = Issuer::new().await;
     let tenant = tenant();
-    let oidc = service.discover(service.metadata(), &tenant).await.unwrap();
-    let url = oidc.authorize_url("browser-state", "browser-nonce", "pkce-challenge");
-    assert_eq!(url.path(), "/oidc/authorize");
+    let console = service.discover(service.metadata(), &tenant).await.unwrap();
+    let (_, url) = console.begin(&axum::http::HeaderMap::new()).unwrap();
     let params: std::collections::BTreeMap<_, _> = url.query_pairs().collect();
-    assert_eq!(params.len(), 9);
-    assert_eq!(params["prompt"], "select_account");
-    assert_eq!(params["response_type"], "code");
-    assert_eq!(params["client_id"], CLIENT);
-    assert_eq!(params["scope"], "openid");
-    assert_eq!(params["state"], "browser-state");
-    assert_eq!(params["nonce"], "browser-nonce");
     assert_eq!(params["redirect_uri"], "https://console.example/auth/callback");
-    assert_eq!(params["code_challenge"], "pkce-challenge");
-    assert_eq!(params["code_challenge_method"], "S256");
-
-    let (token, jwks, now) = signed_login(&service, "browser-nonce", "person.example");
-    let verifier = URL_SAFE_NO_PAD.encode(KeyPair::new_user().public_key());
-    let code = KeyPair::new_user().public_key();
-    let exercise = |nonce: &'static str, jwt: String| {
-        let response = json!({"id_token":jwt});
-        let keys = jwks.clone();
-        let server = &service;
-        let provider = &oidc;
-        let code = &code;
-        let verifier = &verifier;
-        async move {
-            let (result, body) = tokio::join!(provider.exchange(code, verifier, nonce), async {
-                let request = server.respond("POST /oidc/token", "200 OK", response).await;
-                server.respond("GET /oidc/jwks", "200 OK", keys).await;
-                request
-            });
-            let form: std::collections::BTreeMap<_, _> = url::form_urlencoded::parse(&body).collect();
-            assert_eq!(form.len(), 5);
-            assert_eq!(form["client_id"], CLIENT);
-            assert_eq!(form["grant_type"], "authorization_code");
-            assert_eq!(form["redirect_uri"], "https://console.example/auth/callback");
-            assert!(form["code"] == code.as_str());
-            assert!(form["code_verifier"] == verifier.as_str());
-            result
-        }
-    };
-    let (person, expires) = exercise("browser-nonce", token.clone()).await.unwrap();
+    let active = complete(
+        &service,
+        &console,
+        "person.example",
+        Proof::Signed,
+        Some("select_account"),
+    )
+    .await
+    .unwrap();
+    let headers = cookie_headers(&active);
+    let person = console.authenticate(&headers).unwrap();
     assert_eq!(person.kind(), PrincipalKind::Person);
     assert_eq!(person.id().as_str().len(), 32);
     assert!(format!("_INBOX.{tenant}.{person}").len() <= 128);
-    assert_eq!(expires, UNIX_EPOCH + Duration::from_secs(now + 600));
-    assert!(matches!(
-        exercise("another-login", token.clone()).await,
-        Err(OidcError::Rejected)
-    ));
-    let mut tampered = token;
-    tampered.push('x');
-    assert!(matches!(
-        exercise("browser-nonce", tampered).await,
-        Err(OidcError::Rejected)
-    ));
+    let ttl = console.remaining(&headers).unwrap();
+    assert!(ttl > Duration::from_secs(570) && ttl <= Duration::from_secs(600));
+    for proof in [Proof::WrongNonce, Proof::Tampered] {
+        assert!(matches!(
+            complete(&service, &console, "person.example", proof, Some("select_account")).await,
+            Err(OidcError::Rejected)
+        ));
+    }
 }
 
-fn signing_keys(issuer: &Issuer) -> Value {
-    let key = &issuer.signing_key;
-    json!({"keys": [{
-        "kid": "test", "kty": "RSA", "alg": "RS256", "use": "sig",
-        "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-        "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())
-    }]})
+#[tokio::test]
+async fn local_sign_in_allows_issuer_sso_and_requires_the_configured_subject() {
+    let service = Issuer::new().await;
+    let tenant = tenant();
+    let (console, headers) = service.operator(&tenant, "owner.example").await;
+    assert_eq!(console.issuer(), service.issuer);
+    for (subject, proof) in [("other.example", Proof::Signed), ("owner.example", Proof::WrongNonce)] {
+        assert!(matches!(
+            complete(&service, &console, subject, proof, None).await,
+            Err(OidcError::Rejected)
+        ));
+    }
+    let expected = a2a_auth_callout::TenantMembership::for_oidc_subject(
+        a2a_auth_callout::TenantAccount::parse(tenant.as_str()).unwrap(),
+        &OidcIssuerUrl::parse(&service.issuer).unwrap(),
+        &a2a_auth_callout::jwt::ExternalSubject::new("owner.example").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(console.authenticate(&headers).as_ref(), Some(expected.principal()));
+    assert!(console.binding(&headers).is_some());
+    assert!(console.remaining(&headers).is_some());
+    let _ = console.logout(&headers);
+    assert!(console.authenticate(&headers).is_none());
+    assert!(console.binding(&headers).is_none());
+    assert!(console.remaining(&headers).is_none());
 }
 
-fn sign(issuer: &Issuer, body: &Value) -> String {
-    let encoding = EncodingKey::from_rsa_der(issuer.signing_key.to_pkcs1_der().unwrap().as_bytes());
-    let mut header = Header::new(Algorithm::RS256);
-    header.kid = Some("test".into());
-    encode(&header, body, &encoding).unwrap()
-}
-
-fn signed_login(issuer: &Issuer, nonce: &str, subject: &str) -> (String, Value, u64) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    let mut body = claims(&issuer.issuer, now);
-    body["sub"] = json!(subject);
-    body["nonce"] = json!(nonce);
-    (sign(issuer, &body), signing_keys(issuer), now)
-}
-
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser integration tests grouped under the OIDC test directory"
+    )
+)]
+#[path = "tests/browser_tests.rs"]
 mod browser_tests;

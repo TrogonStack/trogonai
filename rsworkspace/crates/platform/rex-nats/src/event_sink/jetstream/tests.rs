@@ -4,7 +4,7 @@ use async_nats::header::NATS_MESSAGE_ID;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_nats::jetstream::mocks::MockJetStreamPublisher;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_proto::rex::v1::EventEnvelope;
+use trogonai_proto::rex::v1::{BlockCreated, EventEnvelope, SessionCreated};
 
 use super::*;
 use crate::event_sink::EventSinkError;
@@ -21,6 +21,7 @@ fn event() -> NormalizedEvent {
         event_id: Some("evt-1".to_owned()),
         event_type: Some("created".to_owned()),
         state_epoch: Some("epoch-1".to_owned()),
+        data: Some(SessionCreated::default().into()),
         ..EventEnvelope::default()
     };
     NormalizedEvent::new(subject, envelope).expect("event")
@@ -101,4 +102,15 @@ async fn publisher_failures_are_reported() {
     let sink = JetStreamEventSink::new(publisher, Duration::from_secs(1));
 
     assert!(matches!(sink.publish(event()).await, Err(EventSinkError::Publish(_))));
+}
+
+#[tokio::test]
+async fn rex_contract_event_revalidates_data_before_publication() {
+    let publisher = MockJetStreamPublisher::new();
+    let sink = JetStreamEventSink::new(publisher.clone(), Duration::from_secs(1));
+    let mut invalid = event();
+    invalid.envelope.data = Some(BlockCreated::default().into());
+
+    assert!(sink.publish(invalid).await.is_err());
+    assert!(publisher.published_messages().is_empty());
 }

@@ -20,10 +20,16 @@ message PromiseServiceGetRequest {
   // origin namespace, maps to request head workflow:origin
   string origin = 1;
   string id = 2;
+  // Include contiguous journal entries starting at id, up to 32 including
+  // the requested promise. Zero is an ordinary single-promise read.
+  uint32 journal_limit = 3;
 }
 
 message PromiseServiceGetResponse {
   Promise promise = 1;
+  // Entries after promise in numeric sequence order. A short response may
+  // reflect a byte limit, so probe the next ID to establish the journal end.
+  repeated Promise journal_tail = 2;
 }
 
 message PromiseServiceCreateRequest {
