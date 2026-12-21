@@ -153,4 +153,4 @@ export { PauseScheduleSchema } from './gen/trogonai/scheduler/schedules/v1/pause
 export { ResumeScheduleSchema } from './gen/trogonai/scheduler/schedules/v1/resume_schedule_pb';
 export { RemoveScheduleSchema } from './gen/trogonai/scheduler/schedules/v1/remove_schedule_pb';
 // Board names (Event, Message, Schedule, Thread) collide with other contracts, so they stay namespaced.
-export * as board from './gen/trogonai/board/v1/board_pb';
+export * as board from './gen/trogonai/board/v1alpha1/board_pb';
