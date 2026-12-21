@@ -467,6 +467,13 @@ impl<S: WasmSessionStore + Clone + 'static, Transport: trogonai_harness_host::Ht
         crate::native_sessions::handle_close_session(state, msg).await
     }
 
+    async fn has_saved_session(&self, _state: &ServerState<Transport>, id: &SessionId) -> bool {
+        self.store
+            .list()
+            .await
+            .is_ok_and(|entries| entries.iter().any(|entry| &entry.id == id))
+    }
+
     async fn list_sessions(
         &self,
         state: &mut ServerState<Transport>,
