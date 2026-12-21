@@ -16,7 +16,7 @@
 //!   re-deliver an `execute` message once the child settles.
 //!
 //! On resume the worker calls `DurableEngine::load_cache` which issues
-//! `promise.get` for every known child ID (sequence 0, 1, 2, …) until it hits
+//! bounded `promise.get` reads for consecutive child IDs until it hits
 //! a 404. Settled and pending children are placed in `EffectsCache`; when the
 //! function runs again each call compares its identity with the stored child,
 //! returns the stored outcome of settled children, and continues from the
@@ -429,7 +429,7 @@ impl EffectsCache {
 
 // A numeric suffix alone is insufficient: IDs with leading zeroes or an
 // explicit plus sign are not the children issued by the sequencer.
-fn journal_sequence(parent: &str, id: &str) -> Option<u32> {
+pub(crate) fn journal_sequence(parent: &str, id: &str) -> Option<u32> {
     let suffix = id.strip_prefix(parent)?.strip_prefix('/')?;
     let seq = suffix.parse::<u32>().ok()?;
     (seq < u32::MAX && seq.to_string() == suffix).then_some(seq)
@@ -520,8 +520,8 @@ impl ChildIdSequencer {
 /// Pre-loads child promise state from the server into a cache so that a
 /// resumed function can skip already-settled steps without network round-trips.
 ///
-/// Probes `<parent_id>/0`, `<parent_id>/1`, … until a 404 is returned, then
-/// stops. Every promise found is inserted into the cache.
+/// Each page starts at the first unread child. Only a 404 ends the journal:
+/// byte limits and older servers can return short pages before the end.
 pub struct DurableEngine {
     transport: Arc<Transport>,
 }
@@ -604,11 +604,21 @@ impl DurableEngine {
         mut seq: u32,
     ) -> Result<u32> {
         let promises = crate::promises::PromiseClient::new(self.transport.clone());
+        let mut batch = true;
         loop {
-            let child_id = format!("{}/{}", parent_id, seq);
-            let entry = operation("read journal entry", async {
-                match promises.get(&child_id).await {
-                    Ok(p) => Ok(Some(p)),
+            let child_id = format!("{parent_id}/{seq}");
+            let page = operation("read journal batch", async {
+                let result = promises.journal_page(&child_id, batch).await;
+                // Older Connect servers may reject the unknown request field.
+                let result = match result {
+                    Err(ClientError::ServerError { code: 400, .. }) if batch => {
+                        batch = false;
+                        promises.journal_page(&child_id, false).await
+                    }
+                    other => other,
+                };
+                match result {
+                    Ok(page) => Ok(Some(page)),
                     Err(ClientError::ServerError { code: 404, .. }) => Ok(None),
                     Err(e) if e.is_ambiguous_reply() => Err(e),
                     Err(e) => Err(ClientError::Transient(format!(
@@ -617,9 +627,16 @@ impl DurableEngine {
                 }
             })
             .await?;
-            let Some(p) = entry else { break };
-            cache.insert(p).await;
-            seq += 1;
+            let Some(page) = page else { break };
+            for promise in &page {
+                if journal_sequence(parent_id, &promise.id) != Some(seq) {
+                    return Err(malformed_reply("nonconsecutive journal response"));
+                }
+                seq += 1;
+            }
+            for promise in page {
+                cache.insert(promise).await;
+            }
         }
         cache.set_journal_len(seq).await;
         Ok(seq)

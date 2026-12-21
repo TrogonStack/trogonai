@@ -19,30 +19,14 @@ case "$port" in ''|*[!0-9]*|0*|??????*) exit 1 ;; esac
 url="https://localhost:$port/provider-settings?view=personal"
 ca="$(mkcert -CAROOT)/rootCA.pem"
 
-# Pin only the leaf key from the same verified connection that served Provider Settings.
 pin=$(node --input-type=module - "$url" "$ca" "$mode" <<'NODE'
-import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { get } from 'node:https';
-import { matchesProviderPage } from './src/server/provider-console.ts';
+import { consolePins } from './src/server/console-certificates.ts';
 
 const mode = process.argv[4];
 
 try {
-  const request = get(process.argv[2], {
-    ca: readFileSync(process.argv[3]), family: 4, agent: false, rejectUnauthorized: true,
-    signal: AbortSignal.timeout(5000),
-  });
-  const [response] = await once(request, 'response');
-  const certificate = response.socket.getPeerX509Certificate();
-  let page = '';
-  for await (const part of response) page += part;
-  if (response.statusCode !== 200 || !matchesProviderPage(page, mode)) {
-    throw new Error('Unexpected Console');
-  }
-  const key = certificate.publicKey.export({ type: 'spki', format: 'der' });
-  process.stdout.write(createHash('sha256').update(key).digest('base64'));
+  process.stdout.write(await consolePins(process.argv[2], readFileSync(process.argv[3]), mode, process.env.PROVIDER_SIGN_IN_PORT));
 } catch {
   const command = mode === 'relay' ? 'pnpm run serve:oauth' : 'mise run provider-demo:up';
   console.error('Cannot verify the requested Console mode. Check mkcert and run %s.', command);

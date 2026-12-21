@@ -14,6 +14,7 @@ use buffa::MessageField;
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
+use trogon_identity_types::SubjectPrincipal;
 use trogonai_proto::rex::v1::{
     BlockState, BlockSummary, ChildExit, HostSnapshot, ProcessIdentity, ProgramStatusKey, ProgramStatusRecord,
     SessionSnapshot, SessionView, event_envelope,
@@ -196,6 +197,7 @@ impl ProjectionData {
 
 #[derive(Clone, Debug)]
 struct SnapshotCacheEntry {
+    principal: SubjectPrincipal,
     session: Option<SessionKey>,
     created_at: Instant,
     state_epoch: StateEpoch,
@@ -658,7 +660,11 @@ impl InMemoryProjection {
         Ok(())
     }
 
-    fn make_snapshot(&self, session: Option<SessionKey>) -> Result<SnapshotCacheEntry, ProjectionError> {
+    fn make_snapshot(
+        &self,
+        principal: SubjectPrincipal,
+        session: Option<SessionKey>,
+    ) -> Result<SnapshotCacheEntry, ProjectionError> {
         let data = self.read();
         if data.readiness() != ProjectionState::Live {
             return Err(ProjectionError::Unavailable);
@@ -701,6 +707,7 @@ impl InMemoryProjection {
                 .collect()
         };
         Ok(SnapshotCacheEntry {
+            principal,
             session,
             created_at: Instant::now(),
             state_epoch: data.state_epoch.clone(),
@@ -747,17 +754,19 @@ impl InMemoryProjection {
     fn cached_page(
         &self,
         snapshot_id: &SnapshotId,
-        session: Option<&SessionKey>,
-        part: u32,
+        request: &SnapshotRequest,
     ) -> Result<SnapshotPage, ProjectionError> {
         let cache = self.snapshot_cache();
         let Some(entry) = cache.get(snapshot_id.as_str()) else {
             return Err(ProjectionError::SnapshotExpired);
         };
-        if entry.session.as_ref() != session || entry.created_at.elapsed() > self.config.snapshot_ttl {
+        if entry.session != request.session
+            || entry.principal != request.principal
+            || entry.created_at.elapsed() > self.config.snapshot_ttl
+        {
             return Err(ProjectionError::SnapshotExpired);
         }
-        self.page(snapshot_id, entry, part)
+        self.page(snapshot_id, entry, request.part)
     }
 }
 
@@ -803,7 +812,7 @@ impl Projection for InMemoryProjection {
 
     async fn snapshot(&self, request: SnapshotRequest) -> Result<SnapshotPage, ProjectionError> {
         if let Some(snapshot_id) = &request.snapshot_id {
-            let page = self.cached_page(snapshot_id, request.session.as_ref(), request.part)?;
+            let page = self.cached_page(snapshot_id, &request)?;
             let data = self.read();
             if data.state_epoch != page.state_epoch {
                 return Err(ProjectionError::StateEpochMismatch);
@@ -826,7 +835,7 @@ impl Projection for InMemoryProjection {
                 parts: 1,
             });
         }
-        let entry = self.make_snapshot(request.session)?;
+        let entry = self.make_snapshot(request.principal, request.session)?;
         let data = self.read();
         if data.state_epoch != entry.state_epoch || data.readiness() != ProjectionState::Live {
             return Err(ProjectionError::Unavailable);
