@@ -5,8 +5,23 @@ Inspired by Kiro.
 This is a proposal for durable agent workflow contracts. The protobuf packages
 remain `v1alpha1` and are excluded from Rust code generation while their design
 is reviewed. They describe definitions, commands, events, replay state, faults,
-and read requests. There is no workflow executor, coordinator, watcher service,
-or query handler in this change.
+and read requests. The hosted coordinator, watcher service and query handler
+remain proposals.
+
+## Local execution
+
+The `trogon-workflows` CLI runs a subset of Kiro JSON and YAML recipes.
+Start with the README and review example in
+`rsworkspace/crates/workflows/trogon-workflows`. A workflow can run manually
+or declare an `on.github.pull_request` rule. The listener consumes verified
+GitHub deliveries from a dedicated JetStream consumer. Matching starts a new
+run. A wait, described below, would resume an existing run.
+
+The local runner binds each delivery to a recipe and agent configuration,
+records step results in SQLite and invokes `trogonai-agent ask`. A missing
+result after dispatch requires reconciliation. The runner assumes one trusted
+operator and one private journal. It does not implement the proposed
+`v1alpha1` service contracts, Agent registry or platform Session admission.
 
 ## Why workflow state needs its own owner
 

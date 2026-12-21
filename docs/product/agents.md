@@ -60,8 +60,8 @@ progress:
     status: designed
     note: Protobuf contracts and the stream design. No registry service yet.
   - name: Workflows across agents
-    status: designed
-    note: Sequence, parallel, repeat and wait, with every step pinned to a revision.
+    status: in_progress
+    note: The local CLI runs sequential, parallel and repeat steps. Hosted orchestration and external waits are still in design.
   - name: Connections with injected credentials
     status: designed
     note: Agents use third-party accounts through a proxy that holds the credential.
@@ -78,7 +78,8 @@ recorded on the way in. Changing an agent never touches work already running.
 
 ::: info Talking to agents is built. Defining and running them is designed.
 The protocols, the policy gateway, egress control and audit work today. The
-registry for definitions and revisions, workflows and connections are designed.
+local workflow runner can start recipes from GitHub events. The registry for
+definitions and revisions, hosted workflows and connections are designed.
 [Where it stands](#where-it-stands) has the detail.
 :::
 
@@ -113,9 +114,10 @@ may spend and which accounts it may use.
 
 ## Work that spans agents
 
-Larger jobs become workflows. Each step runs in a fresh session pinned to an
-exact revision, so a restart picks up where the work left off instead of asking
-a model to remember.
+Run a recipe locally with `trogon-workflows`. Each step starts a fresh
+headless agent. The runner saves completed results and stops for confirmation
+if an interruption leaves a call's outcome unknown. See
+[local execution](/architecture/workflows#local-execution) for the supported scope.
 
 <AgentWorkflow />
 
