@@ -106,6 +106,23 @@ impl FirecrackerTerminals {
     pub async fn handle(self: &Arc<Self>, agent: &GuestAgent, req: &TerminalRequest) -> TerminalResponse {
         match &req.op {
             TerminalOp::Open { .. } => self.open(agent, req).await,
+            TerminalOp::Attach { resume_from } => match self.owned(&req.lease_id, &req.terminal_id) {
+                Err(error) => TerminalResponse::Failed(error),
+                Ok(entry) => {
+                    let replay = entry.replay.lock().await;
+                    match replay.recovery_frames(*resume_from) {
+                        Err(error) => TerminalResponse::Failed(error),
+                        Ok(frames) => {
+                            for frame in frames {
+                                self.publish(&req.terminal_id, &frame).await;
+                            }
+                            TerminalResponse::Opened {
+                                terminal_id: req.terminal_id.clone(),
+                            }
+                        }
+                    }
+                }
+            },
             TerminalOp::Close => match self.owned(&req.lease_id, &req.terminal_id) {
                 Err(TerminalError::NotFound) => TerminalResponse::Done,
                 Err(e) => TerminalResponse::Failed(e),

@@ -197,6 +197,24 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
         handle_close_session(state, msg).await
     }
 
+    async fn has_saved_session(&self, state: &ServerState<Transport>, id: &SessionId) -> bool {
+        use trogonai_harness_host::private_state::PrivateStore;
+        use trogonai_harness_session::discovery::classify_read_only_candidate;
+
+        let Some(root) = state.connection.borrow().workspace_root.clone() else {
+            return false;
+        };
+        let Ok(store) = self.open_store(&state.host, &root, OpenMode::ReadOnly).await else {
+            return false;
+        };
+        let Ok(dir) = store.open_session_dir(id).await else {
+            return false;
+        };
+        classify_read_only_candidate(&PrivateStore::new(dir), id)
+            .await
+            .is_ok_and(|candidate| candidate.summary.workspace_root.as_ref() == Some(store.workspace_root()))
+    }
+
     async fn list_sessions(
         &self,
         state: &mut ServerState<Transport>,

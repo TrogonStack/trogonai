@@ -93,6 +93,28 @@ impl TerminalHub {
                 )
                 .await
             }
+            TerminalOp::Attach { resume_from } => match self.owned(&request.lease_id, &request.terminal_id) {
+                Err(error) => TerminalResponse::Failed(error),
+                Ok(terminal) => {
+                    let _seq = terminal.seq.lock().await;
+                    let frames = terminal
+                        .replay
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .recovery_frames(*resume_from);
+                    match frames {
+                        Err(error) => TerminalResponse::Failed(error),
+                        Ok(frames) => {
+                            for frame in frames {
+                                publish_output(&self.client, &request.terminal_id, &frame).await;
+                            }
+                            TerminalResponse::Opened {
+                                terminal_id: request.terminal_id.clone(),
+                            }
+                        }
+                    }
+                }
+            },
             TerminalOp::Input { data } => match self.owned(&request.lease_id, &request.terminal_id) {
                 Err(error) => TerminalResponse::Failed(error),
                 Ok(terminal) => {
@@ -295,6 +317,11 @@ async fn read_output(
             let mut seq = terminal.seq.lock().await;
             // The frame's text is base64 this crate just produced, so it always validates.
             let current = *seq;
+            terminal
+                .replay
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(current, &buf[..read]);
             *seq += 1;
             for frame in terminal_data_frame(current, &buf[..read]).into_iter() {
                 publish_output(&hub.client, &id, &frame).await;

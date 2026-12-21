@@ -739,7 +739,7 @@ fn lease_out(lease: &t::Lease) -> api::Lease {
         ..Default::default()
     }
 }
-fn task_out(task: &t::Task) -> api::Task {
+pub(crate) fn task_out(task: &t::Task) -> api::Task {
     let (lease, reason) = match task.status().case() {
         Some(TaskStatusCase::Claimed(claimed)) => (claimed.lease.as_option().map(lease_out), None),
         Some(TaskStatusCase::Failed(failed)) => (None, Some(failed.reason.clone())),
