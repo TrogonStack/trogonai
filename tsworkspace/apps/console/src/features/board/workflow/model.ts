@@ -29,6 +29,12 @@ export function newStepId(): string {
   return `wfs-${crypto.randomUUID().replaceAll('-', '')}`;
 }
 
+// Mirrors Board's retire rule: a step that holds issues or rule references, is its base status's default,
+// or is the last active step for that base status can only retire into a replacement.
+export function replacementRequired(step: board.BoardWorkflowStep, candidates: number): boolean {
+  return step.issueCount > 0n || step.ruleCount > 0n || step.defaultForBase || candidates === 0;
+}
+
 export function isRevisionConflict(error: unknown): boolean {
   return error instanceof ConnectError && error.code === Code.Aborted;
 }

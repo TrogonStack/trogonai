@@ -18,7 +18,16 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 
-import { activeSteps, baseLabel, baseStatusOptions, newStepId, retiredSteps, workflowErrorMessage } from './model';
+import {
+  activeSteps,
+  baseLabel,
+  baseStatusOptions,
+  isRevisionConflict,
+  newStepId,
+  replacementRequired,
+  retiredSteps,
+  workflowErrorMessage,
+} from './model';
 import { useCreateStep, useRetireStep, useUpdateStep, useWorkflowQuery } from './queries';
 
 const addSchema = z.object({
@@ -218,11 +227,14 @@ function RetireDialog({
 }) {
   const retire = useRetireStep(boardId);
   const [replacement, setReplacement] = useState('');
+  const [failure, setFailure] = useState<unknown>();
   const candidates = step
     ? activeSteps(workflow.steps).filter((item) => item.id !== step.id && item.baseStatus === step.baseStatus)
     : [];
+  const required = step ? replacementRequired(step, candidates.length) : false;
   const done = () => {
     setReplacement('');
+    setFailure(undefined);
     onClose();
   };
   return (
@@ -234,24 +246,31 @@ function RetireDialog({
             {step ? `${step.name} has ${step.issueCount} issues and ${step.ruleCount} rule references.` : ''}
           </DialogDescription>
         </DialogHeader>
-        <FieldShell id="retire-replacement" label="Replacement">
-          <NativeSelect
-            id="retire-replacement"
-            value={replacement}
-            options={[
-              { value: '', label: 'No replacement' },
-              ...candidates.map((item) => ({ value: item.id, label: item.name })),
-            ]}
-            onChange={setReplacement}
-          />
-        </FieldShell>
+        {failure ? (
+          <FaultAlert error={new Error(workflowErrorMessage(failure))} title="Could not retire the step" />
+        ) : null}
+        {step && required && candidates.length === 0 ? (
+          <p className="text-[13px]">Add another {baseLabel(step.baseStatus)} step before retiring this one.</p>
+        ) : (
+          <FieldShell id="retire-replacement" label="Replacement">
+            <NativeSelect
+              id="retire-replacement"
+              value={replacement}
+              options={[
+                { value: '', label: required ? 'Choose a replacement' : 'No replacement' },
+                ...candidates.map((item) => ({ value: item.id, label: item.name })),
+              ]}
+              onChange={setReplacement}
+            />
+          </FieldShell>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={done}>
             Cancel
           </Button>
           <Button
             type="button"
-            disabled={retire.isPending || !step}
+            disabled={retire.isPending || !step || (required && replacement === '')}
             onClick={() => {
               if (!step) return;
               retire.mutate(
@@ -268,8 +287,14 @@ function RetireDialog({
                     done();
                   },
                   onError: (error) => {
-                    onError(error);
-                    done();
+                    // A changed workflow is reloaded, so the dialog's counts are stale; any other
+                    // refusal stays in the dialog so the operator can pick a replacement and retry.
+                    if (isRevisionConflict(error)) {
+                      onError(error);
+                      done();
+                    } else {
+                      setFailure(error);
+                    }
                   },
                 },
               );

@@ -164,7 +164,8 @@ describe('Workflow editor', () => {
     const options = within(within(dialog).getByLabelText('Replacement'))
       .getAllByRole('option')
       .map((option) => option.textContent);
-    expect(options).toEqual(['No replacement', 'Implementing']);
+    expect(options).toEqual(['Choose a replacement', 'Implementing']);
+    expect(within(dialog).getByRole('button', { name: 'Retire step' })).toBeDisabled();
     await userEvent.selectOptions(within(dialog).getByLabelText('Replacement'), 'Implementing');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -180,14 +181,47 @@ describe('Workflow editor', () => {
     expect(screen.getByText('In progress (In progress) → Implementing')).toBeInTheDocument();
   });
 
-  it('retires without a replacement when none is chosen', async () => {
+  it('retires an unused, non-default step without a replacement when none is chosen', async () => {
     const retire = vi.fn(async () => workflow(base(), { revision: 6n }));
     renderEditor({ getBoardWorkflow: vi.fn(async () => workflow(base())), retireBoardWorkflowStep: retire });
     await screen.findByText('Revision 5');
-    await userEvent.click(within(rowOf('Backlog')).getByRole('button', { name: 'Retire' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Retire step' }));
+    await userEvent.click(within(rowOf('Implementing')).getByRole('button', { name: 'Retire' }));
+    const dialog = await screen.findByRole('dialog');
+    const options = within(within(dialog).getByLabelText('Replacement'))
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(options).toEqual(['No replacement', 'In progress']);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
     await vi.waitFor(() => expect(retire).toHaveBeenCalled());
     expect(request(retire).replacementStepId).toBeUndefined();
+  });
+
+  it('cannot retire the last active step of a base status', async () => {
+    const retire = vi.fn();
+    renderEditor({ getBoardWorkflow: vi.fn(async () => workflow(base())), retireBoardWorkflowStep: retire });
+    await screen.findByText('Revision 5');
+    await userEvent.click(within(rowOf('Backlog')).getByRole('button', { name: 'Retire' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Add another Backlog step before retiring this one.')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Replacement')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Retire step' })).toBeDisabled();
+  });
+
+  it('keeps the retire dialog open with the refusal so a replacement can be chosen', async () => {
+    const retire = vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('select a replacement', Code.InvalidArgument))
+      .mockResolvedValue(workflow(base(), { revision: 6n }));
+    renderEditor({ getBoardWorkflow: vi.fn(async () => workflow(base())), retireBoardWorkflowStep: retire });
+    await screen.findByText('Revision 5');
+    await userEvent.click(within(rowOf('Implementing')).getByRole('button', { name: 'Retire' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('select a replacement');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Replacement'), 'In progress');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(request(retire, 1).replacementStepId).toBe('wfs-in-progress');
   });
 
   it('reloads and closes the retire dialog when the workflow changed', async () => {
@@ -198,7 +232,7 @@ describe('Workflow editor', () => {
     const retire = vi.fn().mockRejectedValue(new ConnectError('stale revision', Code.Aborted));
     renderEditor({ getBoardWorkflow: get, retireBoardWorkflowStep: retire });
     await screen.findByText('Revision 5');
-    await userEvent.click(within(rowOf('Backlog')).getByRole('button', { name: 'Retire' }));
+    await userEvent.click(within(rowOf('Implementing')).getByRole('button', { name: 'Retire' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Retire step' }));
     expect(await screen.findByText('Revision 9')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
