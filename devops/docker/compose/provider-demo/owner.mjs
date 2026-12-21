@@ -23,13 +23,11 @@ function approve() {
       if (model) fields.set('model', model);
     }
   } else {
-    const [slot, requestId] = args;
+    const [slot] = args;
     if (!['personal', 'work'].includes(slot)) throw new Error();
     fields.set('slot', slot);
-    if (action === 'unlock' && args.length === 2 && /^[0-9a-f]{24}$/.test(requestId)) {
-      fields.set('requestId', requestId);
-    } else if (
-      !['expire', 'expire-executor', 'verify-audit'].includes(action) ||
+    if (
+      !['expire-executor', 'verify-audit'].includes(action) ||
       args.length !== 1 ||
       process.env.PROVIDER_DEMO_ACCEPTANCE !== 'isolated'
     ) {
