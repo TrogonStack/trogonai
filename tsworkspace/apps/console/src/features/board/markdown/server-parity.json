@@ -1,0 +1,62 @@
+[
+  {
+    "name": "headings and inline styles",
+    "source": "# Release\n\nSetext title\n============\n\n## Verify release ##\n\nUse **staging** and _care_ with `code` and ~~old~~ and ~gone~.\n\n***bold italic*** and *nested **strong** text*",
+    "html": "<h1>Release</h1>\n<h1>Setext title</h1>\n<h2>Verify release</h2>\n<p>Use <strong>staging</strong> and <em>care</em> with <code>code</code> and <del>old</del> and <del>gone</del>.</p>\n<p><em><strong>bold italic</strong></em> and <em>nested <strong>strong</strong> text</em></p>\n"
+  },
+  {
+    "name": "rules, quotes and lazy continuation",
+    "source": "---\n\n> quoted\nlazy line\n> > nested quote\n\n***\n___",
+    "html": "<hr />\n<blockquote>\n<p>quoted\nlazy line</p>\n<blockquote>\n<p>nested quote</p>\n</blockquote>\n</blockquote>\n<hr />\n<hr />\n"
+  },
+  {
+    "name": "tight and loose lists",
+    "source": "- one\n- two\n  - nested\n\n3. three\n4. four\n\n0. zero\n\n- loose a\n\n- loose b\n\n1) paren",
+    "html": "<ul>\n<li>one</li>\n<li>two\n<ul>\n<li>nested</li>\n</ul>\n</li>\n</ul>\n<ol start=\"3\">\n<li>\n<p>three</p>\n</li>\n<li>\n<p>four</p>\n</li>\n<li>\n<p>zero</p>\n</li>\n</ol>\n<ul>\n<li>\n<p>loose a</p>\n</li>\n<li>\n<p>loose b</p>\n</li>\n</ul>\n<ol>\n<li>paren</li>\n</ol>\n"
+  },
+  {
+    "name": "task lists",
+    "source": "- [x] Review the runbook\n- [ ] Notify the team\n- plain item\n- [ ] parent task\n  - child note\n\n* [x] loose done\n\n* [ ] loose open",
+    "html": "<ul>\n<li><input disabled=\"\" type=\"checkbox\" checked=\"\"/>\nReview the runbook</li>\n<li><input disabled=\"\" type=\"checkbox\"/>\nNotify the team</li>\n<li>plain item</li>\n<li><input disabled=\"\" type=\"checkbox\"/>\nparent task\n<ul>\n<li>child note</li>\n</ul>\n</li>\n</ul>\n<ul>\n<li>\n<p><input disabled=\"\" type=\"checkbox\" checked=\"\"/>\nloose done</p>\n</li>\n<li>\n<p><input disabled=\"\" type=\"checkbox\"/>\nloose open</p>\n</li>\n</ul>\n"
+  },
+  {
+    "name": "tables",
+    "source": "| Owner | Status | Note |\n| :--- | ---: | :---: |\n| Ada | Ready | `x \\| y` |\n| Grace |\n| a | b | c | extra |\n\n| Only header |\n| --- |",
+    "html": "<table><thead><tr><th style=\"text-align: left\">Owner</th><th style=\"text-align: right\">Status</th><th style=\"text-align: center\">Note</th></tr></thead><tbody>\n<tr><td style=\"text-align: left\">Ada</td><td style=\"text-align: right\">Ready</td><td style=\"text-align: center\"><code>x | y</code></td></tr>\n<tr><td style=\"text-align: left\">Grace</td><td style=\"text-align: right\"></td><td style=\"text-align: center\"></td></tr>\n<tr><td style=\"text-align: left\">a</td><td style=\"text-align: right\">b</td><td style=\"text-align: center\">c</td></tr>\n</tbody></table>\n<table><thead><tr><th>Only header</th></tr></thead><tbody>\n</tbody></table>\n"
+  },
+  {
+    "name": "code blocks",
+    "source": "```text\npublish --dry-run\n<b>raw</b>\n```\n\n    indented code\n    second line\n\n~~~\ntilde fence\n~~~\n\n```\n```\n\nUse ``a ` b`` inline.",
+    "html": "<pre><code class=\"language-text\">publish --dry-run\n&lt;b&gt;raw&lt;/b&gt;\n</code></pre>\n<pre><code>indented code\nsecond line\n</code></pre>\n<pre><code>tilde fence\n</code></pre>\n<pre><code></code></pre>\n<p>Use <code>a ` b</code> inline.</p>\n"
+  },
+  {
+    "name": "raw html stays text",
+    "source": "Example markup: <button>Publish</button>.\n\n<script>alert(1)</script>\n\n<div onclick=\"x()\">\n*not emphasis inside html block*\n</div>\n\n<!-- a comment -->\n\n<img src=x onerror=alert(1)>",
+    "html": "<p>Example markup: &lt;button&gt;Publish&lt;/button&gt;.</p>\n&lt;script&gt;alert(1)&lt;/script&gt;\n&lt;div onclick=\"x()\"&gt;\n*not emphasis inside html block*\n&lt;/div&gt;\n&lt;!-- a comment --&gt;\n&lt;img src=x onerror=alert(1)&gt;"
+  },
+  {
+    "name": "links",
+    "source": "[Release guide](https://example.org/guide \"The guide\") and [bad](javascript:alert(1)) and [creds](https://u:p@example.org/) and [mail](mailto:a@b.co) and [data](data:text/html,x) and [relative](/boards/x).\n\n<https://example.com/auto> and <a@b.co> and https://example.com/bare and www.example.com.\n\n[Ref link][guide] and [collapsed][] and [guide].\n\n[guide]: https://example.org/ref \"Ref title\"\n[collapsed]: https://example.org/c\n\n[**Bold** link](https://example.org/b)",
+    "html": "<p><a href=\"https://example.org/guide\" title=\"The guide\">Release guide</a> and <a href=\"javascript:alert(1)\">bad</a> and <a href=\"https://u:p@example.org/\">creds</a> and <a href=\"mailto:a@b.co\">mail</a> and <a href=\"data:text/html,x\">data</a> and <a href=\"/boards/x\">relative</a>.</p>\n<p><a href=\"https://example.com/auto\">https://example.com/auto</a> and <a href=\"mailto:a@b.co\">a@b.co</a> and https://example.com/bare and www.example.com.</p>\n<p><a href=\"https://example.org/ref\" title=\"Ref title\">Ref link</a> and <a href=\"https://example.org/c\">collapsed</a> and <a href=\"https://example.org/ref\" title=\"Ref title\">guide</a>.</p>\n<p><a href=\"https://example.org/b\"><strong>Bold</strong> link</a></p>\n"
+  },
+  {
+    "name": "images become media references",
+    "source": "![Diagram](https://x.invalid/d.png?a=1&b=2) and ![Shot *one*](./screen.png \"title\") and ![](board-media:file-1).\n\n[![Linked](pic.png)](https://example.org/l)\n\n![Ref image][pic]\n\n[pic]: diagrams/flow.png",
+    "html": "<p><span data-media-ref=\"https://x.invalid/d.png?a=1&amp;b=2\">Diagram</span> and <span data-media-ref=\"./screen.png\">Shot <em>one</em></span> and <span data-media-ref=\"board-media:file-1\"></span>.</p>\n<p><a href=\"https://example.org/l\"><span data-media-ref=\"pic.png\">Linked</span></a></p>\n<p><span data-media-ref=\"diagrams/flow.png\">Ref image</span></p>\n"
+  },
+  {
+    "name": "breaks, escapes and entities",
+    "source": "line one  \nline two\\\nline three\nsoft line\n\n\\*not emphasis\\* \\# not heading \\[not link\\]\n\n&copy; &amp; &lt;b&gt; &#35; &nbsp;end",
+    "html": "<p>line one<br />\nline two<br />\nline three\nsoft line</p>\n<p>*not emphasis* # not heading [not link]</p>\n<p>© &amp; &lt;b&gt; #  end</p>\n"
+  },
+  {
+    "name": "footnotes and autolink literals stay off",
+    "source": "Text with a note[^1] and https://example.com/plain.\n\n[^1]: The note.",
+    "html": "<p>Text with a note[^1] and https://example.com/plain.</p>\n<p>[^1]: The note.</p>\n"
+  },
+  {
+    "name": "mixed blocks",
+    "source": "# Title\n\nA *soft* `code` line\n\n- one\n- two\n\n> quoted\n> - list in quote\n\n```\nraw <b>\n```\n\n1. step\n\n   ```sh\n   run\n   ```\n2. next",
+    "html": "<h1>Title</h1>\n<p>A <em>soft</em> <code>code</code> line</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n<blockquote>\n<p>quoted</p>\n<ul>\n<li>list in quote</li>\n</ul>\n</blockquote>\n<pre><code>raw &lt;b&gt;\n</code></pre>\n<ol>\n<li>\n<p>step</p>\n<pre><code class=\"language-sh\">run\n</code></pre>\n</li>\n<li>\n<p>next</p>\n</li>\n</ol>\n"
+  }
+]
