@@ -4213,6 +4213,7 @@ fn with_native_writable_tool_result_runtime_and_home(
     assertions(&runtime, &faults);
 }
 
+mod missing_key_tests;
 mod replay_hardness_tests;
 
 use trogonai_harness_core::app::AppRuntimeComposition;
