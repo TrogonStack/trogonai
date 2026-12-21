@@ -3,7 +3,10 @@ mod constants;
 use self::constants::{CERTIFICATE_VARIABLES, DEFAULT_TIMEOUT, SERVICE_NAME, TIMEOUT_VARIABLES};
 use anyhow::{Context as _, anyhow, ensure};
 use connectrpc::ConnectError;
-use opentelemetry::{KeyValue, global, metrics::Counter};
+use opentelemetry::{
+    KeyValue, global,
+    metrics::{Counter, Meter},
+};
 use opentelemetry_otlp::WithHttpConfig as _;
 use opentelemetry_sdk::{
     Resource,
@@ -16,10 +19,49 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_semconv::metric::{build_board_authentication_attempts, build_board_rpc_requests, build_board_tail_errors};
 
-static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_rpc_requests(&global::meter(SERVICE_NAME)));
-static AUTH: LazyLock<Counter<u64>> =
-    LazyLock::new(|| build_board_authentication_attempts(&global::meter(SERVICE_NAME)));
-static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_tail_errors(&global::meter(SERVICE_NAME)));
+/// The Board's registry counters.
+///
+/// Built from an explicit [`Meter`] so tests can bind the counters to a private meter provider
+/// instead of the process-global one, whose `LazyLock` in [`METRICS`] would otherwise capture the
+/// noop meter of whichever test touches a counter first.
+struct BoardMetrics {
+    rpc: Counter<u64>,
+    auth: Counter<u64>,
+    tail: Counter<u64>,
+}
+
+impl BoardMetrics {
+    fn from_meter(meter: &Meter) -> Self {
+        Self {
+            rpc: build_board_rpc_requests(meter),
+            auth: build_board_authentication_attempts(meter),
+            tail: build_board_tail_errors(meter),
+        }
+    }
+
+    fn record_rpc<T>(&self, operation: &'static str, result: &Result<T, ConnectError>) {
+        let outcome = outcome(result);
+        self.rpc.add(
+            1,
+            &[KeyValue::new(OPERATION, operation), KeyValue::new(OUTCOME, outcome)],
+        );
+        tracing::info!(target: "board", operation, outcome, "Board RPC completed");
+    }
+
+    fn record_authentication<T>(&self, result: &Result<T, ConnectError>) {
+        let outcome = outcome(result);
+        self.auth.add(1, &[KeyValue::new(OUTCOME, outcome)]);
+        tracing::debug!(target: "board", outcome, "Board authentication completed");
+    }
+
+    fn record_tail_error(&self, error: &ConnectError) {
+        let outcome = error.code.as_str();
+        self.tail.add(1, &[KeyValue::new(OUTCOME, outcome)]);
+        tracing::info!(target: "board", outcome, "Board tail terminated");
+    }
+}
+
+static METRICS: LazyLock<BoardMetrics> = LazyLock::new(|| BoardMetrics::from_meter(&global::meter(SERVICE_NAME)));
 
 pub fn init_metrics() -> anyhow::Result<Option<SdkMeterProvider>> {
     init_metrics_with_env(&SystemEnv)
@@ -107,27 +149,18 @@ pub(crate) async fn rpc<T>(
     future: impl Future<Output = Result<T, ConnectError>>,
 ) -> Result<T, ConnectError> {
     let result = future.await;
-    let outcome = outcome(&result);
-    RPC.add(
-        1,
-        &[KeyValue::new(OPERATION, operation), KeyValue::new(OUTCOME, outcome)],
-    );
-    tracing::info!(target: "board", operation, outcome, "Board RPC completed");
+    METRICS.record_rpc(operation, &result);
     result
 }
 
 pub(crate) async fn authenticate<T>(future: impl Future<Output = Result<T, ConnectError>>) -> Result<T, ConnectError> {
     let result = future.await;
-    let outcome = outcome(&result);
-    AUTH.add(1, &[KeyValue::new(OUTCOME, outcome)]);
-    tracing::debug!(target: "board", outcome, "Board authentication completed");
+    METRICS.record_authentication(&result);
     result
 }
 
 pub(crate) fn tail_error(error: &ConnectError) {
-    let outcome = error.code.as_str();
-    TAIL.add(1, &[KeyValue::new(OUTCOME, outcome)]);
-    tracing::info!(target: "board", outcome, "Board tail terminated");
+    METRICS.record_tail_error(error);
 }
 
 #[cfg(test)]
