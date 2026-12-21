@@ -5382,6 +5382,47 @@ fn a_finished_turn_save_failure_closes_the_native_worker_queue() {
 }
 
 #[test]
+fn a_poisoned_turn_queue_lock_is_recorded_when_settling_finished_prompts() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        runtime.park_turn_writable();
+        let route = PromptRoute {
+            model: ModelId::new(DEFAULT_MODEL).expect("the test model is valid"),
+            authorization: trogonai_harness_types::ProviderAuthorization::HostManaged,
+            credential_source: None,
+        };
+        let permission = trogonai_harness_agent::prompt_queue::PermissionSnapshot {
+            mode: PermissionMode::Ask,
+        };
+        let queued = QueuedPrompt::new("settle with a poisoned queue lock", route, permission);
+        let turn = HistoryTurn::Assistant(Box::new(trogonai_harness_types::AssistantHistoryTurn::new(
+            trogonai_harness_types::UserTurn::new("original request"),
+            "the answer is never settled",
+        )));
+        {
+            let mut worker = runtime.worker.lock().unwrap();
+            worker
+                .enqueue_prompt(queued, &runtime.tracer)
+                .expect("the turn is admitted");
+            let taken = worker.try_take_next_prompt(&runtime.tracer).expect("the turn starts");
+            let mut finished = FinishedPrompt::new(turn);
+            finished.queued_turn_id = Some(taken.turn_id);
+            worker.push_event(WorkerEvent::FinishPrompt(Box::new(finished)));
+        }
+        // Poison the turn queue lock, so settling cannot resolve the completion owner.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = runtime.durable_queue.lock().unwrap();
+            panic!("poison the turn queue lock");
+        }));
+
+        runtime.owned_turn_runtime().settle_accepted_completions();
+
+        let failure = AppRuntimeComposition::take_shutdown_failure(runtime)
+            .expect("a settle failure the poisoned queue lock caused is recorded");
+        assert!(failure.contains("turn queue lock poisoned"));
+    });
+}
+
+#[test]
 fn shutdown_revokes_callbacks_retained_by_an_unfinished_turn() {
     with_native_writable_tool_result_runtime(|runtime| {
         let live = runtime.live_turn_state();

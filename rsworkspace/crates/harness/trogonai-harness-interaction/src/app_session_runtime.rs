@@ -1113,8 +1113,13 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     ///
     /// The record is dropped once every owed turn is written, so a session that
     /// recovered its refused turns shuts down cleanly. A refusal whose turn is not
-    /// retained is recorded with [`Self::record_shutdown_failure`] instead.
+    /// retained is recorded with [`Self::record_shutdown_failure`] instead, and a
+    /// failure that recovery cannot fix is never replaced by this one: a tail that
+    /// is never written is recorded again when closing fails to write it.
     pub fn record_refused_save_failure(&mut self, reason: impl Into<String>) {
+        if !self.refused_save_failure && self.shutdown_failure.is_some() {
+            return;
+        }
         self.shutdown_failure = Some(reason.into());
         self.refused_save_failure = true;
     }

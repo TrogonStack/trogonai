@@ -1281,6 +1281,70 @@ fn an_unrelated_shutdown_failure_survives_a_recovered_refusal() {
 }
 
 #[test]
+fn a_recoverable_refusal_never_replaces_an_unrecoverable_failure() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(
+        &mut persistence,
+        durable_session("unrecoverable-first"),
+        &harness.host(),
+    );
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &SessionLogOptions::default(),
+                &harness.host(),
+            ))
+        };
+
+    // A definite refusal is recorded as one that writing the kept turn recovers.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+
+    // A failure that recovery cannot fix replaces it and stays recorded.
+    persistence.record_shutdown_failure("durable queue confirmation failed");
+
+    // A later definite refusal must not make that failure recoverable again.
+    home.faults().fail_file_sync_at(1);
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("a second definite refusal degrades after rendering");
+    assert!(matches!(
+        second,
+        HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
+    ));
+    assert!(persistence.shutdown_failure.is_some());
+
+    // Storage heals; the next append writes every kept turn, in order, and recovers.
+    home.faults().heal();
+    let third = append(&mut runtime, &mut persistence, &finished("third", "three"), 11)
+        .expect("the refused turns and the next one are saved");
+    assert_eq!(third, HistoryAppendOutcome::Committed);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 3);
+    assert_eq!(
+        persistence.take_shutdown_failure().as_deref(),
+        Some("durable queue confirmation failed"),
+        "a failure recovery cannot fix is never replaced by a recoverable one"
+    );
+}
+
+#[test]
 fn refused_turns_are_retried_in_order_across_later_appends() {
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);

@@ -653,7 +653,7 @@ impl NativeTurnRuntime {
 }
 
 impl NativeTurnRuntime {
-    fn settle_accepted_completions(&self) {
+    pub(super) fn settle_accepted_completions(&self) {
         self.discard_pending_authorities();
         self.park_turn_writable();
         let parked = self
@@ -680,11 +680,14 @@ impl NativeTurnRuntime {
     }
 
     fn settle_accepted_completion(&self, finished: FinishedPrompt) -> Result<(), String> {
-        let accepted = finished
+        let accepted = match finished
             .queued_turn_id
             .map(|turn| self.accepted_completion_owner(turn))
-            .transpose()?
-            .flatten();
+            .transpose()
+        {
+            Ok(accepted) => accepted.flatten(),
+            Err(error) => return Err(self.settle_failed(SettleFailure::Failed(error))),
+        };
         self.settle_completion_with_owner(finished, accepted, None)
     }
 
@@ -694,18 +697,26 @@ impl NativeTurnRuntime {
         accepted: Option<native_turn_queue::AcceptedCompletionOwner>,
         authority: Option<NativePromptAuthority>,
     ) -> Result<(), String> {
-        // A refused save is recorded by the interaction layer and cleared when its
-        // kept turn is written; every other failure stays recorded for shutdown.
         match self.settle_completion(finished, accepted, authority) {
-            Err(SettleFailure::SaveRefused(message)) => Err(message),
-            Err(SettleFailure::Failed(message)) => {
+            Err(failure) => Err(self.settle_failed(failure)),
+            Ok(()) => Ok(()),
+        }
+    }
+
+    /// Records a settle failure that is not a refused save, and returns its message.
+    ///
+    /// A refused save is recorded by the interaction layer and cleared when its
+    /// kept turn is written, so settling must not record it again.
+    fn settle_failed(&self, failure: SettleFailure) -> String {
+        match failure {
+            SettleFailure::Failed(message) => {
                 self.session_persistence
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .record_shutdown_failure(message.clone());
-                Err(message)
+                message
             }
-            Ok(()) => Ok(()),
+            SettleFailure::SaveRefused(message) => message,
         }
     }
 
