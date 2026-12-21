@@ -371,7 +371,7 @@ async fn a_finished_exec_with_a_surviving_descendant_cannot_claim_a_term_stop() 
     assert_eq!(
         world
             .provider
-            .stop_command_for_lease(&lease, &execution, Duration::from_secs(5))
+            .stop_command_for_lease(&lease, &execution, Duration::from_millis(200))
             .await,
         Some(StopCommandResponse::Stopped {
             signal: StopSignal::Kill

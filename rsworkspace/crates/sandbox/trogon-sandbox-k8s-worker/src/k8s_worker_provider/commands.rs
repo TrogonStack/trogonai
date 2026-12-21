@@ -242,30 +242,49 @@ impl K8sWorkerProvider {
         let sandbox_id = self.sandbox_for_lease(lease_id).await?;
         let marker = execution_marker(execution_id);
         let mut tracked: Vec<ProcessIdentity> = Vec::new();
+        let mut skip_grace = false;
         match self
             .signal_command(lease_id, execution_id, UnixSignal::Term, &mut tracked)
             .await?
         {
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
             SignalOutcome::AlreadyCompleted => {
-                // The exec ended, but a descendant can outlive it; only an
-                // empty family makes this an already-completed stop.
-                return Some(
-                    match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
-                        Some(alive) if alive.is_empty() => StopOutcome::AlreadyCompleted,
-                        Some(_) | None => StopOutcome::StillRunning,
-                    },
-                );
+                // The exec ended, but a descendant can outlive it. An empty
+                // family confirms the stop; a live one is SIGKILLed rather
+                // than merely denied.
+                match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
+                    Some(alive) if alive.is_empty() => return Some(StopOutcome::AlreadyCompleted),
+                    Some(alive) => {
+                        tracked = alive;
+                        skip_grace = true;
+                    }
+                    None => return Some(StopOutcome::StillRunning),
+                }
             }
             // A TERM scan that leaves survivors is not a confirmed stop: the
             // grace period and the SIGKILL scan decide, with the survivors tracked.
             SignalOutcome::Signaled | SignalOutcome::Unconfirmed => {}
         }
-        if self.wait_finished(lease_id, execution_id, grace).await {
-            match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
-                Some(alive) if alive.is_empty() => return Some(StopOutcome::Stopped(StopSignal::Term)),
-                Some(alive) => tracked = alive,
-                None => {}
+        if !skip_grace {
+            // The exec and its family get the whole grace period: the exec can
+            // end while a descendant is still shutting down.
+            let deadline = tokio::time::Instant::now() + grace;
+            let mut pause = STOP_POLL_INTERVAL;
+            loop {
+                if self.executions.status(lease_id, execution_id).await != ExecutionStatus::Running {
+                    match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
+                        Some(alive) if alive.is_empty() => {
+                            return Some(StopOutcome::Stopped(StopSignal::Term));
+                        }
+                        Some(alive) => tracked = alive,
+                        None => {}
+                    }
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(Duration::from_secs(1));
             }
         }
         // Escalate to SIGKILL for the whole marker family, whether or not
@@ -281,9 +300,16 @@ impl K8sWorkerProvider {
         };
         match killed {
             SignalOutcome::Signaled => {}
-            // The family ended between the two signals, which still counts
-            // as ended by the grace-period SIGTERM.
-            SignalOutcome::AlreadyCompleted => return Some(StopOutcome::Stopped(StopSignal::Term)),
+            // Nothing matched the kill scan: the family is gone, and the stop
+            // counts as ended by the grace-period SIGTERM once the exec
+            // itself has settled too.
+            SignalOutcome::AlreadyCompleted => {
+                return Some(if self.wait_finished(lease_id, execution_id, STOP_KILL_SETTLE).await {
+                    StopOutcome::Stopped(StopSignal::Term)
+                } else {
+                    StopOutcome::StillRunning
+                });
+            }
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
             SignalOutcome::Unconfirmed => return Some(StopOutcome::StillRunning),
         }
