@@ -17,14 +17,20 @@ use trogonai_harness_workspace::MAX_PATH_BYTES;
 /// Mints an identifier for a conversation session nobody has named yet.
 ///
 /// Nine random bytes, URL-safe base64 without padding: twelve characters that
-/// are one path component and say nothing about the wall clock. The `clock`
-/// argument is kept so existing callers still compile; the pin no longer reads
-/// it when minting.
+/// are one path component and say nothing about the wall clock. A draw that
+/// would start with `-` is drawn again, so no command line reads the id as a
+/// flag. The `clock` argument is kept so existing callers still compile; the
+/// pin no longer reads it when minting.
 #[must_use]
 pub fn generate_session_id(_clock: &dyn trogonai_harness_host::Clock, entropy: &dyn Entropy) -> SessionId {
     let mut random = [0u8; SESSION_ID_RANDOM_BYTES];
-    entropy.fill(&mut random);
-    let minted = encode_url_safe_no_pad(&random);
+    let minted = loop {
+        entropy.fill(&mut random);
+        let minted = encode_url_safe_no_pad(&random);
+        if !minted.starts_with('-') {
+            break minted;
+        }
+    };
     debug_assert_eq!(minted.len(), 12);
     minted_session_id(minted)
 }
@@ -49,15 +55,22 @@ pub fn generate_terminal_session_id(entropy: &dyn Entropy) -> SessionId {
 /// anything pointed at it, leaves that copy under a name the next recovery of the same session
 /// works out again, finds, and takes up rather than minting another. It is the same twelve
 /// characters a minted name has, drawn from a digest instead of from entropy, so sessions written
-/// before this kept loading unchanged.
+/// before this kept loading unchanged. A digest whose name would start with `-` is hashed again
+/// until it does not, so every name that never started with one is the name it always was.
 #[must_use]
 pub(crate) fn recovered_session_id(source: &SessionId, attempt: u8) -> SessionId {
-    let digest = Sha256::new()
+    let mut digest = Sha256::new()
         .chain_update(b"trogonai recovered session\0")
         .chain_update(source.as_str().as_bytes())
         .chain_update([attempt])
         .finalize();
-    minted_session_id(encode_url_safe_no_pad(&digest[..SESSION_ID_RANDOM_BYTES]))
+    loop {
+        let derived = encode_url_safe_no_pad(&digest[..SESSION_ID_RANDOM_BYTES]);
+        if !derived.starts_with('-') {
+            return minted_session_id(derived);
+        }
+        digest = Sha256::digest(digest);
+    }
 }
 
 /// A freshly minted identifier as a session id.

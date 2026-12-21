@@ -2,24 +2,29 @@
 
 use super::super::UnavailableSearchProvider;
 use super::{
-    ChatUrl, Credential, DEFAULT_MODEL, ModelId, NativeGatewaySearchProvider, SearchWorker, WorkerConfig, WorkerStream,
-    WorkerTurn, register_native_web_tools, register_native_web_tools_fetching,
+    ChatUrl, Credential, DEFAULT_MODEL, HostLookup, ModelId, NativeDnsResolver, NativeGatewaySearchProvider,
+    SearchWorker, WorkerConfig, WorkerStream, WorkerTurn, register_native_web_tools,
+    register_native_web_tools_fetching,
 };
 use crate::http_capture::ObservedHttpTransport as NativeHttpTransport;
 use async_trait::async_trait;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use trogonai_harness_contracts::{PermissionMode, Tool, ToolContext, ToolError};
 use trogonai_harness_host::CancelToken;
-use trogonai_harness_host::memory::{MemoryFileSystem, ScriptedReply, ScriptedTransport, memory_host};
+use trogonai_harness_host::memory::{
+    FixedClock, FixedTimer, MemoryFileSystem, ScriptedReply, ScriptedTransport, memory_host,
+};
 use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_host_native::{BlockingTimer, SystemClock};
 use trogonai_harness_tooling::{
     Progress, ProviderRequest, ProviderResponse, ResultItem, SearchBackendId, SearchBlock, SearchBudget,
     SearchProvider, SearchProviderError, Source, WebSearchPolicy, default_policy,
 };
 use trogonai_harness_tools::builtin_tools::builtin_registry;
 use trogonai_harness_tools::http_fetch::{
-    AddressResolver, ConnectorResponse, FetchOptions, PinnedConnector, PinnedTarget, TransportFailureError,
+    AddressResolver, ConnectorResponse, Deadline, FetchOptions, PinnedConnector, PinnedTarget, TransportFailureError,
 };
 use trogonai_harness_tools::web_fetch::FetchTransport;
 use trogonai_harness_types::{HttpStatus, SessionId, ToolCallId, ToolName, ToolUsage};
@@ -31,6 +36,8 @@ fn native_web_tools_join_the_builtin_registry() {
         &mut registry,
         Arc::new(UnavailableSearchProvider::default()),
         Arc::new(Tracer::disabled()),
+        Arc::new(FixedClock::new()),
+        Arc::new(FixedTimer::default()),
     );
     let names: Vec<_> = registry.tools().map(|tool| tool.spec().name.as_str()).collect();
     assert!(names.contains(&"web_search"));
@@ -209,7 +216,13 @@ fn a_native_search_dispatches_against_a_controlled_provider() {
         }),
     }));
     let mut registry = builtin_registry("/managed/skills");
-    register_native_web_tools(&mut registry, search, Arc::new(Tracer::disabled()));
+    register_native_web_tools(
+        &mut registry,
+        search,
+        Arc::new(Tracer::disabled()),
+        Arc::new(FixedClock::new()),
+        Arc::new(FixedTimer::default()),
+    );
     let tool = registry_tool(&registry, "web_search");
     let outcome =
         futures_executor::block_on(tool.call(serde_json::json!({"query": "zig allocators"}), &tool_context()))
@@ -232,7 +245,13 @@ fn a_native_search_dispatches_against_a_controlled_provider() {
 fn a_native_search_dispatch_failure_reaches_the_caller_as_a_tool_error() {
     let search = ScriptedSearch::answering(Err(SearchProviderError::Backend(String::from("exa returned 503"))));
     let mut registry = builtin_registry("/managed/skills");
-    register_native_web_tools(&mut registry, search, Arc::new(Tracer::disabled()));
+    register_native_web_tools(
+        &mut registry,
+        search,
+        Arc::new(Tracer::disabled()),
+        Arc::new(FixedClock::new()),
+        Arc::new(FixedTimer::default()),
+    );
     let tool = registry_tool(&registry, "web_search");
     let error = futures_executor::block_on(tool.call(serde_json::json!({"query": "zig allocators"}), &tool_context()))
         .expect_err("a controlled provider failure must not be reported as a success");
@@ -302,5 +321,98 @@ fn a_native_fetch_dispatch_failure_reaches_the_caller_as_a_tool_error() {
     assert!(
         body.contains("ConnectionRefused"),
         "the failure body must carry the transport's own words: {body}"
+    );
+}
+
+/// A lookup that holds its thread the way a hung `getaddrinfo` does.
+///
+/// It says when it has started and then waits for its release, giving up on
+/// its own after a few seconds so a resolver that waits on it inline still
+/// finishes, with an answer that came too late.
+fn hung_lookup() -> (HostLookup, futures_channel::oneshot::Receiver<()>, mpsc::Sender<()>) {
+    let (started, lookup_started) = futures_channel::oneshot::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let started = Mutex::new(Some(started));
+    let released = Mutex::new(released);
+    let lookup: HostLookup = Arc::new(move |_target: &str| {
+        if let Some(started) = started.lock().expect("the start signal is not poisoned").take() {
+            let _ = started.send(());
+        }
+        let _ = released
+            .lock()
+            .expect("the release is not poisoned")
+            .recv_timeout(Duration::from_secs(3));
+        Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+    });
+    (lookup, lookup_started, release)
+}
+
+/// A cancelled fetch stops waiting on a name lookup that never answers.
+///
+/// The lookup runs off the caller's executor, so the cancellation, which
+/// shares that executor, is seen while the lookup still hangs.
+#[test]
+fn a_hung_name_lookup_ends_when_the_fetch_is_cancelled() {
+    let (lookup, lookup_started, release) = hung_lookup();
+    let resolver = NativeDnsResolver {
+        lookup,
+        clock: Arc::new(SystemClock::new()),
+        timer: Arc::new(BlockingTimer),
+    };
+    let cancel = CancelToken::new();
+    let options = FetchOptions {
+        cancel: Some(cancel.clone()),
+        ..FetchOptions::default()
+    };
+    let (resolved, ()) = futures_executor::block_on(futures_util::future::join(
+        resolver.resolve("example.com", 443, &options),
+        async {
+            let _ = lookup_started.await;
+            cancel.cancel();
+        },
+    ));
+    drop(release);
+    assert_eq!(resolved, Err(TransportFailureError::Cancelled));
+}
+
+/// A name lookup that never answers gives up once the fetch's deadline passes.
+#[test]
+fn a_hung_name_lookup_ends_when_the_fetch_deadline_passes() {
+    let (lookup, _lookup_started, release) = hung_lookup();
+    let clock = Arc::new(SystemClock::new());
+    let options = FetchOptions {
+        deadline: Some(Deadline::after(clock.as_ref(), Duration::from_millis(20))),
+        ..FetchOptions::default()
+    };
+    let resolver = NativeDnsResolver {
+        lookup,
+        clock,
+        timer: Arc::new(BlockingTimer),
+    };
+    let resolved = futures_executor::block_on(resolver.resolve("example.com", 443, &options));
+    drop(release);
+    assert_eq!(resolved, Err(TransportFailureError::Timeout));
+}
+
+/// Only the public addresses a lookup answers reach the fetch, and an answer
+/// with none of them is a failure.
+#[test]
+fn a_name_lookup_keeps_only_public_addresses() {
+    let resolve = |answer: Vec<IpAddr>| {
+        let resolver = NativeDnsResolver {
+            lookup: Arc::new(move |_target: &str| Ok(answer.clone())),
+            clock: Arc::new(SystemClock::new()),
+            timer: Arc::new(BlockingTimer),
+        };
+        futures_executor::block_on(resolver.resolve("example.com", 443, &FetchOptions::default()))
+    };
+    let public = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34));
+    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    assert_eq!(resolve(vec![loopback, public]), Ok(vec![public]));
+    assert_eq!(
+        resolve(vec![loopback]),
+        Err(TransportFailureError::Network(
+            "the name did not resolve to a public address".to_owned()
+        ))
     );
 }
