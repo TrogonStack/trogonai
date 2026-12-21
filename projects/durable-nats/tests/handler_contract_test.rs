@@ -1778,3 +1778,102 @@ handler_contracts! {
         );
     }
 }
+
+fn journal_get(state: &mut OriginState, data: JsonValue) -> Vec<u8> {
+    let req = RawRequest {
+        kind: "promise.get".into(),
+        head: make_head("journal"),
+        data: RawValue::from_string(data.to_string()).unwrap(),
+    };
+    dispatch(state, &req, None, None, NOW, false).unwrap()
+}
+
+#[test]
+fn journal_get_reads_numeric_siblings_up_to_the_first_gap() {
+    let mut state = fresh_state();
+    for (id, status) in [
+        ("root/inner/9", "resolved"),
+        ("root/inner/10", "pending"),
+        ("root/inner/11", "rejected"),
+        ("root/inner/13", "resolved"),
+        ("root/inner/09", "resolved"),
+        ("root/inner/9/0", "resolved"),
+    ] {
+        insert_promise(&mut state, id, status, HashMap::new(), NOW + 1000);
+    }
+    let reply = parse_response(&journal_get(
+        &mut state,
+        json!({"id":"root/inner/9","journalLimit":32}),
+    ));
+    assert_eq!(reply["data"]["promise"]["id"], "root/inner/9");
+    let tail = reply["data"]["journalTail"].as_array().unwrap();
+    assert_eq!(tail.len(), 2);
+    for (entry, id) in tail.iter().zip(["root/inner/10", "root/inner/11"]) {
+        let single = parse_response(&journal_get(&mut state, json!({"id":id})));
+        assert_eq!(entry, &single["data"]["promise"]);
+    }
+    assert_eq!(
+        status_from_bytes(&journal_get(
+            &mut state,
+            json!({"id":"root/inner/12","journalLimit":32})
+        )),
+        404
+    );
+    for id in ["root/inner/09", "root/inner/11"] {
+        let single = journal_get(&mut state, json!({"id":id}));
+        assert_eq!(
+            journal_get(&mut state, json!({"id":id,"journalLimit":32})),
+            single
+        );
+    }
+}
+
+#[test]
+fn journal_get_respects_count_and_encoded_size_limits() {
+    let mut state = fresh_state();
+    for i in 0..33 {
+        insert_promise(
+            &mut state,
+            &format!("root/{i}"),
+            "resolved",
+            HashMap::new(),
+            NOW + 1000,
+        );
+    }
+    let ordinary = journal_get(&mut state, json!({"id":"root/0"}));
+    for limit in [0, 1] {
+        assert_eq!(
+            journal_get(&mut state, json!({"id":"root/0","journalLimit":limit})),
+            ordinary
+        );
+    }
+    let page = json!({"id":"root/0","journalLimit":32});
+    assert_eq!(
+        parse_response(&journal_get(&mut state, page.clone()))["data"]["journalTail"]
+            .as_array()
+            .unwrap()
+            .len(),
+        31
+    );
+    for bad in [json!(33), json!(-1), json!("32"), json!(1.5)] {
+        assert_eq!(
+            status_from_bytes(&journal_get(
+                &mut state,
+                json!({"id":"root/0","journalLimit":bad})
+            )),
+            400
+        );
+    }
+    state.promises.get_mut("root/2").unwrap().value.data = Some("a".repeat(128 * 1024));
+    let short = journal_get(&mut state, page);
+    assert!(short.len() <= 128 * 1024);
+    assert_eq!(
+        parse_response(&short)["data"]["journalTail"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let large = journal_get(&mut state, json!({"id":"root/2","journalLimit":32}));
+    assert_eq!(large, journal_get(&mut state, json!({"id":"root/2"})));
+}

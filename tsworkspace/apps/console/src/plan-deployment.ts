@@ -12,12 +12,6 @@ export const deploymentSchema = z.strictObject({
     .refine((name) => name === name.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)),
 });
 
-// The request selector appears in a local shell command. Validate it at both web boundaries.
-export const lockedPlanSchema = z.strictObject({
-  state: z.literal('locked'),
-  requestId: z.string().regex(/^[0-9a-f]{24}$/),
-});
-
 export type PlanDeployment = z.infer<typeof deploymentSchema>;
 
 export function deploymentKey({ organization, environment }: PlanDeployment) {

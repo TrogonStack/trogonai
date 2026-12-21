@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { deploymentSchema, lockedPlanSchema } from '../../plan-deployment';
+import { deploymentSchema } from '../../plan-deployment';
 import { sessionFetch } from './directory';
 
 export type ChatGPTSlot = 'personal' | 'work';
@@ -100,7 +100,6 @@ const history = z
 export type PlanTrace = z.infer<typeof history>[number];
 
 const status = z.discriminatedUnion('state', [
-  lockedPlanSchema.extend({ deployment: deploymentSchema }),
   z.strictObject({
     state: z.literal('available'),
     deployment: deploymentSchema,
