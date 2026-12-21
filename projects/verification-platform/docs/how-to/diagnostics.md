@@ -10,7 +10,7 @@ python3 -B projects/verification-platform/diagnostics.py --store "$STORE" --json
   jq '.producers[] | {producer, status, receipt, changed, blocked}'
 ```
 
-The report covers every producer registered by the [evidence runner](../../evidence.py). The [catalog](../../catalog.json) also describes commands that have no receipt adapter. The report excludes those commands.
+The report covers every producer registered by the [evidence runner](../../evidence.py). Checks in the [catalog](../../catalog.json) without a receipt adapter appear separately in `catalog_matches` when you select a matching file with `--changed`.
 
 | Status | Meaning | What to do |
 | --- | --- | --- |
@@ -34,6 +34,16 @@ python3 -B projects/verification-platform/diagnostics.py --store "$STORE" --json
 ```
 
 `affected` predicts which registered input lists intersect the selection. `changed` records differences that already exist. The hypothetical selection never changes receipt status. Both lists concern the direct files tracked by the evidence adapter. An empty intersection leaves indirect dependencies, generated sources, extraction settings, assumptions and deployed artifacts unresolved. Repeat the owner's freshness check for compiler-derived evidence. The command does not recompute a dependency graph or invalidate a published guarantee.
+
+For a check without a receipt adapter, match the launcher or a listed source file. For example, inspect the [proof funding and lease races](../../../hydro-verification/README.md#check-proof-funding-and-lease-races) from the repository root.
+
+```sh
+python3 -B projects/verification-platform/diagnostics.py --store "$STORE" --json \
+  --changed projects/hydro-verification/tests/proof_orders.rs |
+  jq '.catalog_matches[] | {id, command, local_only, affected}'
+```
+
+The result suggests `mise run verification:proof-orders` for local use. It carries no receipt or verdict. The Scheduler `hydro` receipt covers its own decision scenarios.
 
 ## Check local prerequisites separately
 

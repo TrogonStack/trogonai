@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [Run focused examples](../how-to/first-check.md)
 
-Use `python3 projects/verification-platform/catalog.py show ID` from the repository root. The [catalog](../../catalog.json) describes selected checks at source revision `52499916aae203d80fc5281db937e37be3625277`. The [CLI](../../catalog.py) derives the supported scopes, entrypoints and commands from a reviewed inventory. A tool filter includes mixed suites that also exercise other methods.
+Use `python3 projects/verification-platform/catalog.py show ID` from the repository root. The [catalog](../../catalog.json) describes checks in your checkout. The [CLI](../../catalog.py) derives the supported scopes, entrypoints and commands from a reviewed inventory. A tool filter includes mixed suites that also exercise other methods.
 
 | ID | Best question to ask | Inputs and limits |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Use `python3 projects/verification-platform/catalog.py show ID` from the reposit
 | `durable-nats-lean` | What do the settlement, clock and lease transitions imply? | [Lifecycle proof](../../../durable-nats/lean/README.md) checks hand-translated transitions, inventoried source hashes, axioms and mutation witnesses. Equivalence to the Rust implementation remains open. |
 | `durable-nats-tlc` | Can a delayed wake, stale read or repeated delivery break a modeled rule? | [Dedicated task](../../../../.config/mise/tasks/check/durable-nats-tlc) checks bounded protocols, required violations, witnesses and a specific trace against a Rust test. Preserve the named checks beyond the generic TLC launcher. |
 | `hydro` | Can another client's commands violate a scheduler rule? | [Local experiment](../../../hydro-verification/README.md) explores finite orderings in an isolated Rust project. Actual Decider calls run in the host assertion closure. Each decision and fold is serialized. |
+| `proof-orders` | Can competing requests overspend a proof budget or let an expired lease submit work? | [Local Hydro and Rust check](../../../hydro-verification/README.md#check-proof-funding-and-lease-races) pairs six funding orders with six expiry orders and replays every accepted event. It runs without JetStream and produces no Scheduler receipt. |
 
 ## CLI behavior
 

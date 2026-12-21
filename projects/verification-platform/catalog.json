@@ -110,7 +110,31 @@
     ],
     "guide": "docs/how-to/verify-scheduler-with-hydro.md",
     "requires": "Local only. The launcher rejects CI and GITHUB_ACTIONS. Uses the isolated Rust 1.98.1 toolchain.",
-    "controls": "Check typed rejections for missing schedules and duplicate creation, terminal removal, emitted events and replay.",
+    "controls": "Check typed rejections for missing schedules and duplicate creation, terminal removal, emitted events and replay. See proof-orders for proof funding and lease races.",
     "limits": "Finite serialized client orderings on one schedule. No broker, concurrency retry or crash coverage."
+  },
+  {
+    "id": "proof-orders",
+    "scopes": ["hydro-scenarios", "rust-tests"],
+    "sources": [
+      "projects/hydro-verification/.config/mise/lib/verify-proofs",
+      "projects/hydro-verification/.config/mise/config.toml",
+      "projects/hydro-verification/Cargo.toml",
+      "projects/hydro-verification/Cargo.lock",
+      "projects/hydro-verification/build.rs",
+      "projects/hydro-verification/src/lib.rs",
+      "projects/hydro-verification/tests/proof_orders.rs",
+      "rsworkspace/crates/verification/trogon-verification/tests/proof_orders.rs",
+      "rsworkspace/crates/verification/trogon-verification/src/proof.rs",
+      "rsworkspace/crates/verification/trogon-verification/src/proof/claim.rs",
+      "rsworkspace/crates/verification/trogon-verification/src/proof/claim/view.rs",
+      "rsworkspace/crates/verification/trogon-verification/src/proof/task.rs",
+      "rsworkspace/crates/verification/trogon-verification/src/proof/state.rs",
+      "rsworkspace/crates/verification/trogon-verification/src/proof/pending.rs"
+    ],
+    "guide": "projects/hydro-verification/README.md",
+    "requires": "Local only. Use mise with the pinned Hydro and workspace Rust toolchains. The launcher rejects CI and GITHUB_ACTIONS.",
+    "controls": "Require all six client orders exactly once. Check funding, lease expiry, stale timers, replacement generations and replay across all 36 paired histories.",
+    "limits": "Fixed client sequences against the Rust proof decisions. Excludes JetStream, dispatch and Scheduler evidence."
   }
 ]

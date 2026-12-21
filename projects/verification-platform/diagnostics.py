@@ -367,7 +367,8 @@ def report(store, changed=(), preflight=False):
     latest, truncated = newest(store)
     expected = pins()
     rows = []
-    for name, program in ev.programs().items():
+    programs = ev.programs()
+    for name, program in programs.items():
         row = describe(name, program, entries, selected)
         row["pins"] = {tool: expected.get(tool) for tool in required(program)}
         if truncated:
@@ -383,11 +384,24 @@ def report(store, changed=(), preflight=False):
                 truncated = True
     wanted = sorted({tool for row in rows for tool in row["pins"]})
     tools = [probe(name, expected.get(name)) for name in wanted] if preflight else []
+    matches = []
+    for name, entry in entries.items():
+        if name in programs:
+            continue
+        affected = selected.intersection(entry["sources"] + [entry["entrypoint"]])
+        if affected:
+            matches.append({
+                "id": name,
+                "command": entry["command"],
+                "local_only": entry["local_only"],
+                "affected": sorted(affected),
+            })
     return {
         "schema": 1,
         "advisory": True,
         "truncated": truncated,
         "producers": rows,
+        "catalog_matches": matches,
         "tools": tools,
     }
 

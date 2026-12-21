@@ -143,6 +143,30 @@ class Diagnostics(unittest.TestCase):
         )
         self.assertNotIn(str(self.store), result.stdout.decode())
 
+    def test_proof_order_changes_are_advisory_and_leave_scheduler_evidence_alone(self):
+        paths = [
+            ".config/mise/tasks/verification/proof-orders",
+            "projects/hydro-verification/tests/proof_orders.rs",
+            "rsworkspace/crates/verification/trogon-verification/tests/proof_orders.rs",
+        ]
+        with patch("subprocess.Popen") as launch:
+            report = diag.report(self.store, [*paths, paths[0], "unrelated.rs"])
+        launch.assert_not_called()
+        self.assertEqual(
+            report["catalog_matches"],
+            [{
+                "id": "proof-orders",
+                "command": "mise run verification:proof-orders",
+                "local_only": True,
+                "affected": paths,
+            }],
+        )
+        self.assertNotIn("proof-orders", {r["producer"] for r in report["producers"]})
+        scheduler = next(r for r in report["producers"] if r["producer"] == "hydro")
+        self.assertEqual(scheduler["affected"], [])
+        other = diag.report(self.store, ["projects/hydro-verification/tests/decisions.rs"])
+        self.assertEqual(other["catalog_matches"], [])
+
     def test_preflight_does_not_contact_remote_docker_or_install_tools(self):
         with (
             patch.dict(
