@@ -19,7 +19,7 @@ export const issueKeys = {
   metadata: (boardId: string) => sliceKey(boardId, 'metadata'),
   detail: (boardId: string, issueId: string) => sliceKey(boardId, 'detail', issueId),
   relationships: (boardId: string, issueId: string) => sliceKey(boardId, 'relationships', issueId),
-  thread: (boardId: string, issueId: string) => sliceKey(boardId, 'thread', issueId),
+  thread: (boardId: string, threadId: string) => sliceKey(boardId, 'thread', threadId),
   access: (boardId: string, channel: string) => sliceKey(boardId, 'access', channel),
   suggestions: (boardId: string, issueId: string) => sliceKey(boardId, 'suggestions', issueId),
   forms: (boardId: string) => sliceKey(boardId, 'forms'),
@@ -116,13 +116,14 @@ export function useRelationshipsQuery(boardId: string, issueId: string) {
   });
 }
 
-/** The discussion is the issue's thread; its first message is the issue body, the rest are comments. */
-export function useCommentsQuery(boardId: string, issueId: string) {
+/** The discussion is the issue's thread (`Issue.threadId`, not the issue ID); its first message is the issue body,
+ * the rest are comments. */
+export function useCommentsQuery(boardId: string, threadId: string) {
   const client = useBoardClient();
   return useQuery({
-    queryKey: issueKeys.thread(boardId, issueId),
-    queryFn: async ({ signal }) =>
-      (await client.getThread({ boardId, threadId: issueId }, { signal })).messages.slice(1),
+    queryKey: issueKeys.thread(boardId, threadId),
+    queryFn: async ({ signal }) => (await client.getThread({ boardId, threadId }, { signal })).messages.slice(1),
+    enabled: threadId !== '',
   });
 }
 

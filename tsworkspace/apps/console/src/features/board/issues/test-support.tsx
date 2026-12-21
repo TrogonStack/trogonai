@@ -42,6 +42,7 @@ export const issue = (
 ) =>
   create(board.IssueSchema, {
     id: `iss-${number}`,
+    threadId: `thr-${number}`,
     number,
     revision: 3n,
     title,

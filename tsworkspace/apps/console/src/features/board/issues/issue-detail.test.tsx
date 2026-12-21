@@ -40,15 +40,17 @@ const props = { boardId: 'brd', issueId: 'iss-7', onOpenIssue: vi.fn(), onBack: 
 describe('IssueDetail', () => {
   it('renders the description safely, lists comments and posts a reply', async () => {
     const writeMessage = vi.fn(async () => create(board.WriteResponseSchema, {}));
-    renderWithClient(<IssueDetail {...props} />, client({ writeMessage }));
+    const fake = client({ writeMessage });
+    renderWithClient(<IssueDetail {...props} />, fake);
     expect(await screen.findByRole('heading', { name: 'Seven' })).toBeInTheDocument();
     expect(document.querySelector('b')).toBeNull();
     expect(await screen.findByText('comment')).toBeInTheDocument();
+    expect(fake.getThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'thr-7' }), expect.anything());
     await userEvent.type(screen.getByLabelText('Comment'), 'thanks');
     await userEvent.click(screen.getByRole('button', { name: 'Post comment' }));
     await waitFor(() => expect(writeMessage).toHaveBeenCalled());
     const request = (writeMessage.mock.calls[0] as unknown[])[0] as board.WriteMessageRequest;
-    expect(request.threadId).toBe('iss-7');
+    expect(request.threadId).toBe('thr-7');
     expect(request.action.case).toBe('reply');
   });
 

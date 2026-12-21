@@ -237,19 +237,19 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
 function Comments({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   const client = useBoardClient();
   const queryClient = useQueryClient();
-  const comments = useCommentsQuery(boardId, issue.id);
+  const comments = useCommentsQuery(boardId, issue.threadId);
   const [text, setText] = useState('');
   const post = useMutation({
     mutationFn: () =>
       client.writeMessage({
         boardId,
-        threadId: issue.id,
+        threadId: issue.threadId,
         idempotencyKey: newId('comment'),
         action: { case: 'reply', value: create(board.ReplySchema, { content: { markdown: text } }) },
       }),
     onSuccess: () => {
       setText('');
-      void queryClient.invalidateQueries({ queryKey: issueKeys.thread(boardId, issue.id) });
+      void queryClient.invalidateQueries({ queryKey: issueKeys.thread(boardId, issue.threadId) });
     },
   });
   return (
