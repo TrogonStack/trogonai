@@ -1,10 +1,10 @@
 syntax = "proto3";
 
-package trogonai.verification.v1;
+package trogonai.verification.v1alpha1;
 
-import "trogonai/verification/v1/common.proto";
-import "trogonai/verification/v1/lifecycle.proto";
-import "trogonai/verification/v1/proof.proto";
+import "trogonai/verification/v1alpha1/common.proto";
+import "trogonai/verification/v1alpha1/lifecycle.proto";
+import "trogonai/verification/v1alpha1/proof.proto";
 
 message Command {
   string project = 1;
