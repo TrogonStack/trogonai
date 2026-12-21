@@ -9,6 +9,8 @@ mod constants;
 
 pub use constants::PROBE_SUBJECT_PREFIX;
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 
 /// The subject the worker running `task` on `board` answers probes on.
@@ -18,7 +20,6 @@ pub fn probe_subject(board: &str, task: &str) -> String {
 }
 
 fn hex(value: &str) -> String {
-    use std::fmt::Write as _;
     value
         .bytes()
         .fold(String::with_capacity(value.len() * 2), |mut out, byte| {
