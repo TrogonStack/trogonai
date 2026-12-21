@@ -24,6 +24,8 @@ pub enum TerminalOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume_from: Option<u64>,
     },
+    /// Replays an existing terminal on this lease. Never allocates a new process.
+    Attach { resume_from: Option<u64> },
     /// Writes bytes to the terminal's input. `data` is base64.
     Input { data: TerminalInput },
     /// Changes the terminal size.
