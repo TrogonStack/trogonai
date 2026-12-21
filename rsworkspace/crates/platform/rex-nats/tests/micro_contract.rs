@@ -21,7 +21,7 @@ use rex_nats::rex_client::{
 use rex_nats::service::{RexAdapterService, RexAdapterServiceConfig};
 use rex_nats::subjects::{AdapterMethod, BlockKey, HostAlias, SessionKey, SubjectTarget};
 use trogon_identity_types::SubjectPrincipal;
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 use trogonai_proto::google::rpc::{Code, ErrorInfo};
 use trogonai_proto::rex::v1::*;
@@ -304,7 +304,9 @@ async fn start_service(
         .serve(&client)
         .await
         .expect("serve");
-    client.flush().await.expect("flush");
+    confirm_subscribed(&client)
+        .await
+        .expect("confirm service subscriptions");
     (server, client, service)
 }
 
@@ -370,7 +372,7 @@ fn error_info(error: &ReplyServiceError) -> ErrorInfo {
 
 async fn assert_no_reply(client: &async_nats::Client, subject_name: String, reply: String, payload: Bytes) {
     let mut replies = client.subscribe(reply.clone()).await.expect("reply subscription");
-    client.flush().await.expect("flush");
+    confirm_subscribed(client).await.expect("confirm reply subscription");
     let mut headers = async_nats::HeaderMap::new();
     headers.insert("Content-Type", ContentType::Protobuf.header_value());
     client
