@@ -43,8 +43,10 @@ js_run_binary(
         # Pages link to repository files outside docs/, and the build fails on a link whose
         # target it cannot find.
         "//experiments:readmes",
+        "//rsworkspace/crates/board/board-server:terminal_md",
         "//rsworkspace:wit_readmes",
         "//rsworkspace/crates/platform/sandbox-command-supervisor:readme",
+        "//rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway:terminal_tools_source",
         "//rsworkspace/crates/provider/trogon-model-access:readme",
         "//rsworkspace/crates/provider/trogon-provider-gateway:readme",
         "//.github:release_please_config",

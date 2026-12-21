@@ -47,6 +47,8 @@ mod inspector_tests;
 mod issue_api_tests;
 #[path = "sdk/list_boards.rs"]
 mod list_boards_tests;
+#[path = "sdk/live_run_probe.rs"]
+mod live_run_probe_tests;
 #[path = "sdk/message_reactions.rs"]
 mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
