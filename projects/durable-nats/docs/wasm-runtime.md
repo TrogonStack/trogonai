@@ -143,7 +143,7 @@ For a paired comparison, build the baseline and changed engine with
 Build the worker example once with
 `cargo build --release --locked --example checkpoint_latency` in
 `runtimes/wasm-worker`. Run
-`DURABLE_NATS_BIN="$engine" target/release/examples/checkpoint_latency 1 "$round"`
+`DURABLE_NATS_E2E_BINARY="$engine" target/release/examples/checkpoint_latency 1 "$round"`
 from that directory with each engine's absolute path. The optional second
 argument selects the starting round. Use rounds 0, 1 and 2, running the
 baseline first in even rounds and the changed engine first in odd rounds.
@@ -403,7 +403,7 @@ Child runs (`child_runs_test`, in-process): for `rpc`, a first run that journals
 Against a real server, over both NATS and Connect-RPC, `live_child_runs_test` proves two workers in one group, where the guest worker does not register the called functions: a guest `rpc` delivered to the second worker, an `rpc` to a locally registered function that runs inline without a target, an `rpc` with several arguments, a detached start run by the second worker, a detached start of a locally registered function delivered and run, a detached handle awaited with no manual settle, and an external promise that a `PromiseClient` resolves and another that it rejects.
 
 The live tests use Docker by default and require a built server (`cargo build`
-in `projects/durable-nats`, or `DURABLE_NATS_BIN` pointing at a binary). They are
+in `projects/durable-nats`, or `DURABLE_NATS_E2E_BINARY` pointing at a binary). They are
 skipped by default. From `runtimes/wasm-worker`:
 
 ```sh
