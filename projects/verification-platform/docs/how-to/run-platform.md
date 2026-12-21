@@ -51,7 +51,7 @@ verification submit manage ../projects/verification-platform/examples/register.j
 verification submit manage ../projects/verification-platform/examples/register.json
 ```
 
-Both calls should return the same `ProjectRegistered` receipt, including its project position and broker sequence. The CLI converts diagnostic JSON into a [typed command](../../../../proto/trogonai/verification/v1/journal.proto). The server supplies the principal. Use a new command ID for changed intent. After a timeout, retry the unchanged command under the original grant. A refusal receipt is a final decision and causes the CLI to exit unsuccessfully.
+Both calls should return the same `ProjectRegistered` receipt, including its project position and broker sequence. The CLI converts diagnostic JSON into a [typed command](../../../../proto/trogonai/verification/v1alpha1/journal.proto). The server supplies the principal. Use a new command ID for changed intent. After a timeout, retry the unchanged command under the original grant. A refusal receipt is a final decision and causes the CLI to exit unsuccessfully.
 
 In the operator terminal, inspect the result and run a bounded work scan.
 
@@ -64,7 +64,7 @@ A new project has position one and no outstanding proof work. Inspection folds t
 
 ## Attach evidence and deliver work
 
-Stage a private file of up to 64 MiB with `verification --incarnation "$INCARNATION" stage "$FILE"`. The operator verifies the readback. Include the returned generation, digest and length together as one entry in the command's `pins` array. Use the digest as `SubmitWork.artifact` or the verifier's `RecordSupport.receipt` or `RecordRefutation.receipt`. Staging alone does not accept a claim. The [proof commands](../../../../proto/trogonai/verification/v1/proof.proto) and [worked submission](../tutorial/verification-task.md) describe the remaining inputs and reviewer roles.
+Stage a private file of up to 64 MiB with `verification --incarnation "$INCARNATION" stage "$FILE"`. The operator verifies the readback. Include the returned generation, digest and length together as one entry in the command's `pins` array. Use the digest as `SubmitWork.artifact` or the verifier's `RecordSupport.receipt` or `RecordRefutation.receipt`. Staging alone does not accept a claim. The [proof commands](../../../../proto/trogonai/verification/v1alpha1/proof.proto) and [worked submission](../tutorial/verification-task.md) describe the remaining inputs and reviewer roles.
 
 For a project with approved runtime work, select an existing operation ID from `inspect` and use a private existing directory for `TARGET_ROOT`. Keep that directory across retries. A newly registered project cannot run this command until the release has authorized an installation.
 
