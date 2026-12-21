@@ -14,7 +14,8 @@ on:
 
 concurrency:
   # Keyed by event too, so a merge to main cannot cancel the nightly Rust run.
-  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  # A rerun after merge can have the main ref. Keep the original PR group.
+  group: codeql-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   cancel-in-progress: true
 
 permissions:

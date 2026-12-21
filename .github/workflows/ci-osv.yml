@@ -16,7 +16,7 @@ on:
       - '**/osv-scanner.toml'
 
 concurrency:
-  group: ci-osv-${{ github.ref }}
+  group: ci-osv-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   cancel-in-progress: true
 
 permissions:
