@@ -5,6 +5,19 @@ use serde_json::json;
 use super::{MockSandboxBackend, TerminalCall, TerminalFault, locked};
 
 impl MockSandboxBackend {
+    pub(super) fn subscribe_output(
+        &self,
+        terminal_id: &trogon_sandbox_contract::TerminalId,
+        tx: trogon_sandbox_ws_gateway::EventSender,
+        stop: tokio_util::sync::CancellationToken,
+        completed: tokio::sync::oneshot::Sender<()>,
+    ) -> u64 {
+        let mut outputs = locked(&self.terminal_outputs);
+        let next = outputs.get(terminal_id.as_str()).map_or(1, |(_, _, _, next)| *next);
+        outputs.insert(terminal_id.as_str().to_string(), (tx, stop, completed, next));
+        next
+    }
+
     pub fn burst_terminal_output_on_close(&self) {
         self.terminal_close_burst.store(true, Ordering::SeqCst);
     }

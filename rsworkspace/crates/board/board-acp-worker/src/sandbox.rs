@@ -287,7 +287,9 @@ impl TaskSandbox {
             &runtime.meter,
             config,
         ));
-        let client = Arc::new(TaskClient::in_sandbox(runtime.settings.policy, lease.clone()));
+        let client = TaskClient::in_sandbox(runtime.settings.policy, lease.clone());
+        client.answer_live_probes(runtime.nats.clone());
+        let client = Arc::new(client);
         Ok(Self {
             lease,
             prefix,
