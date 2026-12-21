@@ -3298,9 +3298,48 @@ fn waits_for_active_prompt(method: AcpMethod, params: Option<&serde_json::Value>
         | AcpMethod::SessionLoad
         | AcpMethod::SessionResume
         | AcpMethod::SessionClose
+        | AcpMethod::SessionStatus
         | AcpMethod::LibtrogonaiNew
         | AcpMethod::LibtrogonaiWake => false,
     }
+}
+
+async fn session_status<Transport>(
+    state: &ServerState<Transport>,
+    msg: &Message,
+    backend: &dyn SessionBackend<Transport>,
+) -> Result<(), SessionBackendError> {
+    if !backend.session_methods().status {
+        return Err(SessionBackendError::Unsupported);
+    }
+    let Some(requested) = msg.params.as_ref().and_then(session_id).filter(|id| !id.is_empty()) else {
+        return invalid_params(state, msg, "Expected a sessionId");
+    };
+    if state.active_session_id() == Some(requested) {
+        let foreground = match state.connection.borrow().protocol_version {
+            ProtocolVersion::V1 => None,
+            ProtocolVersion::V2 => match &state.active_prompt {
+                Some(prompt) => prompt.lifecycle.foreground_state(),
+                None => Some(wire::v2::ForegroundState::Idle),
+            },
+        };
+        return write_response(state, msg, &wire::SessionStatus::Open { state: foreground }.response());
+    }
+    if let Ok(id) = trogonai_harness_types::SessionId::new(requested)
+        && backend.has_saved_session(state, &id).await
+    {
+        return write_response(state, msg, &wire::SessionStatus::Saved.response());
+    }
+    let error = RpcError {
+        code: error_code::RESOURCE_NOT_FOUND,
+        message: "Session not found".into(),
+        data: Some(ErrorData::SessionNotFound(requested.to_owned())),
+    };
+    state
+        .writer
+        .lock()
+        .write_error(msg.id.as_ref(), &error)
+        .map_err(SessionBackendError::Write)
 }
 
 /// `dispatch`: answers one request that expects a reply, routing to
@@ -3387,6 +3426,7 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
         AcpMethod::SessionResume => backend.resume_session(state, msg).await,
         AcpMethod::SessionClose => backend.close_session(state, msg).await,
         AcpMethod::SessionList => backend.list_sessions(state, msg).await,
+        AcpMethod::SessionStatus => session_status(state, msg, backend.as_ref()).await,
         AcpMethod::SessionRemove => backend.remove_session(state, msg).await,
         AcpMethod::SessionPrompt => {
             let version = state.connection.borrow().protocol_version;
