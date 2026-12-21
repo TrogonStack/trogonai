@@ -65,7 +65,7 @@ impl ConsoleIdentity {
         let oidc = Oidc::discover(issuer, client_id, origin, tenant, owner, ca_pem).await?;
         Ok(Self {
             oidc: Arc::new(oidc),
-            sessions: Sessions::default(),
+            sessions: Sessions::swept(),
         })
     }
 

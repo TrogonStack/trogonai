@@ -252,3 +252,73 @@ fn an_expired_session_releases_no_credential() {
     }
     assert!(sessions.credential(&active).is_none());
 }
+
+fn id(browser: &HeaderMap) -> SessionId {
+    let known = |browser| match browser {
+        Browser::Known(id) => Some(id),
+        Browser::New => None,
+    };
+    Browser::parse(browser).and_then(known).unwrap()
+}
+
+/// Two signed-in browsers: the first stays live, the second is abandoned and expires.
+fn live_and_abandoned(sessions: &Sessions) -> (HeaderMap, SessionId) {
+    let (_, pending) = exchange(sessions);
+    let live = headers(&establish(sessions, pending));
+    let (_, pending) = exchange(sessions);
+    let abandoned = id(&headers(&establish(sessions, pending)));
+    sessions.entries.lock().unwrap().get_mut(&abandoned).unwrap().deadline = Instant::now();
+    (live, abandoned)
+}
+
+fn held(sessions: &Sessions) -> Vec<SessionId> {
+    sessions.entries.lock().unwrap().keys().copied().collect()
+}
+
+#[test]
+fn any_session_operation_drops_other_expired_sessions_and_their_credentials() {
+    type Operation = fn(&Sessions, &HeaderMap);
+    let operations: [(&str, Operation); 6] = [
+        ("authenticate", |sessions, browser| drop(sessions.authenticate(browser))),
+        ("remaining", |sessions, browser| {
+            let _ = sessions.remaining(browser);
+        }),
+        ("binding", |sessions, browser| {
+            let _ = sessions.binding(browser);
+        }),
+        ("credential", |sessions, browser| drop(sessions.credential(browser))),
+        ("consume", |sessions, browser| drop(sessions.consume(browser, "state"))),
+        ("begin", |sessions, _| drop(sessions.begin(&HeaderMap::new()))),
+    ];
+    for (name, operation) in operations {
+        let sessions = Sessions::default();
+        let (live, abandoned) = live_and_abandoned(&sessions);
+        operation(&sessions, &live);
+        let held = held(&sessions);
+        assert!(!held.contains(&abandoned), "{name} kept an expired session");
+        assert!(held.contains(&id(&live)), "{name} dropped a live session");
+    }
+    let sessions = Sessions::default();
+    let (live, _) = live_and_abandoned(&sessions);
+    sessions.logout(&live);
+    assert!(held(&sessions).is_empty(), "logout kept an expired session");
+}
+
+#[tokio::test]
+async fn the_sweep_drops_expired_sessions_without_any_session_operation() {
+    let sessions = Sessions::swept_every(Duration::from_millis(5));
+    let (live, abandoned) = live_and_abandoned(&sessions);
+    let live = id(&live);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while held(&sessions).contains(&abandoned) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(held(&sessions) == [live], "the sweep removed only the expired session");
+
+    let entries = Arc::downgrade(&sessions.entries);
+    drop(sessions);
+    while entries.strong_count() != 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!sweep(&entries), "the sweep ends once the sessions are gone");
+}
