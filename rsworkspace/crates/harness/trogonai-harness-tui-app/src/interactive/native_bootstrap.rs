@@ -19,6 +19,7 @@ use trogonai_harness_core::app_session_runtime::{AppSessionRuntime, ResumeViewSu
 use trogonai_harness_core::background_task::BackgroundTask;
 use trogonai_harness_core::session_assembly::SessionAssemblyMcpServer;
 use trogonai_harness_host::terminal_window::TerminalStream;
+use trogonai_harness_host::trace_log;
 use trogonai_harness_interaction::app_session_runtime::ResumeViewStage;
 use trogonai_harness_mcp::server_runtime::runtime::McpTransportRuntime as McpRuntime;
 use trogonai_harness_render::facade::RenderTheme;
@@ -337,6 +338,12 @@ impl<'app, 'host> NativeBootstrapApplication<'app, 'host> {
             *guard = Some(Arc::clone(&updated));
             updated
         };
+        trace_log!(
+            *self.runtime.tracer,
+            "auth",
+            "event=stored_credential_resolved found={}",
+            applied.credential.is_some()
+        );
         if applied.credential.is_none() && !applied.credential_onboarding_skipped {
             self.open_auth_onboarding()?;
         }
