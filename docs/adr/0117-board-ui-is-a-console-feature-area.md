@@ -311,10 +311,39 @@ session tag and the Console server forwards the one validated bearer the proxy
 supplied. In direct-OIDC mode the Console server holds no Board-audience token
 (the relay keeps the OIDC session cookie to itself), so the Board area shows
 "no Board credential" until the Board-audience credential in section 3 exists.
-Forwarding `/v1/ws` is left to the terminal slice, because it needs an
-upgrade handler on the Console server. The production Console server does not
-yet serve the routed app (it serves `/provider-settings`), so the Board area is
-reachable through the Vite dev server until that serving gap closes.
+The Console server forwards `/v1/ws` as a WebSocket upgrade. The sandbox
+WebSocket gateway serves that path, not the Board server, so
+`TROGONAI_BOARD_TERMINAL_UPSTREAM_URL` names its upstream and defaults to the
+Board upstream. It follows the same parsing rules as
+`TROGONAI_BOARD_UPSTREAM_URL`.
+
+### Status
+
+All nine slices (issues, inbox, triage, insights, projects, workflow,
+automation, artifacts, channels) are built and linked: the shared layout shows
+the inbox badge, issue detail links to the related slices and highlights a
+`comment` search parameter, and one client Markdown renderer serves the issues,
+artifacts and channels slices.
+
+Known gaps against the old page:
+
+- Attachment upload and download for channel messages
+  (`POST /v1/boards/{board}/attachments`,
+  `GET /v1/boards/{board}/attachments/{id}`). The Console gateway forwards only
+  Board RPC paths, so these REST routes need their own allowlist.
+- The Slack external delivery panel
+  (`GET /v1/boards/{board}/threads/{thread}/external`), a REST route.
+- Server-rendered Markdown (`POST /board/markdown`) is replaced by the client
+  renderer. Mailto links are no longer rendered.
+- The reaction emoji catalog.
+- Artifact-reference form questions.
+- The `ResolveIssueLocation` wrong-board redirect.
+- The direct-OIDC Board credential (section 3).
+- The production Console server does not yet serve the routed app (it serves
+  `/provider-settings`), so the Board area is reachable through the Vite dev
+  server only.
+- The terminal upstream needs a sandbox session credential. The Board bearer
+  the Console forwards may not be accepted by the sandbox gateway.
 
 ## Consequences
 
