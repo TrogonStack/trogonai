@@ -49,7 +49,8 @@ impl TerminalSessions {
     pub(crate) async fn close_all(&mut self, ctx: &ToolContext) {
         for (terminal_id, open) in self.open.drain() {
             open.stop.cancel();
-            if open.close_state == TerminalCloseState::BackendClosed
+            if matches!(&open.access,Access::Writer{guard} if !guard.valid())
+                || open.close_state == TerminalCloseState::BackendClosed
                 || (!matches!(open.access, Access::Socket) && open.close_state == TerminalCloseState::Open)
             {
                 continue;
