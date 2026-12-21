@@ -47,7 +47,7 @@ Use a dedicated verification account on a JetStream cluster with three replicas 
 
 Each participant sets `NATS_URL`, `NATS_CA` and `NATS_CREDS` for their role. Use explicit TLS URLs, an absolute CA path and an absolute credentials file path. Keep the operator, review writers, signers and runtime credentials separate. Do not pass signing agents into build or proof jobs.
 
-As the storage administrator initialize a new account once. For an existing account recover the original incarnation from the enrollment record. Never initialize missing storage during recovery.
+As the storage administrator initialize a new account once. For an existing account, recover the original incarnation from the enrollment record and [check the direct read settings](run-platform.md#disable-direct-reads-on-existing-streams) before connecting. Never initialize missing storage during recovery.
 
 ```sh
 VERIFY="$PWD/rsworkspace/target/debug/trogon-verification"

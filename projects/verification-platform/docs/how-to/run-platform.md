@@ -74,6 +74,21 @@ verification --incarnation "$INCARNATION" process --limit 32
 
 A new project has position one and no outstanding proof work. Inspection folds the retained history without issuing commands. Processing can commit work from current state. Repeat the scan as needed. This is a manual processor.
 
+## Disable direct reads on existing streams
+
+The previous provisioning code enabled direct reads on `OBJ_VERIFICATION_EVIDENCE`, even with one replica. A replica can serve older metadata while it catches up. The verifier now requires both `allow_direct` and `mirror_direct` to be off on the evidence stream and `VERIFICATION_JOURNAL`. New accounts already use these settings.
+
+1. Stop verification writers and clients. Confirm the NATS CLI context points to the enrolled account. For a local repository session, stop the launcher and use a single loopback broker with the original session’s `data` directory. Never start two brokers on the same directory.
+1. Inspect each stream with `nats stream info "$STREAM" --json`, setting `STREAM` to its name. Match the journal creation time to the saved incarnation. Record both streams’ creation times, last sequences and message counts. Stop if storage is missing or the identity differs. Keep the original journal, bucket and incarnation.
+1. For each stream with either flag enabled, preview the edit. The CLI can exit with status 1 when it displays differences.
+
+   ```sh
+   nats stream edit "$STREAM" --no-allow-direct --no-allow-mirror-direct --dry-run
+   ```
+
+1. Check that only the direct read settings would change. Repeat the command without `--dry-run` and confirm the edit. Recheck both flags and the recorded stream values. Give trusted readers access to `$JS.API.STREAM.MSG.GET.OBJ_VERIFICATION_EVIDENCE` for metadata reads.
+1. If needed, [upgrade the guard probe](#upgrade-a-memory-backed-guard-probe). Run `verification --incarnation "$INCARNATION" inspect` with the original project and replica count. Check the project history and read back a known evidence object if the bucket contains any. Confirm its digest against the journal before restarting writers. Stop any temporary local broker before restarting the launcher.
+
 ## Upgrade a memory-backed guard probe
 
 The verifier uses `VERIFICATION_GUARD` to check that JetStream rejects stale writes across subjects. A memory-backed stream can lose its definition on broker restart. New accounts use file storage with a 60-second message lifetime.
