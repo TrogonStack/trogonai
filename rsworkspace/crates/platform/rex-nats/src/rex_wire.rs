@@ -4,6 +4,7 @@
 //! ignore everything else, so a new Rex field cannot break normalization.
 
 use buffa::{EnumValue, MessageField};
+use serde::Deserialize;
 use serde_json::Value;
 use trogonai_proto::rex::v1::{
     BlockPlacement, BlockSummary, LayoutState, SessionView, SplitDirection, SplitView, WindowView, layout_state,
@@ -11,10 +12,6 @@ use trogonai_proto::rex::v1::{
 
 fn string(value: &Value, key: &str) -> Option<String> {
     value.get(key)?.as_str().map(str::to_owned)
-}
-
-fn u64_value(value: &Value, key: &str) -> Option<u64> {
-    value.get(key)?.as_u64()
 }
 
 fn f64_values(value: &Value, key: &str) -> Vec<f64> {
@@ -129,27 +126,6 @@ fn window_view(value: &Value, session_id: &str, host_id: &str) -> Option<WindowV
     })
 }
 
-pub(crate) fn session_view(value: &Value, host_id: &str) -> Option<SessionView> {
-    let session_id = string(value, "session_id")?;
-    let windows = value
-        .get("windows")
-        .and_then(Value::as_array)
-        .map(|windows| {
-            windows
-                .iter()
-                .filter_map(|window| window_view(window, &session_id, host_id))
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(SessionView {
-        session_id: Some(session_id),
-        display_name: string(value, "label"),
-        revision: u64_value(value, "revision"),
-        active_window_id: string(value, "active_window_id"),
-        windows,
-    })
-}
-
 pub(crate) fn block_list(value: &Value, session_id: &str, host_id: &str) -> Vec<BlockSummary> {
     value
         .get("blocks")
@@ -201,15 +177,35 @@ fn optional_inventory<'a>(value: &'a Value, collection: &str, id: &str) -> Resul
     inventory(value, collection, id)
 }
 
+#[derive(Deserialize)]
+struct SessionViewHeader<'a> {
+    session_id: &'a str,
+    revision: u64,
+}
+
 pub(crate) fn inventory_view(value: &Value, host_id: &str, session_id: &str) -> Result<SessionView, InventoryError> {
-    for window in optional_inventory(value, "windows", "window_id")? {
+    let header = SessionViewHeader::deserialize(value)
+        .ok()
+        .filter(|header| value.is_object() && header.session_id == session_id)
+        .ok_or_else(|| InventoryError("invalid session view during rebuild".to_owned()))?;
+    let rows = optional_inventory(value, "windows", "window_id")?;
+    let mut windows = Vec::with_capacity(rows.len());
+    for window in rows {
         for layer in optional_inventory(window, "layers", "layer_id")? {
             optional_inventory(layer, "blocks", "block_id")?;
         }
+        windows.push(
+            window_view(window, session_id, host_id)
+                .ok_or_else(|| InventoryError("missing window id during rebuild".to_owned()))?,
+        );
     }
-    session_view(value, host_id)
-        .filter(|view| view.session_id.as_deref() == Some(session_id) && view.revision.is_some())
-        .ok_or_else(|| InventoryError("invalid session view during rebuild".to_owned()))
+    Ok(SessionView {
+        session_id: Some(header.session_id.to_owned()),
+        display_name: string(value, "label"),
+        revision: Some(header.revision),
+        active_window_id: string(value, "active_window_id"),
+        windows,
+    })
 }
 
 #[cfg(test)]

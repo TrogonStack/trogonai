@@ -26,6 +26,7 @@ import {
   parseInstaboxTemplate,
   parseKeyValueFlags,
   validateTagCount,
+  virtaxLeaseOptions,
 } from '../parsing.js';
 import { parsePorts } from '../ports.js';
 import { readNativeSnapshot } from '../snapshot-input.js';
@@ -43,6 +44,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'agent37',
   'instabox',
   'celesto',
+  'virtax',
   'docker_sandboxes',
   'hyperlight',
   'v8_wasm',
@@ -81,6 +83,10 @@ interface CreateOptions extends GlobalOptions {
   memoryMib?: string;
   workingDir?: string;
   provider: string[];
+  virtaxOptions?: string;
+  allowSuspend?: boolean;
+  vcpus?: string;
+  user?: string;
   guest?: string;
   executionMode?: string;
   accelerator?: string;
@@ -132,6 +138,10 @@ export function registerCreateCommand(program: Command): void {
       '--require-cpu-time-limit',
       'require cumulative CPU time enforcement; native Darwin currently refuses this requirement',
     )
+    .option('--virtax-options <file>', 'JSON file with native.virtax settings for --provider virtax')
+    .option('--allow-suspend', 'allow memory capture for suspension on Virtax (disabled by default)')
+    .option('--vcpus <n>', 'vCPU share (whole cores for Virtax)')
+    .option('--user <name>', 'guest user for the image entrypoint')
     .option('--memory-mib <n>', 'memory quota in MiB')
     .option('--working-dir <path>', 'default working directory inside the guest')
     .option('--workspace-reservation <file>', 'mount the workspace from a local Darwin slot reservation JSON file')
@@ -151,6 +161,9 @@ export function registerCreateCommand(program: Command): void {
         throw new Error('--from-snapshot cannot be combined with --workspace-reservation');
       }
       const ports = parsePorts(opts.port);
+      const virtax = await virtaxLeaseOptions(opts.provider, opts.networkPolicy, opts.virtaxOptions);
+      if (opts.allowSuspend && !virtax) throw new Error('--allow-suspend requires --provider virtax');
+      if (opts.allowSuspend && !opts.snapshots) throw new Error('--allow-suspend conflicts with --no-snapshots');
       const snapshot = opts.fromSnapshot === undefined ? undefined : await readNativeSnapshot(opts.fromSnapshot);
       if (snapshot !== undefined && opts.provider.some((provider) => provider !== snapshot.reference.provider)) {
         throw new Error('--provider must match the snapshot provider');
@@ -241,6 +254,7 @@ export function registerCreateCommand(program: Command): void {
           celestoOnly ||
           opts.cpuSeconds !== undefined ||
           opts.memoryMib !== undefined ||
+          opts.user !== undefined ||
           opts.workingDir !== undefined
             ? {
                 image:
@@ -255,6 +269,7 @@ export function registerCreateCommand(program: Command): void {
                   : opts.memoryMib !== undefined
                     ? Number(opts.memoryMib)
                     : 512,
+                user: opts.user,
                 working_dir: opts.workingDir ?? (reservation ? '/workspace' : undefined),
               }
             : undefined;
@@ -271,7 +286,13 @@ export function registerCreateCommand(program: Command): void {
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
           networkPolicy,
           guest,
-          requiredCapabilities: opts.requireCpuTimeLimit ? { needs_cpu_time_limit: true } : undefined,
+          requiredCapabilities:
+            opts.allowSuspend || opts.requireCpuTimeLimit
+              ? {
+                  ...(opts.requireCpuTimeLimit ? { needs_cpu_time_limit: true } : {}),
+                  ...(opts.allowSuspend ? { needs_suspend: 'memory' as const } : {}),
+                }
+              : undefined,
           providerPref:
             reservation || hasDarwinRelay
               ? ['darwin_vm']
@@ -285,6 +306,9 @@ export function registerCreateCommand(program: Command): void {
           monitoring: opts.monitoring,
           snapshots: reservation ? false : opts.snapshots,
           ...(celestoOnly ? { persistent: false } : {}),
+          vcpus: opts.vcpus === undefined ? undefined : Number(opts.vcpus),
+          ...virtax,
+          ...(opts.allowSuspend ? { snapshots: true } : {}),
           ...(reservation ? { idempotencyKey: reservation.id, persistent: false } : {}),
         });
 

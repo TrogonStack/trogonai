@@ -16,6 +16,8 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(30);
 
+pub const MAX_MODEL_STREAM_DEADLINE: Duration = Duration::from_secs(60);
+
 pub const DEFAULT_MAX_IN_FLIGHT_PER_GRANT: usize = 4;
 
 pub const ABSOLUTE_MAX_REQUEST_CONTENT: usize = 1024 * 1024;

@@ -38,6 +38,7 @@ impl Default for Endpoints {
 
 pub struct Storage {
     authority: Authority,
+    owners: jetstream::kv::Store,
     pub links: jetstream::kv::Store,
     pub audit: audit::Audit,
     pub identities: Arc<identity::Identities>,
@@ -200,6 +201,7 @@ impl Storage {
             tenant,
             authority,
             boot: Mutex::new(()),
+            owners: bucket("CONSOLE_OWNER").await.map_err(|_| ())?,
             links: bucket("CONSOLE_LINKS").await.map_err(|_| ())?,
             permissions: permission_store::Permissions::open(js.clone()).await?,
             models: model_policy::ModelPolicy::open(js.clone()).await?,
@@ -217,6 +219,10 @@ impl Storage {
             policy: Default::default(),
             registrations: bucket("CHATGPT_REGISTRATIONS").await.map_err(|_| ())?,
         })
+    }
+
+    pub async fn resource_owner(&self, operator: &SubjectPrincipal) -> Result<SubjectPrincipal, ()> {
+        pin_resource_owner(&self.owners, &self.links, &self.registrations, &self.tenant, operator).await
     }
 
     pub async fn gateway(&self, slot: usize) -> Result<jetstream::Context, ()> {
@@ -237,5 +243,109 @@ impl Storage {
             admin: Zeroizing::new(self.authority.admin.as_str().to_owned()),
         };
         Ok((jetstream::new(gateway), inputs))
+    }
+}
+
+// Existing broker addresses and provider registrations include the original
+// resource owner. Bind that identity to the provisioned operator once, before
+// serving requests. A change of issuer, tenant or subject must fail closed.
+async fn pin_resource_owner(
+    owners: &jetstream::kv::Store,
+    links: &jetstream::kv::Store,
+    registrations: &jetstream::kv::Store,
+    tenant: &TenantAccount,
+    operator: &SubjectPrincipal,
+) -> Result<SubjectPrincipal, ()> {
+    let legacy = SubjectPrincipal::from_tokens("person", "local-owner").map_err(|_| ())?;
+    let pin = |owner: &SubjectPrincipal| {
+        serde_json::to_vec(&(tenant.as_str(), operator.id().as_str(), owner.id().as_str())).map_err(|_| ())
+    };
+    if let Some(entry) = owners.entry("operator").await.map_err(|_| ())? {
+        if entry.operation != jetstream::kv::Operation::Put || entry.revision != 1 {
+            return Err(());
+        }
+        for owner in [operator, &legacy] {
+            if entry.value.as_ref() == pin(owner)? {
+                return Ok(owner.clone());
+            }
+        }
+        return Err(());
+    }
+    // KV status is a cached snapshot. Read the stream high-water marks from
+    // JetStream, including deployments whose last link was disconnected.
+    let existing = links.stream.get_info().await.map_err(|_| ())?.state.last_sequence > 0
+        || registrations
+            .stream
+            .get_info()
+            .await
+            .map_err(|_| ())?
+            .state
+            .last_sequence
+            > 0;
+    let owner = if existing { legacy } else { operator.clone() };
+    let revision = owners.create("operator", pin(&owner)?.into()).await.map_err(|_| ())?;
+    if revision != 1 {
+        return Err(());
+    }
+    Ok(owner)
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires Docker for JetStream"]
+async fn console_owner_preserves_existing_addresses_and_refuses_reassignment() {
+    trogon_std::tls::install_default_crypto_provider();
+    let (_server, _, client) = bus().await;
+    let js = jetstream::new(client);
+    let bucket = |name: String| {
+        js.create_key_value(jetstream::kv::Config {
+            bucket: name,
+            ..Default::default()
+        })
+    };
+    let tenant = || TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let first = tenant();
+    let operator = SubjectPrincipal::from_tokens("person", "authorized").unwrap();
+    let other = SubjectPrincipal::from_tokens("person", "other").unwrap();
+    let legacy = SubjectPrincipal::from_tokens("person", "local-owner").unwrap();
+    for case in ["new", "linked", "registered"] {
+        let owners = bucket(format!("owners_{case}")).await.unwrap();
+        let links = bucket(format!("links_{case}")).await.unwrap();
+        let registrations = bucket(format!("registrations_{case}")).await.unwrap();
+        if case == "linked" {
+            links.create("personal", "existing".into()).await.unwrap();
+        } else if case == "registered" {
+            registrations.create("registration", "existing".into()).await.unwrap();
+        }
+        let expected = if case == "new" { &operator } else { &legacy };
+        let owner = pin_resource_owner(&owners, &links, &registrations, &first, &operator)
+            .await
+            .unwrap();
+        assert_eq!(&owner, expected);
+        // Restarts must respect the pin even after the first enrollment or disconnect.
+        links.put("personal", "new".into()).await.unwrap();
+        let reopened = js.get_key_value(format!("owners_{case}")).await.unwrap();
+        let next = pin_resource_owner(&reopened, &links, &registrations, &first, &operator)
+            .await
+            .unwrap();
+        assert_eq!(owner, next);
+        assert!(
+            pin_resource_owner(&owners, &links, &registrations, &first, &other)
+                .await
+                .is_err()
+        );
+        assert!(
+            pin_resource_owner(&owners, &links, &registrations, &tenant(), &operator)
+                .await
+                .is_err()
+        );
+        let entry = owners.entry("operator").await.unwrap().unwrap();
+        assert_eq!(entry.revision, 1);
+        owners.put("operator", entry.value).await.unwrap();
+        assert!(
+            pin_resource_owner(&owners, &links, &registrations, &first, &operator)
+                .await
+                .is_err()
+        );
     }
 }
