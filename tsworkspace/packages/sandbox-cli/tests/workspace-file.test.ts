@@ -41,6 +41,49 @@ describe('structured workspace files', () => {
     });
   });
 
+  it.each([
+    [
+      { op: 'mkdir', path: 'out', parents: true },
+      { outcome: 'created', already_existed: false },
+    ],
+    [{ op: 'rename', from: 'out/a', to: 'out/b', overwrite: false }, { outcome: 'renamed' }],
+    [
+      { op: 'remove', path: 'out', recursive: true },
+      { outcome: 'removed', existed: true },
+    ],
+    [
+      { op: 'checksum', path: 'out/b', offset: 2, length: 3 },
+      { outcome: 'checksum', sha256: 'a'.repeat(64), bytes: 3, total_size: 5 },
+    ],
+    [
+      { op: 'write', path: 'out/a', data: 'YQ==', offset: 0, truncate: true, create_parents: true },
+      { outcome: 'written', bytes: 1, size: 1 },
+    ],
+  ])('routes %j without guest utilities', async (operation, response) => {
+    input(operation);
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    let request: unknown;
+    onRequest(gateway, 'sandbox_file_op', (frame, socket) => {
+      request = frame.payload;
+      sendResult(socket, frame.id, response);
+    });
+    expect(await runCli(baseArgv(gateway, ['fs', 'workspace-op', 'vm']))).toBe(0);
+    expect(request).toEqual({ lease_id: 'vm', op: operation });
+    expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toEqual(response);
+  });
+
+  it.each([
+    { op: 'rename', from: '../outside', to: 'out' },
+    { op: 'rename', from: 'out', to: '/outside' },
+    { op: 'rename', from: 'src', to: 'dst', overwrite: 'false' },
+  ])('refuses invalid rename %j before connecting', async (operation) => {
+    input(operation);
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    expect(await runCli(baseArgv(gateway, ['fs', 'workspace-op', 'vm']))).toBe(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('refuses path traversal before connecting', async () => {
     input({ op: 'stat', path: 'src/../../outside' });
     const fetch = vi.spyOn(globalThis, 'fetch');

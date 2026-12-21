@@ -19,8 +19,8 @@ use crate::default_capability_profile::default_capability_profile;
 use trogon_sandbox_contract::{
     ArtifactType, CapabilityNeed, DormancyCapability, DriveId, DriveMount, DriveMountMode, DriveName, EgressCapability,
     EgressEnforcementLevel, IsolationCapability, IsolationTier, LifecycleCapability, MountPath, NativeVolumeBinding,
-    PerformanceProfile, ProviderVolumeId, ProviderVolumeRef, ResourceLimitMechanism, SnapshotCapability, TenantId,
-    VolumeCapability, WorkerCapacity, WorkerDispatchProtocol,
+    PerformanceProfile, ProviderVolumeId, ProviderVolumeRef, ResourceLimitMechanism, ResourceRange, SnapshotCapability,
+    TenantId, VolumeCapability, WorkerCapacity, WorkerDispatchProtocol,
 };
 use trogon_sandbox_protocol::subjects;
 
@@ -621,35 +621,87 @@ async fn modern_worker_selection_requires_targeted_cleanup_protocol() -> Result<
 }
 
 #[tokio::test]
-async fn celesto_selection_requires_targeted_cleanup_protocol() -> Result<(), Box<dyn std::error::Error>> {
-    assert!(requires_targeted_dispatch(ProviderKind::Celesto));
-    assert!(
-        !prefers_targeted_dispatch(ProviderKind::Celesto),
-        "Celesto has no legacy dispatch fallback"
-    );
-
+async fn virtax_matches_the_configured_oci_image_and_size_before_load_balancing()
+-> Result<(), Box<dyn std::error::Error>> {
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
-    let mut legacy = hb("legacy-celesto", ProviderKind::Celesto, 0, 4, Duration::ZERO)?;
-    legacy.profile.provider = ProviderKind::Celesto;
-    registry.inject(legacy).await;
-    assert!(matches!(
-        select_provider(registry.as_ref(), &[ProviderKind::Celesto], None, None).await,
-        Err(ProviderSelectionError::NoProviderAvailable)
-    ));
-
-    let mut targeted = hb("targeted-celesto", ProviderKind::Celesto, 0, 4, Duration::ZERO)?;
-    targeted.profile.provider = ProviderKind::Celesto;
-    targeted.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
-    targeted.supports_lease_epoch = CapabilitySupport::Supported;
-    registry.inject(targeted).await;
-    let selected = select_provider(registry.as_ref(), &[ProviderKind::Celesto], None, None)
+    for (worker, image, memory, cpu) in [
+        ("a", "alpine:3.22", 512, 1000),
+        ("b", "alpine:3.23", 1024, 1000),
+        ("c", "alpine:3.23", 512, 2000),
+        ("d", "alpine:3.23", 512, 1000),
+        ("e", "alpine:3.23", 512, 1000),
+    ] {
+        let mut beat = hb(worker, ProviderKind::Virtax, 0, 4, Duration::ZERO)?;
+        beat.profile.provider = ProviderKind::Virtax;
+        beat.profile.placement.template = Some(image.to_owned());
+        let growth = if worker == "e" { 2 } else { 1 };
+        beat.profile.resources.memory_mib = Some(ResourceRange::new(memory, memory + 512 * growth)?);
+        beat.profile.resources.vcpu_millis = Some(ResourceRange::new(cpu, cpu + 1000 * growth)?);
+        beat.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+        beat.supports_lease_epoch = CapabilitySupport::Supported;
+        registry.inject(beat).await;
+    }
+    let tenant = TenantId::new("virtax-tenant")?;
+    let spec: SandboxSpec = serde_json::from_value(json!({
+        "image": {"kind": "registry", "reference": {"registry": "", "repository": "alpine", "tag": "3.23"}},
+        "workspace": {"empty": {}},
+        "env": {},
+        "cpu_seconds": 60,
+        "memory_mib": 512,
+        "vcpu_millis": 1000,
+    }))?;
+    for (cpus, memory, expected) in [(None, None, "d"), (Some(3), None, "e"), (None, Some(1536), "e")] {
+        let selected = select_provider_with_constraints(
+            registry.as_ref(),
+            &[ProviderKind::Virtax],
+            None,
+            None,
+            WorkerSelectionConstraints {
+                guest_spec: Some((&tenant, &spec)),
+                virtax_most_cpus: cpus,
+                virtax_most_memory_mib: memory,
+                ..Default::default()
+            },
+        )
         .await
         .map_err(|error| format!("{error:?}"))?;
-    assert_eq!(selected.provider, ProviderKind::Celesto);
-    assert_eq!(
-        selected.worker_id.as_ref().map(|worker| worker.as_str()),
-        Some("targeted-celesto")
-    );
+        assert_eq!(
+            selected.worker_id.as_ref().map(|worker| worker.as_str()),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn celesto_and_virtax_require_targeted_cleanup_protocol() -> Result<(), Box<dyn std::error::Error>> {
+    for provider in [ProviderKind::Celesto, ProviderKind::Virtax] {
+        assert!(requires_targeted_dispatch(provider));
+        assert!(!prefers_targeted_dispatch(provider));
+
+        let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+        let mut legacy = hb("legacy", provider, 0, 4, Duration::ZERO)?;
+        legacy.profile.provider = provider;
+        registry.inject(legacy).await;
+        assert!(matches!(
+            select_provider(registry.as_ref(), &[provider], None, None).await,
+            Err(ProviderSelectionError::NoProviderAvailable)
+        ));
+
+        let mut targeted = hb("targeted", provider, 0, 4, Duration::ZERO)?;
+        targeted.profile.provider = provider;
+        targeted.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+        targeted.supports_lease_epoch = CapabilitySupport::Supported;
+        registry.inject(targeted).await;
+        let selected = select_provider(registry.as_ref(), &[provider], None, None)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(selected.provider, provider);
+        assert_eq!(
+            selected.worker_id.as_ref().map(|worker| worker.as_str()),
+            Some("targeted")
+        );
+    }
     Ok(())
 }
 

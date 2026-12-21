@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 
 import { createFakeBackend } from './fake-backend';
 import { TenantCustodyClientProvider } from './features/custody/context';
@@ -12,11 +13,21 @@ import { SchedulesClientProvider } from './features/schedules/context';
 import { SecretsClientProvider } from './features/secrets/context';
 import { getRouter } from './router';
 
-const queryClient = new QueryClient();
-const backend = createFakeBackend({ latencyMs: 250 });
-const router = getRouter(queryClient);
-
 export default function Demo() {
+  const [{ queryClient, backend, router }] = useState(() => {
+    const queryClient = new QueryClient();
+    return { queryClient, backend: createFakeBackend({ latencyMs: 250 }), router: getRouter(queryClient) };
+  });
+
+  useEffect(() => {
+    return () => {
+      router.cancelMatches();
+      router.clearCache();
+      router.history.destroy();
+      queryClient.clear();
+    };
+  }, [queryClient, router]);
+
   return (
     <QueryClientProvider client={queryClient}>
       <ProviderConnectionsClientProvider client={backend.providerConnections}>

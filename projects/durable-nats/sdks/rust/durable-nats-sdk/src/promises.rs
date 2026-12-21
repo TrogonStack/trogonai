@@ -15,6 +15,15 @@ use crate::wire::{
     PromiseSearchData, PromiseSettleData, SubEnvelope, Tags, Value, WorkerFunction,
 };
 
+pub(crate) const JOURNAL_LIMIT: usize = 32;
+
+#[derive(serde::Deserialize)]
+struct JournalPage {
+    promise: DurablePromise,
+    #[serde(default, rename = "journalTail")]
+    tail: Vec<DurablePromise>,
+}
+
 /// Options for creating a promise.
 pub struct CreateOptions {
     pub id: String,
@@ -164,6 +173,25 @@ impl PromiseClient {
         #[cfg(feature = "payload-protection")]
         self.transport.codec().validate_tags(&promise.tags)?;
         Ok(promise)
+    }
+
+    pub(crate) async fn journal_page(&self, id: &str, batch: bool) -> Result<Vec<DurablePromise>> {
+        if !batch {
+            return self.get(id).await.map(|promise| vec![promise]);
+        }
+        let data = serde_json::json!({"id": id, "journalLimit": JOURNAL_LIMIT});
+        let response = self.transport.send("promise.get", data).await?;
+        let page: JournalPage =
+            serde_json::from_value(response.data).map_err(ClientError::MalformedReply)?;
+        if page.tail.len() >= JOURNAL_LIMIT {
+            return Err(malformed_reply("journal response exceeds requested limit"));
+        }
+        let promises: Vec<_> = std::iter::once(page.promise).chain(page.tail).collect();
+        #[cfg(feature = "payload-protection")]
+        for promise in &promises {
+            self.transport.codec().validate_tags(&promise.tags)?;
+        }
+        Ok(promises)
     }
 
     /// Search promises by state and a subset of tags. Read-only.
