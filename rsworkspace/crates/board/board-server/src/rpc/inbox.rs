@@ -1,4 +1,8 @@
 use super::*;
+use api::dismiss_inbox_item_request::Target as DismissTarget;
+use api::mark_inbox_read_request::Target as MarkReadTarget;
+use api::set_inbox_reminder_request::Target as ReminderTarget;
+use api::snooze_inbox_item_request::Target as SnoozeTarget;
 use board_runtime::inbox::{InboxItemView, InboxReadOptions, InboxReasonView};
 
 fn reason_out(value: InboxReasonView) -> api::InboxReason {
@@ -94,10 +98,9 @@ impl Gateway {
         input: ServiceRequest<'_, api::MarkInboxReadRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
-        use api::mark_inbox_read_request::Target;
         let source = match p.target {
-            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
-            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            Some(MarkReadTarget::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(MarkReadTarget::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
             _ => return Err(invalid("invalid inbox target")),
         };
         let caller = self.caller(&ctx, &p.board_id).await?;
@@ -132,10 +135,9 @@ impl Gateway {
         input: ServiceRequest<'_, api::DismissInboxItemRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
-        use api::dismiss_inbox_item_request::Target;
         let source = match p.target {
-            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
-            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            Some(DismissTarget::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(DismissTarget::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
             _ => return Err(invalid("invalid inbox target")),
         };
         let caller = self.caller(&ctx, &p.board_id).await?;
@@ -162,10 +164,9 @@ impl Gateway {
         input: ServiceRequest<'_, api::SnoozeInboxItemRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
-        use api::snooze_inbox_item_request::Target;
         let source = match p.target {
-            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
-            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            Some(SnoozeTarget::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(SnoozeTarget::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
             _ => return Err(invalid("invalid inbox target")),
         };
         let caller = self.caller(&ctx, &p.board_id).await?;
@@ -192,10 +193,9 @@ impl Gateway {
         input: ServiceRequest<'_, api::SetInboxReminderRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
-        use api::set_inbox_reminder_request::Target;
         let source = match p.target {
-            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
-            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            Some(ReminderTarget::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(ReminderTarget::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
             _ => return Err(invalid("invalid inbox target")),
         };
         let caller = self.caller(&ctx, &p.board_id).await?;
