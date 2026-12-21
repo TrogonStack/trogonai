@@ -61,6 +61,16 @@ impl PromptLifecycle {
             .map(|accepted| accepted.message_id.clone())
     }
 
+    pub(crate) fn foreground_state(&self) -> Option<v2::ForegroundState> {
+        let state = self.0.borrow();
+        state.accepted.as_ref()?;
+        Some(if state.person_waits > 0 {
+            v2::ForegroundState::RequiresAction
+        } else {
+            v2::ForegroundState::Running
+        })
+    }
+
     /// Names the operation this prompt is, for the turn to keep.
     pub(crate) fn name(&self, operation: TurnOperation) {
         self.0.borrow_mut().operation = Some(operation);
