@@ -157,7 +157,7 @@ async fn shared_tool_bootstrap_child() -> anyhow::Result<()> {
     let second_marker = "bootstrap-second-workspace";
     std::fs::write(first_root.join("control.txt"), first_marker)?;
     std::fs::write(second_root.join("control.txt"), second_marker)?;
-    let artifact = required_component("trogonai-workspace-read-tool.wasm").expect("component required");
+    let artifact = required_component("trogonai-workspace-read-tool.wasm");
     let copied_artifact = root.join("read-role.wasm");
     std::fs::copy(&artifact, &copied_artifact)?;
     let compiled = Arc::new(CompiledToolRoles::load(&[ToolComponentPath::new(&copied_artifact)?]).await?);
@@ -297,7 +297,7 @@ async fn native_tool_role_budget_child() -> anyhow::Result<()> {
     let default_marker = "budget-default-workspace";
     std::fs::write(bounded_root.join("control.txt"), bounded_marker)?;
     std::fs::write(default_root.join("control.txt"), default_marker)?;
-    let artifact = required_component("trogonai-workspace-read-tool.wasm").expect("component required");
+    let artifact = required_component("trogonai-workspace-read-tool.wasm");
     let copied_artifact = root.join("budget-read-role.wasm");
     std::fs::copy(&artifact, &copied_artifact)?;
     let compiled = Arc::new(CompiledToolRoles::load(&[ToolComponentPath::new(&copied_artifact)?]).await?);

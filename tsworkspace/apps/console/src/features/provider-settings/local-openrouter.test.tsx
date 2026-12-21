@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
+import { stubProviderFetch } from './test-support';
 
 const accounts = [
   { label: 'Personal', provider: 'OpenRouter', slot: 'default' },
@@ -165,7 +166,8 @@ it.each([
 it('keeps local errors out of the hosted account contract', async () => {
   marker.remove();
   window.history.replaceState(null, '', '/provider-settings?view=personal');
-  open(Response.json({ ...available, localError: 'denied' }));
+  stubProviderFetch(vi.fn().mockResolvedValueOnce(Response.json({ ...available, localError: 'denied' })));
+  render(<ProviderSettings />);
   expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
   expect(button('Back to project credentials')).toBeVisible();
 });

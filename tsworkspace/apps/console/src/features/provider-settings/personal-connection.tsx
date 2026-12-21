@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 import type { PlanAnswer } from './chatgpt-plan';
-import { runSessionTurn, validPrompt, type SessionAnswer } from './directory';
+import { runSessionTurn, sessionRequest, validPrompt, type SessionAnswer, type SessionRequest } from './directory';
 import { EventLedger } from './event-ledger';
 import { ManagedPrompt } from './managed-prompt';
 import {
@@ -64,29 +64,41 @@ const failures = {
   testing: 'Could not confirm the gateway response. This request may count toward your usage limits.',
 };
 
-async function checkAccount(slot: AccountSlot, signal: AbortSignal, local: boolean): Promise<State> {
-  const account = await readPersonalAccount(slot, signal, local);
+async function checkAccount(slot: AccountSlot, request: SessionRequest, local: boolean): Promise<State> {
+  const account = await readPersonalAccount(slot, request, local);
   return account ? { kind: 'checked', account } : { kind: 'unavailable' };
 }
 
 type ConnectionProps =
-  | { local: true; onBack?: never; requireSignIn?: never; awaitingConsent?: never }
-  | { local?: false; onBack: () => void; requireSignIn: () => void; awaitingConsent: RefObject<boolean> };
+  | { local: true; sessionTag?: never; onBack?: never; requireSignIn?: never; awaitingConsent?: never }
+  | {
+      local?: false;
+      sessionTag?: string;
+      onBack: () => void;
+      requireSignIn: () => void;
+      awaitingConsent: RefObject<boolean>;
+    };
 
-export function PersonalConnection({ local = false, onBack, requireSignIn, awaitingConsent }: ConnectionProps) {
+export function PersonalConnection({
+  local = false,
+  sessionTag,
+  onBack,
+  requireSignIn,
+  awaitingConsent,
+}: ConnectionProps) {
   const [initialSlot] = useState(() => returnedAccountSlot() ?? defaultSlot);
   const [slot, setSlot] = useState(initialSlot);
   const [profiles, setProfiles] = useState<AccountProfile[]>([]);
   const [state, setState] = useState<State>({ kind: 'checking' });
   const current = useRef<AbortController | null>(null);
   const run = useCallback(
-    async (kind: Operation, operation: (signal: AbortSignal) => Promise<State>) => {
+    async (kind: Operation, operation: (request: SessionRequest) => Promise<State>) => {
       current.current?.abort();
       const request = new AbortController();
       current.current = request;
       setState({ kind });
       try {
-        const next = await operation(request.signal);
+        const next = await operation(sessionRequest(request.signal, sessionTag));
         if (request.signal.aborted) return;
         if (next.kind === 'checked') setProfiles(next.account.accounts ?? []);
         setState(next);
@@ -109,24 +121,24 @@ export function PersonalConnection({ local = false, onBack, requireSignIn, await
         setState({ kind: 'failed', message: failures[kind] });
       }
     },
-    [requireSignIn],
+    [requireSignIn, sessionTag],
   );
 
   const check = useCallback(
     (selected: AccountSlot) => {
       setSlot(selected);
-      return run('checking', (signal) => checkAccount(selected, signal, local));
+      return run('checking', (request) => checkAccount(selected, request, local));
     },
     [run, local],
   );
 
   const submit = (value: string) =>
-    run('submitting', async (signal) => {
-      const returned = await submitProviderCallback(value, signal);
-      signal.throwIfAborted();
+    run('submitting', async (request) => {
+      const returned = await submitProviderCallback(value, request);
+      request.signal.throwIfAborted();
       setSlot(returned);
       if (!profiles.some((entry) => entry.slot === returned)) setProfiles([]);
-      return checkAccount(returned, signal, local);
+      return checkAccount(returned, request, local);
     });
 
   useEffect(() => {
@@ -135,10 +147,10 @@ export function PersonalConnection({ local = false, onBack, requireSignIn, await
   }, [check, initialSlot]);
 
   const cancel = () =>
-    run('cancelling', async (signal) => {
-      await cancelLocalSignIn(slot, signal);
-      signal.throwIfAborted();
-      return checkAccount(slot, signal, local);
+    run('cancelling', async (request) => {
+      await cancelLocalSignIn(slot, request);
+      request.signal.throwIfAborted();
+      return checkAccount(slot, request, local);
     });
 
   const send = (prompt: string) => {
@@ -147,10 +159,10 @@ export function PersonalConnection({ local = false, onBack, requireSignIn, await
     const { account } = state;
     if (account.gatewayModel) {
       if (state.gatewayAnswer) return;
-      return run('testing', async (signal) => ({
+      return run('testing', async (request) => ({
         kind: 'checked',
         account,
-        gatewayAnswer: await testGatewayAccount(account, prompt, signal),
+        gatewayAnswer: await testGatewayAccount(account, prompt, request),
       }));
     }
     if (typeof globalThis.crypto?.randomUUID !== 'function') {
@@ -164,18 +176,18 @@ export function PersonalConnection({ local = false, onBack, requireSignIn, await
       turnId: crypto.randomUUID(),
       prompt,
     };
-    return run('sending', async (signal) => ({
+    return run('sending', async (request) => ({
       kind: 'checked',
       account,
-      answer: await runSessionTurn(turn, signal),
+      answer: await runSessionTurn(turn, request),
     }));
   };
 
   const disconnect = () => {
     if (state.kind !== 'confirming') return;
     const { account } = state;
-    return run('disconnecting', async (signal) => {
-      await disconnectPersonalAccount(account, signal);
+    return run('disconnecting', async (request) => {
+      await disconnectPersonalAccount(account, request);
       return {
         kind: 'checked',
         account: {
@@ -268,6 +280,7 @@ export function PersonalConnection({ local = false, onBack, requireSignIn, await
           <PersonalConsent
             key={state.account.slot}
             account={state.account}
+            sessionTag={sessionTag}
             submit={submit}
             cancel={local ? cancel : undefined}
             awaitingConsent={awaitingConsent}

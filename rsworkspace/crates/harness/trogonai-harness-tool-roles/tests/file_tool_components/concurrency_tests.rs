@@ -23,6 +23,7 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, ToolStatus};
 
 use crate::support::{Fixture, ReadHook, tool};
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn reads_listings_and_searches_run_beside_each_other() {
     let reading = ["read_file", "list_files", "grep_files", "glob_files"];
@@ -34,6 +35,7 @@ fn reads_listings_and_searches_run_beside_each_other() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn no_file_tool_that_changes_a_file_runs_beside_another_call() {
     let registry = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS);
@@ -97,6 +99,7 @@ impl ReadHook for SlowRead {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn two_slow_reads_wait_on_the_disk_at_the_same_time() {
     let files = MemoryFileSystem::new()
@@ -113,6 +116,7 @@ fn two_slow_reads_wait_on_the_disk_at_the_same_time() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_grep_a_glob_and_a_read_wait_on_the_disk_at_the_same_time() {
     let files = MemoryFileSystem::new()

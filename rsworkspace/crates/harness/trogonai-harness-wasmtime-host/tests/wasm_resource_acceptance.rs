@@ -30,7 +30,7 @@ fn host_resources(store: &mut Store<HostState>) -> usize {
 fn component(engine: &Engine) -> anyhow::Result<Component> {
     Ok(Component::from_file(
         engine,
-        support::required_component("trogonai-embed.wasm").expect("built guest required"),
+        support::required_component("trogonai-embed.wasm"),
     )?)
 }
 
@@ -288,7 +288,7 @@ async fn repeated_built_in_call_traps_drop_the_store_policy_and_preserve_sibling
     )?;
     let normal = load_tool_component(
         &engine,
-        support::required_component("trogonai-workspace-read-tool.wasm").expect("built read guest required"),
+        support::required_component("trogonai-workspace-read-tool.wasm"),
     )?;
     let policies = Arc::new(Lifetimes::default());
     let mut unrelated = ToolRoleState::new(WorkspaceFileLimits::default());

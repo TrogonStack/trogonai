@@ -28,5 +28,5 @@ url = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "time"] }

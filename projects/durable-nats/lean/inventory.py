@@ -1,16 +1,16 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "6d00703e25e70d5a593b654b9496dfcf4b2e2653"
+REVISION = "cf857e4c7c1dab515a6133412fd51b118c2f9df1"
 
 SOURCES = {
-    "store": "570e8f8b3fe7ff26c8139fb64cc99a4ab1931e3556c81812eeb76250218ab94c",
+    "store": "aa107a22e8085b441a4551a859eb33db73a79aff98aad5a0c18c59eca7a86b2b",
     "promises": "3e37a24af14a883c5293cba6fcd5dea73bda17f44880f6e207b7c53d508b733e",
     "tasks": "046f1ae2c5dbf6ce418214e7dff67b4c14f8912933c101e6ac6f61362b378285",
     "handler": "2270a11b2df135e085ea174d4eb45da067d1a1fa6d3fdb47cc066628c4e733a9",
     "protocol": "de07b838f4fab1fb824eb7396e467c223d6de324ee0958df5c454c1d92ce7fa3",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
-    "pipeline": "9b9e8c4c48cb24b9e9951f7518d1a36a5d8ca3ff95cd502001f7a6e25cc5ca35",
+    "pipeline": "9e397ea2f0bf2806874e2c96d4f0dfb477493239299136da3470f64ad72e20c5",
 }
 
 # Each key also names the assumptions in README.md.

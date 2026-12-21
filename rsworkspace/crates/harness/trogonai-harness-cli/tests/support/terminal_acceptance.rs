@@ -24,6 +24,9 @@ pub mod private_modes;
 
 pub const ARGS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_ARGS";
 const WAIT: Duration = Duration::from_secs(8);
+/// Ends a hung fixture test instead of leaving it to run forever. It proves nothing about speed, so it is far
+/// longer than any delay a loaded machine adds; what a test claims must come from its own assertions.
+const HANG_GUARD: Duration = Duration::from_secs(120);
 static PROFILE_ORDINAL: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(target_os = "macos")]
@@ -964,6 +967,16 @@ fn read_request(stream: &mut TcpStream) -> Option<Value> {
     Some(request)
 }
 
+/// Sends the request in one write, so the fixture's bounded reads never wait for a client that lost its CPU
+/// between two fragments.
+fn send_chat_request(stream: &mut TcpStream, body: &str) {
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).expect("the request is written");
+}
+
 #[test]
 fn an_idle_provider_connection_does_not_block_an_actual_request() {
     let provider = Provider::new(vec![Reply::Text("TROGONAI_ACTIVE_CONNECTION")]);
@@ -973,22 +986,24 @@ fn an_idle_provider_connection_does_not_block_an_actual_request() {
         .expect("loopback HTTP")
         .strip_suffix("/v1")
         .expect("fixture API path");
-    let _idle = TcpStream::connect(address).expect("an idle connection opens first");
+    let idle = TcpStream::connect(address).expect("an idle connection opens first");
     let mut active = TcpStream::connect(address).expect("the actual client connects");
-    active
-        .set_read_timeout(Some(Duration::from_secs(1)))
-        .expect("bounded response");
+    active.set_read_timeout(Some(HANG_GUARD)).expect("bounded response");
     let body = json!({"model":"pty/model", "stream":true, "messages":[]}).to_string();
-    write!(
-        active,
-        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .expect("the request is written");
+    send_chat_request(&mut active, &body);
     let mut response = Vec::new();
     active
         .read_to_end(&mut response)
-        .expect("an idle peer cannot delay the actual response");
+        .expect("the actual request is answered while the idle connection stays open");
+    // A fixture that waits on the idle peer gives up after its own read timeout, drops that peer and only then
+    // answers this request. A longer deadline here would accept that, so check the order instead: the idle
+    // connection must still be open once the answer is in.
+    idle.set_nonblocking(true)
+        .expect("the idle connection is probed without waiting");
+    match idle.peek(&mut [0_u8; 1]) {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("the fixture waited on the idle connection before it answered: {other:?}"),
+    }
     assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK"));
     assert_eq!(provider.requests().len(), 1);
 }
@@ -1116,15 +1131,10 @@ fn an_exhausted_provider_retains_its_request_before_rethrowing_failure() {
         .strip_suffix("/v1")
         .unwrap();
     let mut request = TcpStream::connect(address).unwrap();
-    request.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    request.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let payload = json!({"model":"pty/model", "stream":true, "messages":[]});
     let body = payload.to_string();
-    write!(
-        request,
-        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
+    send_chat_request(&mut request, &body);
     let mut response = Vec::new();
     match request.read_to_end(&mut response) {
         Ok(_) => {}

@@ -2591,6 +2591,8 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         &mut tool_registry,
         Arc::new(UnavailableSearchProvider::default()),
         Arc::new(Tracer::disabled()),
+        Arc::new(FixedClock::new()),
+        Arc::new(FixedTimer::default()),
     );
     trogonai_harness_cli::ask::subagent_registry::register_native_subagent_tool(
         &mut tool_registry,
@@ -5151,14 +5153,15 @@ fn stale_resume_views_are_written_for_current_and_parked_owners() {
                 cancel: &cancel,
                 tracer: &tracer,
             };
-            *runtime.writable.lock().unwrap() = Some(trogonai_harness_session::NativeWritableSession::from_event_log(
-                block_on(runtime.session_store.root().start_writable_session(
-                    state,
-                    &SessionLogOptions::default(),
-                    &host,
-                ))
-                .unwrap(),
-            ));
+            *runtime.writable.lock().unwrap() =
+                Some(trogonai_harness_session::NativeWritableSession::from_conversation(
+                    block_on(runtime.session_store.root().start_conversation_session(
+                        state,
+                        &SessionLogOptions::default(),
+                        &host,
+                    ))
+                    .unwrap(),
+                ));
             runtime
                 .transcript
                 .lock()
