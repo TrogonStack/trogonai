@@ -5,6 +5,7 @@ use axum::{
     response::{Html, IntoResponse},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::AsyncWriteExt as _;
 use trogon_secrets_service::chatgpt::Registration;
 
 const PAGE: &str = r#"<!doctype html>
@@ -47,8 +48,7 @@ pub(super) async fn installation(save: Option<(&str, &Registration)>) -> enroll_
 // startup. Permit one local navigation to establish a disposable test owner.
 pub(super) fn launch_page(
     routes: Router,
-    sessions: Sessions,
-    person: SubjectPrincipal,
+    owner_cookie: axum::http::HeaderValue,
     slot: enroll_tests::Slot,
     registered: bool,
 ) -> Router {
@@ -68,27 +68,26 @@ pub(super) fn launch_page(
         .replace("{{instructions}}", instructions);
     let launched = Arc::new(AtomicBool::new(false));
     routes.layer(middleware::from_fn(move |request: Request<Body>, next: middleware::Next| {
-        let sessions = sessions.clone();
-        let person = person.clone();
+        let owner_cookie = owner_cookie.clone();
         let launched = launched.clone();
         let page = page.clone();
         async move {
             let launch = request.method() == "GET" && request.uri().query() == Some("local-consent")
                 && request.uri().path() == "/auth/provider/callback";
             if launch {
-                if launched.swap(true,Ordering::SeqCst) {
+                if launched.swap(true, Ordering::SeqCst) {
                     return StatusCode::GONE.into_response();
                 }
-                return test_owner(sessions,person,page);
+                return test_owner(owner_cookie, page);
             }
             let finish = request.uri().query().is_some_and(|q| q.starts_with("receipt="));
             let response = next.run(request).await;
             if finish && response.status() == StatusCode::FORBIDDEN {
-                return (StatusCode::FORBIDDEN, [(header::CACHE_CONTROL,"no-store")],
+                return (StatusCode::FORBIDDEN, [(header::CACHE_CONTROL, "no-store")],
                     "ChatGPT sign-in was not completed. Check the local Console output for the reason. Your previous registration was preserved.").into_response();
             }
             if finish && response.status() == StatusCode::SEE_OTHER {
-                return ([(header::CACHE_CONTROL,"no-store"), (header::REFERRER_POLICY,"no-referrer")],
+                return ([(header::CACHE_CONTROL, "no-store"), (header::REFERRER_POLICY, "no-referrer")],
                     "ChatGPT identity verified. You can close this window. The local check will test model discovery.").into_response();
             }
             response
@@ -96,25 +95,7 @@ pub(super) fn launch_page(
     }))
 }
 
-fn test_owner(sessions: Sessions, person: SubjectPrincipal, page: String) -> Response {
-    let login = sessions.begin(&HeaderMap::new()).unwrap();
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::COOKIE,
-        login
-            .cookie
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap(),
-    );
-    let pending = sessions.consume(&headers, &login.state).unwrap();
-    let cookie = sessions
-        .establish(pending, person, SystemTime::now() + Duration::from_secs(300))
-        .unwrap();
+fn test_owner(cookie: axum::http::HeaderValue, page: String) -> Response {
     (
         [
             (header::SET_COOKIE, cookie),
@@ -141,8 +122,7 @@ async fn explicit_registration_form_matches_workspace_and_saved_state() {
         for (registered, intent) in [(false, "register"), (true, "reconnect")] {
             let routes = launch_page(
                 Router::new(),
-                Sessions::default(),
-                SubjectPrincipal::from_tokens("person", "alice").unwrap(),
+                axum::http::HeaderValue::from_static("trogonai-test=owner"),
                 slot,
                 registered,
             );
