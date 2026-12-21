@@ -7,12 +7,12 @@ use crate::protocol::{
     CancelAckData, CancelGetData, CancelReconcileData, CancelRequestData, CompensationBeginData,
     CompensationGetData, CompensationOpenInterventionData, CompensationReportActionData,
     CompensationResolveData, ObjectCommitData, ObjectGetData, PromiseCreateData, PromiseGetData,
-    PromiseRegisterCallbackData, PromiseRegisterListenerData, PromiseSearchData, PromiseSettleData,
-    RawRequest, RequestHead, ScheduleCreateData, ScheduleDeleteData, ScheduleGetData,
-    ScheduleSearchData, ScheduleTimeoutData, SignalBindData, SignalCloseData, SignalReceiptData,
-    SignalReceiveData, SignalSendData, TaskAcquireData, TaskContinueData, TaskCreateData,
-    TaskFenceData, TaskFulfillData, TaskGetData, TaskHaltData, TaskHeartbeatData, TaskReleaseData,
-    TaskSearchData, TaskSuspendData, TaskTimeoutData, WorkerAnnounceData,
+    PromiseGetRequest, PromiseRegisterCallbackData, PromiseRegisterListenerData, PromiseSearchData,
+    PromiseSettleData, RawRequest, RequestHead, ScheduleCreateData, ScheduleDeleteData,
+    ScheduleGetData, ScheduleSearchData, ScheduleTimeoutData, SignalBindData, SignalCloseData,
+    SignalReceiptData, SignalReceiveData, SignalSendData, TaskAcquireData, TaskContinueData,
+    TaskCreateData, TaskFenceData, TaskFulfillData, TaskGetData, TaskHaltData, TaskHeartbeatData,
+    TaskReleaseData, TaskSearchData, TaskSuspendData, TaskTimeoutData, WorkerAnnounceData,
 };
 use crate::store::OriginState;
 
@@ -182,9 +182,11 @@ pub(crate) fn dispatch_with_schedule_limit(
     let corr_id = req.head.corr_id.as_str();
 
     Some(match kind {
-        "promise.get" => match decode::<PromiseGetData>(&req.data, &req.head) {
+        "promise.get" => match decode::<PromiseGetRequest>(&req.data, &req.head) {
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
-            Ok(data) => crate::promises::handle_promise_get(state, &req.head, &data, now),
+            Ok(data) => {
+                crate::promises::get_with_journal(state, &req.head, &data.get, data.journal_limit)
+            }
         },
         "promise.create" => {
             let data_result = {

@@ -38,6 +38,36 @@ const publicAuthConfig = {
   },
 } satisfies PublicAuthConfig;
 
+const issuer = 'https://identity.example';
+const method = {
+  id: 'ingress',
+  kind: 'trusted-proxy',
+  spec: {
+    token: { kind: 'oidc-jwt', spec: { issuer, audience: 'console', tokenSource: 'authorization-header' } },
+  },
+} as const;
+export const proxyAuthConfig = {
+  apiVersion: 'trogonai.dev/v1alpha1',
+  kind: 'DashboardAuthentication',
+  metadata: { name: 'console' },
+  spec: {
+    publicOrigin: 'https://console.example',
+    session: { kind: 'external', spec: {} },
+    methods: [method],
+  },
+} satisfies PublicAuthConfig;
+
+export function proxyIdentity() {
+  return {
+    external: true,
+    issuer,
+    subject: 'viewer',
+    displayName: 'Console Viewer',
+    sessionTag: 'opaque-tag',
+    expiresAtMs: Date.now() + 60_000,
+  };
+}
+
 export function stubProviderFetch(request: typeof fetch) {
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
     if (input === PUBLIC_AUTHENTICATION_PATH) return Promise.resolve(Response.json(publicAuthConfig));

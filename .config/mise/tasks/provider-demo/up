@@ -5,11 +5,13 @@ set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 demo=devops/docker/compose/provider-demo
 compose=(docker compose -f "$demo/compose.yaml")
-"${compose[@]}" build console identity
+node "$demo/prepare-issuer.mjs"
+"${compose[@]}" build console identity keycloak
 "${compose[@]}" build backend
 node "$demo/prepare.mjs"
-"${compose[@]}" up -d --no-build --wait --wait-timeout 120
+"${compose[@]}" up -d --no-build --wait --wait-timeout 210
 port="${TROGONAI_LOCAL_CONSOLE_PORT:-8444}"
 curl --ipv4 --fail --silent --show-error --noproxy '*' --cacert "$(mkcert -CAROOT)/rootCA.pem" \
   --max-time 8 -o /dev/null "https://localhost:$port/provider-settings?view=personal"
 printf 'Provider Settings at https://localhost:%s/provider-settings?view=personal\n' "$port"
+printf 'Sign in to Keycloak as billy using TROGONAI_DEMO_PASSWORD from %s/keycloak-demo.env. Use only on a private development machine.\n' "$demo"

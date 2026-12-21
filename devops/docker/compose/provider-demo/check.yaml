@@ -1,4 +1,7 @@
 services:
+  provision:
+    environment:
+      PROVIDER_DEMO_TEST_PROJECT: "${COMPOSE_PROJECT_NAME}"
   backend:
     image: trogonai-provider-demo-check:local
     build:
