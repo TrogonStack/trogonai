@@ -23,6 +23,7 @@ use crate::constants::{
     ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, LIVE_RUN_RPC_TIMEOUT, OPERATION_ACTIVE,
     OPERATION_META, RETRY_AFTER,
 };
+use crate::live_probe::{self, ProbeIdentity};
 use crate::prompt::task_prompt;
 
 #[cfg(test)]
@@ -230,13 +231,22 @@ pub(crate) async fn work(
     let expires_at_ms = task.live_until(&thread)?;
     let prompt = prompt_when_free(agent, request);
     let updates = client.start_run(&session.0, cwd);
+    let identity = ProbeIdentity {
+        board: settings.board.clone(),
+        task: task.id.clone(),
+        epoch: task.epoch(),
+        holder: task.lease.holder.clone(),
+        session: session.0.to_string(),
+    };
+    let probes = live_probe::answer(client.live_probes(), identity, updates.clone(), agent);
     let publish = crate::live_run::publish(board, &settings.board, &task, &session.0, updates);
     let held = {
         let hold = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled());
         tokio::pin!(hold);
         tokio::select! {
             result = &mut hold => result,
-            () = publish => hold.await,
+            // Probes are answered while the prompt runs, never after it.
+            ((), ()) = Box::pin(async { tokio::join!(publish, probes) }) => hold.await,
         }
     };
     // A turn a lost claim started already wrote `resumed`; the retried
