@@ -491,6 +491,7 @@ pub struct PersistenceState<H> {
     session_preferences: Option<DurableSessionPreferences>,
     process_model_override: Option<ModelId>,
     degraded_warning_emitted: bool,
+    refused_save_failure: bool,
     resume_handoff_intent: ResumeHandoffIntent,
     shutdown_failure: Option<String>,
     cancelled_commands: CancelledCommandRuntime,
@@ -524,6 +525,7 @@ impl<H> Default for PersistenceState<H> {
             session_preferences: Default::default(),
             process_model_override: Default::default(),
             degraded_warning_emitted: Default::default(),
+            refused_save_failure: Default::default(),
             resume_handoff_intent: Default::default(),
             shutdown_failure: Default::default(),
             cancelled_commands: Default::default(),
@@ -552,6 +554,7 @@ impl<H> std::fmt::Debug for PersistenceState<H> {
             .field("session_preferences", &self.session_preferences)
             .field("process_model_override", &self.process_model_override)
             .field("degraded_warning_emitted", &self.degraded_warning_emitted)
+            .field("refused_save_failure", &self.refused_save_failure)
             .field("resume_handoff_intent", &self.resume_handoff_intent)
             .field("shutdown_failure", &self.shutdown_failure)
             .field("cancelled_commands", &self.cancelled_commands)
@@ -606,6 +609,8 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             self.record_shutdown_failure(error.to_string());
             return None;
         }
+        // Every owed turn was written, so a recovered session shuts down cleanly.
+        self.recover_refused_save_failure();
         ResumeHandoff::from_state(ResumeHandoffState::from_facts(
             intent,
             Some((writable.active_id(), writable.is_pristine_started())),
@@ -748,11 +753,15 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     }
 
     /// Applies `mode`'s failure policy to a turn whose durable write definitely failed.
+    ///
+    /// `retained` says whether the writable still owes this turn: a retained turn
+    /// is recovered by a later commit or close, which drops the failure it records.
     fn fail_append(
         &mut self,
         session: &mut SessionRuntime,
         prepared: HistoryTurn,
         mode: HistoryAppendMode,
+        retained: bool,
         error: HistoryCommitError,
     ) -> Result<HistoryAppendOutcome, HistoryCommitError> {
         match mode {
@@ -762,7 +771,11 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 let reason = error.to_string();
                 self.commit_live(session, prepared);
                 self.degraded_warning_emitted = true;
-                self.record_shutdown_failure(reason.clone());
+                if retained {
+                    self.record_refused_save_failure(reason.clone());
+                } else {
+                    self.record_shutdown_failure(reason.clone());
+                }
                 Ok(HistoryAppendOutcome::CommittedWithPersistenceFailure(reason))
             }
         }
@@ -789,7 +802,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         let mut current = match self.snapshot_current_state(session, total_input_tokens, total_output_tokens, timestamp)
         {
             Ok(current) => current,
-            Err(error) => return self.fail_append(session, prepared, mode, error.into()),
+            Err(error) => return self.fail_append(session, prepared, mode, false, error.into()),
         };
         current.history = DurableHistory::restored(
             session.snapshot_history_with_prepared_entry(&prepared),
@@ -804,7 +817,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                     .as_mut()
                     .expect("a failed commit keeps the staged host session")
                     .state = previous;
-                return self.fail_append(session, prepared, mode, error.into());
+                return self.fail_append(session, prepared, mode, false, error.into());
             }
         }
 
@@ -847,7 +860,11 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         };
         self.degraded_warning_emitted = result.is_err();
         match result {
-            Ok(()) => Ok(self.commit_live(session, prepared)),
+            Ok(()) => {
+                // A successful commit wrote every owed turn ahead of this one.
+                self.recover_refused_save_failure();
+                Ok(self.commit_live(session, prepared))
+            }
             Err(error) => {
                 let retainable = mode == HistoryAppendMode::FinishedPrompt;
                 // The log definitely does not hold a turn it refused, so keep it to write again, in order.
@@ -857,7 +874,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                     refused.turn = prepared.clone();
                     writable.retain_refused_history_turn(refused, timestamp);
                 }
-                self.fail_append(session, prepared, mode, error)
+                self.fail_append(session, prepared, mode, retainable, error)
             }
         }
     }
@@ -924,7 +941,11 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             )
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                // The append wrote every owed turn ahead of the checkpoint.
+                self.recover_refused_save_failure();
+                Ok(())
+            }
             Err(CommitError::Format(trogonai_harness_session::EventLogError::FrameTooLarge)) => {
                 current_state.recovery_checkpoint = Some(checkpoint);
                 writable
@@ -936,6 +957,8 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                         host,
                     )
                     .await?;
+                // The replacement state carries every owed turn.
+                self.recover_refused_save_failure();
                 Ok(())
             }
             Err(error) => Err(error.into()),
@@ -980,6 +1003,8 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 host,
             )
             .await?;
+        // The replacement state carries every owed turn.
+        self.recover_refused_save_failure();
         Ok(true)
     }
 
@@ -1077,12 +1102,34 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     }
 
     /// Records a shutdown failure after handoff preparation.
+    ///
+    /// A failure recorded here is never dropped by a recovered save.
     pub fn record_shutdown_failure(&mut self, reason: impl Into<String>) {
         self.shutdown_failure = Some(reason.into());
+        self.refused_save_failure = false;
+    }
+
+    /// Records a refused save whose turn live history kept and the log still owes.
+    ///
+    /// The record is dropped once every owed turn is written, so a session that
+    /// recovered its refused turns shuts down cleanly. A refusal whose turn is not
+    /// retained is recorded with [`Self::record_shutdown_failure`] instead.
+    pub fn record_refused_save_failure(&mut self, reason: impl Into<String>) {
+        self.shutdown_failure = Some(reason.into());
+        self.refused_save_failure = true;
+    }
+
+    /// Drops the shutdown failure a refused save recorded once the log holds every owed turn.
+    fn recover_refused_save_failure(&mut self) {
+        if self.refused_save_failure {
+            self.shutdown_failure = None;
+            self.refused_save_failure = false;
+        }
     }
 
     /// Consumes a persistence failure recorded for orderly shutdown reporting.
     pub fn take_shutdown_failure(&mut self) -> Option<String> {
+        self.refused_save_failure = false;
         self.shutdown_failure.take()
     }
 }

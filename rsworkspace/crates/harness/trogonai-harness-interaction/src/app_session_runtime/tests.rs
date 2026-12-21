@@ -1124,7 +1124,7 @@ fn a_refused_finished_prompt_stays_live_and_later_prompts_are_saved() {
     assert_eq!(runtime.history().len(), 1);
     assert_eq!(persistence.cached_session_title(), Some("first"));
     assert_eq!(hold.transfers.load(Ordering::Relaxed), 1);
-    assert!(persistence.take_shutdown_failure().is_some());
+    assert!(persistence.shutdown_failure.is_some());
 
     let second = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
         UserTurn::new("second"),
@@ -1154,6 +1154,8 @@ fn a_refused_finished_prompt_stays_live_and_later_prompts_are_saved() {
             .expect("an open session")
             .has_refused_history_turns()
     );
+    // Writing the kept turn recovers the save, so the session shuts down cleanly.
+    assert!(persistence.take_shutdown_failure().is_none());
 
     // A resume after that shows both turns, in order.
     let saved = saved_state(
@@ -1219,6 +1221,8 @@ fn a_refused_turn_is_written_in_order_when_the_session_closes() {
         Some(&SessionId::new("close-flush").unwrap())
     );
     assert!(persistence.writable().is_none());
+    // Closing wrote the kept turn, so the refusal is recovered, not a failure.
+    assert!(persistence.take_shutdown_failure().is_none());
     let saved = saved_state(&persistence, &SessionId::new("close-flush").unwrap(), &harness.host());
     assert_eq!(prompts_of(saved.history.turns()), ["first"]);
     let mut resumed = SessionRuntime::new(20);
@@ -1226,6 +1230,54 @@ fn a_refused_turn_is_written_in_order_when_the_session_closes() {
         .hydrate_resumed_session(&mut resumed, &saved)
         .expect("the closed session resumes");
     assert_eq!(resumed.history().len(), 1);
+}
+
+#[test]
+fn an_unrelated_shutdown_failure_survives_a_recovered_refusal() {
+    let harness = NativeHarness::new();
+    let mut runtime = SessionRuntime::new(20);
+    let mut persistence = Persistence::default();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
+    start_native(&mut persistence, durable_session("unrelated-failure"), &harness.host());
+    let finished = |prompt: &str, reply: &str| {
+        FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new(prompt),
+            reply,
+        ))))
+    };
+    let append =
+        |runtime: &mut SessionRuntime, persistence: &mut Persistence, finished: &FinishedPrompt, timestamp: i64| {
+            futures_executor::block_on(persistence.append_finished_prompt(
+                runtime,
+                finished,
+                10,
+                4,
+                None,
+                UnixMillis::new(timestamp),
+                HistoryAppendMode::FinishedPrompt,
+                &SessionLogOptions::default(),
+                &harness.host(),
+            ))
+        };
+
+    // A definite refusal is recorded as one that writing the kept turn recovers.
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
+    append(&mut runtime, &mut persistence, &finished("first", "one"), 9)
+        .expect("a definite refusal degrades after rendering");
+    assert!(persistence.take_shutdown_failure().is_some());
+
+    // A later, unrelated failure replaces it and is never dropped by a recovery.
+    persistence.record_shutdown_failure("durable queue confirmation failed");
+    home.faults().heal();
+    let second = append(&mut runtime, &mut persistence, &finished("second", "two"), 10)
+        .expect("the refused turn and the next one are saved");
+    assert_eq!(second, HistoryAppendOutcome::Committed);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 2);
+    assert_eq!(
+        persistence.take_shutdown_failure().as_deref(),
+        Some("durable queue confirmation failed")
+    );
 }
 
 #[test]
@@ -1361,13 +1413,15 @@ fn an_uncertain_write_is_not_saved_twice() {
     ))
     .expect("the writer stays usable as an outcome, though its writes are refused");
 
-    // The writer stays failed after an uncertain write, and no turn is written twice.
+    // The writer stays failed after an uncertain write, no turn is written twice, and
+    // the refusal is never recovered into a clean shutdown.
     assert!(matches!(
         outcome,
         HistoryAppendOutcome::CommittedWithPersistenceFailure(_)
     ));
     assert_eq!(runtime.history().len(), 2);
     assert_eq!(saved_turns(&persistence, &harness.host()), 0);
+    assert!(persistence.take_shutdown_failure().is_some());
 }
 
 #[test]
