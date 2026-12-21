@@ -358,6 +358,10 @@ impl HttpEffect {
         })
     }
 
+    pub(super) const fn limits(&self) -> &TransportLimits {
+        self.transport.limits()
+    }
+
     /// Allow bounded native replies before a stream starts on the approved Responses route.
     pub fn enable_native_responses(&mut self) {
         self.transport.native_responses = true;
@@ -497,15 +501,16 @@ impl HttpEffect {
             .concurrency
             .try_acquire(binding.grant_id(), self.transport.limits().max_in_flight_per_grant)?;
         let secret_refs: Vec<&[u8]> = secrets.values.iter().map(|value| value.as_slice()).collect();
+        let budget = prepared.deadline(*self.transport.limits());
         let mut observation = None;
         let finish = if let Some(observer) = &self.observer {
-            self.effective_deadline(binding, credential)?;
+            self.effective_deadline(binding, credential, budget)?;
             observer.start(binding.grant(), invocation, request.method())
         } else {
             None
         };
         // Time spent starting telemetry must never extend a grant or credential deadline.
-        let deadline = self.effective_deadline(binding, credential)?;
+        let deadline = self.effective_deadline(binding, credential, budget)?;
         let result = self
             .transport
             .send_observed(&prepared, &secret_refs, deadline, &mut observation)
@@ -537,9 +542,9 @@ impl HttpEffect {
         &self,
         binding: &AdmittedHttpBinding,
         credential: &VerifiedCredential,
+        mut deadline: Duration,
     ) -> Result<Duration, HttpEffectError> {
         let now = SystemTime::now();
-        let mut deadline = self.transport.limits().total_deadline;
         let grant_expiry = binding
             .grant_expires_at()
             .map(|seconds| {
