@@ -8,3 +8,4 @@ pub(super) const LEASE_KEY: &str = "active";
 pub(super) const LEASE_SECONDS: u64 = 30;
 pub(super) const RENEW_SECONDS: u64 = 5;
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const READY: &[u8] = b"ready\n";
