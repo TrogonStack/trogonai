@@ -8,6 +8,7 @@
     )
 )]
 mod generated;
+pub mod live_probe;
 pub mod tasks;
 
 pub use generated::trogonai;

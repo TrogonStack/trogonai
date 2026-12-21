@@ -1,4 +1,10 @@
 {
+  "attach": {
+    "lease_id": "lease-1",
+    "op": "attach",
+    "resume_from": 7,
+    "terminal_id": "term-1"
+  },
   "close": {
     "lease_id": "lease-1",
     "op": "close",

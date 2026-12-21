@@ -202,6 +202,8 @@ pub struct SessionMethods {
     pub load: bool,
     /// `session/list` answers: `sessionCapabilities.list`.
     pub list: bool,
+    /// `session/status` answers for active and saved sessions.
+    pub status: bool,
     /// `session/resume` answers: `sessionCapabilities.resume`.
     pub resume: bool,
     /// `session/close` answers: `sessionCapabilities.close`.
@@ -213,6 +215,7 @@ impl SessionMethods {
     pub const NONE: Self = Self {
         load: false,
         list: false,
+        status: false,
         resume: false,
         close: false,
     };
@@ -221,6 +224,7 @@ impl SessionMethods {
     pub const ALL: Self = Self {
         load: true,
         list: true,
+        status: true,
         resume: true,
         close: true,
     };
@@ -253,6 +257,23 @@ pub fn config_options_response(version: ProtocolVersion, options: &[ConfigOption
     match version {
         ProtocolVersion::V1 => v1::config_options_response(options),
         ProtocolVersion::V2 => v2::config_options_response(options),
+    }
+}
+
+/// A status probe reports a snapshot without sending a state transition.
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(crate) enum SessionStatus {
+    Open {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<v2::ForegroundState>,
+    },
+    Saved,
+}
+
+impl SessionStatus {
+    pub(crate) fn response(self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or_default()
     }
 }
 
@@ -333,7 +354,7 @@ pub fn initialize_response(
 ) -> String {
     match version {
         ProtocolVersion::V1 => v1::initialize_response(app_version, image_prompts, methods),
-        ProtocolVersion::V2 => v2::initialize_response(app_version, image_prompts),
+        ProtocolVersion::V2 => v2::initialize_response_for(app_version, image_prompts, methods),
     }
 }
 
@@ -359,6 +380,8 @@ pub enum AcpMethod {
     SessionClose,
     /// `session/list`
     SessionList,
+    /// `session/status`
+    SessionStatus,
     /// `session/remove`
     SessionRemove,
     /// `session/prompt`
@@ -412,6 +435,7 @@ impl AcpMethod {
             "session/resume" => Self::SessionResume,
             "session/close" => Self::SessionClose,
             "session/list" => Self::SessionList,
+            "session/status" => Self::SessionStatus,
             "session/remove" => Self::SessionRemove,
             "session/prompt" => Self::SessionPrompt,
             "session/set_config_option" => Self::SessionSetConfigOption,
