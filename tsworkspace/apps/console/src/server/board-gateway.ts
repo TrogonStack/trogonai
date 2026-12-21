@@ -260,7 +260,8 @@ export function boardGateway(options: BoardGatewayOptions) {
       // Board never sets a Console cookie and never redirects the browser.
       const type = reply.headers['content-type'];
       if (type !== undefined) res.setHeader('content-type', type);
-      res.writeHead(reply.statusCode ?? 502);
+      // Relays the upstream status only; the response headers are the fixed set chosen above.
+      res.statusCode = reply.statusCode ?? 502;
       reply.pipe(res);
     });
     req.pipe(call);
