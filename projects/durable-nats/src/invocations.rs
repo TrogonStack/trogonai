@@ -8,8 +8,6 @@ use serde_json::{json, value::RawValue};
 use std::collections::{HashMap, VecDeque};
 
 const KIND: &str = "object.invoke";
-/// An actor wait that is never resumed must not block the keyed inbox forever.
-const SUSPENDED_INVOCATION_TTL_MS: i64 = 5 * 60 * 1_000;
 /// Messages committed by an actor are delivered as ordinary durable calls to
 /// this handler. Keeping one well-known method makes a message addressable by
 /// actor name and key while retaining the sender's opaque payload unchanged.
@@ -245,8 +243,6 @@ struct Invocation {
     steering: Option<Value>,
     #[serde(default)]
     resume_value: Option<Value>,
-    #[serde(default)]
-    wait_timeout_at: Option<i64>,
 }
 
 impl Invocation {
@@ -331,20 +327,11 @@ impl Inbox {
             return;
         };
         let head = self.records.get_mut(id).expect("retained head");
-        if head.task.state == "suspended"
-            && head.wait_timeout_at.is_some_and(|deadline| deadline <= now)
+        // A suspended invocation holds its FIFO position without a worker
+        // lease. Only an explicit matching resume or cancellation releases it.
+        if head.task.state == "acquired"
+            && head.task.timeout_at.is_some_and(|deadline| deadline <= now)
         {
-            head.task.state = "failed".into();
-            head.task.timeout_at = None;
-            head.task.ttl = None;
-            head.task.pid = None;
-            head.wait_id = None;
-            head.wait_timeout_at = None;
-            head.resume_value = None;
-            self.pending.pop_front();
-            return;
-        }
-        if head.task.timeout_at.is_some_and(|deadline| deadline <= now) {
             head.end_attempt(true);
             if head.terminal() {
                 self.pending.pop_front();
@@ -419,7 +406,6 @@ pub(crate) fn dispatch_messages(origin: &mut OriginState, now: i64) -> usize {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
-                wait_timeout_at: None,
             },
         );
         if let Some(stored) = origin.actor_messages.get_mut(&intent.message_id) {
@@ -573,7 +559,6 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             wait_id: None,
             steering: None,
             resume_value: None,
-            wait_timeout_at: None,
         });
         return entry.reply(corr_id, &name, &key, false, None);
     }
@@ -638,6 +623,7 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         Action::Cancel {} => {
             if !entry.terminal() {
                 entry.task.state = "cancelled".into();
+                entry.wait_id = None;
                 entry.resume_value = None;
             }
         }
@@ -658,13 +644,12 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             entry.task.ttl = None;
             entry.task.pid = None;
             entry.wait_id = Some(wait_id);
-            entry.wait_timeout_at = Some(now.saturating_add(SUSPENDED_INVOCATION_TTL_MS));
             if owned {
                 entry.resume_value = None;
             }
         }
         Action::Resume { wait_id, value } => {
-            if entry.task.state != "suspended" || entry.wait_id.as_ref() != wait_id.as_ref() {
+            if entry.task.state != "suspended" || wait_id.is_none() || entry.wait_id != wait_id {
                 return conflict(corr_id, "not_suspended");
             }
             if entry.resume_value.is_some() && value.is_some() {
@@ -677,7 +662,6 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             entry.task.ttl = None;
             entry.task.pid = None;
             entry.wait_id = None;
-            entry.wait_timeout_at = None;
             if value.is_some() {
                 entry.resume_value = value;
             }
@@ -918,7 +902,6 @@ mod tests {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
-                wait_timeout_at: None,
             },
         );
 
@@ -1008,17 +991,24 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_suspension_is_failed_and_does_not_block_fifo() {
+    fn cancellation_releases_a_suspended_head_and_invalidates_its_wait() {
         let mut origin = OriginState::new("origin");
         invoke(&mut origin, submit("a"), 0);
         invoke(&mut origin, submit("b"), 1);
         let mut suspend = action("a", "suspend");
         suspend["waitId"] = json!("approval-1");
         assert_eq!(invoke(&mut origin, suspend, 2)["status"], "suspended");
-        let next = invoke(&mut origin, claim(), 300_003);
-        assert_eq!(next["invocationId"], "b");
-        let get = action("a", "get");
-        assert_eq!(invoke(&mut origin, get, 300_004)["status"], "failed");
+        assert_eq!(invoke(&mut origin, claim(), 300_003)["status"], "idle");
+        let cancelled = invoke(&mut origin, action("a", "cancel"), 300_004);
+        assert_eq!(cancelled["status"], "cancelled");
+        assert!(cancelled.get("waitId").is_none());
+        let mut resume = action("a", "resume");
+        resume["waitId"] = json!("approval-1");
+        assert_eq!(
+            invoke(&mut origin, resume, 300_005)["code"],
+            "not_suspended"
+        );
+        assert_eq!(invoke(&mut origin, claim(), 300_006)["invocationId"], "b");
     }
 
     #[test]
@@ -1120,7 +1110,6 @@ mod tests {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
-                wait_timeout_at: None,
             },
         );
         let mut complete = action("a", "complete");

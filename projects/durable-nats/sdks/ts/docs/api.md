@@ -105,6 +105,14 @@ Both transports require `OBJECT_INVOKE_CAPABILITY`. See the
   input or output. The default attempt limit is three, including the first.
 - `await actor.get(id)` reads status and any progress or result.
   `await actor.cancel(id)` stops future commits and preserves checkpoints.
+- `await ctx.suspend(waitId)` releases the worker lease and keeps the invocation
+  at the front of its queue. Use a distinct ID for each wait. A caller can also
+  suspend queued work with `await actor.suspend(id, waitId)`.
+- `await actor.resume(id, { waitId, value })` resumes the named wait on the
+  same attempt. The optional value reaches the next worker as `ctx.resumeValue`.
+  If its lease expires before a checkpoint, the replacement receives that value again.
+  Use the ID from the original approval request. A stale or repeated ID
+  returns a 409 conflict and leaves the current wait unchanged.
 - `worker.register(method, handler)` installs a synchronous or async handler.
   It receives `(ctx, input)`. Update `ctx.state`, await `ctx.checkpoint(progress)`
   to publish it during the turn and return the final result. Each attempt
@@ -118,7 +126,7 @@ Both transports require `OBJECT_INVOKE_CAPABILITY`. See the
   and `leaseMs` is 30,000. Stopping a worker lets its lease expire.
   Use multiple workers for parallel keys.
 
-After building, run `pnpm exec tsx docs/samples/durable-actor.ts`.
+After building, run `node docs/samples/durable-actor.ts`.
 The [example](samples/durable-actor.ts) retries after publishing a checkpoint
 and applies the addition once.
 

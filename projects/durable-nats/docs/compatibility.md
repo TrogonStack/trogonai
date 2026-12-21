@@ -92,6 +92,11 @@ origin write. Draining active work leaves retained records behind. Keep
 incompatible writers out during rollback. New engines read older origins
 with an empty inbox and treat existing live waiters as preceding new calls.
 
+Some earlier `object.invoke.v1` writers imposed a five-minute deadline on
+actor waits. Upgrade all writers before relying on [indefinite waits](durable-actors.md#wait-for-an-external-decision).
+The new engine ignores old suspension deadlines when loading retained state.
+Callers must send the original wait ID to resume an invocation.
+
 The signal inbox capability covers `signal.send`, `signal.receive`,
 `signal.bind`, `signal.receipt`, and `signal.close` over NATS and Connect-RPC.
 It is additive: callers that do not use these operations keep the existing

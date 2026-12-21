@@ -21,9 +21,13 @@
   ],
   "scripts": {
     "build": "tsc",
+    "demo:approval": "pnpm run build && node docs/samples/approval.ts",
+    "demo:pi": "pnpm run build && node examples/pi/recovery.ts",
+    "demo:sandboxes": "pnpm run build && node docs/samples/sandbox-workers.ts",
     "demo:support": "pnpm run build && node docs/samples/support-recovery.ts",
     "demo:support:local": "pnpm run build && node docs/samples/support-local.ts",
     "typecheck": "tsc --noEmit",
+    "typecheck:pi": "tsc --noEmit -p examples/pi/tsconfig.json",
     "typecheck:samples": "tsc --noEmit -p docs/samples/tsconfig.json",
     "typecheck:fixtures": "tsc --noEmit -p tsconfig.fixtures.json",
     "test": "vitest run",

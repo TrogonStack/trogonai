@@ -45,6 +45,12 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 `pnpm run demo:support:local` after installing dependencies. Then run the same
 handler on JetStream and watch a second worker pick up the conversation.
 
+Try the other live examples with Docker and a local engine.
+
+- [Approve a refund while every worker is offline](docs/offline-approval.md)
+- [Resume a Pi conversation after a tool call](examples/pi/README.md)
+- [Coordinate workers in isolated sandboxes](docs/sandbox-workers.md)
+
 ## Feature checklist
 
 - [Durable actors](../../docs/durable-actors.md) retain calls and results

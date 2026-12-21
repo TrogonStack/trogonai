@@ -218,11 +218,12 @@ describe("durable actor inbox", () => {
   });
 
   it("suspends a turn, accepts steering, resumes, and records a send intent", async () => {
-    const client = Client.local();
-    const parent = client.actor("counter", "a");
-    await parent.submit("wait", 3, { invocationId: "parent" });
+    const clock = new LocalClock(1000);
+    const network = new LocalNetwork({ clock });
+    const parent = new ActorClient(network, "counter", "a");
+    await parent.submit("wait", 3, { invocationId: "parent", maxAttempts: 1 });
     await parent.submit("add", 4, { invocationId: "child" });
-    const worker = client.actorWorker("counter", 0)
+    const worker = new ActorWorker(network, "counter", 0)
       .register("wait", async ctx => {
         if (ctx.progress === undefined) {
           await ctx.checkpoint("waiting");
@@ -234,9 +235,12 @@ describe("durable actor inbox", () => {
       })
       .register("add", (_ctx, value: number) => value);
     await expect(worker.runOnce()).resolves.toMatchObject({ status: "suspended", waitId: "approval" });
+    await clock.advanceBy(86_400_000);
+    expect(await worker.runOnce()).toBeUndefined();
     await parent.steer("parent", { approved: true });
-    await expect(parent.resume("parent", { approved: true })).resolves.toMatchObject({ status: "queued" });
-    await expect(worker.runOnce()).resolves.toMatchObject({ status: "succeeded", result: 3 });
+    await expect(parent.resume("parent", { waitId: "approval", value: { approved: true } }))
+      .resolves.toMatchObject({ status: "queued" });
+    await expect(worker.runOnce()).resolves.toMatchObject({ status: "succeeded", result: 3, attempt: 1 });
     await expect(worker.runOnce()).resolves.toMatchObject({ status: "succeeded", result: 4 });
     await parent.submit("add", 1, { invocationId: "send-parent" });
     await expect(parent.send("send-parent", {
@@ -248,7 +252,7 @@ describe("durable actor inbox", () => {
     await expect(parent.send("send-parent", {
       messageId: "m1", targetName: "counter", targetKey: "b", payload: { ok: false },
     })).rejects.toMatchObject({ status: 409 });
-    await client.close();
+    await network.close();
   });
 
   it("keeps local actor lifecycle semantics aligned with the server", async () => {
@@ -264,21 +268,59 @@ describe("durable actor inbox", () => {
     await expect(actor.suspend("wait", "approval")).resolves.toMatchObject({
       status: "suspended", waitId: "approval",
     });
+    const conflict = { status: 409, message: "not_suspended" };
+    await expect(actor.resume("wait", { waitId: "" })).rejects.toThrow(TypeError);
+    // @ts-expect-error A legacy value cannot name the wait.
+    await expect(actor.resume("wait", { approved: true })).rejects.toThrow(TypeError);
     await expect(network.send({
       kind: "object.invoke", head: { corrId: "", version: "" },
-      data: {
-        name: "counter", key: "a", invocationId: "wait", action: "resume", waitId: "wrong",
-        value: { data: "bnVsbA" },
-      },
-    })).rejects.toMatchObject({ status: 409, message: "not_suspended" });
-    await expect(network.send({
+      data: { name: "counter", key: "a", invocationId: "wait", action: "resume" },
+    })).rejects.toMatchObject(conflict);
+    await expect(actor.resume("wait", { waitId: "wrong" })).rejects.toMatchObject(conflict);
+    await expect(actor.resume("wait", { waitId: "approval" })).resolves.toMatchObject({ status: "queued" });
+    await expect(actor.resume("wait", { waitId: "approval" })).rejects.toMatchObject(conflict);
+    await actor.suspend("wait", "review");
+    await expect(actor.resume("wait", { waitId: "approval" })).rejects.toMatchObject(conflict);
+    expect(await actor.get("wait")).toMatchObject({ status: "suspended", waitId: "review" });
+    const cancelled = await actor.cancel("wait");
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled).not.toHaveProperty("waitId");
+    await expect(actor.resume("wait", { waitId: "review" })).rejects.toMatchObject(conflict);
+    await network.close();
+  });
+
+  it("retains an approval across a second external wait and a lost lease until checkpoint", async () => {
+    const clock = new LocalClock(1000);
+    const network = new LocalNetwork({ clock });
+    const actor = new ActorClient(network, "counter", "a");
+    await actor.submit("add", null, { invocationId: "one" });
+    await actor.suspend("one", "approval");
+    await actor.resume("one", { waitId: "approval", value: null });
+    await actor.suspend("one", "maintenance");
+    await expect(actor.resume("one", { waitId: "maintenance", value: false }))
+      .rejects.toMatchObject({ status: 409, message: "resume_pending" });
+    await actor.resume("one", { waitId: "maintenance" });
+    expect(await actor.get("one")).not.toHaveProperty("resumeValue");
+
+    const claim = () => network.send({
+      kind: "object.invoke", head: { corrId: "", version: "" },
+      data: { name: "counter", action: "claim", method: "add", leaseMs: 1000 },
+    });
+    expect((await claim()).data).toMatchObject({ attempt: 1, resumeValue: { data: "bnVsbA" } });
+    await clock.advanceBy(1000);
+    const next = (await claim()).data as ActorRecord;
+    expect(next).toMatchObject({ attempt: 2, resumeValue: { data: "bnVsbA" } });
+    await network.send({
       kind: "object.invoke", head: { corrId: "", version: "" },
       data: {
-        name: "counter", key: "a", invocationId: "wait", action: "resume", waitId: "approval",
-        value: { data: "bnVsbA" },
+        name: "counter", key: "a", invocationId: "one", action: "checkpoint",
+        turnToken: next.turnToken, checkpointIndex: 0, state: next.input, progress: next.input,
       },
-    })).resolves.toMatchObject({ data: { status: "queued" } });
-    await expect(actor.cancel("wait")).resolves.toMatchObject({ status: "cancelled" });
+    });
+    await clock.advanceBy(1000);
+    const afterCheckpoint = (await claim()).data;
+    expect(afterCheckpoint).toMatchObject({ attempt: 3, checkpointIndex: 1 });
+    expect(afterCheckpoint).not.toHaveProperty("resumeValue");
     await network.close();
   });
 

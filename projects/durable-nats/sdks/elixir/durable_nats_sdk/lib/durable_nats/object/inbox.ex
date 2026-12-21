@@ -55,7 +55,11 @@ defmodule DurableNats.Object.Inbox do
           })
 
         record = inbox.records[request["invocationId"]]
-        apply_request(state, key, inbox, record, request)
+
+        case apply_request(state, key, inbox, record, request) do
+          {:ok, reply, next} -> {:ok, public(reply), next}
+          error -> error
+        end
     end
   end
 
@@ -150,6 +154,8 @@ defmodule DurableNats.Object.Inbox do
   defp head(%{order: [%{id: id} | _], records: records}), do: records[id]
   defp head(_), do: nil
 
+  defp public(record), do: Map.drop(record, [:continue_attempt, :resume_value])
+
   defp claim(state, origin, request) do
     eligible =
       state.actor_inboxes
@@ -171,18 +177,14 @@ defmodule DurableNats.Object.Inbox do
       {key, inbox} ->
         token = Integer.to_string(System.unique_integer([:positive, :monotonic]))
         owner = %{token: token, until: state.now + request["leaseMs"]}
-        record = head(inbox) |> Map.put("status", "running") |> Map.update!("attempt", &(&1 + 1))
-        steering = Map.get(record, "steering")
-        resume_value = Map.fetch(record, :resume_value)
-        retained = record |> Map.delete("steering") |> Map.delete(:resume_value)
-        updated = save(%{inbox | owner: owner}, retained)
-        response = Map.put(record, "turnToken", token)
+        {continuing, record} = Map.pop(head(inbox), :continue_attempt, false)
+        attempt = if continuing, do: record["attempt"], else: record["attempt"] + 1
+        record = %{record | "status" => "running", "attempt" => attempt}
+        updated = save(%{inbox | owner: owner}, Map.delete(record, "steering"))
+        response = Map.put(public(record), "turnToken", token)
 
         response =
-          if steering, do: Map.put(response, "steering", steering), else: response
-
-        response =
-          case resume_value do
+          case Map.fetch(record, :resume_value) do
             {:ok, value} -> Map.put(response, "resumeValue", value)
             :error -> response
           end
@@ -277,7 +279,12 @@ defmodule DurableNats.Object.Inbox do
         reply(state, key, updated, id)
 
       request["action"] == "fail" ->
-        reply(state, key, fail(inbox, record, request["retryable"]), id)
+        reply(
+          state,
+          key,
+          fail(inbox, Map.delete(record, :resume_value), request["retryable"]),
+          id
+        )
 
       request["checkpointIndex"] != record["checkpointIndex"] ->
         error(state, 409, "turn_lost")
@@ -288,26 +295,23 @@ defmodule DurableNats.Object.Inbox do
   end
 
   defp resume(state, key, inbox, record, request) do
-    valid_wait =
-      not Map.has_key?(request, "waitId") or request["waitId"] == record["waitId"]
+    cond do
+      record["status"] != "suspended" or request["waitId"] != record["waitId"] ->
+        error(state, 409, "not_suspended")
 
-    if record["status"] != "suspended" or not valid_wait do
-      error(state, 409, "not_suspended")
-    else
-      resumed =
-        record
-        |> Map.put("status", "queued")
-        |> Map.delete("waitId")
-        |> maybe_put_resume_value(request)
+      Map.has_key?(record, :resume_value) and Map.has_key?(request, "value") ->
+        error(state, 409, "resume_pending")
 
-      reply(state, key, save(%{inbox | owner: nil}, resumed), record["invocationId"])
+      true ->
+        resumed = record |> Map.put("status", "queued") |> Map.delete("waitId")
+
+        resumed =
+          if Map.has_key?(request, "value"),
+            do: Map.put(resumed, :resume_value, request["value"]),
+            else: resumed
+
+        reply(state, key, save(inbox, resumed), record["invocationId"])
     end
-  end
-
-  defp maybe_put_resume_value(record, request) do
-    if Map.has_key?(request, "value"),
-      do: Map.put(record, :resume_value, request["value"]),
-      else: Map.delete(record, :resume_value)
   end
 
   defp steer(state, key, inbox, record, request) do
@@ -335,12 +339,20 @@ defmodule DurableNats.Object.Inbox do
       end
 
     if owned do
+      {inbox, record} =
+        if Map.has_key?(request, "turnToken") do
+          {%{inbox | owner: nil},
+           record |> Map.delete(:resume_value) |> Map.put(:continue_attempt, true)}
+        else
+          {inbox, record}
+        end
+
       updated =
         record
         |> Map.put("status", "suspended")
         |> Map.put("waitId", request["waitId"])
 
-      reply(state, key, save(%{inbox | owner: nil}, updated), record["invocationId"])
+      reply(state, key, save(inbox, updated), record["invocationId"])
     else
       error(state, 409, "turn_lost")
     end
@@ -395,6 +407,7 @@ defmodule DurableNats.Object.Inbox do
             if request["action"] == "checkpoint" do
               changed =
                 with_messages
+                |> Map.delete(:resume_value)
                 |> Map.put("progress", request["progress"])
                 |> Map.update!("checkpointIndex", &(&1 + 1))
 
@@ -423,7 +436,7 @@ defmodule DurableNats.Object.Inbox do
 
     save(
       %{inbox | owner: owner, order: Enum.reject(inbox.order, &(&1.id == id))},
-      Map.put(record, "status", status)
+      record |> public() |> Map.delete("waitId") |> Map.put("status", status)
     )
   end
 
