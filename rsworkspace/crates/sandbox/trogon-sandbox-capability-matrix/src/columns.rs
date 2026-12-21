@@ -61,6 +61,10 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         Column::new("modal", modal_profile()?),
         Column::new("e2b", trogon_sandbox_e2b_worker::PROFILE.clone()),
         Column::new("vercel", trogon_sandbox_vercel_worker::PROFILE.clone()),
+        Column::new(
+            "virtax",
+            trogon_sandbox_virtax_worker::capability_profile(1, 512, "registry.example.com/sandbox:1", 4),
+        ),
         Column::new("fly", fly_profile()?),
         Column::new("agent37", agent37_profile()?),
         Column::new("instabox", instabox_profile()?),

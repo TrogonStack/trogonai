@@ -24,6 +24,18 @@ use axum::{
 use client::Call;
 pub use client::{ProviderRequest, begin_responses};
 use constants::SCOPE;
+
+/// A worker host can attach a bounded sender to the response to observe the
+/// same terminal result as the trace without reading the stream a second time.
+#[derive(Clone)]
+pub struct WorkerObserver(pub tokio::sync::mpsc::Sender<WorkerCompletion>);
+
+pub struct WorkerCompletion {
+    pub trace: opentelemetry::trace::TraceId,
+    pub outcome: &'static str,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+}
 use opentelemetry::{
     Context, KeyValue, global,
     propagation::TextMapPropagator,
@@ -164,6 +176,7 @@ struct Record {
     status: Option<StatusCode>,
     fields: Vec<KeyValue>,
     signals: Arc<Signals>,
+    worker: Option<WorkerObserver>,
     ended: bool,
 }
 
@@ -201,11 +214,15 @@ impl Record {
             status: None,
             fields,
             signals,
+            worker: None,
             ended: false,
         }
     }
 
-    fn observe(mut self, response: Response) -> Response {
+    fn observe(mut self, mut response: Response) -> Response {
+        if self.ingress == Ingress::Worker {
+            self.worker = response.extensions_mut().remove::<WorkerObserver>();
+        }
         let status = response.status();
         self.status = Some(status);
         self.fields.push(KeyValue::new(
@@ -268,6 +285,18 @@ impl Record {
             inference.finish(&outcome, &self.signals);
         }
         let span = self.context.span();
+        if let Some(worker) = self.worker.take()
+            && span.span_context().is_valid()
+            && span.span_context().is_sampled()
+        {
+            // Diagnostics must never stall token delivery or credential release.
+            let _ = worker.0.try_send(WorkerCompletion {
+                trace: span.span_context().trace_id(),
+                outcome: outcome.result,
+                input_tokens: outcome.input_tokens,
+                output_tokens: outcome.output_tokens,
+            });
+        }
         if let Some(output) = outcome.output {
             span.set_attribute(KeyValue::new(attribute::TROGONAI_STREAM_OUTPUT_KIND, output));
         }
