@@ -2,6 +2,7 @@ use trogon_decider::EventData;
 
 #[cfg(any(
     feature = "runtime-snapshot",
+    feature = "teams-runtime",
     feature = "gateway",
     feature = "board",
     feature = "tenants",
@@ -26,6 +27,7 @@ where
 
 #[cfg(any(
     feature = "runtime-snapshot",
+    feature = "teams-runtime",
     feature = "gateway",
     feature = "board",
     feature = "tenants",

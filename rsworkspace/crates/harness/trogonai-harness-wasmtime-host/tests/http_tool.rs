@@ -150,23 +150,17 @@ fn state() -> ToolRoleState {
     ToolRoleState::new(WorkspaceFileLimits::default())
 }
 
-fn built() -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(path) = required_component("trogonai-http-tool.wasm") else {
-        return Ok(None);
-    };
+fn built() -> anyhow::Result<(Engine, Component)> {
+    let path = required_component("trogonai-http-tool.wasm");
     let engine = engine()?;
     let component =
         load_tool_component(&engine, &path).map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn run(state: ToolRoleState, url: &str) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built()? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        describe_and_call(&engine, &component, state, call(&input(url))).await?,
-    ))
+async fn run(state: ToolRoleState, url: &str) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built()?;
+    describe_and_call(&engine, &component, state, call(&input(url))).await
 }
 
 fn content(run: &ToolRoleRun) -> &str {
@@ -182,14 +176,11 @@ fn refusal(run: ToolRoleRun) -> CallError {
 #[tokio::test]
 async fn the_role_describes_itself_as_a_read_only_fetch_tool() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some(run) = run(
+    let run = run(
         state().with_http_policy(server.grant(), HttpLimits::default()),
         &server.url("/page"),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     let definition = &run.definition;
     assert_eq!(definition.name, NAME);
     assert!(matches!(definition.risk, Risk::ReadOnly));
@@ -204,14 +195,11 @@ async fn the_role_describes_itself_as_a_read_only_fetch_tool() -> anyhow::Result
 #[tokio::test]
 async fn a_granted_page_is_fetched_and_marked_untrusted() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some(run) = run(
+    let run = run(
         state().with_http_policy(server.grant(), HttpLimits::default()),
         &server.url("/page"),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     let text = content(&run);
     assert!(text.contains(PAGE), "{text}");
     assert!(text.contains("<status>200</status>"), "{text}");
@@ -224,14 +212,11 @@ async fn a_granted_page_is_fetched_and_marked_untrusted() -> anyhow::Result<()> 
 #[tokio::test]
 async fn an_error_status_is_reported_as_an_error_result() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some(run) = run(
+    let run = run(
         state().with_http_policy(server.grant(), HttpLimits::default()),
         &server.url("/missing"),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     let outcome = run.outcome.as_ref().expect("the call itself succeeds");
     assert!(outcome.is_error);
     assert!(outcome.content.contains("<status>404</status>"));
@@ -242,14 +227,11 @@ async fn an_error_status_is_reported_as_an_error_result() -> anyhow::Result<()> 
 #[tokio::test]
 async fn a_redirect_is_reported_and_never_followed() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some(run) = run(
+    let run = run(
         state().with_http_policy(server.grant(), HttpLimits::default()),
         &server.url("/redirect"),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     assert!(content(&run).contains("<redirect>/page</redirect>"));
     assert_eq!(server.hits(), ["/redirect"]);
     Ok(())
@@ -259,14 +241,11 @@ async fn a_redirect_is_reported_and_never_followed() -> anyhow::Result<()> {
 #[tokio::test]
 async fn binary_content_is_counted_not_returned() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some(run) = run(
+    let run = run(
         state().with_http_policy(server.grant(), HttpLimits::default()),
         &server.url("/binary"),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     let text = content(&run);
     assert!(text.contains("<binary_bytes>4</binary_bytes>"), "{text}");
     assert!(!text.contains("<content>"), "{text}");
@@ -280,9 +259,7 @@ async fn every_request_the_guest_sends_is_written_down_by_the_host() -> anyhow::
     let sent = SentRequests::default();
     let mut state = state().with_http_policy(server.grant(), HttpLimits::default());
     state.http.set_sent(Arc::clone(&sent));
-    let Some(_run) = run(state, &server.url("/missing")).await? else {
-        return Ok(());
-    };
+    let _run = run(state, &server.url("/missing")).await?;
     let sent = sent.lock().expect("a test lock is never poisoned");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0].kind, ToolNetworkCallKind::WebFetch);
@@ -295,25 +272,23 @@ async fn every_request_the_guest_sends_is_written_down_by_the_host() -> anyhow::
     Ok(())
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-http-tool.wasm")]
 #[tokio::test]
 async fn a_request_the_host_refused_to_send_is_not_written_down() -> anyhow::Result<()> {
     let server = Server::start().await;
     let sent = SentRequests::default();
     let mut state = state();
     state.http.set_sent(Arc::clone(&sent));
-    let Some(_run) = run(state, &server.url("/page")).await? else {
-        return Ok(());
-    };
+    let _run = run(state, &server.url("/page")).await?;
     assert!(sent.lock().expect("a test lock is never poisoned").is_empty());
     Ok(())
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-http-tool.wasm")]
 #[tokio::test]
 async fn nothing_leaves_the_host_without_a_grant() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some(run) = run(state(), &server.url("/page")).await? else {
-        return Ok(());
-    };
+    let run = run(state(), &server.url("/page")).await?;
     assert!(matches!(refusal(run), CallError::Denied(_)));
     assert!(server.hits().is_empty());
     Ok(())
@@ -324,14 +299,11 @@ async fn nothing_leaves_the_host_without_a_grant() -> anyhow::Result<()> {
 async fn a_host_the_grant_does_not_name_is_refused() -> anyhow::Result<()> {
     let server = Server::start().await;
     let grant = HttpGrant::new(NetworkGrant::to_hosts(["docs.example"])).with_cleartext();
-    let Some(run) = run(
+    let run = run(
         state().with_http_policy(grant, HttpLimits::default()),
         &server.url("/page"),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     assert!(matches!(refusal(run), CallError::Denied(_)));
     assert!(server.hits().is_empty());
     Ok(())
@@ -344,14 +316,11 @@ async fn plain_http_is_refused_unless_cleartext_was_granted_for_a_named_host() -
     let https_only = HttpGrant::new(NetworkGrant::to_hosts(["127.0.0.1"]));
     let any_host = HttpGrant::new(NetworkGrant::any_host()).with_cleartext();
     for grant in [https_only, any_host] {
-        let Some(run) = run(
+        let run = run(
             state().with_http_policy(grant, HttpLimits::default()),
             &server.url("/page"),
         )
-        .await?
-        else {
-            return Ok(());
-        };
+        .await?;
         assert!(matches!(refusal(run), CallError::Denied(_)));
     }
     assert!(server.hits().is_empty());
@@ -369,9 +338,7 @@ async fn a_private_address_is_refused_under_a_grant_to_every_host() -> anyhow::R
         format!("https://169.254.169.254:{}/latest", server.port),
     ] {
         let grant = HttpGrant::new(NetworkGrant::any_host());
-        let Some(run) = run(state().with_http_policy(grant, HttpLimits::default()), &url).await? else {
-            return Ok(());
-        };
+        let run = run(state().with_http_policy(grant, HttpLimits::default()), &url).await?;
         assert!(matches!(refusal(run), CallError::Denied(_)), "{url}");
     }
     assert!(server.hits().is_empty());
@@ -386,9 +353,7 @@ async fn a_response_past_the_byte_ceiling_is_cut_off_by_the_host() -> anyhow::Re
         body_bytes: 64 * 1024,
         ..HttpLimits::default()
     };
-    let Some(run) = run(state().with_http_policy(server.grant(), limits), &server.url("/big")).await? else {
-        return Ok(());
-    };
+    let run = run(state().with_http_policy(server.grant(), limits), &server.url("/big")).await?;
     match refusal(run) {
         CallError::Failed(message) => assert!(message.contains("read in full"), "{message}"),
         other => panic!("expected a failed read, got {other:?}"),
@@ -404,9 +369,7 @@ async fn a_response_that_fits_the_ceiling_arrives_whole() -> anyhow::Result<()> 
         body_bytes: BIG_BYTES,
         ..HttpLimits::default()
     };
-    let Some(run) = run(state().with_http_policy(server.grant(), limits), &server.url("/big")).await? else {
-        return Ok(());
-    };
+    let run = run(state().with_http_policy(server.grant(), limits), &server.url("/big")).await?;
     assert!(content(&run).contains("<content>"));
     Ok(())
 }
@@ -420,9 +383,7 @@ async fn a_server_that_never_answers_ends_at_the_wall_time() -> anyhow::Result<(
         ..HttpLimits::default()
     };
     let started = Instant::now();
-    let Some(run) = run(state().with_http_policy(server.grant(), limits), &server.url("/hang")).await? else {
-        return Ok(());
-    };
+    let run = run(state().with_http_policy(server.grant(), limits), &server.url("/hang")).await?;
     assert!(matches!(refusal(run), CallError::Failed(_)));
     assert!(started.elapsed() < Duration::from_secs(10));
     Ok(())
@@ -441,9 +402,7 @@ async fn cancelling_the_call_ends_a_request_in_flight() -> anyhow::Result<()> {
         cancel.cancel();
     });
     let started = Instant::now();
-    let Some(run) = run(state, &server.url("/hang")).await? else {
-        return Ok(());
-    };
+    let run = run(state, &server.url("/hang")).await?;
     canceller.await?;
     assert!(matches!(refusal(run), CallError::Cancelled));
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -454,9 +413,7 @@ async fn cancelling_the_call_ends_a_request_in_flight() -> anyhow::Result<()> {
 #[tokio::test]
 async fn arguments_other_than_a_url_are_refused_before_any_request() -> anyhow::Result<()> {
     let server = Server::start().await;
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     for bad in [
         r#"{"url":"ftp://127.0.0.1/x"}"#.to_owned(),
         r#"{"url":"http://user:pw@127.0.0.1/x"}"#.to_owned(),
@@ -476,7 +433,7 @@ async fn arguments_other_than_a_url_are_refused_before_any_request() -> anyhow::
     Ok(())
 }
 
-fn artifact() -> Option<std::path::PathBuf> {
+fn artifact() -> std::path::PathBuf {
     required_component("trogonai-http-tool.wasm")
 }
 
@@ -501,9 +458,7 @@ fn tool_call(url: &str) -> ToolCall {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-http-tool.wasm")]
 #[tokio::test]
 async fn startup_refuses_an_http_role_without_network_admission() -> anyhow::Result<()> {
-    let Some(path) = artifact() else {
-        return Ok(());
-    };
+    let path = artifact();
     let error = NativeToolRoles::load_admitted(&[ToolComponentPath::new(path)?], None, None, None, None, None)
         .await
         .expect_err("a role that needs the network must be refused");
@@ -514,9 +469,7 @@ async fn startup_refuses_an_http_role_without_network_admission() -> anyhow::Res
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-http-tool.wasm")]
 #[tokio::test]
 async fn admission_without_a_network_grant_is_refused_at_startup() -> anyhow::Result<()> {
-    let Some(path) = artifact() else {
-        return Ok(());
-    };
+    let path = artifact();
     let result = native_host_state(NativeBootstrapOptions {
         session_store: StoreSelection::Memory,
         oauth_store: StoreSelection::Memory,
@@ -538,9 +491,7 @@ async fn admission_without_a_network_grant_is_refused_at_startup() -> anyhow::Re
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-http-tool.wasm")]
 #[tokio::test]
 async fn native_roles_serve_the_tool_and_keep_the_https_only_rule() -> anyhow::Result<()> {
-    let Some(path) = artifact() else {
-        return Ok(());
-    };
+    let path = artifact();
     let server = Server::start().await;
     let grant = NetworkGrant::to_hosts(["127.0.0.1"]);
     let roles =
@@ -612,9 +563,7 @@ async fn the_resolved_address_is_the_one_connected_to_and_the_host_is_kept() -> 
     let state = state()
         .with_http_policy(grant, HttpLimits::default())
         .with_http_resolver(resolver.clone());
-    let Some(run) = run(state, &url).await? else {
-        return Ok(());
-    };
+    let run = run(state, &url).await?;
     assert!(content(&run).contains(PAGE));
     assert_eq!(resolver.lookups(), ["pinned.test"]);
     assert_eq!(server.hits(), ["/page"]);
@@ -638,9 +587,7 @@ async fn a_name_that_resolves_to_a_private_address_is_refused_without_connecting
             .with_http_policy(grant, HttpLimits::default())
             .with_http_resolver(resolver.clone());
         let url = format!("https://rebind.example:{}/page", server.port);
-        let Some(run) = run(state, &url).await? else {
-            return Ok(());
-        };
+        let run = run(state, &url).await?;
         assert!(matches!(refusal(run), CallError::Denied(_)), "{answer:?}");
         assert_eq!(resolver.lookups(), ["rebind.example"]);
     }
@@ -662,9 +609,7 @@ async fn a_public_answer_is_connected_to_and_never_looked_up_again() -> anyhow::
         .with_http_policy(grant, limits)
         .with_http_resolver(resolver.clone());
     let url = format!("https://rebind.example:{}/page", server.port);
-    let Some(run) = run(state, &url).await? else {
-        return Ok(());
-    };
+    let run = run(state, &url).await?;
     assert!(matches!(refusal(run), CallError::Failed(_)));
     assert_eq!(resolver.lookups(), ["rebind.example"]);
     assert!(server.hits().is_empty());

@@ -81,7 +81,7 @@ async fn shared_code_survives_artifact_removal_with_independent_session_authorit
     let second_marker = "shared-code-second-workspace";
     std::fs::write(first_root.join("control.txt"), first_marker)?;
     std::fs::write(second_root.join("control.txt"), second_marker)?;
-    let artifact = required_component("trogonai-workspace-read-tool.wasm").expect("component required");
+    let artifact = required_component("trogonai-workspace-read-tool.wasm");
     let copied_artifact = temporary.path().join("read-role.wasm");
     std::fs::copy(artifact, &copied_artifact)?;
     let compiled = Arc::new(CompiledToolRoles::load(&[ToolComponentPath::new(&copied_artifact)?]).await?);

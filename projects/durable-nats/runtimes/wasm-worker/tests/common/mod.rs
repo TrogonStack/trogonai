@@ -35,7 +35,7 @@ pub struct LiveServer {
 }
 
 pub fn server_binary() -> std::path::PathBuf {
-    match std::env::var_os("DURABLE_NATS_BIN") {
+    match std::env::var_os("DURABLE_NATS_E2E_BINARY").filter(|path| !path.is_empty()) {
         Some(path) => path.into(),
         None => {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/durable-nats")
@@ -67,7 +67,7 @@ impl LiveServer {
     pub async fn start_with_binary(binary: std::path::PathBuf) -> Self {
         assert!(
             binary.exists(),
-            "durable-nats binary not found at {binary:?}; run `cargo build` in durable-execution or set DURABLE_NATS_BIN"
+            "durable-nats binary not found at {binary:?}; run `cargo build` in projects/durable-nats or set DURABLE_NATS_E2E_BINARY"
         );
         let (nats, nats_url, monitor_url) = if let Ok(nats_url) =
             std::env::var("DURABLE_WASM_LIVE_NATS_URL")
@@ -120,6 +120,19 @@ impl LiveServer {
             _nats: nats,
             _server: server,
         }
+    }
+
+    // The normal kill-on-drop teardown discards the engine's last OTLP batch.
+    #[cfg(unix)]
+    pub async fn shutdown(mut self) {
+        use rustix::process::{kill_process, Pid, Signal};
+        let pid = Pid::from_raw(self._server.id().expect("running engine") as i32).unwrap();
+        kill_process(pid, Signal::TERM).expect("signal engine");
+        let status = tokio::time::timeout(Duration::from_secs(30), self._server.wait())
+            .await
+            .expect("engine shutdown timeout")
+            .expect("wait for engine");
+        assert!(status.success(), "engine shutdown failed");
     }
 
     pub async fn capture(&self, origin: &str, id: &str) -> Vec<u8> {

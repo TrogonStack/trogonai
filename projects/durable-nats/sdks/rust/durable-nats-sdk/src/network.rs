@@ -16,6 +16,7 @@ use std::time::Duration;
 use std::collections::HashMap;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use durable_nats_tracing::{client, inject, operation};
 use futures::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 
@@ -242,6 +243,7 @@ pub fn versioned_queue_group(function: &str, version: &str) -> String {
 /// `Disconnected` is recoverable. `Closed` is terminal for an
 /// application-owned network because the worker must not replace it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NetworkConnectionState {
     Connected,
     Disconnected,
@@ -363,24 +365,21 @@ impl NatsNetwork {
     pub fn origin(&self) -> &str {
         &self.origin
     }
-}
 
-#[async_trait::async_trait]
-impl Network for NatsNetwork {
-    async fn send(&self, request_json: String) -> Result<String> {
+    async fn request(&self, request_json: String) -> Result<String> {
         let inbox = self.client.new_inbox();
         let mut headers = async_nats::HeaderMap::new();
         headers.insert("Workflow-Reply-To", inbox.as_str());
+        inject(|name, value| headers.insert(name, value));
 
         // `publish_with_headers` bypasses async-nats' payload-only guard.
         // Measure the full HPUB body (headers plus payload) against the
         // server's advertised limit before subscribing or publishing.
-        let operation = request_kind(&request_json);
         let observed = request_json.len() + nats_headers_size(&headers);
         let limit = self.client.server_info().max_payload;
         if limit > 0 && observed > limit {
             return Err(ClientError::PayloadTooLarge {
-                operation,
+                operation: request_kind(&request_json),
                 observed: Some(observed),
                 limit,
                 kind: PayloadLimitKind::Transport,
@@ -388,22 +387,33 @@ impl Network for NatsNetwork {
             });
         }
 
-        let mut sub = self
-            .client
-            .subscribe(inbox.clone())
+        let mut sub = operation("subscribe inbox", self.client.subscribe(inbox))
             .await
             .map_err(|e| anyhow::anyhow!("subscribe inbox: {e}"))?;
 
-        self.client
-            .publish_with_headers(self.subject(), headers, request_json.into())
-            .await
-            .map_err(|e| anyhow::anyhow!("publish: {e}"))?;
+        operation(
+            "publish request",
+            self.client
+                .publish_with_headers(self.subject(), headers, request_json.into()),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("publish: {e}"))?;
 
-        match tokio::time::timeout(REPLY_TIMEOUT, sub.next()).await {
-            Ok(Some(msg)) => decode_nats_message(&msg),
-            Ok(None) => Err(anyhow::anyhow!("subscription closed before reply").into()),
-            Err(_) => Err(ClientError::AwaitTimeout),
-        }
+        operation("await reply", async {
+            match tokio::time::timeout(REPLY_TIMEOUT, sub.next()).await {
+                Ok(Some(msg)) => decode_nats_message(&msg),
+                Ok(None) => Err(anyhow::anyhow!("subscription closed before reply").into()),
+                Err(_) => Err(ClientError::AwaitTimeout),
+            }
+        })
+        .await
+    }
+}
+
+#[async_trait::async_trait]
+impl Network for NatsNetwork {
+    async fn send(&self, request_json: String) -> Result<String> {
+        client("send request", "nats", self.request(request_json)).await
     }
 
     async fn subscribe(
@@ -681,27 +691,33 @@ impl Transport {
         kind: &str,
         data: D,
     ) -> Result<ResponseEnvelope> {
-        let head = self.make_head();
-        let corr_id = head.corr_id.clone();
-        let data = serde_json::to_value(data)?;
-        validate_request_data(kind, &data)?;
-        let request_data = data.clone();
+        let (request, resp) = operation("call engine", async {
+            let (request, body) = operation("prepare request", async {
+                let head = self.make_head();
+                let data = serde_json::to_value(data)?;
+                validate_request_data(kind, &data)?;
+                let envelope = RequestEnvelope {
+                    kind: kind.to_owned(),
+                    head,
+                    data,
+                };
+                let body = serde_json::to_string(&envelope)?;
+                Ok::<_, ClientError>((envelope, body))
+            })
+            .await?;
+            tracing::debug!(direction = "send_req", payload_bytes = body.len(), kind = %kind, "transport");
 
-        let envelope = RequestEnvelope {
-            kind: kind.to_owned(),
-            head,
-            data,
-        };
+            let resp_str = self.network.send(body).await?;
+            tracing::debug!(direction = "send_res", payload_bytes = resp_str.len(), kind = %kind, "transport");
 
-        let body = serde_json::to_string(&envelope)?;
-        tracing::debug!(direction = "send_req", payload_bytes = body.len(), kind = %kind, "transport");
+            let resp: ResponseEnvelope =
+                serde_json::from_str(&resp_str).map_err(ClientError::MalformedReply)?;
+            Ok::<_, ClientError>((request, resp))
+        })
+        .await?;
 
-        let resp_str = self.network.send(body.clone()).await?;
-        tracing::debug!(direction = "send_res", payload_bytes = resp_str.len(), kind = %kind, "transport");
-
-        let resp: ResponseEnvelope =
-            serde_json::from_str(&resp_str).map_err(ClientError::MalformedReply)?;
-
+        let corr_id = request.head.corr_id;
+        let request_data = request.data;
         let status = resp.head.status;
         // The engine answers an unparseable request with an empty kind and
         // correlation id. That reply is a recognized rejection, not a reply
@@ -751,11 +767,9 @@ impl Transport {
                 }
             }
             if status == 409 && is_retry_policy_mismatch(&resp.data) {
-                let request: serde_json::Value =
-                    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
                 return Err(ClientError::RetryPolicyMismatch {
-                    task_id: request["data"]["id"].as_str().unwrap_or("").to_owned(),
-                    version: request["data"]["version"].as_i64().unwrap_or(-1) as i32,
+                    task_id: request_data["id"].as_str().unwrap_or("").to_owned(),
+                    version: request_data["version"].as_i64().unwrap_or(-1) as i32,
                     expected_policy_id: resp.data["expectedPolicyId"].as_str().map(str::to_owned),
                     provided_policy_id: resp.data["providedPolicyId"].as_str().map(str::to_owned),
                 });

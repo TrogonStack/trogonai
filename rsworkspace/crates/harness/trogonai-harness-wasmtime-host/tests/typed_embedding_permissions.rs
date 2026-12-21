@@ -44,7 +44,7 @@ fn test_model() -> Result<Vec<ModelId>, ProviderError> {
 fn component() -> &'static (wasmtime::Engine, Component) {
     static COMPONENT: OnceLock<(wasmtime::Engine, Component)> = OnceLock::new();
     COMPONENT.get_or_init(|| {
-        let path = support::required_component("trogonai-embed.wasm").expect("component required");
+        let path = support::required_component("trogonai-embed.wasm");
         let engine = engine().expect("async component engine");
         let component = Component::from_file(&engine, path).expect("valid embedding component");
         (engine, component)

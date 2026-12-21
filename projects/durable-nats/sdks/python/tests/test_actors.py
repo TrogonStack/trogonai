@@ -26,6 +26,7 @@ from durable_nats_sdk.errors import PayloadTooLargeError
 from durable_nats_sdk.local_network import LocalNetwork, ManualClock
 from durable_nats_sdk.network import MalformedReplyError, ServerError
 from durable_nats_sdk.wire import Envelope, Head
+from tests._timeouts import HANG_DEADLINE
 
 
 async def _send(
@@ -354,7 +355,7 @@ async def test_lost_renewal_fences_cleanup_and_prevents_completion() -> None:
     worker.register("block", block)
     await ActorClient(network, "counter").submit("a", "block", 1, invocation_id="one")
     with pytest.raises(ObjectTurnLostError):
-        await asyncio.wait_for(worker.run_once(), 3)
+        await asyncio.wait_for(worker.run_once(), HANG_DEADLINE)
     assert actions == ["submit", "claim", "renew"]
 
 
@@ -452,7 +453,7 @@ async def test_run_polls_registered_handlers_and_stops_on_cancellation() -> None
         worker = client.actor_worker("counter", 0)
         actor = client.actor("counter")
         worker.register("add", _add)
-        async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+        async with asyncio.timeout(HANG_DEADLINE), asyncio.TaskGroup() as tasks:
             loop = tasks.create_task(worker.run(poll_interval=0.005))
             await asyncio.sleep(0)
             await actor.submit("a", "add", 1, invocation_id="first")
@@ -592,7 +593,7 @@ async def test_checkpoint_must_finish_before_next_and_context_closes() -> None:
     worker = ActorWorker(network, "counter", 0)
     worker.register("perform", perform)
     await ActorClient(network, "counter").submit("a", "perform", 1, invocation_id="one")
-    record = await asyncio.wait_for(worker.run_once(), 30)
+    record = await asyncio.wait_for(worker.run_once(), HANG_DEADLINE)
     assert (record.status, record.result, record.checkpoint_index) == (
         "succeeded",
         1,

@@ -7,7 +7,6 @@ use trogonai_harness_agent::attempt_loop::TurnProviders;
 use trogonai_harness_contracts::provider::StreamProvider;
 use trogonai_harness_host::{CancelToken, HttpTransport};
 use trogonai_harness_session::title_generation::{Outcome, Request, install_generated_title, prompt_excerpt, run};
-use trogonai_harness_session::{DisplayMetadata, NativeWritableSession};
 use trogonai_harness_types::config::CredentialSource;
 use trogonai_harness_types::{ModelId, ProviderId};
 
@@ -122,26 +121,7 @@ pub(crate) async fn complete_ask_title_task<T: HttpTransport + Clone + 'static>(
     if writable.active_id().as_str() != task.session_id {
         return;
     }
-    match writable {
-        NativeWritableSession::Conversation(loaded) => {
-            let _ = install_generated_title(loaded, &history, &title).await;
-        }
-        NativeWritableSession::EventLog(loaded) => {
-            let derived = DisplayMetadata::derive_from_history(&history);
-            let Ok(persisted) = DisplayMetadata::read_sidecar_or_fallback(loaded.store()).await else {
-                return;
-            };
-            if persisted.is_present() && (!derived.is_present() || persisted.title() != derived.title()) {
-                return;
-            }
-            let replacement = DisplayMetadata::Present {
-                title,
-                preview: derived.preview().map(str::to_owned),
-                origin_workspace_root: derived.origin_workspace_root().map(str::to_owned),
-            };
-            let _ = replacement.write_sidecar(loaded.store()).await;
-        }
-    }
+    let _ = install_generated_title(writable.conversation_mut(), &history, &title).await;
 }
 
 fn spawn_title_task(

@@ -65,6 +65,7 @@ from durable_nats_sdk.wire import (
     ResponseHead,
 )
 from durable_nats_sdk.worker import Worker, _heartbeat_loop
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -777,7 +778,7 @@ async def test_cleanup_task_external_cancellation_propagates() -> None:
     state = CancellationState("run")
     state.register_cleanup_hook(blocking_hook)
     cleanup = asyncio.create_task(worker._run_cleanup_hook(state))
-    await asyncio.wait_for(started.wait(), timeout=30)
+    await asyncio.wait_for(started.wait(), timeout=HANG_DEADLINE)
     cleanup.cancel()
     with pytest.raises(asyncio.CancelledError):
         await cleanup
@@ -1100,7 +1101,7 @@ async def test_heartbeat_loop_awaits_async_cancellation_callback() -> None:
             on_cancellations=on_cancellations,
         )
     )
-    await asyncio.wait_for(observed.wait(), timeout=30)
+    await asyncio.wait_for(observed.wait(), timeout=HANG_DEADLINE)
     task.cancel()
     try:
         await task
