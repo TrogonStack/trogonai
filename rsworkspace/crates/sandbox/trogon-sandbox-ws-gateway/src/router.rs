@@ -13,7 +13,7 @@ pub fn router(state: AppState, cors_origins: Vec<HeaderValue>) -> Router {
     TerminalGateway::new(state).router(cors_origins)
 }
 
-/// One authority and its in-memory terminal directory. Clones share both.
+/// One authority and its live terminal directory. JetStream holds recovery claims across restarts.
 #[derive(Clone)]
 pub struct TerminalGateway {
     state: AppState,
@@ -43,14 +43,14 @@ impl TerminalGateway {
     /// Authenticates a custom upgraded socket using this gateway's session store.
     /// The caller must enforce the origin policy before upgrading.
     pub async fn handle_socket(&self, socket: WebSocket, token: &str) -> Result<(), HttpError> {
-        let session = crate::ws_upgrade::lookup_session(&self.state, token).await?;
+        let (session, hash) = crate::ws_upgrade::lookup_session(&self.state, token).await?;
         crate::handle_socket::serve_socket(
             socket,
             session,
             self.state.backend.clone(),
             self.state.sessions.clone(),
             self.state.preview.clone(),
-            Some(self.directory.clone()),
+            Some(self.directory.clone().for_session(hash)),
         )
         .await;
         Ok(())

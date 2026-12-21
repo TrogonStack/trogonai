@@ -556,6 +556,58 @@ fn is_idle(frame: &Value) -> bool {
 }
 
 #[test]
+fn session_status_answers_during_a_prompt_and_does_not_reopen_a_saved_session() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let gate = Gated::closed();
+        let (mut state, sink, backend) = connection(version, gate.clone());
+        let session = session_id(&state);
+        let params = json!({"sessionId": session});
+        send(&mut state, &backend, &prompt_request(9, &session, "hello"));
+        send(&mut state, &backend, &request(10, "session/status", params.clone()));
+        let result = &response_with_id(&sink, 10)["result"];
+        assert_eq!(result["status"], "open");
+        match version {
+            ProtocolVersion::V1 => assert!(result.get("state").is_none()),
+            ProtocolVersion::V2 => {
+                let status: agent_client_protocol_schema::v2::SessionStatusResponse =
+                    serde_json::from_value(result.clone()).expect("version 2 session status");
+                assert!(matches!(status.state, Some(StateUpdate::Running(_))));
+            }
+        }
+        assert!(state.active_prompt.is_some());
+
+        let unknown = json!({"sessionId": "unknown"});
+        send(&mut state, &backend, &request(11, "session/status", unknown.clone()));
+        let error = &response_with_id(&sink, 11)["error"];
+        assert_eq!(error["code"], -32002);
+        assert_eq!(error["data"], unknown);
+        assert_eq!(session_id(&state), session);
+        assert!(state.active_prompt.is_some());
+
+        if version == ProtocolVersion::V2 {
+            let lifecycle = state.active_prompt.as_ref().expect("active prompt").lifecycle.clone();
+            lifecycle.begin_person_wait(&state.writer);
+            send(&mut state, &backend, &request(14, "session/status", params.clone()));
+            assert_eq!(
+                response_with_id(&sink, 14)["result"]["state"]["state"],
+                "requires_action"
+            );
+            lifecycle.end_person_wait(&state.writer, true);
+        }
+        gate.open();
+        block_on(state.reap_active_prompt()).expect("turn ends");
+        if version == ProtocolVersion::V2 {
+            send(&mut state, &backend, &request(15, "session/status", params.clone()));
+            assert_eq!(response_with_id(&sink, 15)["result"]["state"]["state"], "idle");
+        }
+        send(&mut state, &backend, &request(12, "session/close", params.clone()));
+        send(&mut state, &backend, &request(13, "session/status", params));
+        assert_eq!(response_with_id(&sink, 13)["result"]["status"], "saved");
+        assert!(state.active_session_id().is_none());
+    }
+}
+
+#[test]
 fn a_version_two_prompt_sent_during_a_turn_waits_and_is_accepted_after_it() {
     let gate = Gated::closed();
     let (mut state, sink, backend) = connection(ProtocolVersion::V2, gate.clone());

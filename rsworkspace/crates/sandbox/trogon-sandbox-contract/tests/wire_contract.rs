@@ -280,6 +280,7 @@ fn terminal_types_are_frozen() -> TestResult {
             rows: size(40)?,
         })?,
     )?;
+    f.case("attach", terminal_request(TerminalOp::Attach { resume_from: Some(7) })?)?;
     f.case("close", terminal_request(TerminalOp::Close)?)?;
     f.case(
         "response_opened",
