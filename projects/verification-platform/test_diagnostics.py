@@ -83,6 +83,27 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(row["changed"], [ev.LEAN])
         self.assertEqual(row["inventory"], [])
 
+    def test_interrupted_receipt_cannot_expose_an_older_pass(self):
+        first, packet = self.receipt()
+        os.utime(self.store / first, ns=(1, 1))
+        packet["duration_ns"] += 1
+        raw = ev.encode(packet)
+        latest = self.store / ev.digest(raw)
+        for size in (0, 1, 12, 13):
+            with self.subTest(size=size):
+                latest.write_bytes(raw[:size])
+                report = diag.report(self.store)
+                self.assertTrue(report["truncated"])
+                statuses = {row["status"] for row in report["producers"]}
+                self.assertEqual(statuses, {"unknown"})
+
+    def test_complete_short_outputs_do_not_hide_receipts(self):
+        key, _ = self.receipt()
+        ev.put(self.store, b"")
+        ev.put(self.store, b'{"art')
+        row = self.row()
+        self.assertEqual((row["receipt"], row["status"]), (key, "current"))
+
     def test_store_cannot_supply_paths_or_diagnostics(self):
         first, packet = self.receipt()
         os.utime(self.store / first, ns=(1, 1))
@@ -164,6 +185,21 @@ class Diagnostics(unittest.TestCase):
             self.assertNotIn("details", json.dumps(actual))
             self.assertEqual(query.call_args.args[2]["RUSTUP_AUTO_INSTALL"], "0")
             self.assertEqual(query.call_args.args[2]["MISE_OFFLINE"], "1")
+
+    def test_charon_preflight_expands_aeneas_dir(self):
+        charon = self.store / "tools" / "aeneas" / "charon"
+        charon.parent.mkdir(parents=True)
+        charon.touch(mode=0o700)
+        with (
+            patch.dict(os.environ, HOME=str(self.store), AENEAS_DIR="~/tools/aeneas"),
+            patch("diagnostics.query", return_value="Charon 1.2.3 (pin)") as query,
+        ):
+            self.assertEqual(diag.probe("charon", "pin")["status"], "matched")
+            query.assert_called_once_with(str(charon), "version")
+
+    def test_charon_preflight_handles_unknown_home(self):
+        with patch.object(Path, "expanduser", side_effect=RuntimeError):
+            self.assertEqual(diag.probe("charon", "pin")["status"], "unverified")
 
     def test_unavailable_tool_and_local_engine_are_distinct(self):
         with patch("diagnostics.shutil.which", return_value=None):
