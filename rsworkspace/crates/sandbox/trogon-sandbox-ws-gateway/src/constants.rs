@@ -180,6 +180,8 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::Mock,
 ];
 
+pub(crate) const TERMINAL_CLAIM_RENEW_INTERVAL: Duration = Duration::from_secs(2);
+pub(crate) const TERMINAL_CLAIM_HOLD: Duration = Duration::from_secs(8);
 pub(crate) const DETACHED_TTL: Duration = Duration::from_secs(300);
 pub(crate) const MAX_PERSISTENT: usize = 1024;
 pub(crate) const MAX_FRAMES: usize = 64;
