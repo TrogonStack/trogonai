@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::{
-    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, TenantId,
+    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
+    ProviderLease, TenantId,
 };
 
 use crate::{AttemptLedger, LedgerFailure};
@@ -19,6 +20,11 @@ pub trait TargetedHost: Send + Sync + 'static {
     /// Why a dispatch could not be granted, answered as
     /// [`targeted_failure_reply`](crate::targeted_failure_reply) says.
     type Error: Display + LedgerFailure + Send;
+
+    /// Preserve typed refusals when a provider validates native options before starting an attempt.
+    fn dispatch_failure(error: &Self::Error) -> ProviderDispatchReply {
+        crate::targeted_failure_reply(error)
+    }
 
     /// The ledger the host keeps its assignments in. A host without one takes no assignments.
     fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>>;
