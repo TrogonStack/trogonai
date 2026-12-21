@@ -89,7 +89,7 @@ An approved rollback consumes a fresh generation 9 and runs the same probes and 
 
 ### Signed Scheduler route
 
-The [packaged Scheduler](../../how-to/package-scheduler.md) uses one dedicated verification project per release and destination. The [route contract](../../../../../proto/trogonai/verification/v1/journal.proto) records the publisher's decision in that project's existing journal. The loopback qualification step and the permission to serve have different lifetimes.
+The [packaged Scheduler](../../how-to/package-scheduler.md) uses one dedicated verification project per release and destination. The [route contract](../../../../../proto/trogonai/verification/v1alpha1/journal.proto) records the publisher's decision in that project's existing journal. The loopback qualification step and the permission to serve have different lifetimes.
 
 | Given | Command or observation | Recorded or observed outcome |
 | --- | --- | --- |
