@@ -10,7 +10,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_agent_vault_domain::domain::{ItemKind, PrincipalId, ProfileId, ProjectId, UseKind, VaultId};
-use trogon_agent_vault_domain::read_models::{AttemptOutcome, GrantRow, ItemCounts, ItemRow, UseDetail};
+use trogon_agent_vault_domain::read_models::{
+    AttemptOutcome, GrantRow, ItemCounts, ItemRow, ReplacementStatus, UseDetail,
+};
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::PrincipalKind;
 use trogonai_proto::agent_vault::service_v1alpha1 as wire;
@@ -72,6 +74,14 @@ fn item_view(row: &ItemRow, profile: Option<Profile>) -> wire::ItemView {
         secret_version: row.secret_version,
         ..Default::default()
     };
+    match row.replacement_status() {
+        ReplacementStatus::None => {}
+        ReplacementStatus::InProgress => view.replacement_status = Some("in_progress".to_owned()),
+        ReplacementStatus::Failed(reason) => {
+            view.replacement_status = Some("failed".to_owned());
+            view.replacement_failure = Some(reason.as_str().to_owned());
+        }
+    }
     match profile {
         Some(Profile::Login {
             username,
@@ -100,7 +110,7 @@ fn item_view(row: &ItemRow, profile: Option<Profile>) -> wire::ItemView {
             view.contact_full_name = full_name;
             view.contact_email = email;
             view.contact_phone = phone;
-            view.contact_address = address;
+            view.contact_postal_address = address.as_ref().map(crate::address::to_wire).into();
         }
         None => {}
     }
@@ -154,6 +164,7 @@ fn attempt_view(attempt_id: &str, entry: &AttemptEntry) -> wire::AttemptView {
         status: "started".to_owned(),
         item_id: entry.view.item_id(),
         origin: entry.view.origin(),
+        submit: entry.view.submit().then_some(true),
         agent_id: Some(entry.agent_id.clone()),
         started_at: stamp(entry.started_at),
         ..Default::default()
@@ -452,6 +463,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                     use_kind: record.use_kind.clone(),
                     reason: record.reason.clone(),
                     origin: record.origin.clone(),
+                    submit: record.submit.then_some(true),
                 })
                 .collect(),
             next_page_token: next.map(|position| position.to_string()),

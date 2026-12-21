@@ -49,7 +49,9 @@ pub enum CardEffect {
     Forget,
     /// Tokenizes the capture of a card replacement.
     ReplaceTokenize,
-    /// Forgets the token a card replacement displaced.
+    /// Asks the processor to approve the replacement token before it is used.
+    ReplaceVerify,
+    /// Forgets the token a card replacement displaced or the processor declined.
     ReplaceForget,
 }
 
@@ -60,6 +62,7 @@ impl CardEffect {
             Self::Verify => "verify",
             Self::Forget => "forget",
             Self::ReplaceTokenize => "replace_tokenize",
+            Self::ReplaceVerify => "replace_verify",
             Self::ReplaceForget => "replace_forget",
         }
     }
@@ -70,6 +73,7 @@ impl CardEffect {
             Self::Verify => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_VERIFY,
             Self::Forget => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_FORGET,
             Self::ReplaceTokenize => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE,
+            Self::ReplaceVerify => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_VERIFY,
             Self::ReplaceForget => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_FORGET,
         }
     }
@@ -89,6 +93,7 @@ impl TryFrom<&EnumValue<types::PaymentCardEffect>> for CardEffect {
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_VERIFY => Self::Verify,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_FORGET => Self::Forget,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE => Self::ReplaceTokenize,
+            types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_VERIFY => Self::ReplaceVerify,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_FORGET => Self::ReplaceForget,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_UNSPECIFIED => return Err(unknown),
         })

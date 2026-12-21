@@ -81,6 +81,8 @@ pub(crate) struct HistoryRecord {
     pub reason: Option<String>,
     /// The origin an attempt's start named.
     pub origin: Option<String>,
+    /// Whether an attempt's start asked the worker to submit the form.
+    pub submit: bool,
 }
 
 #[derive(Default)]
@@ -411,6 +413,7 @@ impl Projection {
             record.use_kind = entry.view.use_kind().map(|kind| kind.as_str().to_owned());
             if matches!(event.event, Some(VaultUseAttemptEventCase::VaultUseAttemptStarted(_))) {
                 record.origin = entry.view.origin();
+                record.submit = entry.view.submit();
             }
             if record.kind.ends_with("Failed")
                 && let Some(AttemptOutcome::Failed(reason)) = entry.view.outcome()

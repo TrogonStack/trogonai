@@ -135,6 +135,7 @@ event_codec!(
         PaymentCardEffectDispatched,
         PaymentCardReplacementRequested,
         PaymentCardReplacementTokenized,
+        PaymentCardReplacementVerified,
         PaymentCardReplacementFailed,
         PaymentCardReplacementCompleted,
     ]

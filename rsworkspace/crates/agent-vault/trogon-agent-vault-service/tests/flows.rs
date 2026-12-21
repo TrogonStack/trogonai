@@ -6,11 +6,14 @@
 mod support;
 
 use support::*;
-use trogon_agent_vault_domain::domain::{ItemId, UseFailureReason};
+use trogon_agent_vault_domain::domain::{
+    CardRejectionReason, ItemId, PostalAddress, PostalAddressParts, UseFailureReason,
+};
 use trogon_agent_vault_domain::item::ItemLifecycle;
 use trogon_agent_vault_service::error::ServiceError;
 use trogon_agent_vault_service::ports::PortError;
 use trogon_agent_vault_service::request::ChargeAmount;
+use trogon_agent_vault_service::service::UseScope;
 use trogon_identity_types::PrincipalKind;
 
 fn refused(error: &ServiceError, code: &str) -> bool {
@@ -348,6 +351,94 @@ async fn a_second_replacement_uses_its_own_keys() {
 }
 
 #[tokio::test]
+async fn an_approved_replacement_is_verified_before_the_card_switches() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap();
+    h.pass().await;
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-2"));
+    let keys = h.fakes.cards.keys();
+    assert!(keys.contains(&format!("agent-vault:item:{item}:replacement:1:replace_verify")));
+    let view = h.service.get_item(&alice, &vault, &item).await.unwrap();
+    assert_eq!(view.replacement_status, None);
+    assert_eq!(view.replacement_failure, None);
+}
+
+#[tokio::test]
+async fn a_declined_replacement_keeps_the_old_card_and_reports_why() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.fakes.cards.reject_cards(CardRejectionReason::Declined);
+    h.service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap();
+    h.pass().await;
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-1"));
+    assert!(!pending(&h, &item).await);
+    assert_eq!(h.fakes.cards.forgotten(), vec!["tok_capture-handle-2".to_string()]);
+    assert_eq!(lifecycle(&h, &item).await, ItemLifecycle::Active);
+    let view = h.service.get_item(&alice, &vault, &item).await.unwrap();
+    assert_eq!(view.replacement_status.as_deref(), Some("failed"));
+    assert_eq!(view.replacement_failure.as_deref(), Some("card_declined"));
+}
+
+#[tokio::test]
+async fn a_contact_fill_carries_the_address_and_the_submit_flag() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let bot = agent("bot");
+    let vault = h.open(&alice).await;
+    let mut add = contact(&vault);
+    add.address = Some(
+        PostalAddress::parse(PostalAddressParts {
+            lines: vec!["1 Main St".to_owned()],
+            locality: Some("Lisbon".to_owned()),
+            region: None,
+            postal_code: Some("1100-148".to_owned()),
+            country_code: Some("PT".to_owned()),
+        })
+        .unwrap(),
+    );
+    let item = h.service.add_contact(&alice, add).await.unwrap().to_string();
+    let view = h.service.get_item(&alice, &vault, &item).await.unwrap();
+    let address = view.contact_postal_address.as_option().expect("an address");
+    assert_eq!(address.country_code.as_deref(), Some("PT"));
+    assert_eq!(address.address_lines, vec!["1 Main St".to_owned()]);
+    h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
+    let attempt = h
+        .service
+        .request_use_on(
+            &bot,
+            &vault,
+            &item,
+            "session-1",
+            None,
+            UseScope {
+                origin: Some("https://shop.example.com"),
+                submit: true,
+            },
+        )
+        .await
+        .unwrap()
+        .to_string();
+    h.pass().await;
+    let done = h.service.get_attempt(&bot, &attempt).await.unwrap();
+    assert_eq!(done.status, "succeeded");
+    assert_eq!(done.submit, Some(true));
+    assert_eq!(h.fakes.trusted_fill.fill_submits(), vec![true]);
+}
+
+#[tokio::test]
 async fn a_refused_replacement_capture_leaves_the_card_in_use() {
     let h = Harness::new();
     let alice = person("alice");
@@ -609,7 +700,17 @@ async fn a_contact_use_fills_through_the_trusted_processor() {
     h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
     let attempt = h
         .service
-        .request_use_on(&bot, &vault, &item, "session-1", None, Some("https://shop.example.com"))
+        .request_use_on(
+            &bot,
+            &vault,
+            &item,
+            "session-1",
+            None,
+            UseScope {
+                origin: Some("https://shop.example.com"),
+                submit: false,
+            },
+        )
         .await
         .unwrap()
         .to_string();
@@ -657,7 +758,17 @@ async fn a_login_use_naming_another_origin_is_refused() {
     h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
     let error = h
         .service
-        .request_use_on(&bot, &vault, &item, "session-1", None, Some("https://evil.example.org"))
+        .request_use_on(
+            &bot,
+            &vault,
+            &item,
+            "session-1",
+            None,
+            UseScope {
+                origin: Some("https://evil.example.org"),
+                submit: false,
+            },
+        )
         .await
         .expect_err("refused");
     assert!(refused(&error, "ORIGIN_MISMATCH"), "{error:?}");

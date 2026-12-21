@@ -120,6 +120,11 @@ async fn verify_maps_missing_expired_and_non_card_methods() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "pm_bank", "type": "us_bank_account"})))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/setup_intents"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "seti_1", "status": "succeeded"})))
+        .mount(&server)
+        .await;
     let processor = processor(&server);
     let verify = |id: &'static str| {
         let processor = processor.clone();
@@ -138,6 +143,76 @@ async fn verify_maps_missing_expired_and_non_card_methods() {
         verify("pm_bank").await.unwrap(),
         CardCheck::Rejected(CardRejectionReason::UnsupportedCard)
     );
+}
+
+#[tokio::test]
+async fn verify_confirms_a_setup_intent_for_off_session_use_with_the_key() {
+    let key = key();
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/payment_methods/pm_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(card(2030)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/setup_intents"))
+        .and(header("idempotency-key", key.as_str()))
+        .and(body_string_contains("payment_method=pm_1"))
+        .and(body_string_contains("confirm=true"))
+        .and(body_string_contains("usage=off_session"))
+        .and(body_string_contains("customer=cus_9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "seti_1", "status": "succeeded"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let check = processor(&server).verify(&token(), &key).await.unwrap();
+    assert_eq!(check, CardCheck::Verified);
+}
+
+#[tokio::test]
+async fn verify_reports_a_declined_confirmation_as_a_rejection() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/payment_methods/pm_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(card(2030)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/setup_intents"))
+        .respond_with(
+            ResponseTemplate::new(402).set_body_json(json!({"error": {"type": "card_error", "code": "card_declined"}})),
+        )
+        .mount(&server)
+        .await;
+    let check = processor(&server).verify(&token(), &key()).await.unwrap();
+    assert_eq!(check, CardCheck::Rejected(CardRejectionReason::Declined));
+}
+
+#[tokio::test]
+async fn verify_needing_authentication_is_a_rejection_and_a_server_error_is_retryable() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/payment_methods/pm_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(card(2030)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/setup_intents"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "seti_1", "status": "requires_action"})))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/setup_intents"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let processor = processor(&server);
+    assert_eq!(
+        processor.verify(&token(), &key()).await.unwrap(),
+        CardCheck::Rejected(CardRejectionReason::Declined)
+    );
+    assert!(matches!(
+        processor.verify(&token(), &key()).await,
+        Err(PortError::Unavailable(_))
+    ));
 }
 
 #[tokio::test]

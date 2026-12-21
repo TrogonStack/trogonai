@@ -115,6 +115,21 @@ Scenario: Reject activation of an unverified card
   Then the command is rejected
 ```
 
+## Contact fill with a structured address
+
+```text
+Scenario: Agent fills a contact form and submits it
+  Given a contact with address lines, city, region, postal code and country PT
+  And a live grant for contact_fill
+  When the agent requests a use on an exact origin with submit true
+  Then the worker types each value into its autocomplete field
+  And presses Enter in the form that holds them, and the attempt records submit
+
+Scenario: Submit is refused for a login use
+  When the agent requests a login use with submit true
+  Then the request is refused with SUBMIT_NOT_APPLICABLE
+```
+
 ## ReplaceVaultItemSecret
 
 ```gherkin

@@ -1,6 +1,7 @@
 //! Value objects: every command and event field is parsed into one of these at
 //! the edge, so a decider only ever sees values that already hold their rules.
 
+mod address;
 mod card;
 mod effect;
 mod ids;
@@ -10,6 +11,7 @@ mod origin;
 mod reasons;
 mod text;
 
+pub use address::{AddressError, CountryCode, PostalAddress, PostalAddressParts};
 pub use card::{CardExpiry, CardExpiryError, Currency, Money, MoneyError};
 pub use effect::{CardEffect, DispatchId, IdempotencyKey};
 pub use ids::{
@@ -23,8 +25,8 @@ pub use names::{
 };
 pub use origin::{Origin, OriginError};
 pub use reasons::{
-    CardRejectionReason, CardRejectionReasonError, SecretWriteFailure, UseFailureReason, UseFailureReasonError,
-    WriteAbortReason, WriteAbortReasonError,
+    CardRejectionReason, CardRejectionReasonError, ReplacementFailureReason, ReplacementFailureReasonError,
+    SecretWriteFailure, UseFailureReason, UseFailureReasonError, WriteAbortReason, WriteAbortReasonError,
 };
 pub use text::TextFieldError;
 

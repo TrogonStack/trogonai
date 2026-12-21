@@ -93,6 +93,7 @@ export type AttemptEvent =
       readonly itemId: string;
       readonly sessionId: string;
       readonly useKind: UseKind;
+      readonly submit?: boolean;
     }
   | { readonly type: 'LoginSignedIn'; readonly attemptId: string; readonly itemId: string; readonly website: string }
   | {

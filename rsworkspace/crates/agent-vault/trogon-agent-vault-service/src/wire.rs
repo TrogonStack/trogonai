@@ -12,7 +12,7 @@ use trogonai_proto::agent_vault::{AgentVaultQueryCase, AgentVaultQueryReplyCase,
 use crate::error::ServiceError;
 use crate::plaintext::{CaptureHandle, Plaintext};
 use crate::request::{AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ChargeAmount};
-use crate::service::AgentVaultService;
+use crate::service::{AgentVaultService, UseScope};
 use crate::store::VaultStore;
 
 fn undecodable(message: &'static str, error: impl std::fmt::Display) -> ServiceError {
@@ -103,7 +103,8 @@ pub async fn execute<S: VaultStore>(
                         full_name: fields.full_name,
                         email: fields.email,
                         phone: fields.phone,
-                        address: fields.address,
+                        address: crate::address::from_wire(fields.postal_address.as_option())
+                            .map_err(|error| ServiceError::InvalidRequest(error.to_string()))?,
                         usage_hint: request.usage_hint,
                     },
                 )
@@ -205,7 +206,10 @@ pub async fn execute<S: VaultStore>(
                     &request.item_id,
                     &request.session_id,
                     amount,
-                    request.origin.as_deref().filter(|origin| !origin.is_empty()),
+                    UseScope {
+                        origin: request.origin.as_deref().filter(|origin| !origin.is_empty()),
+                        submit: request.submit.unwrap_or(false),
+                    },
                 )
                 .await?;
             accepted.vault_id = Some(request.vault_id);

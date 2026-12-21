@@ -40,7 +40,7 @@ import type {
 } from '../client';
 import type { StreamName } from '../domain/events';
 import { AgentVaultFault, AgentVaultServiceError, isAgentVaultFault } from '../domain/faults';
-import { profileFields, type Profile } from '../domain/profile';
+import { normalizeAddress, profileFields, type PostalAddress, type Profile } from '../domain/profile';
 import {
   itemKinds,
   useFailureReasons,
@@ -51,6 +51,7 @@ import {
 } from '../domain/types';
 import {
   type AgentVaultSummary,
+  type CardReplacement,
   type VaultHistoryEntry,
   type VaultHistoryPage,
   type VaultItemDetail,
@@ -154,6 +155,35 @@ function listEntry(view: ItemView): VaultItemListEntry {
   };
 }
 
+/** The wire form of a contact address, absent when every part is blank. */
+function wireAddress(address: PostalAddress) {
+  const normal = normalizeAddress(address);
+  if (
+    normal.lines.length === 0 &&
+    normal.locality === '' &&
+    normal.region === '' &&
+    normal.postalCode === '' &&
+    normal.countryCode === ''
+  ) {
+    return undefined;
+  }
+  return {
+    addressLines: [...normal.lines],
+    ...(normal.locality === '' ? {} : { locality: normal.locality }),
+    ...(normal.region === '' ? {} : { region: normal.region }),
+    ...(normal.postalCode === '' ? {} : { postalCode: normal.postalCode }),
+    ...(normal.countryCode === '' ? {} : { countryCode: normal.countryCode }),
+  };
+}
+
+function replacementOf(view: ItemView): { readonly replacement?: CardReplacement } {
+  if (view.replacementStatus === 'in_progress') return { replacement: { status: 'in_progress' } };
+  if (view.replacementStatus === 'failed') {
+    return { replacement: { status: 'failed', reason: view.replacementFailure } };
+  }
+  return {};
+}
+
 function profileOf(view: ItemView, kind: ItemKind): Profile | undefined {
   switch (kind) {
     case 'login':
@@ -171,7 +201,13 @@ function profileOf(view: ItemView, kind: ItemKind): Profile | undefined {
         name: view.contactFullName,
         email: view.contactEmail,
         phone: view.contactPhone,
-        address: view.contactAddress,
+        address: {
+          lines: view.contactPostalAddress?.addressLines ?? [],
+          locality: view.contactPostalAddress?.locality ?? '',
+          region: view.contactPostalAddress?.region ?? '',
+          postalCode: view.contactPostalAddress?.postalCode ?? '',
+          countryCode: view.contactPostalAddress?.countryCode ?? '',
+        },
       };
     case 'environment_secret':
       return undefined;
@@ -185,6 +221,7 @@ function detail(view: ItemView): VaultItemDetail {
     profile: profileFields(profileOf(view, entry.kind)),
     ...(view.updatedAt ? { updatedAt: timestampDate(view.updatedAt) } : {}),
     ...(view.secretVersion ? { secretVersion: view.secretVersion } : {}),
+    ...replacementOf(view),
   };
 }
 
@@ -203,6 +240,7 @@ function attemptView(view: AttemptView, agentNames: ReadonlyMap<string, string>)
     status,
     ...(view.failureReason ? { reason: oneOf(useFailureReasons, view.failureReason, 'a failure reason') } : {}),
     detail: status === 'succeeded' ? attemptDetail(view, useKind) : '',
+    ...(view.submit === true ? { submit: true } : {}),
     startedAt: view.startedAt ? timestampDate(view.startedAt) : new Date(0),
     ...(view.finishedAt ? { completedAt: timestampDate(view.finishedAt) } : {}),
   };
@@ -216,7 +254,9 @@ function attemptDetail(view: AttemptView, useKind: UseKind): string {
     case 'environment_bind':
       return view.variableName ? `Bound ${view.variableName}` : 'Bound';
     case 'contact_fill':
-      return view.origin ? `Contact form filled on ${view.origin}` : 'Contact form filled';
+      return `${view.submit === true ? 'Contact form filled and submitted' : 'Contact form filled'}${
+        view.origin ? ` on ${view.origin}` : ''
+      }`;
     case 'card_charge':
       return view.amountMinor > 0n
         ? `Charged ${(Number(view.amountMinor) / 100).toFixed(2)} ${view.currency}`.trim()
@@ -238,6 +278,7 @@ function historyEntry(entry: ServiceHistoryEntry): VaultHistoryEntry {
     ...(entry.agentId ? { agentId: entry.agentId } : {}),
     ...(entry.useKind ? { useKind: entry.useKind } : {}),
     ...(entry.reason ? { reason: entry.reason } : {}),
+    ...(entry.submit === true ? { submit: true } : {}),
   };
 }
 
@@ -535,6 +576,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   async addContact(input: AddContactInput): Promise<AddedItem> {
     const vaultId = await this.requireVaultId();
     const usageHint = present(input.usageHint);
+    const postalAddress = wireAddress(input.address);
     return this.added(
       {
         case: 'addContact',
@@ -545,7 +587,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
             ...(present(input.name) === undefined ? {} : { fullName: input.name }),
             ...(present(input.email) === undefined ? {} : { email: input.email }),
             ...(present(input.phone) === undefined ? {} : { phone: input.phone }),
-            ...(present(input.address) === undefined ? {} : { address: input.address }),
+            ...(postalAddress === undefined ? {} : { postalAddress }),
           },
           ...(usageHint === undefined ? {} : { usageHint }),
         },

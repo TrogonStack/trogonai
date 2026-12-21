@@ -12,6 +12,7 @@ import "trogonai/agent_vault/v1alpha1/payment_card_replacement_completed.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_replacement_failed.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_replacement_requested.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_replacement_tokenized.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_replacement_verified.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_tokenized.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_verified.proto";
@@ -52,5 +53,6 @@ message VaultItemEvent {
     PaymentCardReplacementTokenized payment_card_replacement_tokenized = 19;
     PaymentCardReplacementFailed payment_card_replacement_failed = 20;
     PaymentCardReplacementCompleted payment_card_replacement_completed = 21;
+    PaymentCardReplacementVerified payment_card_replacement_verified = 22;
   }
 }

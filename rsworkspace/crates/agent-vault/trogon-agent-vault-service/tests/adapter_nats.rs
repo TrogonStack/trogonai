@@ -110,7 +110,7 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
     let origin = Origin::parse("https://shop.example.com").unwrap();
     let seen = worker(client.clone(), TRUSTED_FILL_SUBJECT, done()).await;
     let fill = NatsTrustedFill::new(client.clone()).with_timeout(Duration::from_secs(5));
-    fill.fill_contact(&contact, &origin, &session(), &fill_key())
+    fill.fill_contact(&contact, &origin, false, &session(), &fill_key())
         .await
         .unwrap();
     let payload = seen.lock().unwrap()[0].clone();
@@ -192,6 +192,7 @@ async fn bind_sends_references_and_returns_the_lease() {
     let lease = binding
         .bind(
             &SecretRef::parse("vault-item/abc").unwrap(),
+            SecretVersion::new(3).unwrap(),
             &VariableName::parse("API_TOKEN").unwrap(),
             &SessionId::parse("session-1").unwrap(),
             &key,
@@ -204,6 +205,7 @@ async fn bind_sends_references_and_returns_the_lease() {
     assert_eq!(request.variable_name, "API_TOKEN");
     assert_eq!(request.session_id, "session-1");
     assert_eq!(request.idempotency_key, key.as_str());
+    assert_eq!(request.secret_version, 3);
 }
 
 #[tokio::test]
@@ -215,6 +217,7 @@ async fn bind_without_a_worker_is_a_lease_failure() {
     let result = binding
         .bind(
             &SecretRef::parse("vault-item/abc").unwrap(),
+            SecretVersion::FIRST,
             &VariableName::parse("API_TOKEN").unwrap(),
             &SessionId::parse("session-1").unwrap(),
             &key,

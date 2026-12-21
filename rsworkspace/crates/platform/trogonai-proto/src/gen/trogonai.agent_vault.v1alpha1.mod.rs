@@ -22,6 +22,7 @@ include!("trogonai.agent_vault.v1alpha1.payment_card_replacement_completed.rs");
 include!("trogonai.agent_vault.v1alpha1.payment_card_replacement_failed.rs");
 include!("trogonai.agent_vault.v1alpha1.payment_card_replacement_requested.rs");
 include!("trogonai.agent_vault.v1alpha1.payment_card_replacement_tokenized.rs");
+include!("trogonai.agent_vault.v1alpha1.payment_card_replacement_verified.rs");
 include!("trogonai.agent_vault.v1alpha1.payment_card_reserved.rs");
 include!("trogonai.agent_vault.v1alpha1.payment_card_tokenized.rs");
 include!("trogonai.agent_vault.v1alpha1.payment_card_verified.rs");
@@ -87,6 +88,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PAYMENT_CARD_REPLACEMENT_FAILED_JSON_ANY);
         reg.register_json_any(super::__PAYMENT_CARD_REPLACEMENT_REQUESTED_JSON_ANY);
         reg.register_json_any(super::__PAYMENT_CARD_REPLACEMENT_TOKENIZED_JSON_ANY);
+        reg.register_json_any(super::__PAYMENT_CARD_REPLACEMENT_VERIFIED_JSON_ANY);
         reg.register_json_any(super::__PAYMENT_CARD_RESERVED_JSON_ANY);
         reg.register_json_any(super::__PAYMENT_CARD_TOKENIZED_JSON_ANY);
         reg.register_json_any(super::__PAYMENT_CARD_VERIFIED_JSON_ANY);

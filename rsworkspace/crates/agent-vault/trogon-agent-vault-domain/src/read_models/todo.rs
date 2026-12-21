@@ -17,6 +17,7 @@ pub enum ItemWork {
     Activate,
     CompleteDestruction,
     ReplaceTokenize,
+    ReplaceVerify,
     ReplaceForget,
 }
 
@@ -67,6 +68,8 @@ impl VaultUseTodo {
                     (ItemLifecycle::Active | ItemLifecycle::Disabled, ItemKind::PaymentCard) => {
                         if state.replacement_capture_ref().is_some() {
                             ItemWork::ReplaceTokenize
+                        } else if state.replacement_token_ref().is_some() {
+                            ItemWork::ReplaceVerify
                         } else if state.replaced_token_ref().is_some() {
                             ItemWork::ReplaceForget
                         } else {

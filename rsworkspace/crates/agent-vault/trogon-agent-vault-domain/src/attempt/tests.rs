@@ -21,6 +21,7 @@ fn request(
         session_id: session(),
         charge: (kind == ItemKind::PaymentCard).then(|| usd(1250)),
         origin: None,
+        submit: false,
     }
 }
 
@@ -220,6 +221,74 @@ fn a_use_that_fills_no_page_refuses_an_origin() {
         .then_error(RequestVaultItemUseError::OriginNotApplicable {
             use_kind: "environment_bind",
         });
+}
+
+#[test]
+fn a_contact_fill_that_asks_to_submit_records_it_on_the_event() {
+    let a = attempt(1);
+    let contact = item(4);
+    let mut command = request(&a, &contact, ItemKind::Contact, active_contact(&contact));
+    command.origin = Some(origin("https://shop.example.com"));
+    command.submit = true;
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then([started_submitting(&a, &contact, "https://shop.example.com")]);
+}
+
+#[test]
+fn a_contact_fill_does_not_submit_unless_the_request_says_so() {
+    let a = attempt(1);
+    let contact = item(4);
+    let mut command = request(&a, &contact, ItemKind::Contact, active_contact(&contact));
+    command.origin = Some(origin("https://shop.example.com"));
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then([started_on(
+            &a,
+            &contact,
+            UseKind::ContactFill,
+            "https://shop.example.com",
+        )]);
+}
+
+#[test]
+fn a_use_that_fills_no_contact_form_refuses_to_submit() {
+    let a = attempt(1);
+    let login = item(1);
+    let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
+    command.submit = true;
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then_error(RequestVaultItemUseError::SubmitNotApplicable {
+            use_kind: "login_sign_in",
+        });
+    let env = item(2);
+    let mut command = request(
+        &a,
+        &env,
+        ItemKind::EnvironmentSecret,
+        active_env(&env, "OPENAI_API_KEY"),
+    );
+    command.submit = true;
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then_error(RequestVaultItemUseError::SubmitNotApplicable {
+            use_kind: "environment_bind",
+        });
+}
+
+#[test]
+fn the_submit_flag_folds_into_the_attempt_state() {
+    let a = attempt(1);
+    let contact = item(4);
+    let state: AttemptState = fold([started_submitting(&a, &contact, "https://shop.example.com")]);
+    assert!(state.submit());
+    let plain: AttemptState = fold([started(&a, &contact, UseKind::ContactFill)]);
+    assert!(!plain.submit(), "an attempt started without the flag does not submit");
 }
 
 #[test]

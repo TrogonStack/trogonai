@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    IdempotencyKey, LeaseId, SecretRef, SessionId, UseFailureReason, UseKind, VariableName,
+    IdempotencyKey, LeaseId, SecretRef, SecretVersion, SessionId, UseFailureReason, UseKind, VariableName,
 };
 use trogon_nats::RequestClient;
 use trogonai_proto::agent_vault::SandboxBindReplyCase;
@@ -59,6 +59,7 @@ impl<C: RequestClient> NatsSandboxBinding<C> {
     async fn run(
         &self,
         secret_ref: &SecretRef,
+        secret_version: SecretVersion,
         variable_name: &VariableName,
         session_id: &SessionId,
         key: &IdempotencyKey,
@@ -69,6 +70,7 @@ impl<C: RequestClient> NatsSandboxBinding<C> {
             variable_name: variable_name.as_str().to_owned(),
             session_id: session_id.as_str().to_owned(),
             idempotency_key: key.as_str().to_owned(),
+            secret_version: secret_version.get(),
         };
         let reply: Option<proto::SandboxBindReply> =
             request_reply(&self.client, &self.subject, self.timeout, &request).await;
@@ -91,10 +93,12 @@ impl<C: RequestClient> SandboxBindingProcessor for NatsSandboxBinding<C> {
     fn bind<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
+        secret_version: SecretVersion,
         variable_name: &'a VariableName,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<LeaseId, UseFailureReason>> {
-        self.run(secret_ref, variable_name, session_id, key).boxed()
+        self.run(secret_ref, secret_version, variable_name, session_id, key)
+            .boxed()
     }
 }

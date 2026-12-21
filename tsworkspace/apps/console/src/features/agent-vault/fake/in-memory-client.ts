@@ -27,7 +27,7 @@ import type {
 import { AgentVaultFault, type Decision } from '../domain/faults';
 import { decideGrant, foldGrant, type GrantState } from '../domain/grant';
 import { decideItem, foldItem, type ItemState } from '../domain/item';
-import type { Profile } from '../domain/profile';
+import { normalizeAddress, type Profile } from '../domain/profile';
 import { grantIdFor, useKindOf, vaultIdFor, type Caller, type ItemKind } from '../domain/types';
 import { decideVault, foldVault, type VaultState } from '../domain/vault';
 import {
@@ -523,7 +523,7 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
         name: input.name.trim(),
         email: input.email.trim(),
         phone: input.phone.trim(),
-        address: input.address.trim(),
+        address: normalizeAddress(input.address),
       },
     );
     return { itemId, kind: 'contact' };
@@ -703,6 +703,7 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
         agentId: input.agentId,
         itemId: input.itemId,
         useKind: input.useKind,
+        ...(input.submit === true ? { submit: true } : {}),
         evidence: {
           grant: grant
             ? { grantId, live: grant.live, agentId: grant.agentId, itemId: grant.itemId, useKind: grant.useKind }

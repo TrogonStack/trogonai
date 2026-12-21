@@ -37,7 +37,12 @@ const CONTACT_PAGE: &str = r#"<!doctype html><html><body>
 <input type="text" name="n" autocomplete="name">
 <input type="email" name="e" autocomplete="email">
 <input type="tel" name="t" autocomplete="tel">
-<input type="text" name="a" autocomplete="street-address">
+<input type="text" name="l1" autocomplete="address-line1">
+<input type="text" name="l2" autocomplete="address-line2">
+<input type="text" name="city" autocomplete="address-level2">
+<input type="text" name="region" autocomplete="address-level1">
+<input type="text" name="zip" autocomplete="postal-code">
+<input type="text" name="country" autocomplete="country">
 <input type="text" name="other" autocomplete="off">
 <button type="submit">Send</button>
 </form></body></html>"#;
@@ -48,8 +53,9 @@ const ACCOUNT_PAGE: &str = "<!doctype html><html><body><h1>Welcome</h1></body></
 #[derive(Default)]
 struct Seen {
     logins: Vec<(String, String)>,
-    /// The `(name, email, tel, street-address, other)` of each contact post.
-    contacts: Vec<[String; 5]>,
+    /// The name, email, tel, address line 1 and 2, city, region, postal code,
+    /// country and the unmarked field of each contact post.
+    contacts: Vec<[String; 10]>,
 }
 
 fn chrome_binary() -> Option<PathBuf> {
@@ -130,7 +136,8 @@ async fn serve_connection(mut stream: TcpStream, seen: Arc<Mutex<Seen>>) {
         }
     } else if request_line.starts_with("POST /contact") {
         let body = String::from_utf8_lossy(&body).into_owned();
-        let fields = ["n", "e", "t", "a", "other"].map(|name| form_value(&body, name));
+        let fields = ["n", "e", "t", "l1", "l2", "city", "region", "zip", "country", "other"]
+            .map(|name| form_value(&body, name));
         seen.lock().unwrap().contacts.push(fields);
         page(ACCOUNT_PAGE)
     } else if request_line.starts_with("GET /contact") {
@@ -394,7 +401,12 @@ async fn a_real_chrome_is_filled_and_signed_in() {
             support::FULL_NAME.to_owned(),
             support::EMAIL.to_owned(),
             support::PHONE.to_owned(),
-            support::ADDRESS.to_owned(),
+            support::LINE1.to_owned(),
+            support::LINE2.to_owned(),
+            support::CITY.to_owned(),
+            support::REGION.to_owned(),
+            support::POSTAL_CODE.to_owned(),
+            support::COUNTRY.to_owned(),
             String::new(),
         ]],
         "the site received each value in its own field and nothing else"

@@ -35,7 +35,13 @@ export async function populateSeed(client: AgentVaultClient): Promise<void> {
     name: 'Maria Santos',
     email: 'maria@example.com',
     phone: '+1 555 0100',
-    address: '12 Harbour Road, Lisbon',
+    address: {
+      lines: ['12 Harbour Road'],
+      locality: 'Lisbon',
+      region: '',
+      postalCode: '1100-148',
+      countryCode: 'PT',
+    },
     usageHint: 'Use for shipping and signup forms.',
   });
   const capture = await client.captureCard({

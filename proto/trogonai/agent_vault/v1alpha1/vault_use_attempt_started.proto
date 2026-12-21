@@ -37,4 +37,8 @@ message VaultUseAttemptStarted {
   // login it may repeat the login's own origin and never differ from it. Absent
   // for every other use. Absent on attempts started before the field existed.
   string origin = 9 [(buf.validate.field).string = {max_len: 2048}];
+  // Whether the agent asked the trusted-fill worker to submit the form after
+  // filling it. Applies only to contact_fill; absent or false leaves the form
+  // unsubmitted, as on attempts started before the field existed.
+  bool submit = 10;
 }

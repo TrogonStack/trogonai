@@ -2271,13 +2271,6 @@ pub struct ItemView {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub contact_phone: ::core::option::Option<::buffa::alloc::string::String>,
-    /// Field 18: `contact_address`
-    #[serde(
-        rename = "contactAddress",
-        alias = "contact_address",
-        skip_serializing_if = "::core::option::Option::is_none"
-    )]
-    pub contact_address: ::core::option::Option<::buffa::alloc::string::String>,
     /// Field 19: `secret_version`
     #[serde(
         rename = "secretVersion",
@@ -2308,6 +2301,35 @@ pub struct ItemView {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// Field 22: `contact_postal_address`
+    #[serde(
+        rename = "contactPostalAddress",
+        alias = "contact_postal_address",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub contact_postal_address: ::buffa::MessageField<
+        super::super::types::v1alpha1::ContactAddress,
+        ::buffa::Inline<super::super::types::v1alpha1::ContactAddress>,
+    >,
+    /// The state of a payment card's latest replacement: `in_progress`, `failed`
+    /// or empty when none is pending or the last one succeeded. When failed,
+    /// replacement_failure names the reason, such as `card_declined`; the card in
+    /// use is unchanged.
+    ///
+    /// Field 23: `replacement_status`
+    #[serde(
+        rename = "replacementStatus",
+        alias = "replacement_status",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replacement_status: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 24: `replacement_failure`
+    #[serde(
+        rename = "replacementFailure",
+        alias = "replacement_failure",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replacement_failure: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ItemView {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2329,10 +2351,12 @@ impl ::core::fmt::Debug for ItemView {
             .field("contact_full_name", &self.contact_full_name)
             .field("contact_email", &self.contact_email)
             .field("contact_phone", &self.contact_phone)
-            .field("contact_address", &self.contact_address)
             .field("secret_version", &self.secret_version)
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
+            .field("contact_postal_address", &self.contact_postal_address)
+            .field("replacement_status", &self.replacement_status)
+            .field("replacement_failure", &self.replacement_failure)
             .finish()
     }
 }
@@ -2470,19 +2494,29 @@ impl ItemView {
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::contact_address`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_contact_address(
-        mut self,
-        value: impl Into<::buffa::alloc::string::String>,
-    ) -> Self {
-        self.contact_address = Some(value.into());
+    ///Sets [`Self::secret_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_secret_version(mut self, value: u32) -> Self {
+        self.secret_version = Some(value);
         self
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::secret_version`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_secret_version(mut self, value: u32) -> Self {
-        self.secret_version = Some(value);
+    ///Sets [`Self::replacement_status`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replacement_status(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.replacement_status = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::replacement_failure`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replacement_failure(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.replacement_failure = Some(value.into());
         self
     }
 }
@@ -2551,9 +2585,6 @@ impl ::buffa::Message for ItemView {
         if let Some(ref v) = self.contact_phone {
             size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.contact_address {
-            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
-        }
         if let Some(v) = self.secret_version {
             size += 2u64 + ::buffa::types::uint32_encoded_len(v) as u64;
         }
@@ -2572,6 +2603,20 @@ impl ::buffa::Message for ItemView {
             size
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if self.contact_postal_address.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.contact_postal_address.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.replacement_status {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.replacement_failure {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
     }
@@ -2627,9 +2672,6 @@ impl ::buffa::Message for ItemView {
         if let Some(ref v) = self.contact_phone {
             ::buffa::types::put_string_field(17u32, v, buf);
         }
-        if let Some(ref v) = self.contact_address {
-            ::buffa::types::put_string_field(18u32, v, buf);
-        }
         if let Some(v) = self.secret_version {
             ::buffa::types::put_uint32_field(19u32, v, buf);
         }
@@ -2648,6 +2690,20 @@ impl ::buffa::Message for ItemView {
                 buf,
             );
             self.updated_at.write_to(__cache, buf);
+        }
+        if self.contact_postal_address.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                22u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.contact_postal_address.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.replacement_status {
+            ::buffa::types::put_string_field(23u32, v, buf);
+        }
+        if let Some(ref v) = self.replacement_failure {
+            ::buffa::types::put_string_field(24u32, v, buf);
         }
     }
     fn merge_field(
@@ -2843,18 +2899,6 @@ impl ::buffa::Message for ItemView {
                     buf,
                 )?;
             }
-            18u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(
-                    self
-                        .contact_address
-                        .get_or_insert_with(::buffa::alloc::string::String::new),
-                    buf,
-                )?;
-            }
             19u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -2886,6 +2930,41 @@ impl ::buffa::Message for ItemView {
                     ctx,
                 )?;
             }
+            22u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.contact_postal_address.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .replacement_status
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            24u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .replacement_failure
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2910,10 +2989,12 @@ impl ::buffa::Message for ItemView {
         self.contact_full_name = ::core::option::Option::None;
         self.contact_email = ::core::option::Option::None;
         self.contact_phone = ::core::option::Option::None;
-        self.contact_address = ::core::option::Option::None;
         self.secret_version = ::core::option::Option::None;
         self.created_at = ::buffa::MessageField::none();
         self.updated_at = ::buffa::MessageField::none();
+        self.contact_postal_address = ::buffa::MessageField::none();
+        self.replacement_status = ::core::option::Option::None;
+        self.replacement_failure = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ItemView {
@@ -3583,6 +3664,12 @@ pub struct AttemptView {
     /// Field 15: `origin`
     #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
     pub origin: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Whether the use request asked the worker to submit the form; absent on
+    /// attempts started before the field existed.
+    ///
+    /// Field 16: `submit`
+    #[serde(rename = "submit", skip_serializing_if = "::core::option::Option::is_none")]
+    pub submit: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for AttemptView {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3602,6 +3689,7 @@ impl ::core::fmt::Debug for AttemptView {
             .field("started_at", &self.started_at)
             .field("finished_at", &self.finished_at)
             .field("origin", &self.origin)
+            .field("submit", &self.submit)
             .finish()
     }
 }
@@ -3710,6 +3798,13 @@ impl AttemptView {
         self.origin = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::submit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_submit(mut self, value: bool) -> Self {
+        self.submit = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(AttemptView);
 impl ::buffa::MessageName for AttemptView {
@@ -3780,6 +3875,9 @@ impl ::buffa::Message for AttemptView {
         if let Some(ref v) = self.origin {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.submit.is_some() {
+            size += 2u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3837,6 +3935,9 @@ impl ::buffa::Message for AttemptView {
         }
         if let Some(ref v) = self.origin {
             ::buffa::types::put_string_field(15u32, v, buf);
+        }
+        if let Some(v) = self.submit {
+            ::buffa::types::put_bool_field(16u32, v, buf);
         }
     }
     fn merge_field(
@@ -4004,6 +4105,15 @@ impl ::buffa::Message for AttemptView {
                     buf,
                 )?;
             }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.submit = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -4026,6 +4136,7 @@ impl ::buffa::Message for AttemptView {
         self.started_at = ::buffa::MessageField::none();
         self.finished_at = ::buffa::MessageField::none();
         self.origin = ::core::option::Option::None;
+        self.submit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for AttemptView {
@@ -4240,6 +4351,11 @@ pub struct VaultHistoryEntry {
     /// Field 11: `origin`
     #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
     pub origin: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Whether an attempt's start asked for the form to be submitted; set only on that fact.
+    ///
+    /// Field 12: `submit`
+    #[serde(rename = "submit", skip_serializing_if = "::core::option::Option::is_none")]
+    pub submit: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for VaultHistoryEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -4255,6 +4371,7 @@ impl ::core::fmt::Debug for VaultHistoryEntry {
             .field("use_kind", &self.use_kind)
             .field("reason", &self.reason)
             .field("origin", &self.origin)
+            .field("submit", &self.submit)
             .finish()
     }
 }
@@ -4336,6 +4453,13 @@ impl VaultHistoryEntry {
         self.origin = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::submit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_submit(mut self, value: bool) -> Self {
+        self.submit = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultHistoryEntry);
 impl ::buffa::MessageName for VaultHistoryEntry {
@@ -4389,6 +4513,9 @@ impl ::buffa::Message for VaultHistoryEntry {
         if let Some(ref v) = self.origin {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.submit.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -4429,6 +4556,9 @@ impl ::buffa::Message for VaultHistoryEntry {
         }
         if let Some(ref v) = self.origin {
             ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        if let Some(v) = self.submit {
+            ::buffa::types::put_bool_field(12u32, v, buf);
         }
     }
     fn merge_field(
@@ -4552,6 +4682,15 @@ impl ::buffa::Message for VaultHistoryEntry {
                     buf,
                 )?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.submit = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -4570,6 +4709,7 @@ impl ::buffa::Message for VaultHistoryEntry {
         self.use_kind = ::core::option::Option::None;
         self.reason = ::core::option::Option::None;
         self.origin = ::core::option::Option::None;
+        self.submit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultHistoryEntry {

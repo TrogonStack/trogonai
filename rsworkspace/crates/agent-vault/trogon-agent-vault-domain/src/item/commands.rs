@@ -9,7 +9,8 @@ use super::state::{CardStage, ItemLifecycle, ItemState};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
     CaptureRef, CardEffect, CardExpiry, CardRejectionReason, DispatchId, ItemId, ItemKind, Label, LastFour,
-    ProcessorTokenRef, ProfileId, SecretRef, SecretVersion, SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
+    ProcessorTokenRef, ProfileId, ReplacementFailureReason, SecretRef, SecretVersion, SecretWriteFailure, UsageHint,
+    Websites, WriteAbortReason,
 };
 use crate::evidence::AdmissionEvidence;
 
@@ -605,9 +606,9 @@ pub enum ReplacementTokenization {
     Refused,
 }
 
-/// Records the processor's answer to the replacement capture. A token makes the
-/// new card the card in use, with its display metadata; a refusal ends the
-/// replacement and leaves the card in use as it was.
+/// Records the processor's answer to the replacement capture. A token is held
+/// until the processor approves it, and the card in use does not change; a
+/// refusal ends the replacement and leaves the card in use as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenizeReplacementCard {
     pub item_id: ItemId,
@@ -644,14 +645,64 @@ impl TokenizeReplacementCard {
             ReplacementTokenization::Refused => item_event(v1alpha1::PaymentCardReplacementFailed {
                 item_id: self.item_id.to_proto().into(),
                 replacement_number,
+                reason: ReplacementFailureReason::CaptureRefused.to_proto(),
             }),
         }))
     }
 }
 item_decider!(TokenizeReplacementCard, ItemCommandError);
 
-/// Records that the processor forgot the token a replacement displaced, which
-/// finishes the replacement.
+/// What the card processor answered to approving the replacement token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplacementVerification {
+    /// The processor approved the card for later charges.
+    Approved,
+    /// The processor refused the card; the card in use stays active.
+    Rejected(CardRejectionReason),
+}
+
+/// Records the processor's answer to approving the replacement token. An
+/// approval makes the new card the card in use, with its display metadata; a
+/// refusal records a typed failure and keeps the old card active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyReplacementCard {
+    pub item_id: ItemId,
+    pub verification: ReplacementVerification,
+}
+
+impl VerifyReplacementCard {
+    fn decide_item(&self, state: &ItemState) -> Result<Decision<Self>, ItemCommandError> {
+        let (lifecycle, kind) = existing(state, &self.item_id)?;
+        require_lifecycle(
+            &self.item_id,
+            lifecycle,
+            &[ItemLifecycle::Active, ItemLifecycle::Disabled],
+        )?;
+        require_card(&self.item_id, kind)?;
+        let Some(token_ref) = state.replacement_token_ref() else {
+            return Err(ItemCommandError::NoReplacementDue {
+                item_id: self.item_id.clone(),
+            });
+        };
+        let replacement_number = state.replacement_number();
+        Ok(Decision::event(match self.verification {
+            ReplacementVerification::Approved => item_event(v1alpha1::PaymentCardReplacementVerified {
+                item_id: self.item_id.to_proto().into(),
+                replacement_number,
+                processor_token_ref: token_ref.as_str().to_string(),
+            }),
+            ReplacementVerification::Rejected(reason) => item_event(v1alpha1::PaymentCardReplacementFailed {
+                item_id: self.item_id.to_proto().into(),
+                replacement_number,
+                reason: ReplacementFailureReason::from(reason).to_proto(),
+            }),
+        }))
+    }
+}
+item_decider!(VerifyReplacementCard, ItemCommandError);
+
+/// Records that the processor forgot the token a replacement displaced or the
+/// processor declined, which finishes the replacement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteCardReplacement {
     pub item_id: ItemId,

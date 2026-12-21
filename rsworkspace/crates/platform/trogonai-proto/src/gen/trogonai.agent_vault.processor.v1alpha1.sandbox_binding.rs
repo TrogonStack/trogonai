@@ -40,6 +40,16 @@ pub struct SandboxBindRequest {
         with = "::buffa::json_helpers::proto_string"
     )]
     pub idempotency_key: ::buffa::alloc::string::String,
+    /// The version of the item's secret to bind. The reference carries none, and
+    /// the Secret Store reads an exact version.
+    ///
+    /// Field 5: `secret_version`
+    #[serde(
+        rename = "secretVersion",
+        alias = "secret_version",
+        with = "::buffa::json_helpers::uint32"
+    )]
+    pub secret_version: u32,
 }
 impl ::core::fmt::Debug for SandboxBindRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -48,6 +58,7 @@ impl ::core::fmt::Debug for SandboxBindRequest {
             .field("variable_name", &self.variable_name)
             .field("session_id", &self.session_id)
             .field("idempotency_key", &self.idempotency_key)
+            .field("secret_version", &self.secret_version)
             .finish()
     }
 }
@@ -82,6 +93,7 @@ impl ::buffa::Message for SandboxBindRequest {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.variable_name) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.session_id) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.idempotency_key) as u64;
+        size += 1u64 + ::buffa::types::uint32_encoded_len(self.secret_version) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -95,6 +107,7 @@ impl ::buffa::Message for SandboxBindRequest {
         ::buffa::types::put_string_field(2u32, &self.variable_name, buf);
         ::buffa::types::put_string_field(3u32, &self.session_id, buf);
         ::buffa::types::put_string_field(4u32, &self.idempotency_key, buf);
+        ::buffa::types::put_uint32_field(5u32, self.secret_version, buf);
     }
     fn merge_field(
         &mut self,
@@ -135,6 +148,13 @@ impl ::buffa::Message for SandboxBindRequest {
                 )?;
                 ::buffa::types::merge_string(&mut self.idempotency_key, buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.secret_version = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -146,6 +166,7 @@ impl ::buffa::Message for SandboxBindRequest {
         self.variable_name.clear();
         self.session_id.clear();
         self.idempotency_key.clear();
+        self.secret_version = 0u32;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for SandboxBindRequest {

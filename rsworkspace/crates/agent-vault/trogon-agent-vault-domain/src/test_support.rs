@@ -224,10 +224,23 @@ pub fn replacement_tokenized(item_id: &ItemId, token: &str, number: u32) -> v1al
     })
 }
 
-pub fn replacement_failed(item_id: &ItemId, number: u32) -> v1alpha1::VaultItemEvent {
+pub fn replacement_verified(item_id: &ItemId, token: &str, number: u32) -> v1alpha1::VaultItemEvent {
+    item_event(v1alpha1::PaymentCardReplacementVerified {
+        item_id: item_id.to_proto().into(),
+        replacement_number: number,
+        processor_token_ref: token.to_string(),
+    })
+}
+
+pub fn replacement_failed(
+    item_id: &ItemId,
+    number: u32,
+    reason: crate::domain::ReplacementFailureReason,
+) -> v1alpha1::VaultItemEvent {
     item_event(v1alpha1::PaymentCardReplacementFailed {
         item_id: item_id.to_proto().into(),
         replacement_number: number,
+        reason: reason.to_proto(),
     })
 }
 
@@ -324,7 +337,18 @@ pub fn started(attempt_id: &AttemptId, item_id: &ItemId, kind: UseKind) -> v1alp
         use_kind: kind.to_proto(),
         charge: (kind == UseKind::CardCharge).then(|| usd(1250).to_proto()).into(),
         origin: None,
+        submit: None,
     })
+}
+
+/// A started contact attempt whose request named `origin` and asked to submit.
+pub fn started_submitting(attempt_id: &AttemptId, item_id: &ItemId, origin: &str) -> v1alpha1::VaultUseAttemptEvent {
+    let mut event = started_on(attempt_id, item_id, UseKind::ContactFill, origin);
+    if let Some(trogonai_proto::agent_vault::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
+    {
+        e.submit = Some(true);
+    }
+    event
 }
 
 /// A started attempt whose request named `origin`.

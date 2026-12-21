@@ -199,7 +199,8 @@ pub struct VaultItemState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub replacement_capture_ref: ::core::option::Option<::buffa::alloc::string::String>,
-    /// The displaced token awaiting being forgotten; unset otherwise.
+    /// The displaced token, or the one the processor declined, awaiting being
+    /// forgotten; unset otherwise.
     ///
     /// Field 24: `replaced_token_ref`
     #[serde(
@@ -208,6 +209,48 @@ pub struct VaultItemState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub replaced_token_ref: ::core::option::Option<::buffa::alloc::string::String>,
+    /// The tokenized replacement awaiting verification; unset otherwise. It is
+    /// not the card in use until the processor verifies it.
+    ///
+    /// Field 25: `replacement_token_ref`
+    #[serde(
+        rename = "replacementTokenRef",
+        alias = "replacement_token_ref",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replacement_token_ref: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 26: `replacement_last_four`
+    #[serde(
+        rename = "replacementLastFour",
+        alias = "replacement_last_four",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replacement_last_four: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 27: `replacement_expiry`
+    #[serde(
+        rename = "replacementExpiry",
+        alias = "replacement_expiry",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub replacement_expiry: ::buffa::MessageField<
+        super::super::types::v1alpha1::CardExpiry,
+        ::buffa::Inline<super::super::types::v1alpha1::CardExpiry>,
+    >,
+    /// Why the latest replacement failed; unset while one is in progress and after
+    /// one succeeded.
+    ///
+    /// Field 28: `last_replacement_failure`
+    #[serde(
+        rename = "lastReplacementFailure",
+        alias = "last_replacement_failure",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub last_replacement_failure: ::core::option::Option<
+        ::buffa::EnumValue<
+            super::super::types::v1alpha1::PaymentCardReplacementFailureReason,
+        >,
+    >,
 }
 impl ::core::fmt::Debug for VaultItemState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -236,6 +279,10 @@ impl ::core::fmt::Debug for VaultItemState {
             .field("replacement_number", &self.replacement_number)
             .field("replacement_capture_ref", &self.replacement_capture_ref)
             .field("replaced_token_ref", &self.replaced_token_ref)
+            .field("replacement_token_ref", &self.replacement_token_ref)
+            .field("replacement_last_four", &self.replacement_last_four)
+            .field("replacement_expiry", &self.replacement_expiry)
+            .field("last_replacement_failure", &self.last_replacement_failure)
             .finish()
     }
 }
@@ -419,6 +466,40 @@ impl VaultItemState {
         self.replaced_token_ref = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::replacement_token_ref`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replacement_token_ref(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.replacement_token_ref = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::replacement_last_four`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replacement_last_four(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.replacement_last_four = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::last_replacement_failure`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_last_replacement_failure(
+        mut self,
+        value: impl Into<
+            ::buffa::EnumValue<
+                super::super::types::v1alpha1::PaymentCardReplacementFailureReason,
+            >,
+        >,
+    ) -> Self {
+        self.last_replacement_failure = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultItemState);
 impl ::buffa::MessageName for VaultItemState {
@@ -537,6 +618,23 @@ impl ::buffa::Message for VaultItemState {
         if let Some(ref v) = self.replaced_token_ref {
             size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.replacement_token_ref {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.replacement_last_four {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.replacement_expiry.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.replacement_expiry.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.last_replacement_failure {
+            size += 2u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -642,6 +740,23 @@ impl ::buffa::Message for VaultItemState {
         }
         if let Some(ref v) = self.replaced_token_ref {
             ::buffa::types::put_string_field(24u32, v, buf);
+        }
+        if let Some(ref v) = self.replacement_token_ref {
+            ::buffa::types::put_string_field(25u32, v, buf);
+        }
+        if let Some(ref v) = self.replacement_last_four {
+            ::buffa::types::put_string_field(26u32, v, buf);
+        }
+        if self.replacement_expiry.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                27u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.replacement_expiry.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.last_replacement_failure {
+            ::buffa::types::put_int32_field(28u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -911,6 +1026,50 @@ impl ::buffa::Message for VaultItemState {
                     buf,
                 )?;
             }
+            25u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .replacement_token_ref
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .replacement_last_four
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            27u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.replacement_expiry.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            28u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.last_replacement_failure = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -942,6 +1101,10 @@ impl ::buffa::Message for VaultItemState {
         self.replacement_number = ::core::option::Option::None;
         self.replacement_capture_ref = ::core::option::Option::None;
         self.replaced_token_ref = ::core::option::Option::None;
+        self.replacement_token_ref = ::core::option::Option::None;
+        self.replacement_last_four = ::core::option::Option::None;
+        self.replacement_expiry = ::buffa::MessageField::none();
+        self.last_replacement_failure = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultItemState {

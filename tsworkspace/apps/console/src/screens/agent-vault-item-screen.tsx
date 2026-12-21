@@ -20,7 +20,8 @@ import {
   RevokeGrantDialog,
 } from '@/features/agent-vault/components/item-dialogs';
 import { itemKindLabels } from '@/features/agent-vault/domain/labels';
-import type { VaultUseGrantEntry } from '@/features/agent-vault/domain/view';
+import { replacementFailureLabels } from '@/features/agent-vault/domain/labels';
+import type { CardReplacement, VaultUseGrantEntry } from '@/features/agent-vault/domain/view';
 import {
   useAttemptsQuery,
   useDisableItem,
@@ -153,6 +154,12 @@ export function AgentVaultItemScreen({ itemId }: { itemId: string }) {
               <dd>{field.value || '-'}</dd>
             </div>
           ))}
+          {item.replacement ? (
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground text-xs">Card replacement</dt>
+              <dd>{replacementText(item.replacement)}</dd>
+            </div>
+          ) : null}
           {item.websites.length > 0 ? (
             <div className="flex flex-col gap-0.5">
               <dt className="text-muted-foreground text-xs">Websites</dt>
@@ -209,4 +216,11 @@ export function AgentVaultItemScreen({ itemId }: { itemId: string }) {
       ) : null}
     </div>
   );
+}
+
+function replacementText(replacement: CardReplacement): string {
+  if (replacement.status === 'in_progress')
+    return 'Verifying the new card. The current card stays in use until it is approved.';
+  const reason = replacementFailureLabels[replacement.reason] ?? replacement.reason;
+  return `The new card was not accepted (${reason}). The previous card is still in use.`;
 }

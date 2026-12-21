@@ -104,6 +104,7 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
         &'a self,
         profile: &'a Profile,
         allowed_origin: &'a Origin,
+        submit: bool,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
@@ -122,11 +123,11 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
                 full_name: full_name.clone(),
                 email: email.clone(),
                 phone: phone.clone(),
-                address: address.clone(),
+                postal_address: address.as_ref().map(crate::address::to_wire).into(),
                 session_id: session_id.as_str().to_owned(),
                 idempotency_key: key.as_str().to_owned(),
                 allowed_origin: Some(allowed_origin.as_str().to_owned()),
-                submit: None,
+                submit: submit.then_some(true),
             }));
             self.run(action, UseKind::ContactFill).await
         }

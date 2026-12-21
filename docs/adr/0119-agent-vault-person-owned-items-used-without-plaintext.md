@@ -145,11 +145,18 @@ password. The worker reads the password from the Secret Store into a
   before anything was typed frees the key and stays retryable. If the ledger is
   unreachable nothing is typed.
 - Contact fill uses the same checks. The contact's name, email, phone and
-  address are typed into the fields the page marks with the `name`, `email`,
-  `tel` and `street-address` autocomplete tokens, located by constant scripts
+  structured address (address lines, locality, region, postal code and an ISO
+  3166-1 alpha-2 country, parsed once into a `PostalAddress` value object) are
+  typed into the fields the page marks with the `name`, `email`, `tel`,
+  `address-line1`, `address-line2`, `address-line3`, `address-level2`,
+  `address-level1`, `postal-code` and `country` (or `country-name`, tried when
+  `country` matches nothing) autocomplete tokens, located by constant scripts
   that carry no value, each exactly once on the page or nothing is typed. The
-  values go only through `Input.insertText`, are never logged, and Enter is
-  pressed only when the request says `submit`. The request must carry the
+  values go only through `Input.insertText` and are never logged. Enter is
+  pressed, after an origin re-check, only when the use request set `submit`
+  (default false, contact uses only; any other kind refuses it with
+  `SUBMIT_NOT_APPLICABLE`, since a login always submits). The flag is recorded
+  on `VaultUseAttemptStarted`. The request must carry the
   allowed origin, which a contact item cannot supply. The origin comes from the
   use request instead: a normalized `scheme://host[:port]` that must be https
   (plain http only for `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). The
@@ -191,13 +198,15 @@ reference, not card material. A rejected verification appends
 The owner replaces the card in use by submitting a new capture handle
 (`ReplacePaymentCard`, owner only; never a PAN). The card in use stays usable
 and keeps its token and display metadata until the replacement is tokenized.
-The replacement then runs on the item stream in three events and two claimed
+The replacement then runs on the item stream in four events and three claimed
 calls:
 
 ```text
 PaymentCardReplacementRequested { replacement_number, capture_ref }
   -> claim ReplaceTokenize -> Card Capture Processor tokenize
-  -> PaymentCardReplacementTokenized { token, last_four, expiry }
+  -> PaymentCardReplacementTokenized { token, last_four, expiry }   (held as pending, card in use unchanged)
+  -> claim ReplaceVerify -> Payment Processor verify (Stripe: SetupIntent confirm, off session)
+  -> PaymentCardReplacementVerified   (the new card now takes over)
   -> claim ReplaceForget -> Payment Processor forget (the displaced token)
   -> PaymentCardReplacementCompleted
 ```
@@ -218,9 +227,16 @@ PaymentCardReplacementRequested { replacement_number, capture_ref }
   replacement must not cost the owner a working card.
 - If the new capture tokenizes to the token already held, nothing is displaced
   and nothing is forgotten, since forgetting would detach the new card.
-- A replacement is tokenized but not re-verified; a rejection by the Payment
-  Processor shows up at the first charge. Verifying a replacement before it
-  becomes the card in use is a follow-up.
+- A replacement is verified before it becomes the card in use. A verification
+  the processor declines (or a port `Rejected`) appends
+  `PaymentCardReplacementFailed { reason }` with a typed reason
+  (`capture_refused`, `card_declined`, `card_inactive`, `card_expired`,
+  `card_unsupported`). The old card stays active and the declined token is
+  forgotten. The item view shows `replacement_status` and
+  `replacement_failure`, and the console shows the outcome. The verify claim
+  and its idempotency key follow the same rule as the other effects. The Stripe
+  adapter's `verify` confirms a SetupIntent with an `Idempotency-Key` header;
+  the first capture of a card goes through the same verify.
 
 Contact items store no secret material: their fields live in the mutable
 profile store, named on events only by `profile_id`.

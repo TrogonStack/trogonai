@@ -6,9 +6,9 @@ import "buf/validate/validate.proto";
 import "trogonai/agent_vault/types/v1alpha1/card_expiry.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
 
-// The processor tokenized the replacement capture. The new token is the card in
-// use from here on; the token it replaced awaits being forgotten. Display
-// metadata only; no PAN.
+// The processor tokenized the replacement capture. The new token is held but not
+// yet in use: the card in use stays until the processor verifies the new token.
+// Display metadata only; no PAN.
 message PaymentCardReplacementTokenized {
   trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint32 replacement_number = 2 [

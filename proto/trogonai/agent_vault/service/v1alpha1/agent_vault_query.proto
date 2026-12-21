@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.agent_vault.service.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
+import "trogonai/agent_vault/types/v1alpha1/contact_address.proto";
 
 message GetVaultSummaryRequest {
   string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
@@ -107,11 +108,19 @@ message ItemView {
   string contact_full_name = 15;
   string contact_email = 16;
   string contact_phone = 17;
-  string contact_address = 18;
+  reserved 18;
+  reserved contact_address;
   uint32 secret_version = 19;
   // When the item was reserved and when its last fact was recorded.
   google.protobuf.Timestamp created_at = 20;
   google.protobuf.Timestamp updated_at = 21;
+  trogonai.agent_vault.types.v1alpha1.ContactAddress contact_postal_address = 22;
+  // The state of a payment card's latest replacement: `in_progress`, `failed`
+  // or empty when none is pending or the last one succeeded. When failed,
+  // replacement_failure names the reason, such as `card_declined`; the card in
+  // use is unchanged.
+  string replacement_status = 23;
+  string replacement_failure = 24;
 }
 
 message ItemListView {
@@ -155,6 +164,9 @@ message AttemptView {
   google.protobuf.Timestamp finished_at = 14;
   // The origin the use request named, when it named one.
   string origin = 15;
+  // Whether the use request asked the worker to submit the form; absent on
+  // attempts started before the field existed.
+  bool submit = 16;
 }
 
 message AttemptListView {
@@ -177,6 +189,8 @@ message VaultHistoryEntry {
   string reason = 10;
   // The origin an attempt's start named; set only on that fact.
   string origin = 11;
+  // Whether an attempt's start asked for the form to be submitted; set only on that fact.
+  bool submit = 12;
 }
 
 message VaultHistoryView {

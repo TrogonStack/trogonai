@@ -1,3 +1,27 @@
+import { countryName } from './countries';
+
+/** A structured contact address. Every part may be empty; a country is an ISO 3166-1 alpha-2 code or ''. */
+export interface PostalAddress {
+  readonly lines: readonly string[];
+  readonly locality: string;
+  readonly region: string;
+  readonly postalCode: string;
+  readonly countryCode: string;
+}
+
+export const emptyAddress: PostalAddress = { lines: [], locality: '', region: '', postalCode: '', countryCode: '' };
+
+/** The address with every part trimmed and blank lines dropped. */
+export function normalizeAddress(address: PostalAddress): PostalAddress {
+  return {
+    lines: address.lines.map((line) => line.trim()).filter((line) => line !== ''),
+    locality: address.locality.trim(),
+    region: address.region.trim(),
+    postalCode: address.postalCode.trim(),
+    countryCode: address.countryCode.trim().toUpperCase(),
+  };
+}
+
 /*
  * Mutable profile records. Usernames, contact fields, cardholder names and billing
  * addresses live here and are named on events only by `profileId`. They are not
@@ -16,7 +40,7 @@ export type Profile =
       readonly name: string;
       readonly email: string;
       readonly phone: string;
-      readonly address: string;
+      readonly address: PostalAddress;
     };
 
 export function profileFields(
@@ -36,7 +60,11 @@ export function profileFields(
             ['Name', profile.name],
             ['Email', profile.email],
             ['Phone', profile.phone],
-            ['Address', profile.address],
+            ['Address', profile.address.lines.join(', ')],
+            ['City', profile.address.locality],
+            ['Region', profile.address.region],
+            ['Postal code', profile.address.postalCode],
+            ['Country', profile.address.countryCode === '' ? '' : countryName(profile.address.countryCode)],
           ];
   return rows.filter(([, value]) => value.trim() !== '').map(([label, value]) => ({ label, value }));
 }

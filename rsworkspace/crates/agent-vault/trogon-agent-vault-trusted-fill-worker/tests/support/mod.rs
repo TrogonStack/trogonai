@@ -27,7 +27,25 @@ pub const USERNAME: &str = "alice@example.com";
 pub const FULL_NAME: &str = "Alice Example";
 pub const EMAIL: &str = "alice@example.com";
 pub const PHONE: &str = "+1 555 0100";
-pub const ADDRESS: &str = "1 Example Street, Testville";
+pub const LINE1: &str = "1 Example Street";
+pub const LINE2: &str = "Suite 5";
+pub const CITY: &str = "Testville";
+pub const REGION: &str = "IL";
+pub const POSTAL_CODE: &str = "62701";
+/// The country as the request carries it: an ISO 3166-1 alpha-2 code.
+pub const COUNTRY: &str = "US";
+/// The English name a `country-name` field is typed.
+pub const COUNTRY_NAME: &str = "United States";
+
+/// The autocomplete tokens of the address fields, in typing order.
+pub const ADDRESS_TOKENS: [&str; 6] = [
+    "address-line1",
+    "address-line2",
+    "address-level2",
+    "address-level1",
+    "postal-code",
+    "country",
+];
 
 /// One command the fake browser received.
 #[derive(Debug, Clone)]
@@ -141,10 +159,11 @@ impl FakeBrowser {
         self
     }
 
-    /// A page with one field for each of name, email, tel and street-address.
+    /// A page with one field for each of name, email, tel and the address tokens.
     pub fn with_contact_form(self) -> Self {
-        ["name", "email", "tel", "street-address"]
+        ["name", "email", "tel"]
             .into_iter()
+            .chain(ADDRESS_TOKENS)
             .fold(self, |browser, token| browser.with_contact_field(token, 1))
     }
 
@@ -346,6 +365,19 @@ pub fn memory_ledger() -> Arc<MemoryLedger> {
     Arc::new(MemoryLedger::new(Duration::from_secs(900)))
 }
 
+/// The values `contact_request` carries, in the order they are typed.
+pub const CONTACT_VALUES: [&str; 9] = [
+    FULL_NAME,
+    EMAIL,
+    PHONE,
+    LINE1,
+    LINE2,
+    CITY,
+    REGION,
+    POSTAL_CODE,
+    COUNTRY,
+];
+
 pub fn contact_request(key: &str, session: &str, origin: &str, submit: bool) -> proto::TrustedFillRequest {
     proto::TrustedFillRequest {
         action: Some(TrustedFillRequestCase::FillContact(Box::new(
@@ -353,7 +385,16 @@ pub fn contact_request(key: &str, session: &str, origin: &str, submit: bool) -> 
                 full_name: Some(FULL_NAME.into()),
                 email: Some(EMAIL.into()),
                 phone: Some(PHONE.into()),
-                address: Some(ADDRESS.into()),
+                postal_address: buffa::MessageField::some(
+                    trogonai_proto::agent_vault::types_v1alpha1::ContactAddress {
+                        address_lines: vec![LINE1.into(), LINE2.into()],
+                        locality: Some(CITY.into()),
+                        region: Some(REGION.into()),
+                        postal_code: Some(POSTAL_CODE.into()),
+                        country_code: Some(COUNTRY.into()),
+                        ..Default::default()
+                    },
+                ),
                 session_id: session.into(),
                 idempotency_key: key.into(),
                 allowed_origin: Some(origin.into()),

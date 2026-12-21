@@ -46,8 +46,15 @@ export interface VaultItemDetail extends VaultItemListEntry {
   readonly processorTokenRef?: string;
   readonly abortReason?: WriteAbortReason;
   readonly cardRejection?: string;
+  /** The latest card replacement, absent when none is pending or the last one switched the card. */
+  readonly replacement?: CardReplacement;
   readonly updatedAt?: Date;
 }
+
+/** A replacement card is verified with the processor before it takes over; a failed one leaves the card in use. */
+export type CardReplacement =
+  | { readonly status: 'in_progress' }
+  | { readonly status: 'failed'; readonly reason: string };
 
 export interface VaultUseGrantEntry {
   readonly grantId: string;
@@ -74,6 +81,8 @@ export interface VaultUseAttemptView {
   readonly reason?: UseFailureReason;
   /** What happened, without a value: the website, the variable, the amount. */
   readonly detail: string;
+  /** The agent asked the worker to submit the form after filling it. */
+  readonly submit?: boolean;
   readonly startedAt: Date;
   readonly completedAt?: Date;
 }
@@ -91,6 +100,7 @@ export interface VaultHistoryEntry {
   readonly agentId?: string;
   readonly useKind?: string;
   readonly reason?: string;
+  readonly submit?: boolean;
 }
 
 export interface VaultHistoryPage {
@@ -203,7 +213,7 @@ function attemptDetail(attempt: AttemptState): string {
     case 'environment_bind':
       return attempt.variableName ? `Bound ${attempt.variableName} to lease ${attempt.leaseId ?? ''}`.trim() : 'Bound';
     case 'contact_fill':
-      return 'Contact form filled';
+      return attempt.submit === true ? 'Contact form filled and submitted' : 'Contact form filled';
     case 'card_charge':
       return attempt.amount === undefined
         ? 'Charged'
@@ -222,6 +232,7 @@ export function toAttemptView(attempt: AttemptState, startedAt: Date, completedA
     status: outcome ? outcome.status : 'started',
     ...(outcome?.status === 'failed' ? { reason: outcome.reason } : {}),
     detail: attemptDetail(attempt),
+    ...(attempt.submit === true ? { submit: true } : {}),
     startedAt,
     ...(completedAt === undefined ? {} : { completedAt }),
   };

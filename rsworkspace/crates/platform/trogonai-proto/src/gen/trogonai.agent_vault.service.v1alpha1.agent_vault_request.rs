@@ -491,9 +491,16 @@ pub struct ContactFields {
     /// Field 3: `phone`
     #[serde(rename = "phone", skip_serializing_if = "::core::option::Option::is_none")]
     pub phone: ::core::option::Option<::buffa::alloc::string::String>,
-    /// Field 4: `address`
-    #[serde(rename = "address", skip_serializing_if = "::core::option::Option::is_none")]
-    pub address: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 5: `postal_address`
+    #[serde(
+        rename = "postalAddress",
+        alias = "postal_address",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub postal_address: ::buffa::MessageField<
+        super::super::types::v1alpha1::ContactAddress,
+        ::buffa::Inline<super::super::types::v1alpha1::ContactAddress>,
+    >,
 }
 impl ::core::fmt::Debug for ContactFields {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -501,7 +508,7 @@ impl ::core::fmt::Debug for ContactFields {
             .field("full_name", &self.full_name)
             .field("email", &self.email)
             .field("phone", &self.phone)
-            .field("address", &self.address)
+            .field("postal_address", &self.postal_address)
             .finish()
     }
 }
@@ -543,16 +550,6 @@ impl ContactFields {
         self.phone = Some(value.into());
         self
     }
-    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
-    #[inline]
-    ///Sets [`Self::address`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_address(
-        mut self,
-        value: impl Into<::buffa::alloc::string::String>,
-    ) -> Self {
-        self.address = Some(value.into());
-        self
-    }
 }
 ::buffa::impl_default_instance!(ContactFields);
 impl ::buffa::MessageName for ContactFields {
@@ -570,7 +567,7 @@ impl ::buffa::Message for ContactFields {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -583,14 +580,19 @@ impl ::buffa::Message for ContactFields {
         if let Some(ref v) = self.phone {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.address {
-            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        if self.postal_address.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.postal_address.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -604,8 +606,13 @@ impl ::buffa::Message for ContactFields {
         if let Some(ref v) = self.phone {
             ::buffa::types::put_string_field(3u32, v, buf);
         }
-        if let Some(ref v) = self.address {
-            ::buffa::types::put_string_field(4u32, v, buf);
+        if self.postal_address.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.postal_address.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -651,14 +658,15 @@ impl ::buffa::Message for ContactFields {
                     buf,
                 )?;
             }
-            4u32 => {
+            5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(
-                    self.address.get_or_insert_with(::buffa::alloc::string::String::new),
+                ::buffa::Message::merge_length_delimited(
+                    self.postal_address.get_or_insert_default(),
                     buf,
+                    ctx,
                 )?;
             }
             _ => {
@@ -671,7 +679,7 @@ impl ::buffa::Message for ContactFields {
         self.full_name = ::core::option::Option::None;
         self.email = ::core::option::Option::None;
         self.phone = ::core::option::Option::None;
-        self.address = ::core::option::Option::None;
+        self.postal_address = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ContactFields {
@@ -2375,7 +2383,9 @@ pub const __REVOKE_GRANT_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
 /// An agent asks to use an item under a live grant naming that agent. The
 /// amount is only for a card charge. The origin is the page origin a contact
 /// fill may type on, such as `https://shop.example.com`; it is required for a
-/// contact and, for a login, must be the login's own origin if given.
+/// contact and, for a login, must be the login's own origin if given. `submit`
+/// asks the worker to submit the form it filled; it applies to a contact fill
+/// only (a login sign-in always submits) and defaults to false.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -2418,6 +2428,9 @@ pub struct RequestUseRequest {
     /// Field 6: `origin`
     #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
     pub origin: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 7: `submit`
+    #[serde(rename = "submit", skip_serializing_if = "::core::option::Option::is_none")]
+    pub submit: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for RequestUseRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2428,6 +2441,7 @@ impl ::core::fmt::Debug for RequestUseRequest {
             .field("amount_minor", &self.amount_minor)
             .field("currency", &self.currency)
             .field("origin", &self.origin)
+            .field("submit", &self.submit)
             .finish()
     }
 }
@@ -2466,6 +2480,13 @@ impl RequestUseRequest {
         self.origin = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::submit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_submit(mut self, value: bool) -> Self {
+        self.submit = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(RequestUseRequest);
 impl ::buffa::MessageName for RequestUseRequest {
@@ -2499,6 +2520,9 @@ impl ::buffa::Message for RequestUseRequest {
         if let Some(ref v) = self.origin {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.submit.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2519,6 +2543,9 @@ impl ::buffa::Message for RequestUseRequest {
         }
         if let Some(ref v) = self.origin {
             ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        if let Some(v) = self.submit {
+            ::buffa::types::put_bool_field(7u32, v, buf);
         }
     }
     fn merge_field(
@@ -2584,6 +2611,15 @@ impl ::buffa::Message for RequestUseRequest {
                     buf,
                 )?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.submit = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2597,6 +2633,7 @@ impl ::buffa::Message for RequestUseRequest {
         self.amount_minor = ::core::option::Option::None;
         self.currency = ::core::option::Option::None;
         self.origin = ::core::option::Option::None;
+        self.submit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RequestUseRequest {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { isAgentVaultFault } from '../domain/faults';
 import type { AgentVaultFaultReason } from '../domain/faults';
+import { emptyAddress } from '../domain/profile';
 import { createFakeAgentVaultClient } from './index';
 import { seedPlaintext } from './seed';
 
@@ -78,7 +79,7 @@ describe('adding items', () => {
       secretValue: 'sk-plain',
       usageHint: '',
     });
-    await client.addContact({ name: 'Maria', email: 'm@example.com', phone: '', address: '', usageHint: '' });
+    await client.addContact({ name: 'Maria', email: 'm@example.com', phone: '', address: emptyAddress, usageHint: '' });
     await addCard(client);
     const items = await client.listItems();
     expect(items.map((item) => item.lifecycle)).toEqual(['active', 'active', 'active', 'active']);
@@ -263,7 +264,7 @@ describe('grants and use', () => {
   it('binds an env secret, fills a contact and charges a card', async () => {
     const client = await opened();
     const env = await client.addEnvironmentSecret({ variableName: 'KEY', label: '', secretValue: 'v', usageHint: '' });
-    const contact = await client.addContact({ name: 'M', email: '', phone: '', address: '', usageHint: '' });
+    const contact = await client.addContact({ name: 'M', email: '', phone: '', address: emptyAddress, usageHint: '' });
     const card = await addCard(client);
     const cases = [
       { itemId: env.itemId, useKind: 'environment_bind' as const },
@@ -275,6 +276,44 @@ describe('grants and use', () => {
       const attempt = await client.requestUse({ agentId: 'agent_ops', sessionId: 's1', itemId, useKind });
       expect(attempt.status).toBe('succeeded');
     }
+  });
+
+  it('records the submit flag on a contact fill and refuses it elsewhere', async () => {
+    const client = await opened();
+    const contact = await client.addContact({
+      name: 'M',
+      email: '',
+      phone: '',
+      address: { lines: [' 1 Main St ', ''], locality: 'Lisbon', region: '', postalCode: '1100', countryCode: 'pt' },
+      usageHint: '',
+    });
+    const env = await client.addEnvironmentSecret({ variableName: 'KEY', label: '', secretValue: 'v', usageHint: '' });
+    await client.grantUse({ itemId: contact.itemId, agentId: 'agent_ops', useKind: 'contact_fill' });
+    await client.grantUse({ itemId: env.itemId, agentId: 'agent_ops', useKind: 'environment_bind' });
+    const filled = await client.requestUse({
+      agentId: 'agent_ops',
+      sessionId: 's1',
+      itemId: contact.itemId,
+      useKind: 'contact_fill',
+      submit: true,
+    });
+    expect(filled).toMatchObject({ status: 'succeeded', submit: true });
+    const plain = await client.requestUse({
+      agentId: 'agent_ops',
+      sessionId: 's2',
+      itemId: contact.itemId,
+      useKind: 'contact_fill',
+    });
+    expect(plain.submit).toBeUndefined();
+    await expect(
+      client.requestUse({
+        agentId: 'agent_ops',
+        sessionId: 's3',
+        itemId: env.itemId,
+        useKind: 'environment_bind',
+        submit: true,
+      }),
+    ).rejects.toMatchObject({ reason: 'COMMAND_INVALID' });
   });
 
   it('revokes a live grant and revokes remaining grants on destroy', async () => {

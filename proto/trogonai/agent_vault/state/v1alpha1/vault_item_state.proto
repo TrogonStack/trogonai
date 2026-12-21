@@ -7,6 +7,7 @@ import "trogonai/agent_vault/state/v1alpha1/vault_item_lifecycle.proto";
 import "trogonai/agent_vault/types/v1alpha1/card_expiry.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/payment_card_effect.proto";
+import "trogonai/agent_vault/types/v1alpha1/payment_card_replacement_failure_reason.proto";
 import "trogonai/agent_vault/types/v1alpha1/profile_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
@@ -44,6 +45,15 @@ message VaultItemState {
   uint32 replacement_number = 22;
   // The capture of the replacement awaiting tokenization; unset otherwise.
   string replacement_capture_ref = 23;
-  // The displaced token awaiting being forgotten; unset otherwise.
+  // The displaced token, or the one the processor declined, awaiting being
+  // forgotten; unset otherwise.
   string replaced_token_ref = 24;
+  // The tokenized replacement awaiting verification; unset otherwise. It is
+  // not the card in use until the processor verifies it.
+  string replacement_token_ref = 25;
+  string replacement_last_four = 26;
+  trogonai.agent_vault.types.v1alpha1.CardExpiry replacement_expiry = 27;
+  // Why the latest replacement failed; unset while one is in progress and after
+  // one succeeded.
+  trogonai.agent_vault.types.v1alpha1.PaymentCardReplacementFailureReason last_replacement_failure = 28;
 }

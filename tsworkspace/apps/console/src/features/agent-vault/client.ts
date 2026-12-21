@@ -1,5 +1,6 @@
 import type { ProjectId } from '@/features/projects/domain/project-id';
 
+import type { PostalAddress } from './domain/profile';
 import type { ItemKind, UseKind } from './domain/types';
 import type {
   AgentVaultSummary,
@@ -47,7 +48,7 @@ export interface AddContactInput {
   readonly name: string;
   readonly email: string;
   readonly phone: string;
-  readonly address: string;
+  readonly address: PostalAddress;
   readonly usageHint: string;
 }
 
@@ -73,6 +74,8 @@ export interface RequestUseInput {
   readonly sessionId: string;
   readonly itemId: string;
   readonly useKind: UseKind;
+  /** A contact fill only: submit the form after filling it. Defaults to false. */
+  readonly submit?: boolean;
 }
 
 export interface AgentDirectoryEntry {

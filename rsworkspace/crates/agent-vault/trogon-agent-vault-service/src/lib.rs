@@ -2,6 +2,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 pub mod adapters;
+pub mod address;
 pub mod authorization;
 pub mod claims;
 pub mod config_admins;

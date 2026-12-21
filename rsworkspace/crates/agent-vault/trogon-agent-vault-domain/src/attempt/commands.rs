@@ -34,6 +34,9 @@ pub struct RequestVaultItemUse {
     /// which names no website; for a login it must be the login's own origin;
     /// refused for any other use.
     pub origin: Option<Origin>,
+    /// Whether the worker submits the form after a contact fill. Refused for
+    /// any other use: a login sign-in always submits, and the rest fill no form.
+    pub submit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -50,6 +53,8 @@ pub enum RequestVaultItemUseError {
     OriginNotApplicable { use_kind: &'static str },
     #[error("origin '{origin}' is not the login's own origin")]
     OriginMismatch { origin: Origin },
+    #[error("only a contact fill can ask to submit, not a {use_kind} use")]
+    SubmitNotApplicable { use_kind: &'static str },
 }
 
 impl RequestVaultItemUseError {
@@ -61,6 +66,7 @@ impl RequestVaultItemUseError {
             Self::OriginRequired => "ORIGIN_REQUIRED",
             Self::OriginNotApplicable { .. } => "ORIGIN_NOT_APPLICABLE",
             Self::OriginMismatch { .. } => "ORIGIN_MISMATCH",
+            Self::SubmitNotApplicable { .. } => "SUBMIT_NOT_APPLICABLE",
         }
     }
 }
@@ -110,6 +116,11 @@ impl Decider for RequestVaultItemUse {
             }
             (_, None) => {}
         }
+        if command.submit && use_kind != UseKind::ContactFill {
+            return Err(RequestVaultItemUseError::SubmitNotApplicable {
+                use_kind: use_kind.as_str(),
+            });
+        }
         Ok(Decision::event(attempt_event(v1alpha1::VaultUseAttemptStarted {
             attempt_id: command.attempt_id.to_proto().into(),
             grant_id: evidence.grant_id().to_proto().into(),
@@ -120,6 +131,7 @@ impl Decider for RequestVaultItemUse {
             use_kind: use_kind.to_proto(),
             charge: command.charge.as_ref().map(Money::to_proto).into(),
             origin: command.origin.as_ref().map(|origin| origin.as_str().to_owned()),
+            submit: command.submit.then_some(true),
         })))
     }
 }

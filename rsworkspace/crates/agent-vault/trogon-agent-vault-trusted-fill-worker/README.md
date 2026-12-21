@@ -25,21 +25,24 @@ The password appears only in `Input.insertText`, never in `Runtime.evaluate`.
 
 ## How a contact fill runs
 
-The request carries the contact's name, email, phone and address, the session,
+The request carries the contact's name, email, phone and structured postal address, the session,
 an idempotency key, a required `allowed_origin` and an optional `submit`.
 
 1. Validate, locate the page and check the origin, as for a sign-in.
 2. Probe the page, with constant scripts that carry no value, for the field
-   marked with each autocomplete token: `name`, `email`, `tel` and
-   `street-address`. Each must match exactly once among the visible, editable
+   marked with each autocomplete token of a value the contact holds: `name`,
+   `email`, `tel`, `address-line1`, `address-line2`, `address-line3`,
+   `address-level2` (city), `address-level1` (region), `postal-code` and
+   `country` (then `country-name`). Each must match exactly once among the visible, editable
    inputs and textareas. A missing or ambiguous field refuses before anything is
    typed.
 3. For each value: focus its field, re-check the origin, type with
    `Input.insertText`.
 4. Press Enter only when `submit` is true.
 
-The values are personal data and never logged. `postal-code` and `country` are
-not filled: the contact item has one free-form address.
+The values are personal data and never logged. Empty address parts are not
+filled. The country is an ISO 3166-1 alpha-2 code, typed as the code into
+`country` and as its English name into `country-name`.
 
 ## The idempotency ledger
 

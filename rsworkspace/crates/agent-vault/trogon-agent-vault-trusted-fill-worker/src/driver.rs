@@ -85,20 +85,20 @@ const matches = Array.from(document.querySelectorAll('input, textarea')).filter(
     )
 }
 
-/// Counts the visible fields marked `field`'s autocomplete token.
-pub fn contact_probe_script(field: ContactField) -> String {
-    let body = format!("{}return {{ count: matches.length }};", contact_matches(field.token()));
-    script(&format!("contact:probe:{}", field.token()), &body)
+/// Counts the visible fields marked with the autocomplete `token`.
+pub fn contact_probe_script(token: &str) -> String {
+    let body = format!("{}return {{ count: matches.length }};", contact_matches(token));
+    script(&format!("contact:probe:{token}"), &body)
 }
 
-/// Focuses and selects the one visible field marked `field`'s autocomplete
-/// token. Two matches are ambiguous and focus nothing.
-pub fn contact_focus_script(field: ContactField) -> String {
+/// Focuses and selects the one visible field marked with the autocomplete
+/// `token`. Two matches are ambiguous and focus nothing.
+pub fn contact_focus_script(token: &str) -> String {
     let body = format!(
         "{}if (matches.length !== 1) return {{ ok: false }};\nmatches[0].focus();\nmatches[0].select();\nreturn {{ ok: document.activeElement === matches[0] }};",
-        contact_matches(field.token())
+        contact_matches(token)
     );
-    script(&format!("contact:focus:{}", field.token()), &body)
+    script(&format!("contact:focus:{token}"), &body)
 }
 
 /// Reports whether a visible password field is on the page.
@@ -283,20 +283,12 @@ impl<'a> SignInDriver<'a> {
     /// typed. The origin is checked before each value is typed. The values are
     /// personal data and go only through `Input.insertText`.
     pub async fn fill_contact(&mut self, fields: &[(ContactField, String)], submit: bool) -> Result<(), FillFailure> {
-        for (field, _) in fields {
-            let count = self
-                .evaluate(contact_probe_script(*field))
-                .await
-                .map_err(browser_error)?
-                .get("count")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            if count != 1 {
-                return Err(FillFailure::FieldNotFound(field.label()));
-            }
+        let mut located = Vec::with_capacity(fields.len());
+        for (field, value) in fields {
+            located.push(self.locate(*field, value).await?);
         }
-        for (index, (field, value)) in fields.iter().enumerate() {
-            let step = self.type_contact_field(*field, value);
+        for (index, (field, token, value)) in located.iter().enumerate() {
+            let step = self.type_contact_field(*field, token, value);
             if index == 0 {
                 step.await?;
             } else {
@@ -313,8 +305,33 @@ impl<'a> SignInDriver<'a> {
         Ok(())
     }
 
-    async fn type_contact_field(&mut self, field: ContactField, value: &str) -> Result<(), FillFailure> {
-        if !self.focus(contact_focus_script(field)).await.map_err(browser_error)? {
+    /// Finds the token the page marks `field` with, trying the field's tokens in
+    /// order. A token the page uses once is the one; a token it uses twice is
+    /// ambiguous and refused rather than guessed.
+    async fn locate(
+        &mut self,
+        field: ContactField,
+        value: &str,
+    ) -> Result<(ContactField, &'static str, String), FillFailure> {
+        for (token, value) in field.candidates(value) {
+            let count = self
+                .evaluate(contact_probe_script(token))
+                .await
+                .map_err(browser_error)?
+                .get("count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            match count {
+                0 => {}
+                1 => return Ok((field, token, value)),
+                _ => break,
+            }
+        }
+        Err(FillFailure::FieldNotFound(field.label()))
+    }
+
+    async fn type_contact_field(&mut self, field: ContactField, token: &str, value: &str) -> Result<(), FillFailure> {
+        if !self.focus(contact_focus_script(token)).await.map_err(browser_error)? {
             return Err(FillFailure::FieldNotFound(field.label()));
         }
         // The page may have moved since the last check; the value is typed only

@@ -246,7 +246,11 @@ impl StripeProcessor {
         })
     }
 
-    async fn verify_token(&self, token: &ProcessorTokenRef) -> Result<CardCheck, PortError> {
+    /// Checks the card locally, then asks the processor to confirm a
+    /// SetupIntent for off-session use, which is what approves the card for
+    /// later charges. `key` goes out as the `Idempotency-Key` header, so a
+    /// repeat after a crash confirms once and sees the same outcome.
+    async fn verify_token(&self, token: &ProcessorTokenRef, key: &IdempotencyKey) -> Result<CardCheck, PortError> {
         let Some(method) = self.payment_method(token.as_str()).await? else {
             return Ok(CardCheck::Rejected(CardRejectionReason::Inactive));
         };
@@ -257,7 +261,40 @@ impl StripeProcessor {
         if (card.exp_year, card.exp_month) < (year, month) {
             return Ok(CardCheck::Rejected(CardRejectionReason::Expired));
         }
-        Ok(CardCheck::Verified)
+        let body = {
+            let mut form = url::form_urlencoded::Serializer::new(String::new());
+            form.append_pair("payment_method", token.as_str())
+                .append_pair("confirm", "true")
+                .append_pair("usage", "off_session")
+                .append_pair("automatic_payment_methods[enabled]", "true")
+                .append_pair("automatic_payment_methods[allow_redirects]", "never");
+            if let Some(customer) = method.customer.as_deref() {
+                form.append_pair("customer", customer);
+            }
+            form.finish()
+        };
+        let reply = self
+            .send(Method::POST, "v1/setup_intents", Some(body), Some(key.as_str()))
+            .await
+            .map_err(|()| PortError::Unavailable("processor could not be reached".into()))?;
+        if reply.status == StatusCode::PAYMENT_REQUIRED
+            || (reply.status == StatusCode::BAD_REQUEST
+                && Self::error_body(&reply).kind.as_deref() == Some("card_error"))
+        {
+            return Ok(CardCheck::Rejected(CardRejectionReason::Declined));
+        }
+        if !reply.status.is_success() {
+            return Err(Self::port_error(&reply));
+        }
+        let intent: SetupIntent = serde_json::from_slice(&reply.body)
+            .map_err(|_| PortError::Rejected("processor sent an unreadable setup intent".into()))?;
+        match intent.status.as_str() {
+            "succeeded" => Ok(CardCheck::Verified),
+            "requires_action" | "requires_payment_method" | "canceled" => {
+                Ok(CardCheck::Rejected(CardRejectionReason::Declined))
+            }
+            other => Err(PortError::Unavailable(format!("setup intent is {other}"))),
+        }
     }
 
     /// Charges `token`. `key` goes out as the `Idempotency-Key` header, so a
@@ -347,7 +384,7 @@ fn current_year_month() -> (u32, u32) {
     (u32::try_from(year).unwrap_or(0), u32::try_from(month).unwrap_or(1))
 }
 
-// Tokenize and verify are reads, so the key is not sent: a repeat is harmless.
+// Tokenize is a read, so the key is not sent: a repeat is harmless.
 impl CardCaptureProcessor for StripeProcessor {
     fn tokenize<'a>(
         &'a self,
@@ -362,9 +399,9 @@ impl PaymentProcessor for StripeProcessor {
     fn verify<'a>(
         &'a self,
         token: &'a ProcessorTokenRef,
-        _key: &'a IdempotencyKey,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<CardCheck, PortError>> {
-        self.verify_token(token).boxed()
+        self.verify_token(token, key).boxed()
     }
 
     fn charge<'a>(

@@ -41,3 +41,12 @@ export const writeAbortLabels: Record<WriteAbortReason, string> = {
   card_rejected: 'The payment processor rejected the card.',
   card_capture_failed: 'The card capture was not usable.',
 };
+
+/** Why the processor refused a replacement card; the previous card stays in use. */
+export const replacementFailureLabels: Record<string, string> = {
+  capture_refused: 'capture refused',
+  card_declined: 'declined',
+  card_inactive: 'inactive',
+  card_expired: 'expired',
+  card_unsupported: 'unsupported',
+};

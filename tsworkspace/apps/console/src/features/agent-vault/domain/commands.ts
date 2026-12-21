@@ -157,6 +157,8 @@ export type AttemptCommand =
       readonly agentId: string;
       readonly itemId: string;
       readonly useKind: UseKind;
+      /** Whether the worker submits the form after filling it. Only a contact fill may ask. */
+      readonly submit?: boolean;
       readonly evidence: UseEvidence;
     }
   | {

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::ReadModelError;
-use crate::domain::ItemKind;
+use crate::domain::{ItemKind, ReplacementFailureReason};
 use crate::item::{CardStage, ItemLifecycle, ItemState, event_item_id, evolve as evolve_item};
 use crate::vault::{VaultState, evolve as evolve_vault};
 
@@ -54,9 +54,33 @@ pub struct ItemRow {
     pub last_four: Option<String>,
     pub expiry: Option<(u32, u32)>,
     pub secret_version: Option<u32>,
+    /// Whether a card replacement is under way: tokenizing, awaiting the
+    /// processor's approval, or forgetting a token it left behind.
+    pub replacement_pending: bool,
+    /// Why the latest replacement ended without switching the card in use.
+    pub replacement_failure: Option<ReplacementFailureReason>,
+}
+
+/// Where the latest card replacement stands, as the pages show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplacementStatus {
+    /// No replacement was requested, or the last one switched the card.
+    None,
+    InProgress,
+    /// The last replacement ended without switching the card; the old card is
+    /// still the card in use.
+    Failed(ReplacementFailureReason),
 }
 
 impl ItemRow {
+    pub const fn replacement_status(&self) -> ReplacementStatus {
+        match (self.replacement_failure, self.replacement_pending) {
+            (Some(reason), _) => ReplacementStatus::Failed(reason),
+            (None, true) => ReplacementStatus::InProgress,
+            (None, false) => ReplacementStatus::None,
+        }
+    }
+
     fn from_state(item_id: &str, state: &ItemState) -> Option<Self> {
         Some(Self {
             item_id: item_id.to_string(),
@@ -72,6 +96,8 @@ impl ItemRow {
             last_four: state.last_four.clone(),
             expiry: state.expiry.as_option().map(|expiry| (expiry.month, expiry.year)),
             secret_version: state.secret_version,
+            replacement_pending: state.replacement_pending(),
+            replacement_failure: state.last_replacement_failure(),
         })
     }
 

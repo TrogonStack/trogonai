@@ -75,6 +75,11 @@ pub mod vault_item_event {
                 super::super::super::PaymentCardReplacementCompleted,
             >,
         ),
+        PaymentCardReplacementVerified(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::PaymentCardReplacementVerified,
+            >,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::LoginReserved> for Event {
@@ -304,6 +309,17 @@ pub mod vault_item_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::PaymentCardReplacementVerified> for Event {
+        fn from(v: super::super::super::PaymentCardReplacementVerified) -> Self {
+            Self::PaymentCardReplacementVerified(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementVerified>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PaymentCardReplacementVerified) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -374,6 +390,9 @@ pub mod vault_item_event {
                 }
                 Self::PaymentCardReplacementCompleted(v) => {
                     map.serialize_entry("paymentCardReplacementCompleted", &**v)?;
+                }
+                Self::PaymentCardReplacementVerified(v) => {
+                    map.serialize_entry("paymentCardReplacementVerified", &**v)?;
                 }
             }
             map.end()

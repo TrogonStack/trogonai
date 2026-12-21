@@ -176,6 +176,7 @@ struct FillInner {
     sign_in_calls: AtomicUsize,
     fill_calls: AtomicUsize,
     fill_origins: Mutex<Vec<String>>,
+    fill_submits: Mutex<Vec<bool>>,
     failure: Mutex<Option<UseFailureReason>>,
 }
 
@@ -200,6 +201,11 @@ impl FakeTrustedFill {
     pub fn fill_origins(&self) -> Vec<String> {
         lock(&self.inner.fill_origins).clone()
     }
+
+    /// Whether each contact fill was asked to submit, in call order.
+    pub fn fill_submits(&self) -> Vec<bool> {
+        lock(&self.inner.fill_submits).clone()
+    }
 }
 
 impl TrustedFillProcessor for FakeTrustedFill {
@@ -223,12 +229,14 @@ impl TrustedFillProcessor for FakeTrustedFill {
         &'a self,
         _profile: &'a Profile,
         allowed_origin: &'a Origin,
+        submit: bool,
         _session_id: &'a SessionId,
         _key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             self.inner.fill_calls.fetch_add(1, Ordering::SeqCst);
             lock(&self.inner.fill_origins).push(allowed_origin.as_str().to_owned());
+            lock(&self.inner.fill_submits).push(submit);
             lock(&self.inner.failure).map_or(Ok(()), Err)
         }
         .boxed()
@@ -245,6 +253,7 @@ pub struct FakeSandboxBinding {
 struct BindInner {
     calls: AtomicUsize,
     keys: Mutex<Vec<String>>,
+    versions: Mutex<Vec<u32>>,
     failure: Mutex<Option<UseFailureReason>>,
 }
 
@@ -261,6 +270,11 @@ impl FakeSandboxBinding {
         self.inner.calls.load(Ordering::SeqCst)
     }
 
+    /// The secret version of every bind, in call order.
+    pub fn versions(&self) -> Vec<u32> {
+        lock(&self.inner.versions).clone()
+    }
+
     /// The idempotency key of every bind, in call order.
     pub fn keys(&self) -> Vec<String> {
         lock(&self.inner.keys).clone()
@@ -271,12 +285,14 @@ impl SandboxBindingProcessor for FakeSandboxBinding {
     fn bind<'a>(
         &'a self,
         _secret_ref: &'a SecretRef,
+        secret_version: SecretVersion,
         variable_name: &'a VariableName,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<LeaseId, UseFailureReason>> {
         async move {
             lock(&self.inner.keys).push(key.as_str().to_owned());
+            lock(&self.inner.versions).push(secret_version.get());
             let call = self.inner.calls.fetch_add(1, Ordering::SeqCst);
             if let Some(reason) = *lock(&self.inner.failure) {
                 return Err(reason);

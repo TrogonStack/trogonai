@@ -92,7 +92,8 @@ Events store the profile id.
 - `VaultItemHintRevised`: `{ item_id, usage_hint }`
 - `PaymentCardReplacementRequested`: `{ item_id, capture_ref, replacement_number }`
 - `PaymentCardReplacementTokenized`: `{ item_id, replacement_number, processor_token_ref, last_four, expiry_month, expiry_year }`
-- `PaymentCardReplacementFailed`: `{ item_id, replacement_number }`
+- `PaymentCardReplacementVerified`: `{ item_id, replacement_number }`
+- `PaymentCardReplacementFailed`: `{ item_id, replacement_number, reason }`
 - `PaymentCardReplacementCompleted`: `{ item_id, replacement_number }`
 - `VaultItemDisabled`: `{ item_id }`
 - `VaultItemEnabled`: `{ item_id }`
@@ -152,7 +153,8 @@ and the outcome event repeats it.
 - A login must name at least one website.
 - A card is usable only after tokenization and verification.
 - A card is replaced by a new capture on an active card, one replacement at a
-  time. The displaced token is forgotten before the replacement completes, and
+  time. The new card is verified with the payment processor before it takes
+  over; a decline keeps the old card and records a typed reason. The displaced token is forgotten before the replacement completes, and
   destruction waits for a pending replacement.
 - Contact items store no secret material.
 - Use requires an active grant for that agent, item, and use kind.

@@ -1,13 +1,13 @@
 import { ScanLineIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { TextField } from '@/components/field';
-import { FieldShell } from '@/components/field';
+import { FieldShell, SelectField, TextField } from '@/components/field';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useNotify } from '@/components/ui/toaster';
 
 import { useCardCaptureMode } from '../capture/context';
+import { countries } from '../domain/countries';
 import {
   cardNumberError,
   expiryError,
@@ -326,7 +326,11 @@ export function AddContactDialog({ open, onOpenChange }: DialogProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [address, setAddress] = useState('');
+  const [lines, setLines] = useState(['', '']);
+  const [locality, setLocality] = useState('');
+  const [region, setRegion] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [countryCode, setCountryCode] = useState('');
   const [hint, setHint] = useState('');
   const [attempted, setAttempted] = useState(false);
 
@@ -338,7 +342,11 @@ export function AddContactDialog({ open, onOpenChange }: DialogProps) {
     setName('');
     setEmail('');
     setPhone('');
-    setAddress('');
+    setLines(['', '']);
+    setLocality('');
+    setRegion('');
+    setPostalCode('');
+    setCountryCode('');
     setHint('');
   };
   const change = (next: boolean) => {
@@ -349,7 +357,13 @@ export function AddContactDialog({ open, onOpenChange }: DialogProps) {
     setAttempted(true);
     if (hasErrors(errors)) return;
     try {
-      await add.mutateAsync({ name, email, phone, address, usageHint: hint });
+      await add.mutateAsync({
+        name,
+        email,
+        phone,
+        address: { lines, locality, region, postalCode, countryCode },
+        usageHint: hint,
+      });
       notify.success('Contact info added', name.trim());
       change(false);
     } catch {
@@ -374,9 +388,30 @@ export function AddContactDialog({ open, onOpenChange }: DialogProps) {
       <TextField id="contact-name" label="Name" value={name} onChange={setName} error={shown('name')} />
       <TextField id="contact-email" label="Email" value={email} onChange={setEmail} />
       <TextField id="contact-phone" label="Phone" value={phone} onChange={setPhone} />
-      <FieldShell id="contact-address" label="Address">
-        <Textarea id="contact-address" value={address} onChange={(event) => setAddress(event.target.value)} rows={2} />
-      </FieldShell>
+      <TextField
+        id="contact-address-1"
+        label="Address line 1"
+        value={lines[0] ?? ''}
+        onChange={(value) => setLines([value, lines[1] ?? ''])}
+        autoComplete="off"
+      />
+      <TextField
+        id="contact-address-2"
+        label="Address line 2"
+        value={lines[1] ?? ''}
+        onChange={(value) => setLines([lines[0] ?? '', value])}
+        autoComplete="off"
+      />
+      <TextField id="contact-locality" label="City" value={locality} onChange={setLocality} />
+      <TextField id="contact-region" label="State or region" value={region} onChange={setRegion} />
+      <TextField id="contact-postal-code" label="Postal code" value={postalCode} onChange={setPostalCode} />
+      <SelectField
+        id="contact-country"
+        label="Country"
+        value={countryCode}
+        options={[{ value: '', label: 'No country' }, ...countries.map((c) => ({ value: c.code, label: c.name }))]}
+        onChange={setCountryCode}
+      />
       <HintField id="contact-hint" value={hint} onChange={setHint} error={shown('hint')} />
     </FormDialog>
   );

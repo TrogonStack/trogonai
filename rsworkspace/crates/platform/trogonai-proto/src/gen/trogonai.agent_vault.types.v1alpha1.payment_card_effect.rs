@@ -16,8 +16,11 @@ pub enum PaymentCardEffect {
     PAYMENT_CARD_EFFECT_FORGET = 3i32,
     /// Trade the capture of a card replacement for a processor token.
     PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE = 4i32,
-    /// Drop the token a card replacement displaced.
+    /// Drop the token a card replacement displaced, or the one it declined.
     PAYMENT_CARD_EFFECT_REPLACE_FORGET = 5i32,
+    /// Verify the token a card replacement tokenized before it replaces the card in
+    /// use. A token the processor declines is forgotten instead.
+    PAYMENT_CARD_EFFECT_REPLACE_VERIFY = 6i32,
 }
 impl PaymentCardEffect {
     ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -38,6 +41,9 @@ impl PaymentCardEffect {
     ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const ReplaceForget: Self = Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET;
+    ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_REPLACE_VERIFY`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ReplaceVerify: Self = Self::PAYMENT_CARD_EFFECT_REPLACE_VERIFY;
 }
 impl ::core::default::Default for PaymentCardEffect {
     fn default() -> Self {
@@ -145,6 +151,9 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             5i32 => {
                 ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET)
             }
+            6i32 => {
+                ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_VERIFY)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -162,6 +171,9 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             }
             Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET => {
                 "PAYMENT_CARD_EFFECT_REPLACE_FORGET"
+            }
+            Self::PAYMENT_CARD_EFFECT_REPLACE_VERIFY => {
+                "PAYMENT_CARD_EFFECT_REPLACE_VERIFY"
             }
         }
     }
@@ -185,6 +197,9 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             "PAYMENT_CARD_EFFECT_REPLACE_FORGET" => {
                 ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET)
             }
+            "PAYMENT_CARD_EFFECT_REPLACE_VERIFY" => {
+                ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_VERIFY)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -196,6 +211,7 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             Self::PAYMENT_CARD_EFFECT_FORGET,
             Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE,
             Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET,
+            Self::PAYMENT_CARD_EFFECT_REPLACE_VERIFY,
         ]
     }
 }

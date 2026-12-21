@@ -67,6 +67,14 @@ impl<S> Clone for AgentVaultService<S> {
     }
 }
 
+/// What a use request asks of the page beyond the item: the origin it may act
+/// on and whether the worker submits the form after filling it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UseScope<'a> {
+    pub origin: Option<&'a str>,
+    pub submit: bool,
+}
+
 pub(crate) fn invalid(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::InvalidRequest(error.to_string())
 }
@@ -719,7 +727,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         // A replacement's claims are its own: each numbered replacement starts
         // over, as the stream's claim count does.
         let key = match effect {
-            CardEffect::ReplaceTokenize | CardEffect::ReplaceForget => {
+            CardEffect::ReplaceTokenize | CardEffect::ReplaceVerify | CardEffect::ReplaceForget => {
                 format!("item:{item_id}:{}:{}", effect.as_str(), item.replacement_number())
             }
             _ => format!("item:{item_id}:{}", effect.as_str()),
@@ -905,7 +913,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         session_id: &str,
         amount: Option<request::ChargeAmount>,
     ) -> Result<AttemptId, ServiceError> {
-        self.request_use_on(caller, vault_id, item_id, session_id, amount, None)
+        self.request_use_on(caller, vault_id, item_id, session_id, amount, UseScope::default())
             .await
     }
 
@@ -919,7 +927,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         item_id: &str,
         session_id: &str,
         amount: Option<request::ChargeAmount>,
-        origin: Option<&str>,
+        scope: UseScope<'_>,
     ) -> Result<AttemptId, ServiceError> {
         if caller.kind() != trogon_decider_runtime::PrincipalKind::Agent {
             return Err(ServiceError::Denied("only an agent may request a use".into()));
@@ -951,7 +959,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             (ItemKind::PaymentCard, None) => return Err(invalid("a card charge needs an amount")),
             _ => None,
         };
-        let origin = origin.map(Origin::parse).transpose().map_err(invalid)?;
+        let origin = scope.origin.map(Origin::parse).transpose().map_err(invalid)?;
         let attempt_id = AttemptId::from_uuid(Uuid::now_v7()).map_err(|e| ServiceError::Internal(e.to_string()))?;
         let command = RequestVaultItemUse {
             attempt_id: attempt_id.clone(),
@@ -959,6 +967,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             session_id: session,
             charge,
             origin,
+            submit: scope.submit,
         };
         let result = store::run(&self.0.store, &command, caller, None).await?;
         let events = result.events.into_vec();

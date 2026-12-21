@@ -7,9 +7,9 @@
 
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    CardExpiry, CardRejectionReason, IdempotencyKey, ItemId, LastFour, LeaseId, Money, Origin, PrincipalId,
-    ProcessorChargeRef, ProcessorTokenRef, ProfileId, ProjectId, SecretRef, SecretVersion, SessionId, UseFailureReason,
-    VariableName, Website,
+    CardExpiry, CardRejectionReason, IdempotencyKey, ItemId, LastFour, LeaseId, Money, Origin, PostalAddress,
+    PrincipalId, ProcessorChargeRef, ProcessorTokenRef, ProfileId, ProjectId, SecretRef, SecretVersion, SessionId,
+    UseFailureReason, VariableName, Website,
 };
 
 use crate::plaintext::{CaptureHandle, Plaintext};
@@ -70,7 +70,7 @@ pub enum Profile {
         full_name: Option<String>,
         email: Option<String>,
         phone: Option<String>,
-        address: Option<String>,
+        address: Option<PostalAddress>,
     },
 }
 
@@ -157,11 +157,13 @@ pub trait TrustedFillProcessor: Send + Sync {
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
     /// Fills `session_id`'s page with the contact, once per `key`. The
     /// contact item names no website, so the use request names the
-    /// `allowed_origin`; the worker types only on a page at that origin.
+    /// `allowed_origin`; the worker types only on a page at that origin. It
+    /// submits the form after filling only when `submit` is set.
     fn fill_contact<'a>(
         &'a self,
         profile: &'a Profile,
         allowed_origin: &'a Origin,
+        submit: bool,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
@@ -172,6 +174,7 @@ pub trait SandboxBindingProcessor: Send + Sync {
     fn bind<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
+        secret_version: SecretVersion,
         variable_name: &'a VariableName,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,

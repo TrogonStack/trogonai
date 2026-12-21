@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use support::{
-    ADDRESS, EMAIL, FULL_NAME, FakeBrowser, FakePasswords, OnSubmit, PASSWORD, PHONE, contact_request, fast,
-    memory_ledger, sign_in_request,
+    ADDRESS_TOKENS, CITY, CONTACT_VALUES, COUNTRY_NAME, EMAIL, FULL_NAME, FakeBrowser, FakePasswords, LINE1, OnSubmit,
+    PASSWORD, PHONE, POSTAL_CODE, contact_request, fast, memory_ledger, sign_in_request,
 };
 use trogon_agent_vault_trusted_fill_worker::TrustedFillWorker;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
@@ -266,13 +266,12 @@ async fn a_contact_fill_types_each_value_into_its_field_and_does_not_submit() {
         .execute(contact_request("c1", "page-1", ORIGIN, false))
         .await;
     assert!(is_done(&reply), "{reply:?}");
-    let expected = [
-        ("name", FULL_NAME),
-        ("email", EMAIL),
-        ("tel", PHONE),
-        ("street-address", ADDRESS),
-    ]
-    .map(|(token, value)| (token.to_owned(), value.to_owned()));
+    let expected: Vec<(String, String)> = ["name", "email", "tel"]
+        .into_iter()
+        .chain(ADDRESS_TOKENS)
+        .zip(CONTACT_VALUES)
+        .map(|(token, value)| (token.to_owned(), value.to_owned()))
+        .collect();
     assert_eq!(tokens(&browser), expected);
     assert_eq!(browser.submissions(), 0, "the form is not submitted unless asked");
 }
@@ -295,7 +294,7 @@ async fn contact_values_are_only_ever_in_input_insert_text() {
         .await;
     for command in browser.commands().iter().filter(|c| c.method != "Input.insertText") {
         let text = command.params.to_string();
-        for value in [FULL_NAME, EMAIL, PHONE, ADDRESS] {
+        for value in [FULL_NAME, EMAIL, PHONE, LINE1, CITY, POSTAL_CODE] {
             assert!(!text.contains(value), "a contact value leaked into {}", command.method);
         }
     }
@@ -305,7 +304,7 @@ async fn contact_values_are_only_ever_in_input_insert_text() {
         .filter(|c| c.method == "Input.insertText")
         .map(|c| c.params["text"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(typed, [FULL_NAME, EMAIL, PHONE, ADDRESS]);
+    assert_eq!(typed, CONTACT_VALUES);
 }
 
 #[tokio::test]
@@ -331,7 +330,14 @@ async fn a_contact_fill_on_another_origin_types_nothing() {
 
 #[tokio::test]
 async fn a_missing_or_ambiguous_contact_field_types_nothing() {
-    for (token, count) in [("tel", 0), ("email", 2)] {
+    for (token, count) in [
+        ("tel", 0),
+        ("email", 2),
+        ("address-line2", 0),
+        ("postal-code", 0),
+        ("address-level1", 2),
+        ("country", 0),
+    ] {
         let browser = contact_page().await.with_contact_field(token, count);
         let reply = worker(&browser, &FakePasswords::empty())
             .execute(contact_request("c1", "page-1", ORIGIN, false))
@@ -343,6 +349,56 @@ async fn a_missing_or_ambiguous_contact_field_types_nothing() {
         );
         assert!(browser.typed().is_empty(), "{token} x{count}");
     }
+}
+
+#[tokio::test]
+async fn a_country_falls_back_to_a_country_name_field_typed_as_the_english_name() {
+    let browser = contact_page()
+        .await
+        .with_contact_field("country", 0)
+        .with_contact_field("country-name", 1);
+    let reply = worker(&browser, &FakePasswords::empty())
+        .execute(contact_request("c1", "page-1", ORIGIN, false))
+        .await;
+    assert!(is_done(&reply), "{reply:?}");
+    let typed = tokens(&browser);
+    assert_eq!(
+        typed.last(),
+        Some(&("country-name".to_owned(), COUNTRY_NAME.to_owned()))
+    );
+    assert_eq!(typed.len(), CONTACT_VALUES.len());
+}
+
+#[tokio::test]
+async fn an_ambiguous_country_code_field_is_not_guessed_around_with_the_name_field() {
+    let browser = contact_page()
+        .await
+        .with_contact_field("country", 2)
+        .with_contact_field("country-name", 1);
+    let reply = worker(&browser, &FakePasswords::empty())
+        .execute(contact_request("c1", "page-1", ORIGIN, false))
+        .await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    assert!(browser.typed().is_empty());
+}
+
+#[tokio::test]
+async fn a_contact_with_no_address_fills_only_the_fields_it_carries() {
+    let browser = FakeBrowser::start("https://example.com/checkout", signed_in())
+        .await
+        .with_contact_field("name", 1)
+        .with_contact_field("email", 1);
+    let mut request = contact_request("c1", "page-1", ORIGIN, false);
+    if let Some(trogonai_proto::agent_vault::TrustedFillRequestCase::FillContact(contact)) = &mut request.action {
+        contact.phone = None;
+        contact.postal_address = Default::default();
+    }
+    let reply = worker(&browser, &FakePasswords::empty()).execute(request).await;
+    assert!(is_done(&reply), "{reply:?}");
+    assert_eq!(browser.typed().len(), 2);
 }
 
 #[tokio::test]
@@ -378,7 +434,7 @@ async fn a_contact_repeat_with_the_same_key_does_not_type_twice() {
     assert!(is_done(
         &worker.execute(contact_request("c1", "page-1", ORIGIN, false)).await
     ));
-    assert_eq!(browser.typed().len(), 4);
+    assert_eq!(browser.typed().len(), CONTACT_VALUES.len());
 }
 
 #[tokio::test]

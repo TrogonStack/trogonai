@@ -2,6 +2,8 @@ edition = "2024";
 
 package trogonai.agent_vault.service.v1alpha1;
 
+import "trogonai/agent_vault/types/v1alpha1/contact_address.proto";
+
 // What a person types for a login. The password reaches the Secret Store and
 // is never echoed; the username lives in the mutable profile store.
 message AddLoginRequest {
@@ -29,7 +31,9 @@ message ContactFields {
   string full_name = 1;
   string email = 2;
   string phone = 3;
-  string address = 4;
+  reserved 4;
+  reserved address;
+  trogonai.agent_vault.types.v1alpha1.ContactAddress postal_address = 5;
 }
 
 message AddContactRequest {
@@ -106,7 +110,9 @@ message RevokeGrantRequest {
 // An agent asks to use an item under a live grant naming that agent. The
 // amount is only for a card charge. The origin is the page origin a contact
 // fill may type on, such as `https://shop.example.com`; it is required for a
-// contact and, for a login, must be the login's own origin if given.
+// contact and, for a login, must be the login's own origin if given. `submit`
+// asks the worker to submit the form it filled; it applies to a contact fill
+// only (a login sign-in always submits) and defaults to false.
 message RequestUseRequest {
   string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
@@ -114,6 +120,7 @@ message RequestUseRequest {
   uint64 amount_minor = 4;
   string currency = 5;
   string origin = 6;
+  bool submit = 7;
 }
 
 // One request to the Agent Vault service. The principal comes from the

@@ -119,6 +119,11 @@ pub struct VaultUseAttemptState {
     /// Field 12: `origin`
     #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
     pub origin: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Whether the request asked for the filled form to be submitted.
+    ///
+    /// Field 13: `submit`
+    #[serde(rename = "submit", skip_serializing_if = "::core::option::Option::is_none")]
+    pub submit: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for VaultUseAttemptState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -135,6 +140,7 @@ impl ::core::fmt::Debug for VaultUseAttemptState {
             .field("claim_number", &self.claim_number)
             .field("dispatch_id", &self.dispatch_id)
             .field("origin", &self.origin)
+            .field("submit", &self.submit)
             .finish()
     }
 }
@@ -191,6 +197,13 @@ impl VaultUseAttemptState {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.origin = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::submit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_submit(mut self, value: bool) -> Self {
+        self.submit = Some(value);
         self
     }
 }
@@ -285,6 +298,9 @@ impl ::buffa::Message for VaultUseAttemptState {
         if let Some(ref v) = self.origin {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.submit.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -364,6 +380,9 @@ impl ::buffa::Message for VaultUseAttemptState {
         }
         if let Some(ref v) = self.origin {
             ::buffa::types::put_string_field(12u32, v, buf);
+        }
+        if let Some(v) = self.submit {
+            ::buffa::types::put_bool_field(13u32, v, buf);
         }
     }
     fn merge_field(
@@ -503,6 +522,15 @@ impl ::buffa::Message for VaultUseAttemptState {
                     buf,
                 )?;
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.submit = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -522,6 +550,7 @@ impl ::buffa::Message for VaultUseAttemptState {
         self.claim_number = ::core::option::Option::None;
         self.dispatch_id = ::core::option::Option::None;
         self.origin = ::core::option::Option::None;
+        self.submit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseAttemptState {

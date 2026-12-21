@@ -40,6 +40,12 @@ message SandboxBindRequest {
       max_len: 256
     }
   ];
+  // The version of the item's secret to bind. The reference carries none, and
+  // the Secret Store reads an exact version.
+  uint32 secret_version = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {gte: 1}
+  ];
 }
 
 message SandboxBound {

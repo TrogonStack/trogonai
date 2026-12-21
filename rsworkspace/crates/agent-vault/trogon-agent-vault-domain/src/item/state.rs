@@ -5,7 +5,8 @@ use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{VaultItemEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use crate::domain::{
-    CaptureRef, CardEffect, DispatchId, ItemId, ItemKind, ProcessorTokenRef, ProjectId, SecretVersion, VaultId,
+    CaptureRef, CardEffect, DispatchId, ItemId, ItemKind, LastFour, ProcessorTokenRef, ProjectId,
+    ReplacementFailureReason, SecretVersion, VaultId,
 };
 
 /// Where an item is in its life (ADR#0116 and the event model's section 10).
@@ -164,10 +165,38 @@ impl ItemState {
         self.0.replacement_number.unwrap_or(0)
     }
 
-    /// Whether a replacement still awaits tokenization or the forgetting of the
-    /// token it displaced.
+    /// The token of the replacement card, held until the processor approves it.
+    /// The card in use is unchanged while it is held.
+    pub fn replacement_token_ref(&self) -> Option<ProcessorTokenRef> {
+        self.0
+            .replacement_token_ref
+            .as_deref()
+            .and_then(|raw| ProcessorTokenRef::parse(raw).ok())
+    }
+
+    /// The last four digits of the replacement card awaiting approval.
+    pub fn replacement_last_four(&self) -> Option<LastFour> {
+        self.0
+            .replacement_last_four
+            .as_deref()
+            .and_then(|raw| LastFour::parse(raw).ok())
+    }
+
+    /// Why the latest replacement ended without switching the card in use.
+    /// Cleared when the next replacement starts or one succeeds.
+    pub fn last_replacement_failure(&self) -> Option<ReplacementFailureReason> {
+        self.0
+            .last_replacement_failure
+            .as_ref()
+            .and_then(|reason| ReplacementFailureReason::try_from(reason).ok())
+    }
+
+    /// Whether a replacement still awaits tokenization, the processor's
+    /// approval, or the forgetting of a token it left behind.
     pub fn replacement_pending(&self) -> bool {
-        self.0.replacement_capture_ref.is_some() || self.0.replaced_token_ref.is_some()
+        self.0.replacement_capture_ref.is_some()
+            || self.0.replacement_token_ref.is_some()
+            || self.0.replaced_token_ref.is_some()
     }
 
     pub fn holds_token(&self, token: &ProcessorTokenRef) -> bool {
@@ -186,6 +215,9 @@ impl ItemState {
             (CardEffect::Forget, Some(ItemLifecycle::DestructionScheduled)) => self.0.processor_token_ref.is_some(),
             (CardEffect::ReplaceTokenize, Some(ItemLifecycle::Active | ItemLifecycle::Disabled)) => {
                 self.0.replacement_capture_ref.is_some()
+            }
+            (CardEffect::ReplaceVerify, Some(ItemLifecycle::Active | ItemLifecycle::Disabled)) => {
+                self.0.replacement_token_ref.is_some()
             }
             (CardEffect::ReplaceForget, Some(ItemLifecycle::Active | ItemLifecycle::Disabled)) => {
                 self.0.replaced_token_ref.is_some()
@@ -399,6 +431,7 @@ pub fn evolve(
         Case::PaymentCardEffectDispatched(e) => &e.item_id,
         Case::PaymentCardReplacementRequested(e) => &e.item_id,
         Case::PaymentCardReplacementTokenized(e) => &e.item_id,
+        Case::PaymentCardReplacementVerified(e) => &e.item_id,
         Case::PaymentCardReplacementFailed(e) => &e.item_id,
         Case::PaymentCardReplacementCompleted(e) => &e.item_id,
         Case::VaultItemActivated(e) => &e.item_id,
@@ -508,6 +541,7 @@ pub fn evolve(
             }
             state.replacement_number = Some(e.replacement_number);
             state.replacement_capture_ref = Some(e.capture_ref.clone());
+            state.last_replacement_failure = None;
             clear_claim(&mut state);
         }
         Case::PaymentCardReplacementTokenized(e) => {
@@ -517,6 +551,23 @@ pub fn evolve(
             if current.0.replacement_capture_ref.is_none() || e.replacement_number != current.replacement_number() {
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
+            // The new token is held, not used: the card in use stays as it was
+            // until the processor approves the new one.
+            state.replacement_capture_ref = None;
+            state.replacement_token_ref = Some(e.processor_token_ref.clone());
+            state.replacement_last_four = Some(e.last_four.clone());
+            state.replacement_expiry = MessageField::some(req!(e.expiry, "expiry").clone());
+            clear_claim(&mut state);
+        }
+        Case::PaymentCardReplacementVerified(e) => {
+            if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
+                return Err(wrong_lifecycle());
+            }
+            if current.0.replacement_token_ref.as_deref() != Some(e.processor_token_ref.as_str())
+                || e.replacement_number != current.replacement_number()
+            {
+                return Err(EvolveError::ReplacementOutOfOrder);
+            }
             // A capture of the card already held displaces nothing.
             let displaced = state
                 .processor_token_ref
@@ -524,19 +575,32 @@ pub fn evolve(
                 .filter(|token| *token != e.processor_token_ref);
             state.replaced_token_ref = displaced;
             state.processor_token_ref = Some(e.processor_token_ref.clone());
-            state.replacement_capture_ref = None;
-            state.last_four = Some(e.last_four.clone());
-            state.expiry = MessageField::some(req!(e.expiry, "expiry").clone());
+            state.last_four = state.replacement_last_four.take();
+            state.expiry = std::mem::take(&mut state.replacement_expiry);
+            state.replacement_token_ref = None;
+            state.last_replacement_failure = None;
             clear_claim(&mut state);
         }
         Case::PaymentCardReplacementFailed(e) => {
             if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
                 return Err(wrong_lifecycle());
             }
-            if current.0.replacement_capture_ref.is_none() || e.replacement_number != current.replacement_number() {
+            let capture_pending = current.0.replacement_capture_ref.is_some();
+            let token_pending = current.0.replacement_token_ref.is_some();
+            if !(capture_pending || token_pending) || e.replacement_number != current.replacement_number() {
                 return Err(EvolveError::ReplacementOutOfOrder);
             }
             state.replacement_capture_ref = None;
+            // A token the processor declined is forgotten like a displaced one,
+            // unless it is the token already in use.
+            if let Some(declined) = state.replacement_token_ref.take() {
+                if state.processor_token_ref.as_deref() != Some(declined.as_str()) {
+                    state.replaced_token_ref = Some(declined);
+                }
+                state.replacement_last_four = None;
+                state.replacement_expiry = MessageField::none();
+            }
+            state.last_replacement_failure = Some(e.reason);
             clear_claim(&mut state);
         }
         Case::PaymentCardReplacementCompleted(e) => {
@@ -611,6 +675,7 @@ pub fn event_item_id(event: &v1alpha1::VaultItemEvent) -> Option<&types::ItemId>
         Case::PaymentCardEffectDispatched(e) => e.item_id.as_option(),
         Case::PaymentCardReplacementRequested(e) => e.item_id.as_option(),
         Case::PaymentCardReplacementTokenized(e) => e.item_id.as_option(),
+        Case::PaymentCardReplacementVerified(e) => e.item_id.as_option(),
         Case::PaymentCardReplacementFailed(e) => e.item_id.as_option(),
         Case::PaymentCardReplacementCompleted(e) => e.item_id.as_option(),
         Case::VaultItemActivated(e) => e.item_id.as_option(),

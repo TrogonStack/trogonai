@@ -11,13 +11,13 @@ use trogon_agent_vault_domain::attempt::{
     CompletePaymentCardCharge, EnvironmentBinding, UseOutcome,
 };
 use trogon_agent_vault_domain::domain::{
-    AttemptId, CardEffect, IdempotencyKey, ItemId, ItemKind, ProcessorTokenRef, ProfileId, SecretRef, SecretVersion,
-    SecretWriteFailure, UseFailureReason, UseKind, VariableName, Website,
+    AttemptId, CardEffect, CardRejectionReason, IdempotencyKey, ItemId, ItemKind, ProcessorTokenRef, ProfileId,
+    SecretRef, SecretVersion, SecretWriteFailure, UseFailureReason, UseKind, VariableName, Website,
 };
 use trogon_agent_vault_domain::item::{
     CardVerification, CompleteCardReplacement, DestroyVaultItem, ItemState, RecordPaymentCardVerification,
-    ReplacementTokenization, SecretWrite, StoreVaultItemSecret, Tokenization, TokenizePaymentCard,
-    TokenizeReplacementCard,
+    ReplacementTokenization, ReplacementVerification, SecretWrite, StoreVaultItemSecret, Tokenization,
+    TokenizePaymentCard, TokenizeReplacementCard, VerifyReplacementCard,
 };
 use trogon_agent_vault_domain::read_models::ItemWork;
 use trogon_decider_runtime::CommandPrincipal;
@@ -90,6 +90,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 ItemWork::Activate => self.activate(&item_id).await,
                 ItemWork::CompleteDestruction => self.complete_destruction(&item_id, processors).await,
                 ItemWork::ReplaceTokenize => self.replace_tokenize(&item_id, processors).await,
+                ItemWork::ReplaceVerify => self.replace_verify(&item_id, processors).await,
                 ItemWork::ReplaceForget => self.replace_forget(&item_id, processors).await,
                 ItemWork::StoreSecret => Ok(()),
             };
@@ -172,6 +173,38 @@ impl<S: VaultStore> AgentVaultService<S> {
             &TokenizeReplacementCard {
                 item_id: item_id.clone(),
                 tokenization,
+            },
+            &service,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Asks the processor to approve the replacement card for later charges
+    /// before it takes over. An approval switches the card in use; a decline
+    /// ends the replacement with the card in use untouched. A processor that
+    /// cannot be reached is retried on the next tick under the same claim and
+    /// key.
+    async fn replace_verify(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let Some(token) = item.replacement_token_ref() else {
+            return Ok(());
+        };
+        if !self.claim_effect(item_id, CardEffect::ReplaceVerify).await? {
+            return Ok(());
+        }
+        let key = IdempotencyKey::for_card_replacement(item_id, CardEffect::ReplaceVerify, item.replacement_number());
+        let verification = match processors.payments.verify(&token, &key).await {
+            Ok(CardCheck::Verified) => ReplacementVerification::Approved,
+            Ok(CardCheck::Rejected(reason)) => ReplacementVerification::Rejected(reason),
+            Err(PortError::Rejected(_)) => ReplacementVerification::Rejected(CardRejectionReason::Declined),
+            Err(error) => return Err(port_error(error)),
+        };
+        let service = self.service_principal()?;
+        self.run_item(
+            &VerifyReplacementCard {
+                item_id: item_id.clone(),
+                verification,
             },
             &service,
         )
@@ -395,7 +428,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 };
                 match processors
                     .trusted_fill
-                    .fill_contact(&profile, &origin, &session, &key)
+                    .fill_contact(&profile, &origin, attempt.submit(), &session, &key)
                     .await
                 {
                     Ok(()) => Outcome::ContactFilled,
@@ -403,8 +436,9 @@ impl<S: VaultStore> AgentVaultService<S> {
                 }
             }
             UseKind::EnvironmentBind => {
-                let (Some(secret_ref), Some(name), Some(session)) = (
+                let (Some(secret_ref), Some(version), Some(name), Some(session)) = (
                     secret_ref(),
+                    item.secret_version.and_then(|v| SecretVersion::new(v).ok()),
                     item.variable_name
                         .as_deref()
                         .and_then(|raw| VariableName::parse(raw).ok()),
@@ -412,7 +446,11 @@ impl<S: VaultStore> AgentVaultService<S> {
                 ) else {
                     return Ok(Outcome::Failed(UseFailureReason::SecretUnavailable));
                 };
-                match processors.sandbox.bind(&secret_ref, &name, &session, &key).await {
+                match processors
+                    .sandbox
+                    .bind(&secret_ref, version, &name, &session, &key)
+                    .await
+                {
                     Ok(lease_id) => Outcome::EnvironmentBound(EnvironmentBinding {
                         variable_name: name,
                         lease_id,

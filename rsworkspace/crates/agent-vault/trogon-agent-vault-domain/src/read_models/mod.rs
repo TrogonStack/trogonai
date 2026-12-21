@@ -11,7 +11,7 @@ mod todo;
 
 pub use attempts::{AttemptOutcome, UseDetail, VaultUseAttemptView};
 pub use grants::{GrantRow, VaultUseGrantList};
-pub use items::{AgentVaultSummary, ItemCounts, ItemRow, ItemTable, VaultItemDetail, VaultItemList};
+pub use items::{AgentVaultSummary, ItemCounts, ItemRow, ItemTable, ReplacementStatus, VaultItemDetail, VaultItemList};
 pub use names::LiveEnvironmentSecretNames;
 pub use todo::{ItemWork, VaultUseTodo};
 

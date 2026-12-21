@@ -8,7 +8,7 @@ use async_nats::jetstream::kv;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
-use trogon_agent_vault_domain::domain::ProfileId;
+use trogon_agent_vault_domain::domain::{PostalAddress, PostalAddressParts, ProfileId};
 
 use crate::ports::{PortError, Profile, ProfileStore};
 
@@ -29,8 +29,46 @@ enum Document {
         full_name: Option<String>,
         email: Option<String>,
         phone: Option<String>,
-        address: Option<String>,
+        postal_address: Option<AddressDocument>,
     },
+}
+
+/// The stored shape of a structured address.
+#[derive(Serialize, Deserialize)]
+struct AddressDocument {
+    #[serde(default)]
+    lines: Vec<String>,
+    locality: Option<String>,
+    region: Option<String>,
+    postal_code: Option<String>,
+    country: Option<String>,
+}
+
+impl From<&PostalAddress> for AddressDocument {
+    fn from(address: &PostalAddress) -> Self {
+        Self {
+            lines: address.lines().to_vec(),
+            locality: address.locality().map(str::to_owned),
+            region: address.region().map(str::to_owned),
+            postal_code: address.postal_code().map(str::to_owned),
+            country: address.country().map(|country| country.as_str().to_owned()),
+        }
+    }
+}
+
+impl TryFrom<AddressDocument> for PostalAddress {
+    type Error = PortError;
+
+    fn try_from(document: AddressDocument) -> Result<Self, PortError> {
+        PostalAddress::parse(PostalAddressParts {
+            lines: document.lines,
+            locality: document.locality,
+            region: document.region,
+            postal_code: document.postal_code,
+            country_code: document.country,
+        })
+        .map_err(|error| PortError::Rejected(format!("stored address: {error}")))
+    }
 }
 
 impl From<Profile> for Document {
@@ -63,15 +101,17 @@ impl From<Profile> for Document {
                 full_name,
                 email,
                 phone,
-                address,
+                postal_address: address.as_ref().map(AddressDocument::from),
             },
         }
     }
 }
 
-impl From<Document> for Profile {
-    fn from(document: Document) -> Self {
-        match document {
+impl TryFrom<Document> for Profile {
+    type Error = PortError;
+
+    fn try_from(document: Document) -> Result<Self, PortError> {
+        Ok(match document {
             Document::Login {
                 username,
                 display_label,
@@ -93,15 +133,15 @@ impl From<Document> for Profile {
                 full_name,
                 email,
                 phone,
-                address,
+                postal_address,
             } => Self::Contact {
                 display_label,
                 full_name,
                 email,
                 phone,
-                address,
+                address: postal_address.map(PostalAddress::try_from).transpose()?,
             },
-        }
+        })
     }
 }
 
@@ -142,7 +182,7 @@ impl ProfileStore for KvProfileStore {
             };
             let document: Document = serde_json::from_slice(&body)
                 .map_err(|error| PortError::Rejected(format!("profile document: {error}")))?;
-            Ok(Some(document.into()))
+            Ok(Some(document.try_into()?))
         }
         .boxed()
     }

@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.agent_vault.processor.v1alpha1;
 
 import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/contact_address.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_use_failure_reason.proto";
 
 // Asks a trusted-fill worker to sign in to a website with a stored login. The
@@ -66,13 +67,17 @@ message TrustedFillSignInRequest {
 // contact fields. Contact fields are personal data but not secrets. The
 // request names the fields to fill by carrying them: a field that is absent or
 // empty is left alone, and at least one must be present. The worker types each
-// value only after the page is on `allowed_origin`, and presses Enter only when
+// value only after the page is on `allowed_origin`, into the fields the page
+// marks with the standard autocomplete tokens (`name`, `email`, `tel`,
+// `address-line1` to `address-line3`, `address-level2`, `address-level1`,
+// `postal-code`, `country` or `country-name`), and presses Enter only when
 // `submit` is true.
 message TrustedFillContactRequest {
   string full_name = 1;
   string email = 2;
   string phone = 3;
-  string address = 4;
+  reserved 4;
+  reserved address;
   // Names the agent's browser session, as in the sign-in request.
   string session_id = 5 [
     features.field_presence = LEGACY_REQUIRED,
@@ -97,6 +102,8 @@ message TrustedFillContactRequest {
   // Presses Enter in the last field after filling. Absent or false leaves the
   // form unsubmitted.
   bool submit = 8;
+  // The postal address parts to fill; an empty part is left alone.
+  trogonai.agent_vault.types.v1alpha1.ContactAddress postal_address = 9;
 }
 
 // One request to the trusted-fill worker subject. It never carries a password,

@@ -1,6 +1,8 @@
 //! Sign-in and contact-fill requests, validated.
 
-use trogon_agent_vault_domain::domain::{SecretRef, SecretVersion, Website};
+use trogon_agent_vault_domain::domain::{
+    CountryCode, PostalAddress, PostalAddressParts, SecretRef, SecretVersion, Website,
+};
 use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
 
 use crate::failure::FillFailure;
@@ -53,25 +55,50 @@ impl SignIn {
     }
 }
 
-/// A contact field the worker can fill, and the `autocomplete` token that
-/// names it on a page.
+/// A contact field the worker can fill, and the `autocomplete` tokens that
+/// name it on a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContactField {
     FullName,
     Email,
     Phone,
-    Address,
+    AddressLine1,
+    AddressLine2,
+    AddressLine3,
+    /// The city or town (`address-level2`).
+    Locality,
+    /// The state, province or county (`address-level1`).
+    Region,
+    PostalCode,
+    /// The country: the ISO 3166-1 alpha-2 code for a `country` field, the
+    /// English name for a `country-name` field.
+    Country,
 }
 
 impl ContactField {
-    /// The HTML autocomplete token the field is located by. A page that does
-    /// not mark its fields with these tokens is not filled.
-    pub const fn token(self) -> &'static str {
+    /// The `(autocomplete token, value)` pairs the field may be located by, in
+    /// order of preference. A page that does not mark its fields with one of
+    /// these tokens is not filled. `value` is what the request carries; only
+    /// the country is rendered differently per token.
+    pub fn candidates(self, value: &str) -> Vec<(&'static str, String)> {
+        let plain = |token: &'static str| vec![(token, value.to_owned())];
         match self {
-            Self::FullName => "name",
-            Self::Email => "email",
-            Self::Phone => "tel",
-            Self::Address => "street-address",
+            Self::FullName => plain("name"),
+            Self::Email => plain("email"),
+            Self::Phone => plain("tel"),
+            Self::AddressLine1 => plain("address-line1"),
+            Self::AddressLine2 => plain("address-line2"),
+            Self::AddressLine3 => plain("address-line3"),
+            Self::Locality => plain("address-level2"),
+            Self::Region => plain("address-level1"),
+            Self::PostalCode => plain("postal-code"),
+            Self::Country => {
+                let mut candidates = plain("country");
+                if let Ok(country) = CountryCode::parse(value) {
+                    candidates.push(("country-name", country.english_name().to_owned()));
+                }
+                candidates
+            }
         }
     }
 
@@ -81,7 +108,13 @@ impl ContactField {
             Self::FullName => "name",
             Self::Email => "email",
             Self::Phone => "phone",
-            Self::Address => "address",
+            Self::AddressLine1 => "address_line1",
+            Self::AddressLine2 => "address_line2",
+            Self::AddressLine3 => "address_line3",
+            Self::Locality => "locality",
+            Self::Region => "region",
+            Self::PostalCode => "postal_code",
+            Self::Country => "country",
         }
     }
 }
@@ -115,13 +148,36 @@ impl std::fmt::Debug for ContactFill {
 impl ContactFill {
     pub fn parse(request: &proto::TrustedFillContactRequest) -> Result<Self, FillFailure> {
         let invalid = |what: &str| FillFailure::InvalidRequest(what.to_owned());
+        let mut values: Vec<(ContactField, Option<String>)> = vec![
+            (ContactField::FullName, request.full_name.clone()),
+            (ContactField::Email, request.email.clone()),
+            (ContactField::Phone, request.phone.clone()),
+        ];
+        if let Some(address) = request.postal_address.as_option() {
+            let address = PostalAddress::parse(PostalAddressParts {
+                lines: address.address_lines.clone(),
+                locality: address.locality.clone(),
+                region: address.region.clone(),
+                postal_code: address.postal_code.clone(),
+                country_code: address.country_code.clone(),
+            })
+            .map_err(|_| invalid("postal_address"))?;
+            let line = |index: usize| address.lines().get(index).cloned();
+            values.extend([
+                (ContactField::AddressLine1, line(0)),
+                (ContactField::AddressLine2, line(1)),
+                (ContactField::AddressLine3, line(2)),
+                (ContactField::Locality, address.locality().map(str::to_owned)),
+                (ContactField::Region, address.region().map(str::to_owned)),
+                (ContactField::PostalCode, address.postal_code().map(str::to_owned)),
+                (
+                    ContactField::Country,
+                    address.country().map(|code| code.as_str().to_owned()),
+                ),
+            ]);
+        }
         let mut fields = Vec::new();
-        for (field, value) in [
-            (ContactField::FullName, &request.full_name),
-            (ContactField::Email, &request.email),
-            (ContactField::Phone, &request.phone),
-            (ContactField::Address, &request.address),
-        ] {
+        for (field, value) in values {
             let Some(value) = value.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
                 continue;
             };
@@ -206,7 +262,7 @@ mod tests {
             full_name: Some("Alice Example".into()),
             email: Some("alice@example.com".into()),
             phone: None,
-            address: Some("  ".into()),
+            postal_address: Default::default(),
             session_id: "page-1".into(),
             idempotency_key: "agent-vault:attempt:2".into(),
             allowed_origin: Some("https://shop.example.com".into()),
@@ -221,6 +277,82 @@ mod tests {
         assert_eq!(named, [ContactField::FullName, ContactField::Email]);
         assert!(!parsed.submit, "no submit unless the request says so");
         assert!(parsed.allowed_origin.matches_page("https://shop.example.com/checkout"));
+    }
+
+    fn address() -> trogonai_proto::agent_vault::types_v1alpha1::ContactAddress {
+        trogonai_proto::agent_vault::types_v1alpha1::ContactAddress {
+            address_lines: vec!["1 Main St".into(), "Apt 4".into()],
+            locality: Some("Springfield".into()),
+            region: Some("IL".into()),
+            postal_code: Some("62701".into()),
+            country_code: Some("us".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_structured_address_becomes_one_field_per_part_in_typing_order() {
+        let mut request = contact();
+        request.postal_address = buffa::MessageField::some(address());
+        let parsed = ContactFill::parse(&request).unwrap();
+        let fields: Vec<_> = parsed
+            .fields
+            .iter()
+            .map(|(field, value)| (*field, value.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (ContactField::FullName, "Alice Example"),
+                (ContactField::Email, "alice@example.com"),
+                (ContactField::AddressLine1, "1 Main St"),
+                (ContactField::AddressLine2, "Apt 4"),
+                (ContactField::Locality, "Springfield"),
+                (ContactField::Region, "IL"),
+                (ContactField::PostalCode, "62701"),
+                (ContactField::Country, "US"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_address_with_an_unknown_country_or_too_many_lines_is_refused() {
+        for change in [
+            (|a: &mut trogonai_proto::agent_vault::types_v1alpha1::ContactAddress| a.country_code = Some("ZZ".into()))
+                as fn(&mut trogonai_proto::agent_vault::types_v1alpha1::ContactAddress),
+            |a| a.address_lines = vec!["a".into(), "b".into(), "c".into(), "d".into()],
+            |a| a.address_lines = vec!["x".repeat(CONTACT_VALUE_MAX_LEN + 1)],
+        ] {
+            let mut bad = address();
+            change(&mut bad);
+            let mut request = contact();
+            request.postal_address = buffa::MessageField::some(bad);
+            assert_eq!(
+                ContactFill::parse(&request).unwrap_err(),
+                FillFailure::InvalidRequest("postal_address".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_country_is_located_by_code_then_by_english_name() {
+        assert_eq!(
+            ContactField::Country.candidates("CO"),
+            [("country", "CO".to_owned()), ("country-name", "Colombia".to_owned())]
+        );
+        assert_eq!(
+            ContactField::PostalCode.candidates("62701"),
+            [("postal-code", "62701".to_owned())]
+        );
+    }
+
+    #[test]
+    fn the_submit_flag_is_carried_only_when_set() {
+        let mut request = contact();
+        request.submit = Some(true);
+        assert!(ContactFill::parse(&request).unwrap().submit);
+        request.submit = Some(false);
+        assert!(!ContactFill::parse(&request).unwrap().submit);
     }
 
     #[test]

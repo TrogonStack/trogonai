@@ -91,6 +91,11 @@ impl VaultUseAttemptView {
         self.state.origin().map(|origin| origin.as_str().to_owned())
     }
 
+    /// Whether the use request asked the worker to submit the form it fills.
+    pub fn submit(&self) -> bool {
+        self.state.submit()
+    }
+
     pub fn item_id(&self) -> Option<String> {
         self.state.item_id().map(|id| id.as_str().to_owned())
     }

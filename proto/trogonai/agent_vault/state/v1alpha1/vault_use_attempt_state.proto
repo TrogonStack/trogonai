@@ -31,4 +31,6 @@ message VaultUseAttemptState {
   string dispatch_id = 11;
   // The origin the request named; unset when it named none.
   string origin = 12;
+  // Whether the request asked for the filled form to be submitted.
+  bool submit = 13;
 }

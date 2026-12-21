@@ -71,6 +71,13 @@ pub struct VaultUseAttemptStarted {
     /// Field 9: `origin`
     #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
     pub origin: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Whether the agent asked the trusted-fill worker to submit the form after
+    /// filling it. Applies only to contact_fill; absent or false leaves the form
+    /// unsubmitted, as on attempts started before the field existed.
+    ///
+    /// Field 10: `submit`
+    #[serde(rename = "submit", skip_serializing_if = "::core::option::Option::is_none")]
+    pub submit: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for VaultUseAttemptStarted {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -84,6 +91,7 @@ impl ::core::fmt::Debug for VaultUseAttemptStarted {
             .field("use_kind", &self.use_kind)
             .field("charge", &self.charge)
             .field("origin", &self.origin)
+            .field("submit", &self.submit)
             .finish()
     }
 }
@@ -103,6 +111,13 @@ impl VaultUseAttemptStarted {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.origin = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::submit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_submit(mut self, value: bool) -> Self {
+        self.submit = Some(value);
         self
     }
 }
@@ -189,6 +204,9 @@ impl ::buffa::Message for VaultUseAttemptStarted {
         if let Some(ref v) = self.origin {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.submit.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -257,6 +275,9 @@ impl ::buffa::Message for VaultUseAttemptStarted {
         }
         if let Some(ref v) = self.origin {
             ::buffa::types::put_string_field(9u32, v, buf);
+        }
+        if let Some(v) = self.submit {
+            ::buffa::types::put_bool_field(10u32, v, buf);
         }
     }
     fn merge_field(
@@ -366,6 +387,15 @@ impl ::buffa::Message for VaultUseAttemptStarted {
                     buf,
                 )?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.submit = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -382,6 +412,7 @@ impl ::buffa::Message for VaultUseAttemptStarted {
         self.use_kind = ::buffa::EnumValue::from(0);
         self.charge = ::buffa::MessageField::none();
         self.origin = ::core::option::Option::None;
+        self.submit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseAttemptStarted {

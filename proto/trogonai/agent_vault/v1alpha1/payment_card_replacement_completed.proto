@@ -5,8 +5,8 @@ package trogonai.agent_vault.v1alpha1;
 import "buf/validate/validate.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
 
-// The processor forgot the token the replacement displaced. The replacement is
-// finished and the owner may submit another.
+// The processor forgot the token the replacement displaced, or the one it
+// declined. The replacement is finished and the owner may submit another.
 message PaymentCardReplacementCompleted {
   trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint32 replacement_number = 2 [

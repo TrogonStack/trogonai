@@ -73,6 +73,20 @@ proto_reason!(
 );
 
 proto_reason!(
+    /// Why a card replacement ended without switching the card in use. The old
+    /// card stays active after any of them.
+    ReplacementFailureReason, PaymentCardReplacementFailureReason, ReplacementFailureReasonError,
+    "replacement failure reason",
+    {
+        CaptureRefused => PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CAPTURE_REFUSED,
+        CardDeclined => PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_DECLINED,
+        CardInactive => PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_INACTIVE,
+        CardExpired => PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_EXPIRED,
+        CardUnsupported => PAYMENT_CARD_REPLACEMENT_FAILURE_REASON_CARD_UNSUPPORTED,
+    }
+);
+
+proto_reason!(
     /// Why a use attempt failed.
     UseFailureReason, VaultUseFailureReason, UseFailureReasonError, "use failure reason",
     {
@@ -159,6 +173,30 @@ impl UseFailureReason {
             Self::CardDeclined => "card_declined",
             Self::ProcessorUnavailable => "processor_unavailable",
             Self::SecretUnavailable => "secret_unavailable",
+        }
+    }
+}
+
+impl ReplacementFailureReason {
+    /// The stable snake_case name read models show.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CaptureRefused => "capture_refused",
+            Self::CardDeclined => "card_declined",
+            Self::CardInactive => "card_inactive",
+            Self::CardExpired => "card_expired",
+            Self::CardUnsupported => "card_unsupported",
+        }
+    }
+}
+
+impl From<CardRejectionReason> for ReplacementFailureReason {
+    fn from(reason: CardRejectionReason) -> Self {
+        match reason {
+            CardRejectionReason::Declined => Self::CardDeclined,
+            CardRejectionReason::Inactive => Self::CardInactive,
+            CardRejectionReason::Expired => Self::CardExpired,
+            CardRejectionReason::UnsupportedCard => Self::CardUnsupported,
         }
     }
 }

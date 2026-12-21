@@ -13,6 +13,8 @@ export interface AttemptState {
   readonly itemId: string;
   readonly sessionId: string;
   readonly useKind: UseKind;
+  /** The worker was asked to submit the form after filling it. */
+  readonly submit?: boolean;
   readonly outcome?: AttemptOutcome;
   /** Display facts of a success. Never a value that was filled or bound. */
   readonly website?: string;
@@ -31,6 +33,7 @@ export function evolveAttempt(state: AttemptState | undefined, event: AttemptEve
       itemId: event.itemId,
       sessionId: event.sessionId,
       useKind: event.useKind,
+      ...(event.submit === true ? { submit: true } : {}),
     };
   }
   if (!state) return state;
@@ -88,6 +91,9 @@ export function decideAttempt(state: AttemptState | undefined, command: AttemptC
         if (!command.evidence.vaultOpen) throw new AgentVaultFault('VAULT_NOT_OPEN');
         if (!command.evidence.itemActive) throw new AgentVaultFault('ITEM_NOT_ACTIVE');
         if (useKindOf[command.evidence.itemKind] !== command.useKind) throw new AgentVaultFault('USE_KIND_MISMATCH');
+        if (command.submit === true && command.useKind !== 'contact_fill') {
+          throw new AgentVaultFault('COMMAND_INVALID', 'Only a contact fill can submit the form.');
+        }
         return [
           {
             type: 'VaultUseAttemptStarted',
@@ -96,6 +102,7 @@ export function decideAttempt(state: AttemptState | undefined, command: AttemptC
             itemId: command.itemId,
             sessionId: command.sessionId,
             useKind: command.useKind,
+            ...(command.submit === true ? { submit: true } : {}),
           },
         ];
       }

@@ -13,7 +13,7 @@ use trogon_agent_vault_domain::item::{
     ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ClaimPaymentCardEffect,
     CompleteCardReplacement, CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem,
     RecordPaymentCardVerification, ReplacePaymentCard, ReplaceVaultItemSecret, ReviseVaultItemHint,
-    StoreVaultItemSecret, TokenizePaymentCard, TokenizeReplacementCard,
+    StoreVaultItemSecret, TokenizePaymentCard, TokenizeReplacementCard, VerifyReplacementCard,
 };
 use trogon_agent_vault_domain::vault::{AdmitVaultItem, CloseAgentVault, Closer, OpenAgentVault, ReleaseVaultItem};
 use trogon_decider_runtime::{AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal};
@@ -80,7 +80,7 @@ roles! {
     Service: StoreVaultItemSecret, ReplaceVaultItemSecret, TokenizePaymentCard, RecordPaymentCardVerification,
         ActivateVaultItem, CompleteVaultItemDestruction, CompleteLoginSignIn, CompleteEnvironmentSecretBind,
         CompleteContactFill, CompletePaymentCardCharge, ClaimVaultUseAttempt, ClaimPaymentCardEffect,
-        TokenizeReplacementCard, CompleteCardReplacement;
+        TokenizeReplacementCard, VerifyReplacementCard, CompleteCardReplacement;
 }
 
 /// The denial reason a person-facing refusal carries.

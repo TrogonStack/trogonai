@@ -99,6 +99,11 @@ impl AttemptState {
         self.0.origin.as_deref().and_then(|raw| Origin::parse(raw).ok())
     }
 
+    /// Whether the use request asked the worker to submit the form it fills.
+    pub fn submit(&self) -> bool {
+        self.0.submit.unwrap_or(false)
+    }
+
     /// How many times the call has been claimed. Zero until the first claim.
     pub fn claim_number(&self) -> u32 {
         self.0.claim_number.unwrap_or(0)
@@ -209,6 +214,7 @@ pub fn evolve(
             }
             state.charge = started.charge.clone();
             state.origin = started.origin.clone().filter(|origin| !origin.is_empty());
+            state.submit = started.submit.filter(|submit| *submit);
             state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
             return Ok(state);
         }

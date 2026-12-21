@@ -250,7 +250,10 @@ pub const __TRUSTED_FILL_SIGN_IN_REQUEST_JSON_ANY: ::buffa::type_registry::JsonA
 /// contact fields. Contact fields are personal data but not secrets. The
 /// request names the fields to fill by carrying them: a field that is absent or
 /// empty is left alone, and at least one must be present. The worker types each
-/// value only after the page is on `allowed_origin`, and presses Enter only when
+/// value only after the page is on `allowed_origin`, into the fields the page
+/// marks with the standard autocomplete tokens (`name`, `email`, `tel`,
+/// `address-line1` to `address-line3`, `address-level2`, `address-level1`,
+/// `postal-code`, `country` or `country-name`), and presses Enter only when
 /// `submit` is true.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -269,9 +272,6 @@ pub struct TrustedFillContactRequest {
     /// Field 3: `phone`
     #[serde(rename = "phone", skip_serializing_if = "::core::option::Option::is_none")]
     pub phone: ::core::option::Option<::buffa::alloc::string::String>,
-    /// Field 4: `address`
-    #[serde(rename = "address", skip_serializing_if = "::core::option::Option::is_none")]
-    pub address: ::core::option::Option<::buffa::alloc::string::String>,
     /// Names the agent's browser session, as in the sign-in request.
     ///
     /// Field 5: `session_id`
@@ -308,6 +308,18 @@ pub struct TrustedFillContactRequest {
     /// Field 8: `submit`
     #[serde(rename = "submit", skip_serializing_if = "::core::option::Option::is_none")]
     pub submit: ::core::option::Option<bool>,
+    /// The postal address parts to fill; an empty part is left alone.
+    ///
+    /// Field 9: `postal_address`
+    #[serde(
+        rename = "postalAddress",
+        alias = "postal_address",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub postal_address: ::buffa::MessageField<
+        super::super::types::v1alpha1::ContactAddress,
+        ::buffa::Inline<super::super::types::v1alpha1::ContactAddress>,
+    >,
 }
 impl ::core::fmt::Debug for TrustedFillContactRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -315,11 +327,11 @@ impl ::core::fmt::Debug for TrustedFillContactRequest {
             .field("full_name", &self.full_name)
             .field("email", &self.email)
             .field("phone", &self.phone)
-            .field("address", &self.address)
             .field("session_id", &self.session_id)
             .field("idempotency_key", &self.idempotency_key)
             .field("allowed_origin", &self.allowed_origin)
             .field("submit", &self.submit)
+            .field("postal_address", &self.postal_address)
             .finish()
     }
 }
@@ -363,16 +375,6 @@ impl TrustedFillContactRequest {
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::address`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_address(
-        mut self,
-        value: impl Into<::buffa::alloc::string::String>,
-    ) -> Self {
-        self.address = Some(value.into());
-        self
-    }
-    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
-    #[inline]
     ///Sets [`Self::allowed_origin`] to `Some(value)`, consuming and returning `self`.
     pub fn with_allowed_origin(
         mut self,
@@ -405,7 +407,7 @@ impl ::buffa::Message for TrustedFillContactRequest {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -418,9 +420,6 @@ impl ::buffa::Message for TrustedFillContactRequest {
         if let Some(ref v) = self.phone {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.address {
-            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
-        }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.session_id) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.idempotency_key) as u64;
         if let Some(ref v) = self.allowed_origin {
@@ -429,11 +428,19 @@ impl ::buffa::Message for TrustedFillContactRequest {
         if self.submit.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.postal_address.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.postal_address.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -447,9 +454,6 @@ impl ::buffa::Message for TrustedFillContactRequest {
         if let Some(ref v) = self.phone {
             ::buffa::types::put_string_field(3u32, v, buf);
         }
-        if let Some(ref v) = self.address {
-            ::buffa::types::put_string_field(4u32, v, buf);
-        }
         ::buffa::types::put_string_field(5u32, &self.session_id, buf);
         ::buffa::types::put_string_field(6u32, &self.idempotency_key, buf);
         if let Some(ref v) = self.allowed_origin {
@@ -457,6 +461,14 @@ impl ::buffa::Message for TrustedFillContactRequest {
         }
         if let Some(v) = self.submit {
             ::buffa::types::put_bool_field(8u32, v, buf);
+        }
+        if self.postal_address.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.postal_address.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -502,16 +514,6 @@ impl ::buffa::Message for TrustedFillContactRequest {
                     buf,
                 )?;
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(
-                    self.address.get_or_insert_with(::buffa::alloc::string::String::new),
-                    buf,
-                )?;
-            }
             5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -547,6 +549,17 @@ impl ::buffa::Message for TrustedFillContactRequest {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.postal_address.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -557,11 +570,11 @@ impl ::buffa::Message for TrustedFillContactRequest {
         self.full_name = ::core::option::Option::None;
         self.email = ::core::option::Option::None;
         self.phone = ::core::option::Option::None;
-        self.address = ::core::option::Option::None;
         self.session_id.clear();
         self.idempotency_key.clear();
         self.allowed_origin = ::core::option::Option::None;
         self.submit = ::core::option::Option::None;
+        self.postal_address = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TrustedFillContactRequest {
