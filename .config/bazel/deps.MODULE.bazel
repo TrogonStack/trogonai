@@ -628,6 +628,7 @@ npm.npm_translate_lock(
         "//tsworkspace:package.json",
         "//tsworkspace:pnpm-workspace.yaml",
         "//tsworkspace/apps/console:package.json",
+        "//tsworkspace/packages/decisions:package.json",
         "//tsworkspace/packages/proto:package.json",
         "//tsworkspace/packages/sandbox-agent-tools:package.json",
         "//tsworkspace/packages/sandbox-cli:package.json",

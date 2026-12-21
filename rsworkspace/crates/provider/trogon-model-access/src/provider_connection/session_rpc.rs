@@ -2,7 +2,7 @@
 //! selects the Session, driver and Wasm release. No request can name them.
 
 mod client;
-pub use client::{MessagesEndpoint, native_responses_model};
+pub use client::{CaptureDecision, DecisionRequest, MessagesEndpoint, native_responses_model};
 mod storage;
 pub use storage::SessionStorage;
 

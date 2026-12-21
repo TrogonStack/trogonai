@@ -269,6 +269,97 @@ A changed connection revision or grant requires a fresh approved selection.
 Renewing only the grant expiry lets the next request use the new deadline.
 The gateway never automatically retries an interrupted request.
 
+### Get a signed decision receipt
+
+Use the standalone Responses listener when a reviewer needs to check the
+exact request and final assistant text offline. The gateway witnesses a
+recommendation. Keep the policy evaluation, human authorization and payment
+record separately. For example, a model can recommend a refund that a reviewer
+later declines.
+
+Provision a dedicated Ed25519 signing seed through the same protected file
+mechanism as the confirmation seed. Use a different key for each purpose.
+Set `decision_seed_file` to its absolute path at the top level of the operator
+TOML, before `[account]`. Supply 32 raw bytes in a regular file with owner-only
+permissions on Unix. Restart the gateway. Leaving this setting out disables
+receipt requests. Ordinary streaming requests work either way.
+
+Read the public verification key and connection pin on the operator machine.
+
+```sh
+trogonai-llm-gateway decision-info --settings /etc/trogonai/llm.toml
+```
+
+Give the client `publicKey` and `connectionSha256` through trusted configuration.
+Give reviewers the public key independently of the evidence and keep previous
+keys for older receipts. This command reads local policy and key files. It
+does not contact the provider or check whether the grant is live.
+
+Build the private Node package from the workspace with
+`cd tsworkspace && mise exec -- pnpm --filter @trogonai/decisions build`.
+The following example runs as an ES module from `tsworkspace`. Supply the
+local bearer, public pins and approved model through your environment.
+
+```js
+import { writeFile } from 'node:fs/promises';
+import { createDecision, verifyDecision } from './packages/decisions/dist/index.js';
+
+const gateway = {
+  port: 8319,
+  bearer: process.env.GATEWAY_BEARER,
+  publicKey: process.env.DECISION_PUBLIC_KEY,
+  connectionSha256: process.env.GATEWAY_CONNECTION_SHA256,
+};
+const evidence = await createDecision(gateway, {
+  model: process.env.GATEWAY_MODEL,
+  input: 'Order 42 was charged twice. Recommend approve or decline for a refund.',
+  store: false,
+  stream: true,
+});
+const statement = verifyDecision(evidence, gateway.publicKey);
+await writeFile('refund.json', JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
+```
+
+The SDK verifies the signature, invocation ID, connection pin and request
+before returning. Read the recommendation in `evidence.bundle.output`.
+The bundle contains plaintext, including the complete request. Restrict
+access, encrypt it in storage and apply your retention policy. Never put
+credentials in the request body. The gateway adds no bundle to the audit log.
+
+On a machine with the built package and dependencies, check the saved
+evidence without a gateway or provider connection. The CLI exits with
+zero on success and keeps the content out of its output.
+
+```sh
+node packages/decisions/dist/cli.js verify refund.json "$DECISION_PUBLIC_KEY"
+```
+
+For an application review, compare the verified statement's tenant, person,
+connection, request ID and model with the expected case. A valid signature
+alone cannot establish freshness or prevent reuse of a genuine receipt.
+
+#### Receipt format and limits
+
+On `POST /v1/responses`, the SDK adds `x-trogonai-decision-receipt: v1`,
+a UUID `idempotency-key` and the `x-trogonai-connection-sha256` pin. The
+gateway consumes the stream and returns one JSON document. It accepts up to
+2 MiB of events with one completed assistant message containing one text
+part. An interrupted stream, a refusal, tool output or inconsistent text
+produces no receipt. A failed request may already have reached the provider.
+Check the outcome before retrying.
+
+- `bundle.request` is the original UTF-8 JSON string. `bundle.output` is the
+  final assistant text. Preserve whitespace in both strings.
+- `receipt.statement` is the exact signed UTF-8 JSON string. Its type is
+  `trogonai.decision.gateway.v1`. It binds the authenticated account and
+  person, connection pin, request ID, requested model, response ID and
+  reported model, gateway time in Unix seconds and lowercase hex SHA-256
+  digests of both bundle strings. The provider field identifies the OpenAI
+  Responses protocol. The gateway is the signer.
+- `receipt.signature` and the trusted raw public key use unpadded base64url.
+  Verify Ed25519 over the original statement bytes before interpreting its
+  fields. Re-serializing the statement can change those bytes.
+
 ### Check the listener in the local Console
 
 From the repository root, start the Console development server on the
