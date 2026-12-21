@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 
 import { composeGateway, composeTLS } from './compose-demo.ts';
+import { gatewayProbe } from './llm-gateway.ts';
 import { localOAuth } from './local-oauth.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { managedLocal } from './managed-local.ts';
@@ -21,7 +22,7 @@ async function start() {
   const exportTraces = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   const directory = join(homedir(), '.local', 'share', 'trogonai', 'console');
   const deployment = loadPlanDeployment(process.env.TROGONAI_CONSOLE_CONFIG_FILE);
-  const client = managedLocal(join(directory, 'backend-' + port + '.sock'), origin);
+  const client = managedLocal(join(directory, 'backend-' + port + '.sock'), origin, compose);
   const ready = await client.request('/ready', '', undefined);
   if (!ready.ok) throw new Error('The local backend is not ready: HTTP ' + ready.status);
   const config = await ready.json();
@@ -32,11 +33,18 @@ async function start() {
     config.displayName !== deployment.displayName
   )
     throw new Error('The local backend serves a different port or deployment');
-  const backend = localOAuth(origin, client, deployment, exportTraces ? new OTLPTraceExporter() : undefined);
+  const backend = localOAuth(
+    origin,
+    client,
+    deployment,
+    exportTraces ? new OTLPTraceExporter() : undefined,
+    config.issuer,
+  );
   const handler = providerConsole({
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
     origin,
-    localOAuth: backend.handle,
+    localOAuth: backend,
+    probe: compose ? gatewayProbe(process.env.TROGONAI_LLM_GATEWAY_PORT, 'host.docker.internal') : undefined,
     gateway: compose ? composeGateway() : undefined,
     composeIssuer: compose ? config.issuer : undefined,
   });
