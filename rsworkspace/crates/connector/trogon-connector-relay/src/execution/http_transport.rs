@@ -559,7 +559,7 @@ impl HttpTransport {
         let upstream = proxy.upstream.as_option().ok_or(TransportError::InvalidDestination)?;
         self.validate_upstream(upstream)?;
         let destination = validate_destination(profile, proxy)?;
-        if proxy.credential_role.is_unset() && !binding.is_anonymous() {
+        if proxy.credential_role.is_unset() && !binding.is_storage_redirect() {
             return Err(TransportError::DestinationNotAdmitted);
         }
 

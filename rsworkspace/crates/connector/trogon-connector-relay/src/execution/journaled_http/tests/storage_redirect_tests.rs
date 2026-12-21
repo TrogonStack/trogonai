@@ -7,7 +7,7 @@ use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use super::*;
 use crate::execution::AuthorizedUse;
 
-fn anonymous_binding() -> AdmittedHttpBinding {
+fn storage_redirect_binding() -> AdmittedHttpBinding {
     let mut binding = proxy_binding();
     binding.credential_role = MessageField::none();
     binding.upstream.as_option_mut().unwrap().host = "storage.example.invalid".to_owned();
@@ -53,13 +53,13 @@ fn workload_invocation(workload: WorkloadUse) -> AdmittedInvocation {
 }
 
 #[tokio::test]
-async fn anonymous_import_revalidates_without_contacting_custody() {
+async fn storage_redirect_import_revalidates_without_contacting_custody() {
     let exec = JournaledHttpExecutor::new(
         DeciderJournal::new(InMemoryStore::new()),
         BrokerOnlyAcquisition::new(FakeAcquisition::failing()),
         FakeRevalidator::new(1),
         FakeEffect::new(),
-        anonymous_binding(),
+        storage_redirect_binding(),
         TENANT,
     )
     .unwrap();
@@ -74,7 +74,7 @@ async fn anonymous_import_revalidates_without_contacting_custody() {
     );
     assert_eq!(exec.effect().calls(), 1);
     assert!(exec.effect().seen.lock().unwrap()[0].credential.is_none());
-    let key = anonymous_binding()
+    let key = storage_redirect_binding()
         .journal_key(TENANT, invocation.invocation_id())
         .unwrap();
     let state = exec.load(&key).await.unwrap();
@@ -85,7 +85,7 @@ async fn anonymous_import_revalidates_without_contacting_custody() {
     );
     let seen = exec.revalidator().seen.lock().unwrap();
     assert_eq!(seen[0].workload_use.as_ref(), invocation.workload_use());
-    assert_eq!(seen[0].pinned_binding(), anonymous_binding().binding());
+    assert_eq!(seen[0].pinned_binding(), storage_redirect_binding().binding());
     let facts = seen[0].request_facts().unwrap();
     assert_eq!(facts.method(), "GET");
     assert!(facts.target_uri().ends_with("/assets/file"));
@@ -93,13 +93,13 @@ async fn anonymous_import_revalidates_without_contacting_custody() {
 }
 
 #[tokio::test]
-async fn anonymous_import_revalidation_refusal_never_sends() {
+async fn storage_redirect_import_revalidation_refusal_never_sends() {
     let exec = JournaledHttpExecutor::new(
         DeciderJournal::new(InMemoryStore::new()),
         BrokerOnlyAcquisition::new(FakeAcquisition::failing()),
         FakeRevalidator::failing(),
         FakeEffect::new(),
-        anonymous_binding(),
+        storage_redirect_binding(),
         TENANT,
     )
     .unwrap();
@@ -113,25 +113,25 @@ async fn anonymous_import_revalidation_refusal_never_sends() {
 }
 
 #[test]
-fn anonymous_import_requires_matching_holder_role_and_account() {
+fn storage_redirect_import_requires_matching_holder_role_and_account() {
     let mut binding = proxy_binding();
     binding.credential_role = MessageField::none();
     assert!(AdmittedHttpBinding::new(binding.clone(), grant_ref(), 1).is_err());
     binding.credential_role = MessageField::some(CredentialRoleName::default());
     assert!(AdmittedHttpBinding::new_file_import(binding, grant_ref(), 1).is_err());
-    let anonymous = anonymous_binding();
-    assert!(anonymous.authorize(&admitted_invocation()).is_err());
+    let redirect = storage_redirect_binding();
+    assert!(redirect.authorize(&admitted_invocation()).is_err());
     let credentialed = AdmittedHttpBinding::new_file_import(proxy_binding(), grant_ref(), 1).unwrap();
     let attributed = import_invocation(Some(account()));
     assert!(credentialed.authorize(&attributed).is_ok());
-    assert!(anonymous.authorize(&attributed).is_err());
+    assert!(redirect.authorize(&attributed).is_err());
     assert!(credentialed.authorize(&import_invocation(None)).is_err());
     assert!(admitted_binding().authorize(&attributed).is_err());
     assert!(credentialed.authorize(&admitted_invocation()).is_err());
 }
 
 #[tokio::test]
-async fn anonymous_import_cannot_acquire_directly() {
+async fn storage_redirect_import_cannot_acquire_directly() {
     let broker = BrokerOnlyAcquisition::new(FakeAcquisition::failing());
     assert!(broker.acquire(&import_invocation(None)).await.is_err());
     assert_eq!(broker.port().calls(), 0);
@@ -186,7 +186,7 @@ async fn gateway_without_a_provider_account_still_acquires_a_credential() {
     let binding = AdmittedHttpBinding::new(proxy, grant_ref(), 1)
         .unwrap()
         .with_model_grant(9);
-    assert!(anonymous_binding().authorize(&invocation).is_err());
+    assert!(storage_redirect_binding().authorize(&invocation).is_err());
     let exec = JournaledHttpExecutor::new(
         DeciderJournal::new(InMemoryStore::new()),
         BrokerOnlyAcquisition::new(FakeAcquisition::new()),

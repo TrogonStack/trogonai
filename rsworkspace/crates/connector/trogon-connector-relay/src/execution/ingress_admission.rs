@@ -145,7 +145,7 @@ fn map_permission_error(error: ConnectionPermissionReadError) -> IngressAdmissio
 #[derive(Clone, Debug)]
 pub enum LiveHttpAuthentication {
     Credentialed(Vec<CredentialRoleName>),
-    Anonymous(Box<ProxyProfile>),
+    NoProviderCredential(Box<ProxyProfile>),
 }
 
 /// Live Connection, release, and app state needed to admit a proxy binding.
@@ -353,7 +353,7 @@ fn live_authentication(
         .proxy
         .as_option()
         .ok_or(IngressAdmissionError::ConnectionUnavailable)?;
-    Ok(LiveHttpAuthentication::Anonymous(Box::new(profile.clone())))
+    Ok(LiveHttpAuthentication::NoProviderCredential(Box::new(profile.clone())))
 }
 
 fn verify_configuration(
@@ -666,7 +666,7 @@ fn validate_connection_standing(
     match (&connection.authentication, binding.credential_role.as_option()) {
         (LiveHttpAuthentication::Credentialed(roles), Some(role)) if !role.value.is_empty() && roles.contains(role) => {
         }
-        (LiveHttpAuthentication::Anonymous(profile), None)
+        (LiveHttpAuthentication::NoProviderCredential(profile), None)
             if profile.transport_profile == binding.transport_profile
                 && matches!(terms.holder, Some(connection_grant_terms::Holder::Workload(_))) => {}
         _ => return Err(IngressAdmissionError::ConnectionUnavailable),
@@ -878,7 +878,7 @@ fn enforce_authority_restrictions(
         .as_option()
         .ok_or(IngressAdmissionError::GrantMismatch)?;
     let upstream = binding.upstream.as_option().ok_or(IngressAdmissionError::Internal)?;
-    if let LiveHttpAuthentication::Anonymous(profile) = &connection.authentication {
+    if let LiveHttpAuthentication::NoProviderCredential(profile) = &connection.authentication {
         let destination = validate_destination(profile, binding).map_err(map_restriction_error)?;
         let rules = destination
             .file_import_rules

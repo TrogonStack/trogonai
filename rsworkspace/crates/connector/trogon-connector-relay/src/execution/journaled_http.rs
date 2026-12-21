@@ -85,7 +85,7 @@ impl AdmittedHttpBinding {
             .as_option()
             .map_or(holder != HttpHolder::Files, |role| role.value.is_empty())
         {
-            return Err(AdmissionError::AnonymousBinding.into());
+            return Err(AdmissionError::MissingCredentialRole.into());
         }
         if binding.relay_origin.is_empty() {
             return Err(HttpAdmissionError::MissingRelayOrigin);
@@ -148,7 +148,7 @@ impl AdmittedHttpBinding {
     }
 
     #[must_use]
-    pub fn is_anonymous(&self) -> bool {
+    pub fn is_storage_redirect(&self) -> bool {
         self.holder == HttpHolder::Files && self.binding.credential_role.is_unset()
     }
 
@@ -211,7 +211,7 @@ impl AdmittedHttpBinding {
         }
         if let Some(workload) = invocation.workload_use()
             && workload.purpose == WorkloadPurpose::FileImport
-            && self.is_anonymous() != workload.provider_account.is_none()
+            && self.is_storage_redirect() != workload.provider_account.is_none()
         {
             return Err(AdmissionError::BindingMismatch);
         }

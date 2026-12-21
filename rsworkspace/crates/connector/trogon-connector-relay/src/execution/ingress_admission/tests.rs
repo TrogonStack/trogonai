@@ -46,8 +46,8 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::v1alpha1::{acquisition_purpose, connector_credential_use};
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
-mod anonymous_workload_tests;
 mod signed_request_tests;
+mod storage_redirect_tests;
 mod workload_revalidation_tests;
 
 use super::*;

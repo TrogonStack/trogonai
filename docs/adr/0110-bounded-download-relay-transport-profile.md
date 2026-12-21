@@ -138,14 +138,14 @@ never moves to another origin.
 
 - **Same host.** The caller may re-invoke the relay on the same binding for the
   new path, which is checked against the grant's ceiling again.
-- **Another host.** The caller may follow the hop, in version 1 only a GitHub
-  release asset's storage redirect, only to a host on the release's approved
-  storage list, through a binding that carries no
-  credential role on the separate anonymous connection of the same release,
-  under that binding's own FILE_IMPORT grant ([ADR#0109](./0109-workload-held-connection-grants.md), section 4). The
-  credentialed connection has no anonymous binding, since a credential role is
-  absent only for `Authentication.none`. The credential is dropped, and the hop
-  is still a bounded download under this profile, with its own verdict.
+- **Another host.** Version 1 allows only GitHub release asset redirects to
+  signed storage URLs on the release's approved storage hosts. Files signs
+  a fresh GET under the storage binding's own `FILE_IMPORT` grant
+  ([ADR#0109](./0109-workload-held-connection-grants.md), section 4).
+  The binding belongs to a separate `Authentication.none` connection of the
+  same release and has no credential role. The relay sends no GitHub API
+  credential to storage. The storage request is a bounded download with
+  its own verdict.
 - Anything else fails as `UNSUPPORTED_SOURCE`.
 
 A cross-host `Location` is often a signed, short-lived URL that grants access by
@@ -176,9 +176,9 @@ limit and the same overall deadline.
   `Accept: application/octet-stream`, using the owner and repository name the
   `ProviderFileRef` carries as its locator and resolving a renamed repository by
   `GET /repositories/{repository_id}` ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 2). GitHub answers
-  `302` to signed storage on another host; that hop is anonymous under section
-  5. The asset's published digest, where present, is checked against the
-  verdict ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 8).
+  `302` with a signed storage URL on another host. Files follows the redirect
+  through the relay and checks the asset's published digest, when present,
+  against the verdict ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 8).
 - **GitHub user attachments.** Not in scope. They have no stable API, in
   public or private repositories, and are future work ([ADR#0108](./0108-files-domain-owns-provider-file-import-and-storage.md), section 13),
   which would first need the translator to extract a structured ref.
@@ -215,9 +215,9 @@ API binding.
 ### Hand the caller a signed provider URL and let it fetch directly
 
 Rejected as the general rule. Slack's private file URLs need the credential, so
-they cannot be handed out. Where a provider already issues an anonymous signed
-URL (GitHub's storage hop), section 5 does use it, through an anonymous binding
-and without the credential.
+they cannot be handed out. When GitHub issues a signed storage URL, Files
+still fetches it through the relay using the storage binding, without the
+GitHub API credential.
 
 ### Let the relay follow redirects
 

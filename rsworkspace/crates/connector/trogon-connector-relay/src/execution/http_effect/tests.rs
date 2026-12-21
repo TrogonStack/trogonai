@@ -244,7 +244,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }
 
-fn anonymous_profile(port: u16) -> (AdmittedHttpBinding, ProxyProfile) {
+fn storage_redirect_profile(port: u16) -> (AdmittedHttpBinding, ProxyProfile) {
     let mut proxy = binding(port).binding().clone();
     proxy.credential_role = MessageField::none();
     let rules = HttpRequestRestrictions {
@@ -277,9 +277,9 @@ fn configured_effect(binding: &AdmittedHttpBinding, profile: ProxyProfile) -> Re
 }
 
 #[tokio::test]
-async fn anonymous_download_sends_only_the_approved_request_without_credentials() {
+async fn storage_redirect_download_sends_only_the_approved_request_without_credentials() {
     let (port, captured, server) = serve_capture(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
-    let (binding, profile) = anonymous_profile(port);
+    let (binding, profile) = storage_redirect_profile(port);
     let effect = configured_effect(&binding, profile).unwrap();
     let headers = signed_headers(b"", &[]);
     let response = effect
@@ -306,32 +306,32 @@ async fn anonymous_download_sends_only_the_approved_request_without_credentials(
 }
 
 #[test]
-fn anonymous_destination_requires_explicit_authentication_and_import_rules() {
-    let (anonymous, mut release) = anonymous_profile(9);
+fn storage_redirect_destination_requires_explicit_authentication_and_import_rules() {
+    let (redirect, mut release) = storage_redirect_profile(9);
     let credentialed = binding(9);
     assert!(matches!(
         configured_effect(&credentialed, release.clone()),
         Err(HttpEffectError::Transport(TransportError::DestinationNotAdmitted))
     ));
     assert!(matches!(
-        configured_effect(&anonymous, profile(9, Placement::Bearer(Box::default()))),
+        configured_effect(&redirect, profile(9, Placement::Bearer(Box::default()))),
         Err(HttpEffectError::Transport(TransportError::DestinationNotAdmitted))
     ));
     release.api_destinations[0].file_import_rules = MessageField::none();
     assert!(matches!(
-        configured_effect(&anonymous, release.clone()),
+        configured_effect(&redirect, release.clone()),
         Err(HttpEffectError::Transport(TransportError::RestrictionDenied))
     ));
     release.api_destinations[0].authentication = None;
     assert!(matches!(
-        configured_effect(&anonymous, release),
+        configured_effect(&redirect, release),
         Err(HttpEffectError::Transport(TransportError::DestinationNotAdmitted))
     ));
 }
 
 #[test]
-fn anonymous_requests_reject_other_paths_methods_and_credential_headers() {
-    let (anonymous, mut release) = anonymous_profile(9);
+fn storage_redirect_requests_reject_other_paths_methods_and_credential_headers() {
+    let (redirect, mut release) = storage_redirect_profile(9);
     release.credential_injections.push(CredentialInjection {
         role: role().into(),
         placement: Some(Placement::Header(Box::new(CredentialHeader {
@@ -339,18 +339,18 @@ fn anonymous_requests_reject_other_paths_methods_and_credential_headers() {
             prefix: None,
         }))),
     });
-    let effect = configured_effect(&anonymous, release).unwrap();
+    let effect = configured_effect(&redirect, release).unwrap();
     let headers = signed_headers(b"", &[]);
     for (method, path) in [("GET", "/assets-other"), ("POST", "/assets/file")] {
         assert!(matches!(
-            effect.validate_request(&anonymous, &request(method, path, &headers, b"")),
+            effect.validate_request(&redirect, &request(method, path, &headers, b"")),
             Err(HttpEffectError::Transport(TransportError::RestrictionDenied))
         ));
     }
     for name in ["authorization", "cookie", "X-Api-Key"] {
         let headers = signed_headers(b"", &[(name, "caller")]);
         assert!(matches!(
-            effect.validate_request(&anonymous, &request("GET", "/assets/file", &headers, b"")),
+            effect.validate_request(&redirect, &request("GET", "/assets/file", &headers, b"")),
             Err(HttpEffectError::Transport(TransportError::ForbiddenHeader))
         ));
     }
@@ -361,23 +361,23 @@ fn anonymous_requests_reject_other_paths_methods_and_credential_headers() {
 }
 
 #[tokio::test]
-async fn anonymous_dispatch_rejects_expired_grants_and_credential_mode_mismatches() {
-    let (anonymous, release) = anonymous_profile(9);
-    let anonymous_effect = configured_effect(&anonymous, release).unwrap();
+async fn storage_redirect_dispatch_rejects_expired_grants_and_credential_mode_mismatches() {
+    let (redirect, release) = storage_redirect_profile(9);
+    let storage_redirect_effect = configured_effect(&redirect, release).unwrap();
     let headers = signed_headers(b"", &[]);
     let download = || request("GET", "/assets/file", &headers, b"");
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
         b"fixture".to_vec(),
     )));
     assert!(matches!(
-        anonymous_effect
-            .dispatch(&anonymous, download(), Some(&credential))
+        storage_redirect_effect
+            .dispatch(&redirect, download(), Some(&credential))
             .await,
         Err(HttpEffectError::AuthorityMismatch)
     ));
     assert!(matches!(
-        anonymous_effect
-            .dispatch(&anonymous.with_grant_expiry(1), download(), None)
+        storage_redirect_effect
+            .dispatch(&redirect.with_grant_expiry(1), download(), None)
             .await,
         Err(HttpEffectError::DeadlineExceeded)
     ));

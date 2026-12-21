@@ -46,7 +46,7 @@ where
         binding: &AdmittedHttpBinding,
         invocation: &AdmittedInvocation,
     ) -> Result<Option<VerifiedCredential>, BrokerOnlyAcquisitionError<P::Error>> {
-        if binding.is_anonymous() {
+        if binding.is_storage_redirect() {
             return Ok(None);
         }
         self.acquire(invocation).await.map(Some)
@@ -60,7 +60,7 @@ where
             && workload.purpose == WorkloadPurpose::FileImport
             && workload.provider_account.is_none()
         {
-            return Err(AdmissionError::AnonymousBinding.into());
+            return Err(AdmissionError::MissingCredentialRole.into());
         }
         let request = invocation.to_request();
         match self

@@ -2,6 +2,7 @@
 
 mod stream_deadlines_tests;
 mod anonymous_tests;
+mod storage_redirect_tests;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;

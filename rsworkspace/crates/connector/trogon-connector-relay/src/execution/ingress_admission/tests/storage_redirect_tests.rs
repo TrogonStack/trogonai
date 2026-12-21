@@ -6,7 +6,7 @@ use super::signed_request_tests::{request, sign};
 use super::*;
 use crate::{DeciderJournal, HttpAdmission, RelayFetch};
 
-fn anonymous_terms(grant: &ConnectionGrantRef, key: &AttestedConfirmationKey) -> ConnectionGrantTerms {
+fn storage_redirect_terms(grant: &ConnectionGrantRef, key: &AttestedConfirmationKey) -> ConnectionGrantTerms {
     let mut terms = workload_terms(grant, key);
     let binding = terms.proxy_binding.as_option_mut().unwrap();
     binding.credential_role = MessageField::none();
@@ -29,7 +29,7 @@ fn anonymous_terms(grant: &ConnectionGrantRef, key: &AttestedConfirmationKey) ->
 }
 
 fn storage_profile() -> ProxyProfile {
-    let terms = anonymous_terms(&workload_grant_ref("grant-storage"), &attested_key(41));
+    let terms = storage_redirect_terms(&workload_grant_ref("grant-storage"), &attested_key(41));
     let binding = terms.proxy_binding.as_option().unwrap();
     ProxyProfile {
         transport_profile: binding.transport_profile,
@@ -44,9 +44,9 @@ fn storage_profile() -> ProxyProfile {
     }
 }
 
-fn anonymous_live_connection() -> LiveConnection {
+fn storage_redirect_live_connection() -> LiveConnection {
     LiveConnection {
-        authentication: LiveHttpAuthentication::Anonymous(Box::new(storage_profile())),
+        authentication: LiveHttpAuthentication::NoProviderCredential(Box::new(storage_profile())),
         ..live_connection()
     }
 }
@@ -86,7 +86,7 @@ fn none_requires_an_explicit_release_method_and_no_account_or_bindings() {
     });
     assert!(matches!(
         live_authentication(&configuration, &empty, Some(&definition)).unwrap(),
-        LiveHttpAuthentication::Anonymous(_)
+        LiveHttpAuthentication::NoProviderCredential(_)
     ));
     assert!(live_authentication(&configuration, &empty, Some(&ConnectorDefinition::default())).is_err());
     for record in [
@@ -118,7 +118,7 @@ async fn roleless_grants_refuse_session_accounts_and_empty_role_names() {
     let grant = workload_grant_ref("grant-storage");
     let key = attested_key(41);
     let mut signed = workload_request_context(&grant);
-    let mut storage = anonymous_terms(&grant, &key);
+    let mut storage = storage_redirect_terms(&grant, &key);
     assert_eq!(
         resolver(&grant, storage.clone(), &key)
             .resolve(&signed)
@@ -142,10 +142,10 @@ async fn roleless_grants_refuse_session_accounts_and_empty_role_names() {
 }
 
 #[tokio::test]
-async fn anonymous_import_admits_audits_and_revalidates_only_the_pinned_connection() {
+async fn storage_redirect_import_admits_audits_and_revalidates_only_the_pinned_connection() {
     let grant = workload_grant_ref("grant-storage");
     let key = attested_key(41);
-    let terms = anonymous_terms(&grant, &key);
+    let terms = storage_redirect_terms(&grant, &key);
     let relay = HttpAdmission::with_resolver(
         DeciderJournal::new(InMemoryStore::new()),
         TENANT,
@@ -169,7 +169,7 @@ async fn anonymous_import_admits_audits_and_revalidates_only_the_pinned_connecti
     let signed = sign(&fetch, 41);
     let claimed = relay.admit(&request(&signed), 7).await.unwrap();
     let binding = claimed.binding();
-    assert!(binding.is_anonymous());
+    assert!(binding.is_storage_redirect());
     assert!(claimed.provider_account().is_none());
     let invocation = claimed.invocation_id();
     let uri = signed.url();
@@ -188,7 +188,7 @@ async fn anonymous_import_admits_audits_and_revalidates_only_the_pinned_connecti
             audit.clone(),
         )
     };
-    let valid = admission_for(anonymous_live_connection(), workload_permit_policy());
+    let valid = admission_for(storage_redirect_live_connection(), workload_permit_policy());
     let accepted = valid.admit(context).await.unwrap();
     let workload = accepted.workload_use().unwrap();
     assert_eq!(workload.provider_account, None);
@@ -229,12 +229,12 @@ async fn anonymous_import_admits_audits_and_revalidates_only_the_pinned_connecti
         admission_for(credentialed, workload_permit_policy()),
         admission_for(
             LiveConnection {
-                authentication: LiveHttpAuthentication::Anonymous(Box::new(narrowed)),
+                authentication: LiveHttpAuthentication::NoProviderCredential(Box::new(narrowed)),
                 ..live_connection()
             },
             workload_permit_policy(),
         ),
-        admission_for(anonymous_live_connection(), under_project_permit_policy()),
+        admission_for(storage_redirect_live_connection(), under_project_permit_policy()),
     ] {
         assert!(denied.admit(context).await.is_err());
         assert!(denied.revalidate(pinned.clone()).await.is_err());

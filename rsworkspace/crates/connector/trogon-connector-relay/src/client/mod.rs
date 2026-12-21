@@ -21,12 +21,17 @@
 //!    provider response has `Trogon-Connection-Response: upstream`.
 //!
 //! For a FILE_IMPORT fetch, set `file_import_id` and, on a credentialed
-//! hop, `provider_account`. For a GitHub release asset redirect, resolve the
-//! separate `Authentication.none` connection in the same custody project and
-//! connector release. Match the redirect to an approved storage binding and
-//! path. Sign a fresh GET under that binding's FILE_IMPORT grant with the
-//! same import ID, a new invocation ID and no provider account. Never forward
-//! the first request's headers to storage.
+//! hop, `provider_account`.
+//!
+//! # Redirects to signed storage URLs
+//!
+//! GitHub can redirect a release asset download to a signed storage URL.
+//! Resolve the separate `Authentication.none` connection in the same custody
+//! project and connector release. Match the URL to an approved storage host
+//! and path. Use the URL's path and query to sign a fresh GET to the relay
+//! under the storage binding's FILE_IMPORT grant. Keep the import ID, use a
+//! new invocation ID and omit the provider account. Never forward the first
+//! request's headers. The relay adds no provider credential to the storage GET.
 
 mod constants;
 mod signing;

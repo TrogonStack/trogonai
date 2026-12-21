@@ -511,7 +511,7 @@ impl HttpEffect {
         invocation: &InvocationId,
     ) -> Result<HttpEffectResponse, HttpEffectError> {
         let prepared = self.prepare_request(binding, &request)?;
-        let (prepared, secrets) = match (binding.is_anonymous(), credential) {
+        let (prepared, secrets) = match (binding.is_storage_redirect(), credential) {
             (true, None) => (prepared, InjectedSecret { values: Vec::new() }),
             (false, Some(credential)) => self.inject_credential(binding, &prepared, credential)?,
             _ => return Err(HttpEffectError::AuthorityMismatch),
