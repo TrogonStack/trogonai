@@ -170,13 +170,82 @@ describe('IssueDetail', () => {
         dismissIssueSuggestion,
       }),
     );
-    expect(await screen.findByText('Add label alpha')).toBeInTheDocument();
+    expect(await screen.findByText('Add label · alpha')).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]!);
     await userEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[1]!);
     await waitFor(() => expect(approveIssueSuggestion).toHaveBeenCalled());
     await waitFor(() => expect(dismissIssueSuggestion).toHaveBeenCalled());
     expect((approveIssueSuggestion.mock.calls[0] as unknown[])[0]).toMatchObject({ id: 'a', issueId: 'iss-7' });
     expect((dismissIssueSuggestion.mock.calls[0] as unknown[])[0]).toMatchObject({ id: 'b' });
+  });
+
+  it('shows who proposed and reviewed each suggestion, and says when there are none', async () => {
+    const reviewed = create(board.IssueSuggestionSchema, {
+      id: 's1',
+      issueId: 'iss-7',
+      state: 'approved',
+      actorId: 'ada',
+      confidence: 'HIGH',
+      rationale: 'Release triage',
+      resolvedBy: 'lin',
+      action: {
+        change: {
+          case: 'addField',
+          value: { name: 'Areas', value: { value: { case: 'multiSelect', value: { values: ['api', 'ui'] } } } },
+        },
+      },
+    });
+    const listIssueSuggestions = vi.fn(async () =>
+      create(board.IssueSuggestionPageSchema, { suggestions: [reviewed] }),
+    );
+    renderWithClient(<IssueDetail {...props} />, client({ listIssueSuggestions }));
+    const section = await screen.findByRole('region', { name: 'Suggestions' });
+    expect(await within(section).findByText('Set field · Areas = api, ui')).toBeInTheDocument();
+    expect(within(section).getByText('ada · approved · HIGH')).toBeInTheDocument();
+    expect(within(section).getByText('Release triage')).toBeInTheDocument();
+    expect(within(section).getByText('Reviewed by lin')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('says when an issue has no suggestions', async () => {
+    renderWithClient(<IssueDetail {...props} />, client());
+    const section = await screen.findByRole('region', { name: 'Suggestions' });
+    expect(await within(section).findByText('No suggestions yet.')).toBeInTheDocument();
+  });
+
+  it('proposes a typed field value with a confidence, and a close with the default reason', async () => {
+    const proposeIssueSuggestion = vi.fn(async () => create(board.IssueSuggestionSchema, {}));
+    renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+    const form = await screen.findByRole('form', { name: 'Propose suggestion' });
+    await userEvent.selectOptions(within(form).getByLabelText('Suggested change'), 'addField');
+    await userEvent.type(within(form).getByLabelText('Field name'), 'Size');
+    await userEvent.selectOptions(within(form).getByLabelText('Field type'), 'number');
+    await userEvent.type(within(form).getByLabelText('Field value'), '3.5');
+    await userEvent.type(within(form).getByLabelText('Rationale'), 'Estimated');
+    await userEvent.selectOptions(within(form).getByLabelText('Confidence'), 'HIGH');
+    await userEvent.click(within(form).getByRole('button', { name: 'Propose suggestion' }));
+    await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalledTimes(1));
+    const first = (proposeIssueSuggestion.mock.calls[0] as unknown[])[0] as board.ProposeIssueSuggestionRequest;
+    expect(first.action?.change).toEqual({
+      case: 'addField',
+      value: expect.objectContaining({
+        name: 'Size',
+        value: expect.objectContaining({ value: { case: 'number', value: 3.5 } }),
+      }),
+    });
+    expect(first).toMatchObject({ rationale: 'Estimated', confidence: 'HIGH' });
+    await waitFor(() => expect(within(form).getByLabelText('Field name')).toHaveValue(''));
+
+    await userEvent.selectOptions(within(form).getByLabelText('Suggested change'), 'closeIssue');
+    await userEvent.click(within(form).getByRole('button', { name: 'Propose suggestion' }));
+    await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalledTimes(2));
+    const close = (proposeIssueSuggestion.mock.calls[1] as unknown[])[0] as board.ProposeIssueSuggestionRequest;
+    expect(close.action?.change).toEqual({ case: 'closeIssue', value: 'completed' });
+    expect(close.confidence).toBeUndefined();
+    await userEvent.click(within(form).getByRole('button', { name: 'Propose suggestion' }));
+    await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalledTimes(3));
+    const again = (proposeIssueSuggestion.mock.calls[2] as unknown[])[0] as board.ProposeIssueSuggestionRequest;
+    expect(again.idempotencyKey).not.toBe(close.idempotencyKey);
   });
 
   it('transfers an open issue with a stable key and opens the destination', async () => {
@@ -222,6 +291,36 @@ describe('IssueDetail', () => {
     expect(request.sourceRevision).toBe(3n);
     expect(request.draft?.idempotencyKey).toBeTruthy();
     await waitFor(() => expect(onOpenIssue).toHaveBeenCalledWith('brd', 'iss-11'));
+  });
+
+  it('prepares a clone for the destination channel and drops the proposal when the destination changes', async () => {
+    const prepareIssueClone = vi.fn(async () =>
+      create(board.CloneIssueRequestSchema, {
+        boardId: 'brd',
+        issueId: 'iss-7',
+        sourceRevision: 3n,
+        draft: { boardId: 'other', title: 'Copy of Seven', channel: 'ops' },
+      }),
+    );
+    renderWithClient(<IssueDetail {...props} />, client({ prepareIssueClone }));
+    expect(await screen.findByLabelText('Destination channel')).toHaveValue('general');
+    await userEvent.clear(screen.getByLabelText('Destination channel'));
+    await userEvent.type(screen.getByLabelText('Destination channel'), 'ops');
+    const clone = screen.getByRole('region', { name: 'Clone issue' });
+    await userEvent.clear(within(clone).getByLabelText('Destination board'));
+    await userEvent.type(within(clone).getByLabelText('Destination board'), 'other');
+    await userEvent.click(screen.getByRole('button', { name: 'Prepare clone' }));
+    expect(await screen.findByRole('form', { name: 'Issue draft' })).toBeInTheDocument();
+    expect(prepareIssueClone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        boardId: 'brd',
+        issueId: 'iss-7',
+        destinationBoardId: 'other',
+        destinationChannel: 'ops',
+      }),
+    );
+    await userEvent.type(within(clone).getByLabelText('Destination board'), '2');
+    expect(screen.queryByRole('form', { name: 'Issue draft' })).not.toBeInTheDocument();
   });
 
   it('queues the issue for a worker with a stable key', async () => {
