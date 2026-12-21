@@ -71,7 +71,7 @@ async fn teardown_marks(cleanup_fails: bool) -> Result<(Vec<bool>, bool, bool), 
     };
     let (mut provider, lease) = provider_with(&api, server.client().await, Arc::new(engine)).await?;
     provider.tearing_down = Arc::clone(&tearing_down);
-    let result = provider.teardown_container(&lease, "command-fixture", None).await;
+    let result = provider.cancel_locked(&lease).await;
     let still_marked = tearing_down.lock().await.contains("command-fixture");
     api.shutdown().await?;
     let marks = marked_at_kill
@@ -205,6 +205,32 @@ async fn a_deferred_cleanup_holds_the_lease_until_its_sidecar_stops() -> TestRes
     );
     assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
     assert!(released, "the cleanup kept the lease");
+    Ok(())
+}
+
+/// An exact-ID removal event can confirm a teardown while its inspection hangs.
+/// The mark must still stay until the caller retires the lease.
+#[tokio::test]
+async fn an_event_confirmed_teardown_keeps_its_mark_until_the_lease_is_retired() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    api.remote.stop_answers.store(0, Ordering::SeqCst);
+    *locked(&api.remote.removal_event_id) = Some("command-fixture".into());
+    let (provider, lease) = stopped_but_present(&api, server.client().await).await?;
+    let teardown = tokio::time::timeout(
+        Duration::from_secs(5),
+        provider.teardown_container_with(&lease, "command-fixture", None, Removal::Confirm),
+    )
+    .await;
+    let held = provider.active.lock().await.contains_key(lease.as_str());
+    let marked = provider.tearing_down.lock().await.contains("command-fixture");
+    api.shutdown().await?;
+    assert!(matches!(teardown, Ok(Ok(()))), "{teardown:?}");
+    assert!(held, "the teardown retired the lease");
+    assert!(
+        marked,
+        "the exit watcher could report an intentional teardown as a crash before the lease was retired"
+    );
     Ok(())
 }
 
