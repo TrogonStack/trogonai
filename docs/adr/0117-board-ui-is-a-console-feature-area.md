@@ -136,27 +136,40 @@ upgrading) is the one non-Connect path; the Console server forwards that
 upgrade on the same allowlist rules, and the panel keeps no credential in
 page code.
 
-### 3. One OIDC issuer, a Board-audience credential minted by the gateway
+### 3. The Console owns browser sign-in, and Board accepts the Console's token
 
 The operator signs in once, to the Console, with the flow ADR#0018 section 2
-already requires. Board is not asked to trust a Console session. Instead:
+already requires. The Console owns OIDC browser sign-in. Board's own browser
+sign-in (`board.signIn`) stays in the Board gateway for the bundled page and
+for deployments that still use it, but the Console is the sign-in an operator
+meets.
 
 - The Console and Board are configured against the same OIDC issuer, and the
   Board's `board.tenant` is the tenant the Console signs the operator into.
   Deployment tooling checks that the two issuers match; a mismatch fails the
   deploy rather than producing an operator who is signed in and unauthorized.
-- The Console server obtains a credential whose audience is
-  `board.oidc.audience`, either by requesting that audience (resource) at the
-  authorization step so one sign-in yields it, or by exchanging the Console
-  session's token for it where the issuer supports token exchange. The
-  Console server holds it server-side and sends it as `Authorization: Bearer`
-  to the Board gateway on forwarded requests. ADR#0018 prohibits bearer headers
-  minted by page code; a header set by the gateway process is the gateway
-  acting as the credential holder and does not violate it.
-- Board verifies that credential exactly as it verifies any other bearer
-  credential today, so Board's caller identity, tenant membership, and SpiceDB
-  authorization are unchanged and a person keeps the same Board identity
+- The Console's relay keeps the verified ID token of the signed-in person
+  beside the session it created, for the life of that session only. The token
+  is never written to the page, a cookie, or a log. The Console server asks
+  the relay for it over loopback with only the browser's session cookie and
+  the Console origin, and sends it as `Authorization: Bearer` to the Board
+  gateway on forwarded requests. The relay path that releases the token is on
+  no browser allowlist. ADR#0018 prohibits bearer headers minted by page code;
+  a header set by the Console server is the server acting as the credential
+  holder and does not violate it.
+- Board accepts that token because it is configured to accept the Console
+  client's audience. `BOARD_OIDC_AUDIENCE` stays the primary audience, and
+  `BOARD_OIDC_ACCEPTED_AUDIENCES` (Helm `board.oidc.acceptedAudiences`) lists
+  further ones, such as the Console's OIDC client id. Board verifies the
+  signature, issuer, audience, subject and expiry exactly as it does for any
+  other bearer credential, so Board's caller identity, tenant membership, and
+  SpiceDB authorization are unchanged. Caller identity derives from the issuer
+  and subject, not the audience, so a person keeps the same Board identity
   whether they arrive through the Console or through a CLI or SDK.
+- A signed-out or expired session answers the Board call with 401 and the
+  `sign-in-required` state. Token exchange is not used: it needs issuer
+  support that is not universal, and the ID token the Console already holds
+  carries everything Board verifies.
 
 In trusted-proxy mode
 ([pull request 3849](https://github.com/TrogonStack/trogonai/pull/3849)) the
@@ -194,9 +207,12 @@ decision, not an implicit survival of this code.
 
 ### 5. Hostname and deployment
 
-The operator opens one hostname, the Console's, and reaches Board at a path
-within it (for example `/boards/...` as a Console route; Board API paths are
-forwarded and not user-visible). The Board gateway is no longer exposed to
+The operator opens one hostname, the Console's, and reaches Board under
+`/boards/...`. The production Console server serves the routed Console app for
+every client-side route, falling back to the app document for paths that are
+not files, APIs or reserved prefixes, so `/boards/...` and `/provider-settings`
+are routes of the same app. Board API paths are forwarded and not
+user-visible. The Board gateway is no longer exposed to
 browsers directly, so its ingress, its public URL, and its OIDC client
 registration for browser redirects can be retired after parity. The Console
 workload gains the Board gateway as an internal upstream and the issuer and
