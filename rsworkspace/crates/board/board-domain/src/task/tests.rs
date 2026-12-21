@@ -245,13 +245,11 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
             option_id: "allow-once".into(),
             label: "Allow once".into(),
             kind: "allow_once".into(),
-            ..Default::default()
         },
         v1::TaskPermissionOption {
             option_id: "reject-once".into(),
             label: "Reject once".into(),
             kind: "reject_once".into(),
-            ..Default::default()
         },
     ];
     apply(
@@ -426,7 +424,6 @@ fn permission_answer_after_lease_expiry_is_stale() {
                 option_id: "allow".into(),
                 label: "Allow".into(),
                 kind: "allow_once".into(),
-                ..Default::default()
             }],
         },
         "worker",
