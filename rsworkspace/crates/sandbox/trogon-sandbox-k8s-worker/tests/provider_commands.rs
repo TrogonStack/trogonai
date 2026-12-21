@@ -283,6 +283,43 @@ async fn a_held_command_can_be_killed() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_kill_scan_with_survivors_is_denied_not_not_found() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-survivors");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    world.cluster.script(ExecScript::new("environ").stdout(b"42 1234\n"));
+    world.cluster.script(ExecScript::new("run-held").hold());
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+
+    let killed = world
+        .provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    assert!(
+        matches!(killed, Some(KillCommandResponse::Denied(_))),
+        "a survivor must be an explicit unconfirmed kill, got {killed:?}"
+    );
+    let stopped = world
+        .provider
+        .stop_command_for_lease(&lease, &execution, Duration::ZERO)
+        .await;
+    assert!(
+        matches!(stopped, Some(StopCommandResponse::Denied(_))),
+        "a survivor must deny a stop, got {stopped:?}"
+    );
+    world.cluster.release();
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_signal_without_a_marker_is_retried_until_the_command_ends() -> TestResult {
     let world = World::start().await?;
     let lease = lease_id("lease-retry");

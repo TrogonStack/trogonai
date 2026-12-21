@@ -288,11 +288,11 @@ impl DockerWorkerProvider {
                 if family.is_empty() {
                     return Ok(true);
                 }
-                let alive = Self::probe_family(&self.docker, &container_id, &family)
+                let discovered = Self::discover_family(&self.docker, &container_id, execution_id, &family)
                     .await
                     .map_err(|error| format!("cannot confirm command process tree ended: {error}"))?;
-                Self::record_family(&self.executions, execution_id, alive.clone()).await;
-                if alive.is_empty() {
+                let current = Self::commit_family(&self.executions, execution_id, &family, discovered).await;
+                if current.is_empty() {
                     return Ok(true);
                 }
             }
@@ -304,31 +304,58 @@ impl DockerWorkerProvider {
         }
     }
 
-    async fn record_family(
+    /// Replaces only the identities `checked` covers, preserving any identity a
+    /// concurrent scan discovered, and adds the survivors this scan observed.
+    /// Returns the resulting family, so a decision can be based on current
+    /// evidence rather than only on the survivor list this caller saw.
+    async fn commit_family(
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
-        members: Vec<FamilyMember>,
-    ) {
-        if let Some(state) = executions.lock().await.get_mut(execution_id) {
-            state.set_family(members);
+        checked: &[FamilyMember],
+        survivors: Vec<FamilyMember>,
+    ) -> Vec<FamilyMember> {
+        let mut executions = executions.lock().await;
+        let Some(state) = executions.get_mut(execution_id) else {
+            return Vec::new();
+        };
+        let mut current: Vec<_> = state
+            .family()
+            .iter()
+            .copied()
+            .filter(|member| !checked.contains(member))
+            .collect();
+        for survivor in survivors {
+            if !current.contains(&survivor) {
+                current.push(survivor);
+            }
         }
+        state.set_family(current.clone());
+        current
     }
 
-    async fn probe_family(
+    /// Discovers the execution's live family without signaling it, using the
+    /// same marker and parent walk as the signal script but `kill -0` for
+    /// existence checks. The result includes descendants a previous scan never
+    /// recorded, so a stop's grace period does not mistake old identities
+    /// disappearing for the whole tree ending.
+    async fn discover_family(
         docker: &Docker,
         container_id: &str,
-        members: &[FamilyMember],
+        execution_id: &ExecutionId,
+        tracked: &[FamilyMember],
     ) -> anyhow::Result<Vec<FamilyMember>> {
-        if members.is_empty() {
+        if tracked.is_empty() {
             return Ok(Vec::new());
         }
         let mut script = vec![
             "sh".to_string(),
             "-c".to_string(),
-            FAMILY_ALIVE_SCRIPT.to_string(),
+            SIGNAL_BY_MARKER_SCRIPT.to_string(),
             "sh".to_string(),
+            format!("{EXECUTION_ID_ENV}={execution_id}"),
+            "0".to_string(),
         ];
-        script.extend(members.iter().map(|member| member.token()));
+        script.extend(tracked.iter().map(|member| member.token()));
         let output = Self::exec_collect(
             docker,
             container_id,
@@ -342,10 +369,11 @@ impl DockerWorkerProvider {
             OutputRetention::Buffer,
         )
         .await?;
-        if output.exit_code != 0 {
-            anyhow::bail!("family probe exited {}", output.exit_code);
+        if output.exit_code != 0 && output.exit_code != 1 {
+            anyhow::bail!("family discovery exited {}", output.exit_code);
         }
-        parse_family_output(&output.stdout).map_err(|error| anyhow::anyhow!("family probe output is invalid: {error}"))
+        parse_family_output(&output.stdout)
+            .map_err(|error| anyhow::anyhow!("family discovery output is invalid: {error}"))
     }
 
     /// Ends a detached command gracefully: SIGTERM, then SIGKILL when it is
@@ -612,18 +640,31 @@ impl DockerWorkerProvider {
             let failure = match scan {
                 Ok(output) => match classify_signal_scan(signal, output.exit_code, &output.stdout) {
                     SignalScan::Signaled { survivors } => {
-                        Self::record_family(executions, execution_id, survivors).await;
+                        let current = Self::commit_family(executions, execution_id, &tracked, survivors).await;
+                        if signal == UnixSignal::Kill && !current.is_empty() {
+                            let message = format!("{} process(es) of the command remain after SIGKILL", current.len());
+                            warn!(exec_id, message, "could not signal exec");
+                            return SignalOutcome::Uncertain(message);
+                        }
                         return SignalOutcome::Signaled;
                     }
                     SignalScan::Nothing => {
-                        Self::record_family(executions, execution_id, Vec::new()).await;
+                        let current = Self::commit_family(executions, execution_id, &tracked, Vec::new()).await;
+                        if !current.is_empty() {
+                            let message = format!(
+                                "{} process(es) of the command were discovered while scanning",
+                                current.len()
+                            );
+                            warn!(exec_id, message, "could not signal exec");
+                            return SignalOutcome::Uncertain(message);
+                        }
                         None
                     }
                     SignalScan::Unconfirmed { message, survivors } => {
-                        // Only replace known survivors when the scan actually named
-                        // some; a failed parse proves nothing about the tracked family.
+                        // A failed parse proves nothing about the tracked family; keep
+                        // it as is. A scan that named survivors still updates them.
                         if !survivors.is_empty() {
-                            Self::record_family(executions, execution_id, survivors).await;
+                            Self::commit_family(executions, execution_id, &tracked, survivors).await;
                         }
                         warn!(exec_id, message, "could not signal exec");
                         return SignalOutcome::Uncertain(message);
@@ -631,11 +672,17 @@ impl DockerWorkerProvider {
                 },
                 Err(error) => Some(format!("signal command failed: {error}")),
             };
-            if let Some(message) = &failure
-                && !tracked.is_empty()
-            {
-                warn!(exec_id, message, "could not signal exec");
-                return SignalOutcome::Uncertain(message.clone());
+            if let Some(message) = &failure {
+                let current = executions
+                    .lock()
+                    .await
+                    .get(execution_id)
+                    .map(|state| state.family().to_vec())
+                    .unwrap_or_default();
+                if !current.is_empty() {
+                    warn!(exec_id, message, "could not signal exec");
+                    return SignalOutcome::Uncertain(message.clone());
+                }
             }
             match docker.bounded_inspect_exec(exec_id).await {
                 Ok(inspect) => {
@@ -782,3 +829,6 @@ impl DockerWorkerProvider {
             .retain(|_, launch| launch.lease_id != *lease_id);
     }
 }
+
+#[cfg(test)]
+mod tests;

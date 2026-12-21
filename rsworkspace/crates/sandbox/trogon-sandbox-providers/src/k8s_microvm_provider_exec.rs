@@ -4,11 +4,32 @@ use trogon_sandbox_protocol::{DEFAULT_MAX_OUTPUT_BYTES, SIGNAL_BY_MARKER_SCRIPT}
 use crate::k8s_ops::constants::WORKSPACE_PATH;
 use crate::{InteractivePodExec, K8sMicroVmProvider, K8sProviderError, PodExecOutput, TtyPodExec};
 
-/// Whether a marker signal scan confirmed its result. Exit 0 means at least
-/// one process was signaled; a `KILL` scan that printed any surviving process
-/// is not confirmed termination.
-pub(crate) fn marker_signal_confirmed(signal: UnixSignal, exit_code: i32, stdout: &[u8]) -> bool {
-    exit_code == 0 && (signal != UnixSignal::Kill || stdout.iter().all(u8::is_ascii_whitespace))
+/// What a marker signal scan found.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum MarkerSignalOutcome {
+    /// At least one process was signaled, and a `KILL` scan reported no survivor.
+    Confirmed,
+    /// No process carried the marker or a tracked identity.
+    NoMatch,
+    /// A `KILL` scan reported at least one survivor.
+    Survivors,
+    /// The scan itself failed or timed out.
+    Failed,
+}
+
+/// Maps a marker signal scan's exit code and survivor list to an outcome.
+pub(crate) fn marker_signal_outcome(signal: UnixSignal, exit_code: i32, stdout: &[u8]) -> MarkerSignalOutcome {
+    if exit_code == 0 {
+        if signal == UnixSignal::Kill && !stdout.iter().all(u8::is_ascii_whitespace) {
+            MarkerSignalOutcome::Survivors
+        } else {
+            MarkerSignalOutcome::Confirmed
+        }
+    } else if exit_code == 1 {
+        MarkerSignalOutcome::NoMatch
+    } else {
+        MarkerSignalOutcome::Failed
+    }
 }
 
 impl K8sMicroVmProvider {
@@ -102,7 +123,10 @@ impl K8sMicroVmProvider {
         match tokio::time::timeout(timeout, &mut completion).await {
             Ok(result) => result,
             Err(_) => {
-                if !self.signal_exec_by_marker(pod_name, marker, UnixSignal::Kill).await {
+                if !matches!(
+                    self.signal_exec_by_marker(pod_name, marker, UnixSignal::Kill).await,
+                    MarkerSignalOutcome::Confirmed
+                ) {
                     return Err(K8sProviderError::TerminationUnconfirmed {
                         marker: marker.to_string(),
                     });
@@ -123,9 +147,9 @@ impl K8sMicroVmProvider {
     }
 
     /// Signals every process in the pod whose environment carries `marker`
-    /// (`KEY=VALUE`). Returns whether the signal scan confirmed its result: at
-    /// least one process was signaled, and a `KILL` scan reported no survivor.
-    pub async fn signal_exec_by_marker(&self, pod_name: &str, marker: &str, signal: UnixSignal) -> bool {
+    /// (`KEY=VALUE`). Returns what the scan found: a confirmed signal, no
+    /// match, a `KILL` scan with survivors, or a failed scan.
+    pub async fn signal_exec_by_marker(&self, pod_name: &str, marker: &str, signal: UnixSignal) -> MarkerSignalOutcome {
         let script = vec![
             "sh".to_string(),
             "-c".to_string(),
@@ -135,14 +159,14 @@ impl K8sMicroVmProvider {
             signal.as_str().to_string(),
         ];
         match tokio::time::timeout(std::time::Duration::from_secs(10), self.exec_in_pod(pod_name, script)).await {
-            Ok(Ok(output)) => marker_signal_confirmed(signal, output.exit_code, &output.stdout),
+            Ok(Ok(output)) => marker_signal_outcome(signal, output.exit_code, &output.stdout),
             Ok(Err(error)) => {
                 tracing::warn!(pod = pod_name, error = %error, "signaling exec by marker failed");
-                false
+                MarkerSignalOutcome::Failed
             }
             Err(_) => {
                 tracing::warn!(pod = pod_name, "signaling exec by marker timed out");
-                false
+                MarkerSignalOutcome::Failed
             }
         }
     }

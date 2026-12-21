@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::k8s_microvm_provider_exec::marker_signal_confirmed;
+use crate::k8s_microvm_provider_exec::{MarkerSignalOutcome, marker_signal_outcome};
 
 async fn deadline_requires_confirmed_signal_or_an_explicit_error(signal_hangs: bool) -> TestResult {
     let mock = MockK8sOps::new(vec![]);
@@ -133,9 +133,10 @@ async fn accepted_marker_signal_requires_native_completion_before_timeout_succes
 async fn signal_by_marker_reports_whether_a_process_matched() -> TestResult {
     let mock = MockK8sOps::new(vec![]);
     let p = provider(mock.clone());
-    assert!(
+    assert_eq!(
         p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Term)
-            .await
+            .await,
+        MarkerSignalOutcome::Confirmed
     );
     assert_eq!(
         mock.exec_calls.locked()[0][5],
@@ -147,11 +148,26 @@ async fn signal_by_marker_reports_whether_a_process_matched() -> TestResult {
 
 #[test]
 fn a_kill_with_a_survivor_is_not_confirmed() {
-    assert!(marker_signal_confirmed(UnixSignal::Kill, 0, b""));
-    assert!(!marker_signal_confirmed(UnixSignal::Kill, 0, b"42 1234\n"));
-    assert!(!marker_signal_confirmed(UnixSignal::Kill, 3, b"42 1234\n"));
-    assert!(marker_signal_confirmed(UnixSignal::Term, 0, b"42 1234\n"));
-    assert!(!marker_signal_confirmed(UnixSignal::Term, 3, b""));
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 0, b""),
+        MarkerSignalOutcome::Confirmed
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 0, b"42 1234\n"),
+        MarkerSignalOutcome::Survivors
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 3, b"42 1234\n"),
+        MarkerSignalOutcome::Failed
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Term, 0, b"42 1234\n"),
+        MarkerSignalOutcome::Confirmed
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Term, 3, b""),
+        MarkerSignalOutcome::Failed
+    );
 }
 
 #[tokio::test]
@@ -163,13 +179,15 @@ async fn a_kill_with_a_survivor_is_not_confirmed_by_signal_exec_by_marker() -> T
         ..Default::default()
     });
     let p = provider(mock);
-    assert!(
-        !p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Kill)
-            .await
+    assert_eq!(
+        p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Kill)
+            .await,
+        MarkerSignalOutcome::Survivors
     );
-    assert!(
+    assert_eq!(
         p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Term)
-            .await
+            .await,
+        MarkerSignalOutcome::Confirmed
     );
     Ok(())
 }

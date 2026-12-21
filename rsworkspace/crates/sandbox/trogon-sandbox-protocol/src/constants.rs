@@ -127,20 +127,22 @@ pub(crate) const TIMED_OUT_REPLY: &str = "timeout";
 /// identities are processes a previous scan saw alive, kept so a survivor can
 /// still be found after it was reparented and its environment no longer carries
 /// the marker. A process is only matched by an identity whose `/proc` start time
-/// still agrees, so PID reuse cannot signal an unrelated command.
+/// still agrees immediately before it is signaled, so PID reuse cannot signal an
+/// unrelated command.
 ///
 /// It exits 0 when at least one process was signaled, 1 when nothing matched,
-/// and 3 when a live process could not be signaled. Every process still alive
-/// at the end is printed as `PID START` on stdout, one per line. Children
-/// inherit the marker, so the scan starts from the command's tree; the parent
-/// walk covers descendants that cleared it, and repeated passes catch children
-/// forked while the scan runs, including from a signal handler. A `KILL` scan
-/// waits briefly for the family to disappear; a survivor left after that is
-/// reported on stdout so the caller can refuse to claim termination.
+/// and 3 when a live process could not be signaled or discovery did not finish.
+/// Every process still alive at the end is printed as `PID START` on stdout, one
+/// per line. Children inherit the marker, so the scan starts from the command's
+/// tree; the parent walk covers descendants that cleared it. A `KILL` scan first
+/// stops the family and rediscovers it until no new member appears, so a parent
+/// cannot fork between the walk and its `SIGKILL`; repeated passes then catch
+/// children forked while a `TERM` scan runs, including from a signal handler.
 pub const SIGNAL_BY_MARKER_SCRIPT: &str = r#"marker="$1"; sig="$2"; self=$$; shift 2; known="$*"; found=1; failed=0; pass=0; signaled=" "; alive=""; max_passes=5
 [ "$sig" = "KILL" ] && max_passes=20
-while [ "$pass" -lt "$max_passes" ]; do
-  family=" "; new_this_pass=0
+
+find_family() {
+  family=" "; new_family=0
   for token in $known; do
     pid=${token%%:*}; start=${token##*:}
     [ "$pid" = "$self" ] && continue
@@ -183,11 +185,52 @@ while [ "$pass" -lt "$max_passes" ]; do
     round=$((round+1))
   done
   for token in $family; do
+    case " $known " in *" $token "*) ;; *) new_family=1 ;; esac
+  done
+}
+
+find_family
+for token in $family; do
+  case " $known " in *" $token "*) ;; *) known="$known $token" ;; esac
+done
+
+if [ "$sig" = "KILL" ]; then
+  stopped=" "; freeze_round=0
+  while [ "$freeze_round" -lt 32 ]; do
+    for token in $family; do
+      pid=${token%%:*}; start=${token##*:}
+      case "$stopped" in *" $token "*) continue ;; esac
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+      rest=${stat##*)}
+      set -- $rest
+      [ "$1" = "Z" ] && continue
+      [ "${20}" = "$start" ] || continue
+      if kill -STOP "$pid" 2>/dev/null; then stopped="$stopped$token "; fi
+    done
+    find_family
+    if [ "$new_family" = 0 ]; then break; fi
+    for token in $family; do
+      case " $known " in *" $token "*) ;; *) known="$known $token" ;; esac
+    done
+    freeze_round=$((freeze_round+1))
+  done
+  if [ "$freeze_round" -ge 32 ] && [ "$new_family" = 1 ]; then failed=1; fi
+fi
+
+while [ "$pass" -lt "$max_passes" ]; do
+  find_family
+  new_this_pass=0
+  for token in $family; do
     case " $known " in *" $token "*) ;; *) known="$known $token"; new_this_pass=1 ;; esac
   done
   for token in $family; do
-    pid=${token%%:*}
+    pid=${token%%:*}; start=${token##*:}
     case "$signaled" in *" $token "*) continue ;; esac
+    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+    rest=${stat##*)}
+    set -- $rest
+    [ "$1" = "Z" ] && continue
+    [ "${20}" = "$start" ] || continue
     if kill "-$sig" "$pid" 2>/dev/null; then
       found=0; signaled="$signaled$token "; new_this_pass=1
     elif [ -r "/proc/$pid/stat" ]; then
@@ -221,6 +264,7 @@ for token in $alive; do
   pid=${token%%:*}; start=${token##*:}
   printf '%s %s\n' "$pid" "$start"
 done
+if [ "$pass" -ge "$max_passes" ] && [ "$new_this_pass" = 1 ]; then failed=1; fi
 if [ "$failed" = 1 ]; then exit 3; fi
 if [ "$found" = 0 ]; then exit 0; fi
 exit 1"#;

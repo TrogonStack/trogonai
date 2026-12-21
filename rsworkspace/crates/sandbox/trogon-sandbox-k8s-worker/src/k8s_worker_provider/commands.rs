@@ -6,7 +6,7 @@ use trogon_sandbox_contract::{
     StdinEof, StdinMode, StdinSeq, StopCommandResponse, StopSignal, UnixSignal, WriteStdinResponse,
 };
 
-use trogon_sandbox_providers::K8sMicroVmProvider;
+use trogon_sandbox_providers::{K8sMicroVmProvider, MarkerSignalOutcome};
 
 use crate::completion::{bound_completion, execution_marker};
 use crate::constants::{MARKER_POLL_INTERVAL, MARKER_WAIT, STOP_KILL_SETTLE, STOP_POLL_INTERVAL};
@@ -23,13 +23,14 @@ async fn kill_by_marker(
     sandbox_id: String,
     marker: String,
 ) -> Result<(), K8sWorkerError> {
-    if inner
+    match inner
         .signal_exec_by_marker(&sandbox_id, &marker, UnixSignal::Kill)
         .await
     {
-        Ok(())
-    } else {
-        Err(K8sWorkerError::TerminationUnconfirmed)
+        MarkerSignalOutcome::Confirmed => Ok(()),
+        MarkerSignalOutcome::NoMatch | MarkerSignalOutcome::Survivors | MarkerSignalOutcome::Failed => {
+            Err(K8sWorkerError::TerminationUnconfirmed)
+        }
     }
 }
 
@@ -145,6 +146,9 @@ impl K8sWorkerProvider {
             SignalOutcome::Signaled => KillCommandResponse::Signaled,
             SignalOutcome::AlreadyCompleted => KillCommandResponse::AlreadyCompleted,
             SignalOutcome::NotFound => KillCommandResponse::NotFound,
+            SignalOutcome::Unconfirmed => KillCommandResponse::Denied(LeaseError::Backend {
+                message: "termination is unconfirmed".into(),
+            }),
         })
     }
 
@@ -165,8 +169,10 @@ impl K8sWorkerProvider {
         let marker = execution_marker(execution_id);
         let deadline = tokio::time::Instant::now() + MARKER_WAIT;
         loop {
-            if self.inner.signal_exec_by_marker(&sandbox_id, &marker, signal).await {
-                return Some(SignalOutcome::Signaled);
+            match self.inner.signal_exec_by_marker(&sandbox_id, &marker, signal).await {
+                MarkerSignalOutcome::Confirmed => return Some(SignalOutcome::Signaled),
+                MarkerSignalOutcome::Survivors => return Some(SignalOutcome::Unconfirmed),
+                MarkerSignalOutcome::NoMatch | MarkerSignalOutcome::Failed => {}
             }
             match self.executions.status(lease_id, execution_id).await {
                 ExecutionStatus::Finished => return Some(SignalOutcome::AlreadyCompleted),
@@ -220,6 +226,7 @@ impl K8sWorkerProvider {
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
             SignalOutcome::AlreadyCompleted => return Some(StopOutcome::AlreadyCompleted),
             SignalOutcome::Signaled => {}
+            SignalOutcome::Unconfirmed => return Some(StopOutcome::StillRunning),
         }
         if self.wait_finished(lease_id, execution_id, grace).await {
             return Some(StopOutcome::Stopped(StopSignal::Term));
@@ -230,6 +237,7 @@ impl K8sWorkerProvider {
             // by the grace-period SIGTERM.
             SignalOutcome::AlreadyCompleted => return Some(StopOutcome::Stopped(StopSignal::Term)),
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
+            SignalOutcome::Unconfirmed => return Some(StopOutcome::StillRunning),
         }
         Some(if self.wait_finished(lease_id, execution_id, STOP_KILL_SETTLE).await {
             StopOutcome::Stopped(StopSignal::Kill)
