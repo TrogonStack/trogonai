@@ -302,17 +302,23 @@ impl K8sWorkerProvider {
             .reconcile_tracked_family(lease_id, execution_id, &checked, tracked)
             .await;
         Some(match outcome {
-            SignalOutcome::Signaled => KillCommandResponse::Signaled,
+            // A SIGKILL that leaves anything tracked unchecked is unconfirmed;
+            // a softer signal reports delivery and keeps the survivors tracked.
+            SignalOutcome::Signaled if signal != UnixSignal::Kill || current.is_empty() => {
+                KillCommandResponse::Signaled
+            }
+            SignalOutcome::Signaled => KillCommandResponse::Denied(LeaseError::Backend {
+                message: "termination is unconfirmed".into(),
+            }),
             // A concurrent request recorded survivors this call never
             // checked: completion stays unconfirmed.
             SignalOutcome::AlreadyCompleted if current.is_empty() => KillCommandResponse::AlreadyCompleted,
-            SignalOutcome::AlreadyCompleted => KillCommandResponse::Denied(LeaseError::Backend {
-                message: "termination is unconfirmed".into(),
-            }),
+            SignalOutcome::AlreadyCompleted | SignalOutcome::Unconfirmed => {
+                KillCommandResponse::Denied(LeaseError::Backend {
+                    message: "termination is unconfirmed".into(),
+                })
+            }
             SignalOutcome::NotFound => KillCommandResponse::NotFound,
-            SignalOutcome::Unconfirmed => KillCommandResponse::Denied(LeaseError::Backend {
-                message: "termination is unconfirmed".into(),
-            }),
         })
     }
 
@@ -518,7 +524,9 @@ impl K8sWorkerProvider {
         }
         // Escalate to SIGKILL for the whole marker family, whether or not
         // the original exec already finished: a descendant can outlive it.
-        let checked = tracked.clone();
+        // Read the stored family first: a concurrent request may have
+        // recorded more survivors while this stop waited out its grace.
+        let checked = self.tracked_family(lease_id, execution_id).await;
         let outcome = match self
             .inner
             .signal_exec_by_marker_tracked(&sandbox_id, &marker, UnixSignal::Kill, &checked)
