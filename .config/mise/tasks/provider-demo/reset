@@ -12,4 +12,20 @@ fi
 "${compose[@]}" down
 # Fail closed if the saved installation cannot be read.
 node "$demo/prepare.mjs" --save-registrations
-exec "${compose[@]}" down --volumes
+# Include previous Keycloak volumes only when explicitly resetting the demo.
+exec "${compose[@]}" -f - down --volumes <<'YAML'
+services:
+  keycloak:
+    volumes:
+      - issuer-data:/legacy-data:ro
+      - issuer-import:/legacy-import:ro
+      - issuer-dev-data:/dev-v1-data:ro
+      - issuer-dev-import:/dev-v1-import:ro
+      - issuer-dev-data-v2:/dev-v2-data:ro
+volumes:
+  issuer-data:
+  issuer-import:
+  issuer-dev-data:
+  issuer-dev-import:
+  issuer-dev-data-v2:
+YAML

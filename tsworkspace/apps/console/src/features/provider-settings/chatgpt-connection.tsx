@@ -1,4 +1,4 @@
-import { ExternalLinkIcon, LockKeyholeIcon, SendIcon, SquareIcon } from 'lucide-react';
+import { ExternalLinkIcon, SendIcon, SquareIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ProviderAvatar } from '@/components/provider-avatar';
@@ -21,6 +21,7 @@ import {
 } from './chatgpt-plan';
 import { EventLedger } from './event-ledger';
 import { RequestTraces } from './request-traces';
+import { WorkerAccessPanel } from './worker-access';
 
 const defaultPrompt = 'Reply with the word ready.';
 const slots = [
@@ -120,7 +121,7 @@ export function ChatGPTConnection() {
 type Available = Extract<PlanStatus, { state: 'available' }>;
 type Pending = Extract<PlanStatus, { state: 'pending' }>;
 
-type Operation = 'checking' | 'sending' | 'clearing';
+type Operation = 'checking' | 'sending' | 'clearing' | 'workers';
 
 function PlanAccount({
   slot,
@@ -336,26 +337,6 @@ function PlanAccount({
           {error}
         </p>
       )}
-      {account?.state === 'locked' && (
-        <section className="bg-muted flex min-w-0 flex-col gap-2 rounded-lg border p-3">
-          <h3 className="flex items-center gap-2 font-medium">
-            <LockKeyholeIcon aria-hidden="true" className="size-4" />
-            Approve this browser to manage ChatGPT
-          </h3>
-          <p>
-            Authorized services can still use your saved connection. Approval gives this browser access for up to eight
-            hours without another ChatGPT sign-in.
-          </p>
-          <p>Only approve your own browser. Run this command from the repository root on this computer.</p>
-          <code className="bg-card rounded border p-2 text-xs wrap-anywhere select-all">
-            {`mise run provider-demo:unlock ${slot} ${account.requestId}`}
-          </code>
-          <p>
-            Then click <strong>Check connection</strong>. If the request expires after five minutes, use the same button
-            to get a new command.
-          </p>
-        </section>
-      )}
       {account?.state === 'available' && (
         <>
           {account.error ? (
@@ -547,10 +528,7 @@ function PlanAccount({
           </form>
         )}
         {!requiresReconnection &&
-          (error ||
-            account?.state === 'active' ||
-            account?.state === 'locked' ||
-            (account?.state === 'available' && !intent)) && (
+          (error || account?.state === 'active' || (account?.state === 'available' && !intent)) && (
             <Button type="button" variant="outline" disabled={busy} onClick={checkConnection}>
               {operation === 'checking' ? 'Checking connection…' : 'Check connection'}
             </Button>
@@ -567,6 +545,19 @@ function PlanAccount({
           </Button>
         )}
       </div>
+      {account?.state === 'active' &&
+        !requiresReconnection &&
+        document.head.querySelector('meta[name="trogonai-worker-access"][content="enabled"]') && (
+          <WorkerAccessPanel
+            key={account.connectionId}
+            slot={slot}
+            connectionId={account.connectionId}
+            models={account.models}
+            busy={busy}
+            onSaving={(saving) => setOperation(saving ? 'workers' : undefined)}
+            onAccessChanged={browserAccessChanged}
+          />
+        )}
       {!requiresReconnection && account && 'traces' in account && (
         <RequestTraces traces={account.traces} reasons={incompleteReasons} />
       )}

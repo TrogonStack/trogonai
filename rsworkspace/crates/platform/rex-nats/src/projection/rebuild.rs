@@ -10,7 +10,7 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use buffa::MessageField;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use trogon_std::time::SystemClock;
 use trogonai_proto::rex::v1::{
     BlockCreated, BlockCwdChanged, BlockSummary, ChildExit, EventSource, ProcessIdentity, ProgramStatusChanged,
@@ -624,8 +624,7 @@ where
             state.cwd_reporter = reply
                 .payload
                 .get("owner")
-                .cloned()
-                .and_then(|owner| serde_json::from_value::<ProcessIdentityWire>(owner).ok())
+                .and_then(|value| ProcessIdentityWire::deserialize(value).ok())
                 .map(process_identity);
         }
         {
@@ -638,7 +637,7 @@ where
                     records
                         .iter()
                         .filter_map(|record| {
-                            let wire: ProgramStatusRecordWire = serde_json::from_value(record.clone()).ok()?;
+                            let wire = ProgramStatusRecordWire::deserialize(record).ok()?;
                             let record_id = wire.id.clone().or_else(|| wire.record_id.clone()).unwrap_or_default();
                             Some(program_status_record(
                                 &record_id,
@@ -655,8 +654,7 @@ where
             state.last_exit = reply
                 .payload
                 .get("last_exit")
-                .cloned()
-                .and_then(|exit| serde_json::from_value::<ChildExitWire>(exit).ok())
+                .and_then(|value| ChildExitWire::deserialize(value).ok())
                 .map(|exit| ChildExit {
                     exit_code: Some(exit.exit_code),
                     error: exit.error,
