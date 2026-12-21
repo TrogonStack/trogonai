@@ -159,13 +159,11 @@ async fn manual_callback_requires_origin_and_both_cookies_before_the_same_handof
 async fn check_handoff(flow: CallbackMode) {
     let tenant = tenant();
     let issuer = Issuer::new().await;
-    let oidc = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
+    let sessions = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
     let (server, oauth, mut callbacks) = crate::console::oauth::tests::fixture(&tenant).await;
-    let sessions = Sessions::default();
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
-            oidc,
             sessions: sessions.clone(),
             oauth: Some(oauth),
         },
@@ -244,9 +242,34 @@ async fn check_handoff(flow: CallbackMode) {
     assert_eq!(session.principal_id(), person.principal_id().as_str());
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep gateway scenarios grouped under the OAuth test directory"
+    )
+)]
+#[path = "oauth_tests/gateway_tests.rs"]
 mod gateway_tests;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep gateway scenarios grouped under the OAuth test directory"
+    )
+)]
+#[path = "oauth_tests/local_gateway_tests/mod.rs"]
 mod local_gateway_tests;
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep gateway scenarios grouped under the OAuth test directory"
+    )
+)]
+#[path = "oauth_tests/local_stack_tests.rs"]
 mod local_stack_tests;
 #[path = "../../../../../../../credential/trogon-secrets-service/tests/support/managed_broker.rs"]
 mod managed_broker;
