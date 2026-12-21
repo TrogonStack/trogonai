@@ -52,6 +52,7 @@ test('changes to what every package is linted with select the whole workspace', 
     'rsworkspace/Cargo.toml', 'rsworkspace/rust-toolchain.toml', 'rsworkspace/dylints/trogonai_dylint/src/lib.rs',
     'rsworkspace/clippy.toml', '.github/workflows/ci-dylint.yml', '.github/actions/setup-rust/action.yml',
     '.config/mise/tasks/github/workflows/ci-dylint/rust-dylint', '.config/mise/lib/rustup-path.sh',
+    '.config/mise/lib/dylint-target-lock.py',
   ]) {
     assert.deepEqual(pr([file, 'rsworkspace/cli/gamma/src/main.rs']), { packages: 'all', checkLockfile: true }, file);
   }

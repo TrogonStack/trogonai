@@ -295,7 +295,7 @@ fn json_or_raw_field(hasher: &mut Sha256, text: &str) {
     }
 }
 
-fn canonicalize_json(value: &mut serde_json::Value) {
+pub(crate) fn canonicalize_json(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(object) => {
             object.sort_keys();
