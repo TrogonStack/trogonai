@@ -204,6 +204,14 @@ const providers: Provider[] = [
     },
   },
   {
+    kind: "virtax",
+    name: "Virtax",
+    environment: "Infrastructure",
+    guide: "/how-to/sandbox/virtax-worker",
+    summary: "Boot a VM from an OCI image on your Virtax cluster without a network interface.",
+    icon: "server",
+  },
+  {
     kind: "v8_wasm",
     name: "V8 / Wasmtime",
     environment: "Embedded & test",

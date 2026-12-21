@@ -57,7 +57,7 @@ function fixture() {
         PATH: dir + ':/bin:/usr/bin',
         HOME: home,
         TMPDIR: dir,
-        NODE_BINARY: process.execPath,
+        NODE_BINARY: process.env.JS_BINARY__NODE_BINARY ?? process.execPath,
         SERVED_MODE: mode,
         EXPECTED_PORT: mode === 'local' ? '8444' : '8443',
         STATUS: '0',

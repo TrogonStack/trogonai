@@ -237,6 +237,28 @@ fn platform_limits_only_lower() {
 }
 
 #[test]
+fn only_model_streams_have_a_longer_default_and_release_limits_still_win() {
+    let limits = TransportLimits::platform();
+    assert_eq!(limits.total_deadline, Duration::from_secs(30));
+    assert_eq!(limits.stream_deadline(), Duration::from_secs(60));
+    for seconds in [12, 30] {
+        let mut profile = ProxyLimits::default();
+        profile.total_deadline.get_or_insert_default().seconds = seconds;
+        let capped = limits.narrowed(Some(&profile)).unwrap();
+        assert_eq!(capped.stream_deadline(), Duration::from_secs(seconds as u64));
+        assert_eq!(capped.total_deadline, capped.stream_deadline());
+    }
+    for deadline in [Duration::ZERO, Duration::from_secs(61)] {
+        let invalid = TransportLimits {
+            model_stream_deadline: deadline,
+            ..limits
+        };
+        assert_eq!(invalid.validated(), Err(TransportError::InvalidLimits));
+        assert!(crate::execution::IngressLimits::new(invalid, 1).is_err());
+    }
+}
+
+#[test]
 fn public_address_policy_rejects_special_ranges() {
     assert!(TransportError::Connect.is_pre_dispatch());
     assert!(!TransportError::ResponseIncomplete.is_pre_dispatch());
