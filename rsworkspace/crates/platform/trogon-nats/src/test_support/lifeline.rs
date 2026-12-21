@@ -77,7 +77,7 @@ const RECLAIM_INTERVAL: Duration = Duration::from_secs(30);
 /// What one reclaim may take; anything left over goes at the next.
 const RECLAIM_LIMIT: Duration = Duration::from_secs(20);
 const RECLAIM_REMOVALS_AT_ONCE: usize = 8;
-/// How long the engine may go on giving an answer that passes; see [`settled`].
+/// How long a container may go on stopping; see [`settled`].
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 /// Keeps the reclaim from a lifeline another process has created and not started yet.
 pub(super) const RECLAIMED_LIFELINE_AGE: &str = "10m";
@@ -286,12 +286,17 @@ async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
         .filter(|container| label(container, TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner)));
     remove_all(docker, owned).await;
     // After the containers tied to them: Podman refuses to remove a container whose PID namespace another one shares.
-    prune_lifelines(docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await?;
-    Ok(())
+    match prune_lifelines(docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await {
+        // Every test process starts with a reclaim, so waiting for the other prune would hold up a test. Whatever
+        // that prune leaves goes at a later reclaim.
+        Err(error) if prune_running(&error) => Ok(()),
+        pruned => pruned,
+    }
 }
 
 /// Has the engine remove the containers with `label` that do not run and are older than `age`. Not a listing and
-/// removals from here: one lifeline in a state bollard cannot decode fails the whole listing.
+/// removals from here: one lifeline in a state bollard cannot decode fails the whole listing. Fails with
+/// [`prune_running`] while the engine runs another prune, whoever asked for that one.
 pub(super) async fn prune_lifelines(docker: &Docker, label: &str, age: Option<&str>) -> Result<(), DockerError> {
     let mut filters = HashMap::from([("label".to_owned(), vec![label.to_owned()])]);
     if let Some(age) = age {
@@ -300,6 +305,13 @@ pub(super) async fn prune_lifelines(docker: &Docker, label: &str, age: Option<&s
     let options = PruneContainersOptionsBuilder::default().filters(&filters).build();
     settled(|| docker.prune_containers(Some(options.clone()))).await?;
     Ok(())
+}
+
+/// Docker runs one prune at a time and answers 409 to any other. How long that lasts depends on what the running prune
+/// removes.
+pub(super) fn prune_running(error: &DockerError) -> bool {
+    matches!(error, DockerError::DockerResponseServerError { status_code: 409, message }
+        if message.contains("a prune operation is already running"))
 }
 
 async fn remove_all(docker: &Docker, containers: impl Iterator<Item = &ContainerSummary>) {
@@ -369,19 +381,15 @@ pub(super) fn stopped(error: &DockerError) -> bool {
         if message.contains("variant `stopping`") || message.contains("variant `stopped`"))
 }
 
-/// Asks again while a container in the reply is still stopping ([`stopped`]), or while Docker answers 409 because
-/// another prune runs.
+/// Asks again while a container in the reply is still stopping ([`stopped`]).
 pub(super) async fn settled<T, F>(ask: impl Fn() -> F) -> Result<T, DockerError>
 where
     F: Future<Output = Result<T, DockerError>>,
 {
-    let passes = |error: &DockerError| {
-        stopped(error) || matches!(error, DockerError::DockerResponseServerError { status_code: 409, .. })
-    };
     let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
     loop {
         match ask().await {
-            Err(error) if passes(&error) && tokio::time::Instant::now() < deadline => {
+            Err(error) if stopped(&error) && tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(RETRY_PAUSE).await;
             }
             reply => return reply,

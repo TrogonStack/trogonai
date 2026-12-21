@@ -947,6 +947,7 @@ pub enum WorkerStopResult {
 
 /// Transport named by a [`WorkerReadiness::Degraded`] value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerTransport {
     Delivery,
     Request,
@@ -969,6 +970,7 @@ impl std::fmt::Display for WorkerTransport {
 
 /// Terminal reason reported by [`WorkerReadiness::Closed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerClosedReason {
     Stopped,
     StartFailed,
@@ -995,6 +997,7 @@ impl std::fmt::Display for WorkerClosedReason {
 
 /// Synchronous point-in-time readiness of one worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerReadiness {
     Startup,
     Healthy,
@@ -5083,7 +5086,7 @@ async fn handle_task(
     let failures = registry.failures.clone();
     let loss_heartbeat = heartbeat.clone();
     let loss_sequencer = sequencer.clone();
-    match run_attempt(
+    let attempt = run_attempt(
         registry,
         transport,
         task_id,
@@ -5096,9 +5099,8 @@ async fn handle_task(
         sequencer,
         events,
         retry_accounting,
-    )
-    .await
-    {
+    );
+    match durable_nats_tracing::operation("process task", Box::pin(attempt)).await {
         Err(ClientError::LeaseLost(lease)) => {
             failures.forget(task_id);
             loss_heartbeat
@@ -5458,11 +5460,14 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
     // 6. Pre-load the journal for replay.
     let cache = Arc::new(EffectsCache::new());
     let engine = DurableEngine::new(transport.clone());
-    let loaded = if registration.options.application_checkpoints {
-        engine.load_checkpoint_cache(task_id, &cache).await
-    } else {
-        engine.load_cache(task_id, &cache).await
-    };
+    let loaded = durable_nats_tracing::operation("load journal", async {
+        if registration.options.application_checkpoints {
+            engine.load_checkpoint_cache(task_id, &cache).await
+        } else {
+            engine.load_cache(task_id, &cache).await
+        }
+    })
+    .await;
     if let Err(e) = loaded {
         heartbeat.stop_version(task_id, acquired_version).await;
         if e.is_ambiguous_reply() {

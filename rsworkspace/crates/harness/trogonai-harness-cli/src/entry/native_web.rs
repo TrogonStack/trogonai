@@ -4,19 +4,23 @@
 //! registry wiring: a DNS resolver and HTTP GET connector for fetch, and a
 //! Gateway search worker for search.
 
+use std::io;
 use std::net::{IpAddr, ToSocketAddrs};
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 
 use crate::http_capture::ObservedHttpTransport as NativeHttpTransport;
 use async_trait::async_trait;
+use futures_channel::oneshot;
 use futures_util::StreamExt;
+use futures_util::future::{Either, pending, select};
 use trogonai_harness_agent::search_worker::{
     WorkerAnswer, WorkerConfig, WorkerFailureError, WorkerStream, WorkerTurn, execute_search_worker,
 };
 use trogonai_harness_agent::startup_state::StartupState;
 use trogonai_harness_contracts::ProviderError;
 use trogonai_harness_gateway::{ChatUrl, CredentialSeam, DEFAULT_MODEL, GatewayProvider};
-use trogonai_harness_host::{HttpRequest, HttpTransport, Tracer};
+use trogonai_harness_host::{Clock, HttpRequest, HttpTransport, Timer, Tracer};
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::web_search_backends::default_policy;
 use trogonai_harness_tooling::{
@@ -31,13 +35,22 @@ use trogonai_harness_tools::web_fetch::{FetchTransport, WebFetchTool};
 use trogonai_harness_types::{Credential, HttpStatus, ModelId};
 
 /// Registers production `web_search` and `web_fetch` tools on `registry`.
-pub fn register_native_web_tools(registry: &mut Registry, search: Arc<dyn SearchProvider>, tracer: Arc<Tracer>) {
+///
+/// `clock` must be the one the tools' host reads, because a fetch's deadline
+/// is a point on that clock's scale; `timer` is how a name lookup waits for it.
+pub fn register_native_web_tools(
+    registry: &mut Registry,
+    search: Arc<dyn SearchProvider>,
+    tracer: Arc<Tracer>,
+    clock: Arc<dyn Clock>,
+    timer: Arc<dyn Timer>,
+) {
     register_native_web_tools_fetching(
         registry,
         search,
         tracer,
         FetchTransport::new(
-            Arc::new(NativeDnsResolver),
+            Arc::new(NativeDnsResolver::system(clock, timer)),
             Arc::new(NativePinnedHttpConnector {
                 transport: NativeHttpTransport::new(),
             }),
@@ -224,7 +237,30 @@ fn map_worker_failure(failure: WorkerFailureError) -> SearchProviderError {
     }
 }
 
-struct NativeDnsResolver;
+/// A blocking name lookup: every address the system resolver answers for a
+/// `host:port` target.
+type HostLookup = Arc<dyn Fn(&str) -> io::Result<Vec<IpAddr>> + Send + Sync>;
+
+struct NativeDnsResolver {
+    lookup: HostLookup,
+    clock: Arc<dyn Clock>,
+    timer: Arc<dyn Timer>,
+}
+
+impl NativeDnsResolver {
+    /// A resolver that asks the operating system.
+    fn system(clock: Arc<dyn Clock>, timer: Arc<dyn Timer>) -> Self {
+        Self {
+            lookup: Arc::new(system_lookup),
+            clock,
+            timer,
+        }
+    }
+}
+
+fn system_lookup(target: &str) -> io::Result<Vec<IpAddr>> {
+    Ok(target.to_socket_addrs()?.map(|addr| addr.ip()).collect())
+}
 
 #[async_trait]
 impl AddressResolver for NativeDnsResolver {
@@ -232,13 +268,33 @@ impl AddressResolver for NativeDnsResolver {
         &self,
         host: &str,
         port: u16,
-        _options: &FetchOptions,
+        options: &FetchOptions,
     ) -> Result<Vec<IpAddr>, TransportFailureError> {
-        let lookup = format!("{host}:{port}");
-        let addresses: Vec<IpAddr> = lookup
-            .to_socket_addrs()
+        options.check_control(self.clock.as_ref())?;
+        let lookup = Arc::clone(&self.lookup);
+        let target = format!("{host}:{port}");
+        let (answer, answered) = oneshot::channel();
+        // A system lookup cannot be interrupted, so it runs on a thread of its
+        // own: the caller's executor keeps going, and a cancelled or expired
+        // fetch walks away from the thread instead of joining it.
+        std::thread::Builder::new()
+            .name("trogonai-dns".to_owned())
+            .spawn(move || {
+                let _ = answer.send(lookup(&target));
+            })
+            .map_err(|error| TransportFailureError::Network(error.to_string()))?;
+        let found = match select(answered, pin!(self.stopped(options))).await {
+            Either::Left((Ok(found), _)) => found,
+            Either::Left((Err(oneshot::Canceled), _)) => {
+                return Err(TransportFailureError::Network(
+                    "the name lookup ended without an answer".to_owned(),
+                ));
+            }
+            Either::Right((stopped, _)) => return Err(stopped),
+        };
+        let addresses: Vec<IpAddr> = found
             .map_err(|error| TransportFailureError::Network(error.to_string()))?
-            .map(|addr| addr.ip())
+            .into_iter()
             .filter(|addr| is_public_address(*addr))
             .collect();
         if addresses.is_empty() {
@@ -247,6 +303,34 @@ impl AddressResolver for NativeDnsResolver {
             ));
         }
         Ok(addresses)
+    }
+}
+
+impl NativeDnsResolver {
+    /// Settles once `options` tells the fetch to stop, with the reason.
+    async fn stopped(&self, options: &FetchOptions) -> TransportFailureError {
+        let cancelled = async {
+            match &options.cancel {
+                Some(cancel) => cancel.cancelled().await,
+                None => pending().await,
+            }
+        };
+        let expired = async {
+            let Some(deadline) = options.deadline else {
+                return pending().await;
+            };
+            loop {
+                let remaining = deadline.at.saturating_sub(self.clock.elapsed());
+                if remaining.is_zero() {
+                    return;
+                }
+                self.timer.sleep(remaining).await;
+            }
+        };
+        match select(pin!(cancelled), pin!(expired)).await {
+            Either::Left(_) => TransportFailureError::Cancelled,
+            Either::Right(_) => TransportFailureError::Timeout,
+        }
     }
 }
 
