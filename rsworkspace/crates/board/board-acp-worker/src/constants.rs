@@ -87,3 +87,7 @@ pub(crate) const OPERATION_ACTIVE: i32 = -32020;
 
 /// Pause before sending a prompt again while another turn is running.
 pub(crate) const ACTIVE_TURN_RETRY: Duration = Duration::from_secs(1);
+
+/// How long a live-run probe waits for the agent's `session/status` before
+/// it goes unanswered. Board waits longer than this for the reply.
+pub(crate) const PROBE_STATUS_TIMEOUT: Duration = Duration::from_secs(1);
