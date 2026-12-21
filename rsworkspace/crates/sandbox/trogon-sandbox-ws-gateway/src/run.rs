@@ -62,6 +62,7 @@ where
     let listener = TcpListener::bind(args.listen).await.map_err(GatewayError::Bind)?;
     tracing::info!(listen = %args.listen, "sandbox ws gateway listening");
     let cors_origins = parse_cors_origins(&args.cors_origin)?;
+    crate::terminal_claim::reap_abandoned(&state, cancel.clone());
     let app = router(state, cors_origins).merge(health.router());
     health.mark_started();
     let stopping = health.clone();
