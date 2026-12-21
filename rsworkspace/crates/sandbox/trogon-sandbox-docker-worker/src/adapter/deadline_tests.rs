@@ -57,6 +57,8 @@ struct RemoteExecution {
     /// How many inspections of the killed container are answered before the rest hang.
     stop_answers: AtomicUsize,
     end_inspections: CancellationToken,
+    /// The exact container ID the event stream reports removed, if any.
+    removal_event_id: StdMutex<Option<String>>,
     /// Whether the container was still present at each image removal.
     image_removals: StdMutex<Vec<bool>>,
 }
