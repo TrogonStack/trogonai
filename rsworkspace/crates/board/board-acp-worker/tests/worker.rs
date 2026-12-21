@@ -576,9 +576,12 @@ async fn a_task_cancelled_mid_turn_stops_the_worker_and_the_agent() {
             while seen.prompts.lock().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            let request: api::ChangeTaskRequest =
-                serde_json::from_value(serde_json::json!({"boardId": fixture.board, "threadId": id, "cancel": {}}))
-                    .unwrap();
+            let request = api::ChangeTaskRequest {
+                board_id: fixture.board.clone(),
+                task_id: id,
+                action: Some(api::change_task_request::Action::Cancel(Default::default())),
+                ..Default::default()
+            };
             fixture.client.change_task(request).await.unwrap();
         };
         let (result, ()) = tokio::time::timeout(WAIT, async { tokio::join!(worker, cancel) })
