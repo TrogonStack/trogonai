@@ -16,9 +16,9 @@ mod test_support;
 
 const A: &str = "brd_01jd0000000000000000000062";
 const B: &str = "brd_01jd0000000000000000000063";
-const ISSUE: &str = "thr_01jd0000000000000000000062";
-const RETRY_ISSUE: &str = "thr_01jd0000000000000000000063";
-const UPLOAD_ISSUE: &str = "thr_01jd0000000000000000000064";
+const ISSUE: &str = "iss_01jd0000000000000000000062";
+const RETRY_ISSUE: &str = "iss_01jd0000000000000000000063";
+const UPLOAD_ISSUE: &str = "iss_01jd0000000000000000000064";
 
 struct ResetHook;
 

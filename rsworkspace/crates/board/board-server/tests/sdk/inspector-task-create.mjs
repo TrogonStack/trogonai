@@ -22,7 +22,7 @@ export default async function createInspectorTasks(browser) {
     await form.getByLabel("Task description", {exact: true}).fill("A task from the channel composer.");
     await form.getByLabel("Post labels", {exact: true}).fill("priority=high\nkind=release");
     await form.getByText("Task options", {exact: true}).click();
-    await form.getByLabel("Task dependencies", {exact: true}).fill("#" + prerequisite.threadId + ", " + prerequisite.threadId);
+    await form.getByLabel("Task dependencies", {exact: true}).fill("#" + prerequisite.taskId + ", " + prerequisite.taskId);
     await form.getByLabel("Assign task to", {exact: true}).fill("observer");
 
     const attempts = [];
@@ -45,10 +45,10 @@ export default async function createInspectorTasks(browser) {
     const detail = page.getByRole("region", {name: "Task details", exact: true});
     await detail.getByText("Waiting", {exact: true}).waitFor();
     await detail.getByText("observer", {exact: true}).waitFor();
-    await detail.getByText(prerequisite.threadId, {exact: true}).waitFor();
+    await detail.getByText(prerequisite.taskId, {exact: true}).waitFor();
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].idempotencyKey, attempts[1].idempotencyKey);
-    assert.deepEqual(attempts[0].create.needs, [prerequisite.threadId]);
+    assert.deepEqual(attempts[0].create.needs, [prerequisite.taskId]);
     assert.equal(attempts[0].create.assignee, "observer");
     assert.deepEqual(attempts[0].create.post.labels, {priority: "high", kind: "release"});
     assert.equal(await form.getByLabel("Create as task", {exact: true}).isChecked(), false);

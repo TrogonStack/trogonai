@@ -141,7 +141,8 @@ impl Lookups {
                 .await?
                 .into_iter()
                 .filter(|transfer| channels.contains(&&transfer.channel))
-                .map(|transfer| transfer.receipt.destination.id),
+                .map(|transfer| crate::issues::discussion_id(&transfer.receipt.destination.id))
+                .collect::<Result<Vec<_>>>()?,
         );
         Ok(ids)
     }
@@ -216,7 +217,8 @@ impl Lookups {
                 transfers
                     .iter()
                     .filter(|t| &t.channel == channel)
-                    .map(|t| t.receipt.destination.id.clone()),
+                    .map(|t| crate::issues::discussion_id(&t.receipt.destination.id))
+                    .collect::<Result<Vec<_>>>()?,
             );
             for id in ids {
                 let thread = self.store.thread_state(board, &id).await?;

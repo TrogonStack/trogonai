@@ -34,6 +34,10 @@ pub fn new_thread_id() -> String {
     new_id("thr")
 }
 
+pub fn new_task_id() -> String {
+    new_id("tsk")
+}
+
 pub fn new_message_id() -> String {
     new_id("msg")
 }

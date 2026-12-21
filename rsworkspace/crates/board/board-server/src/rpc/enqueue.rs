@@ -17,11 +17,11 @@ impl Gateway {
             &ctx,
             &req.board_id,
             &caller,
-            &issue.id,
+            &issue.thread_id,
             req.idempotency_key,
             th::ThreadAction::AttachTask,
         ))
         .await?;
-        Response::ok(write_out(receipt))
+        Response::ok(task_write_out(receipt)?)
     }
 }

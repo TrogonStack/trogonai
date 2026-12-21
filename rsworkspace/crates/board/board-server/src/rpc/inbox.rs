@@ -17,7 +17,7 @@ fn reason_out(value: InboxReasonView) -> api::InboxReason {
 
 fn item_out(value: InboxItemView) -> api::InboxItem {
     api::InboxItem {
-        issue_id: value.issue_id,
+        issue_id: b::valid_issue_id(&value.issue_id).then_some(value.issue_id),
         issue_number: value.issue_number,
         title: value.title,
         revision: value.revision,
@@ -94,9 +94,15 @@ impl Gateway {
         input: ServiceRequest<'_, api::MarkInboxReadRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
+        use api::mark_inbox_read_request::Target;
+        let source = match p.target {
+            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            _ => return Err(invalid("invalid inbox target")),
+        };
         let caller = self.caller(&ctx, &p.board_id).await?;
         self.store
-            .acknowledge_inbox(&p.board_id, &caller, &p.issue_id, p.through_revision, p.if_revision)
+            .acknowledge_inbox(&p.board_id, &caller, &source, p.through_revision, p.if_revision)
             .await
             .map_err(service_error)?;
         self.inbox_response(
@@ -126,9 +132,15 @@ impl Gateway {
         input: ServiceRequest<'_, api::DismissInboxItemRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
+        use api::dismiss_inbox_item_request::Target;
+        let source = match p.target {
+            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            _ => return Err(invalid("invalid inbox target")),
+        };
         let caller = self.caller(&ctx, &p.board_id).await?;
         self.store
-            .dismiss_inbox(&p.board_id, &caller, &p.issue_id, p.through_revision, p.if_revision)
+            .dismiss_inbox(&p.board_id, &caller, &source, p.through_revision, p.if_revision)
             .await
             .map_err(service_error)?;
         self.inbox_response(
@@ -150,9 +162,15 @@ impl Gateway {
         input: ServiceRequest<'_, api::SnoozeInboxItemRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
+        use api::snooze_inbox_item_request::Target;
+        let source = match p.target {
+            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            _ => return Err(invalid("invalid inbox target")),
+        };
         let caller = self.caller(&ctx, &p.board_id).await?;
         self.store
-            .snooze_inbox(&p.board_id, &caller, &p.issue_id, p.until_ms, p.if_revision)
+            .snooze_inbox(&p.board_id, &caller, &source, p.until_ms, p.if_revision)
             .await
             .map_err(service_error)?;
         self.inbox_response(
@@ -174,6 +192,12 @@ impl Gateway {
         input: ServiceRequest<'_, api::SetInboxReminderRequest>,
     ) -> ServiceResult<api::ReadInboxResponse> {
         let p = input.to_owned_message();
+        use api::set_inbox_reminder_request::Target;
+        let source = match p.target {
+            Some(Target::IssueId(id)) if b::valid_issue_id(&id) => id,
+            Some(Target::ThreadId(id)) if board_runtime::valid_thread_id(&id) => id,
+            _ => return Err(invalid("invalid inbox target")),
+        };
         let caller = self.caller(&ctx, &p.board_id).await?;
         if p.remind_at_ms == 0 {
             return Err(invalid("reminder time is required"));
@@ -181,9 +205,9 @@ impl Gateway {
         let reminder_id = p
             .reminder_id
             .filter(|id| !id.trim().is_empty())
-            .unwrap_or_else(|| format!("reminder:{}:{}", p.issue_id, p.remind_at_ms));
+            .unwrap_or_else(|| format!("reminder:{}:{}", source, p.remind_at_ms));
         self.store
-            .set_inbox_reminder(&p.board_id, &caller, &p.issue_id, &reminder_id, p.remind_at_ms)
+            .set_inbox_reminder(&p.board_id, &caller, &source, &reminder_id, p.remind_at_ms)
             .await
             .map_err(service_error)?;
         self.inbox_response(

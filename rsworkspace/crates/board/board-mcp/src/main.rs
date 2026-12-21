@@ -164,7 +164,7 @@ fn instructions(default_board: Option<&str>) -> String {
     format!(
         "{board} To work on tasks: board_get_board lists the board's channels (board_list_tasks with channel `*` \
          shows tasks in all of them); board_claim_next with a channel claims a ready task and returns its \
-         threadId and lease epoch; do the work; then board_change_task with that threadId and the epoch, as \
+         taskId and lease epoch; do the work; then board_change_task with that taskId and the epoch, as \
          complete, completeWithReply or fail. Then board_wait after the last cursor for more work."
     )
 }

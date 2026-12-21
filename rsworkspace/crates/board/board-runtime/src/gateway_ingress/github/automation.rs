@@ -828,7 +828,7 @@ impl Store {
                 can_write_locked: false,
                 actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
                 actor_profile: None,
-                thread_id: issue.id.clone(),
+                thread_id: issue.thread_id.clone(),
                 actor: caller.actor(),
                 idempotency_key: Some(format!("board.github-automation.notify.{}", notification.id)),
                 action: ThreadAction::Reply {

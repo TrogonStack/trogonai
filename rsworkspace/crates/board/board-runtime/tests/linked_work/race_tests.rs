@@ -78,7 +78,7 @@ async fn race(order: Order) -> Result<()> {
 
     assert!(
         store
-            .read_thread(BOARD, &owner, TASK)
+            .read_thread(BOARD, &owner, THREAD)
             .await?
             .task()
             .is_some_and(|task| task.status().is_completed()),
@@ -188,7 +188,7 @@ async fn a_missing_linked_task_does_not_block_later_links() -> Result<()> {
             &owner,
             LinkRequest {
                 issue_id: &issue.id,
-                task_id: MISSING,
+                task_id: &board_domain::board::thread_task_id(MISSING).unwrap(),
                 kind: WorkKind::Execution,
                 closes_issue: false,
                 if_revision: issue.revision,

@@ -31,7 +31,7 @@ impl IssueProjection for IncomingTransfers {
             crate::board_id(&transfer.home)?;
             crate::board_id(&transfer.receipt.source.board)?;
             crate::board_id(&transfer.receipt.destination.board)?;
-            crate::thread_id(&transfer.receipt.destination.id)?;
+            crate::issues::issue_id(&transfer.receipt.destination.id)?;
             ensure!(
                 owners.insert(owner_key(&transfer), transfer).is_none(),
                 "duplicate transfer owner"

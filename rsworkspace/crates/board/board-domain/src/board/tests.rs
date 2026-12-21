@@ -303,3 +303,20 @@ fn rejected_events_leave_the_board_and_its_snapshot_unchanged() {
         assert_eq!(board.snapshot_state(), &state);
     }
 }
+
+#[test]
+fn discussion_ids_round_trip_without_accepting_other_resource_kinds() {
+    let thread = "thr_01hzx3k5m7n9p1q3r5s7t9v0w2";
+    let issue = thread_issue_id(thread).unwrap();
+    let task = thread_task_id(thread).unwrap();
+    assert!(valid_issue_id(&issue));
+    assert!(valid_task_id(&task));
+    assert_eq!(issue_thread_id(&issue).as_deref(), Some(thread));
+    assert_eq!(task_thread_id(&task).as_deref(), Some(thread));
+    for invalid in [thread, "iss_bad", "tsk_bad", "tsk-01hzx3k5m7n9p1q3r5s7t9v0w2"] {
+        assert_eq!(issue_thread_id(invalid), None);
+        assert_eq!(task_thread_id(invalid), None);
+    }
+    assert_eq!(task_thread_id(&issue), None);
+    assert_eq!(issue_thread_id(&task), None);
+}

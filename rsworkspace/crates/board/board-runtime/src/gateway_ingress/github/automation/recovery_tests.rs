@@ -676,7 +676,7 @@ async fn obsolete_notifications_are_suppressed_instead_of_posted() -> Result<()>
 
     let state = fixture.state().await?;
     assert!(state.notifications.values().all(|notification| notification.sent));
-    let thread = fixture.store.thread_state(BOARD, &issue.id).await?;
+    let thread = fixture.store.thread_state(BOARD, &issue.thread_id).await?;
     assert!(!thread.messages().any(|message| {
         message
             .content

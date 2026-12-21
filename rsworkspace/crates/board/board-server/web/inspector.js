@@ -682,6 +682,7 @@ function renderTaskMetadata(task) {
   if (!task) return;
 
   const fields = [
+    ["Task ID", task.id],
     ["State", stateName(task.state)],
     ["Assignee", task.assignee],
     ["Dependencies", task.needs?.join(", ")],
@@ -748,7 +749,7 @@ function renderTaskPermission() {
   const options = byId("task-permission-options");
   const permission = pendingPermission(currentThread?.task);
   const access = currentThread?.taskAccess || {};
-  const request = permission && JSON.stringify([session.board, currentThread.threadId, permission.epoch,
+  const request = permission && JSON.stringify([session.board, currentThread.task.id, permission.epoch,
     permission.session, permission.toolCall, permission.requestId]);
   if (!access.canAnswerPermission || request !== verificationRequest) permissionVerified.checked = false;
   verificationRequest = request;
@@ -774,6 +775,10 @@ function renderTaskPermission() {
   cancel.onclick = () => operate(() => answerTaskPermission(permission, null));
 }
 
+function taskChangePath(task) {
+  return "/tasks/" + encodeURIComponent(task.id) + ":change";
+}
+
 async function answerTaskPermission(permission, option) {
   const thread = currentThread;
   if (permission !== pendingPermission(thread?.task) || !thread?.taskAccess?.canAnswerPermission) return;
@@ -789,21 +794,21 @@ async function answerTaskPermission(permission, option) {
       cancelled,
     },
   };
-  const ownerKey = JSON.stringify([session.board, thread.threadId, action.answerPermission]);
+  const ownerKey = JSON.stringify([session.board, thread.task.id, action.answerPermission]);
   let owner = permissionWriteOwners.get(ownerKey);
   if (!owner) {
     owner = {};
     permissionWriteOwners.set(ownerKey, owner);
     if (permissionWriteOwners.size > 256) permissionWriteOwners.delete(permissionWriteOwners.keys().next().value);
   }
-  await write(owner, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
+  await write(owner, taskChangePath(thread.task), action);
   permissionWriteOwners.delete(ownerKey);
   await refreshTaskDetails(workspaceFeed.signal);
   notice(cancelled ? "Cancellation recorded by Board." : "Decision recorded by Board. Delivery to the agent is unconfirmed.");
 }
 
 function taskEditDraft(kind) {
-  const key = currentThread.threadId + ":" + kind;
+  const key = currentThread.task.id + ":" + kind;
   let draft = taskEditDrafts.get(key);
   if (!draft) {
     draft = {};
@@ -818,14 +823,14 @@ function renderTaskEditors() {
   byId("task-edit-controls").hidden = !task || !(access.canAssign || access.canEditNeeds);
   for (const kind of ["assignment", "needs"]) {
     const allowed = task && (kind === "assignment" ? access.canAssign : access.canEditNeeds);
-    const draft = taskEditDrafts.get(currentThread?.threadId + ":" + kind);
+    const draft = taskEditDrafts.get(task?.id + ":" + kind);
     const form = byId("task-" + kind + "-form");
     byId("task-edit-" + kind).hidden = !allowed || Boolean(draft?.open);
     form.hidden = !allowed || !draft?.open;
     if (draft?.open && form.elements.value.value !== draft.value) form.elements.value.value = draft.value;
     for (const control of form.querySelectorAll("input, button")) control.disabled = Boolean(draft?.busy);
   }
-  byId("task-unassign").hidden = !task?.assignee || !access.canAssign || Boolean(taskEditDrafts.get(currentThread?.threadId + ":assignment")?.open);
+  byId("task-unassign").hidden = !task?.assignee || !access.canAssign || Boolean(taskEditDrafts.get(task?.id + ":assignment")?.open);
 }
 
 async function saveTaskEdit(kind, value) {
@@ -850,7 +855,7 @@ async function saveTaskEdit(kind, value) {
   renderTaskEditors();
   try {
     try {
-      await write(draft, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
+      await write(draft, taskChangePath(thread.task), action);
     } catch (error) {
       if (error.status >= 400 && error.status < 500) pendingWrites.delete(draft);
       await refreshTaskDetails(workspaceFeed.signal).catch(() => {});
@@ -946,11 +951,11 @@ const taskStatusDismiss = byId("task-status-dismiss");
 
 function renderTaskStatus() {
   const thread = currentThread;
-  const record = taskLeaseRecords.get(thread?.threadId);
-  let draft = taskStatusDrafts.get(thread?.threadId);
+  const record = taskLeaseRecords.get(thread?.task?.id);
+  let draft = taskStatusDrafts.get(thread?.task?.id);
   if (draft && !draft.action && (!taskStatusAllowed(draft.kind, thread, record) ||
       draft.epoch !== taskStatusEpoch(draft.kind, thread.task))) {
-    taskStatusDrafts.delete(thread.threadId);
+    taskStatusDrafts.delete(thread.task.id);
     draft = undefined;
   }
   let visible = Boolean(draft);
@@ -978,13 +983,13 @@ function renderTaskStatus() {
 
 async function changeTaskStatus() {
   const thread = currentThread;
-  const draft = taskStatusDrafts.get(thread?.threadId);
+  const draft = taskStatusDrafts.get(thread?.task?.id);
   if (!draft) return;
   if (!draft.action) {
-    const record = taskLeaseRecords.get(thread.threadId);
+    const record = taskLeaseRecords.get(thread.task.id);
     if (!taskStatusAllowed(draft.kind, thread, record) ||
         draft.epoch !== taskStatusEpoch(draft.kind, thread.task)) {
-      taskStatusDrafts.delete(thread.threadId);
+      taskStatusDrafts.delete(thread.task.id);
       renderTaskStatus();
       throw Error("The task changed. Choose an available action.");
     }
@@ -999,17 +1004,17 @@ async function changeTaskStatus() {
   renderTaskLease();
   try {
     try {
-      await write(draft, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", draft.action);
+      await write(draft, taskChangePath(thread.task), draft.action);
     } catch (error) {
       if (error.status >= 400 && error.status < 500) {
         delete draft.action;
         pendingWrites.delete(draft);
-        if (!taskStatusActions[draft.kind].confirm) taskStatusDrafts.delete(thread.threadId);
+        if (!taskStatusActions[draft.kind].confirm) taskStatusDrafts.delete(thread.task.id);
       }
       await refreshTaskDetails(workspaceFeed.signal).catch(() => {});
       throw error;
     }
-    taskStatusDrafts.delete(thread.threadId);
+    taskStatusDrafts.delete(thread.task.id);
     const saved = taskStatusActions[draft.kind].saved;
     try {
       await refreshTaskDetails(workspaceFeed.signal);
@@ -1027,10 +1032,10 @@ async function changeTaskStatus() {
 for (const [kind, action] of Object.entries(taskStatusActions)) {
   byId("task-" + kind).addEventListener("click", () => {
     const thread = currentThread;
-    const record = taskLeaseRecords.get(thread?.threadId);
+    const record = taskLeaseRecords.get(thread?.task?.id);
     if (operation || !taskStatusAllowed(kind, thread, record)) return;
     const epoch = taskStatusEpoch(kind, thread.task);
-    taskStatusDrafts.set(thread.threadId, {kind, epoch, reason: ""});
+    taskStatusDrafts.set(thread.task.id, {kind, epoch, reason: ""});
     if (action.confirm) {
       renderTaskStatus();
       (action.reason ? taskStatusForm.elements.reason : taskStatusConfirm).focus();
@@ -1040,13 +1045,13 @@ for (const [kind, action] of Object.entries(taskStatusActions)) {
   });
 }
 taskStatusForm.elements.reason.addEventListener("input", () => {
-  const draft = taskStatusDrafts.get(currentThread?.threadId);
+  const draft = taskStatusDrafts.get(currentThread?.task?.id);
   if (draft) draft.reason = taskStatusForm.elements.reason.value;
 });
 taskStatusDismiss.addEventListener("click", () => {
-  const draft = taskStatusDrafts.get(currentThread?.threadId);
+  const draft = taskStatusDrafts.get(currentThread?.task?.id);
   if (operation || !draft) return;
-  taskStatusDrafts.delete(currentThread.threadId);
+  taskStatusDrafts.delete(currentThread.task.id);
   pendingWrites.delete(draft);
   renderTaskLease();
   const previous = byId("task-" + draft.kind);
@@ -1059,7 +1064,7 @@ function renderTaskLease() {
   const controls = byId("task-lease-controls");
   const task = currentThread?.task;
   const access = currentThread?.taskAccess || {};
-  const record = taskLeaseRecords.get(currentThread?.threadId);
+  const record = taskLeaseRecords.get(currentThread?.task?.id);
   const lease = task?.lease;
   const matches = taskLeaseMatches(lease, record);
   if (record?.lease) {
@@ -1081,7 +1086,7 @@ function renderTaskLease() {
   claim.textContent = pending?.kind === "claim" ? "Retry claim" : "Claim task";
   renew.textContent = pending?.kind === "renew" ? "Retry renew" : "Renew lease";
   release.textContent = pending?.kind === "release" ? "Retry release" : "Release task";
-  const statusPending = taskStatusDrafts.get(currentThread?.threadId)?.action;
+  const statusPending = taskStatusDrafts.get(currentThread?.task?.id)?.action;
   for (const button of [claim, renew, release]) button.disabled = Boolean(record?.busy || statusPending);
   byId("task-lease-duration").hidden = claim.hidden && renew.hidden;
   controls.hidden = !task || (!lease && claim.hidden && renew.hidden && release.hidden);
@@ -1108,10 +1113,10 @@ function renderTaskLease() {
 async function changeTaskLease(kind) {
   const thread = currentThread;
   if (!thread?.task) return;
-  let record = taskLeaseRecords.get(thread.threadId);
+  let record = taskLeaseRecords.get(thread.task.id);
   if (!record) {
     record = {};
-    taskLeaseRecords.set(thread.threadId, record);
+    taskLeaseRecords.set(thread.task.id, record);
   }
   if (!record.pending || record.pending.kind !== kind) {
     const duration = byId("task-lease-duration").querySelector("input");
@@ -1129,7 +1134,7 @@ async function changeTaskLease(kind) {
   try {
     let receipt;
     try {
-      receipt = await write(record, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", record.pending.action);
+      receipt = await write(record, taskChangePath(thread.task), record.pending.action);
     } catch (error) {
       if (error.status >= 400 && error.status < 500) {
         delete record.pending;
@@ -1173,7 +1178,7 @@ async function refreshTaskDetails(signal = new AbortController().signal) {
   if (signal.aborted || currentThread !== thread || version !== operationVersion) return;
   thread.task = updated.task;
   thread.taskAccess = updated.taskAccess;
-  const record = taskLeaseRecords.get(thread.threadId);
+  const record = taskLeaseRecords.get(thread.task?.id);
   if (record) delete record.validationRequired;
   renderTaskDetails(thread.task);
 }

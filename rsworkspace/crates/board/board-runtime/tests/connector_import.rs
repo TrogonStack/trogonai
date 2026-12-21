@@ -1457,7 +1457,7 @@ async fn transfer_and_connector_import_compete_for_one_message_id() -> anyhow::R
             .write_message(
                 source_board,
                 &manager,
-                &issue.id,
+                &issue.thread_id,
                 None,
                 ThreadAction::Reply {
                     no_sync: None,
@@ -1594,7 +1594,7 @@ async fn transfer_keeps_a_provider_attachment_as_a_reference_without_copying_byt
         .import_connector_reply_with_command_id(
             BOARD,
             &fixture.connector,
-            &issue.id,
+            &issue.thread_id,
             input,
             vec![file.clone()],
             CommandId::new(Uuid::from_u128(1)),
@@ -1612,7 +1612,7 @@ async fn transfer_keeps_a_provider_attachment_as_a_reference_without_copying_byt
         )
         .await?;
 
-    let thread = store.read_thread(destination_board, &manager, &issue.id).await?;
+    let thread = store.read_thread(destination_board, &manager, &issue.thread_id).await?;
     let attachments: Vec<_> = thread
         .messages()
         .filter_map(|message| message.content.as_option())

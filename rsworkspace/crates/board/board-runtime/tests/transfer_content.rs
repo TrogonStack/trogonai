@@ -134,7 +134,7 @@ async fn a_fresh_key_retries_a_rejected_transfer_at_the_same_issue_revision() ->
     grant(&destination, B, &owner, "guest-read", &guest, [Permission::Read]).await?;
 
     let issue = source.create_issue(A, &guest, issue_data("Retry"), None).await?;
-    reply(&source, &guest, A, &issue.id).await?;
+    reply(&source, &guest, A, &issue.thread_id).await?;
     let rejected = source
         .transfer_issue(A, &callers, &issue.id, B, Some(issue.revision), "first")
         .await
@@ -163,7 +163,14 @@ async fn a_fresh_key_retries_a_rejected_transfer_at_the_same_issue_revision() ->
         .transfer_issue(A, &callers, &issue.id, B, Some(issue.revision), "first")
         .await
         .unwrap_err();
-    assert_eq!(destination.read_thread(B, &guest, &issue.id).await?.messages.len(), 2);
+    assert_eq!(
+        destination
+            .read_thread(B, &guest, &issue.thread_id)
+            .await?
+            .messages
+            .len(),
+        2
+    );
     assert_eq!(
         destination.get_issue(B, &guest, &issue.id).await?.revision,
         receipt.revision

@@ -133,9 +133,9 @@ impl TaskClient {
         *self.permission_epoch.lock().unwrap_or_else(PoisonError::into_inner) = Some(epoch);
     }
 
-    pub fn bind_permission_task(&self, task_id: &str) {
+    pub fn bind_permission_task(&self, task_id: &str, thread_id: &str) {
         if let Some(broker) = &self.broker {
-            broker.bind_task(task_id);
+            broker.bind_task(task_id, thread_id);
         }
     }
 

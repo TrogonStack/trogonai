@@ -57,7 +57,7 @@ async fn task_outputs_recover_after_only_the_lease_completion_commits() -> Resul
     );
     assert!(
         store
-            .thread_state(BOARD, TASK)
+            .thread_state(BOARD, THREAD)
             .await?
             .task()
             .unwrap()
@@ -166,7 +166,7 @@ async fn a_retried_completion_saves_outputs_once_after_only_the_thread_committed
     );
     assert!(
         store
-            .thread_state(BOARD, TASK)
+            .thread_state(BOARD, THREAD)
             .await?
             .task()
             .unwrap()
@@ -198,7 +198,7 @@ async fn a_retried_completion_saves_outputs_once_after_only_the_thread_committed
     }
     assert!(
         store
-            .thread_state(BOARD, TASK)
+            .thread_state(BOARD, THREAD)
             .await?
             .task()
             .unwrap()
@@ -228,7 +228,7 @@ async fn racing_identical_completions_return_one_receipt() -> Result<()> {
     assert_eq!(right?, [1, 2]);
 
     let stream = js.get_stream("BOARD_EVENTS").await?;
-    let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{TASK}");
+    let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{THREAD}");
     let mut completions = 0;
     let mut next = 1;
     loop {
@@ -268,7 +268,7 @@ async fn competing_task_output_completions_bind_the_winning_contents() -> Result
     assert!(complete(1, invalid).await.is_err());
     assert!(
         store
-            .thread_state(BOARD, TASK)
+            .thread_state(BOARD, THREAD)
             .await?
             .task()
             .unwrap()
@@ -284,10 +284,10 @@ async fn competing_task_output_completions_bind_the_winning_contents() -> Result
     assert_eq!(complete(1, outputs(winner)).await?, [1, 2]);
     let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
     let raw = stream
-        .get_last_raw_message_by_subject(&format!("trogonai.board.v1.events.{BOARD}.thread.{TASK}"))
+        .get_last_raw_message_by_subject(&format!("trogonai.board.v1.events.{BOARD}.thread.{THREAD}"))
         .await?;
     let event = <board_domain::thread::ThreadEvent as buffa::Message>::decode_from_slice(&raw.payload)?;
-    let mut visible = store.thread_state(BOARD, TASK).await?.visible_event(&event)?;
+    let mut visible = store.thread_state(BOARD, THREAD).await?.visible_event(&event)?;
     assert!(visible.completed_mut().unwrap().outputs.is_unset());
     let (saved, _) = store.list_issue_artifacts(BOARD, &owner, &issue.id, 0, 10).await?;
     assert_eq!(

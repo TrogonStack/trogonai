@@ -25,7 +25,7 @@ fn context(source: &str, cursor: &str) -> ReasonContext {
 fn observe(source: &str, cursor: &str) -> ObserveInbox {
     ObserveInbox {
         owner: owner(),
-        issue_id: "thr_1".into(),
+        issue_id: "iss_1".into(),
         source_key: source.into(),
         assignees: None,
         mention_origin: Some("msg_1".into()),
@@ -93,7 +93,7 @@ fn stale_scan_observations_cannot_replay_old_attention() {
             observation: observe("event-1", "cursor-1"),
         },
     );
-    assert_eq!(state.items["thr_1"].revision, 1);
+    assert_eq!(state.items["iss_1"].revision, 1);
 
     let state = apply(
         state,
@@ -117,7 +117,7 @@ fn stale_scan_observations_cannot_replay_old_attention() {
 #[test]
 fn mention_and_subscription_share_one_item_and_one_revision() {
     let state = apply(InboxState::default(), &observe("event-1", "cursor-1"));
-    let item = &state.items["thr_1"];
+    let item = &state.items["iss_1"];
     assert_eq!(item.revision, 1);
     assert!(item.unread);
     assert_eq!(item.reasons.len(), 2);
@@ -148,12 +148,12 @@ fn acknowledgement_through_eight_leaves_nine_unread() {
     state = apply(
         state,
         &AcknowledgeInbox {
-            issue_id: "thr_1".into(),
+            issue_id: "iss_1".into(),
             through_revision: Some(8),
             if_revision: None,
         },
     );
-    let item = &state.items["thr_1"];
+    let item = &state.items["iss_1"];
     assert!(item.unread);
     assert_eq!(item.revision, 9);
     assert_eq!(
@@ -168,7 +168,7 @@ fn only_a_new_direct_mention_wakes_a_snoozed_item() {
     state = apply(
         state,
         &SnoozeInbox {
-            issue_id: "thr_1".into(),
+            issue_id: "iss_1".into(),
             until_ms: 100,
             if_revision: None,
         },
@@ -176,10 +176,10 @@ fn only_a_new_direct_mention_wakes_a_snoozed_item() {
     let mut ordinary = observe("event-2", "cursor-2");
     ordinary.mentioned = false;
     state = apply(state, &ordinary);
-    assert!(state.items["thr_1"].snoozed_at(50));
+    assert!(state.items["iss_1"].snoozed_at(50));
     assert_eq!(state.unread_count_at(50), 0);
     state = apply(state, &observe("event-3", "cursor-3"));
-    assert_eq!(state.items["thr_1"].snooze_until_ms, None);
+    assert_eq!(state.items["iss_1"].snooze_until_ms, None);
     assert_eq!(state.unread_count_at(50), 1);
 }
 
@@ -189,15 +189,15 @@ fn dismissal_waits_for_new_activity() {
     state = apply(
         state,
         &DismissInbox {
-            issue_id: "thr_1".into(),
+            issue_id: "iss_1".into(),
             through_revision: Some(1),
             if_revision: Some(1),
         },
     );
     assert_eq!(state.unread_count_at(20), 0);
     state = apply(state, &observe("event-2", "cursor-2"));
-    assert!(state.items["thr_1"].unread);
-    assert!(!state.items["thr_1"].dismissed);
+    assert!(state.items["iss_1"].unread);
+    assert!(!state.items["iss_1"].dismissed);
     assert_eq!(state.unread_count_at(20), 1);
 }
 
@@ -206,7 +206,7 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
     let owner = owner();
     let observation = |source_key: &str, revision: u64| ObserveInbox {
         owner: owner.clone(),
-        issue_id: "thr_1".into(),
+        issue_id: "iss_1".into(),
         source_key: source_key.into(),
         assignees: None,
         mention_origin: None,
@@ -229,21 +229,21 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
         context: context("triage:tre_1", "cursor"),
     };
     let mut state = apply(InboxState::default(), &observation("review-4", 4));
-    assert!(state.items["thr_1"].reasons.contains_key("review:triage:tre_1"));
+    assert!(state.items["iss_1"].reasons.contains_key("review:triage:tre_1"));
 
     state = apply(
         state,
         &RetractInboxReview {
-            issue_id: "thr_1".into(),
+            issue_id: "iss_1".into(),
             source_id: "triage:tre_1".into(),
             revision: 4,
         },
     );
-    assert!(!state.items["thr_1"].reasons.contains_key("review:triage:tre_1"));
-    assert_eq!(state.items["thr_1"].review_revisions.get("triage:tre_1"), Some(&4));
+    assert!(!state.items["iss_1"].reasons.contains_key("review:triage:tre_1"));
+    assert_eq!(state.items["iss_1"].review_revisions.get("triage:tre_1"), Some(&4));
 
     let retry = RetractInboxReview {
-        issue_id: "thr_1".into(),
+        issue_id: "iss_1".into(),
         source_id: "triage:tre_1".into(),
         revision: 4,
     };
@@ -263,8 +263,8 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
         evaluate_decision(state.clone(), &retry),
         Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
     ));
-    assert!(state.items["thr_1"].reasons.contains_key("review:triage:tre_1"));
-    assert_eq!(state.items["thr_1"].review_revisions.get("triage:tre_1"), Some(&5));
+    assert!(state.items["iss_1"].reasons.contains_key("review:triage:tre_1"));
+    assert_eq!(state.items["iss_1"].review_revisions.get("triage:tre_1"), Some(&5));
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn reminder_surfaces_once_after_its_due_time() {
     state = apply(
         state,
         &ScheduleInboxReminder {
-            issue_id: "thr_1".into(),
+            issue_id: "iss_1".into(),
             reminder_id: "reminder-1".into(),
             remind_at_ms: 50,
         },
@@ -282,18 +282,18 @@ fn reminder_surfaces_once_after_its_due_time() {
     state = apply(
         state,
         &SurfaceInboxReminder {
-            issue_id: "thr_1".into(),
+            issue_id: "iss_1".into(),
             reminder_id: "reminder-1".into(),
             now_ms: 50,
         },
     );
     assert_eq!(state.unread_count_at(50), 1);
     assert_eq!(
-        state.items["thr_1"].reasons["reminder:reminder-1"].kind,
+        state.items["iss_1"].reasons["reminder:reminder-1"].kind,
         InboxReasonKind::Reminder
     );
     let retry = SurfaceInboxReminder {
-        issue_id: "thr_1".into(),
+        issue_id: "iss_1".into(),
         reminder_id: "reminder-1".into(),
         now_ms: 60,
     };

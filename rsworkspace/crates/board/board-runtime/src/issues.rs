@@ -613,6 +613,9 @@ impl Book {
             }
             self.numbers.get(&n).ok_or(IssueError::Missing)?
         } else {
+            if !board_domain::board::valid_issue_id(id) {
+                return Err(IssueError::Missing);
+            }
             if let Some(lock) = self.transfers.saga.lock_for_issue(id) {
                 return Err(IssueError::TransferLocked {
                     transfer_id: lock.id.to_string(),
@@ -916,6 +919,8 @@ impl Mutation {
                     attachments,
                     attachment_origin,
                     id: cmd.create_id.clone(),
+                    thread_id: board_domain::board::issue_thread_id(&cmd.create_id)
+                        .ok_or(IssueError::Invalid("issue ID"))?,
                     number,
                     revision: 1,
                     pinned: false,
@@ -1018,26 +1023,44 @@ impl Mutation {
 // after the issue is committed and before its root has been materialized.
 fn new_issue_id() -> String {
     #[cfg(all(test, feature = "test-support"))]
-    if let Ok(root) = admission::TEST_ROOT.try_with(Clone::clone) {
-        return root;
+    if let Ok(Some(id)) = admission::TEST_ROOT.try_with(|root| board_domain::board::thread_issue_id(root)) {
+        return id;
     }
-    let mut id = format!("thr_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
+    let mut id = format!("iss_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     id.replace_range(14..17, "brd");
     id
 }
 
+pub(crate) fn issue_id(id: &str) -> Result<()> {
+    ensure!(
+        board_domain::board::valid_issue_id(id),
+        crate::InvalidRequest("invalid issue ID")
+    );
+    Ok(())
+}
+
+pub(crate) fn discussion_id(id: &str) -> Result<String> {
+    board_domain::board::issue_thread_id(id).ok_or_else(|| crate::InvalidRequest("invalid issue ID").into())
+}
+
+pub(crate) fn issue_for_thread(thread: &str) -> Result<String> {
+    board_domain::board::thread_issue_id(thread).ok_or_else(|| crate::InvalidRequest("invalid thread ID").into())
+}
+
 impl Store {
-    pub(crate) async fn has_issue_reservation(&self, board: &str, id: &str) -> Result<bool> {
+    pub(crate) async fn has_issue_reservation(&self, board: &str, thread: &str) -> Result<bool> {
+        let id = &issue_for_thread(thread)?;
         let book = self.issue_book(board).await?;
         Ok(book.issues.contains_key(id)
             || book.deleted.contains_key(id)
             || transfers::binding(&self.stream, board, id).await?.is_some())
     }
 
-    pub(crate) async fn is_issue_conversation(&self, board: &str, id: &str) -> Result<bool> {
-        if id.get(14..17) != Some("brd") {
+    pub(crate) async fn is_issue_conversation(&self, board: &str, thread: &str) -> Result<bool> {
+        if thread.get(14..17) != Some("brd") {
             return Ok(false);
         }
+        let id = &issue_for_thread(thread)?;
         let book = self.issue_book(board).await?;
         Ok(book.issues.contains_key(id) || book.deleted.contains_key(id))
     }
@@ -1406,7 +1429,7 @@ impl Store {
             IssueError::Invalid("reserved issue idempotency key")
         );
         let current = self.get_issue(board, &caller, id).await?;
-        if self.thread_state(board, &current.id).await?.conversation.locked
+        if self.thread_state(board, &current.thread_id).await?.conversation.locked
             && !self
                 .channel_access(board, &caller.access, &current.data.channel)
                 .await?
@@ -1465,10 +1488,10 @@ impl Store {
         if !matches!(cmd.request, Request::Update { .. }) {
             let book = self.issue_book(board).await?;
             match Mutation::issue_event(&book, &cmd) {
-                Ok(_) => {
+                Ok(event) => {
                     let attempt = trogonai_proto::issues::v1::IssueRootAttempt {
                         attempt_id: ulid::Ulid::generate().to_string(),
-                        root: cmd.create_id.clone(),
+                        root: event.issue.thread_id,
                         deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),
                     };
                     Box::pin(self.start_issue_root(board, &attempt)).await?;
@@ -1567,7 +1590,7 @@ impl Store {
         if let Some(entry) = book
             .root_attempts
             .values()
-            .find(|entry| entry.attempt.root == issue.id && entry.phase == admission::Phase::Created)
+            .find(|entry| entry.attempt.root == issue.thread_id && entry.phase == admission::Phase::Created)
         {
             return Box::pin(self.recover_issue_root(board, &entry.attempt)).await;
         }
@@ -1584,7 +1607,7 @@ impl Store {
             .await?
             .map_or(issue.number, |t| t.home_number);
         let cmd = issue_root_command(issue, home_number);
-        let current = self.thread_state(board, &issue.id).await?;
+        let current = self.thread_state(board, &issue.thread_id).await?;
         match current.decide(&cmd) {
             Err(ThreadError::AlreadyApplied { .. }) => {}
             Ok(_) => {
@@ -1603,7 +1626,7 @@ impl Store {
                 };
                 if let Err(error) = written
                     && !matches!(
-                        self.thread_state(board, &issue.id).await?.decide(&cmd),
+                        self.thread_state(board, &issue.thread_id).await?.decide(&cmd),
                         Err(ThreadError::AlreadyApplied { .. })
                     )
                 {
@@ -1625,7 +1648,7 @@ pub(crate) fn issue_root_command(issue: &Issue, home_number: u64) -> ThreadComma
         actor_profile: None,
         actor_is_workload: false,
         can_write_locked: false,
-        thread_id: issue.id.clone(),
+        thread_id: issue.thread_id.clone(),
         actor: issue.author.clone(),
         idempotency_key: Some(format!("board.issue.{}", issue.id)),
         action: ThreadAction::Post {
@@ -1783,7 +1806,12 @@ impl Store {
     /// Routing for physical thread/artifact copies. Inactive or in-flight
     /// local content is hidden even when the issue-book binding still points
     /// at this board.
-    pub(crate) async fn logical_content_board(&self, board: &str, id: &str) -> Result<Option<String>> {
+    pub(crate) async fn logical_content_board(&self, board: &str, thread: &str) -> Result<Option<String>> {
+        self.logical_issue_content_board(board, &issue_for_thread(thread)?)
+            .await
+    }
+
+    pub(crate) async fn logical_issue_content_board(&self, board: &str, id: &str) -> Result<Option<String>> {
         let content = crate::issues::transfers::content::content_state(self.stream(), board, id).await?;
         if let Some(state) = &content
             && matches!(

@@ -105,7 +105,7 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         .then([created_event()]);
     let membership = ProjectMembership {
         board_id: "brd_00000000000000000000000002".into(),
-        issue_id: "thr_00000000000000000000000002".into(),
+        issue_id: "iss_00000000000000000000000002".into(),
         planned_start_date: Some("2026-12-02".into()),
         planned_target_date: Some("2026-12-03".into()),
         linked_at_ms: 2,
@@ -150,7 +150,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
         IssueStatus::Done,
         IssueStatus::InProgress,
         IssueStatus::Duplicate {
-            canonical: "thr_00000000000000000000000003".into(),
+            canonical: "iss_00000000000000000000000003".into(),
         },
     ];
     let progress = project().progress(statuses.iter());
@@ -163,7 +163,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
     let excluded = [
         IssueStatus::NotPlanned,
         IssueStatus::Duplicate {
-            canonical: "thr_00000000000000000000000003".into(),
+            canonical: "iss_00000000000000000000000003".into(),
         },
     ];
     let empty = project().progress(excluded.iter());

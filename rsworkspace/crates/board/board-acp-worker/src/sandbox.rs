@@ -164,11 +164,11 @@ pub async fn run_one_sandboxed(
         Ok(None) => bail!("the sandbox lease was given up without a stop"),
         Err(error) => return Err(error.context(format!("task {}", task.id))),
     };
-    let task_id = task.id.clone();
+    let thread_id = task.thread_id.clone();
     let turn = Box::pin(run_in(board, runtime, settings, &mut sandbox, task, stop)).await;
     // A claim lost mid-turn leaves the sandbox for the task's next claim,
     // which gets it back by the lease's name and resumes the turn there.
-    let keep_lease = turn.is_err() && resumable(board, settings, &task_id).await;
+    let keep_lease = turn.is_err() && resumable(board, settings, &thread_id).await;
     sandbox.close(runtime, keep_lease).await;
     turn
 }
@@ -201,7 +201,7 @@ async fn run_in(
     let deadline = Instant::now() + runtime.settings.start_timeout;
     // The claim was renewed while the sandbox was granted, so each hold
     // starts from the expiry Board shows now.
-    let thread = current_thread(board, &settings.board, &task.id).await?;
+    let thread = current_thread(board, &settings.board, &task.thread_id).await?;
     let connect = sandbox.connect(runtime, deadline);
     match hold_from(board, settings, &task, &thread, connect, stop.cancelled()).await {
         Ok(Some(Ok(()))) => {}
@@ -215,7 +215,7 @@ async fn run_in(
         }
         Err(error) => return Err(error.context(format!("task {}", task.id))),
     }
-    let thread = current_thread(board, &settings.board, &task.id).await?;
+    let thread = current_thread(board, &settings.board, &task.thread_id).await?;
     let claimed = Claimed { task, thread };
     let workspace = Path::new(SANDBOX_WORKSPACE);
     let client_task = sandbox
@@ -382,6 +382,7 @@ impl TaskSandbox {
 /// sandbox, with the agent's sessions and the turn's work in it, instead of
 /// a new one.
 pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api::Thread) -> Result<LeaseRequest> {
+    let task = thread.task.as_option().context("missing task on sandbox thread")?;
     let mut env = settings.env.clone();
     env.insert(AGENT_PORT_ENV.to_owned(), settings.port.to_string());
     let spec = SandboxSpec::new(SandboxSpecParts {
@@ -432,7 +433,7 @@ pub(crate) fn lease_request(settings: &SandboxSettings, key: &str, thread: &api:
         required_capabilities: None,
         prewarm: Default::default(),
         tags: Default::default(),
-        name: Some(LeaseName::new(format!("{LEASE_NAME_PREFIX}{}", thread.thread_id))?),
+        name: Some(LeaseName::new(format!("{LEASE_NAME_PREFIX}{}", task.id))?),
         persistent: Default::default(),
         native: None,
         region: None,

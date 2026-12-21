@@ -300,7 +300,7 @@ pub(super) enum Operation {
     Unpin {
         issue: String,
     },
-    /// Read by repository issue number or thread ID.
+    /// Read by repository issue number or issue ID.
     Get {
         issue: String,
     },

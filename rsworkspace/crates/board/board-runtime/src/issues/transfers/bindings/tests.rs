@@ -3,7 +3,7 @@ use crate::test_support::Server;
 use tokio::sync::Barrier;
 
 const BOARD: &str = "brd_01jd0000000000000000000060";
-const ROOT: &str = "thr_01jd000000brd0000000000000";
+const ROOT: &str = "iss_01jd000000brd0000000000000";
 
 fn home(board: &str) -> Binding {
     Binding::Home(v1::IssueLocation {

@@ -288,7 +288,7 @@ impl Store {
                 !book.work.values().any(|links| links.contains_key(&issue.id)),
                 TransferError::LinkedWork
             );
-            let discussion = source.thread_state(board, &issue.id).await?;
+            let discussion = source.thread_state(board, &issue.thread_id).await?;
             ensure!(discussion.task().is_none(), TransferError::Enrolled);
             ensure!(
                 !discussion.conversation().locked
@@ -778,7 +778,7 @@ impl Store {
             return Ok(DestinationPlan::Reject(Rejection::IssueCollision));
         }
         if target
-            .thread_state(destination, &lock.issue.id)
+            .thread_state(destination, &lock.issue.thread_id)
             .await?
             .channel
             .is_some()

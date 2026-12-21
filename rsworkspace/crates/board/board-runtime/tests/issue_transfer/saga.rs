@@ -81,7 +81,7 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
             .await?;
     }
     let issue = source.create_issue(A, &who, data("Original"), None).await?;
-    reply(&source, &who, A, &issue.id, TRANSFER_COMMENT, "Before handoff").await?;
+    reply(&source, &who, A, &issue.thread_id, TRANSFER_COMMENT, "Before handoff").await?;
     source
         .mutate_issue_artifact(
             A,
@@ -138,7 +138,7 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
     assert_eq!(updated.data.title, "Owned by destination");
     assert_eq!(
         destination
-            .read_thread(B, &who, &issue.id)
+            .read_thread(B, &who, &issue.thread_id)
             .await?
             .message(TRANSFER_COMMENT)
             .unwrap()
@@ -165,7 +165,7 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
                 limit: 100,
             },
             &EventFilter {
-                thread: Some(issue.id.clone()),
+                thread: Some(issue.thread_id.clone()),
                 ..Default::default()
             },
             || async { Ok(who.access.clone()) },
@@ -179,7 +179,7 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
     );
     let deleted = Box::pin(destination.delete_issue(B, &who, &issue.id, updated.revision)).await?;
     assert_eq!(deleted.revision, updated.revision + 1);
-    assert!(destination.read_thread(B, &who, &issue.id).await.is_err());
+    assert!(destination.read_thread(B, &who, &issue.thread_id).await.is_err());
     assert!(destination.get_issue_artifact(B, &who, &issue.id, 1).await.is_err());
     Ok(())
 }
@@ -208,8 +208,16 @@ async fn independent_destination_records_one_decision_per_attempt() -> Result<()
         .await?;
     let native = destination.create_issue(B, &who, data("Existing"), None).await?;
     let collision = first.create_issue(A, &who, data("Collision"), None).await?;
-    reply(&destination, &who, B, &native.id, TRANSFER_COMMENT, "Destination").await?;
-    reply(&first, &who, A, &collision.id, TRANSFER_COMMENT, "Source").await?;
+    reply(
+        &destination,
+        &who,
+        B,
+        &native.thread_id,
+        TRANSFER_COMMENT,
+        "Destination",
+    )
+    .await?;
+    reply(&first, &who, A, &collision.thread_id, TRANSFER_COMMENT, "Source").await?;
     for sender in [&first, &other] {
         let error = sender
             .transfer_issue(A, &callers, &collision.id, B, Some(1), "collides")
@@ -680,9 +688,9 @@ async fn interrupted_deletion_recovers_each_fence_before_content_is_available() 
     js.update_stream(limited).await?;
     assert!(store.delete_issue(A, &who, &issue.id, issue.revision).await.is_err());
     let decided = store.deleted_issue(A, &who, &issue.id).await?;
-    assert!(store.read_thread(A, &who, &issue.id).await.is_err());
-    assert!(store.read_thread(A, &who, &other.id).await?.root().is_some());
-    let thread = format!("trogonai.board.v1.events.{A}.thread.{}", issue.id);
+    assert!(store.read_thread(A, &who, &issue.thread_id).await.is_err());
+    assert!(store.read_thread(A, &who, &other.thread_id).await?.root().is_some());
+    let thread = format!("trogonai.board.v1.events.{A}.thread.{}", issue.thread_id);
     let artifacts = format!("trogonai.board.v1.events.{A}.artifacts.artifacts-{}", issue.id);
     let marker = format!("trogonai.board.v1.events.{A}.issue_deleted.{}", issue.id);
     let first_fence = stream.get_last_raw_message_by_subject(&thread).await?;
@@ -702,10 +710,10 @@ async fn interrupted_deletion_recovers_each_fence_before_content_is_available() 
     js.update_stream(original).await?;
     let stream = js.get_stream("BOARD_EVENTS").await?;
     let store = Store::open(js.clone()).await?;
-    assert!(store.read_thread(A, &who, &issue.id).await.is_err());
+    assert!(store.read_thread(A, &who, &issue.thread_id).await.is_err());
     assert!(
         store
-            .write_message(A, &who, &issue.id, None, ThreadAction::AttachTask)
+            .write_message(A, &who, &issue.thread_id, None, ThreadAction::AttachTask)
             .await
             .is_err()
     );

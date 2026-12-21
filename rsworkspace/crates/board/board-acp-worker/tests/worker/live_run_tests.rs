@@ -16,7 +16,7 @@ use super::{BoardFixture, Seen, WAIT, board, board_with_router, ready_task, sett
 
 async fn claim(fixture: &BoardFixture) -> HeldTask {
     let id = ready_task(fixture, "Report changes to this task").await;
-    let (task, _) = tasks::claim_task(&fixture.client, &fixture.board, RunTarget::Thread(id), 60_000, "report")
+    let (task, _) = tasks::claim_task(&fixture.client, &fixture.board, RunTarget::Task(id), 60_000, "report")
         .await
         .unwrap()
         .unwrap();

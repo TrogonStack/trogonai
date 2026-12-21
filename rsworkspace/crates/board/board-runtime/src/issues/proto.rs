@@ -261,6 +261,7 @@ pub(crate) fn issue_to_proto(value: &Issue) -> v1::Issue {
 
 pub(crate) fn issue_from_proto(value: &v1::Issue) -> Result<Issue, IssueCodecError> {
     Ok(Issue {
+        thread_id: board_domain::board::issue_thread_id(&value.id).ok_or(IssueCodecError::Invalid("issue ID"))?,
         silent_mentions: value.silent_mentions.iter().cloned().collect(),
         attachments: value.attachments.iter().map(attachment_from_proto).collect(),
         attachment_origin: value.attachment_origin.clone(),
@@ -470,6 +471,9 @@ pub(crate) fn linked_work_to_proto(value: &LinkedWork) -> v1::LinkedWork {
 }
 
 pub(crate) fn linked_work_from_proto(value: &v1::LinkedWork) -> Result<LinkedWork, IssueCodecError> {
+    if !board_domain::board::valid_issue_id(&value.issue_id) || !board_domain::board::valid_task_id(&value.task_id) {
+        return Err(IssueCodecError::Invalid("work link IDs"));
+    }
     Ok(LinkedWork {
         issue_id: value.issue_id.clone(),
         task_id: value.task_id.clone(),
@@ -1934,7 +1938,10 @@ impl Evolve<LedgerEvent> for Book {
                         .root_attempts
                         .get_mut(id)
                         .ok_or(IssueError::Invalid("issue root attempt missing"))?;
-                    if entry.phase != Phase::Started || entry.attempt.root != event.event.issue.id {
+                    if entry.phase != Phase::Started
+                        || board_domain::board::thread_issue_id(&entry.attempt.root).as_deref()
+                            != Some(event.event.issue.id.as_str())
+                    {
                         return Err(IssueError::AdmissionCancelled);
                     }
                     entry.phase = Phase::Created.into();

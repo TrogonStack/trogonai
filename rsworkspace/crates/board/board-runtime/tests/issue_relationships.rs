@@ -256,7 +256,7 @@ async fn ordered_hierarchy_dependency_and_duplicate_views_respect_visibility_aft
         (1, 50)
     );
     let filter = EventFilter {
-        thread: Some(parent.id.clone()),
+        thread: Some(parent.thread_id.clone()),
         kinds: ["issue.child_placed".into()].into(),
         ..Default::default()
     };

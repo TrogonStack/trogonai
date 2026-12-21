@@ -104,7 +104,7 @@ pub async fn thread(fixture: &BoardFixture, id: &str) -> api::Thread {
         .client
         .get_thread(api::GetThreadRequest {
             board_id: fixture.board.clone(),
-            thread_id: id.into(),
+            thread_id: board_domain::board::task_thread_id(id).unwrap(),
             ..Default::default()
         })
         .await
@@ -123,7 +123,7 @@ pub fn settings(fixture: &BoardFixture, lease: Duration) -> WorkerSettings {
     }
 }
 
-/// Queue one task on the worker's channel and return its thread id.
+/// Queue one task on the worker's channel and return its task ID.
 pub async fn ready_task(fixture: &BoardFixture, text: &str) -> String {
     let plan = serde_json::to_vec(&serde_json::json!([{ "text": text }])).unwrap();
     create_plan(&fixture.client, &fixture.board, "agents", "plan", &plan)
@@ -147,7 +147,7 @@ pub async fn try_expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lea
             actor_profile: None,
             actor_is_workload: false,
             can_write_locked: true,
-            thread_id: id.into(),
+            thread_id: board_domain::board::task_thread_id(id).unwrap(),
             idempotency_key: None,
             action: ThreadAction::Task {
                 command: TaskCommand::Expire { epoch: lease.epoch },

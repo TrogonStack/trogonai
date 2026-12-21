@@ -56,6 +56,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .json()
         .await?;
     let issue_id = issue["id"].as_str().unwrap().to_owned();
+    let thread_id = issue["threadId"].as_str().unwrap();
     let subscription = format!("{endpoint}/v1/boards/{board}/issues/{issue_id}/subscription");
     http.put(&subscription)
         .bearer_auth(&auth.observer)
@@ -65,7 +66,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .error_for_status()?;
     let comment = |key: &str, text: &str| {
         http.post(format!(
-            "{endpoint}/v1/boards/{board}/threads/{issue_id}/messages:write"
+            "{endpoint}/v1/boards/{board}/threads/{thread_id}/messages:write"
         ))
         .bearer_auth(&auth.owner)
         .header("Idempotency-Key", key)

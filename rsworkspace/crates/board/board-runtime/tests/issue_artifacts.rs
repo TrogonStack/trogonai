@@ -176,7 +176,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     let (versions, _) = other.artifact_versions(BOARD, &owner, id, 4, 0, 10).await.unwrap();
     assert_eq!(versions.len(), 1);
     let filter = board_domain::filter::EventFilter {
-        thread: Some(id.clone()),
+        thread: Some(issue.thread_id.clone()),
         kinds: ["issue.artifact_moved".to_owned()].into(),
         ..Default::default()
     };

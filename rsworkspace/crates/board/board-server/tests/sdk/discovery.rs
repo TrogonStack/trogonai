@@ -144,7 +144,9 @@ async fn discovery_inboxes_and_typed_workload_handoff() -> Result<()> {
             .is_none()
     );
     let claimed = machine.claim_next(no_task()).await?.into_owned();
-    assert_eq!(claimed.claimed.as_option().unwrap().thread_id, handed.id);
+    let receipt = claimed.claimed.as_option().unwrap();
+    assert_eq!(receipt.thread_id, handed.thread_id);
+    assert!(receipt.task_id.as_deref().unwrap().starts_with("tsk_"));
     let url = format!("{endpoint}/v1/issues:search");
     let discovered: Value = http
         .post(&url)

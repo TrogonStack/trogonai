@@ -107,7 +107,7 @@ impl Store {
         action: &Action,
     ) -> Result<()> {
         authorize_issue_update(grants, caller, issue, &[action.change(issue, false)])?;
-        if self.thread_state(board, &issue.id).await?.conversation.locked {
+        if self.thread_state(board, &issue.thread_id).await?.conversation.locked {
             ensure!(
                 grants
                     .resolve(&caller.access, &issue.data.channel)

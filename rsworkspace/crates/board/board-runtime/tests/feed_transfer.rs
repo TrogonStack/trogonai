@@ -82,7 +82,7 @@ async fn read(
                 limit: 100,
             },
             &EventFilter {
-                thread: Some(issue.to_owned()),
+                thread: board_domain::board::issue_thread_id(issue),
                 kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
                 ..Default::default()
             },
@@ -241,7 +241,7 @@ async fn independent_store_history_survives_source_loss_and_second_move() -> Res
             limit: 100,
         },
         &EventFilter {
-            thread: Some(issue.id.clone()),
+            thread: Some(issue.thread_id.clone()),
             ..Default::default()
         },
         || async { Ok(who.access.clone()) },
@@ -326,7 +326,7 @@ async fn same_store_history_is_not_double_emitted_and_cursors_stay_local() -> Re
                 limit: 100,
             },
             &EventFilter {
-                thread: Some(issue.id.clone()),
+                thread: Some(issue.thread_id.clone()),
                 ..Default::default()
             },
             || async { Ok(who.access.clone()) },

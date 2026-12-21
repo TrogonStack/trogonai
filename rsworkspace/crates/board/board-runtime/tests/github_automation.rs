@@ -364,7 +364,7 @@ async fn link_execution(fixture: &Fixture, issue_id: &str, task_id: &str, revisi
             &fixture.manager,
             LinkRequest {
                 issue_id,
-                task_id,
+                task_id: &board_domain::board::thread_task_id(task_id).unwrap(),
                 kind: WorkKind::Execution,
                 closes_issue: true,
                 if_revision: revision,
@@ -383,7 +383,7 @@ async fn closed_events(fixture: &Fixture, issue_id: &str) -> Result<usize> {
             None,
             &EventFilter {
                 kinds: ["issue.closed".into()].into(),
-                thread: Some(issue_id.into()),
+                thread: board_domain::board::issue_thread_id(issue_id),
                 ..Default::default()
             },
             50,
@@ -863,7 +863,7 @@ async fn closed_unmerged_notifies_once_and_reopened_leaves_closed_issues_unchang
     let snapshot = fixture.snapshot().await?;
     assert_eq!(snapshot.notifications.len(), 1);
     assert!(snapshot.notifications[0].sent);
-    let thread = fixture.store.thread_state(BOARD, &issue.id).await?;
+    let thread = fixture.store.thread_state(BOARD, &issue.thread_id).await?;
     assert!(thread.messages().any(|message| {
         message
             .content

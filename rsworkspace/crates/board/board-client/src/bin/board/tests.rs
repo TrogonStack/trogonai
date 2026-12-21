@@ -31,6 +31,7 @@ fn generated_write_ids_use_underscores_and_lowercase_ulids() {
     for (id, prefix) in [
         (select_board(None, &create).unwrap(), "brd_"),
         (write_id(None, new_thread_id, None), "thr_"),
+        (write_id(None, new_task_id, None), "tsk_"),
         (write_id(None, new_message_id, None), "msg_"),
         (new_schedule_id(), "sch_"),
     ] {
@@ -55,7 +56,7 @@ fn retryable_creates_request_server_assigned_ids() {
     assert!(
         task.request("brd_1", cli.idempotency_key.as_deref())
             .unwrap()
-            .thread_id
+            .task_id
             .is_empty()
     );
 }
@@ -63,14 +64,16 @@ fn retryable_creates_request_server_assigned_ids() {
 #[test]
 fn common_task_flags_produce_a_typed_protobuf_oneof() {
     let task = TaskOp::Renew {
-        thread: "thr_1".into(),
+        task: "tsk_1".into(),
         epoch: 4,
         lease_ms: 8000,
     };
     let request = task.request("brd_1", Some("renew")).unwrap();
-    assert_eq!(request.thread_id, "thr_1");
+    assert_eq!(request.task_id, "tsk_1");
     assert_eq!(request.idempotency_key.as_deref(), Some("renew"));
     let wire = serde_json::to_value(request).unwrap();
+    assert_eq!(wire["taskId"], "tsk_1");
+    assert!(wire.get("threadId").is_none());
     assert_eq!(wire["renew"]["epoch"], "4");
     assert_eq!(wire["renew"]["leaseMs"], "8000");
 }

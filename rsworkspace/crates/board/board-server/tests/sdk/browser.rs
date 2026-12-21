@@ -100,7 +100,11 @@ async fn repository_board_in_chromium() -> anyhow::Result<()> {
         .await
         .context("claim browser issue from queue")?
         .into_owned();
-    assert_eq!(claimed.claimed.as_option().unwrap().thread_id, issue.id);
+    assert_eq!(receipt.thread_id, issue.thread_id);
+    assert!(receipt.task_id.as_deref().unwrap().starts_with("tsk_"));
+    let claim = claimed.claimed.as_option().unwrap();
+    assert_eq!(claim.thread_id, issue.thread_id);
+    assert_eq!(claim.task_id, receipt.task_id);
     assert!(claimed.lease.as_option().unwrap().epoch > 0);
     assert_eq!(
         client

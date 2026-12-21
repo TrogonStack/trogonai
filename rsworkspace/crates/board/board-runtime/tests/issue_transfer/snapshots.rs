@@ -194,7 +194,7 @@ async fn incoming_projection_snapshot_rebuilds_at_each_stores_position() -> Resu
             .await?;
     }
     let issue = store.create_issue(A, &who, data("Incoming thread"), None).await?;
-    reply(&store, &who, A, &issue.id, TRANSFER_COMMENT, "Incoming reply").await?;
+    reply(&store, &who, A, &issue.thread_id, TRANSFER_COMMENT, "Incoming reply").await?;
     let receipt = store.transfer_issue(A, &all, &issue.id, B, None, "move").await?;
     let subject = format!("trogonai.board.v1.events.{A}.issue_owner.{}", issue.id);
     let channel = "dev".parse()?;
@@ -209,7 +209,7 @@ async fn incoming_projection_snapshot_rebuilds_at_each_stores_position() -> Resu
         let channels = [&channel];
         let read = || lookups.thread_candidates(B, &channels);
         let cold = read().await?;
-        assert!(cold.contains(&issue.id));
+        assert!(cold.contains(&issue.thread_id));
         let (revision, encoded) = cached(&bucket, OWNERS, OWNER_TYPE, position).await?;
         let saved = decode_snapshot::<state_v1::IncomingTransfersSnapshot>(encoded)?.payload;
         assert_eq!(saved.owners.len(), 1);
@@ -241,7 +241,7 @@ async fn incoming_projection_snapshot_rebuilds_at_each_stores_position() -> Resu
             .threads(B, &who.access, &channel, 5)
             .await?
             .iter()
-            .any(|thread| thread.thread == issue.id)
+            .any(|thread| thread.thread == issue.thread_id)
     );
     assert_eq!(
         lookups
@@ -249,12 +249,17 @@ async fn incoming_projection_snapshot_rebuilds_at_each_stores_position() -> Resu
             .await?
             .context("missing transferred message")?
             .thread,
-        issue.id
+        issue.thread_id
     );
     store.transfer_issue(B, &all, &issue.id, A, None, "return").await?;
     // The source broker has no B thread rows, so this reads only the projected owner.
     let lookups = Lookups::open(&store).await?;
-    assert!(!lookups.thread_candidates(B, &[&channel]).await?.contains(&issue.id));
+    assert!(
+        !lookups
+            .thread_candidates(B, &[&channel])
+            .await?
+            .contains(&issue.thread_id)
+    );
     Ok(())
 }
 

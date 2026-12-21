@@ -172,7 +172,7 @@ impl Store {
             .ok_or(RootError::Conflict)?;
         match phase {
             Phase::Created => {
-                if let Some(issue) = book.issues.get(&attempt.root) {
+                if let Some(issue) = book.issues.get(&super::issue_for_thread(&attempt.root)?) {
                     Box::pin(self.materialize_issue_conversation(board, issue, true)).await?;
                 }
                 self.claim_issue_root(board, attempt, ClaimAction::Finalize).await?;

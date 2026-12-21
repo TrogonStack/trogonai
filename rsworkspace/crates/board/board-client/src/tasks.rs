@@ -40,7 +40,7 @@ struct FileTask {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum FileNeed {
-    Thread(String),
+    Task(String),
     Local(LocalRef),
 }
 
@@ -64,7 +64,7 @@ fn parse_plan(json: &[u8]) -> Result<Vec<api::PlanTask>> {
                 .into_iter()
                 .map(|need| api::PlanNeed {
                     reference: Some(match need {
-                        FileNeed::Thread(id) => api::plan_need::Reference::ThreadId(id),
+                        FileNeed::Task(id) => api::plan_need::Reference::TaskId(id),
                         FileNeed::Local(local) => api::plan_need::Reference::Key(local.key),
                     }),
                     ..Default::default()
@@ -90,11 +90,11 @@ pub async fn create_plan(
         tasks,
         ..Default::default()
     };
-    Ok(client.create_plan(request).await?.into_owned().thread_ids)
+    Ok(client.create_plan(request).await?.into_owned().task_ids)
 }
 
 pub enum RunTarget {
-    Thread(String),
+    Task(String),
     Ready {
         channel: String,
         labels: BTreeMap<String, String>,
@@ -105,13 +105,13 @@ pub enum RunTarget {
 async fn change(
     client: &BoardClient,
     board: &str,
-    thread: &str,
+    task: &str,
     key: Option<String>,
     action: Action,
 ) -> Result<api::WriteResponse> {
     let req = api::ChangeTaskRequest {
         board_id: board.into(),
-        thread_id: thread.into(),
+        task_id: task.into(),
         idempotency_key: key,
         action: Some(action),
         ..Default::default()
@@ -125,9 +125,9 @@ async fn claim(
     target: RunTarget,
     lease_ms: u64,
     key: &str,
-) -> Result<Option<(String, api::Lease)>> {
-    let (id, lease) = match target {
-        RunTarget::Thread(id) => {
+) -> Result<Option<HeldTask>> {
+    let (task_id, thread_id, lease) = match target {
+        RunTarget::Task(id) => {
             let response = change(
                 client,
                 board,
@@ -142,7 +142,7 @@ async fn claim(
                 ),
             )
             .await?;
-            (id, response.lease)
+            (response.task_id, response.thread_id, response.lease)
         }
         RunTarget::Ready {
             channel,
@@ -162,10 +162,17 @@ async fn claim(
             let Some(task) = response.claimed.into_option() else {
                 return Ok(None);
             };
-            (task.thread_id, response.lease)
+            (task.task_id, task.thread_id, response.lease)
         }
     };
-    Ok(Some((id, lease.into_option().context("claim response missing lease")?)))
+    Ok(Some(HeldTask {
+        id: task_id.context("claim response missing task ID")?,
+        thread_id,
+        lease: lease.into_option().context("claim response missing lease")?,
+        lease_ms,
+        key: key.into(),
+        live_run: Default::default(),
+    }))
 }
 
 async fn stop(child: &mut Child) {
@@ -287,6 +294,7 @@ impl RunOutputs<'_> {
 /// A task this worker claimed, with the lease it must present to change it.
 pub struct HeldTask {
     pub id: String,
+    pub thread_id: String,
     pub lease: api::Lease,
     lease_ms: u64,
     key: String,
@@ -324,27 +332,26 @@ pub async fn claim_task(
         lease_ms >= 3 && !key.trim().is_empty(),
         "positive lease and idempotency key required"
     );
-    let Some((id, lease)) = claim(client, board, target, lease_ms, key).await? else {
+    let Some(task) = claim(client, board, target, lease_ms, key).await? else {
         return Ok(None);
     };
     let state = client
         .get_thread(api::GetThreadRequest {
             board_id: board.into(),
-            thread_id: id.clone(),
+            thread_id: task.thread_id.clone(),
             ..Default::default()
         })
         .await?
         .into_owned();
-    Ok(Some((
-        HeldTask {
-            id,
-            lease,
-            lease_ms,
-            key: key.into(),
-            live_run: Default::default(),
-        },
-        state,
-    )))
+    ensure!(
+        state.thread_id == task.thread_id
+            && state
+                .task
+                .as_option()
+                .is_some_and(|current| current.id == task.id && current.thread_id == task.thread_id),
+        "claim response does not match the task discussion"
+    );
+    Ok(Some((task, state)))
 }
 
 /// Run `work` while renewing `task`'s lease, which expires at
@@ -407,7 +414,7 @@ pub async fn reply(client: &BoardClient, board: &str, task: &HeldTask, text: &st
     };
     let req = api::WriteMessageRequest {
         board_id: board.into(),
-        thread_id: task.id.clone(),
+        thread_id: task.thread_id.clone(),
         idempotency_key: Some(format!("{}.result", task.key)),
         action: Some(api::write_message_request::Action::Reply(reply.into())),
         ..Default::default()

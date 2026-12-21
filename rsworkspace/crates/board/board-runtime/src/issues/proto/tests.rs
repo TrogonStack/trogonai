@@ -18,6 +18,7 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
         attachments: Vec::new(),
         attachment_origin: None,
         id: id.to_owned(),
+        thread_id: board_domain::board::issue_thread_id(id).unwrap(),
         number,
         revision,
         pinned: false,
@@ -46,7 +47,7 @@ fn lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
             board: "board-a".to_owned(),
-            id: "issue-1".to_owned(),
+            id: "iss_01jd0000000000000000000001".to_owned(),
             number: 7,
         },
         "board-b",
@@ -55,7 +56,14 @@ fn lock() -> TransferLock {
         Some(3),
     )
     .unwrap();
-    TransferLock::new(identity, issue("issue-1", 7, 3), "board-a", 7, 1_000).unwrap()
+    TransferLock::new(
+        identity,
+        issue("iss_01jd0000000000000000000001", 7, 3),
+        "board-a",
+        7,
+        1_000,
+    )
+    .unwrap()
 }
 
 #[cfg(feature = "test-support")]
@@ -63,7 +71,7 @@ fn competing_lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
             board: "board-c".to_owned(),
-            id: "issue-2".to_owned(),
+            id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
         "board-b",
@@ -72,7 +80,14 @@ fn competing_lock() -> TransferLock {
         Some(3),
     )
     .unwrap();
-    TransferLock::new(identity, issue("issue-2", 8, 3), "board-c", 8, 1_000).unwrap()
+    TransferLock::new(
+        identity,
+        issue("iss_01jd0000000000000000000002", 8, 3),
+        "board-c",
+        8,
+        1_000,
+    )
+    .unwrap()
 }
 
 fn arrival(lock: &TransferLock) -> TransferArrival {
@@ -153,13 +168,16 @@ fn saga_snapshots_restore_the_fencing_and_decision_indexes() {
     let book = book
         .evolve(&TransferEvent::Locked(lock.clone()).ledger_event())
         .unwrap();
-    assert!(matches!(book.get("issue-1"), Err(IssueError::TransferLocked { .. })));
+    assert!(matches!(
+        book.get("iss_01jd0000000000000000000001"),
+        Err(IssueError::TransferLocked { .. })
+    ));
     assert!(matches!(book.get("#7"), Err(IssueError::TransferLocked { .. })));
 
     let restored = Book::from_state(book.to_state()).unwrap();
     assert_eq!(restored.transfers.saga.lock(&lock.id), Some(&lock));
     assert!(matches!(
-        restored.get("issue-1"),
+        restored.get("iss_01jd0000000000000000000001"),
         Err(IssueError::TransferLocked { .. })
     ));
 
@@ -174,7 +192,7 @@ fn saga_snapshots_restore_the_fencing_and_decision_indexes() {
         restored.transfers.saga.retry("actor", "key"),
         Some(TransferRetry::Unlocked(rejection))
     );
-    assert!(restored.get("issue-1").is_ok());
+    assert!(restored.get("iss_01jd0000000000000000000001").is_ok());
 }
 
 #[cfg(feature = "test-support")]
@@ -200,7 +218,7 @@ async fn an_ambiguous_snapshot_is_rejected_and_replayed_from_the_stream() -> Res
         .mutate_board(board, &who, BoardAction::Create { name: board.into() })
         .await?;
     let created = store
-        .create_issue(board, &who, issue("issue-1", 1, 1).data, None)
+        .create_issue(board, &who, issue("iss_01jd0000000000000000000001", 1, 1).data, None)
         .await?;
 
     let winner_lock = lock();
@@ -248,10 +266,17 @@ fn a_duplicate_arrival_does_not_overwrite_newer_issue_state() {
         issue: arrival.issue.clone(),
     };
     let mut book = Book::default().evolve(&event.ledger_event()).unwrap();
-    book.issues.get_mut("issue-1").unwrap().data.title = "Newer title".to_owned();
+    book.issues
+        .get_mut("iss_01jd0000000000000000000001")
+        .unwrap()
+        .data
+        .title = "Newer title".to_owned();
 
     let book = book.evolve(&event.ledger_event()).unwrap();
-    assert_eq!(book.issues.get("issue-1").unwrap().data.title, "Newer title");
+    assert_eq!(
+        book.issues.get("iss_01jd0000000000000000000001").unwrap().data.title,
+        "Newer title"
+    );
 
     let mut conflicting = arrival;
     conflicting.issue.data.title = "Conflicting".to_owned();

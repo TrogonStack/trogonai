@@ -43,8 +43,14 @@ impl Store {
         };
         let task = event.task().context("missing completed task")?;
         for issue in &intent.linked_issue_ids {
-            self.reconcile_work_link(board, issue, &event.thread_id, &event.actor, Some(task))
-                .await?;
+            self.reconcile_work_link(
+                board,
+                issue,
+                &super::work::task_for_thread(&event.thread_id)?,
+                &event.actor,
+                Some(task),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -59,7 +65,7 @@ impl Store {
         let command = SaveTaskOutputs {
             stream_id: format!("artifacts-{}", intent.issue_id),
             issue_id: intent.issue_id.clone(),
-            task_id: event.thread_id.clone(),
+            task_id: super::work::task_for_thread(&event.thread_id)?,
             epoch,
             actor: event.actor.clone(),
             now_ms: intent.created_at_ms,

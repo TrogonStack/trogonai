@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const { BOARD_ENDPOINT, BOARD_ID, BOARD_TASK_ID, BOARD_TOKEN, NATS_URL,
+const { BOARD_ENDPOINT, BOARD_ID, BOARD_THREAD_ID, BOARD_TOKEN, NATS_URL,
   BOARD_REAL_BIN_DIR: bin, BOARD_REAL_MODEL_PORT: port, BOARD_REAL_MODEL: model } = process.env;
 
 class VerificationError extends Error {}
@@ -17,7 +17,7 @@ function check(ok, reason) {
 }
 check(/^http:\/\/127\.0\.0\.1:\d+$/.test(BOARD_ENDPOINT) && bin && model &&
   /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535, "Missing local test configuration");
-const thread = BOARD_ENDPOINT + "/v1/boards/" + BOARD_ID + "/threads/" + BOARD_TASK_ID;
+const thread = BOARD_ENDPOINT + "/v1/boards/" + BOARD_ID + "/threads/" + BOARD_THREAD_ID;
 async function read(path = "") {
   const response = await fetch(thread + path, {
     redirect: "error", headers: { Authorization: "Bearer " + BOARD_TOKEN }, signal: AbortSignal.timeout(8000),

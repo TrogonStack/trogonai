@@ -21,7 +21,7 @@ export default async function inspectorTaskLeases(browser) {
   }
   const created = await request("/tasks:change", {create: {post: {channel: "task-leases", content: {markdown: "Lease controls in the inspector."}}}});
   const path = "/threads/" + created.threadId;
-  const mutation = path + "/task:change";
+  const mutation = "/tasks/" + created.taskId + ":change";
   const url = endpoint + "/board/inspect?" + new URLSearchParams({board: process.env.BOARD_ID, view: "tasks", thread: created.threadId});
   const owner = await browser.newPage();
   const sameActor = await browser.newPage();

@@ -150,7 +150,7 @@ async fn durable_creation_resumes_after_the_ledger_append() {
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "stopped after issue creation");
-    let root = store
+    let id = store
         .issue_book(BOARD)
         .await
         .unwrap()
@@ -158,12 +158,13 @@ async fn durable_creation_resumes_after_the_ledger_append() {
         .into_keys()
         .next()
         .unwrap();
+    let root = board_domain::board::issue_thread_id(&id).unwrap();
     assert!(store.thread_state(BOARD, &root).await.unwrap().messages.is_empty());
     let resumed = Store::open(server.jetstream().await).await.unwrap();
     let retry = resumed.create_issue(BOARD, &caller, new_issue("recovered"), Some(key));
     let (maintenance, caller) = tokio::join!(resumed.recover_issue_roots(BOARD), retry);
     maintenance.unwrap();
-    assert_eq!(caller.unwrap().id, root);
+    assert_eq!(caller.unwrap().id, id);
     assert_eq!(resumed.thread_state(BOARD, &root).await.unwrap().messages.len(), 1);
 }
 
@@ -204,7 +205,7 @@ async fn abandoned_issue_reservation_is_cancelled_after_deadline() {
         )
         .await
         .unwrap();
-    assert_eq!(replacement.id, attempt.root);
+    assert_eq!(replacement.thread_id, attempt.root);
     assert_eq!(
         resumed.thread_state(BOARD, &attempt.root).await.unwrap().messages.len(),
         1

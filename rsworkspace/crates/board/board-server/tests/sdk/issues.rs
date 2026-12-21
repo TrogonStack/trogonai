@@ -45,6 +45,33 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     assert_eq!(first["number"], "1");
     assert_eq!(first["state"], "ISSUE_STATE_OPEN");
     let id = first["id"].as_str().unwrap();
+    let thread = first["threadId"].as_str().unwrap();
+    assert!(id.starts_with("iss_"));
+    assert!(thread.starts_with("thr_"));
+    assert_eq!(
+        owner
+            .get_issue(api::GetIssueRequest {
+                board_id: board.clone(),
+                issue_id: thread.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        owner
+            .get_thread(api::GetThreadRequest {
+                board_id: board.clone(),
+                thread_id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidArgument
+    );
     let other = owner
         .create_issue(api::CreateIssueRequest {
             board_id: board.clone(),
@@ -175,7 +202,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
     assert_eq!(active.issues[0].id, id);
     let transitions = owner
         .read_events(serde_json::from_value(json!({
-            "boardId":board,"filter":{"threadId":other.id,"kinds":["issue.status_changed"]}
+            "boardId":board,"filter":{"threadId":other.thread_id,"kinds":["issue.status_changed"]}
         }))?)
         .await?
         .into_owned()
@@ -277,7 +304,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
         &auth.owner,
         &auth.observer,
         &board,
-        id,
+        thread,
     ))
     .await?;
     server.abort();
@@ -290,7 +317,7 @@ async fn collaboration_workflow(
     owner: &str,
     reader: &str,
     board: &str,
-    one: &str,
+    thread: &str,
 ) -> anyhow::Result<()> {
     let mutate = format!("{}/v1/boards/{board}:mutate", base);
     let api = format!("{base}/v1/boards/{board}/issues/1");
@@ -313,7 +340,7 @@ async fn collaboration_workflow(
     let initial = notify().send().await?.error_for_status()?.json::<Value>().await?;
     assert!(initial["events"].as_array().is_none_or(Vec::is_empty));
     let reply = |token: &str, markdown: &str| {
-        http.post(format!("{base}/v1/boards/{board}/threads/{one}/messages:write"))
+        http.post(format!("{base}/v1/boards/{board}/threads/{thread}/messages:write"))
             .bearer_auth(token)
             .json(&json!({"reply":{"content":{"markdown":markdown}}}))
     };
@@ -707,7 +734,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     .error_for_status()?;
     let note:serde_json::Value = create(format!("{current}/artifacts"), serde_json::json!({"name":"Confidential fixture","body":"Original","attachments":[{"name":"draft.gif","content":"R0lGODlh"}]})).send().await?.error_for_status()?.json().await?;
     let comment: serde_json::Value = create(
-        format!("{base}/threads/{}/messages:write", made.id),
+        format!("{base}/threads/{}/messages:write", made.thread_id),
         serde_json::json!({"reply":{"content":{"markdown":"Fixture reply"}}}),
     )
     .send()
@@ -755,7 +782,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         format!("{current}/attachments/1"),
         format!("{base}/issue-comments/{}", comment["messageId"].as_str().unwrap()),
         format!("{base}/events/{}", comment["cursor"].as_str().unwrap()),
-        format!("{base}/threads/{}", made.id),
+        format!("{base}/threads/{}", made.thread_id),
     ] {
         assert!(
             as_owner(url.clone()).send().await?.status().is_client_error(),
@@ -780,6 +807,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     ] {
         let page = as_owner(url).send().await?.error_for_status()?.text().await?;
         assert!(!page.contains(&made.id));
+        assert!(!page.contains(&made.thread_id));
         assert!(!page.contains("Fixture reply"));
     }
     for (url, request) in [
@@ -791,6 +819,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     ] {
         let page = create(url, request).send().await?.error_for_status()?.text().await?;
         assert!(!page.contains(&made.id));
+        assert!(!page.contains(&made.thread_id));
         assert!(!page.contains("Confidential fixture"));
     }
     let next = create(

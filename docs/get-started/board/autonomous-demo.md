@@ -32,7 +32,7 @@ When you're done, `mise run demo:down` stops NATS and deletes its data.
 A passing run ends like this:
 
 ```text
-Task thr_… ended completed
+Task tsk_… ended completed
 Answer: Task demo-run-… is done. NOTES.md says the release codename is cobalt-….
 Model saw 2 request(s); read_file offered: true, called: true
 PASS: the agent answered the task with this run's id and the codename from NOTES.md

@@ -7,7 +7,7 @@ use buffa::Message;
 const A: &str = "brd_01jd0000000000000000000050";
 const B: &str = "brd_01jd0000000000000000000051";
 const C: &str = "brd_01jd0000000000000000000052";
-const ISSUE: &str = "thr_01jd0000000000000000000050";
+const ISSUE: &str = "iss_01jd0000000000000000000050";
 
 fn moved(home: &str, source: &str, destination: &str, revision: u64) -> Result<Transfer> {
     let location = |board: &str| IssueLocation {

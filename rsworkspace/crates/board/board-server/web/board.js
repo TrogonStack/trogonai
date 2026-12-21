@@ -479,7 +479,7 @@ mountWorkflow({
 });
 
 async function discussion(revealComment) {
-  const thread = await api("/threads/"+encodeURIComponent(selectedIssue.id));
+  const thread = await api("/threads/"+encodeURIComponent(selectedIssue.threadId));
   $("#workerState").textContent = thread.task?.state || "Available for manual planning";
   $("#enqueue").hidden = Boolean(thread.task);
   const target = $("#messages");
@@ -631,7 +631,7 @@ on("#issueForm","submit",async () => {
 });
 on("#reply","submit",async () => {
   const form = $("#reply");
-  await api("/threads/"+encodeURIComponent(selectedIssue.id)+"/messages:write","POST",{
+  await api("/threads/"+encodeURIComponent(selectedIssue.threadId)+"/messages:write","POST",{
     reply:{content:{markdown:form.elements.comment.value}}});
   form.reset(); await discussion();
 });

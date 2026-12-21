@@ -1222,9 +1222,9 @@ async fn supervised_task() -> anyhow::Result<(vercel_schemas_tests::Fixture, req
         .error_for_status()?
         .json()
         .await?;
-    let id = created["threadId"].as_str().unwrap();
+    let id = created["taskId"].as_str().unwrap();
     let change = http
-        .post(format!("{base}/threads/{id}/task:change"))
+        .post(format!("{base}/tasks/{id}:change"))
         .bearer_auth(&fixture.auth.owner);
     for body in [
         json!({"claim":{"leaseMs":"60000"}}),

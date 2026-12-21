@@ -17,7 +17,7 @@ export default async function verifyInbox(page) {
   await send(":mutate", "POST", {grant:{id:"inbox-browser-observer",pattern:"*",grantee:{person:"observer"},permissions:["PERMISSION_READ","PERMISSION_POST"]}});
   const issue = await send("/issues", "POST", {channel:"engineering", title:"Private inbox scenario"});
   await send("/issues/" + issue.id + "/subscription", "PUT", {subscribed:true}, reader);
-  await send("/threads/" + issue.id + "/messages:write", "POST", {reply:{content:{markdown:"@observer please review"}}});
+  await send("/threads/" + issue.threadId + "/messages:write", "POST", {reply:{content:{markdown:"@observer please review"}}});
 
   const first = await page.context().browser().newPage();
   const second = await page.context().browser().newPage();
@@ -50,7 +50,7 @@ export default async function verifyInbox(page) {
   await reread.getByText("No unread attention.", {exact:true}).waitFor();
   await reread.getByRole("button", {name:"Close", exact:true}).click();
 
-  await send("/threads/" + issue.id + "/messages:write", "POST", {reply:{content:{markdown:"@observer after acknowledgement"}}});
+  await send("/threads/" + issue.threadId + "/messages:write", "POST", {reply:{content:{markdown:"@observer after acknowledgement"}}});
   const fresh = await openInbox(second);
   await fresh.getByRole("button", {name:/Private inbox scenario/}).waitFor();
   await send(":mutate", "POST", {revokeGrantId:"inbox-browser-observer"});

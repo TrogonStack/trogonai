@@ -6,7 +6,8 @@ use board_domain::issue::NewIssue;
 use board_domain::thread::Content;
 
 const BOARD: &str = "brd_01jd0000000000000000000070";
-const TASK: &str = "thr_01jd0000000000000000000071";
+const TASK: &str = "tsk_01jd0000000000000000000071";
+const THREAD: &str = "thr_01jd0000000000000000000071";
 
 fn holder() -> Caller {
     Caller {
@@ -37,7 +38,7 @@ async fn task(store: &Store, who: &Caller, command: TaskCommand, key: &str) -> R
         .write_message(
             BOARD,
             who,
-            TASK,
+            THREAD,
             Some(key.into()),
             ThreadAction::Task { command, now_ms: 0 },
         )
@@ -72,7 +73,7 @@ async fn claimed(store: &Store, who: &Caller) -> Result<String> {
         .write_message(
             BOARD,
             who,
-            TASK,
+            THREAD,
             None,
             ThreadAction::CreateTask {
                 channel: "eng".into(),
@@ -110,7 +111,7 @@ fn completion(who: &Caller, issue: &str) -> Result<CompleteTaskWithOutputs> {
     let now = now_ms()?;
     Ok(CompleteTaskWithOutputs {
         command: ThreadCommand {
-            thread_id: TASK.into(),
+            thread_id: THREAD.into(),
             actor: who.actor(),
             actor_profile: None,
             actor_is_workload: false,

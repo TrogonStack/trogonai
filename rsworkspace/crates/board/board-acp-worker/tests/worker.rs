@@ -472,7 +472,7 @@ async fn only_the_live_claim_can_complete_with_a_reply_and_retry_it() {
         tasks::claim_task(
             &fixture.client,
             &fixture.board,
-            RunTarget::Thread(id.clone()),
+            RunTarget::Task(id.clone()),
             60_000,
             key,
         )
@@ -617,7 +617,7 @@ async fn pending_permission(fixture: &BoardFixture, id: &str) -> api::TaskPermis
 fn approve(fixture: &BoardFixture, id: &str, permission: &api::TaskPermission) -> api::ChangeTaskRequest {
     api::ChangeTaskRequest {
         board_id: fixture.board.clone(),
-        thread_id: id.to_owned(),
+        task_id: id.to_owned(),
         action: Some(api::change_task_request::Action::AnswerPermission(Box::new(
             api::AnswerPermission {
                 request_id: permission.request_id.clone(),
@@ -726,7 +726,7 @@ async fn abandon_permission(expected: PermissionError) {
     let task = tasks::claim_task(
         &fixture.client,
         &fixture.board,
-        RunTarget::Thread(id.clone()),
+        RunTarget::Task(id.clone()),
         60_000,
         "permission-claim",
     )
@@ -740,7 +740,7 @@ async fn abandon_permission(expected: PermissionError) {
 
     let timeout = Duration::from_secs(2);
     let responder = BoardPermissionResponder::new(fixture.client.clone(), fixture.board.clone(), timeout);
-    responder.bind_task(&task.id);
+    responder.bind_task(&task.id, &task.thread_id);
     let request = responder.request(
         PermissionIdentity {
             epoch: task.epoch(),

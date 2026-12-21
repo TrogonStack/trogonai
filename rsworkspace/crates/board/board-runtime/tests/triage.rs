@@ -202,7 +202,7 @@ async fn intake_dedupes_submission_identity_routes_and_never_enqueues_a_worker()
     );
     assert!(
         store
-            .read_thread(BOARD, &owner(), &first.issue.id)
+            .read_thread(BOARD, &owner(), &first.issue.thread_id)
             .await?
             .task()
             .is_none()
@@ -1380,7 +1380,7 @@ async fn triage_queue_events_do_not_block_later_feed_activity() -> Result<()> {
         .write_message(
             BOARD,
             &owner(),
-            &issue_id,
+            &submitted.issue.thread_id,
             Some("after-triage".into()),
             ThreadAction::Reply {
                 id: String::new(),

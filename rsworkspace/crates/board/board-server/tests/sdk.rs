@@ -656,7 +656,7 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let code = run(
         client,
         board,
-        RunTarget::Thread(ids[0].clone()),
+        RunTarget::Task(ids[0].clone()),
         1500,
         "build-run",
         Some("built"),
@@ -668,13 +668,16 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let state = client
         .get_thread(api::GetThreadRequest {
             board_id: board.into(),
-            thread_id: ids[0].clone(),
+            thread_id: board_domain::board::task_thread_id(&ids[0]).unwrap(),
             ..Default::default()
         })
         .await
         .unwrap()
         .into_owned();
-    assert_eq!(state.task.as_option().unwrap().state, "completed");
+    let task = state.task.as_option().unwrap();
+    assert_eq!(task.state, "completed");
+    assert_eq!(task.id, ids[0]);
+    assert_eq!(task.thread_id, state.thread_id);
     assert!(state.messages.iter().any(|message| {
         message
             .content
@@ -696,13 +699,16 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let failed = client
         .get_thread(api::GetThreadRequest {
             board_id: board.into(),
-            thread_id: ids[1].clone(),
+            thread_id: board_domain::board::task_thread_id(&ids[1]).unwrap(),
             ..Default::default()
         })
         .await
         .unwrap()
         .into_owned();
-    assert_eq!(failed.task.as_option().unwrap().state, "failed");
+    let task = failed.task.as_option().unwrap();
+    assert_eq!(task.state, "failed");
+    assert_eq!(task.id, ids[1]);
+    assert_eq!(task.needs, [ids[0].clone()]);
 
     let cancel_id = create_plan(client, board, "worker", "cancellable", br#"[{"text":"wait"}]"#)
         .await
@@ -720,7 +726,7 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let runner = run(
         client,
         board,
-        RunTarget::Thread(cancel_id.clone()),
+        RunTarget::Task(cancel_id.clone()),
         1500,
         "cancel-run",
         None,
@@ -731,7 +737,7 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         let request: api::ChangeTaskRequest = serde_json::from_value(serde_json::json!({
-            "boardId":board,"threadId":cancel_id,"cancel":{}
+            "boardId":board,"taskId":cancel_id,"cancel":{}
         }))
         .unwrap();
         client.change_task(request).await.unwrap();

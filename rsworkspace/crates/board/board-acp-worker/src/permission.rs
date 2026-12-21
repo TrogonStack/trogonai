@@ -47,7 +47,7 @@ pub trait PermissionResponder: Send + Sync {
     ) -> Result<PermissionChoice, PermissionError> {
         self.request(identity, options).await
     }
-    fn bind_task(&self, _task_id: &str) {}
+    fn bind_task(&self, _task_id: &str, _thread_id: &str) {}
     fn cancel(&self);
 }
 

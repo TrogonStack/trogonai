@@ -132,7 +132,7 @@ impl EventFilter {
     pub fn matches_issue(&self, kind: &str, issue: &crate::issue::Issue, actor: &str) -> bool {
         self.matches_kind(kind)
             && self.matches_channel(&issue.data.channel)
-            && self.thread.as_ref().is_none_or(|id| id == &issue.id)
+            && self.thread.as_ref().is_none_or(|id| id == &issue.thread_id)
             && self.author.as_deref().is_none_or(|a| a == actor)
             && self
                 .text

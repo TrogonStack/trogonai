@@ -9,7 +9,7 @@ use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
 use board_client::trogonai::board::v1::{change_task_request::Action, *};
-use board_client::{label_map, new_message_id, new_schedule_id, new_thread_id};
+use board_client::{label_map, new_message_id, new_schedule_id, new_task_id, new_thread_id};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;
 use serde::Serialize;
@@ -397,7 +397,7 @@ enum TaskOp {
     },
     Run {
         #[arg(required_unless_present = "ready", conflicts_with = "ready")]
-        thread: Option<String>,
+        task: Option<String>,
         #[arg(long, value_name = "CHANNEL")]
         ready: Option<String>,
         #[arg(long, default_value_t = 60000)]
@@ -427,7 +427,7 @@ enum TaskOp {
         draft: Draft,
     },
     Claim {
-        thread: String,
+        task: String,
         #[arg(long, default_value_t = 60000)]
         lease_ms: u64,
     },
@@ -441,55 +441,55 @@ enum TaskOp {
         labels: Vec<String>,
     },
     Renew {
-        thread: String,
+        task: String,
         epoch: u64,
         #[arg(long)]
         lease_ms: u64,
     },
     Complete {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     /// Accept linked review work at the current lease epoch.
     AcceptReview {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     /// Close a linked review without accepting the work.
     CloseReview {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     Fail {
-        thread: String,
+        task: String,
         epoch: u64,
         reason: String,
     },
     Release {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     Block {
-        thread: String,
+        task: String,
         reason: String,
         #[arg(long)]
         epoch: Option<u64>,
     },
     Unblock {
-        thread: String,
+        task: String,
     },
     Reopen {
-        thread: String,
+        task: String,
     },
     Cancel {
-        thread: String,
+        task: String,
     },
     Assign {
-        thread: String,
+        task: String,
         assignee: Option<String>,
     },
     Needs {
-        thread: String,
+        task: String,
         needs: Vec<String>,
     },
 }
@@ -516,14 +516,14 @@ fn print_response(value: &impl Serialize, compact: bool) -> Result<()> {
 
 impl TaskOp {
     fn request(self, board: &str, key: Option<&str>) -> Result<ChangeTaskRequest> {
-        let (thread_id, action) = match self {
+        let (task_id, action) = match self {
             Self::Create {
                 channel,
                 id,
                 needs,
                 draft,
             } => (
-                write_id(id, new_thread_id, key),
+                write_id(id, new_task_id, key),
                 CreateTask {
                     post: buffa::MessageField::some(draft.post(&channel)?),
                     needs,
@@ -531,20 +531,16 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Claim { thread, lease_ms } => (
-                thread,
+            Self::Claim { task, lease_ms } => (
+                task,
                 Claim {
                     lease_ms,
                     ..Default::default()
                 }
                 .into(),
             ),
-            Self::Renew {
-                thread,
-                epoch,
-                lease_ms,
-            } => (
-                thread,
+            Self::Renew { task, epoch, lease_ms } => (
+                task,
                 Renew {
                     epoch,
                     lease_ms,
@@ -552,29 +548,29 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Complete { thread, epoch } => (
-                thread,
+            Self::Complete { task, epoch } => (
+                task,
                 Action::Complete(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::AcceptReview { thread, epoch } => (
-                thread,
+            Self::AcceptReview { task, epoch } => (
+                task,
                 Action::AcceptReview(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::CloseReview { thread, epoch } => (
-                thread,
+            Self::CloseReview { task, epoch } => (
+                task,
                 Action::CloseReview(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::Fail { thread, epoch, reason } => (
-                thread,
+            Self::Fail { task, epoch, reason } => (
+                task,
                 Fail {
                     epoch,
                     reason,
@@ -582,15 +578,15 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Release { thread, epoch } => (
-                thread,
+            Self::Release { task, epoch } => (
+                task,
                 Action::Release(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::Block { thread, reason, epoch } => (
-                thread,
+            Self::Block { task, reason, epoch } => (
+                task,
                 BlockTask {
                     reason,
                     epoch,
@@ -598,19 +594,19 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Unblock { thread } => (thread, Action::Unblock(Default::default())),
-            Self::Reopen { thread } => (thread, Action::Reopen(Default::default())),
-            Self::Cancel { thread } => (thread, Action::Cancel(Default::default())),
-            Self::Assign { thread, assignee } => (
-                thread,
+            Self::Unblock { task } => (task, Action::Unblock(Default::default())),
+            Self::Reopen { task } => (task, Action::Reopen(Default::default())),
+            Self::Cancel { task } => (task, Action::Cancel(Default::default())),
+            Self::Assign { task, assignee } => (
+                task,
                 Assign {
                     assignee,
                     ..Default::default()
                 }
                 .into(),
             ),
-            Self::Needs { thread, needs } => (
-                thread,
+            Self::Needs { task, needs } => (
+                task,
                 ChangeNeeds {
                     needs,
                     ..Default::default()
@@ -623,7 +619,7 @@ impl TaskOp {
         };
         Ok(ChangeTaskRequest {
             board_id: board.into(),
-            thread_id,
+            task_id,
             idempotency_key: key.map(str::to_owned),
             action: Some(action),
             ..Default::default()
@@ -1060,7 +1056,7 @@ async fn main() -> Result<()> {
         Command::Tasks {
             task:
                 TaskOp::Run {
-                    thread,
+                    task,
                     ready,
                     lease_ms,
                     wait_ms,
@@ -1071,14 +1067,14 @@ async fn main() -> Result<()> {
                     argv,
                 },
         } => {
-            let target = match (thread, ready) {
-                (Some(thread), None) => board_client::tasks::RunTarget::Thread(thread),
+            let target = match (task, ready) {
+                (Some(task), None) => board_client::tasks::RunTarget::Task(task),
                 (None, Some(channel)) => board_client::tasks::RunTarget::Ready {
                     channel,
                     labels: label_map(&labels)?,
                     wait_ms,
                 },
-                _ => bail!("select a thread or --ready CHANNEL"),
+                _ => bail!("select a task or --ready CHANNEL"),
             };
             let key = key.map(str::to_owned).unwrap_or_else(|| Ulid::generate().to_string());
             let status = board_client::tasks::run_with_outputs(

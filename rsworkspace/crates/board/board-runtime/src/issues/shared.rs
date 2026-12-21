@@ -73,7 +73,7 @@ impl Store {
             };
             if let Request::Update { id, .. } = &cmd.request {
                 let issue = book.get(id)?;
-                if self.thread_state(board, &issue.id).await?.conversation.locked {
+                if self.thread_state(board, &issue.thread_id).await?.conversation.locked {
                     ensure!(
                         cmd.board
                             .resolve(&cmd.caller.access, &issue.data.channel)

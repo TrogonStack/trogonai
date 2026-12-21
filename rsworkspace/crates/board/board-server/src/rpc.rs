@@ -464,6 +464,20 @@ fn message_action(mut input: api::write_message_request::Action) -> RpcResult<Na
     };
     Ok(NativeMessageWrite { action, attachment_ids })
 }
+fn task_thread(id: &str) -> RpcResult<String> {
+    b::task_thread_id(id).ok_or_else(|| invalid("invalid task ID"))
+}
+
+fn task_id(thread: &str) -> RpcResult<String> {
+    b::thread_task_id(thread).ok_or_else(|| invalid("invalid task discussion ID"))
+}
+
+fn task_write_out(receipt: WriteReceipt) -> RpcResult<api::WriteResponse> {
+    let mut response = write_out(receipt);
+    response.task_id = Some(task_id(&response.thread_id)?);
+    Ok(response)
+}
+
 fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessageWrite> {
     let command = match input {
         ChangeTaskAction::Create(c) => {
@@ -474,7 +488,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
                 channel: post.channel,
                 content: content(post.content.into_option())?,
                 labels: post.labels.into_iter().collect(),
-                needs: c.needs.into_iter().collect(),
+                needs: c.needs.iter().map(|id| task_thread(id)).collect::<RpcResult<_>>()?,
             };
             return Ok(NativeMessageWrite { action, attachment_ids });
         }
@@ -567,7 +581,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
         ChangeTaskAction::Cancel(_) => Cmd::Cancel,
         ChangeTaskAction::Assign(c) => Cmd::Assign { assignee: c.assignee },
         ChangeTaskAction::Needs(c) => Cmd::SetNeeds {
-            needs: c.needs.into_iter().collect(),
+            needs: c.needs.iter().map(|id| task_thread(id)).collect::<RpcResult<_>>()?,
             completed: BTreeSet::new(),
         },
     };
@@ -739,25 +753,27 @@ fn lease_out(lease: &t::Lease) -> api::Lease {
         ..Default::default()
     }
 }
-pub(crate) fn task_out(task: &t::Task) -> api::Task {
+pub(crate) fn task_out(thread: &str, task: &t::Task) -> RpcResult<api::Task> {
     let (lease, reason) = match task.status().case() {
         Some(TaskStatusCase::Claimed(claimed)) => (claimed.lease.as_option().map(lease_out), None),
         Some(TaskStatusCase::Failed(failed)) => (None, Some(failed.reason.clone())),
         Some(TaskStatusCase::Blocked(blocked)) => (None, Some(blocked.reason.clone())),
         _ => (None, None),
     };
-    api::Task {
+    Ok(api::Task {
+        id: task_id(thread)?,
+        thread_id: thread.to_owned(),
         state: task.status().as_str().into(),
         attempts: task.attempts(),
         assignee: task.assignee().map(str::to_owned),
-        needs: task.needs().to_vec(),
+        needs: task.needs().iter().map(|id| task_id(id)).collect::<RpcResult<_>>()?,
         lease: lease.into(),
         reason,
         session: task.session.clone(),
         permission: task.permission.as_option().map(task_permission_out).into(),
         live_run: task.live_run().map(task_live_run_out).into(),
         ..Default::default()
-    }
+    })
 }
 fn task_permission_out(permission: &t::v1::TaskPermission) -> api::TaskPermission {
     api::TaskPermission {
@@ -915,7 +931,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             revision,
             kind,
         } => {
-            out.thread_id = Some(issue);
+            out.thread_id = b::issue_thread_id(&issue);
+            out.issue_id = Some(issue);
             out.channel = Some(channel.into());
             out.artifact_number = Some(number);
             out.artifact_revision = Some(revision);
@@ -929,6 +946,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             kind,
         } => {
             out.kind = kind;
+            out.issue_id = b::thread_issue_id(&thread);
             out.thread_id = Some(thread);
             out.channel = Some(channel.into());
             out.relationship = Some(api::IssueRelationshipEvent {
@@ -956,6 +974,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             }
             out.relationship = Some(detail).into();
             out.channel = Some(channel.into());
+            out.issue_id = b::thread_issue_id(&thread);
             out.thread_id = Some(thread);
         }
         FeedPayload::IssueMetadata { .. } => {
@@ -993,7 +1012,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.issue_revision = Some(revision);
             out.channel = Some(channel.into());
             out.kind = kind;
-            out.thread_id = Some(id);
+            out.thread_id = b::issue_thread_id(&id);
+            out.issue_id = Some(id);
         }
         FeedPayload::Schedule { id, channel, kind } => {
             out.channel = Some(channel.into());
@@ -1023,7 +1043,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.actor = e.actor.clone();
             out.thread_id = Some(e.thread_id.clone());
             out.channel = Some(e.channel.clone());
-            out.task = e.task().map(task_out).into();
+            out.task = e.task().map(|task| task_out(&e.thread_id, task)).transpose()?.into();
         }
         FeedPayload::Board(e) => {
             out.kind = e.kind().into();
@@ -1611,14 +1631,18 @@ impl Gateway {
             None
         };
         Response::ok(api::Thread {
-            thread_id: p.thread_id,
+            thread_id: p.thread_id.clone(),
             channel: state
                 .channel
                 .as_deref()
                 .ok_or_else(|| missing("thread not found"))?
                 .to_owned(),
             messages,
-            task: state.task().map(task_out).into(),
+            task: state
+                .task()
+                .map(|task| task_out(&p.thread_id, task))
+                .transpose()?
+                .into(),
             task_access: task_access.into(),
             ..Default::default()
         })
@@ -1631,10 +1655,15 @@ impl Gateway {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let action = task_action(p.action.ok_or_else(|| invalid("task action is required"))?)?;
+        let thread = if p.task_id.is_empty() && matches!(action.action, th::ThreadAction::CreateTask { .. }) {
+            String::new()
+        } else {
+            task_thread(&p.task_id)?
+        };
         let receipt = self
-            .write_from_context(&ctx, &p.board_id, &caller, &p.thread_id, p.idempotency_key, action)
+            .write_from_context(&ctx, &p.board_id, &caller, &thread, p.idempotency_key, action)
             .await?;
-        Response::ok(write_out(receipt))
+        Response::ok(task_write_out(receipt)?)
     }
     async fn handle_create_plan(
         &self,
@@ -1656,7 +1685,7 @@ impl Gateway {
                             .ok_or_else(|| invalid("missing plan dependency reference"))?
                         {
                             api::plan_need::Reference::Key(k) => Ok(PlanNeed::Key(k)),
-                            api::plan_need::Reference::ThreadId(id) => Ok(PlanNeed::ThreadId(id)),
+                            api::plan_need::Reference::TaskId(id) => Ok(PlanNeed::ThreadId(task_thread(&id)?)),
                         }
                     })
                     .collect::<RpcResult<_>>()?;
@@ -1675,7 +1704,7 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         Response::ok(api::CreatePlanResponse {
-            thread_ids,
+            task_ids: thread_ids.iter().map(|id| task_id(id)).collect::<RpcResult<_>>()?,
             ..Default::default()
         })
     }
@@ -1730,7 +1759,7 @@ impl Gateway {
                 return Err(denied());
             }
             out.lease = receipt.lease.as_ref().map(lease_out).into();
-            out.claimed = buffa::MessageField::some(write_out(receipt));
+            out.claimed = buffa::MessageField::some(task_write_out(receipt)?);
         }
         Response::ok(out)
     }

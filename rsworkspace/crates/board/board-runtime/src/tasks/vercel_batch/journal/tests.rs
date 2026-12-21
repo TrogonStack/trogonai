@@ -867,12 +867,12 @@ async fn prerequisite(store: &Store, caller: &Caller) -> Result<String> {
         .write_message(
             BOARD,
             caller,
-            &issue.id,
+            &issue.thread_id,
             None,
             board_domain::thread::ThreadAction::AttachTask,
         )
         .await?;
-    Ok(issue.id)
+    Ok(issue.thread_id)
 }
 
 async fn complete_prerequisite(store: &Store, caller: &Caller, thread: &str) -> Result<()> {

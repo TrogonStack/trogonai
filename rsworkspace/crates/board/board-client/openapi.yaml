@@ -757,26 +757,41 @@ paths:
           application/json:
             schema:
               type: object
-              properties:
-                issueId:
-                  type: string
-                  title: issue_id
-                throughRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: through_revision
-                  format: int64
-                  description: Acknowledge only attention through this recipient-local revision.
-                ifRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: if_revision
-                  format: int64
-                  description: Optional optimistic-concurrency guard on the item's current revision.
+              allOf:
+                - properties:
+                    throughRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: through_revision
+                      format: int64
+                      description: Acknowledge only attention through this recipient-local revision.
+                    ifRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: if_revision
+                      format: int64
+                      description: Optional optimistic-concurrency guard on the item's current revision.
+                - oneOf:
+                    - type: object
+                      properties:
+                        issueId:
+                          type: string
+                          title: issue_id
+                      title: issue_id
+                      required:
+                        - issueId
+                    - type: object
+                      properties:
+                        threadId:
+                          type: string
+                          title: thread_id
+                      title: thread_id
+                      required:
+                        - threadId
               title: MarkInboxReadRequest
               additionalProperties: false
         required: true
@@ -806,24 +821,39 @@ paths:
           application/json:
             schema:
               type: object
-              properties:
-                issueId:
-                  type: string
-                  title: issue_id
-                throughRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: through_revision
-                  format: int64
-                ifRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: if_revision
-                  format: int64
+              allOf:
+                - properties:
+                    throughRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: through_revision
+                      format: int64
+                    ifRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: if_revision
+                      format: int64
+                - oneOf:
+                    - type: object
+                      properties:
+                        issueId:
+                          type: string
+                          title: issue_id
+                      title: issue_id
+                      required:
+                        - issueId
+                    - type: object
+                      properties:
+                        threadId:
+                          type: string
+                          title: thread_id
+                      title: thread_id
+                      required:
+                        - threadId
               title: DismissInboxItemRequest
               additionalProperties: false
         required: true
@@ -853,26 +883,41 @@ paths:
           application/json:
             schema:
               type: object
-              properties:
-                issueId:
-                  type: string
-                  title: issue_id
-                throughRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: through_revision
-                  format: int64
-                  description: Acknowledge only attention through this recipient-local revision.
-                ifRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: if_revision
-                  format: int64
-                  description: Optional optimistic-concurrency guard on the item's current revision.
+              allOf:
+                - properties:
+                    throughRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: through_revision
+                      format: int64
+                      description: Acknowledge only attention through this recipient-local revision.
+                    ifRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: if_revision
+                      format: int64
+                      description: Optional optimistic-concurrency guard on the item's current revision.
+                - oneOf:
+                    - type: object
+                      properties:
+                        issueId:
+                          type: string
+                          title: issue_id
+                      title: issue_id
+                      required:
+                        - issueId
+                    - type: object
+                      properties:
+                        threadId:
+                          type: string
+                          title: thread_id
+                      title: thread_id
+                      required:
+                        - threadId
               title: MarkInboxReadRequest
               additionalProperties: false
         required: true
@@ -902,24 +947,39 @@ paths:
           application/json:
             schema:
               type: object
-              properties:
-                issueId:
-                  type: string
-                  title: issue_id
-                reminderId:
-                  type:
-                    - string
-                    - "null"
-                  title: reminder_id
-                  description: |-
-                    Stable retry identity. When omitted, the server derives one from the
-                     issue and requested time.
-                remindAtMs:
-                  type:
-                    - integer
-                    - string
-                  title: remind_at_ms
-                  format: int64
+              allOf:
+                - properties:
+                    reminderId:
+                      type:
+                        - string
+                        - "null"
+                      title: reminder_id
+                      description: |-
+                        Stable retry identity. When omitted, the server derives one from the
+                         issue and requested time.
+                    remindAtMs:
+                      type:
+                        - integer
+                        - string
+                      title: remind_at_ms
+                      format: int64
+                - oneOf:
+                    - type: object
+                      properties:
+                        issueId:
+                          type: string
+                          title: issue_id
+                      title: issue_id
+                      required:
+                        - issueId
+                    - type: object
+                      properties:
+                        threadId:
+                          type: string
+                          title: thread_id
+                      title: thread_id
+                      required:
+                        - threadId
               title: SetInboxReminderRequest
               additionalProperties: false
         required: true
@@ -949,24 +1009,39 @@ paths:
           application/json:
             schema:
               type: object
-              properties:
-                issueId:
-                  type: string
-                  title: issue_id
-                untilMs:
-                  type:
-                    - integer
-                    - string
-                  title: until_ms
-                  format: int64
-                  description: Zero clears the snooze.
-                ifRevision:
-                  type:
-                    - integer
-                    - string
-                    - "null"
-                  title: if_revision
-                  format: int64
+              allOf:
+                - properties:
+                    untilMs:
+                      type:
+                        - integer
+                        - string
+                      title: until_ms
+                      format: int64
+                      description: Zero clears the snooze.
+                    ifRevision:
+                      type:
+                        - integer
+                        - string
+                        - "null"
+                      title: if_revision
+                      format: int64
+                - oneOf:
+                    - type: object
+                      properties:
+                        issueId:
+                          type: string
+                          title: issue_id
+                      title: issue_id
+                      required:
+                        - issueId
+                    - type: object
+                      properties:
+                        threadId:
+                          type: string
+                          title: thread_id
+                      title: thread_id
+                      required:
+                        - threadId
               title: SnoozeInboxItemRequest
               additionalProperties: false
         required: true
@@ -1514,7 +1589,7 @@ paths:
             title: board_id
         - name: issueId
           in: path
-          description: Canonical thread ID or decimal issue number within the selected board.
+          description: Canonical issue ID or decimal issue number within the selected board.
           required: true
           schema:
             type: string
@@ -2190,7 +2265,7 @@ paths:
             title: board_id
         - name: issueId
           in: path
-          description: Canonical thread ID or decimal issue number within the selected board.
+          description: Canonical issue ID or decimal issue number within the selected board.
           required: true
           schema:
             type: string
@@ -2868,7 +2943,7 @@ paths:
         - trogonai.board.v1.BoardService
       summary: CompleteTaskWithArtifacts
       description: |-
-        Complete a claimed task and attach its output artifacts in one step. Needs the task's thread ID
+        Complete a claimed task and attach its output artifacts in one step. Needs the task ID
          and the lease epoch.
       operationId: trogonai.board.v1.BoardService.CompleteTaskWithArtifacts
       parameters:
@@ -2976,7 +3051,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: LinkIssueWork
-      description: Link an issue to a task thread (taskId) as execution or review work.
+      description: Link an issue to a task (taskId) as execution or review work.
       operationId: trogonai.board.v1.BoardService.LinkIssueWork
       parameters:
         - name: boardId
@@ -4142,6 +4217,222 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/trogonai.board.v1.ListTasksResponse'
+  /v1/boards/{boardId}/tasks/{taskId}:change:
+    post:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ChangeTask
+      description: |-
+        Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
+         a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
+         Exactly one action per call. After a claim, send the lease epoch from the claim's response with
+         renew, complete, fail and release.
+      operationId: trogonai.board.v1.BoardService.ChangeTask
+      parameters:
+        - name: boardId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: board_id
+        - name: taskId
+          in: path
+          description: On creation, omit to allocate a task ID. A keyed retry recovers the same ID.
+          required: true
+          schema:
+            type: string
+            title: task_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - properties:
+                    idempotencyKey:
+                      type:
+                        - string
+                        - "null"
+                      title: idempotency_key
+                - oneOf:
+                    - type: object
+                      properties:
+                        acceptReview:
+                          title: accept_review
+                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
+                      title: accept_review
+                      required:
+                        - acceptReview
+                    - type: object
+                      properties:
+                        answerPermission:
+                          title: answer_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.AnswerPermission'
+                      title: answer_permission
+                      required:
+                        - answerPermission
+                    - type: object
+                      properties:
+                        assign:
+                          title: assign
+                          $ref: '#/components/schemas/trogonai.board.v1.Assign'
+                      title: assign
+                      required:
+                        - assign
+                    - type: object
+                      properties:
+                        block:
+                          title: block
+                          $ref: '#/components/schemas/trogonai.board.v1.BlockTask'
+                      title: block
+                      required:
+                        - block
+                    - type: object
+                      properties:
+                        cancel:
+                          title: cancel
+                          $ref: '#/components/schemas/google.protobuf.Empty'
+                      title: cancel
+                      required:
+                        - cancel
+                    - type: object
+                      properties:
+                        claim:
+                          title: claim
+                          $ref: '#/components/schemas/trogonai.board.v1.Claim'
+                      title: claim
+                      required:
+                        - claim
+                    - type: object
+                      properties:
+                        clearLiveRun:
+                          title: clear_live_run
+                          $ref: '#/components/schemas/trogonai.board.v1.ClearLiveRun'
+                      title: clear_live_run
+                      required:
+                        - clearLiveRun
+                    - type: object
+                      properties:
+                        clearPermission:
+                          title: clear_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.ClearPermission'
+                      title: clear_permission
+                      required:
+                        - clearPermission
+                    - type: object
+                      properties:
+                        closeReview:
+                          title: close_review
+                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
+                      title: close_review
+                      required:
+                        - closeReview
+                    - type: object
+                      properties:
+                        complete:
+                          title: complete
+                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
+                      title: complete
+                      required:
+                        - complete
+                    - type: object
+                      properties:
+                        completeWithReply:
+                          title: complete_with_reply
+                          $ref: '#/components/schemas/trogonai.board.v1.CompleteWithReply'
+                      title: complete_with_reply
+                      required:
+                        - completeWithReply
+                    - type: object
+                      properties:
+                        create:
+                          title: create
+                          $ref: '#/components/schemas/trogonai.board.v1.CreateTask'
+                      title: create
+                      required:
+                        - create
+                    - type: object
+                      properties:
+                        fail:
+                          title: fail
+                          $ref: '#/components/schemas/trogonai.board.v1.Fail'
+                      title: fail
+                      required:
+                        - fail
+                    - type: object
+                      properties:
+                        needs:
+                          title: needs
+                          $ref: '#/components/schemas/trogonai.board.v1.ChangeNeeds'
+                      title: needs
+                      required:
+                        - needs
+                    - type: object
+                      properties:
+                        recordLiveRun:
+                          title: record_live_run
+                          $ref: '#/components/schemas/trogonai.board.v1.RecordLiveRun'
+                      title: record_live_run
+                      required:
+                        - recordLiveRun
+                    - type: object
+                      properties:
+                        recordSession:
+                          title: record_session
+                          $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
+                      title: record_session
+                      required:
+                        - recordSession
+                    - type: object
+                      properties:
+                        release:
+                          title: release
+                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
+                      title: release
+                      required:
+                        - release
+                    - type: object
+                      properties:
+                        renew:
+                          title: renew
+                          $ref: '#/components/schemas/trogonai.board.v1.Renew'
+                      title: renew
+                      required:
+                        - renew
+                    - type: object
+                      properties:
+                        reopen:
+                          title: reopen
+                          $ref: '#/components/schemas/google.protobuf.Empty'
+                      title: reopen
+                      required:
+                        - reopen
+                    - type: object
+                      properties:
+                        requestPermission:
+                          title: request_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.RequestPermission'
+                      title: request_permission
+                      required:
+                        - requestPermission
+                    - type: object
+                      properties:
+                        unblock:
+                          title: unblock
+                          $ref: '#/components/schemas/google.protobuf.Empty'
+                      title: unblock
+                      required:
+                        - unblock
+              title: ChangeTaskRequest
+              additionalProperties: false
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.WriteResponse'
   /v1/boards/{boardId}/tasks:change:
     post:
       tags:
@@ -4167,10 +4458,10 @@ paths:
               type: object
               allOf:
                 - properties:
-                    threadId:
+                    taskId:
                       type: string
-                      title: thread_id
-                      description: On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
+                      title: task_id
+                      description: On creation, omit to allocate a task ID. A keyed retry recovers the same ID.
                     idempotencyKey:
                       type:
                         - string
@@ -4363,7 +4654,7 @@ paths:
       description: |-
         Claim the next ready task in a channel and take its lease. Needs boardId and channel
          (board_get_board lists the channels, or board_list_tasks with channel * shows tasks in all of
-         them); waits up to waitMs for work. Returns the thread ID and the lease epoch to send when
+         them); waits up to waitMs for work. Returns the task ID, discussion thread ID and lease epoch to send when
          completing, renewing or failing the task.
       operationId: trogonai.board.v1.BoardService.ClaimNext
       parameters:
@@ -4677,222 +4968,6 @@ paths:
                       required:
                         - reply
               title: WriteMessageRequest
-              additionalProperties: false
-        required: true
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/trogonai.board.v1.WriteResponse'
-  /v1/boards/{boardId}/threads/{threadId}/task:change:
-    post:
-      tags:
-        - trogonai.board.v1.BoardService
-      summary: ChangeTask
-      description: |-
-        Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
-         a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
-         Exactly one action per call. After a claim, send the lease epoch from the claim's response with
-         renew, complete, fail and release.
-      operationId: trogonai.board.v1.BoardService.ChangeTask
-      parameters:
-        - name: boardId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: board_id
-        - name: threadId
-          in: path
-          description: On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
-          required: true
-          schema:
-            type: string
-            title: thread_id
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              allOf:
-                - properties:
-                    idempotencyKey:
-                      type:
-                        - string
-                        - "null"
-                      title: idempotency_key
-                - oneOf:
-                    - type: object
-                      properties:
-                        acceptReview:
-                          title: accept_review
-                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
-                      title: accept_review
-                      required:
-                        - acceptReview
-                    - type: object
-                      properties:
-                        answerPermission:
-                          title: answer_permission
-                          $ref: '#/components/schemas/trogonai.board.v1.AnswerPermission'
-                      title: answer_permission
-                      required:
-                        - answerPermission
-                    - type: object
-                      properties:
-                        assign:
-                          title: assign
-                          $ref: '#/components/schemas/trogonai.board.v1.Assign'
-                      title: assign
-                      required:
-                        - assign
-                    - type: object
-                      properties:
-                        block:
-                          title: block
-                          $ref: '#/components/schemas/trogonai.board.v1.BlockTask'
-                      title: block
-                      required:
-                        - block
-                    - type: object
-                      properties:
-                        cancel:
-                          title: cancel
-                          $ref: '#/components/schemas/google.protobuf.Empty'
-                      title: cancel
-                      required:
-                        - cancel
-                    - type: object
-                      properties:
-                        claim:
-                          title: claim
-                          $ref: '#/components/schemas/trogonai.board.v1.Claim'
-                      title: claim
-                      required:
-                        - claim
-                    - type: object
-                      properties:
-                        clearLiveRun:
-                          title: clear_live_run
-                          $ref: '#/components/schemas/trogonai.board.v1.ClearLiveRun'
-                      title: clear_live_run
-                      required:
-                        - clearLiveRun
-                    - type: object
-                      properties:
-                        clearPermission:
-                          title: clear_permission
-                          $ref: '#/components/schemas/trogonai.board.v1.ClearPermission'
-                      title: clear_permission
-                      required:
-                        - clearPermission
-                    - type: object
-                      properties:
-                        closeReview:
-                          title: close_review
-                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
-                      title: close_review
-                      required:
-                        - closeReview
-                    - type: object
-                      properties:
-                        complete:
-                          title: complete
-                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
-                      title: complete
-                      required:
-                        - complete
-                    - type: object
-                      properties:
-                        completeWithReply:
-                          title: complete_with_reply
-                          $ref: '#/components/schemas/trogonai.board.v1.CompleteWithReply'
-                      title: complete_with_reply
-                      required:
-                        - completeWithReply
-                    - type: object
-                      properties:
-                        create:
-                          title: create
-                          $ref: '#/components/schemas/trogonai.board.v1.CreateTask'
-                      title: create
-                      required:
-                        - create
-                    - type: object
-                      properties:
-                        fail:
-                          title: fail
-                          $ref: '#/components/schemas/trogonai.board.v1.Fail'
-                      title: fail
-                      required:
-                        - fail
-                    - type: object
-                      properties:
-                        needs:
-                          title: needs
-                          $ref: '#/components/schemas/trogonai.board.v1.ChangeNeeds'
-                      title: needs
-                      required:
-                        - needs
-                    - type: object
-                      properties:
-                        recordLiveRun:
-                          title: record_live_run
-                          $ref: '#/components/schemas/trogonai.board.v1.RecordLiveRun'
-                      title: record_live_run
-                      required:
-                        - recordLiveRun
-                    - type: object
-                      properties:
-                        recordSession:
-                          title: record_session
-                          $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
-                      title: record_session
-                      required:
-                        - recordSession
-                    - type: object
-                      properties:
-                        release:
-                          title: release
-                          $ref: '#/components/schemas/trogonai.board.v1.LeaseEpoch'
-                      title: release
-                      required:
-                        - release
-                    - type: object
-                      properties:
-                        renew:
-                          title: renew
-                          $ref: '#/components/schemas/trogonai.board.v1.Renew'
-                      title: renew
-                      required:
-                        - renew
-                    - type: object
-                      properties:
-                        reopen:
-                          title: reopen
-                          $ref: '#/components/schemas/google.protobuf.Empty'
-                      title: reopen
-                      required:
-                        - reopen
-                    - type: object
-                      properties:
-                        requestPermission:
-                          title: request_permission
-                          $ref: '#/components/schemas/trogonai.board.v1.RequestPermission'
-                      title: request_permission
-                      required:
-                        - requestPermission
-                    - type: object
-                      properties:
-                        unblock:
-                          title: unblock
-                          $ref: '#/components/schemas/google.protobuf.Empty'
-                      title: unblock
-                      required:
-                        - unblock
-              title: ChangeTaskRequest
               additionalProperties: false
         required: true
       responses:
@@ -7234,10 +7309,10 @@ components:
             boardId:
               type: string
               title: board_id
-            threadId:
+            taskId:
               type: string
-              title: thread_id
-              description: On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
+              title: task_id
+              description: On creation, omit to allocate a task ID. A keyed retry recovers the same ID.
             idempotencyKey:
               type:
                 - string
@@ -7886,11 +7961,11 @@ components:
     trogonai.board.v1.CreatePlanResponse:
       type: object
       properties:
-        threadIds:
+        taskIds:
           type: array
           items:
             type: string
-          title: thread_ids
+          title: task_ids
       title: CreatePlanResponse
       additionalProperties: false
     trogonai.board.v1.CreateScheduleRequest:
@@ -8230,27 +8305,42 @@ components:
       additionalProperties: false
     trogonai.board.v1.DismissInboxItemRequest:
       type: object
-      properties:
-        boardId:
-          type: string
-          title: board_id
-        issueId:
-          type: string
-          title: issue_id
-        throughRevision:
-          type:
-            - integer
-            - string
-            - "null"
-          title: through_revision
-          format: int64
-        ifRevision:
-          type:
-            - integer
-            - string
-            - "null"
-          title: if_revision
-          format: int64
+      allOf:
+        - properties:
+            boardId:
+              type: string
+              title: board_id
+            throughRevision:
+              type:
+                - integer
+                - string
+                - "null"
+              title: through_revision
+              format: int64
+            ifRevision:
+              type:
+                - integer
+                - string
+                - "null"
+              title: if_revision
+              format: int64
+        - oneOf:
+            - type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+              title: issue_id
+              required:
+                - issueId
+            - type: object
+              properties:
+                threadId:
+                  type: string
+                  title: thread_id
+              title: thread_id
+              required:
+                - threadId
       title: DismissInboxItemRequest
       additionalProperties: false
     trogonai.board.v1.DismissedGatewayPoisonRecord:
@@ -8435,6 +8525,11 @@ components:
             - string
             - "null"
           title: reaction_emoji
+        issueId:
+          type:
+            - string
+            - "null"
+          title: issue_id
       title: Event
       additionalProperties: false
     trogonai.board.v1.Event.EffectiveLabelsEntry:
@@ -8901,7 +8996,7 @@ components:
         issueId:
           type: string
           title: issue_id
-          description: Canonical thread ID or decimal issue number within the selected board.
+          description: Canonical issue ID or decimal issue number within the selected board.
       title: GetIssueRequest
       additionalProperties: false
     trogonai.board.v1.GetIssueTriageRequest:
@@ -9432,7 +9527,9 @@ components:
       type: object
       properties:
         issueId:
-          type: string
+          type:
+            - string
+            - "null"
           title: issue_id
         issueNumber:
           type:
@@ -9751,6 +9848,9 @@ components:
           title: started_at_ms
           format: int64
           description: First entry into a started base status for the current work period.
+        threadId:
+          type: string
+          title: thread_id
       title: Issue
       additionalProperties: false
     trogonai.board.v1.Issue.FieldsEntry:
@@ -10922,7 +11022,6 @@ components:
         - ISSUE_STATUS_DONE
         - ISSUE_STATUS_NOT_PLANNED
         - ISSUE_STATUS_DUPLICATE
-      description: Each repository-scoped issue shares its thread ID with the native Board discussion.
     trogonai.board.v1.IssueStatusChange:
       type: object
       properties:
@@ -11857,29 +11956,44 @@ components:
       additionalProperties: false
     trogonai.board.v1.MarkInboxReadRequest:
       type: object
-      properties:
-        boardId:
-          type: string
-          title: board_id
-        issueId:
-          type: string
-          title: issue_id
-        throughRevision:
-          type:
-            - integer
-            - string
-            - "null"
-          title: through_revision
-          format: int64
-          description: Acknowledge only attention through this recipient-local revision.
-        ifRevision:
-          type:
-            - integer
-            - string
-            - "null"
-          title: if_revision
-          format: int64
-          description: Optional optimistic-concurrency guard on the item's current revision.
+      allOf:
+        - properties:
+            boardId:
+              type: string
+              title: board_id
+            throughRevision:
+              type:
+                - integer
+                - string
+                - "null"
+              title: through_revision
+              format: int64
+              description: Acknowledge only attention through this recipient-local revision.
+            ifRevision:
+              type:
+                - integer
+                - string
+                - "null"
+              title: if_revision
+              format: int64
+              description: Optional optimistic-concurrency guard on the item's current revision.
+        - oneOf:
+            - type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+              title: issue_id
+              required:
+                - issueId
+            - type: object
+              properties:
+                threadId:
+                  type: string
+                  title: thread_id
+              title: thread_id
+              required:
+                - threadId
       title: MarkInboxReadRequest
       additionalProperties: false
     trogonai.board.v1.Message:
@@ -12269,12 +12383,12 @@ components:
             - key
         - type: object
           properties:
-            threadId:
+            taskId:
               type: string
-              title: thread_id
-          title: thread_id
+              title: task_id
+          title: task_id
           required:
-            - threadId
+            - taskId
       title: PlanNeed
       unevaluatedProperties: false
     trogonai.board.v1.PlanTask:
@@ -13545,27 +13659,42 @@ components:
       additionalProperties: false
     trogonai.board.v1.SetInboxReminderRequest:
       type: object
-      properties:
-        boardId:
-          type: string
-          title: board_id
-        issueId:
-          type: string
-          title: issue_id
-        reminderId:
-          type:
-            - string
-            - "null"
-          title: reminder_id
-          description: |-
-            Stable retry identity. When omitted, the server derives one from the
-             issue and requested time.
-        remindAtMs:
-          type:
-            - integer
-            - string
-          title: remind_at_ms
-          format: int64
+      allOf:
+        - properties:
+            boardId:
+              type: string
+              title: board_id
+            reminderId:
+              type:
+                - string
+                - "null"
+              title: reminder_id
+              description: |-
+                Stable retry identity. When omitted, the server derives one from the
+                 issue and requested time.
+            remindAtMs:
+              type:
+                - integer
+                - string
+              title: remind_at_ms
+              format: int64
+        - oneOf:
+            - type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+              title: issue_id
+              required:
+                - issueId
+            - type: object
+              properties:
+                threadId:
+                  type: string
+                  title: thread_id
+              title: thread_id
+              required:
+                - threadId
       title: SetInboxReminderRequest
       additionalProperties: false
     trogonai.board.v1.SetIssueSubscriptionRequest:
@@ -13620,27 +13749,42 @@ components:
       additionalProperties: false
     trogonai.board.v1.SnoozeInboxItemRequest:
       type: object
-      properties:
-        boardId:
-          type: string
-          title: board_id
-        issueId:
-          type: string
-          title: issue_id
-        untilMs:
-          type:
-            - integer
-            - string
-          title: until_ms
-          format: int64
-          description: Zero clears the snooze.
-        ifRevision:
-          type:
-            - integer
-            - string
-            - "null"
-          title: if_revision
-          format: int64
+      allOf:
+        - properties:
+            boardId:
+              type: string
+              title: board_id
+            untilMs:
+              type:
+                - integer
+                - string
+              title: until_ms
+              format: int64
+              description: Zero clears the snooze.
+            ifRevision:
+              type:
+                - integer
+                - string
+                - "null"
+              title: if_revision
+              format: int64
+        - oneOf:
+            - type: object
+              properties:
+                issueId:
+                  type: string
+                  title: issue_id
+              title: issue_id
+              required:
+                - issueId
+            - type: object
+              properties:
+                threadId:
+                  type: string
+                  title: thread_id
+              title: thread_id
+              required:
+                - threadId
       title: SnoozeInboxItemRequest
       additionalProperties: false
     trogonai.board.v1.SnoozeIssueTriageRequest:
@@ -13867,6 +14011,12 @@ components:
             - $ref: '#/components/schemas/trogonai.board.v1.TaskLiveRun'
             - type: "null"
           title: live_run
+        id:
+          type: string
+          title: id
+        threadId:
+          type: string
+          title: thread_id
       title: Task
       additionalProperties: false
     trogonai.board.v1.TaskArtifactOutput:
@@ -14593,6 +14743,11 @@ components:
         lease:
           title: lease
           $ref: '#/components/schemas/trogonai.board.v1.Lease'
+        taskId:
+          type:
+            - string
+            - "null"
+          title: task_id
       title: WriteResponse
       additionalProperties: false
 tags:

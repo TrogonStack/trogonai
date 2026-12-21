@@ -59,7 +59,7 @@ async fn editable_clones_match_catalogs_and_recheck_both_boards_and_source_revis
     let source = owner.create_issue(read(json!({"boardId":from,"channel":"eng","title":"Source","body":"Coordinate with @observer","labels":["Defect","Source only"],"milestone":"Release","assignees":["observer"],"status":"ISSUE_STATUS_IN_REVIEW"}))).await?.into_owned();
     owner
         .write_message(read(
-            json!({"boardId":from,"threadId":source.id,"reply":{"content":{"markdown":"Source discussion"}}}),
+            json!({"boardId":from,"threadId":source.thread_id,"reply":{"content":{"markdown":"Source discussion"}}}),
         ))
         .await?;
     let prepare = |destination: &str| {
@@ -128,7 +128,7 @@ async fn editable_clones_match_catalogs_and_recheck_both_boards_and_source_revis
     let lookup = |b: &str, id: &str| read::<api::GetIssueRequest>(json!({"boardId":b,"issueId":id}));
     assert_eq!(owner.get_issue(lookup(&from, &source.id)).await?.into_owned(), source);
     let thread = owner
-        .get_thread(read(json!({"boardId":to,"threadId":copy.id})))
+        .get_thread(read(json!({"boardId":to,"threadId":copy.thread_id})))
         .await?
         .into_owned();
     assert_eq!(thread.messages.len(), 1);

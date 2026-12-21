@@ -14,8 +14,8 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
     let store = Store::open(server.jetstream().await).await?;
     let board = "brd_01jd0000000000000000000060";
     for (issue, outputs) in [
-        ("thr_01jd0000000000000000000060", false),
-        ("thr_01jd0000000000000000000061", true),
+        ("iss_01jd0000000000000000000060", false),
+        ("iss_01jd0000000000000000000061", true),
     ] {
         let adapter = store.aggregate(board, Family::Artifacts)?;
         let stream = format!("artifacts-{issue}");

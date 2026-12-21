@@ -120,7 +120,7 @@ impl Gateway {
             {
                 continue;
             }
-            let mut projected_task = task_out(task);
+            let mut projected_task = task_out(&thread, task)?;
             projected_task.state = state.into();
             if state != "claimed" {
                 projected_task.lease = Default::default();

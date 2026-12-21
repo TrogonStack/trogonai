@@ -24,7 +24,8 @@ pub struct BoardPermissionResponder {
 
 #[derive(Clone)]
 struct Binding {
-    task: String,
+    task_id: String,
+    thread_id: String,
     cancelled: CancellationToken,
     callbacks: Arc<tokio::sync::Mutex<Callbacks>>,
 }
@@ -84,10 +85,11 @@ impl BoardPermissionResponder {
         }
     }
 
-    pub fn bind_task(&self, task_id: impl Into<String>) {
+    pub fn bind_task(&self, task_id: &str, thread_id: &str) {
         let mut binding = self.binding.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(previous) = binding.replace(Binding {
-            task: task_id.into(),
+            task_id: task_id.into(),
+            thread_id: thread_id.into(),
             cancelled: CancellationToken::new(),
             callbacks: Arc::default(),
         }) {
@@ -108,7 +110,7 @@ impl BoardPermissionResponder {
 
     async fn change(
         &self,
-        task: &str,
+        task: &Binding,
         request: &api::RequestPermission,
         key: &str,
         action: Action,
@@ -116,7 +118,7 @@ impl BoardPermissionResponder {
         self.board
             .change_task(api::ChangeTaskRequest {
                 board_id: self.board_id.clone(),
-                thread_id: task.to_owned(),
+                task_id: task.task_id.clone(),
                 idempotency_key: Some(Self::idempotency_key(key, request)),
                 action: Some(action),
                 ..Default::default()
@@ -129,25 +131,26 @@ impl BoardPermissionResponder {
             })
     }
 
-    async fn read(&self, task: &str) -> Result<Option<api::TaskPermission>, PermissionError> {
+    async fn read(&self, task: &Binding) -> Result<Option<api::TaskPermission>, PermissionError> {
         let thread = self
             .board
             .get_thread(api::GetThreadRequest {
                 board_id: self.board_id.clone(),
-                thread_id: task.to_owned(),
+                thread_id: task.thread_id.clone(),
                 ..Default::default()
             })
             .await
             .map_err(|_| PermissionError::Stale)?
             .into_owned();
-        Ok(thread
+        let current = thread
             .task
             .as_option()
-            .and_then(|task| task.permission.as_option())
-            .cloned())
+            .filter(|current| current.id == task.task_id && current.thread_id == task.thread_id)
+            .ok_or(PermissionError::Stale)?;
+        Ok(current.permission.as_option().cloned())
     }
 
-    async fn cleanup(&self, task: &str, request: &api::RequestPermission, cancel: bool) -> bool {
+    async fn cleanup(&self, task: &Binding, request: &api::RequestPermission, cancel: bool) -> bool {
         if cancel {
             let action = Action::AnswerPermission(Box::new(api::AnswerPermission {
                 request_id: request.request_id.clone(),
@@ -177,12 +180,12 @@ impl BoardPermissionResponder {
         )
     }
 
-    async fn submit(&self, task: &str, request: &api::RequestPermission) -> Result<(), ErrorCode> {
+    async fn submit(&self, task: &Binding, request: &api::RequestPermission) -> Result<(), ErrorCode> {
         let action = Action::RequestPermission(Box::new(request.clone()));
         self.change(task, request, "permission-request", action).await
     }
 
-    async fn reconcile(&self, task: &str, pending: &mut Pending) -> bool {
+    async fn reconcile(&self, task: &Binding, pending: &mut Pending) -> bool {
         let request = &pending.request;
         let Ok(Ok(mut current)) = timeout(self.timeout, self.read(task)).await else {
             return false;
@@ -217,7 +220,11 @@ impl BoardPermissionResponder {
         .await
     }
 
-    async fn submit_and_wait(&self, task: &str, pending: &mut Pending) -> Result<PermissionChoice, PermissionError> {
+    async fn submit_and_wait(
+        &self,
+        task: &Binding,
+        pending: &mut Pending,
+    ) -> Result<PermissionChoice, PermissionError> {
         let request = &pending.request;
         pending.submission = Submission::Uncertain;
         if let Err(code) = self.submit(task, request).await {
@@ -264,8 +271,8 @@ impl BoardPermissionResponder {
 
 #[async_trait::async_trait]
 impl PermissionResponder for BoardPermissionResponder {
-    fn bind_task(&self, task_id: &str) {
-        BoardPermissionResponder::bind_task(self, task_id.to_owned());
+    fn bind_task(&self, task_id: &str, thread_id: &str) {
+        BoardPermissionResponder::bind_task(self, task_id, thread_id);
     }
 
     async fn request(
@@ -289,7 +296,7 @@ impl PermissionResponder for BoardPermissionResponder {
             .clone()
             .ok_or(PermissionError::Stale)?;
         let mut callbacks = binding.callbacks.try_lock().map_err(|_| PermissionError::Replaced)?;
-        let task = &binding.task;
+        let task = &binding;
         if let Some(prior) = &mut callbacks.pending {
             tokio::select! {
                 () = binding.cancelled.cancelled() => return Err(PermissionError::Cancelled),

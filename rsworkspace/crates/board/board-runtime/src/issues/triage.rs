@@ -459,7 +459,7 @@ impl Store {
                 if !rights.contains(&Permission::Label) && !rights.contains(&Permission::Manage) {
                     return Err(TriageError::Denied.into());
                 }
-                if self.thread_state(board, &issue.id).await?.conversation.locked
+                if self.thread_state(board, &issue.thread_id).await?.conversation.locked
                     && !rights.contains(&Permission::Manage)
                 {
                     return Err(AccessError::Denied.into());

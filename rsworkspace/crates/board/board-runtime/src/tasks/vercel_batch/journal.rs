@@ -238,7 +238,11 @@ impl Store {
                 ))
                 .await
                 {
-                    if self.deletions.deleted(board, &item.thread_id).await? {
+                    if self
+                        .deletions
+                        .deleted(board, &crate::issues::issue_for_thread(&item.thread_id)?)
+                        .await?
+                    {
                         if self
                             .batch_decision(subject)
                             .await?

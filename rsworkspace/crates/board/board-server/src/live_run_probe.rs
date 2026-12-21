@@ -229,8 +229,10 @@ async fn recorded(
     let now = now_ms().map_err(|error| failure(service_error(error)))?;
     Ok(state
         .task()
-        .map(crate::rpc::task_out)
-        .and_then(|task| RecordedRun::of(board, thread, &task, now)))
+        .map(|task| crate::rpc::task_out(thread, task))
+        .transpose()
+        .map_err(failure)?
+        .and_then(|task| RecordedRun::of(board, &task.id, &task, now)))
 }
 
 async fn verify(gateway: &Gateway, board: &str, thread: &str, headers: HeaderMap) -> Result<Outcome, Response> {
@@ -248,9 +250,9 @@ async fn verify(gateway: &Gateway, board: &str, thread: &str, headers: HeaderMap
     let request = ProbeRequest {
         nonce: nonce.clone(),
         board: board.to_owned(),
-        task: thread.clone(),
+        task: before.task.clone(),
     };
-    let subject = probe_subject(board, &thread);
+    let subject = probe_subject(board, &before.task);
     let replies = match ask(
         &gateway.store.nats_client(),
         subject,

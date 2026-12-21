@@ -546,12 +546,12 @@ async function verify() {
     const oldestTask = await createTask("operations", "Oldest task in operations.", {priority: "high"}, "observer");
     const laterTask = await createTask("engineering/releases", "Later engineering task.");
     await createTask("private", "Hidden inspector task.");
-    const changeTask = (threadId, action) => fetch(boardUrl + "/threads/" + threadId + "/task:change", {
+    const changeTask = (taskId, action) => fetch(boardUrl + "/tasks/" + taskId + ":change", {
       method: "POST",
       headers: ownerJson,
       body: JSON.stringify(action),
     });
-    assert.equal((await changeTask(laterTask.threadId, {block: {reason: "Waiting on review"}})).status, 200);
+    assert.equal((await changeTask(laterTask.taskId, {block: {reason: "Waiting on review"}})).status, 200);
     const tasksButton = channels.getByRole("button", {name: "Tasks", exact: true});
     await tasksButton.click();
     const taskList = page.getByRole("region", {name: "Tasks", exact: true});
@@ -603,7 +603,7 @@ async function verify() {
     await firstTask.waitFor();
     assert.equal(await taskList.getByLabel("Task labels", {exact: true}).inputValue(), "priority=high");
     assert.equal(await secondTask.count(), 0);
-    assert.equal((await changeTask(oldestTask.threadId, {block: {reason: "Deployment hold"}})).status, 200);
+    assert.equal((await changeTask(oldestTask.taskId, {block: {reason: "Deployment hold"}})).status, 200);
     await taskList.getByText("No matching tasks.", {exact: true}).waitFor();
     await taskDetails.getByText("Blocked", {exact: true}).waitFor();
     await taskDetails.getByText("Deployment hold", {exact: true}).waitFor();

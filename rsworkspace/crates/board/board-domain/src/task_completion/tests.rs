@@ -46,7 +46,7 @@ fn claimed() -> ThreadState {
 
 fn intent() -> TaskOutputIntent {
     TaskOutputIntent {
-        issue_id: "thr_issue".into(),
+        issue_id: "iss_issue".into(),
         created_at_ms: 20,
         ..Default::default()
     }

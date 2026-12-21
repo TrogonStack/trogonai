@@ -187,13 +187,12 @@ impl StreamSubjectResolver<str> for Resolver {
         id: &str,
     ) -> Result<SubjectState, ResolveError> {
         let valid = match self.family {
-            Family::Artifacts | Family::TransferArtifacts => id.strip_prefix("artifacts-").is_some_and(valid_thread_id),
+            Family::Artifacts | Family::TransferArtifacts => id
+                .strip_prefix("artifacts-")
+                .is_some_and(board_domain::board::valid_issue_id),
             Family::Board => id == self.board,
-            Family::TransferContent
-            | Family::Thread
-            | Family::TransferThread
-            | Family::IssueHome
-            | Family::IssueOwner => valid_thread_id(id),
+            Family::Thread | Family::TransferThread => valid_thread_id(id),
+            Family::TransferContent | Family::IssueHome | Family::IssueOwner => board_domain::board::valid_issue_id(id),
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_schedule_id(id),
             Family::Issues => id == "issues",
@@ -210,19 +209,24 @@ impl StreamSubjectResolver<str> for Resolver {
             return Err(ResolveError::InvalidId);
         }
         let physical = match self.family {
-            Family::Thread => Some((id, "thread")),
-            Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
+            Family::Thread => Some((
+                board_domain::board::thread_issue_id(id).ok_or(ResolveError::InvalidId)?,
+                "thread",
+            )),
+            Family::Artifacts => id
+                .strip_prefix("artifacts-")
+                .map(|issue| (issue.to_owned(), "artifacts")),
             _ => None,
         };
-        let subject = if let Some((_, family)) = physical {
+        let subject = if let Some((_, family)) = &physical {
             StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
         // An in-flight writer must carry its pre-fence position through the availability check.
         let current_position = subject_current_position(stream, &subject).await?;
-        if let Some((thread, _)) = physical {
-            let content = issues::transfers::content::content_state(stream, &self.board, thread).await?;
+        if let Some((issue, _)) = &physical {
+            let content = issues::transfers::content::content_state(stream, &self.board, issue).await?;
             if let Some(state) = &content
                 && matches!(
                     state.phase,
@@ -237,7 +241,7 @@ impl StreamSubjectResolver<str> for Resolver {
             let active = content
                 .as_ref()
                 .is_some_and(|state| state.phase == issues::transfers::content::ContentPhase::Active);
-            let home = match issues::transfers::binding(stream, &self.board, thread).await {
+            let home = match issues::transfers::binding(stream, &self.board, issue).await {
                 Ok(Some(t)) => {
                     if t.receipt.destination.board != self.board {
                         return Err(ResolveError::Displaced);
@@ -248,8 +252,8 @@ impl StreamSubjectResolver<str> for Resolver {
                 Err(_) if active => self.board.clone(),
                 Err(error) => return Err(error.into()),
             };
-            if Box::pin(self.deletions.deleted(&home, thread)).await?
-                || (home != self.board && Box::pin(self.deletions.deleted(&self.board, thread)).await?)
+            if Box::pin(self.deletions.deleted(&home, issue)).await?
+                || (home != self.board && Box::pin(self.deletions.deleted(&self.board, issue)).await?)
             {
                 return Err(ResolveError::Deleted);
             }

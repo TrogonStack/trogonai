@@ -364,7 +364,7 @@ async fn triage_review_requests_reach_the_authenticated_inbox_and_retract() -> a
     let acknowledged = reviewer
         .acknowledge_inbox(api::MarkInboxReadRequest {
             board_id: board.clone(),
-            issue_id: first.id.clone(),
+            target: Some(api::mark_inbox_read_request::Target::IssueId(first.id.clone())),
             through_revision: Some(inbox.items[0].revision),
             ..Default::default()
         })

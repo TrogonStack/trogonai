@@ -45,7 +45,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
             .context("create issue in test channel")?
             .into_owned();
         let message = http
-            .post(format!("{base}/threads/{}/messages:write", issue.id))
+            .post(format!("{base}/threads/{}/messages:write", issue.thread_id))
             .bearer_auth(&auth.owner)
             .json(&json!({"reply":{"content":{"markdown":title}}}))
             .send()
@@ -95,6 +95,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
     let first = &one.comments[0];
     assert_eq!(first.message.as_option().unwrap().id, posted[0].1);
     assert_eq!(first.issue_number, 1);
+    assert_eq!(first.thread_id, posted[0].0.thread_id);
     assert_eq!(first.created_cursor, posted[0].2);
     let two = reader
         .list_issue_comments(comments(one.next_cursor.clone()))
@@ -112,7 +113,11 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
         ErrorCode::NotFound
     );
     assert_eq!(
-        reader.get_issue_comment(get(&posted[0].0.id)).await.unwrap_err().code,
+        reader
+            .get_issue_comment(get(&posted[0].0.thread_id))
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::NotFound
     );
     let event = |cursor: &str| api::GetBoardEventRequest {

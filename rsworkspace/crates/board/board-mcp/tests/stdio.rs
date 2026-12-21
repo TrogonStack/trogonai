@@ -213,6 +213,16 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
     assert_eq!(reaction["structuredContent"]["reactions"][0]["emoji"], "rocket");
     let issue=authorized.request(5,"tools/call",json!({"name":"board_create_issue","arguments":{"boardId":board,"channel":"work","title":"Investigate cold starts","labels":["latency"]}})).await?;
     assert_ne!(issue["isError"], true);
+    assert!(
+        issue["structuredContent"]["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("iss_"))
+    );
+    assert!(
+        issue["structuredContent"]["threadId"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("thr_"))
+    );
     let number = issue["structuredContent"]["number"].clone();
     assert_eq!(number, "1");
     let prepared = authorized.request(80,"tools/call",json!({"name":"board_prepare_issue_clone","arguments":{"boardId":board,"issueId":"1","destinationBoardId":board}})).await?;
@@ -299,7 +309,7 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
         .await?;
     assert_eq!(approved["structuredContent"]["state"], "approved");
     assert_eq!(approved["structuredContent"]["issueEventRevision"], "2");
-    let reply = authorized.request(25,"tools/call",json!({"name":"board_write_message","arguments":{"boardId":board,"threadId":issue["structuredContent"]["id"],"reply":{"content":{"markdown":"Review complete"}}}})).await?;
+    let reply = authorized.request(25,"tools/call",json!({"name":"board_write_message","arguments":{"boardId":board,"threadId":issue["structuredContent"]["threadId"],"reply":{"content":{"markdown":"Review complete"}}}})).await?;
     let message = &reply["structuredContent"]["messageId"];
     let cursor = &reply["structuredContent"]["cursor"];
     let read = authorized
