@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import { useBoardClient } from '../context';
+import { useBoardStatus } from '../status';
 import { TerminalSession, terminalBinding } from './terminal';
 
 export function TerminalPanel({
@@ -18,6 +19,8 @@ export function TerminalPanel({
   createSocket?: () => WebSocket;
 }) {
   const client = useBoardClient();
+  // Direct sign-in forwards Board calls but cannot open the terminal socket yet, so the server reports it apart.
+  const terminal = useBoardStatus().data?.terminal === true;
   const session = useMemo(
     () =>
       new TerminalSession({
@@ -27,7 +30,7 @@ export function TerminalPanel({
     [boardId, client, createSocket],
   );
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const binding = terminalBinding(boardId, thread);
+  const binding = terminal ? terminalBinding(boardId, thread) : undefined;
   const bindingKey = JSON.stringify(binding);
   useEffect(() => {
     session.update(bindingKey ? (JSON.parse(bindingKey) as ReturnType<typeof terminalBinding>) : undefined);

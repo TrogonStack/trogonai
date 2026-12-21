@@ -6,6 +6,8 @@ import { boardKeys } from './query-keys';
 const statusSchema = z.strictObject({
   state: z.enum(['ready', 'not-configured', 'credential-unavailable']),
   credentials: z.enum(['proxy', 'server', 'none']),
+  // A server that does not report the terminal capability does not offer it.
+  terminal: z.boolean().default(false),
 });
 
 export type BoardStatus = z.infer<typeof statusSchema>;

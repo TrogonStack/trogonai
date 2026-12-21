@@ -2,7 +2,7 @@ import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeClient, message, renderInspector, thread, viewer } from './test-support';
 
@@ -235,4 +235,35 @@ describe('agent permission', () => {
     await screen.findByRole('region', { name: /task/i });
     expect(screen.queryByRole('region', { name: 'Pending agent permission' })).toBeNull();
   });
+});
+
+describe('terminal controls', () => {
+  const running = () =>
+    taskThread(held({ liveRun: { liveness: 'running', terminal: 'sandbox-terminal:lease-1:term-1' } }));
+  const serveStatus = (status: object) => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(status)));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('offers the terminal for a live task when the Console can open it', async () => {
+    serveStatus({ state: 'ready', credentials: 'proxy', terminal: true });
+    renderInspector(withThread(running()), open);
+    expect(await screen.findByRole('button', { name: 'View terminal' })).toBeInTheDocument();
+  });
+
+  for (const [name, status] of [
+    ['in direct sign-in, which forwards Board calls but cannot open the terminal yet', { terminal: false }],
+    ['when the status does not report the terminal', {}],
+  ] as const) {
+    it(`hides the terminal ${name}`, async () => {
+      const fetch = serveStatus({ state: 'ready', credentials: 'server', ...status });
+      renderInspector(withThread(running()), open);
+      await screen.findByRole('region', { name: /task/i });
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      expect(screen.queryByRole('region', { name: 'Sandbox terminal' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'View terminal' })).toBeNull();
+    });
+  }
 });

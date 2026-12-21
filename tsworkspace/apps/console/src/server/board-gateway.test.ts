@@ -369,15 +369,19 @@ describe('Board states', () => {
         message: 'Board is not configured for this Console.',
       });
       const status = await call('GET', '/board/status');
-      expect(JSON.parse(status.text)).toEqual({ state: 'not-configured', credentials: 'none' });
+      expect(JSON.parse(status.text)).toEqual({ state: 'not-configured', credentials: 'none', terminal: false });
     }
     expect(calls).toHaveLength(0);
   });
 
-  it('reports ready, with a server-held credential, in direct sign-in mode', async () => {
+  it('reports ready, with a server-held credential and no terminal, in direct sign-in mode', async () => {
     const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
     const call = await consoleFor('oidc', upstream);
-    expect(JSON.parse((await call('GET', '/board/status')).text)).toEqual({ state: 'ready', credentials: 'server' });
+    expect(JSON.parse((await call('GET', '/board/status')).text)).toEqual({
+      state: 'ready',
+      credentials: 'server',
+      terminal: false,
+    });
   });
 
   it('reports ready and the credential source in trusted-proxy mode', async () => {
@@ -385,7 +389,7 @@ describe('Board states', () => {
     const call = await consoleFor('trusted-proxy', upstream);
     const status = await call('GET', '/board/status');
     expect(status.status).toBe(200);
-    expect(JSON.parse(status.text)).toEqual({ state: 'ready', credentials: 'proxy' });
+    expect(JSON.parse(status.text)).toEqual({ state: 'ready', credentials: 'proxy', terminal: true });
     expect((await call('POST', '/board/status', post)).status).toBe(405);
   });
 });
@@ -455,6 +459,7 @@ describe('local Compose Console', () => {
     expect(JSON.parse((await call('GET', '/board/status')).text)).toEqual({
       state: 'credential-unavailable',
       credentials: 'none',
+      terminal: false,
     });
     expect(() => localBoardGateway({ TROGONAI_BOARD_DEV_TOKEN: 'short' }, origin)).toThrow(/TROGONAI_BOARD_DEV_TOKEN/);
   });

@@ -148,7 +148,9 @@ export const boardPaths: ReadonlySet<string> = new Set(boardMethods.map((method)
 
 export type BoardCredentials = 'trusted-proxy' | 'oidc' | 'dev-token';
 export type BoardState = 'ready' | 'not-configured' | 'credential-unavailable';
-export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none' };
+// `terminal` is a separate capability: direct sign-in forwards Board calls, but has no sandbox credential to open
+// the terminal WebSocket with yet, so the page must not offer terminal controls there.
+export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none'; terminal: boolean };
 
 const bearer = /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i;
 const sessionTag = /^[A-Za-z0-9_-]+$/;
@@ -229,9 +231,13 @@ export function boardGateway(options: BoardGatewayOptions) {
     : (credentials === 'oidc' && !sessionToken) || (credentials === 'dev-token' && !devToken)
       ? 'credential-unavailable'
       : 'ready';
+  // Matches the upgrade refusal below, so the page only offers a terminal this server can open.
+  const terminalForwarded =
+    credentials !== 'oidc' && !(credentials === 'dev-token' && !devToken) && terminalUpstream !== undefined;
   const status: BoardStatus = {
     state,
     credentials: state !== 'ready' ? 'none' : credentials === 'trusted-proxy' ? 'proxy' : 'server',
+    terminal: state === 'ready' && terminalForwarded,
   };
 
   function forward(req: IncomingMessage, res: ServerResponse, target: URL, method: string) {
@@ -327,7 +333,7 @@ export function boardGateway(options: BoardGatewayOptions) {
     // its own upgrade handling, for example the Vite reload socket.
     upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
       if (req.url !== boardTerminalPath) return false;
-      if (credentials === 'oidc' || (credentials === 'dev-token' && !devToken) || !terminalUpstream) {
+      if (!terminalForwarded || !terminalUpstream) {
         socket.once('error', () => socket.destroy());
         socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         return true;
