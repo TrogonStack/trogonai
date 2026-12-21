@@ -18,7 +18,7 @@ const sessionFetch: typeof fetch = async (url, init) => {
   return response;
 };
 
-// The Console server forwards `/trogonai.board.v1.BoardService/<Method>` to the Board gateway and attaches
+// The Console server forwards `/trogonai.board.v1alpha1.BoardService/<Method>` to the Board gateway and attaches
 // the credential itself. Page code only names the session it was signed in with, never a bearer token.
 export function createBoardClient(options: { sessionTag?: string } = {}): BoardClient {
   const interceptors: Interceptor[] = options.sessionTag
