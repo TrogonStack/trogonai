@@ -11,6 +11,11 @@ pub(crate) const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Most process identities a signal scan may report back. A container with
+/// more live processes than this is reported as unconfirmed rather than read
+/// without bound.
+pub(crate) const MAX_FAMILY_MEMBERS: usize = 4096;
+
 /// Succeeds when something listens on the TCP port `$1` (four hex digits)
 /// in this network namespace. Reads the kernel table, so it needs only `grep`.
 pub(crate) const TCP_LISTEN_SCRIPT: &str =

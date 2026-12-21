@@ -122,7 +122,9 @@ pub(crate) use checkpoint_probe::capability_support;
 use chunk_sequencer::ChunkSequencer;
 pub use docker_worker_provider::DockerWorkerProvider;
 use exec_created_callback::ExecCreatedCallback;
-use exec_outcome::{SignalOutcome, TimeoutCleanup, ended_exit_code};
+use exec_outcome::{
+    FamilyMember, SignalOutcome, SignalScan, TimeoutCleanup, classify_signal_scan, ended_exit_code, parse_family_output,
+};
 use execution_state::{ConfirmedExit, ExecutionState};
 #[cfg(test)]
 use files::cat_output_into_file_bytes;
