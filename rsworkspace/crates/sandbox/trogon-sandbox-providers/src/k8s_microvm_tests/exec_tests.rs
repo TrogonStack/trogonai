@@ -2,7 +2,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::k8s_microvm_provider_exec::{MarkerSignalOutcome, marker_signal_outcome};
+use crate::k8s_microvm_provider_exec::{MarkerSignalOutcome, ProcessIdentity, marker_signal_outcome};
 
 async fn deadline_requires_confirmed_signal_or_an_explicit_error(signal_hangs: bool) -> TestResult {
     let mock = MockK8sOps::new(vec![]);
@@ -133,11 +133,11 @@ async fn accepted_marker_signal_requires_native_completion_before_timeout_succes
 async fn signal_by_marker_reports_whether_a_process_matched() -> TestResult {
     let mock = MockK8sOps::new(vec![]);
     let p = provider(mock.clone());
-    assert_eq!(
+    assert!(matches!(
         p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Term)
             .await,
-        MarkerSignalOutcome::Confirmed
-    );
+        MarkerSignalOutcome::Confirmed(_)
+    ));
     assert_eq!(
         mock.exec_calls.locked()[0][5],
         "TERM",
@@ -148,28 +148,36 @@ async fn signal_by_marker_reports_whether_a_process_matched() -> TestResult {
 
 #[test]
 fn a_kill_with_a_survivor_is_not_confirmed() {
-    assert_eq!(
+    let survivor = ProcessIdentity {
+        pid: 42,
+        start_time: 1234,
+    };
+    assert!(matches!(
         marker_signal_outcome(UnixSignal::Kill, 0, b""),
-        MarkerSignalOutcome::Confirmed
-    );
+        MarkerSignalOutcome::Confirmed(alive) if alive.is_empty()
+    ));
     assert_eq!(
         marker_signal_outcome(UnixSignal::Kill, 0, b"42 1234\n"),
-        MarkerSignalOutcome::Survivors
+        MarkerSignalOutcome::Survivors(vec![survivor])
     );
     assert_eq!(
         marker_signal_outcome(UnixSignal::Kill, 3, b"42 1234\n"),
-        MarkerSignalOutcome::Survivors
+        MarkerSignalOutcome::Survivors(vec![survivor])
     );
-    assert_eq!(
+    assert!(matches!(
         marker_signal_outcome(UnixSignal::Term, 0, b"42 1234\n"),
-        MarkerSignalOutcome::Confirmed
-    );
+        MarkerSignalOutcome::Confirmed(alive) if alive == [survivor]
+    ));
     assert_eq!(
         marker_signal_outcome(UnixSignal::Term, 3, b""),
-        MarkerSignalOutcome::Survivors
+        MarkerSignalOutcome::Survivors(Vec::new())
     );
     assert_eq!(
         marker_signal_outcome(UnixSignal::Term, 2, b""),
+        MarkerSignalOutcome::Failed
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Kill, 0, b"not a pid\n"),
         MarkerSignalOutcome::Failed
     );
 }
@@ -186,12 +194,15 @@ async fn a_kill_with_a_survivor_is_not_confirmed_by_signal_exec_by_marker() -> T
     assert_eq!(
         p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Kill)
             .await,
-        MarkerSignalOutcome::Survivors
+        MarkerSignalOutcome::Survivors(vec![ProcessIdentity {
+            pid: 42,
+            start_time: 1234,
+        }])
     );
-    assert_eq!(
+    assert!(matches!(
         p.signal_exec_by_marker("pod", "SANDBOX_EXECUTION_ID=abc", UnixSignal::Term)
             .await,
-        MarkerSignalOutcome::Confirmed
-    );
+        MarkerSignalOutcome::Confirmed(_)
+    ));
     Ok(())
 }

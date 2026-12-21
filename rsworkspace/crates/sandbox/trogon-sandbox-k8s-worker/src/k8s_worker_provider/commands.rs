@@ -6,7 +6,7 @@ use trogon_sandbox_contract::{
     StdinEof, StdinMode, StdinSeq, StopCommandResponse, StopSignal, UnixSignal, WriteStdinResponse,
 };
 
-use trogon_sandbox_providers::{K8sMicroVmProvider, MarkerSignalOutcome};
+use trogon_sandbox_providers::{K8sMicroVmProvider, MarkerSignalOutcome, ProcessIdentity};
 
 use crate::completion::{bound_completion, execution_marker};
 use crate::constants::{MARKER_POLL_INTERVAL, MARKER_WAIT, STOP_KILL_SETTLE, STOP_POLL_INTERVAL};
@@ -27,8 +27,8 @@ async fn kill_by_marker(
         .signal_exec_by_marker(&sandbox_id, &marker, UnixSignal::Kill)
         .await
     {
-        MarkerSignalOutcome::Confirmed => Ok(()),
-        MarkerSignalOutcome::NoMatch | MarkerSignalOutcome::Survivors | MarkerSignalOutcome::Failed => {
+        MarkerSignalOutcome::Confirmed(_) => Ok(()),
+        MarkerSignalOutcome::NoMatch | MarkerSignalOutcome::Survivors(_) | MarkerSignalOutcome::Failed => {
             Err(K8sWorkerError::TerminationUnconfirmed)
         }
     }
@@ -142,14 +142,20 @@ impl K8sWorkerProvider {
         execution_id: &str,
         signal: UnixSignal,
     ) -> Option<KillCommandResponse> {
-        Some(match self.signal_command(lease_id, execution_id, signal).await? {
-            SignalOutcome::Signaled => KillCommandResponse::Signaled,
-            SignalOutcome::AlreadyCompleted => KillCommandResponse::AlreadyCompleted,
-            SignalOutcome::NotFound => KillCommandResponse::NotFound,
-            SignalOutcome::Unconfirmed => KillCommandResponse::Denied(LeaseError::Backend {
-                message: "termination is unconfirmed".into(),
-            }),
-        })
+        let mut tracked = Vec::new();
+        Some(
+            match self
+                .signal_command(lease_id, execution_id, signal, &mut tracked)
+                .await?
+            {
+                SignalOutcome::Signaled => KillCommandResponse::Signaled,
+                SignalOutcome::AlreadyCompleted => KillCommandResponse::AlreadyCompleted,
+                SignalOutcome::NotFound => KillCommandResponse::NotFound,
+                SignalOutcome::Unconfirmed => KillCommandResponse::Denied(LeaseError::Backend {
+                    message: "termination is unconfirmed".into(),
+                }),
+            },
+        )
     }
 
     async fn signal_command(
@@ -157,6 +163,7 @@ impl K8sWorkerProvider {
         lease_id: &LeaseId,
         execution_id: &str,
         signal: UnixSignal,
+        tracked: &mut Vec<ProcessIdentity>,
     ) -> Option<SignalOutcome> {
         let sandbox_id = self.sandbox_for_lease(lease_id).await?;
         match self.executions.status(lease_id, execution_id).await {
@@ -169,9 +176,19 @@ impl K8sWorkerProvider {
         let marker = execution_marker(execution_id);
         let deadline = tokio::time::Instant::now() + MARKER_WAIT;
         loop {
-            match self.inner.signal_exec_by_marker(&sandbox_id, &marker, signal).await {
-                MarkerSignalOutcome::Confirmed => return Some(SignalOutcome::Signaled),
-                MarkerSignalOutcome::Survivors => return Some(SignalOutcome::Unconfirmed),
+            match self
+                .inner
+                .signal_exec_by_marker_tracked(&sandbox_id, &marker, signal, tracked)
+                .await
+            {
+                MarkerSignalOutcome::Confirmed(alive) => {
+                    *tracked = alive;
+                    return Some(SignalOutcome::Signaled);
+                }
+                MarkerSignalOutcome::Survivors(alive) => {
+                    *tracked = alive;
+                    return Some(SignalOutcome::Unconfirmed);
+                }
                 MarkerSignalOutcome::NoMatch | MarkerSignalOutcome::Failed => {}
             }
             match self.executions.status(lease_id, execution_id).await {
@@ -222,19 +239,50 @@ impl K8sWorkerProvider {
     }
 
     async fn stop_command(&self, lease_id: &LeaseId, execution_id: &str, grace: Duration) -> Option<StopOutcome> {
-        match self.signal_command(lease_id, execution_id, UnixSignal::Term).await? {
+        let sandbox_id = self.sandbox_for_lease(lease_id).await?;
+        let marker = execution_marker(execution_id);
+        let mut tracked: Vec<ProcessIdentity> = Vec::new();
+        match self
+            .signal_command(lease_id, execution_id, UnixSignal::Term, &mut tracked)
+            .await?
+        {
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
-            SignalOutcome::AlreadyCompleted => return Some(StopOutcome::AlreadyCompleted),
-            SignalOutcome::Signaled => {}
-            SignalOutcome::Unconfirmed => return Some(StopOutcome::StillRunning),
+            SignalOutcome::AlreadyCompleted => {
+                // The exec ended, but a descendant can outlive it; only an
+                // empty family makes this an already-completed stop.
+                return Some(
+                    match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
+                        Some(alive) if alive.is_empty() => StopOutcome::AlreadyCompleted,
+                        Some(_) | None => StopOutcome::StillRunning,
+                    },
+                );
+            }
+            // A TERM scan that leaves survivors is not a confirmed stop: the
+            // grace period and the SIGKILL scan decide, with the survivors tracked.
+            SignalOutcome::Signaled | SignalOutcome::Unconfirmed => {}
         }
         if self.wait_finished(lease_id, execution_id, grace).await {
-            return Some(StopOutcome::Stopped(StopSignal::Term));
+            match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
+                Some(alive) if alive.is_empty() => return Some(StopOutcome::Stopped(StopSignal::Term)),
+                Some(alive) => tracked = alive,
+                None => {}
+            }
         }
-        match self.signal_command(lease_id, execution_id, UnixSignal::Kill).await? {
+        // Escalate to SIGKILL for the whole marker family, whether or not
+        // the original exec already finished: a descendant can outlive it.
+        let killed = match self
+            .inner
+            .signal_exec_by_marker_tracked(&sandbox_id, &marker, UnixSignal::Kill, &tracked)
+            .await
+        {
+            MarkerSignalOutcome::Confirmed(_) => SignalOutcome::Signaled,
+            MarkerSignalOutcome::NoMatch => SignalOutcome::AlreadyCompleted,
+            MarkerSignalOutcome::Survivors(_) | MarkerSignalOutcome::Failed => SignalOutcome::Unconfirmed,
+        };
+        match killed {
             SignalOutcome::Signaled => {}
-            // It exited between the two signals, which still counts as ended
-            // by the grace-period SIGTERM.
+            // The family ended between the two signals, which still counts
+            // as ended by the grace-period SIGTERM.
             SignalOutcome::AlreadyCompleted => return Some(StopOutcome::Stopped(StopSignal::Term)),
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
             SignalOutcome::Unconfirmed => return Some(StopOutcome::StillRunning),

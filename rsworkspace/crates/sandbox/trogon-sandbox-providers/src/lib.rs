@@ -139,7 +139,7 @@ pub use image_ref::ImageRef;
 pub use k8s_error::K8sError;
 pub use k8s_microvm_config::K8sMicroVmConfig;
 pub use k8s_microvm_provider::K8sMicroVmProvider;
-pub use k8s_microvm_provider_exec::MarkerSignalOutcome;
+pub use k8s_microvm_provider_exec::{MarkerSignalOutcome, ProcessIdentity};
 pub use k8s_network_policy::{
     EGRESS_PROXY_CA_MOUNT_PATH, EGRESS_PROXY_CA_VOLUME_NAME, EGRESS_PROXY_IMAGE, build_egress_sidecar,
     build_network_policy_manifest, egress_proxy_configmap_name, network_policy_name,

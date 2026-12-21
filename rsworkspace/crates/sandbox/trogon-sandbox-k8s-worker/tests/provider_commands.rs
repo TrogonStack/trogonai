@@ -320,6 +320,67 @@ async fn a_kill_scan_with_survivors_is_denied_not_not_found() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_stop_with_an_unconfirmed_term_escalates_to_sigkill() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-term-unconfirmed");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    world.cluster.script(ExecScript::new(" TERM").exit(3));
+    world.cluster.script(ExecScript::new(" KILL").releases());
+    world.cluster.script(ExecScript::new("run-held").hold());
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    assert_eq!(
+        world
+            .provider
+            .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+            .await,
+        Some(StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_exec_with_a_surviving_descendant_cannot_claim_a_term_stop() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-term-survivor");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    // The TERM scan confirms delivery and the exec finishes, but the family
+    // probe still finds a live descendant, so the stop escalates to SIGKILL.
+    world.cluster.script(ExecScript::new(" TERM").releases());
+    world.cluster.script(ExecScript::new(" KILL").releases());
+    world.cluster.script(ExecScript::new("environ").stdout(b"42 1234"));
+    world.cluster.script(ExecScript::new("run-held").exit(0));
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    assert_eq!(
+        world
+            .provider
+            .stop_command_for_lease(&lease, &execution, Duration::from_secs(5))
+            .await,
+        Some(StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_signal_without_a_marker_is_retried_until_the_command_ends() -> TestResult {
     let world = World::start().await?;
     let lease = lease_id("lease-retry");

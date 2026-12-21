@@ -1,35 +1,94 @@
+use std::time::Duration;
+
 use trogon_sandbox_contract::{OutputRetention, UnixSignal};
 use trogon_sandbox_protocol::{DEFAULT_MAX_OUTPUT_BYTES, SIGNAL_BY_MARKER_SCRIPT};
 
 use crate::k8s_ops::constants::WORKSPACE_PATH;
 use crate::{InteractivePodExec, K8sMicroVmProvider, K8sProviderError, PodExecOutput, TtyPodExec};
 
-/// What a marker signal scan found.
+/// A live process of a command, pinned by its PID and `/proc` start time so
+/// PID reuse cannot mistake another process for it.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    pub start_time: u64,
+}
+
+impl ProcessIdentity {
+    fn token(self) -> String {
+        format!("{}:{}", self.pid, self.start_time)
+    }
+}
+
+/// What a marker signal scan found. The variants that end with live
+/// processes carry the identities the scan last saw alive, so a caller can
+/// track them into the next scan.
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub enum MarkerSignalOutcome {
-    /// At least one process was signaled, and a `KILL` scan reported no survivor.
-    Confirmed,
+    /// At least one process was signaled, and a `KILL` scan reported no
+    /// survivor. The identities were alive at the end of the scan.
+    Confirmed(Vec<ProcessIdentity>),
     /// No process carried the marker or a tracked identity.
     NoMatch,
     /// Termination is unconfirmed: a `KILL` scan reported a survivor, or the
-    /// scan could not signal every process it found (exit 3).
-    Survivors,
-    /// The scan itself failed or timed out.
+    /// scan could not signal every process it found (exit 3). The identities
+    /// were alive at the end of the scan.
+    Survivors(Vec<ProcessIdentity>),
+    /// The scan itself failed, timed out, or reported output it cannot vouch for.
     Failed,
+}
+
+/// Parses the `PID START` lines a marker scan prints, or `None` when the
+/// output is malformed or exceeds a bounded process count.
+fn parse_identities(stdout: &[u8]) -> Option<Vec<ProcessIdentity>> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let mut identities = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let mut fields = line.split_whitespace();
+        let pid: u32 = fields.next()?.parse().ok()?;
+        let start_time: u64 = fields.next()?.parse().ok()?;
+        // 4096 bounds the process count a scan may report back.
+        if pid <= 1 || start_time == 0 || fields.next().is_some() || identities.len() >= 4096 {
+            return None;
+        }
+        let identity = ProcessIdentity { pid, start_time };
+        if !identities.contains(&identity) {
+            identities.push(identity);
+        }
+    }
+    Some(identities)
+}
+
+/// Builds a marker scan command: the shared script, the marker, the signal
+/// name, and the tracked identities earlier scans saw alive.
+fn marker_signal_script(marker: &str, signal: &str, known: &[ProcessIdentity]) -> Vec<String> {
+    let mut script = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        SIGNAL_BY_MARKER_SCRIPT.to_string(),
+        "sh".to_string(),
+        marker.to_string(),
+        signal.to_string(),
+    ];
+    script.extend(known.iter().copied().map(ProcessIdentity::token));
+    script
 }
 
 /// Maps a marker signal scan's exit code and survivor list to an outcome.
 pub(crate) fn marker_signal_outcome(signal: UnixSignal, exit_code: i32, stdout: &[u8]) -> MarkerSignalOutcome {
+    let Some(alive) = parse_identities(stdout) else {
+        return MarkerSignalOutcome::Failed;
+    };
     if exit_code == 0 {
-        if signal == UnixSignal::Kill && !stdout.iter().all(u8::is_ascii_whitespace) {
-            MarkerSignalOutcome::Survivors
+        if signal == UnixSignal::Kill && !alive.is_empty() {
+            MarkerSignalOutcome::Survivors(alive)
         } else {
-            MarkerSignalOutcome::Confirmed
+            MarkerSignalOutcome::Confirmed(alive)
         }
     } else if exit_code == 1 {
         MarkerSignalOutcome::NoMatch
     } else if exit_code == 3 {
-        MarkerSignalOutcome::Survivors
+        MarkerSignalOutcome::Survivors(alive)
     } else {
         MarkerSignalOutcome::Failed
     }
@@ -128,7 +187,7 @@ impl K8sMicroVmProvider {
             Err(_) => {
                 if !matches!(
                     self.signal_exec_by_marker(pod_name, marker, UnixSignal::Kill).await,
-                    MarkerSignalOutcome::Confirmed
+                    MarkerSignalOutcome::Confirmed(_)
                 ) {
                     return Err(K8sProviderError::TerminationUnconfirmed {
                         marker: marker.to_string(),
@@ -150,18 +209,17 @@ impl K8sMicroVmProvider {
     }
 
     /// Signals every process in the pod whose environment carries `marker`
-    /// (`KEY=VALUE`). Returns what the scan found: a confirmed signal, no
-    /// match, a `KILL` scan with survivors, or a failed scan.
-    pub async fn signal_exec_by_marker(&self, pod_name: &str, marker: &str, signal: UnixSignal) -> MarkerSignalOutcome {
-        let script = vec![
-            "sh".to_string(),
-            "-c".to_string(),
-            SIGNAL_BY_MARKER_SCRIPT.to_string(),
-            "sh".to_string(),
-            marker.to_string(),
-            signal.as_str().to_string(),
-        ];
-        match tokio::time::timeout(std::time::Duration::from_secs(10), self.exec_in_pod(pod_name, script)).await {
+    /// (`KEY=VALUE`), every descendant of those processes, and the tracked
+    /// identities earlier scans saw alive. Returns what the scan found.
+    pub async fn signal_exec_by_marker_tracked(
+        &self,
+        pod_name: &str,
+        marker: &str,
+        signal: UnixSignal,
+        known: &[ProcessIdentity],
+    ) -> MarkerSignalOutcome {
+        let script = marker_signal_script(marker, signal.as_str(), known);
+        match tokio::time::timeout(Duration::from_secs(10), self.exec_in_pod(pod_name, script)).await {
             Ok(Ok(output)) => marker_signal_outcome(signal, output.exit_code, &output.stdout),
             Ok(Err(error)) => {
                 tracing::warn!(pod = pod_name, error = %error, "signaling exec by marker failed");
@@ -170,6 +228,35 @@ impl K8sMicroVmProvider {
             Err(_) => {
                 tracing::warn!(pod = pod_name, "signaling exec by marker timed out");
                 MarkerSignalOutcome::Failed
+            }
+        }
+    }
+
+    /// [`Self::signal_exec_by_marker_tracked`] with no tracked identities.
+    pub async fn signal_exec_by_marker(&self, pod_name: &str, marker: &str, signal: UnixSignal) -> MarkerSignalOutcome {
+        self.signal_exec_by_marker_tracked(pod_name, marker, signal, &[]).await
+    }
+
+    /// Reports which of the execution's marker-family processes are still
+    /// alive without signaling them, tracking `known` identities from earlier
+    /// scans. `None` when the scan cannot say.
+    pub async fn probe_marker_family(
+        &self,
+        pod_name: &str,
+        marker: &str,
+        known: &[ProcessIdentity],
+    ) -> Option<Vec<ProcessIdentity>> {
+        let script = marker_signal_script(marker, "0", known);
+        match tokio::time::timeout(Duration::from_secs(10), self.exec_in_pod(pod_name, script)).await {
+            Ok(Ok(output)) if output.exit_code == 0 || output.exit_code == 1 => parse_identities(&output.stdout),
+            Ok(Ok(_)) => None,
+            Ok(Err(error)) => {
+                tracing::warn!(pod = pod_name, error = %error, "probing the marker family failed");
+                None
+            }
+            Err(_) => {
+                tracing::warn!(pod = pod_name, "probing the marker family timed out");
+                None
             }
         }
     }
