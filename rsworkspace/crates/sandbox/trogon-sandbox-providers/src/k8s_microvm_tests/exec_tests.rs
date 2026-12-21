@@ -158,7 +158,7 @@ fn a_kill_with_a_survivor_is_not_confirmed() {
     );
     assert_eq!(
         marker_signal_outcome(UnixSignal::Kill, 3, b"42 1234\n"),
-        MarkerSignalOutcome::Failed
+        MarkerSignalOutcome::Survivors
     );
     assert_eq!(
         marker_signal_outcome(UnixSignal::Term, 0, b"42 1234\n"),
@@ -166,6 +166,10 @@ fn a_kill_with_a_survivor_is_not_confirmed() {
     );
     assert_eq!(
         marker_signal_outcome(UnixSignal::Term, 3, b""),
+        MarkerSignalOutcome::Survivors
+    );
+    assert_eq!(
+        marker_signal_outcome(UnixSignal::Term, 2, b""),
         MarkerSignalOutcome::Failed
     );
 }

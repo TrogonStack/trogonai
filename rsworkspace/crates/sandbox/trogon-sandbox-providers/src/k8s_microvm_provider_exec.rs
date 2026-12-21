@@ -11,7 +11,8 @@ pub enum MarkerSignalOutcome {
     Confirmed,
     /// No process carried the marker or a tracked identity.
     NoMatch,
-    /// A `KILL` scan reported at least one survivor.
+    /// Termination is unconfirmed: a `KILL` scan reported a survivor, or the
+    /// scan could not signal every process it found (exit 3).
     Survivors,
     /// The scan itself failed or timed out.
     Failed,
@@ -27,6 +28,8 @@ pub(crate) fn marker_signal_outcome(signal: UnixSignal, exit_code: i32, stdout: 
         }
     } else if exit_code == 1 {
         MarkerSignalOutcome::NoMatch
+    } else if exit_code == 3 {
+        MarkerSignalOutcome::Survivors
     } else {
         MarkerSignalOutcome::Failed
     }

@@ -131,13 +131,16 @@ pub(crate) const TIMED_OUT_REPLY: &str = "timeout";
 /// unrelated command.
 ///
 /// It exits 0 when at least one process was signaled, 1 when nothing matched,
-/// and 3 when a live process could not be signaled or discovery did not finish.
-/// Every process still alive at the end is printed as `PID START` on stdout, one
-/// per line. Children inherit the marker, so the scan starts from the command's
-/// tree; the parent walk covers descendants that cleared it. A `KILL` scan first
-/// stops the family and rediscovers it until no new member appears, so a parent
-/// cannot fork between the walk and its `SIGKILL`; repeated passes then catch
-/// children forked while a `TERM` scan runs, including from a signal handler.
+/// and 3 when a live process could not be signaled or a `KILL` scan's
+/// discovery ended incomplete. Every process still alive at the end is
+/// printed as `PID START` on stdout, one per line. Children inherit the
+/// marker, so the scan starts from the command's tree; the parent walk covers
+/// descendants that cleared it. A `KILL` scan first stops the family and
+/// rediscovers it until no new member appears, so a parent cannot fork between
+/// the walk and its `SIGKILL`; repeated passes then catch children forked while
+/// a `TERM` scan runs, including from a signal handler. A `TERM` scan whose
+/// discovery is still growing ends with exit 0 and its survivors printed, so a
+/// stop escalates to `SIGKILL` after its grace period instead of failing.
 pub const SIGNAL_BY_MARKER_SCRIPT: &str = r#"marker="$1"; sig="$2"; self=$$; shift 2; known="$*"; found=1; failed=0; pass=0; signaled=" "; alive=""; max_passes=5
 [ "$sig" = "KILL" ] && max_passes=20
 
@@ -264,7 +267,7 @@ for token in $alive; do
   pid=${token%%:*}; start=${token##*:}
   printf '%s %s\n' "$pid" "$start"
 done
-if [ "$pass" -ge "$max_passes" ] && [ "$new_this_pass" = 1 ]; then failed=1; fi
+if [ "$sig" = "KILL" ] && [ "$pass" -ge "$max_passes" ] && [ "$new_this_pass" = 1 ]; then failed=1; fi
 if [ "$failed" = 1 ]; then exit 3; fi
 if [ "$found" = 0 ]; then exit 0; fi
 exit 1"#;
