@@ -16,6 +16,7 @@ export const FULL_TRIGGERS = [
   /^\.github\/actions\/setup-rust\//,
   /^\.config\/mise\/tasks\/github\/workflows\/ci-dylint\//,
   /^\.config\/mise\/lib\/rustup-path\.sh$/,
+  /^\.config\/mise\/lib\/dylint-target-lock\.py$/,
   /^\.config\/mise\/lib\/dylint-scope\.mjs$/,
 ];
 

@@ -632,11 +632,7 @@ fn a_parallel_shepherd_does_not_inherit_another_tests_slave_probe() {
     drop(foreign_inspection);
     let held = rustix::io::read(&foreign_master, &mut [0_u8; 1]);
     assert!(shepherd.child.try_wait().unwrap().is_none());
-    send_ctrl_c(&master);
-    read_master_for(&master, Duration::from_millis(200));
-    if shepherd.child.try_wait().unwrap().is_none() {
-        send_ctrl_c(&master);
-    }
+    send_exit_gesture(&master);
     let status = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
     if status.is_none() {
         shepherd.force_kill();
@@ -676,6 +672,14 @@ fn wait_for_raw_mode(probe: &OwnedFd, within: Duration) -> bool {
 /// person's keyboard sends.
 fn send_ctrl_c(master: &OwnedFd) {
     write_master(master, &[0x03]);
+}
+
+/// Sends the two Ctrl-C presses that close the TUI. They go in one write
+/// because the TUI times the second press from when it handles the first: on a
+/// loaded host, separate writes can be handled further apart than the exit
+/// window, and the TUI then keeps waiting for one more press (#3802).
+fn send_exit_gesture(master: &OwnedFd) {
+    write_master(master, &[0x03, 0x03]);
 }
 
 /// What a re-exec'd shepherd runs before any test-specific behavior: makes
@@ -868,28 +872,24 @@ impl AcceptancePty {
             "the native TUI exited before the shutdown gesture: {}",
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
-        diagnostic("finish_ctrl_c_first", ());
-        send_ctrl_c(&self.master);
-        let mut restoration = read_master_for(&self.master, Duration::from_millis(200));
-        if self
-            .shepherd
-            .child
-            .try_wait()
-            .expect("the native child can be inspected")
-            .is_none()
-        {
-            diagnostic("finish_ctrl_c_second", ());
-            send_ctrl_c(&self.master);
-        }
+        diagnostic("finish_exit_gesture", ());
+        send_exit_gesture(&self.master);
         diagnostic("restoration_read_entry", ());
-        restoration.extend(read_master_until(&self.master, CHILD_TIMEOUT, |bytes| {
+        let restoration = read_master_until(&self.master, CHILD_TIMEOUT, |bytes| {
             contains(bytes, b"\x1b]7501;state=clear:id=trogonai\x1b\\")
-        }));
+        });
         diagnostic(
             "restoration_read_return",
             contains(&restoration, b"\x1b]7501;state=clear:id=trogonai\x1b\\"),
         );
-        assert!(contains(&restoration, b"\x1b]7501;state=clear:id=trogonai\x1b\\"));
+        assert!(
+            contains(&restoration, b"\x1b]7501;state=clear:id=trogonai\x1b\\"),
+            "the release TUI did not restore the terminal after the shutdown gesture: {}; exited={:?} stderr={}\n{}",
+            String::from_utf8_lossy(&restoration).escape_debug(),
+            self.shepherd.child.try_wait(),
+            self.shepherd.stderr_buffer.lock().expect("stderr"),
+            thread_states(self.pid)
+        );
         assert!(!contains(&restoration, b"\x1b]7501;state=clear\x1b\\"));
         diagnostic("finish_wait_entry", ());
         let status = self.shepherd.wait_for_exit_while_draining(&self.master, CHILD_TIMEOUT);
@@ -4565,9 +4565,7 @@ fn run_typed_input_scenario(test_name: &str, sample_count: usize) -> Vec<Duratio
         samples.push(elapsed);
     }
 
-    send_ctrl_c(&master);
-    std::thread::sleep(Duration::from_millis(200));
-    send_ctrl_c(&master);
+    send_exit_gesture(&master);
     let status = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
     if status.is_none() {
         shepherd.force_kill();
@@ -4652,9 +4650,7 @@ fn a_configured_mcp_server_does_not_take_the_interactive_bootstrap_down() {
          bootstrapping a configured MCP server: {text}"
     );
 
-    send_ctrl_c(&master);
-    std::thread::sleep(Duration::from_millis(200));
-    send_ctrl_c(&master);
+    send_exit_gesture(&master);
     if shepherd
         .wait_for_exit_while_draining(&master, Duration::from_secs(5))
         .is_none()
@@ -4717,9 +4713,7 @@ fn a_window_resize_on_the_pty_master_reaches_the_real_trogonai_process_as_a_new_
          resize was never observed"
     );
 
-    send_ctrl_c(&master);
-    std::thread::sleep(Duration::from_millis(200));
-    send_ctrl_c(&master);
+    send_exit_gesture(&master);
     if shepherd
         .wait_for_exit_while_draining(&master, Duration::from_secs(5))
         .is_none()
