@@ -56,6 +56,13 @@ export function SchedulesPanel({ boardId }: { boardId: string }) {
                   ? ` · ${String(schedule.delivered)} of ${spec.times} delivered`
                   : ` · ${String(schedule.delivered)} delivered`}
               </p>
+              {spec?.content?.attachments.length ? (
+                <ul aria-label="Attachments" className="text-muted-foreground text-xs">
+                  {spec.content.attachments.map((file) => (
+                    <li key={file.id}>{file.name}</li>
+                  ))}
+                </ul>
+              ) : null}
               {open ? (
                 <Button
                   size="xs"

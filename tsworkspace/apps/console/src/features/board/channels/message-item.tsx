@@ -9,7 +9,9 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import { Markdown } from '../markdown/markdown';
-import { reactionCatalog, reactionGlyph } from './model';
+import { MessageAttachments } from './attachments';
+import { MessageDelivery, type ExternalMessage } from './external';
+import { reactionGlyph, reactionIds, reactionName } from './model';
 import { failure, useNotify } from './notice';
 import { useChangeReaction, useWriteMessage } from './queries';
 
@@ -20,11 +22,14 @@ export function MessageItem({
   threadId,
   message,
   highlighted,
+  delivery,
 }: {
   boardId: string;
   threadId: string;
   message: board.Message;
   highlighted: boolean;
+  // Set once the thread links to a Slack thread: this message's record, which may be absent.
+  delivery?: { record: ExternalMessage | undefined };
 }) {
   const [editing, setEditing] = useState<Editing>('none');
   const [draft, setDraft] = useState(message.content?.markdown ?? '');
@@ -129,13 +134,7 @@ export function MessageItem({
         <>
           <Markdown source={message.content!.markdown} />
           {message.content!.attachments.length > 0 ? (
-            <ul aria-label="Attachments" className="text-muted-foreground text-xs">
-              {message.content!.attachments.map((file) => (
-                <li key={file.id}>
-                  {file.name} ({file.mediaType}, {String(file.size)} bytes)
-                </li>
-              ))}
-            </ul>
+            <MessageAttachments boardId={boardId} attachments={message.content!.attachments} />
           ) : null}
         </>
       )}
@@ -170,7 +169,7 @@ export function MessageItem({
               size="xs"
               variant={reaction.viewerReacted ? 'default' : 'outline'}
               aria-pressed={reaction.viewerReacted}
-              aria-label={`${reaction.emoji} ${reaction.count}`}
+              aria-label={`${reactionName(reaction.emoji)}, ${reaction.count} ${reaction.count === 1 ? 'reaction' : 'reactions'}`}
               onClick={() => toggleReaction(reaction.emoji, reaction.viewerReacted)}
             >
               {reactionGlyph(reaction.emoji)} {reaction.count}
@@ -179,26 +178,27 @@ export function MessageItem({
           <details className="relative">
             <summary className="cursor-pointer text-xs">Add reaction</summary>
             <div className="bg-popover border-border absolute z-10 flex flex-wrap gap-1 rounded-md border p-1">
-              {reactionCatalog.map((entry) => (
-                <Button
-                  key={entry.id}
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`React with ${entry.label}`}
-                  onClick={() =>
-                    toggleReaction(
-                      entry.id,
-                      message.reactions.some((reaction) => reaction.emoji === entry.id && reaction.viewerReacted),
-                    )
-                  }
-                >
-                  {entry.glyph}
-                </Button>
-              ))}
+              {reactionIds.map((id) => {
+                const selected = message.reactions.some((reaction) => reaction.emoji === id && reaction.viewerReacted);
+                return (
+                  <Button
+                    key={id}
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={reactionName(id)}
+                    aria-pressed={selected}
+                    title={reactionName(id)}
+                    onClick={() => toggleReaction(id, selected)}
+                  >
+                    {reactionGlyph(id)}
+                  </Button>
+                );
+              })}
             </div>
           </details>
         </div>
       ) : null}
+      {delivery && !deleted ? <MessageDelivery record={delivery.record} /> : null}
       {editing === 'label' ? (
         <form
           aria-label="Label editor"

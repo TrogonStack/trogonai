@@ -7,6 +7,7 @@ import { vi, type Mock } from 'vitest';
 
 import type { BoardClient } from '../client';
 import { BoardClientProvider } from '../context';
+import { BoardRestProvider, type BoardRest } from '../rest';
 import { ChannelInspector } from './channel-inspector';
 import type { ChannelsSearch } from './search';
 
@@ -66,11 +67,34 @@ export function fakeClient(methods: Methods = {}) {
   return client as unknown as FakeClient;
 }
 
-export function Providers({ client, children }: { client: BoardClient | FakeClient; children: ReactNode }) {
+export type FakeRest = Mock<BoardRest>;
+
+// Answers the Console's Board REST paths; by default every path fails as Board would for a missing route.
+export function fakeRest(handler?: (path: string, init?: Parameters<BoardRest>[1]) => Response | Promise<Response>) {
+  return vi.fn<BoardRest>(async (path, init) => {
+    if (handler) return handler(path, init);
+    throw new Error('Board request failed (404).');
+  });
+}
+
+export const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+export function Providers({
+  client,
+  rest = fakeRest(),
+  children,
+}: {
+  client: BoardClient | FakeClient;
+  rest?: BoardRest;
+  children: ReactNode;
+}) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   return (
     <QueryClientProvider client={queryClient}>
-      <BoardClientProvider client={client as BoardClient}>{children}</BoardClientProvider>
+      <BoardClientProvider client={client as BoardClient}>
+        <BoardRestProvider rest={rest}>{children}</BoardRestProvider>
+      </BoardClientProvider>
     </QueryClientProvider>
   );
 }
@@ -95,10 +119,10 @@ export function Harness({
   );
 }
 
-export function renderInspector(client: BoardClient | FakeClient, initial: ChannelsSearch = {}) {
+export function renderInspector(client: BoardClient | FakeClient, initial: ChannelsSearch = {}, rest?: BoardRest) {
   const changes: ChannelsSearch[] = [];
   const view = render(
-    <Providers client={client}>
+    <Providers client={client} rest={rest}>
       <Harness initial={initial} onChange={(next) => changes.push(next)} />
     </Providers>,
   );
