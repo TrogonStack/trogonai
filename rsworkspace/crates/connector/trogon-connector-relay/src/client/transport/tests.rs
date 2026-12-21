@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -78,14 +78,17 @@ async fn an_unknown_length_response_stops_at_the_streaming_limit() {
                 return;
             }
         }
-        let body = vec![b'x'; MAX_RELAY_RESPONSE_BYTES + 1];
+        let mut response = BufWriter::new(tls);
+        let body = vec![b'x'; MAX_RELAY_RESPONSE_BYTES];
         let head = format!(
             "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: application/octet-stream\r\n\r\n{:X}\r\n",
             body.len()
         );
-        if tls.write_all(head.as_bytes()).await.is_err()
-            || tls.write_all(&body).await.is_err()
-            || tls.write_all(b"\r\n0\r\n\r\n").await.is_err()
+        // Withhold the terminating chunk so the client must reject the extra byte before EOF.
+        if response.write_all(head.as_bytes()).await.is_err()
+            || response.write_all(&body).await.is_err()
+            || response.write_all(b"\r\n1\r\nx\r\n").await.is_err()
+            || response.flush().await.is_err()
         {
             return;
         }
