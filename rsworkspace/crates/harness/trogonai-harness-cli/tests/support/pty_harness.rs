@@ -325,6 +325,14 @@ pub fn send_ctrl_c(master: &OwnedFd) {
     write_master(master, &[0x03]);
 }
 
+/// Sends the two Ctrl-C presses that close the TUI. They go in one write
+/// because the TUI times the second press from when it handles the first: on a
+/// loaded host, separate writes can be handled further apart than the exit
+/// window, and the TUI then keeps waiting for one more press (#3802).
+pub fn send_exit_gesture(master: &OwnedFd) {
+    write_master(master, &[0x03, 0x03]);
+}
+
 /// What a re-exec'd shepherd runs before any test-specific behavior.
 ///
 /// # Panics
@@ -574,17 +582,7 @@ impl AcceptancePty {
         let wait = budget + Duration::from_secs(5);
         self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
         let started = Instant::now();
-        send_ctrl_c(&self.master);
-        read_master_for(&self.master, Duration::from_millis(200));
-        if self
-            .shepherd
-            .child
-            .try_wait()
-            .expect("the native child can be inspected")
-            .is_none()
-        {
-            send_ctrl_c(&self.master);
-        }
+        send_exit_gesture(&self.master);
         let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
         let elapsed = started.elapsed();
         if status.is_none() {
@@ -622,17 +620,7 @@ impl AcceptancePty {
         // that reaches shutdown near its watchdog still gets time to exit.
         let wait = self.remaining().max(Duration::from_secs(5));
         self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
-        send_ctrl_c(&self.master);
-        read_master_for(&self.master, Duration::from_millis(200));
-        if self
-            .shepherd
-            .child
-            .try_wait()
-            .expect("the native child can be inspected")
-            .is_none()
-        {
-            send_ctrl_c(&self.master);
-        }
+        send_exit_gesture(&self.master);
         let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
         if status.is_none() {
             self.shepherd.force_kill();
