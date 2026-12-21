@@ -47,12 +47,17 @@ impl Engine {
     /// The removal events from now on, one as each container goes.
     fn removals(&self) -> BoxStream<'static, anyhow::Result<EngineEvent>> {
         let now = Instant::now();
-        let mut upcoming: Vec<Instant> = self.gone_at.values().copied().filter(|at| *at > now).collect();
+        let mut upcoming: Vec<(Instant, String)> = self
+            .gone_at
+            .iter()
+            .filter(|(_, at)| **at > now)
+            .map(|(id, at)| (*at, id.clone()))
+            .collect();
         upcoming.sort();
         stream::iter(upcoming)
-            .then(|at| async move {
+            .then(|(at, id)| async move {
                 tokio::time::sleep_until(at).await;
-                Ok(EngineEvent::Removed)
+                Ok(EngineEvent::Removed(Some(id)))
             })
             .boxed()
     }
@@ -194,7 +199,12 @@ async fn a_failed_event_stream_is_not_progress() {
         .wait_until_absent(
             "stuck",
             || std::future::ready(Ok(false)),
-            || stream::iter([Err(anyhow::anyhow!("events refused")), Ok(EngineEvent::Removed)]),
+            || {
+                stream::iter([
+                    Err(anyhow::anyhow!("events refused")),
+                    Ok(EngineEvent::Removed(Some("other".to_owned()))),
+                ])
+            },
         )
         .await;
     assert!(unconfirmed(&outcome), "{outcome:?}");
@@ -323,4 +333,74 @@ async fn a_failed_wait_says_its_inspection_was_never_answered() {
         message.contains("the last inspection got no answer for 15.0s"),
         "{message}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removal_event_for_the_exact_id_confirms_while_inspection_hangs() {
+    let queue = RemovalQueue::default();
+    let started = Instant::now();
+    let events = || {
+        stream::once(async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(EngineEvent::Removed(Some("c1".to_owned())))
+        })
+        .chain(stream::pending())
+    };
+    let outcome = queue.wait_until_absent("c1", std::future::pending, events).await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(started.elapsed() >= Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn removal_events_for_other_or_inexact_ids_do_not_confirm() {
+    let target = "a".repeat(64);
+    for unrelated in [Some("b".repeat(64)), Some(target[..12].to_owned()), None] {
+        let queue = RemovalQueue::default();
+        let started = Instant::now();
+        let events = move || {
+            let unrelated = unrelated.clone();
+            stream::once(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                Ok(EngineEvent::Removed(unrelated))
+            })
+            .chain(stream::pending())
+        };
+        let outcome = queue.wait_until_absent(&target, std::future::pending, events).await;
+        assert!(unconfirmed(&outcome), "{outcome:?}");
+        // The unrelated removal counted only as engine progress, so the idle deadline moved to 2 s + 15 s.
+        assert!(started.elapsed() >= Duration::from_secs(17), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(18), "{:?}", started.elapsed());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_event_reader_confirms_simultaneous_waiters_for_their_exact_ids() {
+    let queue = RemovalQueue::default();
+    let start = Instant::now();
+    let events_at = [
+        (start + Duration::from_secs(2), "second"),
+        (start + Duration::from_secs(3), "first"),
+    ];
+    let subscriptions = std::sync::atomic::AtomicUsize::new(0);
+    let events = || {
+        subscriptions.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let now = Instant::now();
+        let upcoming: Vec<(Instant, &'static str)> = events_at.iter().copied().filter(|(at, _)| *at > now).collect();
+        stream::iter(upcoming)
+            .then(|(at, id)| async move {
+                tokio::time::sleep_until(at).await;
+                Ok(EngineEvent::Removed(Some(id.to_owned())))
+            })
+            .chain(stream::pending())
+    };
+    let first = queue.wait_until_absent("first", std::future::pending, events);
+    let second = queue.wait_until_absent("second", std::future::pending, events);
+    let (first, second) = futures::future::join(first, second).await;
+    assert!(first.is_ok(), "{first:?}");
+    assert!(second.is_ok(), "{second:?}");
+    assert!(start.elapsed() >= Duration::from_secs(3), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+    // The first wait held the only reader while the second wait, which never read events, was confirmed.
+    assert_eq!(subscriptions.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
