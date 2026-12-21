@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Mutex;
 use trogon_sandbox_contract::{
     ExecutionId, KillCommandResponse, LeaseError, LeaseId, OutputRetention, RestartCommandResponse, StdinChunk,
     StdinEof, StdinMode, StdinSeq, StopCommandResponse, StopSignal, UnixSignal, WriteStdinResponse,
@@ -8,29 +10,121 @@ use trogon_sandbox_contract::{
 
 use trogon_sandbox_providers::{K8sMicroVmProvider, MarkerSignalOutcome, ProcessIdentity};
 
+use crate::active_k8s_lease::ActiveK8sLease;
 use crate::completion::{bound_completion, execution_marker};
 use crate::constants::{MARKER_POLL_INTERVAL, MARKER_WAIT, STOP_KILL_SETTLE, STOP_POLL_INTERVAL};
 use crate::execution_status::ExecutionStatus;
 use crate::execution_tracker::AttachedExec;
+use crate::k8s_worker_provider::TrackedFamily;
 use crate::signal_outcome::SignalOutcome;
 use crate::stop_outcome::StopOutcome;
 use crate::stored_launch::StoredLaunch;
 use crate::{CommandBuilder, K8sWorkerError, K8sWorkerProvider, PollOutcome};
 
-/// Kills the process tree of the execution tagged `marker`, so a command that outlived its timeout does not linger.
+/// Reconciles `execution_id`'s tracked family with one scan: the identities
+/// `checked` were looked for and are replaced by `survivors`; identities
+/// another request recorded meanwhile are kept. A call from another lease,
+/// or after the lease ended, never mutates the family. Returns the family
+/// that results, so a decision can rest on current evidence rather than on
+/// this scan's snapshot alone.
+async fn reconcile_tracked_family(
+    tracked_families: &Mutex<HashMap<String, TrackedFamily>>,
+    active: &Mutex<HashMap<LeaseId, ActiveK8sLease>>,
+    lease_id: &LeaseId,
+    execution_id: &str,
+    checked: &[ProcessIdentity],
+    survivors: Vec<ProcessIdentity>,
+) -> Vec<ProcessIdentity> {
+    let mut tracked = tracked_families.lock().await;
+    if tracked
+        .get(execution_id)
+        .is_some_and(|family| family.lease_id != *lease_id)
+    {
+        return Vec::new();
+    }
+    if !active.lock().await.contains_key(lease_id) {
+        // The lease is gone: a late scan must not recreate its state.
+        tracked.remove(execution_id);
+        return Vec::new();
+    }
+    let mut current: Vec<ProcessIdentity> = tracked
+        .get(execution_id)
+        .map(|family| {
+            family
+                .members
+                .iter()
+                .copied()
+                .filter(|member| !checked.contains(member))
+                .collect()
+        })
+        .unwrap_or_default();
+    for survivor in survivors {
+        if !current.contains(&survivor) {
+            current.push(survivor);
+        }
+    }
+    if current.is_empty() {
+        tracked.remove(execution_id);
+    } else {
+        tracked.insert(
+            execution_id.to_string(),
+            TrackedFamily {
+                lease_id: lease_id.clone(),
+                members: current.clone(),
+            },
+        );
+    }
+    current
+}
+
+/// Kills the process tree of the execution tagged `marker`, so a command that
+/// outlived its timeout does not linger. The scan starts from the survivors
+/// an earlier control request tracked, and the recorded family is reconciled
+/// with what it found: a kill that leaves anything tracked is unconfirmed.
 async fn kill_by_marker(
     inner: Arc<K8sMicroVmProvider>,
     sandbox_id: String,
     marker: String,
+    tracked_families: Arc<Mutex<HashMap<String, TrackedFamily>>>,
+    active: Arc<Mutex<HashMap<LeaseId, ActiveK8sLease>>>,
+    lease_id: LeaseId,
+    execution_id: String,
 ) -> Result<(), K8sWorkerError> {
-    match inner
-        .signal_exec_by_marker(&sandbox_id, &marker, UnixSignal::Kill)
-        .await
-    {
-        MarkerSignalOutcome::Confirmed(_) => Ok(()),
-        MarkerSignalOutcome::NoMatch | MarkerSignalOutcome::Survivors(_) | MarkerSignalOutcome::Failed => {
-            Err(K8sWorkerError::TerminationUnconfirmed)
-        }
+    let checked = {
+        let tracked = tracked_families.lock().await;
+        tracked
+            .get(&execution_id)
+            .filter(|family| family.lease_id == lease_id)
+            .map(|family| family.members.clone())
+            .unwrap_or_default()
+    };
+    let outcome = inner
+        .signal_exec_by_marker_tracked(&sandbox_id, &marker, UnixSignal::Kill, &checked)
+        .await;
+    let survivors = match &outcome {
+        MarkerSignalOutcome::Confirmed(alive) => alive.clone(),
+        // An unconfirmed scan that named nothing cannot vouch that the
+        // tracked survivors are gone.
+        MarkerSignalOutcome::Survivors(alive) if alive.is_empty() => checked.clone(),
+        MarkerSignalOutcome::Survivors(alive) => alive.clone(),
+        MarkerSignalOutcome::Failed => checked.clone(),
+        MarkerSignalOutcome::NoMatch => Vec::new(),
+    };
+    let current = reconcile_tracked_family(
+        &tracked_families,
+        &active,
+        &lease_id,
+        &execution_id,
+        &checked,
+        survivors,
+    )
+    .await;
+    match outcome {
+        MarkerSignalOutcome::Confirmed(_) if current.is_empty() => Ok(()),
+        MarkerSignalOutcome::NoMatch
+        | MarkerSignalOutcome::Confirmed(_)
+        | MarkerSignalOutcome::Survivors(_)
+        | MarkerSignalOutcome::Failed => Err(K8sWorkerError::TerminationUnconfirmed),
     }
 }
 
@@ -88,6 +182,10 @@ impl K8sWorkerProvider {
             ..
         } = launch.clone();
         let retained = Some((self.executions.clone(), execution_id.clone()));
+        let kill_families = Arc::clone(&self.tracked_families);
+        let kill_active = Arc::clone(&self.active);
+        let kill_lease = lease_id.clone();
+        let kill_execution = execution_id.clone();
         if stdin == StdinMode::Closed && retention == OutputRetention::Buffer {
             return Some(
                 self.executions
@@ -100,7 +198,17 @@ impl K8sWorkerProvider {
                         bound_completion(
                             completion,
                             timeout,
-                            move || kill_by_marker(inner, sandbox_id, marker),
+                            move || {
+                                kill_by_marker(
+                                    inner,
+                                    sandbox_id,
+                                    marker,
+                                    kill_families,
+                                    kill_active,
+                                    kill_lease,
+                                    kill_execution,
+                                )
+                            },
                             retained,
                         )
                         .await
@@ -119,7 +227,17 @@ impl K8sWorkerProvider {
                     let completion = bound_completion(
                         completion,
                         timeout,
-                        move || kill_by_marker(inner, sandbox_id, marker),
+                        move || {
+                            kill_by_marker(
+                                inner,
+                                sandbox_id,
+                                marker,
+                                kill_families,
+                                kill_active,
+                                kill_lease,
+                                kill_execution,
+                            )
+                        },
                         retained,
                     );
                     Ok(AttachedExec {
@@ -143,28 +261,25 @@ impl K8sWorkerProvider {
             .unwrap_or_default()
     }
 
-    /// Records the live family `execution_id`'s last scan saw, or forgets it
-    /// when nothing remains alive. A call from another lease never mutates
-    /// the owning lease's family.
-    async fn record_tracked_family(&self, lease_id: &LeaseId, execution_id: &str, members: Vec<ProcessIdentity>) {
-        let mut tracked = self.tracked_families.lock().await;
-        if tracked
-            .get(execution_id)
-            .is_some_and(|family| family.lease_id != *lease_id)
-        {
-            return;
-        }
-        if members.is_empty() {
-            tracked.remove(execution_id);
-        } else {
-            tracked.insert(
-                execution_id.to_string(),
-                crate::k8s_worker_provider::TrackedFamily {
-                    lease_id: lease_id.clone(),
-                    members,
-                },
-            );
-        }
+    /// Records the live family `execution_id`'s last scan saw through
+    /// [`reconcile_tracked_family`], which preserves identities recorded
+    /// concurrently and never mutates another lease's family.
+    async fn reconcile_tracked_family(
+        &self,
+        lease_id: &LeaseId,
+        execution_id: &str,
+        checked: &[ProcessIdentity],
+        survivors: Vec<ProcessIdentity>,
+    ) -> Vec<ProcessIdentity> {
+        reconcile_tracked_family(
+            &self.tracked_families,
+            &self.active,
+            lease_id,
+            execution_id,
+            checked,
+            survivors,
+        )
+        .await
     }
 
     /// Signals the process tree of a detached command. Returns `None` if
@@ -178,14 +293,22 @@ impl K8sWorkerProvider {
         execution_id: &str,
         signal: UnixSignal,
     ) -> Option<KillCommandResponse> {
-        let mut tracked = self.tracked_family(lease_id, execution_id).await;
+        let checked = self.tracked_family(lease_id, execution_id).await;
+        let mut tracked = checked.clone();
         let outcome = self
             .signal_command(lease_id, execution_id, signal, &mut tracked)
             .await?;
-        self.record_tracked_family(lease_id, execution_id, tracked).await;
+        let current = self
+            .reconcile_tracked_family(lease_id, execution_id, &checked, tracked)
+            .await;
         Some(match outcome {
             SignalOutcome::Signaled => KillCommandResponse::Signaled,
-            SignalOutcome::AlreadyCompleted => KillCommandResponse::AlreadyCompleted,
+            // A concurrent request recorded survivors this call never
+            // checked: completion stays unconfirmed.
+            SignalOutcome::AlreadyCompleted if current.is_empty() => KillCommandResponse::AlreadyCompleted,
+            SignalOutcome::AlreadyCompleted => KillCommandResponse::Denied(LeaseError::Backend {
+                message: "termination is unconfirmed".into(),
+            }),
             SignalOutcome::NotFound => KillCommandResponse::NotFound,
             SignalOutcome::Unconfirmed => KillCommandResponse::Denied(LeaseError::Backend {
                 message: "termination is unconfirmed".into(),
@@ -317,14 +440,17 @@ impl K8sWorkerProvider {
     async fn stop_command(&self, lease_id: &LeaseId, execution_id: &str, grace: Duration) -> Option<StopOutcome> {
         let sandbox_id = self.sandbox_for_lease(lease_id).await?;
         let marker = execution_marker(execution_id);
-        let mut tracked = self.tracked_family(lease_id, execution_id).await;
+        let checked = self.tracked_family(lease_id, execution_id).await;
+        let mut tracked = checked.clone();
         let mut skip_grace = false;
         let mut term_delivered = false;
         let term = self
             .signal_command(lease_id, execution_id, UnixSignal::Term, &mut tracked)
             .await?;
-        self.record_tracked_family(lease_id, execution_id, tracked.clone())
+        let mut current = self
+            .reconcile_tracked_family(lease_id, execution_id, &checked, tracked)
             .await;
+        tracked = current.clone();
         match term {
             SignalOutcome::NotFound => return Some(StopOutcome::NotFound),
             SignalOutcome::AlreadyCompleted => {
@@ -334,11 +460,20 @@ impl K8sWorkerProvider {
                 // vanishes before the kill is simply already completed.
                 match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
                     Some(alive) if alive.is_empty() => {
-                        self.record_tracked_family(lease_id, execution_id, Vec::new()).await;
-                        return Some(StopOutcome::AlreadyCompleted);
+                        current = self
+                            .reconcile_tracked_family(lease_id, execution_id, &tracked, Vec::new())
+                            .await;
+                        tracked = current.clone();
+                        if current.is_empty() {
+                            return Some(StopOutcome::AlreadyCompleted);
+                        }
+                        skip_grace = true;
                     }
                     Some(alive) => {
-                        tracked = alive;
+                        current = self
+                            .reconcile_tracked_family(lease_id, execution_id, &tracked, alive)
+                            .await;
+                        tracked = current.clone();
                         skip_grace = true;
                     }
                     None => return Some(StopOutcome::StillRunning),
@@ -357,10 +492,20 @@ impl K8sWorkerProvider {
                 if self.executions.status(lease_id, execution_id).await != ExecutionStatus::Running {
                     match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
                         Some(alive) if alive.is_empty() => {
-                            self.record_tracked_family(lease_id, execution_id, Vec::new()).await;
-                            return Some(StopOutcome::Stopped(StopSignal::Term));
+                            current = self
+                                .reconcile_tracked_family(lease_id, execution_id, &tracked, Vec::new())
+                                .await;
+                            tracked = current.clone();
+                            if current.is_empty() {
+                                return Some(StopOutcome::Stopped(StopSignal::Term));
+                            }
                         }
-                        Some(alive) => tracked = alive,
+                        Some(alive) => {
+                            current = self
+                                .reconcile_tracked_family(lease_id, execution_id, &tracked, alive)
+                                .await;
+                            tracked = current.clone();
+                        }
                         None => {}
                     }
                 }
@@ -371,13 +516,12 @@ impl K8sWorkerProvider {
                 pause = (pause * 2).min(Duration::from_secs(1));
             }
         }
-        self.record_tracked_family(lease_id, execution_id, tracked.clone())
-            .await;
         // Escalate to SIGKILL for the whole marker family, whether or not
         // the original exec already finished: a descendant can outlive it.
-        let killed = match self
+        let checked = tracked.clone();
+        let outcome = match self
             .inner
-            .signal_exec_by_marker_tracked(&sandbox_id, &marker, UnixSignal::Kill, &tracked)
+            .signal_exec_by_marker_tracked(&sandbox_id, &marker, UnixSignal::Kill, &checked)
             .await
         {
             MarkerSignalOutcome::Confirmed(alive) => {
@@ -391,14 +535,24 @@ impl K8sWorkerProvider {
             MarkerSignalOutcome::Survivors(alive) => {
                 // An unconfirmed scan that named nothing cannot vouch that
                 // the tracked survivors are gone.
-                if !alive.is_empty() {
-                    tracked = alive;
-                }
+                tracked = if alive.is_empty() { checked.clone() } else { alive };
                 SignalOutcome::Unconfirmed
             }
-            MarkerSignalOutcome::Failed => SignalOutcome::Unconfirmed,
+            MarkerSignalOutcome::Failed => {
+                tracked = checked.clone();
+                SignalOutcome::Unconfirmed
+            }
         };
-        self.record_tracked_family(lease_id, execution_id, tracked).await;
+        current = self
+            .reconcile_tracked_family(lease_id, execution_id, &checked, tracked)
+            .await;
+        let killed =
+            if !current.is_empty() && matches!(outcome, SignalOutcome::Signaled | SignalOutcome::AlreadyCompleted) {
+                // A concurrent request recorded survivors this scan never checked.
+                SignalOutcome::Unconfirmed
+            } else {
+                outcome
+            };
         match killed {
             SignalOutcome::Signaled => {}
             // Nothing matched the kill scan: the family is gone, and the stop

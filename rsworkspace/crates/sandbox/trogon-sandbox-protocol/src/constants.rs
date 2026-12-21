@@ -185,7 +185,6 @@ find_family() {
           pstat=$(cat "/proc/$ppid/stat" 2>/dev/null) || continue
           prest=${pstat##*)}
           set -- $prest
-          [ "$1" = "Z" ] && continue
           pstart=${20}
           case "$family" in *" $ppid:$pstart "*) family="$family$token "; added=1 ;; esac ;;
       esac
