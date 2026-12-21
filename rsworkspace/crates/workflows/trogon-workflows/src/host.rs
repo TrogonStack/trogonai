@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
+use crate::recipe::Node;
+use crate::runtime::{Request, Runner};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use trogon_workflows::recipe::Node;
-use trogon_workflows::runtime::{Request, Runner};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

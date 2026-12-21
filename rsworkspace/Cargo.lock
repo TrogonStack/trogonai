@@ -12955,6 +12955,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-github-workflows"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "clap",
+ "serde_json",
+ "tokio",
+ "trogon-workflows",
+ "ureq",
+]
+
+[[package]]
 name = "trogon-host-budget"
 version = "0.1.0"
 dependencies = [

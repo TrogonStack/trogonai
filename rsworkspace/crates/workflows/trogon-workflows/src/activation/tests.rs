@@ -1,135 +1,156 @@
-use super::*;
+use std::cell::Cell;
+
 use serde_json::json;
 
-const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+use super::*;
 
-fn rule() -> Result<On> {
-    Ok(serde_json::from_value(json!({
-        "github.pull_request": {
-            "repository": "owner/repo",
-            "repository_id": 42,
-            "actions": ["opened", "ready_for_review"],
-            "filters": {"pull_request.draft": false},
-            "inputs": {"task": "pull_request.title", "number": "number", "sha": "pull_request.head.sha"}
-        }
-    }))?)
-}
-
-fn delivery() -> Event {
+fn event() -> Event {
     Event {
-        source: "github.pull_request".into(),
+        source: "monitor.alert".into(),
         id: "delivery-1".into(),
         payload: json!({
-            "repository": {"full_name":"Owner/Repo","id":42},
-            "action":"opened",
-            "number":12,
-            "pull_request":{
-                "title":"Review import",
-                "draft":false,
-                "head":{"repo":{"id":42},"sha":SHA}
-            }
+            "action": "raised",
+            "alert": {"id": 71, "muted": false, "message": "latency"},
+            "detail": "untrusted",
         }),
+        approval: None,
     }
 }
 
 #[test]
-fn passes_only_explicitly_mapped_inputs_and_preserves_types() -> Result<()> {
-    let mut event = delivery();
-    let rule = rule()?;
-    for action in ["opened", "ready_for_review"] {
-        event.payload["action"] = json!(action);
-        assert_eq!(
-            rule.activate(&event, None)?,
-            Some(json!({"task":"Review import","number":12,"sha":SHA}))
+fn exact_and_alternative_filters_are_typed_and_require_all_paths() -> Result<()> {
+    let on: On = serde_json::from_value(json!({
+        "source":"monitor.alert",
+        "filters":{"action":["raised","repeated"], "alert.muted":false},
+        "inputs":{"number":"alert.id","text":"alert.message"}
+    }))?;
+    let mut delivery = event();
+    assert_eq!(on.inputs(&delivery, &Envelope)?, json!({"number":71,"text":"latency"}));
+    delivery.payload["action"] = json!("repeated");
+    assert!(on.matches(&delivery)?);
+    for value in [json!("false"), json!(true), Value::Null] {
+        delivery.payload["alert"]["muted"] = value;
+        assert!(!on.matches(&delivery)?);
+    }
+    delivery.payload = json!({"action":"raised"});
+    assert!(!on.matches(&delivery)?);
+    delivery = event();
+    delivery.source = "other.alert".into();
+    assert!(!on.matches(&delivery)?);
+    Ok(())
+}
+
+#[test]
+fn envelope_checks_transport_identity_and_preserves_approval() -> Result<()> {
+    let headers = HeaderMap::new();
+    let mut delivery = event();
+    delivery.approval = Some(Approval {
+        revision: "v2".into(),
+        subject: "Alert 71".into(),
+    });
+    let body = serde_json::to_vec(&delivery)?;
+    assert_eq!(Envelope.decode(&delivery.id, &headers, &body)?, Some(delivery));
+    assert!(Envelope.decode("unrelated", &headers, &body).is_err());
+    Ok(())
+}
+
+#[test]
+fn malformed_events_and_manual_namespace_cannot_be_delivered() -> Result<()> {
+    let on: On = serde_json::from_value(json!({"source":"monitor.alert"}))?;
+    for (source, id, subject, revision) in [
+        ("manual", "id", "alert", "v1"),
+        ("", "id", "alert", "v1"),
+        ("monitor.alert", " ", "alert", "v1"),
+        ("monitor.alert", "id", "", "v1"),
+        ("monitor.alert", "id", "alert", " "),
+        ("monitor.alert", "id", "alert", "v1\n"),
+    ] {
+        let delivery = Event {
+            source: source.into(),
+            id: id.into(),
+            payload: json!({}),
+            approval: Some(Approval {
+                subject: subject.into(),
+                revision: revision.into(),
+            }),
+        };
+        assert!(on.matches(&delivery).is_err());
+        assert!(
+            Envelope
+                .decode(id, &HeaderMap::new(), &serde_json::to_vec(&delivery)?)
+                .is_err()
         );
     }
     Ok(())
 }
 
 #[test]
-fn unmatched_events_do_not_activate() -> Result<()> {
-    let rule = rule()?;
-    let mut wrong_source = delivery();
-    wrong_source.source = "github.issues".into();
-    assert_eq!(rule.activate(&wrong_source, None)?, None);
-    for (pointer, replacement) in [
-        ("/repository/full_name", json!("other/repo")),
-        ("/repository/id", json!(43)),
-        ("/action", json!("closed")),
-        ("/pull_request/draft", json!(true)),
-        ("/pull_request/draft", json!("false")),
-        ("/pull_request/draft", Value::Null),
+fn invalid_rules_fail_before_activation() -> Result<()> {
+    for invalid in [
+        json!({"source":"manual"}),
+        json!({"source":"monitor.alert","filters":{"state":[]}}),
+        json!({"source":"monitor.alert","filters":{"state":[1,null]}}),
+        json!({"source":"monitor.alert","filters":{"state":{"value":false}}}),
+        json!({"source":"monitor.alert","inputs":{"id":"alert..id"}}),
+        json!({"source":"monitor.alert","context":{"detail":""}}),
+        json!({"source":"monitor.alert","inputs":{"id":"alert.id"},"context":{"id":"detail"}}),
     ] {
-        let mut event = delivery();
-        *event.payload.pointer_mut(pointer).context("bad fixture path")? = replacement;
-        assert_eq!(rule.activate(&event, None)?, None);
+        assert!(serde_json::from_value::<On>(invalid)?.validate().is_err());
     }
+    assert!(serde_json::from_str::<On>(r#"{"source":"monitor.alert","context":{"x":"a","x":"b"}}"#).is_err());
+    Ok(())
+}
+
+struct Resolver(Cell<usize>);
+
+impl Connector for Resolver {
+    fn identity(&self) -> Value {
+        json!("monitor")
+    }
+
+    fn decode(&self, id: &str, headers: &HeaderMap, body: &[u8]) -> Result<Option<Event>> {
+        Envelope.decode(id, headers, body)
+    }
+
+    fn resolve(&self, event: &Event, key: &str) -> Result<Value> {
+        self.0.set(self.0.get() + 1);
+        ensure!(event.id == "delivery-1" && key == "detail");
+        Ok(json!("trusted detail"))
+    }
+}
+
+#[test]
+fn context_is_resolved_once_and_never_taken_from_payload() -> Result<()> {
+    let on: On = serde_json::from_value(json!({
+        "source":"monitor.alert","inputs":{"id":"alert.id"},
+        "context":{"a":"detail","b":"detail"}
+    }))?;
+    let connector = Resolver(Cell::new(0));
+    assert_eq!(on.input_names().collect::<Vec<_>>(), ["id", "a", "b"]);
+    assert!(on.inputs(&event(), &Envelope).is_err());
+    assert_eq!(
+        on.inputs(&event(), &connector)?,
+        json!({"id":71,"a":"trusted detail","b":"trusted detail"})
+    );
+    assert_eq!(connector.0.get(), 1);
     Ok(())
 }
 
 #[test]
-fn a_fork_needs_both_an_opt_in_and_the_exact_approved_revision() -> Result<()> {
-    let mut event = delivery();
-    event.payload["pull_request"]["head"]["repo"] = json!({"id":98,"fork":false});
-    event.payload["approved_head"] = json!(SHA);
-    let mut rule = rule()?;
-    assert_eq!(rule.activate(&event, Some(SHA))?, None);
-    rule.pull_request.forks = ForkPolicy::Approval;
-    assert!(rule.activate(&event, None).is_err());
-    assert!(rule.activate(&event, Some(SHA))?.is_some());
-    event.payload["pull_request"]["head"]["sha"] = json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    assert!(rule.activate(&event, Some(SHA)).is_err());
-    Ok(())
-}
-
-#[test]
-fn malformed_identity_and_missing_inputs_fail_closed() -> Result<()> {
-    let rule = rule()?;
-    for pointer in [
-        "/repository/id",
-        "/pull_request/head/repo",
-        "/pull_request/head/sha",
-        "/pull_request/title",
+fn invalid_or_unmatched_payload_never_requests_context() -> Result<()> {
+    let on: On = serde_json::from_value(json!({
+        "source":"monitor.alert","filters":{"action":"raised"},
+        "inputs":{"id":"alert.id"},"context":{"data":"detail"}
+    }))?;
+    let connector = Resolver(Cell::new(0));
+    for payload in [
+        json!({"action":"resolved","alert":{"id":71}}),
+        json!({"action":"raised","alert":{"id":[]}}),
+        json!({"action":"raised"}),
     ] {
-        let mut event = delivery();
-        *event.payload.pointer_mut(pointer).context("bad fixture path")? = Value::Null;
-        assert!(rule.activate(&event, None).is_err());
+        let delivery = Event { payload, ..event() };
+        assert!(on.inputs(&delivery, &connector).is_err());
     }
-    let mut event = delivery();
-    event.id.clear();
-    assert!(rule.activate(&event, None).is_err());
-    Ok(())
-}
-
-#[test]
-fn rejects_unknown_configuration_and_non_scalar_filters() -> Result<()> {
-    let mut value = serde_json::to_value(rule()?)?;
-    value["github.pull_request"]["fork"] = json!("approval");
-    assert!(serde_json::from_value::<On>(value).is_err());
-    let mut rule = rule()?;
-    rule.pull_request.filters.insert("pull_request".into(), json!({}));
-    assert!(rule.validate().is_err());
-    Ok(())
-}
-
-#[test]
-fn diff_only_comes_from_the_trusted_provider_after_matching_and_approval() -> Result<()> {
-    let mut rule = rule()?;
-    rule.pull_request.inputs.insert("diff".into(), "git.diff".into());
-    rule.pull_request.forks = ForkPolicy::Approval;
-    let mut event = delivery();
-    event.payload["git"] = json!({"diff":"untrusted"});
-    event.payload["pull_request"]["head"]["repo"]["id"] = json!(91);
-    let mut calls = 0;
-    let mut provider = || {
-        calls += 1;
-        Ok("verified".to_owned())
-    };
-    assert!(rule.activate_with_diff(&event, None, &mut provider).is_err());
-    let result = rule
-        .activate_with_diff(&event, Some(SHA), &mut provider)?
-        .context("missing inputs")?;
-    assert_eq!(result["diff"], "verified");
-    assert_eq!(calls, 1);
+    assert_eq!(connector.0.get(), 0);
     Ok(())
 }

@@ -177,7 +177,7 @@ fn expanded_recipe_is_bounded_and_cannot_inherit_event_authority() -> Result<()>
     fs::write(&child, LEAF)?;
     load(&path)?;
     let mut source: serde_json::Value = serde_json::from_str(LEAF)?;
-    source["on"] = json!({"github.pull_request":{"repository":"org/repo","actions":["opened"]}});
+    source["on"] = json!({"source":"issues.opened"});
     fs::write(&child, source.to_string())?;
     ensure!(load(&path).is_err(), "accepted a nested activation rule");
     Ok(())
@@ -192,11 +192,9 @@ name: review
 inputs:
   title: string
 on:
-  github.pull_request:
-    repository: org/repo
-    actions: [opened]
-    inputs:
-      title: pull_request.title
+  source: issues.opened
+  inputs:
+    title: issue.title
 steps:
   - type: step
     id: review
@@ -205,10 +203,7 @@ steps:
 "#;
     fs::write(&path, source)?;
     ensure!(load(&path)?.on.is_some(), "lost event activation");
-    fs::write(
-        &path,
-        source.replace("title: pull_request.title", "other: pull_request.title"),
-    )?;
+    fs::write(&path, source.replace("title: issue.title", "other: issue.title"))?;
     ensure!(load(&path).is_err(), "accepted an unmapped input");
     Ok(())
 }

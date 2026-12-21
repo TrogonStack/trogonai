@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 async-nats = { workspace = true, features = ["jetstream", "server_2_10"] }
 futures-util.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread","macros","time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 trogon-nats.workspace = true
 trogon-std.workspace = true
 anyhow.workspace = true

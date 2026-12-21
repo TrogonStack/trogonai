@@ -5,19 +5,20 @@ use async_nats::jetstream::{
 };
 use futures_util::StreamExt;
 
-use crate::activation::Event;
+use crate::activation::{Connector, Event};
 
 pub async fn consume(
     js: &jetstream::Context,
     stream: &str,
     consumer: &str,
     subject: &str,
+    connector: &dyn Connector,
     mut handle: impl FnMut(Event) -> Result<()>,
     once: bool,
 ) -> Result<()> {
     ensure!(
-        subject.ends_with(".pull_request") && !subject.contains(['*', '>']),
-        "expected one pull_request subject"
+        !subject.trim().is_empty() && !subject.contains(['*', '>']),
+        "expected one exact event subject"
     );
     let subscription: PullConsumer = js
         .get_stream(stream)
@@ -37,23 +38,17 @@ pub async fn consume(
     while let Some(item) = messages.next().await {
         let message = item?;
         ensure!(message.subject.as_str() == subject, "delivery on unexpected subject");
-        let headers = message.headers.as_ref().context("missing GitHub delivery headers")?;
+        let headers = message.headers.as_ref().context("missing delivery headers")?;
         let mut ids = headers.get_all(async_nats::header::NATS_MESSAGE_ID);
         let id = ids.next().context("missing message ID")?.as_str();
         ensure!(
             ids.next().is_none() && !id.trim().is_empty() && id != "unknown",
             "invalid message ID"
         );
-        let mut names = headers.get_all("X-GitHub-Event");
-        ensure!(
-            names.next().is_some_and(|v| v.as_str() == "pull_request") && names.next().is_none(),
-            "invalid event header"
-        );
-        handle(Event {
-            source: "github.pull_request".into(),
-            id: id.into(),
-            payload: serde_json::from_slice(&message.payload)?,
-        })?;
+        if let Some(event) = connector.decode(id, headers, &message.payload)? {
+            ensure!(event.id == id, "connector changed the delivery ID");
+            handle(event)?;
+        }
         message
             .double_ack()
             .await

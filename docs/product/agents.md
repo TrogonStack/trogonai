@@ -78,7 +78,8 @@ recorded on the way in. Changing an agent never touches work already running.
 
 ::: info Talking to agents is built. Defining and running them is designed.
 The protocols, the policy gateway, egress control and audit work today. The
-local workflow runner can start recipes from GitHub events. The registry for
+local workflow runner accepts normalized events. A separate connector handles
+GitHub pull requests. The registry for
 definitions and revisions, hosted workflows and connections are designed.
 [Where it stands](#where-it-stands) has the detail.
 :::

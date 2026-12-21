@@ -11,14 +11,20 @@ remain proposals.
 ## Local execution
 
 The `trogon-workflows` CLI runs a subset of Kiro JSON and YAML recipes.
-Start with the README and review example in
-`rsworkspace/crates/workflows/trogon-workflows`. A workflow can run manually
-or declare an `on.github.pull_request` rule. The listener consumes verified
-GitHub deliveries from a dedicated JetStream consumer. Matching starts a new
-run. A wait, described below, would resume an existing run.
+Start with the README in `rsworkspace/crates/workflows/trogon-workflows`.
+A workflow can run manually or match an event by source and payload fields.
+The default listener reads normalized envelopes from a dedicated JetStream
+consumer. A connector can instead translate verified provider deliveries,
+specify whether a revision needs approval and resolve named context values.
+Matching starts a new run. A wait, described below, would resume an existing run.
 
-The local runner binds each delivery to a recipe and agent configuration,
-records step results in SQLite and invokes `trogonai-agent ask`. A missing
+For example, `trogon-github-workflows` in `rsworkspace/crates/connector`
+checks repository identity and fork policy. The review recipe requests
+a diff from this connector. It uses the GitHub compare API after approval.
+
+The local runner binds each delivery to its recipe, connector and agent
+configuration. It saves resolved inputs and step results in SQLite so a
+restart can reuse them. It invokes `trogonai-agent ask`. A missing
 result after dispatch requires reconciliation. The runner assumes one trusted
 operator and one private journal. It does not implement the proposed
 `v1alpha1` service contracts, Agent registry or platform Session admission.

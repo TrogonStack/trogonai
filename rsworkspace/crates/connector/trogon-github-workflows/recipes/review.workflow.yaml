@@ -3,15 +3,14 @@ inputs:
   title: prompt
   diff: prompt
 on:
-  github.pull_request:
-    repository: example/demo
-    actions: [opened, ready_for_review]
-    filters:
-      pull_request.draft: false
-    forks: approval
-    inputs:
-      title: pull_request.title
-      diff: git.diff
+  source: github.pull_request
+  filters:
+    action: [opened, ready_for_review]
+    pull_request.draft: false
+  inputs:
+    title: pull_request.title
+  context:
+    diff: diff
 steps:
   - type: include
     id: analysis
