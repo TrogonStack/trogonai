@@ -24,6 +24,7 @@ import repository_recheck
 import repository_reproduce
 import repository_requirements
 import repository_service as service
+from release import ROLES as SCHEDULER_ROLES
 from repository_project import (
     Project,
     digest,
@@ -37,6 +38,7 @@ from repository_project import (
     read,
     require,
     save,
+    unique,
 )
 from repository_scheduler import check_scheduler_inputs
 
@@ -301,18 +303,32 @@ def inspect_inputs(repo):
     return settings
 
 
-def approval(session, args, instance):
+def approval(repo, settings, args, instance):
     current = instance.status()
     require(current.get("review"), "No review request is pending")
     document = current["review"].encode()
     require(digest(document) == args.digest, "Stale or different request. Inspect trogon verify review again")
+    request = json.loads(document, object_pairs_hook=unique)
+    role = current.get("role")
+    roles = SCHEDULER_ROLES if repo.profile == "scheduler" else ("reviewer", "verifier")
+    require(
+        isinstance(request, dict) and role in roles and request.get("role") == role,
+        "Unexpected pending review role",
+    )
+    if role == "verifier":
+        actor, public = "workflow-verifier", "verifier.pub"
+    else:
+        actor, public = settings["reviewer"], "reviewer.pub"
+    require(
+        settings["trusted"] and public in settings["files"] and request.get("actor") == actor,
+        "Review does not match the enrolled signer",
+    )
     if args.signature:
         signature = read(args.signature, 4096)
     else:
         require(os.environ.get("SSH_AUTH_SOCK"), "Use the enrolled role's SSH agent or supply --signature")
-        public = "verifier.pub" if current["role"] == "verifier" else "reviewer.pub"
         result = subprocess.run(
-            ["ssh-keygen", "-Y", "sign", "-n", "trogon-verification-review-v1", "-f", session / public],
+            ["ssh-keygen", "-Y", "sign", "-n", "trogon-verification-review-v1", "-f", repo.session / public],
             input=document,
             capture_output=True,
             check=False,
@@ -412,7 +428,7 @@ def dispatch(args):
             sys.stdout.buffer.write(request.encode())
             return None
         if args.action == "approve":
-            result = approval(repo.session, args, instance)
+            result = approval(repo, settings, args, instance)
         elif args.action == "build":
             require(repo.profile == "scheduler", "Build applies to the signed Scheduler profile")
             result = instance.build()
