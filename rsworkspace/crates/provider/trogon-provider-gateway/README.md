@@ -269,10 +269,58 @@ A changed connection revision or grant requires a fresh approved selection.
 Renewing only the grant expiry lets the next request use the new deadline.
 The gateway never automatically retries an interrupted request.
 
+### Select dashboard modules
+
+All modules are off by default. Edit
+[`tsworkspace/apps/console/dashboard.toml`](../../../../tsworkspace/apps/console/dashboard.toml)
+to enable the pages you want. For example, to use the local gateway,
+worker controls and request history, save this file.
+
+```toml
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["provider-settings", "gateway", "worker-access", "request-history"]
+```
+
+The Console and Vite read the file once at startup. For a standalone
+Console, `--dashboard-config <path>` on the Node entry point replaces the
+default file in full. Set `enabled = []` to turn off all pages. The
+separate deployment file identifies the installation for OAuth registration,
+so changing the page list leaves existing account registrations intact.
+
+Compose mounts the file read-only. To apply edits to a running demo,
+recreate just the Console from the repository root using the same Compose
+project and settings.
+
+```sh
+docker compose -f devops/docker/compose/provider-demo/compose.yaml up -d --no-deps --force-recreate --wait console
+```
+
+| Module | Available on | Enables |
+| --- | --- | --- |
+| `board` | [Board server](../../../../docs/how-to/board/run-for-a-tenant.md#sign-in-from-a-browser) | Issue UI and inspector |
+| `provider-settings` | Console | Sign-in, provider connections and model tests |
+| `gateway` | Compose Console | Listener status page and probe |
+| `worker-access` | Compose Console | Worker grants and revocation |
+| `request-history` | Compose Console | Account ledgers, traces and worker activity |
+| `setup` | Compose Console | Setup page |
+| `sample-dashboard` | Compose Console | Sample projects, providers, environments, schedules, sources, keys and secrets |
+
+Console modules require `provider-settings` because that page handles sign-in
+and the return from the identity provider. Listing `board` alone leaves the
+Console off. Unknown names, repeated entries and malformed input stop startup.
+The authenticated `GET /api/capabilities` endpoint lists only the modules
+supported and enabled on that server. The backend checks each operation
+against the caller's permissions. Disabling a page does not revoke grants,
+disconnect accounts or stop workers. Revoke access explicitly before
+removing the controls if you also want a worker to stop.
+
 ### Check the listener in the local Console
 
-From the repository root, start the Console development server on the
-gateway machine.
+Enable `provider-settings` and `gateway` in [dashboard.toml](#select-dashboard-modules)
+and start the [Compose demo](#run-the-provider-demo-with-docker-compose).
+For development redirects, run the following on the gateway machine.
 
 ```sh
 cd tsworkspace/apps/console
@@ -296,14 +344,14 @@ The LLM Gateway dashboard probes the configured listener through the Console
 server. Set `TROGONAI_LLM_GATEWAY_PORT` before starting the Compose Console
 when the listener uses another port. The probe sends only `HEAD /api/hello`,
 uses no provider credentials and makes no model calls. The **Console demo**
-route uses sample data and remains available only after Console
-authentication.
+route requires `sample-dashboard` and a valid Console session.
 
 ### Run the provider demo with Docker Compose
 
 Start Docker with Compose v2.17 or newer. Install the workspace's Node dependencies
 and set up a trusted `mkcert` development CA. Use a trusted, single-user computer.
-From the repository root, run
+Save the [dashboard configuration](#select-dashboard-modules) above, then
+run the following from the repository root.
 
 ```sh
 mise run provider-demo:up
@@ -633,6 +681,7 @@ A previous Console that held its own grant requires one reconnect.
 
 ### Resume local sign-ins after a restart
 
+Keep the same `dashboard.toml` as the initial deployment.
 From the repository root, run
 
 ```sh
@@ -717,8 +766,9 @@ hyphens up to 48 characters. Use `display_name` for the name you want
 people to see, such as `Acme AI Staging`.
 
 Give each deployment a distinct Compose project name to keep its volumes
-separate. From the repository root, set both variables in the shell you use
-for all demo commands, including shutdown and reset.
+separate. Keep the same project and settings file for all demo commands,
+including shutdown and reset. For Provider Settings alone, set
+`enabled = ["provider-settings"]` in [dashboard.toml](#select-dashboard-modules).
 
 ```sh
 export COMPOSE_PROJECT_NAME=trogonai-provider-demo-acme-staging
@@ -965,7 +1015,8 @@ Console relay. Sign-in still requires a configured issuer, tenant and
 1. In a separate terminal with a trusted local `mkcert` CA, run the managed
    Console from the repository root. It checks the relay origin and that the
    relay loaded a provider policy. Keep `POST /internal/provider-ready` on
-   loopback and exclude it from the public proxy.
+   loopback and exclude it from the public proxy. Enable `provider-settings`
+   in [dashboard.toml](#select-dashboard-modules) for either certificate option.
 
    ```sh
    cd tsworkspace/apps/console
@@ -1683,6 +1734,7 @@ trogon-provider-gateway serve-provider-console \
    for the relay and leave `OIDC_CLIENT_ID` unset. For personal connections,
    keep the provider policy and workers from the
    [direct setup](#serve-signed-in-provider-settings-locally).
+   Enable `provider-settings` in [dashboard.toml](#select-dashboard-modules).
    Start the web listener with `pnpm run serve:settings` using the certificate
    and key file settings from that guide.
 3. Preserve the public Host and the original Origin. Strip incoming credentials

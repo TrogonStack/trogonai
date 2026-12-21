@@ -2,14 +2,30 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const { loadBackend, createFakeBackend } = vi.hoisted(() => ({
+import { capabilities } from '@/test/dashboard-capabilities';
+
+const { loadBackend, createFakeBackend, loadOptional } = vi.hoisted(() => ({
   loadBackend: vi.fn(),
+  loadOptional: vi.fn(),
   createFakeBackend: vi.fn(),
 }));
 vi.mock(import('./fake-backend'), async (importOriginal) => {
   loadBackend();
   const backend = await importOriginal();
   return { ...backend, createFakeBackend: createFakeBackend.mockImplementation(backend.createFakeBackend) };
+});
+
+vi.mock(import('./features/provider-settings/event-ledger'), async (importOriginal) => {
+  loadOptional('ledger');
+  return importOriginal();
+});
+vi.mock(import('./features/provider-settings/request-traces'), async (importOriginal) => {
+  loadOptional('traces');
+  return importOriginal();
+});
+vi.mock(import('./features/provider-settings/worker-access'), async (importOriginal) => {
+  loadOptional('workers');
+  return importOriginal();
 });
 
 const local = ['trogonai-local-oauth', 'openrouter'];
@@ -80,7 +96,7 @@ it('only loads the hosted settings directory during a verified relay session', a
 it('opens the live directory independently of the demo and all query parameters', async () => {
   configure(relay, signIn);
   const { stubProviderFetch } = await import('./features/provider-settings/test-support');
-  stubProviderFetch(vi.fn().mockResolvedValueOnce(signedIn()));
+  stubProviderFetch(vi.fn().mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities()));
   await openConsole('/provider-settings?project=other&demo=true&return_to=https://other.test', async () => {
     expect(await screen.findByRole('heading', { name: 'Provider settings' })).toBeInTheDocument();
     expect(await screen.findByRole('textbox', { name: 'Project ID' })).toHaveValue('');
@@ -99,7 +115,8 @@ it('checks the ingress session without starting a direct login in trusted proxy 
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json(proxyAuthConfig))
-    .mockResolvedValueOnce(Response.json(proxyIdentity()));
+    .mockResolvedValueOnce(Response.json(proxyIdentity()))
+    .mockResolvedValueOnce(capabilities());
   vi.stubGlobal('fetch', request);
   await openConsole('/provider-settings', async () => {
     expect(await screen.findByText('Console Viewer')).toBeVisible();
@@ -108,6 +125,7 @@ it('checks the ingress session without starting a direct login in trusted proxy 
     expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET'])).toEqual([
       ['/.well-known/trogonai-authentication', 'GET'],
       ['/auth/session', 'GET'],
+      ['/api/capabilities', 'GET'],
     ]);
     expect(loadBackend).not.toHaveBeenCalled();
   });
@@ -167,7 +185,7 @@ it.each(['/projects', '/providers', '/teams', '/keys/backends/new', '/gateway', 
   },
 );
 
-it('waits for a valid session before loading the dashboard, then discards its state on session loss', async () => {
+it('loads sample data only after sign-in and discards it on session loss or feature withdrawal', async () => {
   let resolve!: (response: Response) => void;
   const request = compose().mockReturnValueOnce(
     new Promise<Response>((done) => {
@@ -177,6 +195,7 @@ it('waits for a valid session before loading the dashboard, then discards its st
   await openConsole('/projects', async () => {
     expect(screen.getByRole('status')).toHaveTextContent(/checking your Console session/i);
     expect(loadBackend).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce(capabilities('sample-dashboard', 'gateway'));
     await act(async () => resolve(signedIn()));
     await act(async () => {
       await vi.dynamicImportSettled();
@@ -196,11 +215,17 @@ it('waits for a valid session before loading the dashboard, then discards its st
     expect(screen.queryByRole('navigation')).toBeNull();
     expect(screen.queryByText('Sample data')).toBeNull();
     expect(clear).toHaveBeenCalledTimes(1);
-    request.mockResolvedValueOnce(signedIn());
+    request.mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities('sample-dashboard'));
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Sample data')).toBeVisible();
     expect(createFakeBackend).toHaveBeenCalledTimes(2);
     expect(createFakeBackend.mock.results[0].value).not.toBe(createFakeBackend.mock.results[1].value);
+    expect(screen.queryByRole('link', { name: 'Gateway dashboard' })).toBeNull();
+    request.mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities());
+    fireEvent.focus(window);
+    expect(await screen.findByRole('alert')).toHaveTextContent('This page is unavailable');
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(2);
     request.mockResolvedValueOnce(new Response(null, { status: 204 }));
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(screen.queryByRole('navigation')).toBeNull();
@@ -209,8 +234,12 @@ it('waits for a valid session before loading the dashboard, then discards its st
     expect(clear.mock.instances[0]).not.toBe(clear.mock.instances[1]);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       '/auth/session',
+      '/api/capabilities',
       '/auth/session',
       '/auth/session',
+      '/api/capabilities',
+      '/auth/session',
+      '/api/capabilities',
       '/auth/logout',
     ]);
   });
@@ -219,12 +248,17 @@ it('waits for a valid session before loading the dashboard, then discards its st
 it('opens local provider settings with a link back to the authenticated dashboard', async () => {
   const request = compose()
     .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(capabilities('gateway', 'sample-dashboard'))
     .mockResolvedValueOnce(new Response(null, { status: 503 }));
   await openConsole('/provider-settings?view=personal', async () => {
     expect(await screen.findByRole('link', { name: 'Dashboard (sample data)' })).toHaveAttribute('href', '/projects');
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Gateway dashboard' })).toHaveAttribute('href', '/gateway');
-    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/auth/chatgpt/status']);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/auth/session',
+      '/api/capabilities',
+      '/auth/chatgpt/status',
+    ]);
     expect(createFakeBackend).not.toHaveBeenCalled();
   });
 });
@@ -233,6 +267,7 @@ it('opens the local dashboard with direct links to the Keycloak-backed Compose C
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
   compose()
     .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(capabilities('gateway', 'setup', 'sample-dashboard'))
     .mockResolvedValueOnce(Response.json({ port: 8319, status: 'unreachable' }));
   await openConsole('/gateway?demo=true&port=9999', async () => {
     expect(await screen.findByRole('heading', { name: 'LLM Gateway' })).toBeVisible();
@@ -250,7 +285,7 @@ it('opens the local dashboard with direct links to the Keycloak-backed Compose C
 
 it('opens personal OAuth at the configured Console without forwarding local query parameters', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', 'https://localhost:8443');
-  compose().mockResolvedValueOnce(signedIn());
+  compose().mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities('setup', 'gateway'));
   await openConsole('/setup?origin=https://other.test&view=personal', async () => {
     const connect = await screen.findByRole('link', { name: 'Connect account' });
     expect(connect).toHaveAttribute('href', 'https://localhost:8443/provider-settings?view=personal');
@@ -265,7 +300,7 @@ it('opens personal OAuth at the configured Console without forwarding local quer
 
 it('links to local settings without trusting a query-supplied Console address', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
-  const request = compose().mockResolvedValueOnce(signedIn());
+  const request = compose().mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities('setup', 'gateway'));
   await openConsole('/setup?origin=https://other.test', async () => {
     expect(await screen.findByRole('heading', { name: 'Connect a provider account' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/gateway');
@@ -275,7 +310,117 @@ it('links to local settings without trusting a query-supplied Console address', 
     );
     expect(document.querySelector('a[href^="https://other.test"]')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Connect account' })).not.toBeInTheDocument();
-    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
     expect(createFakeBackend).not.toHaveBeenCalled();
+  });
+});
+
+it.each(['/projects/project-1', '/providers', '/keys/backends/new', '/gateway', '/setup'])(
+  'does not load a disabled route or issue its requests at %s',
+  async (path) => {
+    const request = compose().mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities());
+    await openConsole(path + '?demo=true', async () => {
+      expect(await screen.findByRole('alert')).toHaveTextContent('This page is unavailable');
+      expect(screen.queryByRole('navigation')).toBeNull();
+      expect(loadBackend).not.toHaveBeenCalled();
+      expect(loadOptional).not.toHaveBeenCalled();
+      expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
+      expect(request.mock.calls[1][1]).toMatchObject({
+        cache: 'no-store',
+        credentials: 'same-origin',
+        mode: 'same-origin',
+        redirect: 'error',
+      });
+    });
+  },
+);
+
+it.each([
+  () => new Response(null, { status: 503 }),
+  () => Response.json({ kind: 'DashboardFeatures', spec: { enabled: [] } }),
+  () => Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['board'] } }),
+  () => Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['provider-settings', 'unexpected'] } }),
+  () => Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['provider-settings', 'provider-settings'] } }),
+])('does not load accounts if capability discovery failed or disabled the Console %#', async (response) => {
+  const request = compose().mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(response());
+  await openConsole('/provider-settings', async () => {
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not verify/i);
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
+    expect(loadBackend).not.toHaveBeenCalled();
+    expect(loadOptional).not.toHaveBeenCalled();
+  });
+});
+
+it('keeps account management usable without loading worker, trace, ledger or sample code', async () => {
+  const request = compose()
+    .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(capabilities())
+    .mockResolvedValueOnce(
+      Response.json({
+        state: 'active',
+        deployment: { organization: 'example', environment: 'test', displayName: 'Test' },
+        connectionId: 'x'.repeat(43),
+        models: ['model'],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        label: 'Personal',
+        slot: 'default',
+        state: 'active',
+        project: 'local',
+        connectionId: 'local-connection',
+        revision: '1',
+      }),
+    );
+  await openConsole('/provider-settings?demo=true', async () => {
+    expect(await screen.findByRole('button', { name: 'Disconnect ChatGPT' })).toBeEnabled();
+    expect(screen.queryByRole('link', { name: /dashboard/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Manage workers' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Check OpenRouter access' }));
+    expect(await screen.findByRole('button', { name: 'Disconnect account' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Show events' })).toBeNull();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(loadBackend).not.toHaveBeenCalled();
+    expect(loadOptional).not.toHaveBeenCalled();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/auth/session',
+      '/api/capabilities',
+      '/auth/chatgpt/status',
+      '/auth/provider/status',
+    ]);
+  });
+});
+
+it('hides setup and sample links when only the gateway and settings are enabled', async () => {
+  compose()
+    .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(capabilities('gateway'))
+    .mockResolvedValueOnce(Response.json({ port: 8319, status: 'reachable' }));
+  await openConsole('/gateway', async () => {
+    expect(await screen.findByText('Listener reachable')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /sample data|setup/i })).toBeNull();
+  });
+});
+
+it('keeps the trusted proxy directory closed when Console access is disabled', async () => {
+  configure(relay, proxy);
+  const { proxyAuthConfig, proxyIdentity } = await import('./features/provider-settings/test-support');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(proxyAuthConfig))
+    .mockResolvedValueOnce(Response.json(proxyIdentity()))
+    .mockResolvedValueOnce(Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['board'] } }));
+  vi.stubGlobal('fetch', request);
+  await openConsole('/provider-settings?view=personal', async () => {
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not verify your session/i);
+    expect(screen.queryByText('Console Viewer')).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/.well-known/trogonai-authentication',
+      '/auth/session',
+      '/api/capabilities',
+    ]);
   });
 });

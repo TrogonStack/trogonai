@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import { onTestFinished } from 'vitest';
 
+import type { DashboardFeature } from '../../lib/dashboard-features';
 import { gatewayProbe } from '../llm-gateway';
 import { localOAuth } from '../local-oauth';
 import { managedLocal } from '../managed-local';
@@ -38,6 +39,14 @@ export async function fixture(
   configuredOrigin = origin,
   gateway?: string,
   listenerPort?: string,
+  enabled: DashboardFeature[] = [
+    'provider-settings',
+    'gateway',
+    'worker-access',
+    'request-history',
+    'setup',
+    'sample-dashboard',
+  ],
 ) {
   const dist = mkdtempSync(join(tmpdir(), 'plan-'));
   const socket = join(dist, 'backend.sock');
@@ -47,13 +56,31 @@ export async function fixture(
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
     JSON.stringify({
-      'index.html': { file: 'assets/login.js', imports: ['runtime'], dynamicImports: ['dashboard'] },
+      'index.html': { file: 'assets/login.js', imports: ['runtime'], dynamicImports: ['src/demo.tsx'] },
       runtime: { file: 'assets/runtime.js' },
-      dashboard: { file: 'assets/route.js' },
+      'src/demo.tsx': { file: 'assets/demo-test.js', dynamicImports: ['src/routes/projects.tsx'] },
+      'src/routes/projects.tsx': { file: 'assets/route.js' },
+      'src/features/gateway-dashboard/gateway-dashboard.tsx': { file: 'assets/gateway.js' },
+      'src/features/gateway-dashboard/account-launcher.tsx': { file: 'assets/setup.js' },
+      'src/features/provider-settings/worker-access.tsx': { file: 'assets/workers.js' },
+      'src/features/provider-settings/event-ledger.tsx': { file: 'assets/ledger.js' },
+      'src/features/provider-settings/request-traces.tsx': { file: 'assets/traces.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings.js' },
     }),
   );
-  for (const name of ['login', 'runtime', 'route', 'settings', 'demo-test', 'unlisted'])
+  for (const name of [
+    'login',
+    'runtime',
+    'route',
+    'settings',
+    'demo-test',
+    'unlisted',
+    'gateway',
+    'setup',
+    'workers',
+    'ledger',
+    'traces',
+  ])
     writeFileSync(join(dist, 'assets', name + '.js'), 'export {}');
   const calls: Call[] = [];
   const peer = createServer(async (req, res) => {
@@ -85,12 +112,13 @@ export async function fixture(
   let consoleServer = start();
   const client = createServer(
     providerConsole({
+      features: new Set(enabled),
       dist,
       origin: configuredOrigin,
       gateway,
       probe: listenerPort ? gatewayProbe(listenerPort) : undefined,
       localOAuth: {
-        handle: (req, res) => consoleServer.handle(req, res),
+        handle: (req, res, features) => consoleServer.handle(req, res, features),
         session: (req) => consoleServer.session(req),
       },
     }),

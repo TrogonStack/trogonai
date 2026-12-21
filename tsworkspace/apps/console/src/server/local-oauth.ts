@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SpanExporter } from '@opentelemetry/sdk-trace';
 
 import { ledgerPage, ledgerRequest } from '../event-ledger.ts';
+import type { DashboardFeature } from '../lib/dashboard-features.ts';
 import type { PlanDeployment } from '../plan-deployment.ts';
 import { workerChange, workerPage, workerRequest } from '../worker-access.ts';
 import { consoleIssuer, consoleSignIn, localSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
@@ -40,7 +41,7 @@ export function localOAuth(
 ) {
   const issuer = backend.compose ? consoleIssuer(configuredIssuer) : undefined;
   const plans = planConsole(origin, backend, deployment, exporter);
-  async function handle(req: IncomingMessage, res: ServerResponse) {
+  async function handle(req: IncomingMessage, res: ServerResponse, features: ReadonlySet<DashboardFeature>) {
     let path = req.url ?? '';
     const type = req.headers['content-type']?.split(';')[0];
     let body = req.method === 'POST' ? await readBody(req) : '';
@@ -94,9 +95,10 @@ export function localOAuth(
         }
         if (!operation.page) return res.writeHead(204).end();
         const page = operation.page.parse(await readJson(reply, 32_768));
+        if ('activity' in page && !features.has('request-history')) page.activity = null;
         return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(page));
       }
-      if (path.startsWith('/auth/chatgpt/')) return plans.handle(req, res, body);
+      if (path.startsWith('/auth/chatgpt/')) return plans.handle(req, res, body, features.has('request-history'));
       if (!path.startsWith('/auth/provider/')) return res.writeHead(404).end();
     }
     const reply = await backend.request(path, body, req.headers.cookie);
@@ -137,8 +139,8 @@ export function localOAuth(
     res.writeHead(reply.status).end();
   }
   return {
-    handle(req: IncomingMessage, res: ServerResponse) {
-      void handle(req, res).catch(() => {
+    handle(req: IncomingMessage, res: ServerResponse, features: ReadonlySet<DashboardFeature>) {
+      void handle(req, res, features).catch(() => {
         if (!res.headersSent) res.writeHead(503).end();
         else res.destroy();
       });

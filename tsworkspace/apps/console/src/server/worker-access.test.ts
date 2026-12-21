@@ -35,7 +35,7 @@ it('exposes worker controls only on the Compose Console', async () => {
   const marker = '<meta name="trogonai-worker-access" content="enabled">';
   const path = '/provider-settings?view=personal';
   expect((await standalone.send(path, { method: 'GET' })).text).not.toContain(marker);
-  expect((await compose.send(path, { method: 'GET' })).text).toContain(marker);
+  expect((await compose.send(path, { method: 'GET' })).text).not.toContain(marker);
   expect((await standalone.call('workers', body)).status).toBe(404);
   expect((await standalone.call('worker-access', change)).status).toBe(404);
   expect(standalone.calls).toHaveLength(0);

@@ -2,6 +2,7 @@ import { BirdIcon, CheckIcon, CopyIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIco
 import { useEffect, useState } from 'react';
 
 import { ConsoleSignOut, useConsoleSignOut } from '@/components/console-session';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { PageHeader } from '@/components/page-header';
 import { ProviderAvatar } from '@/components/provider-avatar';
 import { ThemeProvider } from '@/components/theme-provider';
@@ -216,6 +217,7 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
 type HostedSettingsProps = { expectedSession?: PublicAuthConfig['spec']['session']['kind'] };
 
 export default function ProviderSettings(props: { local: true } | ({ local?: false } & HostedSettingsProps)) {
+  const features = useDashboardCapabilities();
   if (!props.local) return <HostedSettings expectedSession={props.expectedSession} />;
   return (
     <ThemeProvider>
@@ -223,15 +225,19 @@ export default function ProviderSettings(props: { local: true } | ({ local?: fal
         <PageHeader
           eyebrow="TrogonAI Console · Local"
           title="LLM Gateway"
-          description="Manage provider connections, worker access and request history."
+          description="Manage your provider connections."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <a href="/gateway" className={buttonVariants({ variant: 'outline' })}>
-                Gateway dashboard
-              </a>
-              <a href="/projects" className={buttonVariants({ variant: 'outline' })}>
-                Dashboard (sample data)
-              </a>
+              {features.has('gateway') && (
+                <a href="/gateway" className={buttonVariants({ variant: 'outline' })}>
+                  Gateway dashboard
+                </a>
+              )}
+              {features.has('sample-dashboard') && (
+                <a href="/projects" className={buttonVariants({ variant: 'outline' })}>
+                  Dashboard (sample data)
+                </a>
+              )}
               <ConsoleSignOut />
             </div>
           }

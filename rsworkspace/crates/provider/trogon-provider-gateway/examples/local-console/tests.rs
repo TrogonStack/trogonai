@@ -49,6 +49,7 @@ async fn start_web(home: &Path, port: u16, root: &str) -> Child {
     let mut child = Command::new("node")
         .current_dir(console())
         .arg("src/server/start-local-oauth.ts")
+        .args(["--dashboard-config", "src/server/testing/dashboard.toml"])
         .env("HOME", home)
         .env("CAROOT", root)
         .env("TROGONAI_LOCAL_CONSOLE_PORT", port.to_string())

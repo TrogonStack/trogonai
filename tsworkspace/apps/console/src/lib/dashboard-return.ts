@@ -1,3 +1,4 @@
+import { dashboardFeature, type DashboardFeature } from './dashboard-features';
 import { isDashboardPath } from './dashboard-path';
 
 const returnPath = 'trogonai.console.return-path';
@@ -13,13 +14,15 @@ export function rememberDashboardPath() {
   }
 }
 
-export function takeDashboardPath() {
+export function takeDashboardPath(features: ReadonlySet<DashboardFeature>) {
   const { pathname, search, hash } = window.location;
   if (pathname !== '/provider-settings' || search !== '?view=personal' || hash) return;
   try {
     const path = sessionStorage.getItem(returnPath);
     sessionStorage.removeItem(returnPath);
-    if (path && isDashboardPath(path)) return path;
+    if (!path || !isDashboardPath(path)) return;
+    const feature = dashboardFeature(path);
+    if (feature && features.has(feature)) return path;
   } catch {
     return;
   }

@@ -5,7 +5,7 @@
 // nests deeper than the default limit.
 #![recursion_limit = "256"]
 use axum::response::IntoResponse;
-use board_client::trogonai::board::v1::BoardServiceExt;
+use board_client::trogonai::board::v1::{BOARD_SERVICE_SERVICE_NAME, BoardServiceExt};
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
@@ -214,6 +214,30 @@ impl Gateway {
         let rpc = gateway.clone().register(connectrpc::Router::new());
         axum::Router::new()
             .merge(crate::vercel_reads::native_attachment_routes())
+            .route("/healthz", axum::routing::get(async || http::StatusCode::OK))
+            .route(
+                "/v1/boards/{board}/threads/{thread}/external",
+                axum::routing::get(crate::inspector_sync::read),
+            )
+            .route(
+                "/v1/boards/{board}/threads/{thread}/live-run",
+                axum::routing::get(crate::live_run_probe::read),
+            )
+            .route(
+                "/v1/boards/{board}/issues/{issue}/attachments/{number}/download",
+                axum::routing::get(transport::download_attachment),
+            )
+            .route("/v1/{*rest}", axum::routing::any(transport::rest))
+            .with_state(gateway)
+            // Keep disabled dashboard requests out of Connect's protocol and content-type negotiation.
+            .route_service(
+                &format!("/{BOARD_SERVICE_SERVICE_NAME}/{{method}}"),
+                rpc.into_axum_service(),
+            )
+    }
+
+    fn dashboard() -> axum::Router {
+        axum::Router::new()
             .merge(crate::preview::routes())
             .route(
                 "/board",
@@ -222,14 +246,6 @@ impl Gateway {
             .route(
                 "/board/inspect",
                 axum::routing::get(async || axum::response::Html(include_str!("../web/inspector.html"))),
-            )
-            .route(
-                "/v1/boards/{board}/threads/{thread}/external",
-                axum::routing::get(crate::inspector_sync::read),
-            )
-            .route(
-                "/v1/boards/{board}/threads/{thread}/live-run",
-                axum::routing::get(crate::live_run_probe::read),
             )
             .route(
                 "/board/inspect.css",
@@ -414,12 +430,5 @@ impl Gateway {
                     )
                 }),
             )
-            .route(
-                "/v1/boards/{board}/issues/{issue}/attachments/{number}/download",
-                axum::routing::get(transport::download_attachment),
-            )
-            .route("/v1/{*rest}", axum::routing::any(transport::rest))
-            .with_state(gateway)
-            .fallback_service(rpc.into_axum_service())
     }
 }

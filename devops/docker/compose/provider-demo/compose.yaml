@@ -289,6 +289,9 @@ services:
     <<: *app
     networks: *telemetry-networks
     init: true
+    configs:
+      - source: dashboard
+        target: /app/dashboard.toml
     environment:
       <<: *environment
       TROGONAI_LLM_GATEWAY_PORT: "${TROGONAI_LLM_GATEWAY_PORT:-8319}"
@@ -302,10 +305,14 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "--input-type=module", "-e", "import https from 'node:https';https.get({hostname:'localhost',family:4,port:process.env.TROGONAI_LOCAL_CONSOLE_PORT,path:'/provider-settings',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1))"]
+      test: ["CMD", "node", "--input-type=module", "-e", "import https from 'node:https';https.get({hostname:'localhost',family:4,port:process.env.TROGONAI_LOCAL_CONSOLE_PORT,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1))"]
       interval: 3s
       timeout: 4s
       retries: 15
+
+configs:
+  dashboard:
+    file: ../../../../tsworkspace/apps/console/dashboard.toml
 
 networks:
   telemetry:

@@ -750,9 +750,35 @@ async function resumeSavedAccount(owner, history, account, turn) {
   return signedBackIn;
 }
 
+// Change only the web container. The backend keeps the owner's active session.
+async function verifyBoardOnly(owner) {
+  const file = '../../../../tsworkspace/apps/console/src/server/testing/board-only.toml';
+  const web = [...ready, '--no-deps', '--force-recreate', 'console'];
+  run(['-f', '-', ...web], JSON.stringify({ configs: { dashboard: { file } } }));
+  await call('/healthz');
+  for (const path of ['/', '/provider-settings', '/gateway', '/api/capabilities', '/.well-known/trogonai-authentication']) {
+    await call(path, owner, undefined, 404);
+  }
+  await call('/auth/session', owner, {}, 404);
+  await call('/auth/chatgpt/workers', owner, personal, 404);
+  run(web);
+  await call('/auth/session', owner, {}, 204);
+  console.log('Verified Board-only mode disables Console routes and re-enabling them preserves the session.');
+}
+
 // Check the actual production chunks, including dynamically split sample pages.
 async function verifyDashboard(owner) {
   const manifest = JSON.parse(run(['exec', '-T', 'console', 'cat', 'dist/.vite/manifest.json']));
+  const discovery = (await call('/.well-known/trogonai-authentication')).data;
+  const alias = (await call('/auth/config')).data;
+  check(discovery.kind === 'DashboardAuthentication' && discovery.spec.publicOrigin === origin &&
+    discovery.spec.methods[0].spec.issuer === 'https://login.localhost:' + env.PROVIDER_SIGN_IN_PORT + '/realms/trogonai' &&
+    JSON.stringify(discovery) === JSON.stringify(alias), 'Expected matching public Keycloak sign-in discovery');
+  await call('/api/capabilities', '', undefined, 401);
+  const capabilities = (await call('/api/capabilities', owner)).data;
+  check(capabilities.kind === 'DashboardFeatures' &&
+    capabilities.spec.enabled.join(',') === 'provider-settings,request-history,gateway,worker-access,setup,sample-dashboard',
+    'Expected only opted-in Console modules');
   const entry = '/' + manifest['index.html'].file;
   const chunks = Object.values(manifest).filter((chunk) => chunk.isDynamicEntry);
   check(chunks.some((chunk) => chunk.src === 'src/demo.tsx'), 'Missing sample dashboard entry');
@@ -786,6 +812,7 @@ async function exercise() {
   await verifySingleSignOn(call, ca, origin);
   console.log('Verified Keycloak SSO after Console logout, denied non-owner SSO and explicit account switching.');
   let owner = await login();
+  await verifyBoardOnly(owner);
   await verifyDashboard(owner);
   console.log('Verified signed-in dashboards, private route chunks and gateway checks.');
   await plan(owner);

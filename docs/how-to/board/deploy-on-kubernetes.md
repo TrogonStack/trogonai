@@ -2,7 +2,7 @@
 
 Deploy one Board gateway for one tenant using the standalone `trogonai-board`
 Helm chart. The image runs `/usr/local/bin/trogonai-board`, which serves the
-native API, issue UI at `/board`, and inspector at `/board/inspect`.
+native API. The issue UI at `/board` and inspector at `/board/inspect` are opt-in.
 
 ## Prepare the tenant
 
@@ -140,6 +140,21 @@ board:
 
 ### Enable browser sign-in
 
+Add the following values alongside the sign-in settings for your chosen mode.
+The default list is empty, so configuring OIDC alone leaves the dashboard off.
+
+```yaml
+dashboardFeatures:
+  kind: DashboardFeatures
+  spec:
+    enabled: [board]
+```
+
+The chart renders a ConfigMap, mounts it read-only and passes
+`--dashboard-config /etc/trogonai/dashboard.toml` to Board. Changing the
+list on a Helm upgrade rolls the pods. Set `enabled: []` to remove the
+browser routes while keeping the service APIs running.
+
 If the ingress already handles OIDC, configure
 [ingress login](/how-to/board/run-for-a-tenant#let-the-ingress-handle-login)
 and keep the Board Service private. Set the issuer and audience to match
@@ -263,7 +278,7 @@ Exported metrics always use `service.name=trogonai-board` and default to
 
 ## Verify access
 
-The chart's startup, liveness and readiness probes request `/board`. The
+The chart's startup, liveness and readiness probes request `/healthz`. The
 listener starts after bearer OIDC discovery and NATS initialization. Direct
 sign-in does not hold it back: the gateway reaches the issuer for sign-in in the
 background and answers `503` on `/auth/` routes until it can. A successful

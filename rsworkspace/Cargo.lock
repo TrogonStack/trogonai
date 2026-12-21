@@ -1701,6 +1701,7 @@ dependencies = [
  "buffa",
  "bytes",
  "chrono",
+ "clap",
  "connectrpc",
  "futures-util",
  "getrandom 0.4.4",
@@ -12502,6 +12503,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "url",
 ]
 

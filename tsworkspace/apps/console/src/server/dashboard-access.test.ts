@@ -13,7 +13,16 @@ const pages = [
   '/sources/webhooks/a-2',
   '/secrets/vaults/vlt_1',
 ];
-const scripts = ['/assets/route.js', '/assets/settings.js', '/assets/demo-test.js', '/assets/unlisted.js'];
+const scripts = [
+  '/assets/route.js',
+  '/assets/settings.js',
+  '/assets/demo-test.js',
+  '/assets/gateway.js',
+  '/assets/setup.js',
+  '/assets/workers.js',
+  '/assets/ledger.js',
+  '/assets/traces.js',
+];
 
 it('serves only login and its static dependencies before authentication', async () => {
   const { send, calls } = await fixture((_, res) => res.writeHead(500).end(), origin, gateway);
@@ -39,7 +48,9 @@ it('serves only login and its static dependencies before authentication', async 
     }
     for (const path of [
       '/assets/../index.html',
+      '/assets/unlisted.js',
       '/.vite/manifest.json',
+      '/dashboard.toml',
       '/src/demo.tsx',
       '/unknown',
       '/projects/%2f',

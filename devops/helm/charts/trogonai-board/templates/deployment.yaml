@@ -19,10 +19,11 @@ spec:
         {{- end }}
         {{- include "trogonai-board.selectorLabels" . | nindent 8 }}
       annotations:
-        {{- with omit .Values.podAnnotations "checksum/config" }}
+        {{- with omit .Values.podAnnotations "checksum/config" "checksum/dashboard" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/dashboard: {{ include (print $.Template.BasePath "/dashboard-configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "trogonai-board.serviceAccountName" . }}
       automountServiceAccountToken: false
@@ -42,6 +43,7 @@ spec:
         - name: trogonai-board
           image: {{ include "trogonai-board.image" . | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: ["--dashboard-config", "/etc/trogonai/dashboard.toml"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -54,21 +56,21 @@ spec:
               protocol: TCP
           startupProbe:
             httpGet:
-              path: /board
+              path: /healthz
               port: http
             timeoutSeconds: 3
             periodSeconds: 5
             failureThreshold: 60
           livenessProbe:
             httpGet:
-              path: /board
+              path: /healthz
               port: http
             timeoutSeconds: 5
             periodSeconds: 30
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /board
+              path: /healthz
               port: http
             timeoutSeconds: 3
             periodSeconds: 10
@@ -93,6 +95,10 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
+            - name: dashboard-config
+              mountPath: /etc/trogonai/dashboard.toml
+              subPath: dashboard.toml
+              readOnly: true
             {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
             - name: nats-credentials
               mountPath: /var/run/board/nats
@@ -123,6 +129,9 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       volumes:
+        - name: dashboard-config
+          configMap:
+            name: {{ include "trogonai-board.fullname" . }}-dashboard
         {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
         - name: nats-credentials
           secret:

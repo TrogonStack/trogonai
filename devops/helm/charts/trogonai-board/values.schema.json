@@ -64,6 +64,26 @@
         ]
       }
     },
+    "dashboardFeatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "spec"],
+      "properties": {
+        "kind": { "const": "DashboardFeatures" },
+        "spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "const": "board" }
+            }
+          }
+        }
+      }
+    },
     "board": {
       "type": "object",
       "additionalProperties": false,
@@ -289,6 +309,7 @@
         },
         "mountPath": {
           "type": "string",
+          "not": { "const": "/etc/trogonai/dashboard.toml" },
           "pattern": "^/[^\\s]*[^/\\s]$"
         }
       },
@@ -333,13 +354,20 @@
     "extraVolumes": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "name": { "not": { "const": "dashboard-config" } }
+        }
       }
     },
     "extraVolumeMounts": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "name": { "not": { "const": "dashboard-config" } },
+          "mountPath": { "not": { "const": "/etc/trogonai/dashboard.toml" } }
+        }
       }
     },
     "extraContainers": {
@@ -485,6 +513,7 @@
     "natsTLS",
     "podAnnotations",
     "podLabels",
+    "dashboardFeatures",
     "extraEnv",
     "extraEnvFrom",
     "extraVolumes",

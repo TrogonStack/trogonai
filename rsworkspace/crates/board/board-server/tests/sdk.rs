@@ -120,6 +120,18 @@ use connectrpc::{ConnectError, ErrorCode, Protocol};
 use sha2::{Digest as _, Sha256};
 use ulid::Ulid;
 
+fn dashboard_features() -> trogon_dashboard_auth::features::DashboardFeatures {
+    trogon_dashboard_auth::features::DashboardFeatures::from_toml(
+        "kind = 'DashboardFeatures'\n[spec]\nenabled = ['board']",
+    )
+    .unwrap()
+}
+
+fn with_dashboard(router: axum::Router) -> axum::Router {
+    use board_server::sign_in::{BrowserRoutes, TokenEntry};
+    BrowserRoutes::WithoutSignIn(TokenEntry::Off).mount(router, None, &dashboard_features())
+}
+
 #[path = "sdk/thread_search.rs"]
 mod thread_search_tests;
 #[path = "sdk/workflow.rs"]

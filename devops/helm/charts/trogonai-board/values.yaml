@@ -8,6 +8,12 @@ serviceImage:
 imagePullPolicy: IfNotPresent
 imagePullSecrets: []
 
+# Set spec.enabled to [board] to serve the issue UI and inspector.
+dashboardFeatures:
+  kind: DashboardFeatures
+  spec:
+    enabled: []
+
 board:
   tenant: ""
   nats:

@@ -72,7 +72,7 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
     } else {
         gateway.router()
     };
-    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let server = tokio::spawn(async move { axum::serve(listener, super::with_dashboard(router)).await });
     let client = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     client
         .mutate_board(api::MutateBoardRequest {

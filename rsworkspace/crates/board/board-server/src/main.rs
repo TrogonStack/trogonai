@@ -13,7 +13,9 @@ use board_server::{
     nats_connection::BoardNatsConnection,
     sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
 };
+use clap::Parser;
 use serde::Deserialize;
+use trogon_dashboard_auth::features::DashboardFeatures;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
 
 fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
@@ -22,6 +24,7 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
 
 mod claim_retention;
 mod constants;
+mod dashboard_config;
 mod store_routes;
 mod transfer_worker;
 use constants::{SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
@@ -93,6 +96,7 @@ impl WakeConfig {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let features = dashboard_config::Args::parse().features().await?;
     let env = SystemEnv;
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -116,7 +120,7 @@ async fn main() -> Result<()> {
         .with_live_run_details(live_run_details);
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
-    let result = Box::pin(serve(store, nc, env)).await;
+    let result = Box::pin(serve(store, nc, env, features)).await;
     let _ = stop.send(());
     local_worker.await?;
     if let Some(metrics) = metrics {
@@ -125,8 +129,8 @@ async fn main() -> Result<()> {
     result
 }
 
-async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
-    let browser_access = BrowserAccess::from_env(&env)?;
+async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv, features: DashboardFeatures) -> Result<()> {
+    let browser_access = BrowserAccess::deployment(&env, &features)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
     let public_authentication = match &browser_access {
@@ -293,7 +297,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = browser_routes.mount_with_public_authentication(router, public_authentication);
+    let router = browser_routes.mount(router, public_authentication, &features);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {

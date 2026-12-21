@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { ConsoleSignOut } from '@/components/console-session';
 import { CopyButton } from '@/components/copy-button';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { PageHeader } from '@/components/page-header';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -71,6 +72,7 @@ const states = {
 const command = 'trogonai-llm-gateway serve --settings /etc/trogonai/llm.toml';
 
 function Dashboard() {
+  const features = useDashboardCapabilities();
   const check = useQuery({
     queryKey: ['local-llm-gateway'],
     queryFn: ({ signal }) => checkListener(signal),
@@ -116,7 +118,7 @@ function Dashboard() {
           <CardContent className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
               <h2 className="font-semibold">Personal accounts</h2>
-              <p className="text-muted-foreground">Manage your connections and worker access.</p>
+              <p className="text-muted-foreground">Manage your provider connections.</p>
             </div>
             <a className={buttonVariants()} href="/provider-settings?view=personal" referrerPolicy="no-referrer">
               Connect account <ArrowRightIcon aria-hidden="true" />
@@ -190,15 +192,20 @@ function Dashboard() {
             ))}
           </dl>
         </Card>
-        <footer className="text-muted-foreground text-xs">
-          <a className="underline underline-offset-4" href="/setup">
-            Console setup and other deployments
-          </a>
-          <span aria-hidden="true"> · </span>
-          <a className="underline underline-offset-4" href="/providers">
-            Explore the Console demo with sample data
-          </a>
-        </footer>
+        {(features.has('setup') || features.has('sample-dashboard')) && (
+          <footer className="text-muted-foreground flex flex-wrap gap-3 text-xs">
+            {features.has('setup') && (
+              <a className="underline underline-offset-4" href="/setup">
+                Console setup and other deployments
+              </a>
+            )}
+            {features.has('sample-dashboard') && (
+              <a className="underline underline-offset-4" href="/providers">
+                Explore the Console demo with sample data
+              </a>
+            )}
+          </footer>
+        )}
       </main>
     </>
   );

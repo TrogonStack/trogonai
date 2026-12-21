@@ -22,6 +22,8 @@ fn config() -> DashboardAuthentication {
 
 #[test]
 fn explicit_modes_require_complete_unambiguous_configuration() {
+    let access = BrowserAccess::deployment(&env(&EXTERNAL), &DashboardFeatures::default()).unwrap();
+    assert_eq!(access, BrowserAccess::TrustedProxy(config()));
     assert_eq!(config().spec.public_origin, ORIGIN);
     for missing in [ISSUER_SETTING, AUDIENCE, PUBLIC_URL] {
         let vars: Vec<_> = EXTERNAL.into_iter().filter(|(key, _)| *key != missing).collect();
@@ -91,7 +93,7 @@ async fn proxy_sessions_verify_signed_bearers_without_board_cookies_or_local_log
     let keys = keys();
     let (_, routes) = authority(&keys, "http://127.0.0.1:9");
     let app = Router::new().route("/write", post(async || "written"));
-    let board = serve(routes.mount_with_public_authentication(app, Some(config().public_view()))).await;
+    let board = serve(routes.mount(app, Some(config().public_view()), &features())).await;
     let http = reqwest::Client::new();
     for path in [AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH] {
         let response = http.get(format!("{board}{path}")).send().await.unwrap();
@@ -108,6 +110,20 @@ async fn proxy_sessions_verify_signed_bearers_without_board_cookies_or_local_log
     }
     let session = || http.get(format!("{board}/auth/session"));
     let jwt = token(&keys);
+    let capabilities = || http.get(format!("{board}{CAPABILITIES_PATH}"));
+    for request in [
+        capabilities(),
+        capabilities().bearer_auth("not-a-token"),
+        capabilities().header("x-forwarded-user", "person-1"),
+    ] {
+        let denied = request.send().await.unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(denied.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    let enabled = capabilities().bearer_auth(&jwt).send().await.unwrap();
+    assert_eq!(enabled.status(), StatusCode::OK);
+    assert_eq!(enabled.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(enabled.json::<Value>().await.unwrap(), board_capabilities());
     let response = session().bearer_auth(&jwt).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(!response.headers().contains_key(header::SET_COOKIE));
@@ -204,7 +220,14 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
             BEARER_AUDIENCE,
         )
         .unwrap();
-    let board = serve(routes.mount_with_public_authentication(router, Some(config().public_view()))).await;
+    let (_, disabled) = authority(&keys, &graph);
+    let offline = serve(disabled.mount(
+        router.clone(),
+        Some(config().public_view()),
+        &DashboardFeatures::default(),
+    ))
+    .await;
+    let board = serve(routes.mount(router, Some(config().public_view()), &features())).await;
     let http = reqwest::Client::new();
     let session = http
         .get(format!("{board}/auth/session"))
@@ -216,6 +239,34 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
         .await
         .unwrap();
     let tag = session["sessionTag"].as_str().unwrap();
+    for path in [
+        "/board",
+        "/auth/session",
+        WELL_KNOWN_AUTHENTICATION_PATH,
+        CAPABILITIES_PATH,
+    ] {
+        let result = http
+            .get(format!("{offline}{path}"))
+            .bearer_auth(&jwt)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let list_disabled = || http.get(format!("{offline}/v1/boards"));
+    assert_eq!(list_disabled().send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        list_disabled().bearer_auth(&jwt).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    let cross_origin = http
+        .post(format!("{offline}/v1/boards"))
+        .bearer_auth(&jwt)
+        .header(header::ORIGIN, "https://other.example.com")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_origin.status(), StatusCode::FORBIDDEN);
     let boards = || http.get(format!("{board}/v1/boards"));
     let list = || boards().bearer_auth(&jwt).header("Board-Session", tag);
     assert_eq!(

@@ -307,7 +307,7 @@ async fn oidc_sign_in_in_chromium() -> anyhow::Result<()> {
         store,
         auth: Arc::new(authority),
     };
-    let router = BrowserRoutes::SignIn(readiness.clone()).mount(gateway.router());
+    let router = BrowserRoutes::SignIn(readiness.clone()).mount(gateway.router(), None, &super::dashboard_features());
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
 
     // What `PreparedSignIn::connect` does, against the loopback issuer that only tests may use: discover the IdP,

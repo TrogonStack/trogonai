@@ -2,9 +2,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 
-import { isDashboardPath } from '../lib/dashboard-path.ts';
+import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../lib/dashboard-features.ts';
 import { composeAuthentication } from './compose-authentication.ts';
 import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
+import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
@@ -12,9 +13,8 @@ import type { ConsoleAuthMode } from './provider-relay.ts';
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
 const workerPosts = new Set(['/auth/chatgpt/workers', '/auth/chatgpt/worker-access']);
 const gets = new Set(['/.well-known/trogonai-authentication', '/auth/config']);
+const historyPosts = new Set(['/auth/chatgpt/ledger', '/auth/provider/ledger']);
 const localPosts = new Set([
-  '/auth/chatgpt/ledger',
-  '/auth/provider/ledger',
   '/auth/provider/cancel',
   '/auth/chatgpt/status',
   '/auth/chatgpt/connect',
@@ -65,27 +65,53 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
 
 // Only the static import graph of the login entry may load before sign-in.
 // Route chunks are lazy, including settings, setup and the sample backend.
-function consoleScripts(dist: string, relay: boolean) {
-  const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
+const featureEntries: Partial<Record<DashboardFeature, string[]>> = {
+  'provider-settings': ['src/features/provider-settings/provider-settings.tsx'],
+  gateway: ['src/features/gateway-dashboard/gateway-dashboard.tsx'],
+  setup: ['src/features/gateway-dashboard/account-launcher.tsx'],
+  'worker-access': ['src/features/provider-settings/worker-access.tsx'],
+  'request-history': [
+    'src/features/provider-settings/event-ledger.tsx',
+    'src/features/provider-settings/request-traces.tsx',
+  ],
+  'sample-dashboard': ['src/demo.tsx'],
+};
+
+function consoleScripts(dist: string, features: ReadonlySet<DashboardFeature>) {
+  const manifest: Record<string, { file: string; imports?: string[]; dynamicImports?: string[] }> = JSON.parse(
     readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'),
   );
   const scripts = new Set<string>();
   function visit(key: string) {
     const entry = manifest[key];
+    if (!entry) throw new Error('Missing Console build entry: ' + key);
     if (scripts.has(entry.file)) return;
     scripts.add(entry.file);
     for (const dependency of entry.imports ?? []) visit(dependency);
   }
   visit('index.html');
   const bootstrap = new Set(scripts);
-  // The standalone relay exposes only Provider Settings after sign-in.
-  if (relay) visit('src/features/provider-settings/provider-settings.tsx');
+  for (const feature of features) {
+    for (const entry of featureEntries[feature] ?? []) visit(entry);
+  }
+  // The sample router splits each page into its own lazy chunk.
+  if (features.has('sample-dashboard')) {
+    for (const key of manifest['src/demo.tsx'].dynamicImports ?? []) {
+      if (key.startsWith('src/routes/')) visit(key);
+    }
+  }
   return { bootstrap, scripts };
 }
 
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean) {
-  const { bootstrap, scripts } = consoleScripts(dist, !local);
+function settingsFiles(
+  dist: string,
+  local: boolean,
+  compose: boolean,
+  proxy: boolean,
+  features: ReadonlySet<DashboardFeature>,
+) {
+  const { bootstrap, scripts } = consoleScripts(dist, features);
   const files = new Map<string, { type: string; data: Buffer; protected: boolean }>();
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   if (
@@ -98,7 +124,7 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     '<head>',
     '<head>' +
       (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
-      (compose ? workerMarker + signInMarker : ''),
+      (compose ? signInMarker : ''),
   );
   const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page), protected: false };
   files.set('/provider-settings', entry);
@@ -108,7 +134,7 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     const type = assetTypes.get(extname(file.name));
     if (!type || !file.isFile()) continue;
     const protectedScript = type === 'text/javascript' && !bootstrap.has('assets/' + file.name);
-    if (protectedScript && !compose && !scripts.has('assets/' + file.name)) continue;
+    if (protectedScript && !scripts.has('assets/' + file.name)) continue;
     files.set('/assets/' + file.name, {
       type,
       data: readFileSync(join(assets, file.name)),
@@ -234,7 +260,9 @@ type Backend =
       probe?: ReturnType<typeof gatewayProbe>;
     };
 
-export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
+export function providerConsole(
+  options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
+): RequestListener {
   const { origin, dist } = options;
   const url = new URL(origin);
   const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
@@ -254,8 +282,10 @@ export function providerConsole(options: { dist: string; origin: string } & Back
   const local = 'localOAuth' in options;
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const compose = local && !!options.gateway;
+  const features = consoleFeatures(options.features ?? new Set(), compose ? 'compose' : local ? 'local' : 'relay');
+  const capabilities = JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: [...features] } });
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
-  const files = settingsFiles(dist, local, compose, proxy);
+  const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session
     : (req: IncomingMessage) =>
@@ -279,6 +309,8 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     ) {
       return res.writeHead(403).end();
     }
+    if (compose && req.method === 'GET' && req.url === '/healthz') return res.writeHead(200).end();
+    if (!files) return res.writeHead(404).end();
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
@@ -289,26 +321,32 @@ export function providerConsole(options: { dist: string; origin: string } & Back
       return res.writeHead(303, { Location: '/provider-settings?view=personal' }).end();
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
-    const dashboard = compose && read && isDashboardPath(path);
+    const feature = dashboardFeature(path);
+    if (feature && !features.has(feature)) return res.writeHead(404).end();
+    const dashboard = read && feature && feature !== 'provider-settings';
     const file = read ? files.get(dashboard ? '/provider-settings' : path) : undefined;
-    const listener = compose && path === gatewayPath;
-    if (listener) {
+    const listener = features.has('gateway') && path === gatewayPath;
+    const capabilitiesRequest = path === capabilitiesPath && (compose || !local);
+    if (listener || capabilitiesRequest) {
       if (req.method !== 'GET') return res.writeHead(405, { Allow: 'GET' }).end();
-      if (target !== gatewayPath) return res.writeHead(400).end();
+      if (target !== path) return res.writeHead(400).end();
       if (
         (req.headers.origin !== undefined && req.headers.origin !== origin) ||
         (req.headers['sec-fetch-site'] !== undefined && req.headers['sec-fetch-site'] !== 'same-origin')
       )
         return res.writeHead(403).end();
     }
-    if (dashboard || file?.protected || listener) {
+    if (dashboard || file?.protected || listener || capabilitiesRequest) {
       const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
         return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
       }
       if (status !== 204) return res.writeHead(status).end();
-      if (listener && options.probe) {
+      if (capabilitiesRequest) {
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(capabilities);
+      }
+      if (listener && local && options.probe) {
         const summary = await options.probe();
         return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(summary));
       }
@@ -325,7 +363,8 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     const admitted =
       posts.has(target) ||
       (local && localPosts.has(target)) ||
-      (compose && workerPosts.has(target)) ||
+      (features.has('request-history') && historyPosts.has(target)) ||
+      (features.has('worker-access') && workerPosts.has(target)) ||
       (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
       if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
@@ -336,14 +375,14 @@ export function providerConsole(options: { dist: string; origin: string } & Back
       return res.writeHead(404).end();
     }
     if (local) {
-      if (compose && sessionRoutes.has(path)) return options.localOAuth.handle(req, res);
+      if (compose && sessionRoutes.has(path)) return options.localOAuth.handle(req, res, features);
       if (
         (!path.startsWith('/auth/provider/') && !path.startsWith('/auth/chatgpt/')) ||
         path === '/auth/provider/reconnect' ||
         path === '/auth/provider/test'
       )
         return res.writeHead(404).end();
-      return options.localOAuth.handle(req, res);
+      return options.localOAuth.handle(req, res, features);
     }
     if (!proxy && target === '/auth/session') {
       if (req.headers['transfer-encoding'] || (req.headers['content-length'] ?? '0') !== '0')

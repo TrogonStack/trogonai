@@ -3,19 +3,22 @@ import { once } from 'node:events';
 import { createServer } from 'node:https';
 import { resolve } from 'node:path';
 
+import { dashboardOptions } from './dashboard-features.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
 import { checkProviderRelay, relayPort } from './provider-relay.ts';
 
 async function start() {
-  const [relay, port] = process.argv.slice(2);
-  if (process.argv.length !== 4 || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) {
+  const [relay, port, ...args] = process.argv.slice(2);
+  const { features } = dashboardOptions(args);
+  if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) {
     throw new Error('Expected relay and HTTPS ports.');
   }
   const origin = new URL('https://localhost:' + port).origin;
   const upstream = relayPort(relay, origin);
   await checkProviderRelay(upstream, origin);
   const handler = providerConsole({
+    features,
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort: upstream,
