@@ -262,16 +262,17 @@ const healthSchema = z.object({
   explanation: required('Explanation is required'),
 });
 
-// The update id is fixed for the life of the form so retrying a failed post stays idempotent.
+// The caller owns the update id so it outlives a remount and a retry after a lost reply stays idempotent.
 export function HealthForm({
   today,
+  updateId,
   onSubmit,
 }: {
   today: string;
+  updateId: string;
   onSubmit: (values: HealthValues, updateId: string) => void;
 }) {
   const id = useId();
-  const [updateId] = useState(newIdentifier);
   const form = useForm({
     defaultValues: { health: 'on_track', occurredOn: today, explanation: '' } satisfies HealthValues as HealthValues,
     validators: { onSubmit: healthSchema },

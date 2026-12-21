@@ -21,6 +21,7 @@ import {
   healthText,
   lifecycleLabels,
   memberStatus,
+  newIdentifier,
   newProjectId,
   progressText,
   projectErrorMessage,
@@ -42,11 +43,14 @@ export function ProjectPanel({
   steps: readonly board.BoardWorkflowStep[];
 }) {
   const change = useChangeProject(boardId);
-  const run = (action: ProjectAction) => change.mutate({ project, action });
+  const run = (action: ProjectAction, onSuccess?: () => void) => change.mutate({ project, action }, { onSuccess });
+  // Any saved change remounts the forms, so the health update id lives here and only a posted update
+  // replaces it. Retrying after a lost reply then reuses the id Board may already have recorded.
+  const [healthUpdateId, setHealthUpdateId] = useState(newIdentifier);
   const latest = project.healthUpdates.find((update) => update.id === project.latestHealthUpdateId);
   const progress = progressText(project.progress);
   const timeline = timelineItems(project);
-  // A saved change moves the revision, which remounts the forms with fresh defaults and ids.
+  // A saved change moves the revision, which remounts the forms with fresh defaults.
   const revision = String(project.revision);
   return (
     <div className="flex flex-col gap-5" inert={change.isPending}>
@@ -109,7 +113,10 @@ export function ProjectPanel({
             <HealthForm
               key={revision}
               today={today()}
-              onSubmit={(values: HealthValues, id) => run({ case: 'healthUpdate', value: { id, ...values } })}
+              updateId={healthUpdateId}
+              onSubmit={(values: HealthValues, id) =>
+                run({ case: 'healthUpdate', value: { id, ...values } }, () => setHealthUpdateId(newIdentifier()))
+              }
             />
           </Disclosure>
         </div>

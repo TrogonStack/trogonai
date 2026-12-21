@@ -351,6 +351,37 @@ describe('Projects', () => {
     });
   });
 
+  it('keeps the health update id when another saved change remounts the form, and renews it after a post', async () => {
+    const change = vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('network down', Code.Unavailable))
+      .mockResolvedValueOnce(project({ revision: 4n }))
+      .mockResolvedValueOnce(project({ revision: 5n }))
+      .mockResolvedValueOnce(project({ revision: 6n }));
+    await renderScreen(fakes([project()], { changeBoardProject: change }));
+    const post = async () => {
+      const form = await screen.findByRole('form', { name: 'Post update' });
+      await userEvent.clear(within(form).getByLabelText('Explanation'));
+      await userEvent.type(within(form).getByLabelText('Explanation'), 'Slipping');
+      await userEvent.click(within(form).getByRole('button', { name: 'Post update' }));
+    };
+    await post();
+    expect(await screen.findByRole('alert')).toHaveTextContent('network down');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Unlink' })[0]!);
+    await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(2));
+    await post();
+    await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(3));
+    await post();
+    await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(4));
+    const ids = change.mock.calls
+      .map((call) => (call[0] as board.ChangeBoardProjectRequest).action)
+      .filter((action) => action.case === 'healthUpdate')
+      .map((action) => (action.value as board.PostProjectHealth).id);
+    expect(ids).toHaveLength(3);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[1]);
+  });
+
   it('tells the operator to refresh when the project changed underneath them', async () => {
     const change = vi.fn().mockRejectedValue(new ConnectError('revision', Code.Aborted));
     await renderScreen(fakes([project()], { changeBoardProject: change }));
