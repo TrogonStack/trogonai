@@ -279,18 +279,25 @@ cd tsworkspace/apps/console
 mise exec -- pnpm exec vite dev --host 127.0.0.1 --port 3017 --strictPort
 ```
 
-Open [the local dashboard](http://127.0.0.1:3017/). The Console checks
-`HEAD /api/hello` on `127.0.0.1:8319` every 10 seconds while the page is
-visible. If the gateway uses another port, set `TROGONAI_LLM_GATEWAY_PORT`
-to that port before starting the Console. A reachable listener returned
-HTTP 204. This check sends no credentials and makes no model calls.
+Open the [local Console](https://localhost:8444/) over HTTPS and choose
+**Continue with Keycloak**. The Console checks the backend session before
+serving provider settings, the LLM Gateway dashboard, sample-data routes,
+route chunks or gateway status. Anonymous deep links redirect to Provider
+Settings and retain only the validated pathname in the current tab.
 
-Select **Connect account** to open personal OAuth. Set
-`VITE_PROVIDER_CONSOLE_ORIGIN` to the HTTPS origin of your
+The Vite command is useful for frontend development. Its browser entry paths
+redirect to the protected Compose Console and it does not serve an anonymous
+dashboard, private route code or gateway status. For a different deployment,
+set `VITE_PROVIDER_CONSOLE_ORIGIN` to the HTTPS origin of your
 [signed-in Console](#connect-signed-in-provider-settings) before starting
-Vite to go there directly. Otherwise select **Use an existing Console**
-and enter its HTTPS origin. The dashboard sends no account details to Vite.
-The [Console demo](http://127.0.0.1:3017/providers) uses sample data.
+Vite. The development server receives no account details or Keycloak cookies.
+
+The LLM Gateway dashboard probes the configured listener through the Console
+server. Set `TROGONAI_LLM_GATEWAY_PORT` before starting the Compose Console
+when the listener uses another port. The probe sends only `HEAD /api/hello`,
+uses no provider credentials and makes no model calls. The **Console demo**
+route uses sample data and remains available only after Console
+authentication.
 
 ### Run the provider demo with Docker Compose
 
@@ -302,13 +309,34 @@ From the repository root, run
 mise run provider-demo:up
 ```
 
-Open [Provider Settings](https://localhost:8444/provider-settings?view=personal)
-in the same browser profile each time. On macOS, `mise run provider-demo:open`
-uses the saved Chrome profile for this deployment. Startup leaves the browser
-closed and makes no provider requests. The first image build can take several minutes.
+Open the [LLM Gateway dashboard](https://localhost:8444/) and choose
+**Continue with Keycloak**. Keycloak reuses an active session in the same
+browser profile. The dashboard checks your access before loading accounts,
+worker permissions or request history.
+
+If Keycloak asks you to sign in, use `billy` and the public
+`TROGONAI_DEMO_PASSWORD` in the
+[local Keycloak environment file](../../../../devops/docker/compose/provider-demo/keycloak-demo.env).
+
+Use this demo only on a private development machine. Anyone who can reach
+the Console and Keycloak can use this login to manage connected accounts
+and worker permissions. Keep the loopback port bindings and avoid tunnels.
+
+When upgrading from an earlier demo login, Compose imports the same owner
+ID into a fresh local Keycloak database. Sign in once as `billy`. Saved
+provider connections, worker permissions and event history stay in their
+existing volumes. The previous issuer volumes remain until you explicitly
+reset the demo.
+
+On macOS, `mise run provider-demo:open` uses the saved Chrome profile for
+this deployment. It verifies both local certificates against the development
+CA. If Chrome was already open before the upgrade, close that demo profile
+and run the open command once to load both certificates. Startup leaves the
+browser closed and makes no provider requests. The first image build can
+take several minutes.
 
 The [Compose stack](../../../../devops/docker/compose/provider-demo/compose.yaml)
-runs the HTTPS Console, Rust backend and a private SPIRE installation in
+runs the HTTPS Console, Rust backend, Keycloak and a private SPIRE installation in
 separate containers. The backend hosts Connections, Secrets, the credential
 broker and the Connector Relay. It uses one local owner and project.
 **Send test prompt** starts the same authenticated loopback listener used by
@@ -320,11 +348,12 @@ keeps the gateway port and client credential private. No separate command is
 needed. **Check connection** reads the model list through a separate grant
 and never starts inference.
 
-The web process uses a private Unix socket. Docker publishes the Console and
-the Personal and Work callback ports on host loopback only. The defaults are
-8444, 18445 and 18446. To change them, set `TROGONAI_LOCAL_CONSOLE_PORT`,
-`PROVIDER_PERSONAL_CALLBACK_PORT` and `PROVIDER_WORK_CALLBACK_PORT` before
-starting. Keep the same Console origin when resuming an active account.
+The web process uses a private Unix socket. Docker publishes only loopback
+ports for the Console (8444), Keycloak (18447), Personal callback (18445)
+and Work callback (18446). To change them, set `TROGONAI_LOCAL_CONSOLE_PORT`,
+`PROVIDER_SIGN_IN_PORT`, `PROVIDER_PERSONAL_CALLBACK_PORT` and
+`PROVIDER_WORK_CALLBACK_PORT` before the first start. Keep the same origins
+when resuming this installation.
 
 OpenBao and JetStream use named volumes. A separate JetStream server holds
 restore fences. The local bootstrap can unseal OpenBao unattended, so anyone
@@ -339,7 +368,26 @@ Connect the account once in Provider Settings. An authorized worker can use
 the saved connection with the Console stopped, after the browser session
 expires and after the backend restarts. Workers start with no access.
 
-From the repository root, give the agent `worker-a` permission to list models
+In [Provider Settings](https://localhost:8444/provider-settings?view=personal),
+choose **Personal** or **Work** on the ChatGPT card and open **Manage workers**.
+
+1. Choose **Grant access** beside the registered worker. Use **Edit** to
+   change an existing grant.
+1. Choose whether the worker can list models, send prompts or do both.
+   Sending prompts requires one exact model. If the list is empty, use
+   **Check connection** to load it from ChatGPT.
+1. Select **Save access**. For a supported model, copy the Codex launch
+   command from the saved worker and run it from the repository root.
+1. Use **Revoke** to block new requests. To move a worker, revoke it on
+   the original account first, then grant access on the other account.
+
+**Refresh** loads the saved permissions and recent worker decisions without
+calling ChatGPT. The Console checks the revision before each change. If
+someone edited the grant from the CLI or another tab, review the latest
+permissions before saving again.
+
+The owner CLI manages the same permissions. From the repository root,
+give the agent `worker-a` permission to list models
 on the current Personal connection. Each assignment replaces that agent's
 previous assignment. The example runs the Compose service `worker` as
 `worker-a` and prints the HTTP status without sending a prompt.
@@ -478,14 +526,23 @@ matching account claim derived from the verified sign-in using OpenBao.
 OpenRouter only supports key verification in this demo.
 
 The platform `AUDIT` stream records the agent and decision. An allow must
-be stored before dispatch. It includes the connection permission revision
-and a shortened hash of the connection ID. An unauthenticated request gets
-no agent attribution. These deployment-wide decisions stay separate from
-the account ledger.
+be stored before dispatch and includes the connection permission revision.
+**Recent authorization decisions** shows up to 25 decisions from the latest
+128 audit records that match the selected connection's full SHA-256 digest.
+Older records with shortened references and requests without a verified
+connection stay out of this view. The account ledger remains separate.
 
-The demo trusts the local Docker administrator to manage worker registrations
-and owner actions. Keep it on a single-user machine. Workers need neither
-the browser session nor the provider credential.
+An allowed request can still fail or reach the plan's usage limit. When
+available, the Console shows the outcome and provider-reported token counts
+next to the decision. Copy the trace lookup command to inspect the request.
+The gateway joins these details by trace ID. It keeps a best-effort JetStream
+cache of outcomes and counts for up to 24 hours, capped at 4 MiB. Missing
+counts mean usage is unknown. Neither prompts nor answers enter this cache.
+
+The Docker operator provisions the Keycloak owner and workload registrations.
+Only the signed-in owner can manage worker access in the Console. Workers
+authenticate independently and never receive the browser cookie or the
+provider credential.
 
 ### When the demo renews access
 
@@ -495,7 +552,7 @@ The gateway reuses it across requests. If a request arrives with 30 seconds or
 less remaining (60 seconds for a prompt), the gateway extends that permission
 within the backend executor's lifetime. After expiry, the next authorized
 request gets a new permission for that operation. The backend replaces an
-expired ChatGPT executor on demand. Closing or unlocking the browser leaves
+expired ChatGPT executor on demand. Signing in or out of the Console leaves
 the worker's permissions unchanged.
 
 An account is idle while nothing asks the provider for data. Leaving a
@@ -583,26 +640,38 @@ mise run provider-demo:down
 mise run provider-demo:up
 ```
 
-Return to the same browser profile to manage the account. Restarting preserves
-the browser deadline. The first authorized ChatGPT operation restores the
-backend executor and opens the relay grant for that operation. A new browser
-cannot take over an active slot.
-OpenRouter keys last up to one hour and require fresh consent after expiry.
+Return to [Provider Settings](https://localhost:8444/provider-settings?view=personal)
+and sign in to TrogonAI again. A backend restart ends Console sessions. Your
+ChatGPT account and its worker permissions stay saved. The first authorized
+ChatGPT operation restores the backend executor and opens the relay grant
+for that operation. OpenRouter keys last up to one hour and require fresh
+consent after expiry.
 
-### Approve a browser to manage a saved ChatGPT account
+### Console access and account ownership
 
-After eight hours, the demo locks browser access. Authorized services continue
-working. To manage the account or inspect its ledger in the Console again,
-approve that browser on the computer running Docker.
+The Console uses the same OIDC code flow, PKCE, token verification and
+opaque session cookies as the hosted Console. The backend checks tenant
+membership and matches the configured owner using the issuer and signed
+subject. Keycloak runs in this Compose project with self-registration
+disabled. A different user cannot claim a connection by opening the page.
 
-1. Open [Provider Settings](https://localhost:8444/provider-settings?view=personal).
-   Choose **Personal** or **Work**. Check the organization and environment.
-1. From the repository root, run the `mise run provider-demo:unlock` command
-   shown in your own browser. It selects that browser and account. The request
-   expires after five minutes or a backend restart. Select **Check connection**
-   to get a fresh command if needed.
-1. After approval, select **Check connection** to load your models. Approval
-   alone makes no requests to ChatGPT.
+A Console session lasts up to one hour. It ends when you choose **Sign out**,
+when the identity token expires or when the backend restarts. **Sign out**
+ends the Console session only. Anyone with access to the same browser
+profile can sign back in while the Keycloak session is active. Sign out
+of Keycloak too before leaving a shared computer.
+
+Choose **Continue with Keycloak** to start a new Console session. After a
+denial or sign-out, **Use a different Keycloak account** requests a fresh
+login. Both paths verify the issuer, subject and tenant membership. Neither
+requires new ChatGPT consent. Authorized workers can continue using the
+saved account while you are signed out.
+
+On upgrade, the backend binds existing resource ownership to the provisioned
+person before accepting requests. This preserves the credential addresses,
+worker permissions and account history. The backend refuses to start if the
+issuer or owner changes. Keep the Keycloak data and owner configuration
+volumes with the other deployment volumes.
 
 If you disconnected the account or ChatGPT rejected the refresh token,
 use **Reconnect ChatGPT** to sign in again with the original workspace.
@@ -621,18 +690,19 @@ connection. Accounts enrolled with the current backend survive restarts.
 
 To remove the demo's volumes, run `mise run provider-demo:reset -- --delete-data`.
 The task stops the services and preserves matching public client registrations on
-the host before deleting local credentials and history. It stops on a conflicting
-installation. Removing Docker volumes manually can lose registrations.
+the host before deleting local credentials, the Keycloak realm and history.
+It stops on a conflicting installation. Removing Docker volumes manually can lose registrations.
 Disconnect or revoke access at the provider separately if needed.
 
 To test the restart path without your accounts, run `mise run check:provider-demo`.
 It uses separate temporary volumes, ports, browser bindings and simulated providers.
 With the Console stopped it checks worker attestation, JWT-SVID audience,
 per-agent permissions, model restrictions, credential refresh, streaming,
-duplicate suppression and withdrawal. It checks browser expiry, browser
-approval, disconnect and re-enrollment across full container recreation.
-It also checks exported trace IDs against the ledger, including a plan limit
-after partial text, a truncated stream and a tool-only reply.
+duplicate suppression and withdrawal. It checks Keycloak session reuse,
+explicit account switching, denial of a different user, sign-out, disconnect
+and re-enrollment across full container recreation. It also checks exported
+trace IDs against the ledger, including a plan limit after partial text,
+a truncated stream and a tool-only reply.
 Run `PROVIDER_DEMO_VERIFY_IDLE=1 mise run check:provider-demo` to also wait
 five minutes, check that the ledger stayed unchanged and verify that the
 next two prompts share one new grant.
@@ -707,7 +777,7 @@ Use **Load all events** to read the entire history or **Load older events**
 to go back one page at a time. **Refresh events** includes events recorded
 since you opened the ledger. Reading the ledger does not call the provider.
 
-Compose keeps this history across restarts. An approved browser can also
+Compose keeps this history across restarts. The signed-in owner can also
 inspect requests made by services while the Console was closed.
 Disconnecting or switching accounts removes the old
 history from view. An older installation with ambiguous ownership cannot
@@ -728,8 +798,8 @@ The Console displays incoming text while the request runs. **Stop** cancels
 the local request and clears the preview. The provider may already have
 charged for work. The completed answer replaces the preview.
 
-The same-origin Console form uses `POST /auth/chatgpt/test` with the approved
-browser session, `slot`, `connectionId`, `model` and `prompt`. With
+The same-origin Console form uses `POST /auth/chatgpt/test` with the signed-in
+Console session, `slot`, `connectionId`, `model` and `prompt`. With
 `Accept: text/event-stream`, it emits `delta` events containing text, then
 `completed` with the final answer and trace or `error` with a safe failure.
 An error before the first delta keeps its HTTP status and JSON body.

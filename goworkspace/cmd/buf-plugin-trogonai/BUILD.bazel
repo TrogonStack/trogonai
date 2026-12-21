@@ -1,0 +1,47 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("//.config/bazel:go.bzl", "gofmt_test")
+
+go_library(
+    name = "buf-plugin-trogonai_lib",
+    srcs = [
+        "alpha.go",
+        "main.go",
+    ],
+    importpath = "github.com/TrogonStack/trogonai/goworkspace/cmd/buf-plugin-trogonai",
+    deps = [
+        "@build_buf_go_bufplugin//check",
+        "@build_buf_go_bufplugin//check/checkutil",
+        "@build_buf_go_bufplugin//descriptor",
+        "@org_golang_google_genproto_googleapis_api//annotations",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+    ],
+)
+
+go_binary(
+    name = "buf-plugin-trogonai",
+    embed = [":buf-plugin-trogonai_lib"],
+    visibility = ["//proto:__pkg__"],
+)
+
+go_test(
+    name = "buf-plugin-trogonai_test",
+    srcs = [
+        "alpha_test.go",
+        "main_test.go",
+    ],
+    embed = [":buf-plugin-trogonai_lib"],
+    deps = [
+        "@build_buf_go_bufplugin//descriptor",
+        "@org_golang_google_genproto_googleapis_api//annotations",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//reflect/protodesc",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+        "@org_golang_google_protobuf//types/descriptorpb",
+    ],
+)
+
+gofmt_test(
+    name = "gofmt_test",
+    srcs = glob(["*.go"]),
+)

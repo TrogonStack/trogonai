@@ -2,6 +2,10 @@
 //! selector during an owner action. The resulting target is an immutable ID.
 use super::*;
 use permission_store::{Permissions, subject};
+#[path = "worker_access.rs"]
+mod worker_access;
+pub(super) use worker_access::{change, workers};
+
 use std::convert::Infallible;
 use storage::Storage;
 use trogon_connector_control::{
@@ -102,9 +106,17 @@ fn exact_target(current: &v1::ConnectionPermissionPolicy) -> Result<&str, Code> 
 
 // Accept only scopes the service can enforce exactly. Never interpret a
 // project wildcard, new mode, extra destination, or empty ceiling as access.
-fn admits(current: &v1::ConnectionPermissionPolicy, id: &str, request: &Operation) -> bool {
-    let models = matches!(request, Operation::Models);
+fn admits_route(current: &v1::ConnectionPermissionPolicy, id: &str, models: bool) -> bool {
     current == &policy(id, models, !models) || current == &policy(id, true, true)
+}
+
+fn admits(current: &v1::ConnectionPermissionPolicy, id: &str, request: &Operation) -> bool {
+    admits_route(current, id, matches!(request, Operation::Models))
+}
+
+struct ConnectionFacts {
+    owner: ConnectionOwnerFacts,
+    lifecycle: ConnectionLifecycle,
 }
 
 #[derive(Clone, Copy)]
@@ -117,11 +129,18 @@ impl Admin<'_> {
     fn actor(&self) -> AdminContext {
         AdminContext {
             namespace: AdminNamespace::Tenant(self.host.tenant.as_str().into()),
-            principal: self.host.person.id().as_str().into(),
+            principal: self
+                .host
+                .sign_in
+                .as_ref()
+                .map_or(&self.host.person, |s| &s.operator)
+                .id()
+                .as_str()
+                .into(),
         }
     }
 
-    async fn facts(&self, id: &str, active: Option<(usize, &Binding)>) -> Result<Option<ConnectionOwnerFacts>, ()> {
+    async fn facts(&self, id: &str, active: Option<(usize, &Binding)>) -> Result<Option<ConnectionFacts>, ()> {
         let mut found = None;
         for slot in 0..2 {
             if active.is_some_and(|(index, _)| slot != index) {
@@ -154,9 +173,12 @@ impl Admin<'_> {
             {
                 return Ok(None);
             }
-            found = Some(ConnectionOwnerFacts {
-                connection_id: c.id.as_option().cloned().ok_or(())?,
-                authority: expected,
+            found = Some(ConnectionFacts {
+                owner: ConnectionOwnerFacts {
+                    connection_id: c.id.as_option().cloned().ok_or(())?,
+                    authority: expected,
+                },
+                lifecycle: c.lifecycle.as_known().ok_or(())?,
             });
         }
         Ok(found)
@@ -191,6 +213,7 @@ impl ConnectionOwnerReader for Admin<'_> {
     async fn load_owner(&self, id: &types::ConnectionId) -> Result<Option<ConnectionOwnerFacts>, Self::Error> {
         self.facts(&id.value, None)
             .await
+            .map(|found| found.map(|facts| facts.owner))
             .map_err(|_| std::io::Error::other("connection history unavailable"))
     }
 }
@@ -222,6 +245,16 @@ impl ConnectionScopeAdministration for Admin<'_> {
         _: OwnerAdministrationOperation,
     ) -> Result<AuthorityDecision, Self::Error> {
         Ok(AuthorityDecision::Denied)
+    }
+}
+
+fn write_error(error: trogon_connector_control::connection_permissions_writer::ConnectionPermissionWriteError) -> Code {
+    match error {
+        trogon_connector_control::connection_permissions_writer::ConnectionPermissionWriteError::RevisionConflict
+        | trogon_connector_control::connection_permissions_writer::ConnectionPermissionWriteError::AlreadyInitialized => {
+            Code::PRECONDITION_FAILED
+        }
+        _ => constants::DOWN,
     }
 }
 
@@ -262,7 +295,11 @@ impl Permissions {
         caller.require_live()?;
         storage
             .audit
-            .decision(Some(caller), request.name(), Some((id, current.stream_revision)))
+            .decision(
+                Some(caller),
+                request.name(),
+                audit::Decision::Permit(id, current.stream_revision),
+            )
             .await
     }
 
@@ -272,6 +309,16 @@ impl Permissions {
         host: &Host,
         agent: &str,
         selection: Option<(usize, String, Binding, Access)>,
+    ) -> Result<(), Code> {
+        self.apply(host, agent, selection, None).await
+    }
+
+    async fn apply(
+        &self,
+        host: &Host,
+        agent: &str,
+        selection: Option<(usize, String, Binding, Access)>,
+        expected: Option<worker_access::Expected<'_>>,
     ) -> Result<(), Code> {
         let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
         if !storage.identities.registered(&host.tenant, agent) {
@@ -293,6 +340,9 @@ impl Permissions {
         )
         .map_err(|_| constants::DOWN)?;
         let current = self.load(agent).await?;
+        if let Some(expected) = expected {
+            expected.check(admin, &current).await?;
+        }
         let mut revision = current.stream_revision;
         let command_id = || CommandId::new(uuid::Uuid::new_v4());
         let next = if let Some((index, id, deployment, access)) = selection {
@@ -334,7 +384,7 @@ impl Permissions {
                 },
             ))
             .await
-            .map_err(|_| constants::DOWN)?;
+            .map_err(write_error)?;
         }
         let Some((policy, model)) = next else { return Ok(()) };
         if let Some(model) = model {
@@ -348,11 +398,11 @@ impl Permissions {
         if current.initialized().is_none() {
             Box::pin(writer.delegate_personal_http(&actor, command_id(), command))
                 .await
-                .map_err(|_| constants::DOWN)?;
+                .map_err(write_error)?;
         } else {
             Box::pin(writer.set(&actor, command_id(), revision, command))
                 .await
-                .map_err(|_| constants::DOWN)?;
+                .map_err(write_error)?;
         }
         Ok(())
     }

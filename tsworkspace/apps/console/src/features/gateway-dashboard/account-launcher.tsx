@@ -1,14 +1,13 @@
 import { ArrowLeftIcon, ArrowRightIcon, LockKeyholeIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import { ConsoleSignOut } from '@/components/console-session';
 import { PageHeader } from '@/components/page-header';
 import { ThemeProvider } from '@/components/theme-provider';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogClose } from '@/components/ui/dialog';
+import { buttonVariants } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { BrowserSignIn } from '@/features/provider-settings/browser-sign-in';
 
 import { consoleOrigin, settingsLink } from './settings-destination';
 
@@ -20,9 +19,12 @@ export default function AccountLauncher() {
   return (
     <ThemeProvider>
       <main className="mx-auto flex max-w-2xl flex-col items-start gap-6 px-4 py-8 sm:px-6 sm:py-12">
-        <a className={buttonVariants({ variant: 'outline' })} href="/">
-          <ArrowLeftIcon aria-hidden="true" /> Dashboard
-        </a>
+        <div className="flex w-full items-center justify-between">
+          <a className={buttonVariants({ variant: 'outline' })} href="/gateway">
+            <ArrowLeftIcon aria-hidden="true" /> Dashboard
+          </a>
+          <ConsoleSignOut />
+        </div>
         <PageHeader
           eyebrow="Provider settings"
           title="Connect a provider account"
@@ -30,13 +32,17 @@ export default function AccountLauncher() {
         />
         <Card className="w-full">
           <CardHeader>
-            <CardTitle>Sign-in service</CardTitle>
+            <CardTitle>Provider settings</CardTitle>
             <LockKeyholeIcon className="size-4" aria-hidden="true" />
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             {!configured && (
               <p role="status" className="text-sm">
-                Start the local demo with Docker Compose or use an existing TrogonAI Console.
+                Open{' '}
+                <a className="underline" href="/provider-settings?view=personal">
+                  local Provider Settings
+                </a>{' '}
+                to manage connections on this Console.
               </p>
             )}
             <details open={!!configured} className="min-w-0">
@@ -82,63 +88,7 @@ export default function AccountLauncher() {
               </div>
             </details>
           </CardContent>
-          {!configured && (
-            <CardFooter className="text-muted-foreground text-xs">
-              <details>
-                <summary className="text-foreground cursor-pointer">Set up local sign-in</summary>
-                <ol className="flex list-decimal flex-col gap-2 pt-2 pl-4">
-                  <li>
-                    From the repository root, run <code>mise run provider-demo:up</code> to start the Console and
-                    backend with Docker Compose.
-                  </li>
-                  <li>
-                    Run <code>mise run provider-demo:open</code> to open the saved Chrome profile. If you’re already
-                    using it, open{' '}
-                    <a
-                      className="underline"
-                      href="https://localhost:8444/provider-settings?view=personal"
-                      referrerPolicy="no-referrer"
-                    >
-                      local Provider Settings
-                    </a>{' '}
-                    on the default port.
-                  </li>
-                  <li>Choose ChatGPT or OpenRouter and approve the connection.</li>
-                </ol>
-              </details>
-            </CardFooter>
-          )}
         </Card>
-        {!configured && window.location.search === '?view=personal' && (
-          <Dialog defaultOpen>
-            <BrowserSignIn
-              provider="Provider"
-              status={
-                <p role="status" className="text-warning-ink font-mono">
-                  Sign-in service required
-                </p>
-              }
-              callback={
-                <div className="flex flex-col gap-1">
-                  <p className="font-medium">
-                    Callback URL <span className="text-muted-foreground font-mono text-xs">Optional</span>
-                  </p>
-                  <p className="text-muted-foreground text-xs leading-5">
-                    After you start sign-in, you can paste the return URL here if your browser can’t finish the
-                    redirect.
-                  </p>
-                </div>
-              }
-            >
-              <p className="font-medium">Set up browser sign-in</p>
-              <p className="text-muted-foreground text-sm">
-                The local dashboard has no sign-in service configured. Connect the Console first to see your providers
-                and open their sign-in pages.
-              </p>
-              <DialogClose render={<Button className="self-start rounded-full" />}>View setup</DialogClose>
-            </BrowserSignIn>
-          </Dialog>
-        )}
       </main>
     </ThemeProvider>
   );
