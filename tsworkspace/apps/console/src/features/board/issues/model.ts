@@ -184,7 +184,13 @@ function laneKeys(issue: Issue, swimlane: Swimlane, context: LaneContext): strin
     case 'tenantField': {
       const key = swimlane.kind === 'boardField' ? context.boardFieldName : swimlane.id;
       const source = swimlane.kind === 'boardField' ? issue.fields : issue.tenantFields;
-      const selected = key === undefined ? undefined : fieldValue(source[key]);
+      // The server projects the shared options this reader may see; prefer them over the raw value.
+      const projected = swimlane.kind === 'tenantField' ? issue.tenantSelectedOptions[swimlane.id]?.options : undefined;
+      const selected = projected?.length
+        ? projected.map((option) => option.id)
+        : key === undefined
+          ? undefined
+          : fieldValue(source[key]);
       return Array.isArray(selected) && selected.length > 0 ? selected : [EMPTY];
     }
   }
