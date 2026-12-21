@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use trogon_sandbox_contract::{Base64DataError, TerminalOutput};
+use trogon_sandbox_contract::{Base64DataError, TerminalError, TerminalOutput};
 
 use crate::terminal_data_frame;
 
@@ -87,11 +87,7 @@ impl TerminalReplayRing {
     }
 
     /// A gateway rebuilding its history must validate the cursor against the live worker.
-    pub fn recovery_frames(
-        &self,
-        seen: Option<u64>,
-    ) -> Result<Vec<TerminalOutput>, trogon_sandbox_contract::TerminalError> {
-        use trogon_sandbox_contract::TerminalError;
+    pub fn recovery_frames(&self, seen: Option<u64>) -> Result<Vec<TerminalOutput>, TerminalError> {
         if seen.is_some_and(|seq| self.newest.is_none_or(|last| seq > last)) {
             return Err(TerminalError::InvalidRequest {
                 reason: "terminal cursor is ahead of output".into(),
