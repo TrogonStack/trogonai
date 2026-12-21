@@ -11,6 +11,28 @@ pub(crate) const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Most process identities a signal scan may report back. A container with
+/// more live processes than this is reported as unconfirmed rather than read
+/// without bound.
+pub(crate) const MAX_FAMILY_MEMBERS: usize = 4096;
+
+/// Prints the tracked processes that are still alive, as `PID START` lines.
+/// Invoke it as `sh -c <script> sh PID:START ...`; a PID is only reported when
+/// its `/proc` start time still agrees, so PID reuse is not mistaken for a
+/// survivor.
+pub(crate) const FAMILY_ALIVE_SCRIPT: &str = r#"self=$$; tokens="$*"
+for token in $tokens; do
+  pid=${token%%:*}; start=${token##*:}
+  [ "$pid" = "$self" ] && continue
+  stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+  rest=${stat##*)}
+  set -- $rest
+  [ "$1" = "Z" ] && continue
+  [ "${20}" = "$start" ] || continue
+  printf '%s %s\n' "$pid" "$start"
+done
+exit 0"#;
+
 /// Succeeds when something listens on the TCP port `$1` (four hex digits)
 /// in this network namespace. Reads the kernel table, so it needs only `grep`.
 pub(crate) const TCP_LISTEN_SCRIPT: &str =

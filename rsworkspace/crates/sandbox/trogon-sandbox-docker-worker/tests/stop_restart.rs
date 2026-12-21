@@ -7,7 +7,9 @@
 
 mod docker_support;
 
-use docker_support::{TestResult, build_provider, count_processes, fresh_lease_id, lease_request};
+use docker_support::{
+    TestResult, build_provider, count_processes, fresh_lease_id, lease_request, wait_for_process_count,
+};
 
 use std::time::Duration;
 
@@ -142,6 +144,68 @@ async fn a_stop_sent_right_after_start_ends_the_command() -> TestResult {
         }
     );
     assert_eq!(count_processes(&provider, &lease_id, SLEEP_300).await?, 0);
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_a_child_that_cleared_its_environment_and_leaves_an_unrelated_command_running() -> TestResult {
+    let provider = build_provider("stop_restart").await?;
+    let lease_id = leased(&provider).await?;
+    let target = start(&provider, &lease_id, "env -i sleep 3601; true", None).await?;
+    // The sleep appears in the process list only after env -i has cleared its environment.
+    wait_for_process_count(&provider, &lease_id, "^sleep 3601 *$", 1).await?;
+    let sentinel = start(&provider, &lease_id, "sleep 3602", None).await?;
+    wait_for_process_count(&provider, &lease_id, "^sleep 3602 *$", 1).await?;
+
+    let response = provider
+        .stop_command_for_lease(&lease_id, &target, Duration::from_secs(10))
+        .await;
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Term
+        }
+    );
+    wait_for_process_count(&provider, &lease_id, "^sleep 3601 *$", 0).await?;
+    assert_eq!(
+        count_processes(&provider, &lease_id, "^sleep 3602 *$").await?,
+        1,
+        "the unrelated command must be left intact"
+    );
+    assert!(matches!(
+        provider.poll_command_for_lease(&lease_id, &sentinel).await,
+        Some(PollCommandResponse::Running)
+    ));
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_escalates_to_sigkill_for_a_child_with_cleared_environment_that_ignores_sigterm() -> TestResult {
+    let provider = build_provider("stop_restart").await?;
+    let lease_id = leased(&provider).await?;
+    let execution_id = start(
+        &provider,
+        &lease_id,
+        "env -i sh -c 'trap \"\" TERM; sleep 3605' & wait",
+        None,
+    )
+    .await?;
+    wait_for_process_count(&provider, &lease_id, "^sleep 3605 *$", 1).await?;
+
+    let response = provider
+        .stop_command_for_lease(&lease_id, &execution_id, Duration::from_secs(1))
+        .await;
+    assert_eq!(
+        response,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        }
+    );
+    wait_for_process_count(&provider, &lease_id, "^sleep 3605 *$", 0).await?;
+
     provider.cancel(&lease_id).await?;
     Ok(())
 }

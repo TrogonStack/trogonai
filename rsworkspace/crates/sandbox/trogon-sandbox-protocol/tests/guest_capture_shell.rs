@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
@@ -119,6 +120,57 @@ fn the_signal_script_exits_nonzero_when_nothing_carries_the_marker() -> TestResu
         .stderr(Stdio::null())
         .status()?;
     assert!(!status.success());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn process_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .map(|stat| !stat.contains(") Z "))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn marker_signal_reaches_a_child_that_cleared_its_environment() -> TestResult {
+    let marker = format!("TROGON_TEST_MARKER=env-i-{}", std::process::id());
+    let (key, value) = marker.split_once('=').ok_or("marker")?;
+    let mut spawner = Command::new("sh")
+        .args(["-c", "env -i sleep 60 & echo $!; wait"])
+        .env(key, value)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut child = String::new();
+    BufReader::new(spawner.stdout.take().ok_or("stdout")?).read_line(&mut child)?;
+    let child: u32 = child.trim().parse()?;
+    // Wait until the child has exec'd env and no longer carries the marker.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let cleared = std::fs::read(format!("/proc/{child}/environ"))
+            .map(|environ| !environ.split(|byte| *byte == 0).any(|line| line == marker.as_bytes()))
+            .unwrap_or(false);
+        if cleared {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = Command::new("kill").args(["-KILL", &child.to_string()]).status();
+            let _ = spawner.wait();
+            return Err(format!("child {child} never cleared its environment").into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let status = Command::new("sh")
+        .args(["-c", SIGNAL_BY_MARKER_SCRIPT, "sh", &marker, "TERM"])
+        .stderr(Stdio::null())
+        .status()?;
+    let _ = spawner.wait();
+    let survived = process_alive(child);
+    if survived {
+        let _ = Command::new("kill").args(["-KILL", &child.to_string()]).status();
+    }
+    assert!(status.success());
+    assert!(!survived, "the env -i child survived the marker signal");
     Ok(())
 }
 

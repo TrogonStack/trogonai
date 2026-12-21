@@ -11,6 +11,7 @@ pub(super) enum ExecutionState {
         lease_id: LeaseId,
         exec_id: Option<String>,
         container_id: String,
+        family: Vec<FamilyMember>,
         stdin: Option<StdinHandle>,
         task: Option<Arc<CommandTask>>,
         stdin_task: Option<Arc<CommandTask>>,
@@ -23,6 +24,9 @@ pub(super) enum ExecutionState {
     },
     Completed {
         lease_id: LeaseId,
+        exec_id: Option<String>,
+        container_id: String,
+        family: Vec<FamilyMember>,
         output: CommandOutput,
     },
 }
@@ -47,6 +51,26 @@ impl ExecutionState {
         match self {
             Self::Running { exit, .. } => exit.map(|exit| exit.exit_code),
             Self::Completed { output, .. } => Some(output.exit_code),
+        }
+    }
+
+    pub(super) fn container_id(&self) -> &str {
+        match self {
+            Self::Running { container_id, .. } | Self::Completed { container_id, .. } => container_id,
+        }
+    }
+
+    /// Processes of the command that a signal scan last saw alive, including
+    /// descendants whose environment no longer carries the execution marker.
+    pub(super) fn family(&self) -> &[FamilyMember] {
+        match self {
+            Self::Running { family, .. } | Self::Completed { family, .. } => family,
+        }
+    }
+
+    pub(super) fn set_family(&mut self, members: Vec<FamilyMember>) {
+        match self {
+            Self::Running { family, .. } | Self::Completed { family, .. } => *family = members,
         }
     }
 }
