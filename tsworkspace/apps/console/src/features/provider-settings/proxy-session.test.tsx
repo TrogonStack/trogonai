@@ -2,39 +2,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { PUBLIC_AUTHENTICATION_PATH, type PublicAuthConfig } from './auth-config';
+import { PUBLIC_AUTHENTICATION_PATH } from './auth-config';
 import ProviderSettings from './provider-settings';
-import { failure, pending } from './test-support';
+import { failure, pending, proxyAuthConfig as discovery, proxyIdentity as identity } from './test-support';
 
-const issuer = 'https://identity.example';
-const method = {
-  id: 'ingress',
-  kind: 'trusted-proxy',
-  spec: {
-    token: { kind: 'oidc-jwt', spec: { issuer, audience: 'console', tokenSource: 'authorization-header' } },
-  },
-} as const;
-const discovery = {
-  apiVersion: 'trogonai.dev/v1alpha1',
-  kind: 'DashboardAuthentication',
-  metadata: { name: 'console' },
-  spec: {
-    publicOrigin: 'https://console.example',
-    session: { kind: 'external', spec: {} },
-    methods: [method],
-  },
-} satisfies PublicAuthConfig;
-
-function identity() {
-  return {
-    external: true,
-    issuer,
-    subject: 'viewer',
-    displayName: 'Console Viewer',
-    sessionTag: 'opaque-tag',
-    expiresAtMs: Date.now() + 60_000,
-  };
-}
+const method = discovery.spec.methods[0];
 
 function setup() {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(discovery));

@@ -20,8 +20,8 @@ use super::proto::durable_nats::v1::{
     CompensationAction as ProtoCompensationAction,
     CompensationActionReport as ProtoCompensationActionReport,
     CompensationFailure as ProtoCompensationFailure, CompensationRecord as ProtoCompensationRecord,
-    NeedsIntervention as ProtoNeedsIntervention, Promise, Schedule, SignalDelivery, SignalReceipt,
-    Task, Value,
+    NeedsIntervention as ProtoNeedsIntervention, Promise, PromiseServiceGetResponse, Schedule,
+    SignalDelivery, SignalReceipt, Task, Value,
 };
 
 // ---- Envelope builders ----
@@ -100,6 +100,31 @@ pub(crate) fn extract_preload(raw: &[u8]) -> Vec<Promise> {
             Some(stored_promise_to_proto(&sp))
         })
         .collect()
+}
+
+pub(crate) fn promise_get_response(raw: &[u8]) -> serde_json::Result<PromiseServiceGetResponse> {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        data: Data,
+    }
+    #[derive(serde::Deserialize)]
+    struct Data {
+        promise: StoredPromise,
+        #[serde(default, rename = "journalTail")]
+        journal_tail: Vec<StoredPromise>,
+    }
+
+    // Dropping a malformed tail entry would turn a corrupt reply into a gap.
+    let Reply { data } = serde_json::from_slice(raw)?;
+    Ok(PromiseServiceGetResponse {
+        promise: buffa::MessageField::some(stored_promise_to_proto(&data.promise)),
+        journal_tail: data
+            .journal_tail
+            .iter()
+            .map(stored_promise_to_proto)
+            .collect(),
+        ..Default::default()
+    })
 }
 
 /// Extracts `data.promises` as proto Promises; absent or malformed items are dropped.
@@ -550,6 +575,32 @@ pub(crate) fn proto_to_internal_tags(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn promise_get_preserves_the_whole_journal_tail_or_fails() {
+        let promise = json!({
+            "id": "root/9", "state": "pending", "param": {}, "value": {},
+            "tags": {}, "timeoutAt": 0, "createdAt": 1
+        });
+        let mut reply = json!({"data": {"promise": promise}});
+        let decode = |v: &serde_json::Value| promise_get_response(&serde_json::to_vec(v).unwrap());
+        assert!(decode(&reply).unwrap().journal_tail.is_empty());
+
+        let mut child = promise.clone();
+        child["id"] = json!("root/10");
+        child["tags"] = json!({"workflow:parent": "root"});
+        reply["data"]["journalTail"] = json!([child]);
+        let batch = decode(&reply).unwrap();
+        assert_eq!(batch.promise.as_option().unwrap().id, "root/9");
+        assert_eq!(batch.journal_tail.len(), 1);
+        assert_eq!(batch.journal_tail[0].id, "root/10");
+        assert_eq!(batch.journal_tail[0].tags["workflow:parent"], "root");
+
+        for malformed in [json!([child, null]), json!([{}]), json!({}), json!(null)] {
+            reply["data"]["journalTail"] = malformed;
+            assert!(decode(&reply).is_err());
+        }
+    }
 
     #[test]
     fn cancellation_record_proto_keeps_ack_and_reconcile_digests() {
