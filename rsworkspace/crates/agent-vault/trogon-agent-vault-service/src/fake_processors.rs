@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    CardExpiry, CardRejectionReason, IdempotencyKey, LastFour, LeaseId, Money, ProcessorChargeRef, ProcessorTokenRef,
-    SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName, Website,
+    CardExpiry, CardRejectionReason, IdempotencyKey, LastFour, LeaseId, Money, Origin, ProcessorChargeRef,
+    ProcessorTokenRef, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName, Website,
 };
 
 use crate::plaintext::CaptureHandle;
@@ -175,6 +175,7 @@ pub struct FakeTrustedFill {
 struct FillInner {
     sign_in_calls: AtomicUsize,
     fill_calls: AtomicUsize,
+    fill_origins: Mutex<Vec<String>>,
     failure: Mutex<Option<UseFailureReason>>,
 }
 
@@ -193,6 +194,11 @@ impl FakeTrustedFill {
 
     pub fn fill_calls(&self) -> usize {
         self.inner.fill_calls.load(Ordering::SeqCst)
+    }
+
+    /// The allowed origin of every contact fill, in call order.
+    pub fn fill_origins(&self) -> Vec<String> {
+        lock(&self.inner.fill_origins).clone()
     }
 }
 
@@ -216,11 +222,13 @@ impl TrustedFillProcessor for FakeTrustedFill {
     fn fill_contact<'a>(
         &'a self,
         _profile: &'a Profile,
+        allowed_origin: &'a Origin,
         _session_id: &'a SessionId,
         _key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             self.inner.fill_calls.fetch_add(1, Ordering::SeqCst);
+            lock(&self.inner.fill_origins).push(allowed_origin.as_str().to_owned());
             lock(&self.inner.failure).map_or(Ok(()), Err)
         }
         .boxed()

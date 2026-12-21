@@ -609,13 +609,60 @@ async fn a_contact_use_fills_through_the_trusted_processor() {
     h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
     let attempt = h
         .service
-        .request_use(&bot, &vault, &item, "session-1", None)
+        .request_use_on(&bot, &vault, &item, "session-1", None, Some("https://shop.example.com"))
         .await
         .unwrap()
         .to_string();
     h.pass().await;
-    assert_eq!(h.service.get_attempt(&bot, &attempt).await.unwrap().status, "succeeded");
+    let done = h.service.get_attempt(&bot, &attempt).await.unwrap();
+    assert_eq!(done.status, "succeeded");
+    assert_eq!(done.origin.as_deref(), Some("https://shop.example.com"));
     assert_eq!(h.fakes.trusted_fill.fill_calls(), 1);
+    assert_eq!(
+        h.fakes.trusted_fill.fill_origins(),
+        vec!["https://shop.example.com".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn a_contact_use_without_an_origin_is_refused_before_any_fill() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let bot = agent("bot");
+    let vault = h.open(&alice).await;
+    let item = h
+        .service
+        .add_contact(&alice, contact(&vault))
+        .await
+        .unwrap()
+        .to_string();
+    h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
+    let error = h
+        .service
+        .request_use(&bot, &vault, &item, "session-1", None)
+        .await
+        .expect_err("refused");
+    assert!(refused(&error, "ORIGIN_REQUIRED"), "{error:?}");
+    h.pass().await;
+    assert_eq!(h.fakes.trusted_fill.fill_calls(), 0);
+}
+
+#[tokio::test]
+async fn a_login_use_naming_another_origin_is_refused() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let bot = agent("bot");
+    let vault = h.open(&alice).await;
+    let item = h.login(&alice, &vault, "example.com").await;
+    h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
+    let error = h
+        .service
+        .request_use_on(&bot, &vault, &item, "session-1", None, Some("https://evil.example.org"))
+        .await
+        .expect_err("refused");
+    assert!(refused(&error, "ORIGIN_MISMATCH"), "{error:?}");
+    h.pass().await;
+    assert_eq!(h.fakes.trusted_fill.sign_in_calls(), 0);
 }
 
 #[tokio::test]

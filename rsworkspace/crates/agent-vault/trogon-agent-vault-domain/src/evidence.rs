@@ -4,7 +4,9 @@
 //! grant or a live item it does not have. A processor re-checks at use time and
 //! reports `item_unavailable` or `grant_revoked` when the world has moved on.
 
-use crate::domain::{AgentId, ItemId, ItemKind, PrincipalId, ProjectId, UseKind, VariableName, VaultId};
+use crate::domain::{
+    AgentId, ItemId, ItemKind, Origin, PrincipalId, ProjectId, UseKind, VariableName, VaultId, Website,
+};
 use crate::grant::GrantState;
 use crate::item::ItemState;
 use crate::vault::VaultState;
@@ -164,6 +166,7 @@ pub struct UseEvidence {
     item_id: ItemId,
     agent_id: AgentId,
     use_kind: UseKind,
+    login_origin: Option<Origin>,
 }
 
 impl UseEvidence {
@@ -193,12 +196,20 @@ impl UseEvidence {
         if !item.is_active() {
             return Err(EvidenceError::ItemNotActive { item_id });
         }
+        // A login is used on its own origin, `https://` and its first website,
+        // the one a processor signs in to.
+        let login_origin = (use_kind == UseKind::LoginSignIn)
+            .then(|| item.websites.first())
+            .flatten()
+            .and_then(|raw| Website::parse(raw.clone()).ok())
+            .map(|website| Origin::of_website(&website));
         Ok(Self {
             grant_id,
             project_id,
             item_id,
             agent_id: agent.clone(),
             use_kind,
+            login_origin,
         })
     }
 
@@ -220,5 +231,10 @@ impl UseEvidence {
 
     pub const fn use_kind(&self) -> UseKind {
         self.use_kind
+    }
+
+    /// The origin a login is used on; `None` for any other use.
+    pub fn login_origin(&self) -> Option<&Origin> {
+        self.login_origin.as_ref()
     }
 }

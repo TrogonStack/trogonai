@@ -199,7 +199,14 @@ pub async fn execute<S: VaultStore>(
                 }
             };
             let attempt_id = service
-                .request_use(caller, &request.vault_id, &request.item_id, &request.session_id, amount)
+                .request_use_on(
+                    caller,
+                    &request.vault_id,
+                    &request.item_id,
+                    &request.session_id,
+                    amount,
+                    request.origin.as_deref().filter(|origin| !origin.is_empty()),
+                )
                 .await?;
             accepted.vault_id = Some(request.vault_id);
             accepted.item_id = Some(request.item_id);

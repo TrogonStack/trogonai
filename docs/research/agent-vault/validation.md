@@ -10,7 +10,7 @@
 | Project Administrator | yes | revoke grant, close vault | VaultUseGrantList, AgentVaultSummary | yes |
 | Agent Session | yes | RequestVaultItemUse | VaultUseAttemptView | yes |
 | Secret Store | todo | store, abort, destroy material | VaultUseTodo | yes |
-| Trusted Fill Processor | worker built, contact origin pending | complete login and contact use | VaultUseTodo | yes |
+| Trusted Fill Processor | worker built | complete login and contact use | VaultUseTodo | yes |
 | Sandbox Binding Processor | todo | complete env bind | VaultUseTodo | yes |
 | Card Capture Processor | todo | tokenize | VaultUseTodo | yes |
 | Payment Processor | todo | verify and charge | VaultUseTodo | yes |
@@ -83,9 +83,9 @@ profile. Secret inputs are remembered only as store or processor refs.
 3. Trusted fill sign-in and contact fill are implemented by
    `trogon-agent-vault-trusted-fill-worker` (Chrome DevTools Protocol, origin
    checked before typing, a shared NATS KV ledger so a key types once across
-   workers and restarts). The service does not yet supply an origin for a
-   contact use, because a contact item names no website, so a contact use
-   through the service ends `fill_incomplete` until it does. Sandbox bind is
+   workers and restarts). A contact item names no website, so the
+   use request supplies the origin; it is validated, recorded on the attempt and
+   sent as `allowed_origin`, and a contact use without one is refused. Sandbox bind is
    specified, not implemented.
 4. Payment processor integration is specified, not implemented.
 5. Conway team ownership was skipped; system boundaries are recorded instead.
@@ -106,6 +106,10 @@ Delivery notes on identity and administration:
   established by a service principal; the process that applies
   `ProjectCreated` and calls it does not exist yet, because the projects domain
   records no creator (ADR 0069 would carry the actor in the event envelope).
+  Until then an operator runs `trogon-project-membership-service establish
+  --project <id> --administrator <principal> --service-principal <id>` with
+  NATS credentials allowed to publish as that service principal; the command
+  prints established, already established, or the refusal reason.
 - The Console takes the person from the relay session, not from configuration.
   A fixed principal is a local-dev override only.
 

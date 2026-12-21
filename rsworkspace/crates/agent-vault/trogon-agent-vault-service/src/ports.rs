@@ -7,9 +7,9 @@
 
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    CardExpiry, CardRejectionReason, IdempotencyKey, ItemId, LastFour, LeaseId, Money, PrincipalId, ProcessorChargeRef,
-    ProcessorTokenRef, ProfileId, ProjectId, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName,
-    Website,
+    CardExpiry, CardRejectionReason, IdempotencyKey, ItemId, LastFour, LeaseId, Money, Origin, PrincipalId,
+    ProcessorChargeRef, ProcessorTokenRef, ProfileId, ProjectId, SecretRef, SecretVersion, SessionId, UseFailureReason,
+    VariableName, Website,
 };
 
 use crate::plaintext::{CaptureHandle, Plaintext};
@@ -156,11 +156,12 @@ pub trait TrustedFillProcessor: Send + Sync {
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
     /// Fills `session_id`'s page with the contact, once per `key`. The
-    /// contact item names no website, so the worker needs an allowed origin
-    /// the request does not carry yet and refuses until one does.
+    /// contact item names no website, so the use request names the
+    /// `allowed_origin`; the worker types only on a page at that origin.
     fn fill_contact<'a>(
         &'a self,
         profile: &'a Profile,
+        allowed_origin: &'a Origin,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;

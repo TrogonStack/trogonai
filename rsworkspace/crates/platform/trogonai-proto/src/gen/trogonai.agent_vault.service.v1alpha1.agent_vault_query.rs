@@ -3578,6 +3578,11 @@ pub struct AttemptView {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// The origin the use request named, when it named one.
+    ///
+    /// Field 15: `origin`
+    #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
+    pub origin: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for AttemptView {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3596,6 +3601,7 @@ impl ::core::fmt::Debug for AttemptView {
             .field("agent_id", &self.agent_id)
             .field("started_at", &self.started_at)
             .field("finished_at", &self.finished_at)
+            .field("origin", &self.origin)
             .finish()
     }
 }
@@ -3694,6 +3700,16 @@ impl AttemptView {
         self.agent_id = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::origin`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_origin(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.origin = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(AttemptView);
 impl ::buffa::MessageName for AttemptView {
@@ -3761,6 +3777,9 @@ impl ::buffa::Message for AttemptView {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.origin {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3815,6 +3834,9 @@ impl ::buffa::Message for AttemptView {
                 buf,
             );
             self.finished_at.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.origin {
+            ::buffa::types::put_string_field(15u32, v, buf);
         }
     }
     fn merge_field(
@@ -3972,6 +3994,16 @@ impl ::buffa::Message for AttemptView {
                     ctx,
                 )?;
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.origin.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3993,6 +4025,7 @@ impl ::buffa::Message for AttemptView {
         self.agent_id = ::core::option::Option::None;
         self.started_at = ::buffa::MessageField::none();
         self.finished_at = ::buffa::MessageField::none();
+        self.origin = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for AttemptView {
@@ -4202,6 +4235,11 @@ pub struct VaultHistoryEntry {
     /// Field 10: `reason`
     #[serde(rename = "reason", skip_serializing_if = "::core::option::Option::is_none")]
     pub reason: ::core::option::Option<::buffa::alloc::string::String>,
+    /// The origin an attempt's start named; set only on that fact.
+    ///
+    /// Field 11: `origin`
+    #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
+    pub origin: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultHistoryEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -4216,6 +4254,7 @@ impl ::core::fmt::Debug for VaultHistoryEntry {
             .field("agent_id", &self.agent_id)
             .field("use_kind", &self.use_kind)
             .field("reason", &self.reason)
+            .field("origin", &self.origin)
             .finish()
     }
 }
@@ -4287,6 +4326,16 @@ impl VaultHistoryEntry {
         self.reason = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::origin`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_origin(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.origin = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultHistoryEntry);
 impl ::buffa::MessageName for VaultHistoryEntry {
@@ -4337,6 +4386,9 @@ impl ::buffa::Message for VaultHistoryEntry {
         if let Some(ref v) = self.reason {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.origin {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -4374,6 +4426,9 @@ impl ::buffa::Message for VaultHistoryEntry {
         }
         if let Some(ref v) = self.reason {
             ::buffa::types::put_string_field(10u32, v, buf);
+        }
+        if let Some(ref v) = self.origin {
+            ::buffa::types::put_string_field(11u32, v, buf);
         }
     }
     fn merge_field(
@@ -4487,6 +4542,16 @@ impl ::buffa::Message for VaultHistoryEntry {
                     buf,
                 )?;
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.origin.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -4504,6 +4569,7 @@ impl ::buffa::Message for VaultHistoryEntry {
         self.agent_id = ::core::option::Option::None;
         self.use_kind = ::core::option::Option::None;
         self.reason = ::core::option::Option::None;
+        self.origin = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultHistoryEntry {

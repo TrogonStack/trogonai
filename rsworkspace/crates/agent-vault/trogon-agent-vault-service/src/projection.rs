@@ -79,6 +79,8 @@ pub(crate) struct HistoryRecord {
     pub agent_id: Option<String>,
     pub use_kind: Option<String>,
     pub reason: Option<String>,
+    /// The origin an attempt's start named.
+    pub origin: Option<String>,
 }
 
 #[derive(Default)]
@@ -407,6 +409,9 @@ impl Projection {
             record.agent_id = Some(agent_id.to_owned());
             record.item_id = entry.view.item_id();
             record.use_kind = entry.view.use_kind().map(|kind| kind.as_str().to_owned());
+            if matches!(event.event, Some(VaultUseAttemptEventCase::VaultUseAttemptStarted(_))) {
+                record.origin = entry.view.origin();
+            }
             if record.kind.ends_with("Failed")
                 && let Some(AttemptOutcome::Failed(reason)) = entry.view.outcome()
             {

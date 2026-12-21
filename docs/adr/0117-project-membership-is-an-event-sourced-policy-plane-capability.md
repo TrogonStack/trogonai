@@ -58,5 +58,17 @@ ADR 0069 (draft) would record the actor in the event envelope instead.
   `ProjectCreated` alone. The process that applies `ProjectCreated` must read
   the actor from the event envelope (ADR 0069) and send the establish command
   as a service principal. That process does not exist yet.
+- Until it does, an operator gives a project its first administrator with the
+  service binary: `trogon-project-membership-service establish --project <id>
+  --administrator <principal> --service-principal <id>`. It sends
+  `EstablishProjectMembership` on the existing endpoint under the subject
+  `project_membership.service.{id}...` and prints the typed outcome
+  (`established`, `already established`, or `refused (<reason>)`); a repeat is
+  exit 0, a refusal or failure is non-zero. The server derives the principal
+  from the subject (ADR 0082), so the credentials in `--nats-creds` must be
+  allowed to publish under the service principal's subject and nothing else
+  may. `grant` and `revoke` subcommands send the same request path as the
+  acting administrator (`--acting-administrator`), whose subject the
+  credentials must likewise be allowed to publish under. No secret is printed.
 - The connector control `RoleReader` is a synchronous, tenant-scoped seam over
   admin actions and does not map onto this bucket cleanly. It stays open work.

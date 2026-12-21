@@ -6,7 +6,7 @@ use trogonai_proto::agent_vault::{
     VaultUseAttemptEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
-use crate::domain::{AgentId, AttemptId, DispatchId, GrantId, ItemId, Money, ProjectId, SessionId, UseKind};
+use crate::domain::{AgentId, AttemptId, DispatchId, GrantId, ItemId, Money, Origin, ProjectId, SessionId, UseKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AttemptStatus {
@@ -92,6 +92,11 @@ impl AttemptState {
     /// The amount of a card charge.
     pub fn charge(&self) -> Option<Money> {
         self.0.charge.as_option().and_then(|money| Money::try_from(money).ok())
+    }
+
+    /// The origin the use request named; `None` when it named none.
+    pub fn origin(&self) -> Option<Origin> {
+        self.0.origin.as_deref().and_then(|raw| Origin::parse(raw).ok())
     }
 
     /// How many times the call has been claimed. Zero until the first claim.
@@ -203,6 +208,7 @@ pub fn evolve(
                 return Err(EvolveError::ChargeMismatch);
             }
             state.charge = started.charge.clone();
+            state.origin = started.origin.clone().filter(|origin| !origin.is_empty());
             state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
             return Ok(state);
         }

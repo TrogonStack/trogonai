@@ -228,3 +228,49 @@ fn reasons_round_trip_and_have_names() {
         WriteAbortReason::SecretStoreRejected
     );
 }
+
+#[test]
+fn origins_are_bare_https_or_local_http_in_canonical_form() {
+    assert_eq!(
+        Origin::parse("HTTPS://Shop.Example.COM:443").unwrap().as_str(),
+        "https://shop.example.com"
+    );
+    assert_eq!(
+        Origin::parse("https://shop.example.com:8443").unwrap().as_str(),
+        "https://shop.example.com:8443"
+    );
+    for dev in [
+        "http://localhost:3000",
+        "http://app.localhost",
+        "http://127.0.0.1:8080",
+        "http://[::1]:3000",
+    ] {
+        assert!(Origin::parse(dev).is_ok(), "{dev}");
+    }
+    assert_eq!(
+        Origin::parse("http://localhost:80").unwrap().as_str(),
+        "http://localhost"
+    );
+    assert!(matches!(
+        Origin::parse("http://shop.example.com").unwrap_err(),
+        OriginError::InsecureScheme { .. }
+    ));
+    for bad in [
+        "shop.example.com",
+        "ftp://shop.example.com",
+        "https://shop.example.com/",
+        "https://shop.example.com/path",
+        "https://shop.example.com?x=1",
+        "https://user@shop.example.com",
+        "https://shop.example.com:0",
+        "https://shop.example.com:99999",
+        "https://shop.example.com:",
+        "https://",
+        "https://[::1]x",
+    ] {
+        assert!(Origin::parse(bad).is_err(), "{bad}");
+    }
+    assert!(matches!(Origin::parse("").unwrap_err(), OriginError::Text(_)));
+    let site = Website::parse("login.example.com").unwrap();
+    assert_eq!(Origin::of_website(&site).as_str(), "https://login.example.com");
+}

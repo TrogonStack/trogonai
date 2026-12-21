@@ -2373,7 +2373,9 @@ pub const __REVOKE_GRANT_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
     is_wkt: false,
 };
 /// An agent asks to use an item under a live grant naming that agent. The
-/// amount is only for a card charge.
+/// amount is only for a card charge. The origin is the page origin a contact
+/// fill may type on, such as `https://shop.example.com`; it is required for a
+/// contact and, for a login, must be the login's own origin if given.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -2413,6 +2415,9 @@ pub struct RequestUseRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub currency: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 6: `origin`
+    #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
+    pub origin: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for RequestUseRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2422,6 +2427,7 @@ impl ::core::fmt::Debug for RequestUseRequest {
             .field("session_id", &self.session_id)
             .field("amount_minor", &self.amount_minor)
             .field("currency", &self.currency)
+            .field("origin", &self.origin)
             .finish()
     }
 }
@@ -2448,6 +2454,16 @@ impl RequestUseRequest {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.currency = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::origin`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_origin(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.origin = Some(value.into());
         self
     }
 }
@@ -2480,6 +2496,9 @@ impl ::buffa::Message for RequestUseRequest {
         if let Some(ref v) = self.currency {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.origin {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2497,6 +2516,9 @@ impl ::buffa::Message for RequestUseRequest {
         }
         if let Some(ref v) = self.currency {
             ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if let Some(ref v) = self.origin {
+            ::buffa::types::put_string_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -2552,6 +2574,16 @@ impl ::buffa::Message for RequestUseRequest {
                     buf,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.origin.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2564,6 +2596,7 @@ impl ::buffa::Message for RequestUseRequest {
         self.session_id.clear();
         self.amount_minor = ::core::option::Option::None;
         self.currency = ::core::option::Option::None;
+        self.origin = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RequestUseRequest {

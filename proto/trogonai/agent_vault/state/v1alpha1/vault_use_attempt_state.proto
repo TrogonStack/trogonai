@@ -29,4 +29,6 @@ message VaultUseAttemptState {
   uint32 claim_number = 10;
   // The processor instance that holds the latest claim.
   string dispatch_id = 11;
+  // The origin the request named; unset when it named none.
+  string origin = 12;
 }

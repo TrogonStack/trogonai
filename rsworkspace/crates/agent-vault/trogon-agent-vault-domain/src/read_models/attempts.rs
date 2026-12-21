@@ -86,6 +86,11 @@ impl VaultUseAttemptView {
         self.state.use_kind()
     }
 
+    /// The origin the use request named, when it named one.
+    pub fn origin(&self) -> Option<String> {
+        self.state.origin().map(|origin| origin.as_str().to_owned())
+    }
+
     pub fn item_id(&self) -> Option<String> {
         self.state.item_id().map(|id| id.as_str().to_owned())
     }

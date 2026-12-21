@@ -62,6 +62,15 @@ pub struct VaultUseAttemptStarted {
         super::types::v1alpha1::Money,
         ::buffa::Inline<super::types::v1alpha1::Money>,
     >,
+    /// The origin the agent named for the use, as a bare `scheme://host[:port]`.
+    /// Required when use_kind is contact_fill, because a contact item names no
+    /// website; the trusted-fill worker types only on a page at this origin. For a
+    /// login it may repeat the login's own origin and never differ from it. Absent
+    /// for every other use. Absent on attempts started before the field existed.
+    ///
+    /// Field 9: `origin`
+    #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
+    pub origin: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultUseAttemptStarted {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -74,6 +83,7 @@ impl ::core::fmt::Debug for VaultUseAttemptStarted {
             .field("session_id", &self.session_id)
             .field("use_kind", &self.use_kind)
             .field("charge", &self.charge)
+            .field("origin", &self.origin)
             .finish()
     }
 }
@@ -83,6 +93,18 @@ impl VaultUseAttemptStarted {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.agent_vault.v1alpha1.VaultUseAttemptStarted";
+}
+impl VaultUseAttemptStarted {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::origin`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_origin(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.origin = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultUseAttemptStarted);
 impl ::buffa::MessageName for VaultUseAttemptStarted {
@@ -164,6 +186,9 @@ impl ::buffa::Message for VaultUseAttemptStarted {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.origin {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -229,6 +254,9 @@ impl ::buffa::Message for VaultUseAttemptStarted {
                 buf,
             );
             self.charge.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.origin {
+            ::buffa::types::put_string_field(9u32, v, buf);
         }
     }
     fn merge_field(
@@ -328,6 +356,16 @@ impl ::buffa::Message for VaultUseAttemptStarted {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.origin.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -343,6 +381,7 @@ impl ::buffa::Message for VaultUseAttemptStarted {
         self.session_id = ::buffa::MessageField::none();
         self.use_kind = ::buffa::EnumValue::from(0);
         self.charge = ::buffa::MessageField::none();
+        self.origin = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseAttemptStarted {

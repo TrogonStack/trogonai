@@ -153,6 +153,7 @@ fn attempt_view(attempt_id: &str, entry: &AttemptEntry) -> wire::AttemptView {
             .to_owned(),
         status: "started".to_owned(),
         item_id: entry.view.item_id(),
+        origin: entry.view.origin(),
         agent_id: Some(entry.agent_id.clone()),
         started_at: stamp(entry.started_at),
         ..Default::default()
@@ -450,6 +451,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                     agent_id: record.agent_id.clone(),
                     use_kind: record.use_kind.clone(),
                     reason: record.reason.clone(),
+                    origin: record.origin.clone(),
                 })
                 .collect(),
             next_page_token: next.map(|position| position.to_string()),

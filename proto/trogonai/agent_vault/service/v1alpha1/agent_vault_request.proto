@@ -104,13 +104,16 @@ message RevokeGrantRequest {
 }
 
 // An agent asks to use an item under a live grant naming that agent. The
-// amount is only for a card charge.
+// amount is only for a card charge. The origin is the page origin a contact
+// fill may type on, such as `https://shop.example.com`; it is required for a
+// contact and, for a login, must be the login's own origin if given.
 message RequestUseRequest {
   string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
   string session_id = 3 [features.field_presence = LEGACY_REQUIRED];
   uint64 amount_minor = 4;
   string currency = 5;
+  string origin = 6;
 }
 
 // One request to the Agent Vault service. The principal comes from the

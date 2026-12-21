@@ -216,7 +216,7 @@ function attemptDetail(view: AttemptView, useKind: UseKind): string {
     case 'environment_bind':
       return view.variableName ? `Bound ${view.variableName}` : 'Bound';
     case 'contact_fill':
-      return 'Contact form filled';
+      return view.origin ? `Contact form filled on ${view.origin}` : 'Contact form filled';
     case 'card_charge':
       return view.amountMinor > 0n
         ? `Charged ${(Number(view.amountMinor) / 100).toFixed(2)} ${view.currency}`.trim()

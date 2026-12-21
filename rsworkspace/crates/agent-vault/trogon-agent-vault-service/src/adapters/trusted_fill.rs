@@ -6,15 +6,16 @@
 //! asks a trusted-fill worker, subscribed to [`TRUSTED_FILL_SUBJECT`], to act
 //! on the website. The contract is `trusted_fill.proto`. The request carries
 //! the `SecretRef` the worker resolves itself, the login username, the
-//! website, the browser session, the idempotency key and the contact fields. It
-//! never carries a password.
+//! website, the browser session, the idempotency key and the contact fields. A
+//! contact fill also carries the origin the use request named, which the
+//! worker holds the page to. It never carries a password.
 
 use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    IdempotencyKey, SecretRef, SecretVersion, SessionId, UseFailureReason, UseKind, Website,
+    IdempotencyKey, Origin, SecretRef, SecretVersion, SessionId, UseFailureReason, UseKind, Website,
 };
 use trogon_nats::RequestClient;
 use trogonai_proto::agent_vault::TrustedFillReplyCase;
@@ -102,6 +103,7 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
     fn fill_contact<'a>(
         &'a self,
         profile: &'a Profile,
+        allowed_origin: &'a Origin,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
@@ -123,7 +125,7 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
                 address: address.clone(),
                 session_id: session_id.as_str().to_owned(),
                 idempotency_key: key.as_str().to_owned(),
-                allowed_origin: None,
+                allowed_origin: Some(allowed_origin.as_str().to_owned()),
                 submit: None,
             }));
             self.run(action, UseKind::ContactFill).await

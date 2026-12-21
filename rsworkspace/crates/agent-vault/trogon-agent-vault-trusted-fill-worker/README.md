@@ -55,9 +55,9 @@ unreachable nothing is typed. `MemoryLedger` is the in-process version for tests
 
 ## Limits
 
-- A contact item names no website, so the service does not send an
-  `allowed_origin` for it yet and the worker refuses such a request. A contact
-  use through the service ends `fill_incomplete` until it has an origin source.
+- A contact item names no website, so the origin comes from the use request,
+  and the service refuses a contact use that has none. The service never sets
+  `submit`: the use request has no such flag.
 - A copy of a value in the WebSocket library's buffers is not zeroed.
 - An origin refusal reaches the service as `fill_incomplete` because the wire
   enum has no origin reason.

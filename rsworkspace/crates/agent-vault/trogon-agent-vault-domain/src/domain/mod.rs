@@ -6,6 +6,7 @@ mod effect;
 mod ids;
 mod kinds;
 mod names;
+mod origin;
 mod reasons;
 mod text;
 
@@ -20,6 +21,7 @@ pub use names::{
     SecretVersion, SecretVersionError, UsageHint, VariableName, VariableNameError, Website, WebsiteError, Websites,
     WebsitesError,
 };
+pub use origin::{Origin, OriginError};
 pub use reasons::{
     CardRejectionReason, CardRejectionReasonError, SecretWriteFailure, UseFailureReason, UseFailureReasonError,
     WriteAbortReason, WriteAbortReasonError,

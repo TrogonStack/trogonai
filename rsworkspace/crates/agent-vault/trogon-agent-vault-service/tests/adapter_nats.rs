@@ -10,7 +10,8 @@ use buffa::Message as _;
 use bytes::Bytes;
 use futures::StreamExt as _;
 use trogon_agent_vault_domain::domain::{
-    AttemptId, IdempotencyKey, LeaseId, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName, Website,
+    AttemptId, IdempotencyKey, LeaseId, Origin, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName,
+    Website,
 };
 use trogon_agent_vault_service::adapters::sandbox_binding::{NatsSandboxBinding, SANDBOX_BIND_SUBJECT};
 use trogon_agent_vault_service::adapters::trusted_fill::{NatsTrustedFill, TRUSTED_FILL_SUBJECT};
@@ -106,7 +107,18 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
         phone: None,
         address: None,
     };
-    fill.fill_contact(&contact, &session(), &fill_key()).await.unwrap();
+    let origin = Origin::parse("https://shop.example.com").unwrap();
+    let seen = worker(client.clone(), TRUSTED_FILL_SUBJECT, done()).await;
+    let fill = NatsTrustedFill::new(client.clone()).with_timeout(Duration::from_secs(5));
+    fill.fill_contact(&contact, &origin, &session(), &fill_key())
+        .await
+        .unwrap();
+    let payload = seen.lock().unwrap()[0].clone();
+    let request = proto::TrustedFillRequest::decode_from_slice(&payload).unwrap();
+    let Some(TrustedFillRequestCase::FillContact(fill_contact)) = request.action else {
+        panic!("expected a contact fill request");
+    };
+    assert_eq!(fill_contact.allowed_origin.as_deref(), Some("https://shop.example.com"));
 }
 
 #[tokio::test]

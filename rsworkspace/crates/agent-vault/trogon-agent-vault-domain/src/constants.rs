@@ -25,6 +25,8 @@ pub const COMMAND_SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::EveryEven
 pub(crate) const ID_MAX_LEN: usize = 128;
 /// Longest website host, per RFC 1035.
 pub(crate) const WEBSITE_MAX_LEN: usize = 253;
+/// Longest origin, `scheme://host:port`.
+pub(crate) const ORIGIN_MAX_LEN: usize = 300;
 /// Most websites one login may name.
 pub const MAX_WEBSITES: usize = 32;
 pub(crate) const VARIABLE_NAME_MAX_LEN: usize = 128;

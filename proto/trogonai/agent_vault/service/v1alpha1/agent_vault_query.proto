@@ -153,6 +153,8 @@ message AttemptView {
   // is absent while the attempt is pending.
   google.protobuf.Timestamp started_at = 13;
   google.protobuf.Timestamp finished_at = 14;
+  // The origin the use request named, when it named one.
+  string origin = 15;
 }
 
 message AttemptListView {
@@ -173,6 +175,8 @@ message VaultHistoryEntry {
   string agent_id = 8;
   string use_kind = 9;
   string reason = 10;
+  // The origin an attempt's start named; set only on that fact.
+  string origin = 11;
 }
 
 message VaultHistoryView {

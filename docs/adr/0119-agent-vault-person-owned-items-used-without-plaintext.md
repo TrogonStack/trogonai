@@ -150,8 +150,16 @@ password. The worker reads the password from the Secret Store into a
   that carry no value, each exactly once on the page or nothing is typed. The
   values go only through `Input.insertText`, are never logged, and Enter is
   pressed only when the request says `submit`. The request must carry the
-  allowed origin, which a contact item cannot supply, so the service sends none
-  yet and a contact use through it ends `fill_incomplete`.
+  allowed origin, which a contact item cannot supply. The origin comes from the
+  use request instead: a normalized `scheme://host[:port]` that must be https
+  (plain http only for `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). The
+  decider refuses a contact use with no origin (`ORIGIN_REQUIRED`) before any
+  dispatch, records the origin on `VaultUseAttemptStarted`, and the processor
+  sends it to the worker as `allowed_origin`. A login keeps its own stored
+  origin: a request origin that differs from it is refused
+  (`ORIGIN_MISMATCH`), and any other use kind refuses an origin
+  (`ORIGIN_NOT_APPLICABLE`). The attempt view and history show the origin. An
+  attempt started before the field existed has none and ends `fill_incomplete`.
 - Success means the login form is gone (or a configured path is reached);
   a form that stays is `credentials_rejected`.
 
@@ -255,6 +263,9 @@ with a reason.
     [ADR 0117](./0117-project-membership-is-an-event-sourced-policy-plane-capability.md),
     which creates the bucket and keeps it from membership events. A project
     whose first administrator has not been established has no administrators.
+    Until an automatic bootstrap exists, an operator names the first
+    administrator with the membership service's `establish` subcommand
+    (ADR 0117), sent as the service principal.
   - A static `--project-admin project=principal` list is an explicit local-dev
     fallback behind `--static-project-admins`. It is off by default and the
     service refuses `--project-admin` without the flag.
@@ -295,13 +306,20 @@ owner's configuration, never from the request, so a requester cannot widen where
 the real value is sent. The binding applies to connections opened and requests
 made after it. The sentinel reaches a process by its environment: the proxy
 answers `sandbox.egress.runtime_env.{lease_id}` with the sentinels of its runtime
-bindings, and the subprocess worker layers them into the environment of every
-terminal it opens afterwards, over the lease's start environment and under the
-command's own. A process that is already running keeps the environment it
+bindings, and a worker layers them into the environment of every command it
+starts in the lease afterwards, over the lease's start environment and under the
+command's own. The subprocess worker does this for terminals and the Docker
+worker for synchronous, detached and supervised commands and terminals, through
+one shared helper. Paths with no proxy daemon that serves the subject (policy
+exec, the actor agent, Proxmox, Firecracker, the API-exec providers) do not ask,
+and the proxy README lists each with its reason. A process that is already running keeps the environment it
 started with and never sees the binding. That channel carries sentinels only:
 its type is built from sentinels and decoding refuses any value that is not
 sentinel-shaped, so the real value cannot travel on it. The proxy daemon serves
-the responder only when configured with `EGRESS_PROXY_VAULT_BINDING_*`, and a
+the responder only when configured with `EGRESS_PROXY_VAULT_BINDING_*`, which the
+subprocess worker passes when it is configured with the vault NATS server, the
+OpenBao address and the name of the variable holding the token (the token goes by
+environment only), and the lease names its session and inject hosts. A
 failure to start then is an error. It needs the `vault-binding` cargo feature,
 off by default so that sidecars that do not serve the vault do not link the
 contract and the secret store client.

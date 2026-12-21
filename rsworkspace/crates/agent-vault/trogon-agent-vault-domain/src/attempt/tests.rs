@@ -3,8 +3,8 @@ use trogonai_proto::agent_vault::v1alpha1;
 
 use super::*;
 use crate::domain::{
-    AttemptId, DispatchId, ItemId, ItemKind, LeaseId, ProcessorChargeRef, UseFailureReason, UseKind, VariableName,
-    Website,
+    AttemptId, DispatchId, ItemId, ItemKind, LeaseId, Origin, ProcessorChargeRef, UseFailureReason, UseKind,
+    VariableName, Website,
 };
 use crate::evidence::{EvidenceError, UseEvidence};
 use crate::test_support::*;
@@ -20,7 +20,12 @@ fn request(
         evidence: use_evidence(id, kind, events),
         session_id: session(),
         charge: (kind == ItemKind::PaymentCard).then(|| usd(1250)),
+        origin: None,
     }
+}
+
+fn origin(raw: &str) -> Origin {
+    Origin::parse(raw).unwrap()
 }
 
 fn website() -> Website {
@@ -134,6 +139,106 @@ fn another_use_with_an_amount_is_refused() {
         .then_error(RequestVaultItemUseError::ChargeNotApplicable {
             use_kind: "login_sign_in",
         });
+}
+
+#[test]
+fn a_contact_fill_carries_the_origin_on_the_event() {
+    let a = attempt(1);
+    let contact = item(4);
+    let mut command = request(&a, &contact, ItemKind::Contact, active_contact(&contact));
+    command.origin = Some(origin("https://Shop.Example.com:443"));
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then([started_on(
+            &a,
+            &contact,
+            UseKind::ContactFill,
+            "https://shop.example.com",
+        )]);
+}
+
+#[test]
+fn a_contact_fill_without_an_origin_is_refused() {
+    let a = attempt(1);
+    let contact = item(4);
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(request(&a, &contact, ItemKind::Contact, active_contact(&contact)))
+        .then_error(RequestVaultItemUseError::OriginRequired);
+}
+
+#[test]
+fn a_login_may_repeat_its_own_origin() {
+    let a = attempt(1);
+    let login = item(1);
+    let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
+    command.origin = Some(origin("https://login.example.com"));
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then([started_on(
+            &a,
+            &login,
+            UseKind::LoginSignIn,
+            "https://login.example.com",
+        )]);
+}
+
+#[test]
+fn a_login_use_naming_another_origin_is_refused() {
+    let a = attempt(1);
+    let login = item(1);
+    for other in [
+        "https://evil.example.com",
+        "https://login.example.com:8443",
+        "http://localhost:3000",
+    ] {
+        let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
+        command.origin = Some(origin(other));
+        TestCase::<RequestVaultItemUse>::new()
+            .given_no_history()
+            .when(command)
+            .then_error(RequestVaultItemUseError::OriginMismatch { origin: origin(other) });
+    }
+}
+
+#[test]
+fn a_use_that_fills_no_page_refuses_an_origin() {
+    let a = attempt(1);
+    let env = item(2);
+    let mut command = request(
+        &a,
+        &env,
+        ItemKind::EnvironmentSecret,
+        active_env(&env, "OPENAI_API_KEY"),
+    );
+    command.origin = Some(origin("https://shop.example.com"));
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then_error(RequestVaultItemUseError::OriginNotApplicable {
+            use_kind: "environment_bind",
+        });
+}
+
+#[test]
+fn the_origin_folds_into_the_attempt_state() {
+    let a = attempt(1);
+    let contact = item(4);
+    let state: AttemptState = fold([started_on(
+        &a,
+        &contact,
+        UseKind::ContactFill,
+        "https://shop.example.com",
+    )]);
+    assert_eq!(state.origin(), Some(origin("https://shop.example.com")));
+    let none: AttemptState = fold([started(&a, &contact, UseKind::ContactFill)]);
+    assert_eq!(
+        none.origin(),
+        None,
+        "an attempt started before the field existed has no origin"
+    );
 }
 
 #[test]
@@ -480,6 +585,21 @@ fn attempt_reason_codes_are_stable() {
     assert_eq!(
         RequestVaultItemUseError::ChargeNotApplicable { use_kind: "x" }.reason_code(),
         "CHARGE_NOT_APPLICABLE"
+    );
+    assert_eq!(
+        RequestVaultItemUseError::OriginRequired.reason_code(),
+        "ORIGIN_REQUIRED"
+    );
+    assert_eq!(
+        RequestVaultItemUseError::OriginNotApplicable { use_kind: "x" }.reason_code(),
+        "ORIGIN_NOT_APPLICABLE"
+    );
+    assert_eq!(
+        RequestVaultItemUseError::OriginMismatch {
+            origin: origin("https://a.example.com")
+        }
+        .reason_code(),
+        "ORIGIN_MISMATCH"
     );
     assert_eq!(
         CompleteUseError::NotFound { attempt_id: a.clone() }.reason_code(),

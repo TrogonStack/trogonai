@@ -31,4 +31,10 @@ message VaultUseAttemptStarted {
   // The amount to charge. Required when use_kind is card_charge and absent for
   // every other use.
   trogonai.agent_vault.types.v1alpha1.Money charge = 8;
+  // The origin the agent named for the use, as a bare `scheme://host[:port]`.
+  // Required when use_kind is contact_fill, because a contact item names no
+  // website; the trusted-fill worker types only on a page at this origin. For a
+  // login it may repeat the login's own origin and never differ from it. Absent
+  // for every other use. Absent on attempts started before the field existed.
+  string origin = 9 [(buf.validate.field).string = {max_len: 2048}];
 }

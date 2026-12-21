@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use trogon_agent_vault_domain::attempt::RequestVaultItemUse;
 use trogon_agent_vault_domain::domain::{
     AgentId, AttemptId, CaptureRef, CardEffect, Currency, GrantId, IdempotencyKey, ItemId, ItemKind, Label, Money,
-    PrincipalId, ProfileId, ProjectId, SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint,
+    Origin, PrincipalId, ProfileId, ProjectId, SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint,
     VariableName, VaultId, Websites,
 };
 use trogon_agent_vault_domain::evidence::{AdmissionEvidence, GrantEvidence, UseEvidence};
@@ -905,6 +905,22 @@ impl<S: VaultStore> AgentVaultService<S> {
         session_id: &str,
         amount: Option<request::ChargeAmount>,
     ) -> Result<AttemptId, ServiceError> {
+        self.request_use_on(caller, vault_id, item_id, session_id, amount, None)
+            .await
+    }
+
+    /// [`Self::request_use`] naming the page origin the use may act on: required
+    /// for a contact fill, optional for a login (it must be the login's own
+    /// origin), refused for any other use.
+    pub async fn request_use_on(
+        &self,
+        caller: &CommandPrincipal,
+        vault_id: &str,
+        item_id: &str,
+        session_id: &str,
+        amount: Option<request::ChargeAmount>,
+        origin: Option<&str>,
+    ) -> Result<AttemptId, ServiceError> {
         if caller.kind() != trogon_decider_runtime::PrincipalKind::Agent {
             return Err(ServiceError::Denied("only an agent may request a use".into()));
         }
@@ -935,12 +951,14 @@ impl<S: VaultStore> AgentVaultService<S> {
             (ItemKind::PaymentCard, None) => return Err(invalid("a card charge needs an amount")),
             _ => None,
         };
+        let origin = origin.map(Origin::parse).transpose().map_err(invalid)?;
         let attempt_id = AttemptId::from_uuid(Uuid::now_v7()).map_err(|e| ServiceError::Internal(e.to_string()))?;
         let command = RequestVaultItemUse {
             attempt_id: attempt_id.clone(),
             evidence,
             session_id: session,
             charge,
+            origin,
         };
         let result = store::run(&self.0.store, &command, caller, None).await?;
         let events = result.events.into_vec();

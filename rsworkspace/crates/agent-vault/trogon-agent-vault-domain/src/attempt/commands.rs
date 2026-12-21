@@ -9,8 +9,8 @@ use trogonai_proto::agent_vault::v1alpha1;
 use super::state::{AttemptState, AttemptStatus};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
-    AttemptId, DispatchId, LeaseId, Money, ProcessorChargeRef, SessionId, UseFailureReason, UseKind, VariableName,
-    Website,
+    AttemptId, DispatchId, LeaseId, Money, Origin, ProcessorChargeRef, SessionId, UseFailureReason, UseKind,
+    VariableName, Website,
 };
 use crate::evidence::UseEvidence;
 
@@ -30,6 +30,10 @@ pub struct RequestVaultItemUse {
     pub session_id: SessionId,
     /// The amount to charge: required for a card charge, refused otherwise.
     pub charge: Option<Money>,
+    /// The origin the agent names for the use: required for a contact fill,
+    /// which names no website; for a login it must be the login's own origin;
+    /// refused for any other use.
+    pub origin: Option<Origin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -40,6 +44,12 @@ pub enum RequestVaultItemUseError {
     ChargeRequired,
     #[error("only a card charge carries an amount, not a {use_kind} use")]
     ChargeNotApplicable { use_kind: &'static str },
+    #[error("a contact fill needs the origin of the page to fill")]
+    OriginRequired,
+    #[error("a {use_kind} use does not take an origin")]
+    OriginNotApplicable { use_kind: &'static str },
+    #[error("origin '{origin}' is not the login's own origin")]
+    OriginMismatch { origin: Origin },
 }
 
 impl RequestVaultItemUseError {
@@ -48,6 +58,9 @@ impl RequestVaultItemUseError {
             Self::AlreadyStarted { .. } => "ATTEMPT_ALREADY_STARTED",
             Self::ChargeRequired => "CHARGE_REQUIRED",
             Self::ChargeNotApplicable { .. } => "CHARGE_NOT_APPLICABLE",
+            Self::OriginRequired => "ORIGIN_REQUIRED",
+            Self::OriginNotApplicable { .. } => "ORIGIN_NOT_APPLICABLE",
+            Self::OriginMismatch { .. } => "ORIGIN_MISMATCH",
         }
     }
 }
@@ -82,6 +95,21 @@ impl Decider for RequestVaultItemUse {
             }
             (_, None) => {}
         }
+        match (use_kind, &command.origin) {
+            (UseKind::ContactFill, None) => return Err(RequestVaultItemUseError::OriginRequired),
+            (UseKind::ContactFill, Some(_)) | (UseKind::LoginSignIn, None) => {}
+            (UseKind::LoginSignIn, Some(origin)) => {
+                if evidence.login_origin() != Some(origin) {
+                    return Err(RequestVaultItemUseError::OriginMismatch { origin: origin.clone() });
+                }
+            }
+            (other, Some(_)) => {
+                return Err(RequestVaultItemUseError::OriginNotApplicable {
+                    use_kind: other.as_str(),
+                });
+            }
+            (_, None) => {}
+        }
         Ok(Decision::event(attempt_event(v1alpha1::VaultUseAttemptStarted {
             attempt_id: command.attempt_id.to_proto().into(),
             grant_id: evidence.grant_id().to_proto().into(),
@@ -91,6 +119,7 @@ impl Decider for RequestVaultItemUse {
             session_id: command.session_id.to_proto().into(),
             use_kind: use_kind.to_proto(),
             charge: command.charge.as_ref().map(Money::to_proto).into(),
+            origin: command.origin.as_ref().map(|origin| origin.as_str().to_owned()),
         })))
     }
 }

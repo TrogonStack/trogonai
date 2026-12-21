@@ -323,7 +323,23 @@ pub fn started(attempt_id: &AttemptId, item_id: &ItemId, kind: UseKind) -> v1alp
         session_id: session().to_proto().into(),
         use_kind: kind.to_proto(),
         charge: (kind == UseKind::CardCharge).then(|| usd(1250).to_proto()).into(),
+        origin: None,
     })
+}
+
+/// A started attempt whose request named `origin`.
+pub fn started_on(
+    attempt_id: &AttemptId,
+    item_id: &ItemId,
+    kind: UseKind,
+    origin: &str,
+) -> v1alpha1::VaultUseAttemptEvent {
+    let mut event = started(attempt_id, item_id, kind);
+    if let Some(trogonai_proto::agent_vault::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
+    {
+        e.origin = Some(origin.to_owned());
+    }
+    event
 }
 
 pub fn dispatched(

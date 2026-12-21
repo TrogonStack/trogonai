@@ -387,7 +387,17 @@ impl<S: VaultStore> AgentVaultService<S> {
                 let Some(session) = attempt.session_id() else {
                     return Ok(Outcome::Failed(UseFailureReason::FillIncomplete));
                 };
-                match processors.trusted_fill.fill_contact(&profile, &session, &key).await {
+                // The use request names the origin; the decider refuses a
+                // contact use without one, so an attempt without one predates
+                // the field and cannot be filled.
+                let Some(origin) = attempt.origin() else {
+                    return Ok(Outcome::Failed(UseFailureReason::FillIncomplete));
+                };
+                match processors
+                    .trusted_fill
+                    .fill_contact(&profile, &origin, &session, &key)
+                    .await
+                {
                     Ok(()) => Outcome::ContactFilled,
                     Err(reason) => Outcome::Failed(reason),
                 }

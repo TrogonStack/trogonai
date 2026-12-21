@@ -117,7 +117,7 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 
 ### VaultUseAttempt
 
-- `VaultUseAttemptStarted`: `{ attempt_id, grant_id, item_id, agent_id, project_id, session_id, use_kind, charge }`
+- `VaultUseAttemptStarted`: `{ attempt_id, grant_id, item_id, agent_id, project_id, session_id, use_kind, charge, origin }`
 - `VaultUseAttemptDispatched`: `{ attempt_id, dispatch_id, claim_number }`
 - `LoginSignedIn`: `{ attempt_id, item_id, website }`
 - `LoginSignInFailed`: `{ attempt_id, item_id, reason }`
@@ -132,6 +132,11 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 port. Claim numbers rise by one; the next claim is accepted only when the caller
 has seen the current number, and a stale claim is refused. The attempt's
 idempotency key is `agent-vault:attempt:<attempt_id>` for every claim.
+
+`origin` on `VaultUseAttemptStarted` is the bare `scheme://host[:port]` the
+agent asked a contact fill to run on. A contact use must carry it; a login use
+may repeat its own origin; other uses refuse it. It is the worker's
+`allowed_origin`.
 
 `charge` on `VaultUseAttemptStarted` is the amount and currency the agent asked
 to charge. It is present only for `card_charge` and absent for every other

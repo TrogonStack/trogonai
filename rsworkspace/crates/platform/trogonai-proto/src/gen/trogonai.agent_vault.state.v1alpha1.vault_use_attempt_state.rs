@@ -114,6 +114,11 @@ pub struct VaultUseAttemptState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub dispatch_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// The origin the request named; unset when it named none.
+    ///
+    /// Field 12: `origin`
+    #[serde(rename = "origin", skip_serializing_if = "::core::option::Option::is_none")]
+    pub origin: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultUseAttemptState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -129,6 +134,7 @@ impl ::core::fmt::Debug for VaultUseAttemptState {
             .field("charge", &self.charge)
             .field("claim_number", &self.claim_number)
             .field("dispatch_id", &self.dispatch_id)
+            .field("origin", &self.origin)
             .finish()
     }
 }
@@ -175,6 +181,16 @@ impl VaultUseAttemptState {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.dispatch_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::origin`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_origin(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.origin = Some(value.into());
         self
     }
 }
@@ -266,6 +282,9 @@ impl ::buffa::Message for VaultUseAttemptState {
         if let Some(ref v) = self.dispatch_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.origin {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -342,6 +361,9 @@ impl ::buffa::Message for VaultUseAttemptState {
         }
         if let Some(ref v) = self.dispatch_id {
             ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        if let Some(ref v) = self.origin {
+            ::buffa::types::put_string_field(12u32, v, buf);
         }
     }
     fn merge_field(
@@ -471,6 +493,16 @@ impl ::buffa::Message for VaultUseAttemptState {
                     buf,
                 )?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.origin.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -489,6 +521,7 @@ impl ::buffa::Message for VaultUseAttemptState {
         self.charge = ::buffa::MessageField::none();
         self.claim_number = ::core::option::Option::None;
         self.dispatch_id = ::core::option::Option::None;
+        self.origin = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseAttemptState {
