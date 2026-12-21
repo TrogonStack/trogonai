@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { MemorySandboxClient, NON_INTERACTIVE_ENV, Sandbox, tenantId, withNonInteractiveEnv } from '../src/index.ts';
 
@@ -40,6 +40,34 @@ describe('non-interactive env defaults', () => {
     expect(env.CI).toBeUndefined();
     expect(env.GIT_TERMINAL_PROMPT).toBeUndefined();
     expect(env.FOO).toBe('bar');
+  });
+
+  it('preserves explicit Virtax options and only adds command defaults on request', async () => {
+    const client = new MemorySandboxClient();
+    const lease = client.lease.bind(client);
+    const leases = vi.spyOn(client, 'lease').mockImplementation(async (request) => ({
+      ...(await lease(request)),
+      provider: 'virtax',
+    }));
+    const commands = vi.spyOn(client, 'runCommand');
+    client.registerCommand('probe', () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    const sandbox = await Sandbox.create(client, {
+      tenant: tenantId('acme'),
+      providerPref: ['virtax'],
+      spec: {
+        image: { kind: 'registry', reference: { registry: 'images.example', repository: 'guest' } },
+        boot_mode: 'bare',
+        workspace: { empty: {} },
+        env: {},
+        cpu_seconds: 60,
+        memory_mib: 512,
+      },
+    });
+    expect(leases.mock.calls[0][0].spec.boot_mode).toBe('bare');
+    await sandbox.runCommand({ cmd: 'probe', env: { FOO: 'bar' } });
+    expect(commands.mock.calls[0][2]?.env).toEqual({ FOO: 'bar' });
+    await sandbox.runCommand({ cmd: 'probe', env: { CI: '0' }, nonInteractive: true });
+    expect(commands.mock.calls[1][2]?.env).toEqual({ ...NON_INTERACTIVE_ENV, CI: '0' });
   });
 
   it('skips the defaults for an interactive stdin run', () => {

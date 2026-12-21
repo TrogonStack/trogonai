@@ -3,6 +3,9 @@ use super::*;
 use recovery_tests::{body, follow_grant, http_client};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+#[path = "../../src/console/oidc/tests/issuer.rs"]
+mod login;
+
 /// Forwards to OpenBao, except that it refuses to destroy a secret while `broken`.
 struct Vault {
     address: String,
@@ -46,16 +49,28 @@ struct Demo {
     issuer: Arc<issuer::Provider>,
     vault: Arc<Vault>,
     host: Arc<Host>,
+    login: login::Issuer,
+    operator: String,
     http: reqwest::Client,
     listeners: [tokio::task::JoinHandle<()>; 2],
     _bao: (Child, tempfile::TempDir),
     _nats: [TlsTestServer; 2],
 }
 
-async fn open(home: &Path, authority: &storage::Authority, provider: &ChatGpt) -> Result<Arc<Host>, ()> {
+async fn open(
+    home: &Path,
+    authority: &storage::Authority,
+    provider: &ChatGpt,
+    issuer: &login::Issuer,
+) -> Result<(Arc<Host>, String), ()> {
     let identities = identity::Identities::attested(&authority.tenant()?)?;
     let storage = storage::Storage::with(authority.clone(), identities).await?;
-    Host::start_with(home.to_owned(), 8443, provider.clone(), true, Some(storage)).await
+    let owner = "demo-operator";
+    let (identity, headers) = issuer.operator(&storage.tenant, owner).await;
+    let sign_in = sign_in::SignIn::for_test(&storage.tenant, owner, identity)?;
+    let operator = headers[header::COOKIE].to_str().unwrap().to_owned();
+    let host = Host::start_with(home.to_owned(), 8443, provider.clone(), true, Some((storage, sign_in))).await?;
+    Ok((host, operator))
 }
 
 impl Demo {
@@ -102,7 +117,8 @@ impl Demo {
             ca: Some(ca),
         });
         let (issuer, provider, issuer_listener) = issuer::Provider::start().await;
-        let host = open(home.path(), &authority, &provider).await.unwrap();
+        let login = login::Issuer::new().await;
+        let (host, operator) = open(home.path(), &authority, &provider, &login).await.unwrap();
         Self {
             home,
             authority,
@@ -110,6 +126,8 @@ impl Demo {
             issuer,
             vault,
             host,
+            login,
+            operator,
             http,
             listeners: [vault_listener, issuer_listener],
             _bao: (child, files),
@@ -119,9 +137,12 @@ impl Demo {
 
     async fn restart(&mut self) {
         self.host.shutdown().await;
-        self.host = open(self.home.path(), &self.authority, &self.provider)
+        let (host, operator) = open(self.home.path(), &self.authority, &self.provider, &self.login)
             .await
             .expect("the backend starts with a half-removed connection");
+        self.host = host;
+        let previous = std::mem::replace(&mut self.operator, operator);
+        assert_eq!(self.post("session", &previous, "").await.status(), Code::UNAUTHORIZED);
     }
 
     async fn post(&self, path: &str, cookie: &str, form: &str) -> Response {
@@ -140,14 +161,15 @@ impl Demo {
         body(reply).await
     }
 
-    async fn browser(&self, kind: &str, slot: &str) -> String {
-        let reply = self.post(&format!("{kind}/status"), "", &format!("slot={slot}")).await;
+    async fn router_binding(&self) -> String {
+        let reply = self.post("provider/status", &self.operator, "slot=default").await;
         assert_eq!(reply.status(), Code::OK);
         let cookie = reply.headers()[header::SET_COOKIE].to_str().unwrap();
         cookie.split(';').next().unwrap().to_owned()
     }
 
-    async fn connect_chatgpt(&self, cookie: &str, intent: &str) -> String {
+    async fn connect_chatgpt(&self, intent: &str) -> String {
+        let cookie = &self.operator;
         let form = format!("slot=personal&intent={intent}&deployment=trogonai.local");
         let reply = self.post("chatgpt/connect", cookie, &form).await;
         assert_eq!(reply.status(), Code::SEE_OTHER);
@@ -195,32 +217,44 @@ impl Demo {
 #[ignore = "requires Docker, OpenBao and Node"]
 async fn chatgpt_disconnect_finishes_on_retry_after_the_credential_store_fails() {
     let mut demo = Box::pin(Demo::start()).await;
-    let cookie = demo.browser("chatgpt", "personal").await;
-    let mut id = demo.connect_chatgpt(&cookie, "register").await;
+    let ready = Request::post("/ready").body(Body::empty()).unwrap();
+    let metadata = body(demo.host.router().oneshot(ready).await.unwrap()).await;
+    assert_eq!(metadata["issuer"], demo.host.sign_in.as_ref().unwrap().issuer());
+    let mut id = demo.connect_chatgpt("register").await;
     for restart in [false, true] {
         let form = format!("slot=personal&connectionId={id}");
         let destroyed = demo.destroyed();
         demo.break_vault(true);
-        let failed = demo.post("chatgpt/disconnect", &cookie, &form).await;
+        let failed = demo.post("chatgpt/disconnect", &demo.operator, &form).await;
         assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
         if restart {
+            let storage = demo.host.storage.as_ref().unwrap();
+            demo.host.plans[0]
+                .lock()
+                .await
+                .expire_browser(storage, 0)
+                .await
+                .unwrap();
             demo.restart().await;
         }
         // The link stays, and says that only a disconnect can follow.
-        let status = demo.status("chatgpt", &cookie, "personal").await;
+        let status = demo.status("chatgpt", &demo.operator, "personal").await;
         assert_eq!(status["connectionId"], id);
         assert_eq!(status["requiresReconnection"], true);
         // Repeating the failure must not use up the retry.
-        let failed = demo.post("chatgpt/disconnect", &cookie, &form).await;
+        let failed = demo.post("chatgpt/disconnect", &demo.operator, &form).await;
         assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
         assert_eq!(demo.destroyed(), destroyed);
         demo.break_vault(false);
-        let retried = demo.post("chatgpt/disconnect", &cookie, &form).await;
+        let retried = demo.post("chatgpt/disconnect", &demo.operator, &form).await;
         assert_eq!(retried.status(), Code::NO_CONTENT, "restart {restart}");
         assert_eq!(demo.destroyed(), destroyed + 1);
-        assert_eq!(demo.status("chatgpt", &cookie, "personal").await["intent"], "reconnect");
+        assert_eq!(
+            demo.status("chatgpt", &demo.operator, "personal").await["intent"],
+            "reconnect"
+        );
         demo.issuer.allow_reconnect();
-        id = demo.connect_chatgpt(&cookie, "reconnect").await;
+        id = demo.connect_chatgpt("reconnect").await;
     }
     Box::pin(demo.stop()).await;
 }
@@ -229,27 +263,30 @@ async fn chatgpt_disconnect_finishes_on_retry_after_the_credential_store_fails()
 #[ignore = "requires Docker, OpenBao and Node"]
 async fn a_half_disconnected_chatgpt_account_grants_no_access() {
     let demo = Box::pin(Demo::start()).await;
-    let cookie = demo.browser("chatgpt", "personal").await;
-    let id = demo.connect_chatgpt(&cookie, "register").await;
+    let id = demo.connect_chatgpt("register").await;
     let form = format!("slot=personal&connectionId={id}");
     demo.break_vault(true);
-    let failed = demo.post("chatgpt/disconnect", &cookie, &form).await;
+    let failed = demo.post("chatgpt/disconnect", &demo.operator, &form).await;
     assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
     demo.break_vault(false);
-    let models = demo.post("chatgpt/models", &cookie, &form).await;
+    let models = demo.post("chatgpt/models", &demo.operator, &form).await;
     assert_eq!(models.status(), Code::CONFLICT);
     let prompt = format!("{form}&model=gpt-6&prompt=hello");
-    let test = demo.post("chatgpt/test", &cookie, &prompt).await;
+    let test = demo.post("chatgpt/test", &demo.operator, &prompt).await;
     assert_eq!(test.status(), Code::CONFLICT);
     // No model access needed a token, so nothing refreshed it.
     demo.issuer.check(1, 0);
-    let history = demo.post("chatgpt/ledger", &cookie, &form).await;
+    let history = demo.post("chatgpt/ledger", &demo.operator, &form).await;
     assert_eq!(history.status(), Code::OK);
     let events = body(history).await["events"].as_array().unwrap().clone();
     assert!(events.iter().all(|event| event["event"] != "InvocationClaimed"));
-    let other = demo.browser("chatgpt", "personal").await;
-    let refused = demo.post("chatgpt/disconnect", &other, &form).await;
-    assert_eq!(refused.status(), Code::CONFLICT);
+    for op in ["chatgpt/workers", "chatgpt/worker-access"] {
+        assert_eq!(demo.post(op, &demo.operator, &form).await.status(), Code::CONFLICT);
+    }
+    let pin = demo.host.plans[0].lock().await.pin(&demo.host, 0).await;
+    assert!(matches!(pin, Err(Code::CONFLICT)));
+    let refused = demo.post("chatgpt/disconnect", "", &form).await;
+    assert_eq!(refused.status(), Code::UNAUTHORIZED);
     assert_eq!(demo.destroyed(), 0);
     Box::pin(demo.stop()).await;
 }
@@ -258,7 +295,8 @@ async fn a_half_disconnected_chatgpt_account_grants_no_access() {
 #[ignore = "requires Docker, OpenBao and Node"]
 async fn openrouter_disconnect_finishes_on_retry_after_the_credential_store_fails() {
     let mut demo = Box::pin(Demo::start()).await;
-    let cookie = demo.browser("provider", "default").await;
+    let binding = demo.router_binding().await;
+    let mut cookie = format!("{}; {binding}", demo.operator);
     let mut id = demo.connect_openrouter(&cookie).await;
     for restart in [false, true] {
         let form = |status: &Value| {
@@ -272,6 +310,7 @@ async fn openrouter_disconnect_finishes_on_retry_after_the_credential_store_fail
         assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
         if restart {
             demo.restart().await;
+            cookie = format!("{}; {binding}", demo.operator);
         }
         let status = demo.status("provider", &cookie, "default").await;
         assert_eq!(status["state"], "reconnect");

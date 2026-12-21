@@ -84,6 +84,7 @@ Three checks apply, in this order:
 | `local_docker` | `pids_limit` | 1 to 1048576 |
 | `local_docker` | `shm_size_mib` | 1 to 65536 |
 | `e2b` | `auto_pause` | see [Run the E2B worker](./e2b-worker.md) |
+| `virtax` | Boot command, metadata, growth limits, tenant profile | See [Customize a lease](./virtax-worker.md#customize-a-lease) |
 | `vercel` | `persistent` | boolean, see [Run the Vercel Sandbox worker](./vercel-worker.md) |
 
 A Docker lease with native options skips the warm pool, because a pooled
