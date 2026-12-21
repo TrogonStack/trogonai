@@ -32,7 +32,7 @@ use crate::wire::v1::{
 };
 use crate::wire::{
     AcpMethod, ConfigCategory, ConfigChoice, ConfigOption, PermissionOption, PermissionPrompt, ProtocolVersion,
-    SessionSetup, SessionSummary, SlashCommand, StopReason, ToolCallStatus, Update,
+    SessionMethods, SessionSetup, SessionSummary, SlashCommand, StopReason, ToolCallStatus, Update,
 };
 
 mod constants;
@@ -53,6 +53,7 @@ pub(crate) const fn defines(method: AcpMethod) -> bool {
         | AcpMethod::SessionResume
         | AcpMethod::SessionClose
         | AcpMethod::SessionList
+        | AcpMethod::SessionStatus
         | AcpMethod::SessionRemove
         | AcpMethod::SessionPrompt
         | AcpMethod::SessionSetConfigOption
@@ -76,17 +77,22 @@ pub(crate) const fn defines(method: AcpMethod) -> bool {
 /// `auth/login` and `auth/logout` are not offered.
 #[must_use]
 pub fn initialize_response(app_version: &str, image_prompts: bool) -> String {
+    initialize_response_for(app_version, image_prompts, SessionMethods::ALL)
+}
+
+pub(super) fn initialize_response_for(app_version: &str, image_prompts: bool, methods: SessionMethods) -> String {
     format!(
         concat!(
             "{{\"protocolVersion\":{},",
             "\"info\":{{\"name\":\"trogonai\",\"title\":\"trogonai\",\"version\":{}}},",
-            "\"capabilities\":{{\"session\":{{",
+            "\"capabilities\":{{\"session\":{{{}",
             "\"prompt\":{{{}\"embeddedContext\":{{}}}},",
             "\"mcp\":{{\"stdio\":{{}},\"http\":{{}}}}",
             "}}}}}}",
         ),
         ProtocolVersion::V2.number(),
         quoted(app_version),
+        if methods.status { "\"status\":{}," } else { "" },
         if image_prompts { "\"image\":{}," } else { "" },
     )
 }
@@ -186,6 +192,15 @@ pub fn update(update: &Update<'_>) -> String {
 #[must_use]
 pub fn session_update(session_id: &str, update_json: &str) -> String {
     format!("{{\"sessionId\":{},\"update\":{update_json}}}", quoted(session_id))
+}
+
+/// A snapshot of the foreground state, without a previous turn's result.
+#[derive(serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum ForegroundState {
+    Idle,
+    Running,
+    RequiresAction,
 }
 
 /// Where a session's foreground work stands, as the `state_update` a version
