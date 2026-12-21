@@ -153,6 +153,8 @@ pub const WORKER_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Allows Celesto's 90-second deletion confirmation plus worker reply overhead.
 pub const CELESTO_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(100);
+/// Allows 90 seconds to stop and remove the Virtax machine and its disk, plus reply overhead.
+pub const VIRTAX_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(100);
 /// Wait for ordinary lease deletion, including the broker's cleanup and settlement steps.
 pub const LEASE_DELETE_REPLY_TIMEOUT: Duration = Duration::from_secs(110);
 /// How often workers publish a heartbeat unless they have a reason to differ.

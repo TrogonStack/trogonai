@@ -14,6 +14,7 @@ mod signature;
 
 use std::{fmt, sync::Arc};
 
+use tokio::sync::{mpsc, watch};
 use trogon_aauth_verify::{SystemTimeSource, TimeSource};
 use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -35,6 +36,38 @@ use super::journaled_http::AdmittedHttpBinding;
 use super::{AcceptanceAcknowledgement, AdmissionError, AdmittedInvocation, AuthorizedUse};
 use crate::journal::{ClaimInvocation, RelayInvocationKey, RelayJournal};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ResponseMode {
+    Pending,
+    ModelStream,
+    Buffered(tokio::time::Instant),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StreamSender {
+    pub(crate) chunks: mpsc::Sender<Vec<u8>>,
+    pub(crate) mode: watch::Sender<ResponseMode>,
+}
+
+impl StreamSender {
+    pub(crate) fn mark_buffered(&self) {
+        // EOF or a transfer error must not move an earlier classification.
+        self.mode.send_if_modified(|mode| {
+            if *mode != ResponseMode::ModelStream {
+                return false;
+            }
+            *mode = ResponseMode::Buffered(tokio::time::Instant::now());
+            true
+        });
+    }
+}
+
+pub(crate) fn stream_channel(capacity: usize) -> (StreamSender, mpsc::Receiver<Vec<u8>>) {
+    let (chunks, receiver) = mpsc::channel(capacity);
+    let (mode, _) = watch::channel(ResponseMode::Pending);
+    (StreamSender { chunks, mode }, receiver)
+}
+
 /// Transport-neutral view of one inbound relay request.
 ///
 /// `headers` must contain the received end-to-end fields, including the
@@ -46,7 +79,7 @@ pub struct HttpAdmissionRequest<'a> {
     target_uri: &'a str,
     headers: &'a [(String, String)],
     body: &'a [u8],
-    stream: Option<&'a tokio::sync::mpsc::Sender<Vec<u8>>>,
+    stream: Option<&'a StreamSender>,
 }
 
 impl fmt::Debug for HttpAdmissionRequest<'_> {
@@ -71,12 +104,12 @@ impl<'a> HttpAdmissionRequest<'a> {
         }
     }
 
-    pub(crate) fn with_stream_sender(mut self, sender: &'a tokio::sync::mpsc::Sender<Vec<u8>>) -> Self {
+    pub(crate) fn with_stream_sender(mut self, sender: &'a StreamSender) -> Self {
         self.stream = Some(sender);
         self
     }
 
-    pub(crate) fn stream_sender(&self) -> Option<&'a tokio::sync::mpsc::Sender<Vec<u8>>> {
+    pub(crate) fn stream_sender(&self) -> Option<&'a StreamSender> {
         self.stream
     }
 

@@ -67,8 +67,8 @@ impl TerminalHistory {
             let Ok(reset) = serde_json::to_value(TerminalOutput::Resync { from_seq: from }) else {
                 return batch;
             };
-            batch.push(reset);
             *reset_seen = Some(from);
+            batch.push(reset);
             *cursor = from;
         }
         for (seq, frame) in &self.frames {

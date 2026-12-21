@@ -39,11 +39,55 @@ try {
 
 Always release the lease in a `finally`. A lease that is not deleted keeps running until its timeout.
 
+## Virtax leases
+
+Pass `providerPref: ['virtax']` and the worker's configured OCI image. The VM boots with the image entrypoint by default. Use a whole number of vCPUs and a memory size within the worker limits. This example assumes the tenant can use native passthrough and the worker serves BusyBox.
+
+```ts
+const vm = await Sandbox.create(client, {
+  tenant,
+  providerPref: ['virtax'],
+  image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/busybox', tag: '1.37' } },
+  vcpus: 1,
+  memoryMib: 512,
+  snapshots: true,
+  requiredCapabilities: { needs_suspend: 'memory' },
+  persistent: false,
+  native: { virtax: { command: ['/bin/sleep'], args: ['240'], when_it_ends: 'stop' } },
+});
+try {
+  await vm.writeFiles([{ path: '/tmp/message', content: 'hello' }]);
+  const result = await vm.runCommand({ cmd: '/bin/cat', args: ['message'], cwd: '/tmp' });
+  result.throwIfFailed();
+  await vm.pause();
+  await vm.resume();
+  await vm.suspend({ level: 'memory' });
+  await vm.wake();
+} finally {
+  await vm.delete();
+}
+```
+
+Omit `native` for a standard lease. The exported `VirtaxNativeOptions` type and `virtaxNativeOptionsSchema` describe the fields available to authorized tenants.
+
+| Option                                  | Meaning                                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`, `args`                       | Boot command and argument arrays. Use `spec.user`, `spec.working_dir` and `spec.env` to configure its user, absolute working directory and environment.     |
+| `stop_signal`, `when_it_ends`           | Stop signal name and exit policy. Choose `stop`, `restart` or `restart-on-failure`.                                                                         |
+| `name`, `labels`, `tags`                | Machine name, string map and string array. The broker lease itself must be unnamed.                                                                         |
+| `disk_name`, `disk_labels`, `disk_tags` | Disk metadata in the same formats. Both label maps reserve `trogon-attempt` for cleanup.                                                                    |
+| `most_cpus`, `most_memory_mib`          | Growth ceilings within worker limits. Memory can grow in 128 MiB increments from boot memory.                                                               |
+| `profile`                               | Worker-approved resources for this tenant. Networking defaults to `deny-all`. A profile with network interfaces also requires `networkPolicy: 'allow-all'`. |
+
+The broker requires capture permission for suspension because memory may contain sensitive data. Set `snapshots: false` when suspension is unnecessary. Pause and resume still work with captures disabled.
+
+Use buffered foreground commands. For file operations, use `writeFiles`, `readFile` and `client.fileOp` with the VM user. The worker supports list, stat, range reads, checksums, remove, rename, mkdir with parents and whole-file writes with truncation and parent creation. Chunked append, file user overrides, broker snapshots and disk-level suspension are unavailable.
+
 ## Scope, cancellation and defaults
 
 - Use `try/finally` to release a lease on native Node 22. `sandbox[Symbol.asyncDispose]()` stops a named sandbox and deletes an unnamed one; repeated disposal does nothing, and a failed release can be retried. The `await using` syntax requires a newer runtime or a compiler that transforms explicit resource management; Node 22's native TypeScript loader does not parse it.
 - `runCommand({ signal })` requires advertised `command_cancellation`. Providers also advertising `command_launch_cancellation` retain a launch reference before dispatch, so abort can be reconciled even when the start reply is lost. Named signal requests require both capabilities and preserve reused or unknown executions. A foreground call obtains an early detached execution identity and waits for its result. Unsupported or unknown capability is refused before launch. An already aborted signal sends nothing.
-- Commands run with `CI=1`, `DEBIAN_FRONTEND=noninteractive`, `GIT_TERMINAL_PROMPT=0` and `PAGER=cat` merged under your `env`, so tools that prompt fail or proceed instead of hanging. Your `env` wins per variable; pass `nonInteractive: false` to send exactly your `env`. Runs with `stdin: 'interactive'` get no defaults. The list is exported as `NON_INTERACTIVE_ENV`.
+- Commands run with `CI=1`, `DEBIAN_FRONTEND=noninteractive`, `GIT_TERMINAL_PROMPT=0` and `PAGER=cat` merged under your `env`, so tools that prompt fail or proceed instead of hanging. Your `env` wins per variable; pass `nonInteractive: false` to send exactly your `env`. Runs with `stdin: 'interactive'` get no defaults. Virtax requires `nonInteractive: true` to opt into these variables. The list is exported as `NON_INTERACTIVE_ENV`.
 - `Sandbox.create` takes typed `ports` (sent as `exposed_ports`) and `secrets` (sent as `secret_bindings`), validated before any lease is requested.
 - Error messages and causes are scrubbed of URL credentials, bearer tokens, `token=`-style query parameters, API-key and authorization headers and JSON secret fields. `scrubSecrets` is exported. This is a best-effort filter over known shapes, so do not rely on it to make arbitrary text safe to share.
 
@@ -121,7 +165,7 @@ Retire a provider-native receipt with `Sandbox.deleteNativeSnapshot(client, rece
 
 `preview(port)` returns the signed root URL for the exposed application. Resolve a relative application path with `new URL('settings', preview.url)` to retain its signed gateway prefix. `preview(port, { waitMs })` waits for the port to answer HTTP; `startServer({ path })` provides a separate guest-side HTTP path check.
 
-`requestTimeoutMs` on the client options sets a deadline for every request, 10 s by default (`DEFAULT_REQUEST_TIMEOUT_MS`) to match the Rust client. A request with no reply by then rejects with `TimeoutError`, whose outcome is unknown: the gateway may still apply it. A command's `timeoutSeconds` (60 s when unset) and a long poll's `waitMs` are added on top, so they are not cut short. So are the gateway's own waits for the slow verbs when no `timeoutSeconds` is passed: 30 s for `lease`, `fork`, pause, resume and snapshot, 300 s for `waitReleased`, 30 s for `waitSandboxReady`. Raise `requestTimeoutMs` for a gateway that is slow to answer everything else.
+`requestTimeoutMs` on the client options sets a deadline for every request, 10 s by default (`DEFAULT_REQUEST_TIMEOUT_MS`) to match the Rust client. A request with no reply by then rejects with `TimeoutError`, whose outcome is unknown: the gateway may still apply it. A command's `timeoutSeconds` (60 s when unset) and a long poll's `waitMs` are added on top, so they are not cut short. So are the gateway's own waits for the slow verbs when no `timeoutSeconds` is passed: 30 s for ordinary leases, forks, pause, resume, suspend, wake, snapshot, whole-file transfers and `waitSandboxReady`, 60 s for structured file operations, and 300 s for `waitReleased`. Virtax leases and Darwin guest leases request a 600 s cold boot timeout by default. Raise `requestTimeoutMs` for a gateway that is slow to answer everything else.
 
 The file transfer helpers (`uploadFile`, `downloadFile`, `uploadDir`, `downloadDir` and their verified forms) take a `signal` and stop between chunks when it aborts, rejecting with the signal's reason. A verified upload resumes from the bytes already written on the next call. `uploadFileStream` and `downloadFileStream` take or yield the file as a stream of byte pieces and hash it incrementally, so a file larger than memory never has to be held whole; they start at byte 0 instead of resuming, and a digest mismatch throws from the end of the stream. A read reply carries no digest, so pass `verifyPages: true` to `downloadFileStream` to check each page against a ranged checksum before it is yielded, at one extra round trip per page.
 

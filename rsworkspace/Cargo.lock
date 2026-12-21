@@ -13660,6 +13660,7 @@ dependencies = [
  "trogon-sandbox-substrate-worker",
  "trogon-sandbox-v8-wasm-worker",
  "trogon-sandbox-vercel-worker",
+ "trogon-sandbox-virtax-worker",
  "trogon-sandbox-volumes",
  "trogon-sandbox-wasmcloud-worker",
 ]
@@ -14966,6 +14967,51 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "trogon-sandbox-virtax-control"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "http-body-util",
+ "prost 0.14.6",
+ "prost-reflect",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
+ "trogon-std",
+ "virtax-client",
+]
+
+[[package]]
+name = "trogon-sandbox-virtax-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "clap",
+ "futures",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-observability",
+ "trogon-sandbox-protocol",
+ "trogon-std",
+ "url",
 ]
 
 [[package]]
@@ -17579,6 +17625,75 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "virtax-client"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f3b87d1f7c41df976c78e905d88b2bb462784ea9addd5ac4f0f6a4d3ec1b0d9"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "http-body",
+ "http-body-util",
+ "prost 0.14.6",
+ "prost-reflect",
+ "prost-types 0.14.6",
+ "protox",
+ "rustls",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tonic",
+ "tracing",
+ "virtax-cluster-proto",
+ "virtax-control-api",
+]
+
+[[package]]
+name = "virtax-cluster-proto"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66539dac649539effbe866bf2eb74006728b297310e4053469f2b851389d3158"
+dependencies = [
+ "prost 0.14.6",
+ "prost-types 0.14.6",
+ "protox",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "virtax-machine",
+]
+
+[[package]]
+name = "virtax-control-api"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff4615993818dd06d265bd0bbed0e80d5da3211d9ae4a09c0b7830ecfb8fe9a2"
+dependencies = [
+ "prost 0.14.6",
+ "prost-types 0.14.6",
+ "protox",
+ "thiserror 2.0.21",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "virtax-cluster-proto",
+ "virtax-machine",
+]
+
+[[package]]
+name = "virtax-machine"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60d40b2867de175940c612dfd021bcacfe2d0ffdeb09cdd6c3560f76129f1465"
+dependencies = [
+ "prost 0.14.6",
+ "prost-types 0.14.6",
+ "protox",
+ "thiserror 2.0.21",
+ "tonic-prost-build",
+]
 
 [[package]]
 name = "vmm-sys-util"
