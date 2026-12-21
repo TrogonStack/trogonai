@@ -9,8 +9,8 @@ use trogon_sandbox_contract::{
     LeaseId, ServiceAccountId, TenantId, TerminalError, TerminalId, TerminalOp, TerminalResponse,
 };
 
-use crate::constants::{DETACHED_TTL, MAX_PERSISTENT, TERMINAL_CLEANUP_TIMEOUT};
-use crate::terminal_claim::{Claim, RENEW};
+use crate::constants::{DETACHED_TTL, MAX_PERSISTENT, TERMINAL_CLAIM_RENEW, TERMINAL_CLEANUP_TIMEOUT};
+use crate::terminal_claim::Claim;
 use crate::terminal_close_state::TerminalCloseState;
 use crate::terminal_history::TerminalHistory;
 use crate::{DispatchError, EventSender, SandboxBackend, SessionRecord, TerminalSubscription};
@@ -168,7 +168,7 @@ impl TerminalDirectory {
         let backend = ctx.backend.clone();
         let key = ctx.session.api_key.clone();
         tokio::spawn(async move {
-            let mut renew = tokio::time::interval(RENEW);
+            let mut renew = tokio::time::interval(TERMINAL_CLAIM_RENEW);
             renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 let state = *deadline.borrow_and_update();
@@ -192,7 +192,7 @@ impl TerminalDirectory {
                     },
                     _ = renew.tick(), if claim.is_some() => {
                         if let Some(current) = claim.as_mut() {
-                            let renewal = tokio::time::timeout(RENEW, current.renew(expiry)).await;
+                            let renewal = tokio::time::timeout(TERMINAL_CLAIM_RENEW, current.renew(expiry)).await;
                             if !matches!(renewal, Ok(Ok(()))) {
                                 held_until.store(0, Ordering::Release);
                                 stop.cancel();
