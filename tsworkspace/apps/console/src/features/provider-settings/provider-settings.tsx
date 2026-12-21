@@ -1,10 +1,11 @@
 import { BirdIcon, CheckIcon, CopyIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIcon, SearchIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { ConsoleSignOut, useConsoleSignOut } from '@/components/console-session';
 import { PageHeader } from '@/components/page-header';
 import { ProviderAvatar } from '@/components/provider-avatar';
 import { ThemeProvider } from '@/components/theme-provider';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -212,60 +213,78 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
   );
 }
 
-export default function ProviderSettings() {
-  if (!document.head.querySelector('meta[name="trogonai-local-oauth"][content="openrouter"]')) {
-    return <HostedSettings />;
-  }
-  return <LocalSettings />;
-}
+type HostedSettingsProps = { expectedSession?: PublicAuthConfig['spec']['session']['kind'] };
 
-function LocalSettings() {
-  const [expanded, setExpanded] = useState(() => !!returnedAccountSlot());
+export default function ProviderSettings(props: { local: true } | ({ local?: false } & HostedSettingsProps)) {
+  if (!props.local) return <HostedSettings expectedSession={props.expectedSession} />;
   return (
     <ThemeProvider>
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
         <PageHeader
-          eyebrow="TrogonAI Console · Local test"
-          title="Provider settings"
-          description="Connect an account on this computer and verify access with your provider."
+          eyebrow="TrogonAI Console · Local"
+          title="LLM Gateway"
+          description="Manage provider connections, worker access and request history."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <a href="/gateway" className={buttonVariants({ variant: 'outline' })}>
+                Gateway dashboard
+              </a>
+              <a href="/projects" className={buttonVariants({ variant: 'outline' })}>
+                Dashboard (sample data)
+              </a>
+              <ConsoleSignOut />
+            </div>
+          }
         />
-        <ChatGPTConnection />
-        <div className="flex flex-col gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            className="self-start"
-            aria-expanded={expanded}
-            aria-controls="local-openrouter"
-            onClick={() => setExpanded(!expanded)}
-          >
-            <ProviderAvatar providerId="openrouter" size="sm" />{' '}
-            {expanded ? 'Hide OpenRouter' : 'Check OpenRouter access'}
-          </Button>
-          <div id="local-openrouter" hidden={!expanded}>
-            {expanded && (
-              <div className="flex flex-col gap-3">
-                <PersonalConnection local />
-                <p className="text-muted-foreground text-sm">
-                  The local backend keeps your key for up to one hour while it runs. Disconnect ends local access.
-                  Revoke the key in{' '}
-                  <a className="underline" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
-                    OpenRouter key settings
-                  </a>
-                  .
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
+        <LocalAccounts />
       </main>
     </ThemeProvider>
   );
 }
 
-function HostedSettings() {
+function LocalAccounts() {
+  const [expanded, setExpanded] = useState(() => !!returnedAccountSlot());
+  return (
+    <>
+      <ChatGPTConnection />
+      <div className="flex flex-col gap-3">
+        <Button
+          type="button"
+          variant="outline"
+          className="self-start"
+          aria-expanded={expanded}
+          aria-controls="local-openrouter"
+          onClick={() => setExpanded(!expanded)}
+        >
+          <ProviderAvatar providerId="openrouter" size="sm" />{' '}
+          {expanded ? 'Hide OpenRouter' : 'Check OpenRouter access'}
+        </Button>
+        <div id="local-openrouter" hidden={!expanded}>
+          {expanded && (
+            <div className="flex flex-col gap-3">
+              <PersonalConnection local />
+              <p className="text-muted-foreground text-sm">
+                The local backend keeps your key for up to one hour while it runs. Disconnect ends local access. Revoke
+                the key in{' '}
+                <a className="underline" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
+                  OpenRouter key settings
+                </a>
+                .
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function HostedSettings({ expectedSession }: HostedSettingsProps) {
   const auth = usePublicAuthConfig();
   if (auth.kind !== 'loaded') return <AuthenticationStatus state={auth.kind} />;
+  if (expectedSession && auth.config.spec.session.kind !== expectedSession) {
+    return <AuthenticationStatus state="error" />;
+  }
   const method = auth.config.spec.methods[0];
   return method.kind === 'trusted-proxy' ? (
     <ProxySettings config={auth.config} issuer={method.spec.token.spec.issuer} />
@@ -311,6 +330,7 @@ function AuthenticationStatus({ state }: { state: 'loading' | 'error' | 'unavail
 function DirectorySettings({ config, session }: { config: PublicAuthConfig; session?: VerifiedSession }) {
   const identity = session?.identity;
   const directory = useDirectory(identity?.sessionTag);
+  const sessionLogout = useConsoleSignOut();
   const { state, signedOut, clear, logout, requireSignIn } = directory;
   const signingOut = state.kind === 'signing-out';
   useEffect(() => {
@@ -342,12 +362,12 @@ function DirectorySettings({ config, session }: { config: PublicAuthConfig; sess
               {!signingOut ? (
                 <form action="/auth/login" method="post" onSubmit={directory.startSignIn}>
                   <Button type="submit" variant="outline">
-                    {directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
+                    {sessionLogout || directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
                   </Button>
                 </form>
               ) : null}
               {!signedOut ? (
-                <Button type="button" variant="ghost" disabled={signingOut} onClick={logout}>
+                <Button type="button" variant="ghost" disabled={signingOut} onClick={sessionLogout ?? logout}>
                   <LogOutIcon /> {signingOut ? 'Signing out…' : 'Sign out'}
                 </Button>
               ) : null}
