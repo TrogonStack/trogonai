@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use support::*;
 use trogon_sandbox_contract::{
-    CommandEnv, KillCommandResponse, LeaseId, OutputRetention, RestartCommandResponse, StdinChunk, StdinEof, StdinMode,
-    StdinSeq, StopCommandResponse, StopSignal, UnixSignal, WriteStdinResponse,
+    CommandEnv, KillCommandResponse, LeaseError, LeaseId, OutputRetention, RestartCommandResponse, StdinChunk,
+    StdinEof, StdinMode, StdinSeq, StopCommandResponse, StopSignal, UnixSignal, WriteStdinResponse,
 };
 use trogon_sandbox_k8s_worker::{CommandBuilder, PollOutcome};
 use trogon_sandbox_protocol::Provider;
@@ -416,6 +416,134 @@ async fn a_finished_exec_with_a_surviving_descendant_cannot_claim_a_term_stop() 
             signal: StopSignal::Kill
         })
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_foreign_lease_cannot_erase_a_tracked_family() -> TestResult {
+    let world = World::start().await?;
+    let owner = lease_id("lease-family-owner");
+    let other = lease_id("lease-family-other");
+    world.provider.lease(&lease_request()?, &owner).await?;
+    world.provider.lease(&lease_request()?, &other).await?;
+    world.cluster.script(ExecScript::new(" TERM").stdout(b"42 1234"));
+    world.cluster.script(ExecScript::new(" KILL").releases());
+    world.cluster.script(ExecScript::new("run-held").hold());
+    let execution = started(
+        &world,
+        &owner,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    assert_eq!(
+        world
+            .provider
+            .kill_command_for_lease(&owner, &execution, UnixSignal::Term)
+            .await,
+        Some(KillCommandResponse::Signaled)
+    );
+    world.cluster.release();
+    let _ = finished(&world, &owner, &execution).await?;
+    // Another lease's kill of the same execution id answers not found and
+    // must not forget the survivors the owner's TERM scan tracked.
+    assert_eq!(
+        world
+            .provider
+            .kill_command_for_lease(&other, &execution, UnixSignal::Kill)
+            .await,
+        Some(KillCommandResponse::NotFound)
+    );
+    let kill = world
+        .provider
+        .kill_command_for_lease(&owner, &execution, UnixSignal::Kill)
+        .await;
+    assert_eq!(
+        kill,
+        Some(KillCommandResponse::Signaled),
+        "the owning lease's kill must still reach its tracked survivor"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unconfirmed_kill_scan_without_survivors_keeps_the_tracked_family() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-kept-family");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    // The TERM scan tracks a survivor; the kill scan is interrupted (exit 3,
+    // no survivor list) and must not forget it.
+    world.cluster.script(ExecScript::new(" TERM").stdout(b"42 1234"));
+    world.cluster.script(ExecScript::new(" KILL").exit(3));
+    world.cluster.script(ExecScript::new("run-held").hold());
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    assert_eq!(
+        world
+            .provider
+            .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
+            .await,
+        Some(KillCommandResponse::Signaled)
+    );
+    world.cluster.release();
+    let _ = finished(&world, &lease, &execution).await?;
+    for _ in 0..2 {
+        let kill = world
+            .provider
+            .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+            .await;
+        assert!(
+            matches!(kill, Some(KillCommandResponse::Denied(LeaseError::Backend { .. }))),
+            "an interrupted kill scan must stay unconfirmed, not already completed: {kill:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_kill_scan_with_tracked_survivors_stays_unconfirmed() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-failed-scan");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    // The TERM scan tracks a survivor; the kill scan's API call fails, which
+    // cannot confirm the survivor gone.
+    world.cluster.script(ExecScript::new(" TERM").stdout(b"42 1234"));
+    world.cluster.script(ExecScript::new(" KILL").refuse(503));
+    world.cluster.script(ExecScript::new("run-held").hold());
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    assert_eq!(
+        world
+            .provider
+            .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
+            .await,
+        Some(KillCommandResponse::Signaled)
+    );
+    let kill = world
+        .provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    assert!(
+        matches!(kill, Some(KillCommandResponse::Denied(LeaseError::Backend { .. }))),
+        "a failed scan must not claim completion while survivors are tracked: {kill:?}"
+    );
+    world.cluster.release();
     Ok(())
 }
 

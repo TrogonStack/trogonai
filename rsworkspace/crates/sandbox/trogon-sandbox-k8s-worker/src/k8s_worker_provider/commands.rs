@@ -144,9 +144,16 @@ impl K8sWorkerProvider {
     }
 
     /// Records the live family `execution_id`'s last scan saw, or forgets it
-    /// when nothing remains alive.
+    /// when nothing remains alive. A call from another lease never mutates
+    /// the owning lease's family.
     async fn record_tracked_family(&self, lease_id: &LeaseId, execution_id: &str, members: Vec<ProcessIdentity>) {
         let mut tracked = self.tracked_families.lock().await;
+        if tracked
+            .get(execution_id)
+            .is_some_and(|family| family.lease_id != *lease_id)
+        {
+            return;
+        }
         if members.is_empty() {
             tracked.remove(execution_id);
         } else {
@@ -214,7 +221,11 @@ impl K8sWorkerProvider {
                             SignalOutcome::Signaled
                         }
                         MarkerSignalOutcome::Survivors(alive) => {
-                            *tracked = alive;
+                            // An unconfirmed scan that named nothing cannot
+                            // vouch that the tracked survivors are gone.
+                            if !alive.is_empty() {
+                                *tracked = alive;
+                            }
                             SignalOutcome::Unconfirmed
                         }
                         MarkerSignalOutcome::NoMatch => {
@@ -241,11 +252,20 @@ impl K8sWorkerProvider {
                     return Some(SignalOutcome::Signaled);
                 }
                 MarkerSignalOutcome::Survivors(alive) => {
-                    *tracked = alive;
+                    // An unconfirmed scan that named nothing cannot vouch
+                    // that the tracked survivors are gone.
+                    if !alive.is_empty() {
+                        *tracked = alive;
+                    }
                     return Some(SignalOutcome::Unconfirmed);
                 }
                 MarkerSignalOutcome::NoMatch => *tracked = Vec::new(),
-                MarkerSignalOutcome::Failed => {}
+                MarkerSignalOutcome::Failed => {
+                    // A failed scan cannot confirm tracked survivors gone.
+                    if !tracked.is_empty() {
+                        return Some(SignalOutcome::Unconfirmed);
+                    }
+                }
             }
             match self.executions.status(lease_id, execution_id).await {
                 ExecutionStatus::Finished => return Some(SignalOutcome::AlreadyCompleted),
@@ -369,7 +389,11 @@ impl K8sWorkerProvider {
                 SignalOutcome::AlreadyCompleted
             }
             MarkerSignalOutcome::Survivors(alive) => {
-                tracked = alive;
+                // An unconfirmed scan that named nothing cannot vouch that
+                // the tracked survivors are gone.
+                if !alive.is_empty() {
+                    tracked = alive;
+                }
                 SignalOutcome::Unconfirmed
             }
             MarkerSignalOutcome::Failed => SignalOutcome::Unconfirmed,
