@@ -32,6 +32,7 @@ fn about_to_start() -> Value {
 struct Engine {
     lifeline: Value,
     older_than_the_prune_age: bool,
+    another_prune_runs: bool,
     containers: Vec<&'static str>,
 }
 
@@ -53,6 +54,9 @@ impl Engine {
                 (204, Value::Null)
             }
             "POST" if path.ends_with("/containers/prune") => {
+                if self.another_prune_runs {
+                    return (409, json!({"message": "a prune operation is already running"}));
+                }
                 let spared = target.contains("until") && !self.older_than_the_prune_age;
                 if !spared && self.containers.contains(&TIED_ID) {
                     let message = format!("container {LIFELINE_ID} has dependent containers: {TIED_ID}");
@@ -73,11 +77,17 @@ async fn left_by_a_reclaim(
     state: Value,
     older_than_the_prune_age: bool,
 ) -> (Result<(), DockerError>, Vec<&'static str>) {
-    let engine = Arc::new(Mutex::new(Engine {
+    left_by_a_reclaim_from(Engine {
         lifeline: state,
         older_than_the_prune_age,
+        another_prune_runs: false,
         containers: vec![LIFELINE_ID, TIED_ID],
-    }));
+    })
+    .await
+}
+
+async fn left_by_a_reclaim_from(engine: Engine) -> (Result<(), DockerError>, Vec<&'static str>) {
+    let engine = Arc::new(Mutex::new(engine));
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let served = engine.clone();
@@ -120,4 +130,17 @@ async fn a_lifeline_that_is_about_to_start_is_kept_with_the_containers_tied_to_i
     let (outcome, left) = left_by_a_reclaim(about_to_start(), false).await;
     outcome.expect("reclaim");
     assert_eq!(left, [LIFELINE_ID, TIED_ID]);
+}
+
+#[tokio::test]
+async fn a_reclaim_leaves_the_lifelines_to_the_next_one_while_another_prune_runs() {
+    let (outcome, left) = left_by_a_reclaim_from(Engine {
+        lifeline: reset_by_a_reboot(),
+        older_than_the_prune_age: true,
+        another_prune_runs: true,
+        containers: vec![LIFELINE_ID, TIED_ID],
+    })
+    .await;
+    outcome.expect("reclaim");
+    assert_eq!(left, [LIFELINE_ID]);
 }
