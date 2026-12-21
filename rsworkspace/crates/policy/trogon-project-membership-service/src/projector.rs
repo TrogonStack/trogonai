@@ -17,13 +17,8 @@ use trogon_project_membership_domain::{PrincipalId, ProjectId, ProjectRole};
 use trogonai_proto::project_memberships::{ProjectMembershipEventCase, v1alpha1};
 
 use crate::constants::{PROJECTOR_CHECKPOINT_KEY, PROJECTOR_NAME};
-use crate::subjects::hex;
 
-/// The bucket key of one membership: the hex of the project, a dot, the hex of
-/// the principal.
-pub fn membership_key(project_id: &ProjectId, principal: &PrincipalId) -> String {
-    format!("{}.{}", hex(project_id.as_str()), hex(principal.as_str()))
-}
+pub use trogon_project_membership_domain::membership_key;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckpointError {

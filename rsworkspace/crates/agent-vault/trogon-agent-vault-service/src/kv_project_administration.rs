@@ -44,17 +44,7 @@ impl KvProjectAdministration {
 
 /// The bucket key of one membership.
 pub fn membership_key(project_id: &ProjectId, principal: &PrincipalId) -> String {
-    format!("{}.{}", hex(project_id.as_str()), hex(principal.as_str()))
-}
-
-fn hex(value: &str) -> String {
-    use std::fmt::Write as _;
-    value
-        .bytes()
-        .fold(String::with_capacity(value.len() * 2), |mut out, byte| {
-            let _ = write!(out, "{byte:02x}");
-            out
-        })
+    trogon_project_membership_domain::membership_key_for(project_id.as_str(), principal.as_str())
 }
 
 fn unavailable(error: impl std::fmt::Display) -> PortError {

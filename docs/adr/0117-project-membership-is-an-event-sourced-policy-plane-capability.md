@@ -70,5 +70,34 @@ ADR 0069 (draft) would record the actor in the event envelope instead.
   may. `grant` and `revoke` subcommands send the same request path as the
   acting administrator (`--acting-administrator`), whose subject the
   credentials must likewise be allowed to publish under. No secret is printed.
-- The connector control `RoleReader` is a synchronous, tenant-scoped seam over
-  admin actions and does not map onto this bucket cleanly. It stays open work.
+- The Connector control `RoleReader` is a synchronous, tenant-scoped seam. It
+  is served from a snapshot (see "Connector control" below).
+
+## Connector control
+
+`trogon-connector-control` reads this bucket through `KvProjectRoleReader`.
+Its grant model has platform grants (`PlatformOperator`, `CatalogMaintainer`)
+and tenant-and-project grants (`ProjectAdmin`, `ProjectAccess`), while the
+bucket knows only a project and a principal. The mapping is deliberately
+narrow, and fails closed:
+
+- `administrator` gives `ProjectAdmin` and `ProjectAccess`; `member` gives
+  `ProjectAccess`. A missing entry, a deleted key, or a value that is not
+  exactly one of the two role texts gives no grant.
+- Only the project named by the action's parent is consulted. The grant names
+  the tenant of the caller's namespace. The bucket carries no tenant, so
+  tenant ownership still comes from the project fact that the live authority
+  checks before it reads roles: a membership cannot reach a project of another
+  tenant.
+- Platform and catalog grants are never derived from project roles.
+- The principal is the subject-form principal id of the acting person, so the
+  `--administrator` and grant targets must use that form.
+- The reader is synchronous, so a background task refreshes a snapshot (default
+  every 1s) and the reader answers `Unavailable` when the snapshot is older
+  than its maximum age (default 5s) or was never loaded. A revocation takes
+  effect within one refresh, and an unreachable bucket stops granting within
+  the maximum age.
+
+The key encoding, bucket name and value parsing live in
+`trogon-project-membership-domain` and are shared by the projector, the vault
+adapter and this reader.

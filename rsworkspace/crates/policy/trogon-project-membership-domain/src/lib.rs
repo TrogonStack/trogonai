@@ -7,11 +7,13 @@
 //! grants or revokes, and a project always keeps one administrator.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+mod bucket;
 mod commands;
 mod ids;
 mod role;
 mod state;
 
+pub use bucket::{PROJECT_MEMBERSHIP_BUCKET, hex_token, membership_key, membership_key_for};
 pub use commands::{
     EstablishProjectMembership, EstablishProjectMembershipError, GrantProjectRole, GrantProjectRoleError,
     RevokeProjectRole, RevokeProjectRoleError,

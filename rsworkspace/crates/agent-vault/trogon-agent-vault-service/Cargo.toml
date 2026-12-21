@@ -47,6 +47,7 @@ trogon-decider-nats-server = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-project-membership-domain = { workspace = true }
 trogon-secret-store = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 trogonai-proto = { workspace = true, features = ["decider", "agent-vault"] }
@@ -59,7 +60,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-agent-vault-service = { path = ".", features = ["fake-processors"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
-trogon-project-membership-domain = { workspace = true }
 trogon-project-membership-service = { workspace = true }
 trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogonai-proto = { workspace = true, features = ["decider", "agent-vault", "project-memberships"] }

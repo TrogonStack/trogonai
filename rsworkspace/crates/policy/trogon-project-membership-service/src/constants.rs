@@ -21,7 +21,7 @@ pub const SNAPSHOT_BUCKET: &str = "PROJECT_MEMBERSHIP_SNAPSHOTS";
 /// `{hex(project)}.{hex(principal)}` to the role text, put on a grant and
 /// deleted on a revoke. Both services name it by this literal; the end-to-end
 /// test in the vault service keeps them equal.
-pub const PROJECT_MEMBERSHIP_BUCKET: &str = "PROJECT_MEMBERSHIPS";
+pub use trogon_project_membership_domain::PROJECT_MEMBERSHIP_BUCKET;
 /// Key-value bucket that holds the projector's checkpoint.
 pub const PROJECTOR_CHECKPOINT_BUCKET: &str = "PROJECT_MEMBERSHIP_CHECKPOINTS";
 /// The one key of [`PROJECTOR_CHECKPOINT_BUCKET`].

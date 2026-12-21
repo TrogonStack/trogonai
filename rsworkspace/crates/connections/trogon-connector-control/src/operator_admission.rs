@@ -515,7 +515,7 @@ where
     }
 }
 
-enum ParentScope {
+pub(crate) enum ParentScope {
     Platform,
     Project { tenant: String, project: String },
 }
@@ -539,7 +539,7 @@ fn live_admission(context: &AdminContext, facts: &AdmissionFacts) -> bool {
     }
 }
 
-fn parent_scope(context: &AdminContext, action: AdminAction, parent: &AdminParent) -> Option<ParentScope> {
+pub(crate) fn parent_scope(context: &AdminContext, action: AdminAction, parent: &AdminParent) -> Option<ParentScope> {
     match parent {
         AdminParent::Catalog(parent) => {
             if !matches!(context.namespace, AdminNamespace::Platform) {
