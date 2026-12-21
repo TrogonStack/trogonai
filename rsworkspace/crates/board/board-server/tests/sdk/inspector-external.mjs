@@ -9,7 +9,7 @@ async function verify() {
   const mount = process.env.BOARD_VERCEL_MOUNT;
   assert.ok(mount, "fixture requires its same-board compatibility mount");
   assert.ok(process.env.BOARD_MACHINE_TOKEN, "fixture requires its verified connector workload");
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const ownerHeaders = {Authorization: "Bearer " + process.env.BOARD_TOKEN, "Content-Type": "application/json"};
   const machineHeaders = {Authorization: "Bearer " + process.env.BOARD_MACHINE_TOKEN, "Content-Type": "application/json"};
   const mutate = async action => {

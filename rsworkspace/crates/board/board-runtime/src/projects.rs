@@ -154,6 +154,10 @@ impl Store {
         viewer: &Caller,
         project_id: &str,
     ) -> Result<(Project, Rights)> {
+        ensure!(
+            board_domain::project::valid_project_id(project_id),
+            ProjectError::Invalid("project id")
+        );
         let project = self
             .project_state()
             .await?
@@ -269,7 +273,7 @@ impl Store {
                 );
                 id
             }
-            None => format!("bpr-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+            None => format!("bpr_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
         };
         let create = CreateProject {
             home_board_id: request.home_board_id,

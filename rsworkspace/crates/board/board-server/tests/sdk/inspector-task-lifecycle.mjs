@@ -7,7 +7,7 @@ const { chromium } = await loadPlaywright();
 async function verify() {
   const endpoint = process.env.BOARD_ENDPOINT;
   const board = process.env.BOARD_ID;
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const ownerToken = process.env.BOARD_TOKEN;
   const observerToken = process.env.BOARD_OBSERVER_TOKEN;
 
@@ -41,7 +41,7 @@ async function verify() {
     create: {post: {channel: "task-lifecycle", content: {markdown: "Inspector lifecycle fixture."}}},
   });
   const path = "/threads/" + created.threadId;
-  const mutation = path + "/task:change";
+  const mutation = "/tasks/" + created.taskId + ":change";
   const destination = endpoint + "/board/inspect?" + new URLSearchParams({board, view: "tasks", thread: created.threadId});
   const browser = await chromium.launch({headless: true, executablePath: process.env.BOARD_TEST_CHROMIUM});
 

@@ -26,7 +26,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-        let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
         owner
             .mutate_board(api::MutateBoardRequest {
@@ -152,7 +152,10 @@ async fn insights_are_available_through_sdk_and_rest_with_permission_filtering()
     assert!(visible.issues.iter().all(|issue| issue.title != "Private completion"));
 
     let rest: Value = reqwest::Client::new()
-        .get(format!("{}/v1/boards/{}/insights", fixture.endpoint, fixture.board))
+        .get(format!(
+            "{}/v1alpha1/boards/{}/insights",
+            fixture.endpoint, fixture.board
+        ))
         .query(&[("startDate", "2020-01-01"), ("endDate", "2999-01-01")])
         .bearer_auth(&fixture.auth.owner)
         .send()

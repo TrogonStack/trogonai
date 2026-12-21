@@ -4,7 +4,7 @@ use super::*;
 
 fn create_intent() -> ProjectIntent {
     ProjectIntent::Create(CreateProject {
-        home_board_id: "brd-00000000000000000000000001".into(),
+        home_board_id: "brd_00000000000000000000000001".into(),
         name: "Billing reliability".into(),
         outcome: "Duplicate invoices stop before they reach customers.".into(),
         lead_id: "lead".into(),
@@ -16,7 +16,7 @@ fn create_intent() -> ProjectIntent {
 fn command(intent: ProjectIntent) -> ProjectCommand {
     ProjectCommand {
         tenant_id: "tenant-a".into(),
-        project_id: "bpr-00000000000000000000000001".into(),
+        project_id: "bpr_00000000000000000000000001".into(),
         expected_revision: 0,
         actor: "lead".into(),
         can_edit: true,
@@ -30,8 +30,8 @@ fn created_event() -> ProjectEvent {
         operation: "created".into(),
         project: Project {
             tenant_id: "tenant-a".into(),
-            home_board_id: "brd-00000000000000000000000001".into(),
-            id: "bpr-00000000000000000000000001".into(),
+            home_board_id: "brd_00000000000000000000000001".into(),
+            id: "bpr_00000000000000000000000001".into(),
             revision: 1,
             name: "Billing reliability".into(),
             outcome: "Duplicate invoices stop before they reach customers.".into(),
@@ -66,6 +66,34 @@ fn issue_status(status: IssueStatus) -> ProjectProgress {
 }
 
 #[test]
+fn project_ids_require_a_canonical_prefixed_ulid() {
+    assert!(valid_project_id("bpr_01hzx3k5m7n9p1q3r5s7t9v0w2"));
+    for invalid in [
+        "bpr-00000000000000000000000001",
+        "bpr_fedcba98765432100000000001",
+        "bpr_0000000000000000000000000i",
+        "bpr_0000000000000000000000000A",
+        "bpr_",
+    ] {
+        assert!(!valid_project_id(invalid), "{invalid}");
+    }
+}
+
+#[test]
+fn project_memberships_require_a_canonical_issue_id() {
+    let mut project = project();
+    let member = ProjectMembership {
+        board_id: project.home_board_id.clone(),
+        issue_id: "thr_00000000000000000000000002".into(),
+        planned_start_date: None,
+        planned_target_date: None,
+        linked_at_ms: 2,
+    };
+    project.memberships.insert(member.coordinate(), member);
+    assert_eq!(project.validate(), Err(ProjectError::Invalid("project membership")));
+}
+
+#[test]
 fn create_requires_name_outcome_lead_and_valid_dates() {
     let mut missing = create_intent();
     let ProjectIntent::Create(create) = &mut missing else {
@@ -97,8 +125,8 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         .when(create.clone())
         .then([created_event()]);
     let membership = ProjectMembership {
-        board_id: "brd-00000000000000000000000002".into(),
-        issue_id: "thr-00000000000000000000000002".into(),
+        board_id: "brd_00000000000000000000000002".into(),
+        issue_id: "iss_00000000000000000000000002".into(),
         planned_start_date: Some("2026-12-02".into()),
         planned_target_date: Some("2026-12-03".into()),
         linked_at_ms: 2,
@@ -143,7 +171,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
         IssueStatus::Done,
         IssueStatus::InProgress,
         IssueStatus::Duplicate {
-            canonical: "thr-00000000000000000000000003".into(),
+            canonical: "iss_00000000000000000000000003".into(),
         },
     ];
     let progress = project().progress(statuses.iter());
@@ -156,7 +184,7 @@ fn progress_excludes_duplicate_and_not_planned_and_omits_empty_percentage() {
     let excluded = [
         IssueStatus::NotPlanned,
         IssueStatus::Duplicate {
-            canonical: "thr-00000000000000000000000003".into(),
+            canonical: "iss_00000000000000000000000003".into(),
         },
     ];
     let empty = project().progress(excluded.iter());

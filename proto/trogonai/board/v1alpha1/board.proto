@@ -1,7 +1,8 @@
 syntax = "proto3";
 
-package trogonai.board.v1;
+package trogonai.board.v1alpha1;
 
+import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
@@ -16,233 +17,233 @@ service BoardService {
   // Needs boardId, issueId and the artifact number.
   rpc MoveIssueArtifact(MoveIssueArtifactRequest) returns (MovedIssueArtifact) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}:move"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}:move"
       body: "*"
     };
   }
   // List the tenant-wide issue definitions (metadata kinds shared by every board of the tenant).
   rpc ListTenantIssueDefinitions(ListTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
-    option (google.api.http) = {get: "/v1/issue-definitions"};
+    option (google.api.http) = {get: "/v1alpha1/issue-definitions"};
   }
   // Create the tenant's default issue definitions if it has none yet.
   rpc InitializeTenantIssueDefinitions(InitializeTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
     option (google.api.http) = {
-      post: "/v1/issue-definitions:initialize"
+      post: "/v1alpha1/issue-definitions:initialize"
       body: "*"
     };
   }
   // Create or replace one tenant-wide issue definition, addressed by its id.
   rpc SaveTenantIssueDefinition(SaveTenantIssueDefinitionRequest) returns (TenantIssueDefinition) {
     option (google.api.http) = {
-      put: "/v1/issue-definitions/{id}"
+      put: "/v1alpha1/issue-definitions/{id}"
       body: "*"
     };
   }
   // Delete one tenant-wide issue definition by id.
   rpc DeleteTenantIssueDefinition(DeleteTenantIssueDefinitionRequest) returns (DeletedIssueMetadata) {
-    option (google.api.http) = {delete: "/v1/issue-definitions/{id}"};
+    option (google.api.http) = {delete: "/v1alpha1/issue-definitions/{id}"};
   }
   // Bind a provider location (a Slack channel or GitHub repository) to a board so the gateway
   // delivers its events there. Needs boardId, the integration and exactly one location.
   rpc BindGatewayLocation(BindGatewayLocationRequest) returns (GatewayLocationBinding) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/gateway-bindings:bind"
+      post: "/v1alpha1/boards/{board_id}/gateway-bindings:bind"
       body: "*"
     };
   }
   // Remove the binding between a provider location and a board.
   rpc UnbindGatewayLocation(UnbindGatewayLocationRequest) returns (UnboundGatewayLocation) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/gateway-bindings:unbind"
+      post: "/v1alpha1/boards/{board_id}/gateway-bindings:unbind"
       body: "*"
     };
   }
   // List the provider locations bound to a board by the gateway.
   rpc ListGatewayBindings(ListGatewayBindingsRequest) returns (GatewayLocationBindings) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/gateway-bindings"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/gateway-bindings"};
   }
   // List the gateway deliveries of an integration (source and integrationId) that could not be
   // applied and were set aside as poison records.
   rpc ListGatewayPoisonRecords(ListGatewayPoisonRecordsRequest) returns (GatewayPoisonRecords) {
-    option (google.api.http) = {get: "/v1/gateway-integrations/{source}/{integration_id}/poison-records"};
+    option (google.api.http) = {get: "/v1alpha1/gateway-integrations/{source}/{integration_id}/poison-records"};
   }
   // Dismiss one gateway poison record without replaying it.
   rpc DismissGatewayPoisonRecord(DismissGatewayPoisonRecordRequest) returns (DismissedGatewayPoisonRecord) {
     option (google.api.http) = {
-      post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:dismiss"
+      post: "/v1alpha1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:dismiss"
       body: "*"
     };
   }
   // Replay one gateway poison record so its delivery is applied to the board again.
   rpc ReplayGatewayPoisonRecord(ReplayGatewayPoisonRecordRequest) returns (ReplayedGatewayPoisonRecord) {
     option (google.api.http) = {
-      post: "/v1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:replay"
+      post: "/v1alpha1/gateway-integrations/{source}/{integration_id}/poison-records/{delivery_id}:replay"
       body: "*"
     };
   }
   // List the stored versions of one issue artifact. Needs boardId, issueId and the artifact number.
   rpc ListArtifactVersions(ListArtifactVersionsRequest) returns (ArtifactVersionPage) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions"};
   }
   // Read one stored version of an issue artifact.
   rpc GetArtifactVersion(GetArtifactVersionRequest) returns (IssueArtifact) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}"};
   }
   // Read the uploaded media file referenced by an issue artifact version.
   rpc GetArtifactMedia(GetArtifactMediaRequest) returns (IssueFormUpload) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}/media/{media_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}/media/{media_id}"};
   }
   // Make an earlier version of an issue artifact the current one again.
   rpc RestoreArtifactVersion(RestoreArtifactVersionRequest) returns (IssueArtifact) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}:restore"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}:restore"
       body: "*"
     };
   }
   // Attach a new artifact (a named document, plan or file) to an issue.
   rpc CreateIssueArtifact(CreateIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts"
       body: "*"
     };
   }
   // Read one artifact of an issue by its number.
   rpc GetIssueArtifact(GetIssueArtifactRequest) returns (IssueArtifact) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
   }
   // List the artifacts attached to an issue.
   rpc ListIssueArtifacts(ListIssueArtifactsRequest) returns (IssueArtifactPage) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts"};
   }
   // Change the content of an issue artifact, creating a new version of it.
   rpc UpdateIssueArtifact(UpdateIssueArtifactRequest) returns (IssueArtifact) {
     option (google.api.http) = {
-      patch: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"
+      patch: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"
       body: "*"
     };
   }
   // Delete an issue artifact.
   rpc DeleteIssueArtifact(DeleteIssueArtifactRequest) returns (DeletedIssueArtifact) {
-    option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
+    option (google.api.http) = {delete: "/v1alpha1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
   }
   // List the metadata values (labels, priorities and similar kinds) defined on a board.
   rpc ListIssueMetadata(ListIssueMetadataRequest) returns (IssueMetadataList) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/metadata"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/metadata"};
   }
   // Read one issue metadata value by id.
   rpc GetIssueMetadata(GetIssueMetadataRequest) returns (IssueMetadata) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/metadata/{id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/metadata/{id}"};
   }
-  // Link an issue to a task thread (taskId) as execution or review work.
+  // Link an issue to a task (taskId) as execution or review work.
   rpc LinkIssueWork(LinkIssueWorkRequest) returns (LinkedIssueWork) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/issues/{issue_id}/work/{task_id}"
+      put: "/v1alpha1/boards/{board_id}/issues/{issue_id}/work/{task_id}"
       body: "*"
     };
   }
   // List the work linked to an issue.
   rpc ListIssueWork(ListIssueWorkRequest) returns (IssueWorkList) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/work"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/work"};
   }
   // Read the board's GitHub automation rules and issue links.
   rpc GetGitHubAutomation(GetGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/github-automation"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/github-automation"};
   }
   // Create or replace a GitHub automation rule of the board.
   rpc SaveGitHubAutomationRule(SaveGitHubAutomationRuleRequest) returns (GitHubAutomationRule) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/github-automation/rule"
+      put: "/v1alpha1/boards/{board_id}/github-automation/rule"
       body: "*"
     };
   }
   // Link a board issue to a GitHub issue or pull request.
   rpc SaveGitHubIssueLink(SaveGitHubIssueLinkRequest) returns (GitHubIssueLink) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}"
+      put: "/v1alpha1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}"
       body: "*"
     };
   }
   // Revoke the link between a board issue and a GitHub item.
   rpc RevokeGitHubIssueLink(RevokeGitHubIssueLinkRequest) returns (GitHubAutomationRevoked) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}:revoke"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/github-links/{repository_id}/{pull_number}:revoke"
       body: "*"
     };
   }
   // Re-run the board's GitHub automation rules against the current links.
   rpc ReevaluateGitHubAutomation(ReevaluateGitHubAutomationRequest) returns (GitHubAutomationSnapshot) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/github-automation:reevaluate"
+      post: "/v1alpha1/boards/{board_id}/github-automation:reevaluate"
       body: "*"
     };
   }
   // Propose a change to an issue as a suggestion that a person can approve or dismiss.
   rpc ProposeIssueSuggestion(ProposeIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/suggestions"
       body: "*"
     };
   }
   // List the suggestions proposed on a board's issues.
   rpc ListIssueSuggestions(ListIssueSuggestionsRequest) returns (IssueSuggestionPage) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/suggestions"};
   }
   // Approve an issue suggestion and apply its change.
   rpc ApproveIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:approve"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:approve"
       body: "*"
     };
   }
   // Dismiss an issue suggestion without applying it.
   rpc DismissIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:dismiss"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:dismiss"
       body: "*"
     };
   }
   // List the issue forms (templates for filing issues) of a board.
   rpc ListIssueForms(ListIssueFormsRequest) returns (IssueForms) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issue-forms"};
   }
   // Read a file attached to an issue.
   rpc GetIssueAttachment(GetIssueAttachmentRequest) returns (IssueFormUpload) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/attachments/{number}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/attachments/{number}"};
   }
   // Read one issue form definition by id.
   rpc GetIssueForm(GetIssueFormRequest) returns (IssueFormDefinition) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms/{id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issue-forms/{id}"};
   }
   // Create or replace an issue form definition.
   rpc SaveIssueForm(SaveIssueFormRequest) returns (IssueFormDefinition) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/issue-forms/{id}"
+      put: "/v1alpha1/boards/{board_id}/issue-forms/{id}"
       body: "*"
     };
   }
   // Delete an issue form definition.
   rpc DeleteIssueForm(DeleteIssueFormRequest) returns (DeletedIssueForm) {
-    option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-forms/{id}"};
+    option (google.api.http) = {delete: "/v1alpha1/boards/{board_id}/issue-forms/{id}"};
   }
   // File a new issue by submitting an issue form.
   rpc SubmitIssueForm(SubmitIssueFormRequest) returns (Issue) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issue-forms/{id}:submit"
+      post: "/v1alpha1/boards/{board_id}/issue-forms/{id}:submit"
       body: "*"
     };
   }
   // List the projects of a board.
   rpc ListBoardProjects(ListBoardProjectsRequest) returns (BoardProjects) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/projects"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/projects"};
   }
   // Read one board project by id.
   rpc GetBoardProject(GetBoardProjectRequest) returns (BoardProject) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/projects/{project_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/projects/{project_id}"};
   }
   // Create a project on a board.
   rpc CreateBoardProject(CreateBoardProjectRequest) returns (BoardProject) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/projects"
+      post: "/v1alpha1/boards/{board_id}/projects"
       body: "*"
     };
   }
@@ -250,121 +251,121 @@ service BoardService {
   // milestones. Needs the project's current revision as ifRevision.
   rpc ChangeBoardProject(ChangeBoardProjectRequest) returns (BoardProject) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/projects/{project_id}"
+      post: "/v1alpha1/boards/{board_id}/projects/{project_id}"
       body: "*"
     };
   }
   // Read the triage entry of one issue.
   rpc GetIssueTriage(GetIssueTriageRequest) returns (IssueTriageEntry) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/triage"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/triage"};
   }
   // List the issues waiting in the board's triage queue.
   rpc ListIssueTriage(ListIssueTriageRequest) returns (IssueTriageEntries) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/triage"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/triage"};
   }
   // Take ownership of a triage entry so nobody else triages it.
   rpc TakeIssueTriage(TakeIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/triage/{entry_id}:take"
+      post: "/v1alpha1/boards/{board_id}/triage/{entry_id}:take"
       body: "*"
     };
   }
   // Hand a triage entry over to another actor.
   rpc ReassignIssueTriage(ReassignIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/triage/{entry_id}:reassign"
+      post: "/v1alpha1/boards/{board_id}/triage/{entry_id}:reassign"
       body: "*"
     };
   }
   // Accept a triaged issue onto the board's backlog.
   rpc AcceptIssueTriage(AcceptIssueTriageRequest) returns (IssueTriageDecisionResult) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/triage/{entry_id}:accept"
+      post: "/v1alpha1/boards/{board_id}/triage/{entry_id}:accept"
       body: "*"
     };
   }
   // Decline a triaged issue with a reason.
   rpc DeclineIssueTriage(DeclineIssueTriageRequest) returns (IssueTriageDecisionResult) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/triage/{entry_id}:decline"
+      post: "/v1alpha1/boards/{board_id}/triage/{entry_id}:decline"
       body: "*"
     };
   }
   // Close a triaged issue as a duplicate of another issue.
   rpc DuplicateIssueTriage(DuplicateIssueTriageRequest) returns (IssueTriageDecisionResult) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/triage/{entry_id}:duplicate"
+      post: "/v1alpha1/boards/{board_id}/triage/{entry_id}:duplicate"
       body: "*"
     };
   }
   // Hide a triage entry until a later time.
   rpc SnoozeIssueTriage(SnoozeIssueTriageRequest) returns (IssueTriageEntry) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/triage/{entry_id}:snooze"
+      post: "/v1alpha1/boards/{board_id}/triage/{entry_id}:snooze"
       body: "*"
     };
   }
   // Create or replace one issue metadata value.
   rpc SaveIssueMetadata(SaveIssueMetadataRequest) returns (IssueMetadata) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/metadata/{id}"
+      put: "/v1alpha1/boards/{board_id}/metadata/{id}"
       body: "*"
     };
   }
   // Delete one issue metadata value.
   rpc DeleteIssueMetadata(DeleteIssueMetadataRequest) returns (DeletedIssueMetadata) {
-    option (google.api.http) = {delete: "/v1/boards/{board_id}/metadata/{id}"};
+    option (google.api.http) = {delete: "/v1alpha1/boards/{board_id}/metadata/{id}"};
   }
   // File a new issue on a board.
   rpc CreateIssue(CreateIssueRequest) returns (Issue) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues"
+      post: "/v1alpha1/boards/{board_id}/issues"
       body: "*"
     };
   }
   // List the comments across a board, a page at a time (pass the last page's next cursor as `after`).
   rpc ListIssueComments(ListIssueCommentsRequest) returns (IssueCommentPage) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issue-comments"};
   }
   // Read one issue comment by id.
   rpc GetIssueComment(GetIssueCommentRequest) returns (IssueComment) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issue-comments/{comment_id}"};
   }
   // Edit an issue comment.
   rpc UpdateIssueComment(UpdateIssueCommentRequest) returns (WriteResponse) {
     option (google.api.http) = {
-      patch: "/v1/boards/{board_id}/issue-comments/{comment_id}"
+      patch: "/v1alpha1/boards/{board_id}/issue-comments/{comment_id}"
       body: "*"
     };
   }
   // Delete an issue comment.
   rpc DeleteIssueComment(DeleteIssueCommentRequest) returns (WriteResponse) {
-    option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
+    option (google.api.http) = {delete: "/v1alpha1/boards/{board_id}/issue-comments/{comment_id}"};
   }
   // Read the single feed event at a cursor.
   rpc GetBoardEvent(GetBoardEventRequest) returns (Event) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/events/{cursor}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/events/{cursor}"};
   }
   // List the milestone labels in use on a board.
   rpc ListMilestoneLabels(ListMilestoneLabelsRequest) returns (MilestoneLabels) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/milestones/{milestone}/labels"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/milestones/{milestone}/labels"};
   }
   // Read one issue with its current state.
   rpc GetIssue(GetIssueRequest) returns (Issue) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}"};
   }
   // Delete an issue and keep a deletion record.
   rpc DeleteIssue(DeleteIssueRequest) returns (IssueDeletion) {
-    option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}"};
+    option (google.api.http) = {delete: "/v1alpha1/boards/{board_id}/issues/{issue_id}"};
   }
   // Read the deletion record of a deleted issue.
   rpc GetIssueDeletion(GetIssueDeletionRequest) returns (IssueDeletion) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/deletion"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/deletion"};
   }
   // Change the title, body or fields of an issue.
   rpc UpdateIssue(UpdateIssueRequest) returns (Issue) {
     option (google.api.http) = {
-      patch: "/v1/boards/{board_id}/issues/{issue_id}"
+      patch: "/v1alpha1/boards/{board_id}/issues/{issue_id}"
       body: "*"
     };
   }
@@ -372,155 +373,155 @@ service BoardService {
   // before CloneIssue.
   rpc PrepareIssueClone(PrepareIssueCloneRequest) returns (CloneIssueRequest) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:prepareClone"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:prepareClone"
       body: "*"
     };
   }
   // Clone an issue into a new issue.
   rpc CloneIssue(CloneIssueRequest) returns (Issue) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:clone"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:clone"
       body: "*"
     };
   }
   // Move an issue to another board.
   rpc TransferIssue(TransferIssueRequest) returns (IssueTransfer) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:transfer"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:transfer"
       body: "*"
     };
   }
   // Find which board currently holds an issue that may have been transferred.
   rpc ResolveIssueLocation(ResolveIssueLocationRequest) returns (IssueLocation) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}:location"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}:location"};
   }
   // Close an issue, optionally with a reason.
   rpc CloseIssue(CloseIssueRequest) returns (Issue) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:close"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:close"
       body: "*"
     };
   }
   // Reopen a closed issue.
   rpc ReopenIssue(ReopenIssueRequest) returns (Issue) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:reopen"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:reopen"
       body: "*"
     };
   }
   // List a board's issues, filtered and paged.
   rpc ListIssues(ListIssuesRequest) returns (IssuePage) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues"};
   }
   // Read aggregate issue counts for a board over a UTC date range (startDate inclusive, endDate
   // exclusive, YYYY-MM-DD).
   rpc GetBoardInsights(GetBoardInsightsRequest) returns (BoardInsights) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/insights"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/insights"};
   }
   // Find issues across the boards the caller can read.
   rpc DiscoverIssues(DiscoverIssuesRequest) returns (DiscoveredIssuePage) {
     option (google.api.http) = {
-      post: "/v1/issues:search"
+      post: "/v1alpha1/issues:search"
       body: "*"
     };
   }
   // List the actors an issue can be assigned to.
   rpc ListIssueAssignees(ListIssueAssigneesRequest) returns (IssueAssigneePage) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/assignees"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/assignees"};
   }
   // Read one assignable actor by id.
   rpc GetIssueAssignee(GetIssueAssigneeRequest) returns (IssueAssignee) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/assignees/{principal_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/assignees/{principal_id}"};
   }
   // Assign an issue to an actor, or clear its assignee.
   rpc AssignIssue(AssignIssueRequest) returns (Issue) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:assign"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:assign"
       body: "*"
     };
   }
   // Search a board's issues by text and filters.
   rpc SearchIssues(SearchIssuesRequest) returns (IssuePage) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues:search"
+      post: "/v1alpha1/boards/{board_id}/issues:search"
       body: "*"
     };
   }
   // Read the board view of a repository's issues.
   rpc GetRepositoryBoard(GetRepositoryBoardRequest) returns (RepositoryBoard) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues:board"
+      post: "/v1alpha1/boards/{board_id}/issues:board"
       body: "*"
     };
   }
   // Read the workflow steps issues move through on a board.
   rpc GetBoardWorkflow(GetBoardWorkflowRequest) returns (BoardWorkflow) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/workflow"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/workflow"};
   }
   // Add a step to the board's issue workflow.
   rpc CreateBoardWorkflowStep(CreateBoardWorkflowStepRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/workflow/steps"
+      post: "/v1alpha1/boards/{board_id}/workflow/steps"
       body: "*"
     };
   }
   // Rename or reorder a workflow step.
   rpc UpdateBoardWorkflowStep(UpdateBoardWorkflowStepRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
-      patch: "/v1/boards/{board_id}/workflow/steps/{step_id}"
+      patch: "/v1alpha1/boards/{board_id}/workflow/steps/{step_id}"
       body: "*"
     };
   }
   // Retire a workflow step so no new issue enters it.
   rpc RetireBoardWorkflowStep(RetireBoardWorkflowStepRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/workflow/steps/{step_id}:retire"
+      post: "/v1alpha1/boards/{board_id}/workflow/steps/{step_id}:retire"
       body: "*"
     };
   }
   // Point a workflow role (such as the default step) at a step.
   rpc SetBoardWorkflowReference(SetBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/workflow/references"
+      post: "/v1alpha1/boards/{board_id}/workflow/references"
       body: "*"
     };
   }
   // Clear a workflow role reference.
   rpc ClearBoardWorkflowReference(ClearBoardWorkflowReferenceRequest) returns (BoardWorkflow) {
-    option (google.api.http) = {delete: "/v1/boards/{board_id}/workflow/references/{reference_id}"};
+    option (google.api.http) = {delete: "/v1alpha1/boards/{board_id}/workflow/references/{reference_id}"};
   }
   // Read an issue's parents, children and blockers.
   rpc GetIssueRelationships(GetIssueRelationshipsRequest) returns (IssueRelationships) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/relationships"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/relationships"};
   }
   // Add or remove an issue's parent, child and blocking links.
   rpc ChangeIssueRelationships(ChangeIssueRelationshipsRequest) returns (IssueRelationships) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/relationships:change"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/relationships:change"
       body: "*"
     };
   }
   // Queue an issue for work on the board.
   rpc EnqueueIssue(EnqueueIssueRequest) returns (WriteResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}:enqueue"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}:enqueue"
       body: "*"
     };
   }
   // List the saved issue views of a board.
   rpc ListIssueViews(ListIssueViewsRequest) returns (IssueViews) {
     option (google.api.http) = {
-      get: "/v1/boards/{board_id}/views"
-      additional_bindings: {get: "/v1/dashboard/views"}
+      get: "/v1alpha1/boards/{board_id}/views"
+      additional_bindings: {get: "/v1alpha1/dashboard/views"}
     };
   }
   // Create or replace a saved issue view.
   rpc SaveIssueView(SaveIssueViewRequest) returns (IssueView) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/views/{scope}/{view_id}"
+      put: "/v1alpha1/boards/{board_id}/views/{scope}/{view_id}"
       body: "*"
       additional_bindings: {
-        put: "/v1/dashboard/views/{view_id}"
+        put: "/v1alpha1/dashboard/views/{view_id}"
         body: "*"
       }
     };
@@ -528,89 +529,89 @@ service BoardService {
   // Copy a saved dashboard view under a new name.
   rpc DuplicateDashboardView(DuplicateDashboardViewRequest) returns (IssueView) {
     option (google.api.http) = {
-      post: "/v1/dashboard/views/{source_view_id}:duplicate"
+      post: "/v1alpha1/dashboard/views/{source_view_id}:duplicate"
       body: "*"
     };
   }
   // Pin or unpin a saved issue view.
   rpc SetIssueViewPin(SetIssueViewPinRequest) returns (IssueView) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/views/{scope}/{view_id}/pin"
+      put: "/v1alpha1/boards/{board_id}/views/{scope}/{view_id}/pin"
       body: "*"
     };
   }
   // Delete a saved issue view.
   rpc DeleteIssueView(DeleteIssueViewRequest) returns (DeletedIssueView) {
     option (google.api.http) = {
-      delete: "/v1/boards/{board_id}/views/{scope}/{view_id}"
-      additional_bindings: {delete: "/v1/dashboard/views/{view_id}"}
+      delete: "/v1alpha1/boards/{board_id}/views/{scope}/{view_id}"
+      additional_bindings: {delete: "/v1alpha1/dashboard/views/{view_id}"}
     };
   }
   // Read an issue's conversation lock, pinned messages and reactions.
   rpc GetIssueCollaboration(GetIssueRequest) returns (IssueCollaboration) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/collaboration"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/collaboration"};
   }
   // Lock or unlock an issue's conversation, pin or unpin a message, or add or remove a reaction on
   // the issue.
   rpc ChangeIssueCollaboration(ChangeIssueCollaborationRequest) returns (IssueCollaboration) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/collaboration:change"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/collaboration:change"
       body: "*"
     };
   }
   // Subscribe the caller to an issue or unsubscribe them.
   rpc SetIssueSubscription(SetIssueSubscriptionRequest) returns (IssueCollaboration) {
     option (google.api.http) = {
-      put: "/v1/boards/{board_id}/issues/{issue_id}/subscription"
+      put: "/v1alpha1/boards/{board_id}/issues/{issue_id}/subscription"
       body: "*"
     };
   }
   // Read the notification events of one issue after a cursor.
   rpc ReadIssueNotifications(ReadIssueNotificationsRequest) returns (ReadEventsResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/notifications"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/issues/{issue_id}/notifications"};
   }
   // Read the caller's inbox of items that need attention.
   rpc ReadInbox(ReadInboxRequest) returns (ReadInboxResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/inbox"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/inbox"};
   }
   // Mark inbox items as read.
   rpc MarkInboxRead(MarkInboxReadRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/inbox:markRead"
+      post: "/v1alpha1/boards/{board_id}/inbox:markRead"
       body: "*"
     };
   }
   // Acknowledge inbox items.
   rpc AcknowledgeInbox(MarkInboxReadRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/inbox:acknowledge"
+      post: "/v1alpha1/boards/{board_id}/inbox:acknowledge"
       body: "*"
     };
   }
   // Dismiss an inbox item.
   rpc DismissInboxItem(DismissInboxItemRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/inbox:dismiss"
+      post: "/v1alpha1/boards/{board_id}/inbox:dismiss"
       body: "*"
     };
   }
   // Hide an inbox item until a later time.
   rpc SnoozeInboxItem(SnoozeInboxItemRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/inbox:snooze"
+      post: "/v1alpha1/boards/{board_id}/inbox:snooze"
       body: "*"
     };
   }
   // Set a reminder on an inbox item.
   rpc SetInboxReminder(SetInboxReminderRequest) returns (ReadInboxResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/inbox:remind"
+      post: "/v1alpha1/boards/{board_id}/inbox:remind"
       body: "*"
     };
   }
   rpc NarrowHandle(NarrowHandleRequest) returns (NarrowHandleResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/handles:narrow"
+      post: "/v1alpha1/boards/{board_id}/handles:narrow"
       body: "*"
     };
   }
@@ -618,75 +619,75 @@ service BoardService {
   // watchers, or set connector sync and sources. One mutation per call.
   rpc MutateBoard(MutateBoardRequest) returns (MutateBoardResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}:mutate"
+      post: "/v1alpha1/boards/{board_id}:mutate"
       body: "*"
     };
   }
   // List the actor handles on a board (people and agents), optionally matching a handle prefix. Use
   // it to find who can be assigned work or mentioned.
   rpc ListActors(ListActorsRequest) returns (ListActorsResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/actors"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/actors"};
   }
   // List the watchers (NATS subject or HTTP webhook targets) registered on a board.
   rpc ListWatchers(ListWatchersRequest) returns (ListWatchersResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/watchers"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/watchers"};
   }
   // Register a JSON schema under a reference so messages can be validated against it.
   rpc RegisterSchema(RegisterSchemaRequest) returns (Schema) {
     option (google.api.http) = {
-      put: "/v1/schemas/{reference}"
+      put: "/v1alpha1/schemas/{reference}"
       body: "*"
     };
   }
   // Read a registered schema by its reference.
   rpc GetSchema(GetSchemaRequest) returns (Schema) {
-    option (google.api.http) = {get: "/v1/schemas/{reference}"};
+    option (google.api.http) = {get: "/v1alpha1/schemas/{reference}"};
   }
   // Schedule a message to be posted to a channel or thread later, once or repeatedly.
   rpc CreateSchedule(CreateScheduleRequest) returns (Schedule) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/schedules/{schedule_id}"
+      post: "/v1alpha1/boards/{board_id}/schedules/{schedule_id}"
       body: "*"
     };
   }
   // Read one schedule by id.
   rpc GetSchedule(GetScheduleRequest) returns (Schedule) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/schedules/{schedule_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/schedules/{schedule_id}"};
   }
   // Cancel a schedule so it posts no more messages.
   rpc CancelSchedule(CancelScheduleRequest) returns (Schedule) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/schedules/{schedule_id}:cancel"
+      post: "/v1alpha1/boards/{board_id}/schedules/{schedule_id}:cancel"
       body: "*"
     };
   }
   // List the board's schedules.
   rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/schedules"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/schedules"};
   }
   // List the boards you can read, each with its ID and name, so you can find the boardId every other tool
   // takes. A board is listed when you can read it or any of its channels. Takes no input. A credential
   // narrowed to one board cannot list: use GetBoard with that board's ID instead.
   rpc ListBoards(ListBoardsRequest) returns (ListBoardsResponse) {
-    option (google.api.http) = {get: "/v1/boards"};
+    option (google.api.http) = {get: "/v1alpha1/boards"};
   }
   // Read a board: its name, its channel list (the channels board_claim_next and board_write_message
   // take). includeActivity adds each channel's latest activity position and the caller's actor ID.
   rpc GetBoard(GetBoardRequest) returns (Board) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}"};
   }
   // Explain whether the caller can use a channel and which grants decide it.
   rpc ExplainAccess(ExplainAccessRequest) returns (AccessDecision) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/access:explain"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/access:explain"};
   }
   // Post a Markdown message to a channel, or reply in a thread when threadId is set. Returns the
   // thread and message IDs.
   rpc WriteMessage(WriteMessageRequest) returns (WriteResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/threads/{thread_id}/messages:write"
+      post: "/v1alpha1/boards/{board_id}/threads/{thread_id}/messages:write"
       body: "*"
       additional_bindings: {
-        post: "/v1/boards/{board_id}/messages:write"
+        post: "/v1alpha1/boards/{board_id}/messages:write"
         body: "*"
       }
     };
@@ -694,24 +695,24 @@ service BoardService {
   // Add or remove the caller's emoji reaction on a message.
   rpc ChangeMessageReaction(ChangeMessageReactionRequest) returns (Message) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/threads/{thread_id}/messages/{message_id}/reactions"
+      post: "/v1alpha1/boards/{board_id}/threads/{thread_id}/messages/{message_id}/reactions"
       body: "*"
     };
   }
   // List a channel's threads, newest first. Channel is an exact channel, a subtree ending in /, or
   // empty or * for every readable channel.
   rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/threads"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/threads"};
   }
   // Read a thread with its messages and, for a task thread, its task state and lease. Needs boardId
   // and threadId.
   rpc GetThread(GetThreadRequest) returns (Thread) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/threads/{thread_id}"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/threads/{thread_id}"};
   }
   // List a board's tasks. Use channel * to see every channel the caller can read (the channel of
   // each task shows where to claim); state defaults to open, use all for finished ones.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
-    option (google.api.http) = {get: "/v1/boards/{board_id}/tasks"};
+    option (google.api.http) = {get: "/v1alpha1/boards/{board_id}/tasks"};
   }
   // Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
   // a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
@@ -719,19 +720,19 @@ service BoardService {
   // renew, complete, fail and release.
   rpc ChangeTask(ChangeTaskRequest) returns (WriteResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/threads/{thread_id}/task:change"
+      post: "/v1alpha1/boards/{board_id}/tasks/{task_id}:change"
       body: "*"
       additional_bindings: {
-        post: "/v1/boards/{board_id}/tasks:change"
+        post: "/v1alpha1/boards/{board_id}/tasks:change"
         body: "*"
       }
     };
   }
-  // Complete a claimed task and attach its output artifacts in one step. Needs the task's thread ID
+  // Complete a claimed task and attach its output artifacts in one step. Needs the task ID
   // and the lease epoch.
   rpc CompleteTaskWithArtifacts(CompleteTaskWithArtifactsRequest) returns (TaskArtifactReceipt) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/issues/{issue_id}/tasks/{task_id}:completeWithArtifacts"
+      post: "/v1alpha1/boards/{board_id}/issues/{issue_id}/tasks/{task_id}:completeWithArtifacts"
       body: "*"
     };
   }
@@ -739,17 +740,17 @@ service BoardService {
   // idempotencyKey so a retry makes no duplicates.
   rpc CreatePlan(CreatePlanRequest) returns (CreatePlanResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/tasks:createPlan"
+      post: "/v1alpha1/boards/{board_id}/tasks:createPlan"
       body: "*"
     };
   }
   // Claim the next ready task in a channel and take its lease. Needs boardId and channel
   // (board_get_board lists the channels, or board_list_tasks with channel * shows tasks in all of
-  // them); waits up to waitMs for work. Returns the thread ID and the lease epoch to send when
+  // them); waits up to waitMs for work. Returns the task ID, discussion thread ID and lease epoch to send when
   // completing, renewing or failing the task.
   rpc ClaimNext(ClaimNextRequest) returns (ClaimNextResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/tasks:claimNext"
+      post: "/v1alpha1/boards/{board_id}/tasks:claimNext"
       body: "*"
     };
   }
@@ -757,7 +758,7 @@ service BoardService {
   // read the newest events instead. Returns a cursor for the next read.
   rpc ReadEvents(ReadEventsRequest) returns (ReadEventsResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/events:read"
+      post: "/v1alpha1/boards/{board_id}/events:read"
       body: "*"
     };
   }
@@ -765,7 +766,7 @@ service BoardService {
   // cursor. Use it to block for new work or replies.
   rpc Wait(WaitRequest) returns (WaitResponse) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/events:wait"
+      post: "/v1alpha1/boards/{board_id}/events:wait"
       body: "*"
     };
   }
@@ -773,7 +774,7 @@ service BoardService {
   // continue from its cursor.
   rpc Tail(TailRequest) returns (stream Event) {
     option (google.api.http) = {
-      post: "/v1/boards/{board_id}/events:tail"
+      post: "/v1alpha1/boards/{board_id}/events:tail"
       body: "*"
     };
   }
@@ -822,7 +823,7 @@ message SetConnectorSource {
   }
 }
 message MutateBoardRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   oneof action {
     string create_name = 2;
     string create_channel = 3;
@@ -845,15 +846,15 @@ message ListBoardsResponse {
   repeated BoardSummary boards = 1;
 }
 message BoardSummary {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string name = 2;
 }
 message GetBoardRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   optional bool include_activity = 2;
 }
 message Board {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string name = 2;
   repeated string channels = 3;
   // Latest visible new-message position by readable channel, included on request.
@@ -863,7 +864,7 @@ message Board {
   repeated ConnectorSourceBinding connector_sources = 6;
 }
 message ExplainAccessRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string channel = 2;
   optional string connector_key = 3;
 }
@@ -879,7 +880,7 @@ message Block {
   google.protobuf.Value data = 2;
 }
 message MessageAttachment {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "att_"];
   string name = 2;
   string media_type = 3;
   uint64 size = 4;
@@ -888,7 +889,7 @@ message Content {
   string markdown = 1;
   repeated Block blocks = 2;
   // Write requests reference verified uploads by ID.
-  repeated string attachment_ids = 3;
+  repeated string attachment_ids = 3 [(buf.validate.field).repeated.items.string.prefix = "att_"];
   // Responses include descriptors for attachments visible to the reader.
   repeated MessageAttachment attachments = 4;
 }
@@ -899,18 +900,21 @@ message Post {
 }
 message Reply {
   // Omit to allocate a message ID. A keyed retry recovers the same ID.
-  string message_id = 1;
-  optional string after_message_id = 2;
+  string message_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "msg_"
+  ];
+  optional string after_message_id = 2 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   Content content = 3;
   map<string, string> labels = 4;
 }
 message Edit {
-  string message_id = 1;
+  string message_id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   optional uint64 if_revision = 2;
   Content content = 3;
 }
 message Delete {
-  string message_id = 1;
+  string message_id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   optional uint64 if_revision = 2;
 }
 message LabelChange {
@@ -923,13 +927,16 @@ message LabelChange {
   optional string value = 5;
 }
 message ChangeLabels {
-  string message_id = 1;
+  string message_id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   repeated LabelChange changes = 2;
 }
 message WriteMessageRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
-  string thread_id = 2;
+  string thread_id = 2 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^(thr|msg)_"
+  ];
   optional string idempotency_key = 3;
   oneof action {
     Post post = 4;
@@ -940,16 +947,17 @@ message WriteMessageRequest {
   }
 }
 message WriteResponse {
-  string thread_id = 1;
-  string message_id = 2;
+  string thread_id = 1 [(buf.validate.field).string.prefix = "thr_"];
+  string message_id = 2 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   uint64 revision = 3;
   string cursor = 4;
   Lease lease = 5;
+  optional string task_id = 6 [(buf.validate.field).string.prefix = "tsk_"];
 }
 message ChangeMessageReactionRequest {
-  string board_id = 1;
-  string thread_id = 2;
-  string message_id = 3;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string thread_id = 2 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
+  string message_id = 3 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   string emoji = 4;
   bool remove = 5;
   optional string idempotency_key = 6;
@@ -960,7 +968,7 @@ message MessageReaction {
   bool viewer_reacted = 3;
 }
 message Message {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   string author = 2;
   uint64 revision = 3;
   Content content = 4;
@@ -1007,7 +1015,7 @@ message Task {
   string state = 1;
   uint64 attempts = 2;
   optional string assignee = 3;
-  repeated string needs = 4;
+  repeated string needs = 4 [(buf.validate.field).repeated.items.string.prefix = "tsk_"];
   Lease lease = 5;
   optional string reason = 6;
   // The session the task's work runs in, recorded by a claim holder with
@@ -1016,10 +1024,12 @@ message Task {
   optional string session = 7;
   optional TaskPermission permission = 8;
   optional TaskLiveRun live_run = 9;
+  string id = 10 [(buf.validate.field).string.prefix = "tsk_"];
+  string thread_id = 11 [(buf.validate.field).string.prefix = "thr_"];
 }
 message GetThreadRequest {
-  string board_id = 1;
-  string thread_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string thread_id = 2 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   bool include_task_access = 3;
 }
 message TaskLeaseAccess {
@@ -1036,7 +1046,7 @@ message TaskLeaseAccess {
   bool can_answer_permission = 10;
 }
 message Thread {
-  string thread_id = 1;
+  string thread_id = 1 [(buf.validate.field).string.prefix = "thr_"];
   string channel = 2;
   repeated Message messages = 3;
   Task task = 4;
@@ -1045,7 +1055,7 @@ message Thread {
 }
 message CreateTask {
   Post post = 1;
-  repeated string needs = 2;
+  repeated string needs = 2 [(buf.validate.field).repeated.items.string.prefix = "tsk_"];
   optional string assignee = 3;
 }
 message Claim {
@@ -1122,12 +1132,15 @@ message Assign {
   optional string assignee = 1;
 }
 message ChangeNeeds {
-  repeated string needs = 1;
+  repeated string needs = 1 [(buf.validate.field).repeated.items.string.prefix = "tsk_"];
 }
 message ChangeTaskRequest {
-  string board_id = 1;
-  // On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
-  string thread_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // On creation, omit to allocate a task ID. A keyed retry recovers the same ID.
+  string task_id = 2 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "tsk_"
+  ];
   optional string idempotency_key = 3;
   oneof action {
     CreateTask create = 4;
@@ -1159,9 +1172,9 @@ message TaskArtifactOutput {
   IssueArtifactKind kind = 3;
 }
 message CompleteTaskWithArtifactsRequest {
-  string board_id = 1;
-  string issue_id = 2;
-  string task_id = 3;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  string task_id = 3 [(buf.validate.field).string.prefix = "tsk_"];
   uint64 epoch = 4;
   repeated TaskArtifactOutput outputs = 5;
 }
@@ -1169,23 +1182,23 @@ message TaskArtifactReceipt {
   repeated uint64 artifact_numbers = 1;
 }
 message DeleteIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 if_revision = 3;
 }
 message GetIssueDeletionRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 message IssueDeletion {
-  string issue_id = 1;
+  string issue_id = 1 [(buf.validate.field).string.prefix = "iss_"];
   uint64 number = 2;
   uint64 revision = 3;
   string deleted_by = 4;
   uint64 deleted_at_ms = 5;
 }
 message ClaimNextRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // Required. The channel to claim from: a `/`-separated path such as `agents`. GetBoard lists
   // the board's channels; ListTasks with channel `*` shows tasks in all of them.
   string channel = 2;
@@ -1204,7 +1217,7 @@ message ClaimNextResponse {
 }
 
 message Filter {
-  optional string thread_id = 1;
+  optional string thread_id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   optional string channel = 2;
   bool subtree = 3;
   map<string, string> labels = 4;
@@ -1218,14 +1231,14 @@ message Filter {
 message Event {
   string cursor = 1;
   string kind = 2;
-  string board_id = 3;
-  optional string thread_id = 4;
+  string board_id = 3 [(buf.validate.field).string.prefix = "brd_"];
+  optional string thread_id = 4 [(buf.validate.field).string.prefix = "thr_"];
   optional string channel = 5;
   string actor = 6;
   Message message = 7;
   map<string, string> effective_labels = 8;
   Task task = 9;
-  optional string schedule_id = 10;
+  optional string schedule_id = 10 [(buf.validate.field).string.prefix = "sch_"];
   IssueRelationshipEvent relationship = 11;
   optional uint64 issue_number = 12;
   optional uint64 issue_revision = 13;
@@ -1236,6 +1249,7 @@ message Event {
   // The readable issue's status when this delivery was built.
   IssueStatusDescriptor current_issue_status = 17;
   optional string reaction_emoji = 18;
+  optional string issue_id = 19 [(buf.validate.field).string.prefix = "iss_"];
 }
 message IssueStatusDescriptor {
   // Stable numeric value of IssueStatus. Match a status by ID or by category.
@@ -1258,14 +1272,14 @@ message IssueStatusChange {
 
 // Step identity and the name recorded at a transition.
 message WorkflowStepStatus {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "wfs_"];
   string name = 2;
   IssueStatus base_status = 3;
   string category = 4;
   uint32 position = 5;
 }
 message ReadEventsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   optional string after = 2;
   Filter filter = 3;
   uint32 limit = 4;
@@ -1283,18 +1297,18 @@ message ReadEventsResponse {
   string cursor = 2;
 }
 message WaitRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   optional string after = 2;
   Filter filter = 3;
   uint64 timeout_ms = 4;
-  optional string after_message_id = 5;
+  optional string after_message_id = 5 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
 }
 message WaitResponse {
   Event event = 1;
   string cursor = 2;
 }
 message TailRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   optional string after = 2;
   Filter filter = 3;
 }
@@ -1302,7 +1316,7 @@ message TailRequest {
 message PlanNeed {
   oneof reference {
     string key = 1;
-    string thread_id = 2;
+    string task_id = 2 [(buf.validate.field).string.prefix = "tsk_"];
   }
 }
 message PlanTask {
@@ -1313,17 +1327,17 @@ message PlanTask {
   optional string assignee = 5;
 }
 message CreatePlanRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string channel = 2;
   string idempotency_key = 3;
   repeated PlanTask tasks = 4;
 }
 message CreatePlanResponse {
-  repeated string thread_ids = 1;
+  repeated string task_ids = 1 [(buf.validate.field).repeated.items.string.prefix = "tsk_"];
 }
 
 message ListActorsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   optional string handle = 2;
   uint32 limit = 3;
 }
@@ -1339,7 +1353,7 @@ message Watcher {
   }
 }
 message ListWatchersRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
 }
 message ListWatchersResponse {
   repeated Watcher watchers = 1;
@@ -1364,13 +1378,13 @@ message ScheduleSpec {
   optional uint64 until_ms = 4;
   oneof target {
     string channel = 5;
-    string thread_id = 6;
+    string thread_id = 6 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   }
   Content content = 7;
   map<string, string> labels = 8;
 }
 message Schedule {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "sch_"];
   string channel = 2;
   string actor = 3;
   ScheduleSpec spec = 4;
@@ -1387,20 +1401,20 @@ message Schedule {
   optional uint64 due_at_ms = 7;
 }
 message CreateScheduleRequest {
-  string board_id = 1;
-  string schedule_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string schedule_id = 2 [(buf.validate.field).string.prefix = "sch_"];
   ScheduleSpec spec = 3;
 }
 message GetScheduleRequest {
-  string board_id = 1;
-  string schedule_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string schedule_id = 2 [(buf.validate.field).string.prefix = "sch_"];
 }
 message CancelScheduleRequest {
-  string board_id = 1;
-  string schedule_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string schedule_id = 2 [(buf.validate.field).string.prefix = "sch_"];
 }
 message ListSchedulesRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   uint32 limit = 2;
 }
 message ListSchedulesResponse {
@@ -1408,7 +1422,7 @@ message ListSchedulesResponse {
 }
 
 message ListThreadsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // Exact channel, a subtree ending in /, or empty or * for all readable channels.
   string channel = 2;
   uint32 limit = 3;
@@ -1418,7 +1432,7 @@ message ListThreadsRequest {
   repeated string label = 5;
 }
 message ThreadSummary {
-  string thread_id = 1;
+  string thread_id = 1 [(buf.validate.field).string.prefix = "thr_"];
   Message root = 2;
   uint64 message_count = 3;
   string channel = 4;
@@ -1428,7 +1442,7 @@ message ListThreadsResponse {
 }
 
 message ListTasksRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // State defaults to open. Use all to include terminal tasks.
   optional string state = 2;
   // Exact channel, a subtree ending in /, or empty or * for all readable channels.
@@ -1443,7 +1457,7 @@ message ListTasksRequest {
   uint32 limit = 8;
 }
 message TaskListEntry {
-  string thread_id = 1;
+  string thread_id = 1 [(buf.validate.field).string.prefix = "thr_"];
   string channel = 2;
   Message root = 3;
   Task task = 4;
@@ -1455,7 +1469,7 @@ message ListTasksResponse {
 }
 
 message NarrowHandleRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string profile = 2;
   repeated Permission can = 3;
   uint32 ttl_seconds = 4;
@@ -1465,7 +1479,6 @@ message NarrowHandleResponse {
   uint64 expires_at = 2;
 }
 
-// Each repository-scoped issue shares its thread ID with the native Board discussion.
 enum IssueStatus {
   ISSUE_STATUS_UNSPECIFIED = 0;
   ISSUE_STATUS_BACKLOG = 1;
@@ -1491,7 +1504,7 @@ message IssueField {
   }
 }
 message Issue {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "iss_"];
   uint64 number = 2;
   uint64 revision = 3;
   string channel = 4;
@@ -1501,7 +1514,7 @@ message Issue {
   IssueStatus status = 8;
   IssueState state = 9;
   optional string state_reason = 10;
-  optional string duplicate_of = 11;
+  optional string duplicate_of = 11 [(buf.validate.field).string.prefix = "iss_"];
   repeated string labels = 12;
   repeated string assignees = 13;
   optional string milestone = 14;
@@ -1523,12 +1536,13 @@ message Issue {
   IssueTriageEntry triage_entry = 28;
   // Stable workflow step identity. The base status remains in status for
   // compatibility with status-only clients.
-  optional string workflow_step_id = 30;
+  optional string workflow_step_id = 30 [(buf.validate.field).string.prefix = "wfs_"];
   // First entry into a started base status for the current work period.
   optional uint64 started_at_ms = 29;
+  string thread_id = 31 [(buf.validate.field).string.prefix = "thr_"];
 }
 message CreateIssueRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string channel = 2;
   string title = 3;
   string body = 4;
@@ -1541,12 +1555,12 @@ message CreateIssueRequest {
   optional string idempotency_key = 11;
   optional string tenant_type_id = 12;
   map<string, IssueField> tenant_fields = 13;
-  optional string workflow_step_id = 14;
+  optional string workflow_step_id = 14 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GetIssueRequest {
-  string board_id = 1;
-  // Canonical thread ID or decimal issue number within the selected board.
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // Canonical issue ID or decimal issue number within the selected board.
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 message IssueNames {
   repeated string values = 1;
@@ -1574,11 +1588,11 @@ message IssuePatch {
   }
   map<string, IssueField> tenant_fields = 15;
   repeated string clear_tenant_fields = 16;
-  optional string workflow_step_id = 17;
+  optional string workflow_step_id = 17 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message UpdateIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   IssuePatch patch = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
@@ -1590,35 +1604,35 @@ enum IssueCloseReason {
   ISSUE_CLOSE_REASON_DUPLICATE = 3;
 }
 message PrepareIssueCloneRequest {
-  string board_id = 1;
-  string issue_id = 2;
-  string destination_board_id = 3;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  string destination_board_id = 3 [(buf.validate.field).string.prefix = "brd_"];
   optional string destination_channel = 4;
 }
 
 // An editable proposal. Preparation does not create an issue.
 message CloneIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 source_revision = 3;
   CreateIssueRequest draft = 4;
 }
 message TransferIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
-  string destination_board_id = 3;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  string destination_board_id = 3 [(buf.validate.field).string.prefix = "brd_"];
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
   // Required when the destination cannot infer one compatible step.
-  optional string destination_step_id = 6;
+  optional string destination_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message ResolveIssueLocationRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 message IssueLocation {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   uint64 number = 3;
 }
 message IssueTransfer {
@@ -1635,21 +1649,21 @@ message QuarantinedIssueTransferEdge {
   repeated string conflicting_path = 5;
 }
 message CloseIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   IssueCloseReason reason = 3;
-  optional string duplicate_of = 4;
+  optional string duplicate_of = 4 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
-  optional string workflow_step_id = 7;
+  optional string workflow_step_id = 7 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message ReopenIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   IssueStatus status = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
-  optional string workflow_step_id = 6;
+  optional string workflow_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message IssueFilter {
   IssueState state = 1;
@@ -1665,10 +1679,10 @@ message IssueFilter {
   map<string, IssueField> tenant_fields = 11;
   // Stable workflow step IDs. Retirement redirects may resolve an old ID to
   // its replacement so saved filters keep their meaning.
-  repeated string workflow_step_ids = 12;
+  repeated string workflow_step_ids = 12 [(buf.validate.field).repeated.items.string.prefix = "wfs_"];
 }
 message ListIssuesRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // open, closed, or all. Defaults to open.
   optional string state = 2;
   optional string label = 3;
@@ -1681,7 +1695,7 @@ message ListIssuesRequest {
   optional string page_token = 10;
 }
 message GetBoardInsightsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // Inclusive UTC calendar date, formatted as YYYY-MM-DD.
   string start_date = 2;
   // Exclusive UTC calendar date, formatted as YYYY-MM-DD.
@@ -1695,7 +1709,7 @@ message InsightExcludedCounts {
   uint64 duplicate = 5;
 }
 message InsightIssue {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "iss_"];
   uint64 number = 2;
   string title = 3;
   uint64 completed_at_ms = 4;
@@ -1704,7 +1718,7 @@ message InsightIssue {
   string exclusion_reason = 7;
 }
 message BoardInsights {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string start_date = 2;
   string end_date = 3;
   uint64 start_at_ms = 4;
@@ -1721,7 +1735,7 @@ message BoardInsights {
   repeated InsightIssue excluded_completions = 14;
 }
 message SearchIssuesRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string query = 2;
   IssueFilter filter = 3;
   uint32 page_size = 4;
@@ -1743,7 +1757,7 @@ message DiscoverIssuesRequest {
   optional string page_token = 5;
 }
 message DiscoveredIssue {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string board_name = 2;
   Issue issue = 3;
 }
@@ -1761,13 +1775,13 @@ message IssueAssignee {
   IssueAssigneeKind kind = 2;
 }
 message ListIssueAssigneesRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string channel = 2;
   uint32 page_size = 3;
   optional string after_principal_id = 4;
 }
 message GetIssueAssigneeRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string channel = 2;
   string principal_id = 3;
 }
@@ -1776,21 +1790,21 @@ message IssueAssigneePage {
   optional string next_after_principal_id = 2;
 }
 message AssignIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   string principal_id = 3;
   bool enqueue = 4;
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
 }
 message IssueComment {
-  string thread_id = 1;
+  string thread_id = 1 [(buf.validate.field).string.prefix = "thr_"];
   uint64 issue_number = 2;
   Message message = 3;
   string created_cursor = 4;
 }
 message ListIssueCommentsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   uint32 page_size = 2;
   optional string after = 3;
 }
@@ -1799,28 +1813,28 @@ message IssueCommentPage {
   optional string next_cursor = 2;
 }
 message GetIssueCommentRequest {
-  string board_id = 1;
-  string comment_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string comment_id = 2 [(buf.validate.field).string.prefix = "msg_"];
 }
 message UpdateIssueCommentRequest {
-  string board_id = 1;
-  string comment_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string comment_id = 2 [(buf.validate.field).string.prefix = "msg_"];
   Content content = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
 }
 message DeleteIssueCommentRequest {
-  string board_id = 1;
-  string comment_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string comment_id = 2 [(buf.validate.field).string.prefix = "msg_"];
   optional uint64 if_revision = 3;
   optional string idempotency_key = 4;
 }
 message GetBoardEventRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string cursor = 2;
 }
 message ListMilestoneLabelsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string milestone = 2;
   uint32 page_size = 3;
   optional string after_label = 4;
@@ -1834,7 +1848,7 @@ message IssuePage {
   optional string next_page_token = 2;
 }
 message GetRepositoryBoardRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   IssueFilter filter = 2;
   string query = 3;
   uint32 page_size = 4;
@@ -1860,7 +1874,7 @@ message WorkflowColumn {
 }
 
 message GetBoardWorkflowRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
 }
 
 message BoardWorkflow {
@@ -1871,12 +1885,12 @@ message BoardWorkflow {
 }
 
 message BoardWorkflowStep {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "wfs_"];
   string name = 2;
   IssueStatus base_status = 3;
   uint32 position = 4;
   bool retired = 5;
-  optional string replacement_step_id = 6;
+  optional string replacement_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 issue_count = 7;
   uint64 rule_count = 8;
   bool default_for_base = 9;
@@ -1884,14 +1898,17 @@ message BoardWorkflowStep {
 
 message BoardWorkflowDefault {
   IssueStatus base_status = 1;
-  string step_id = 2;
+  string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
 }
 
 message CreateBoardWorkflowStepRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   uint64 if_revision = 2;
   // Optional client-generated stable ID makes retries idempotent.
-  string step_id = 3;
+  string step_id = 3 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "wfs_"
+  ];
   string name = 4;
   IssueStatus base_status = 5;
   optional uint32 position = 6;
@@ -1899,8 +1916,8 @@ message CreateBoardWorkflowStepRequest {
 }
 
 message UpdateBoardWorkflowStepRequest {
-  string board_id = 1;
-  string step_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 if_revision = 3;
   optional string name = 4;
   optional uint32 position = 5;
@@ -1908,24 +1925,24 @@ message UpdateBoardWorkflowStepRequest {
 }
 
 message RetireBoardWorkflowStepRequest {
-  string board_id = 1;
-  string step_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 if_revision = 3;
-  optional string replacement_step_id = 4;
+  optional string replacement_step_id = 4 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 confirmed_issue_count = 5;
   uint64 confirmed_rule_count = 6;
 }
 
 message SetBoardWorkflowReferenceRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   uint64 if_revision = 2;
   string reference_id = 3;
   string kind = 4;
-  string step_id = 5;
+  string step_id = 5 [(buf.validate.field).string.prefix = "wfs_"];
 }
 
 message ClearBoardWorkflowReferenceRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string reference_id = 2;
   uint64 if_revision = 3;
 }
@@ -1937,9 +1954,9 @@ enum IssueArtifactKind {
   ISSUE_ARTIFACT_KIND_EMBEDDED_HTML = 4;
 }
 message IssueArtifact {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "art_"];
   uint64 number = 2;
-  string issue_id = 3;
+  string issue_id = 3 [(buf.validate.field).string.prefix = "iss_"];
   IssueArtifactKind kind = 4;
   string name = 5;
   string body = 6;
@@ -1957,15 +1974,15 @@ message ArtifactMedia {
   uint32 size = 4;
 }
 message GetArtifactMediaRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   uint64 revision = 4;
   string media_id = 5;
 }
 message CreateIssueArtifactRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   IssueArtifactKind kind = 3;
   string name = 4;
   string body = 5;
@@ -1973,13 +1990,13 @@ message CreateIssueArtifactRequest {
   repeated IssueFormUpload attachments = 7;
 }
 message GetIssueArtifactRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
 }
 message ListIssueArtifactsRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint32 page_size = 3;
   uint64 after_number = 4;
   optional string order = 5;
@@ -1991,8 +2008,8 @@ message IssueArtifactPage {
   optional string order_token = 3;
 }
 message UpdateIssueArtifactRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   optional string name = 4;
   optional string body = 5;
@@ -2001,8 +2018,8 @@ message UpdateIssueArtifactRequest {
   repeated IssueFormUpload attachments = 8;
 }
 message DeleteIssueArtifactRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
@@ -2012,32 +2029,32 @@ message DeletedIssueArtifact {
   uint64 revision = 2;
 }
 message GetIssueRelationshipsRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 message SetParent {
-  string parent_issue_id = 1;
-  optional string before = 2;
+  string parent_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  optional string before = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message ReorderChild {
-  string child = 1;
-  optional string before = 2;
+  string child = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  optional string before = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message BlockedBy {
-  string blocker = 1;
+  string blocker = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message BlocksIssue {
-  string blocked = 1;
+  string blocked = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message RelatedIssue {
-  string issue_id = 1;
+  string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message MarkDuplicate {
-  string canonical = 1;
+  string canonical = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message ChangeIssueRelationshipsRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   oneof action {
     SetParent set_parent = 3;
     google.protobuf.Empty remove_parent = 4;
@@ -2058,8 +2075,8 @@ message IssueProgress {
   uint32 percent_completed = 3;
 }
 message HierarchyIssue {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   uint64 number = 3;
   string title = 4;
   bool closed = 5;
@@ -2067,19 +2084,23 @@ message HierarchyIssue {
 message IssueRelationships {
   // Visible parent and child summaries keyed by the corresponding relationship reference.
   map<string, HierarchyIssue> hierarchy_issues = 10;
-  string issue_id = 1;
-  optional string parent_issue_id = 2;
-  repeated string children = 3;
-  repeated string blocked_by = 4;
-  repeated string blocks = 5;
-  optional string duplicate_of = 6;
-  repeated string duplicates = 7;
+  string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string parent_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string children = 3 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string blocked_by = 4 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string blocks = 5 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string duplicate_of = 6 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string duplicates = 7 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
   IssueProgress progress = 8;
-  repeated string related = 9;
+  repeated string related = 9 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
 }
 
 message ListIssueViewsRequest {
-  string board_id = 1;
+  // An empty board selects the dashboard.
+  string board_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "brd_"
+  ];
 }
 message IssueViews {
   repeated IssueView views = 1;
@@ -2098,7 +2119,7 @@ message MultiSelectSwimlane {
 }
 message RepositoryPresentation {
   repeated IssueStatus hidden_columns = 1;
-  repeated string hidden_workflow_step_ids = 8;
+  repeated string hidden_workflow_step_ids = 8 [(buf.validate.field).repeated.items.string.prefix = "wfs_"];
   RepositorySwimlane swimlane = 2;
   // Omission preserves the default visibility of labels.
   optional bool show_labels = 3;
@@ -2123,7 +2144,11 @@ message IssueView {
   optional string icon = 12;
 }
 message SaveIssueViewRequest {
-  string board_id = 1;
+  // An empty board selects the dashboard.
+  string board_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "brd_"
+  ];
   // personal or shared. Shared writes require board management.
   string scope = 2;
   string view_id = 3;
@@ -2147,14 +2172,18 @@ message DuplicateDashboardViewRequest {
   string name = 4;
 }
 message SetIssueViewPinRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string scope = 2;
   string view_id = 3;
   uint64 if_revision = 4;
   bool pinned = 5;
 }
 message DeleteIssueViewRequest {
-  string board_id = 1;
+  // An empty board selects the dashboard.
+  string board_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "brd_"
+  ];
   string scope = 2;
   string view_id = 3;
   uint64 if_revision = 4;
@@ -2162,25 +2191,25 @@ message DeleteIssueViewRequest {
 message DeletedIssueView {}
 
 message IssueRelationshipEvent {
-  string issue_id = 1;
-  string related_issue_id = 2;
-  optional string previous_parent_issue_id = 3;
-  optional string before = 4;
+  string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  string related_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string previous_parent_issue_id = 3 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string before = 4 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
 }
 
 message EnqueueIssueRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional string idempotency_key = 3;
 }
 
 message IssueReaction {
-  string message_id = 1;
+  string message_id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   // +1, -1, laugh, hooray, confused, heart, rocket, or eyes.
   string content = 2;
 }
 message IssueReactionCount {
-  string message_id = 1;
+  string message_id = 1 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
   string content = 2;
   uint32 count = 3;
   bool viewer_reacted = 4;
@@ -2188,7 +2217,7 @@ message IssueReactionCount {
 message IssueCollaboration {
   bool locked = 1;
   optional string lock_reason = 2;
-  repeated string pinned_message_ids = 3;
+  repeated string pinned_message_ids = 3 [(buf.validate.field).repeated.items.string.pattern = "^(thr|msg)_"];
   repeated IssueReactionCount reactions = 4;
   bool subscribed = 5;
 }
@@ -2196,32 +2225,32 @@ message LockConversation {
   optional string reason = 1;
 }
 message ChangeIssueCollaborationRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional string idempotency_key = 3;
   oneof action {
     LockConversation lock = 4;
     google.protobuf.Empty unlock = 5;
-    string pin_message_id = 6;
-    string unpin_message_id = 7;
+    string pin_message_id = 6 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
+    string unpin_message_id = 7 [(buf.validate.field).string.pattern = "^(thr|msg)_"];
     IssueReaction add_reaction = 8;
     IssueReaction remove_reaction = 9;
   }
 }
 message SetIssueSubscriptionRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   bool subscribed = 3;
 }
 message ReadIssueNotificationsRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional string after = 3;
   uint32 limit = 4;
 }
 
 message ReadInboxRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   bool include_read = 2;
   bool include_snoozed = 3;
   bool include_dismissed = 4;
@@ -2229,8 +2258,12 @@ message ReadInboxRequest {
 }
 
 message MarkInboxReadRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
+    string thread_id = 5 [(buf.validate.field).string.prefix = "thr_"];
+  }
   // Acknowledge only attention through this recipient-local revision.
   optional uint64 through_revision = 3;
   // Optional optimistic-concurrency guard on the item's current revision.
@@ -2238,23 +2271,35 @@ message MarkInboxReadRequest {
 }
 
 message DismissInboxItemRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
+    string thread_id = 5 [(buf.validate.field).string.prefix = "thr_"];
+  }
   optional uint64 through_revision = 3;
   optional uint64 if_revision = 4;
 }
 
 message SnoozeInboxItemRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
+    string thread_id = 5 [(buf.validate.field).string.prefix = "thr_"];
+  }
   // Zero clears the snooze.
   uint64 until_ms = 3;
   optional uint64 if_revision = 4;
 }
 
 message SetInboxReminderRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
+    string thread_id = 5 [(buf.validate.field).string.prefix = "thr_"];
+  }
   // Stable retry identity. When omitted, the server derives one from the
   // issue and requested time.
   optional string reminder_id = 3;
@@ -2265,7 +2310,7 @@ message InboxReason {
   string kind = 1;
   string source_id = 2;
   string actor = 3;
-  optional string comment_id = 4;
+  optional string comment_id = 4 [(buf.validate.field).string.prefix = "msg_"];
   string cursor = 5;
   string preview = 6;
   uint64 occurred_at_ms = 7;
@@ -2273,7 +2318,7 @@ message InboxReason {
 }
 
 message InboxItem {
-  string issue_id = 1;
+  optional string issue_id = 1 [(buf.validate.field).string.prefix = "iss_"];
   uint64 issue_number = 2;
   string title = 3;
   uint64 revision = 4;
@@ -2282,8 +2327,8 @@ message InboxItem {
   optional uint64 snooze_until_ms = 7;
   string preview = 8;
   string link = 9;
-  string thread_id = 10;
-  optional string comment_id = 11;
+  string thread_id = 10 [(buf.validate.field).string.prefix = "thr_"];
+  optional string comment_id = 11 [(buf.validate.field).string.prefix = "msg_"];
   repeated InboxReason reasons = 12;
 }
 
@@ -2333,24 +2378,24 @@ message IssueMetadata {
   }
 }
 message ListIssueMetadataRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   optional MetadataKind kind = 2;
 }
 message IssueMetadataList {
   repeated IssueMetadata entries = 1;
 }
 message GetIssueMetadataRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
 }
 message SaveIssueMetadataRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
   uint64 if_revision = 3;
   IssueMetadata entry = 4;
 }
 message DeleteIssueMetadataRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
   uint64 if_revision = 3;
 }
@@ -2360,8 +2405,8 @@ message DeletedIssueMetadata {
 }
 
 message LinkedIssueWork {
-  string issue_id = 1;
-  string task_id = 2;
+  string issue_id = 1 [(buf.validate.field).string.prefix = "iss_"];
+  string task_id = 2 [(buf.validate.field).string.prefix = "tsk_"];
   string kind = 3;
   bool closes_issue = 4;
   string assignee = 5;
@@ -2372,17 +2417,17 @@ message LinkedIssueWork {
   optional uint64 completed_epoch = 10;
 }
 message LinkIssueWorkRequest {
-  string board_id = 1;
-  string issue_id = 2;
-  string task_id = 3;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  string task_id = 3 [(buf.validate.field).string.prefix = "tsk_"];
   // execution or review. A review request moves an open issue to In review.
   string kind = 4;
   bool closes_issue = 5;
   uint64 if_revision = 6;
 }
 message ListIssueWorkRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 message IssueWorkList {
   repeated LinkedIssueWork items = 1;
@@ -2390,7 +2435,7 @@ message IssueWorkList {
 
 message GitHubWorkflowTarget {
   IssueStatus base_status = 1;
-  optional string step_id = 2;
+  optional string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GitHubAutomationRule {
   string id = 1;
@@ -2408,10 +2453,10 @@ message GitHubAutomationRuleTargetReference {
   string rule_id = 1;
   string transition = 2;
   IssueStatus base_status = 3;
-  optional string step_id = 4;
+  optional string step_id = 4 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GitHubIssueLink {
-  string issue_id = 1;
+  string issue_id = 1 [(buf.validate.field).string.prefix = "iss_"];
   uint64 repository_id = 2;
   uint64 pull_number = 3;
   // closing or informational. Informational links never close an issue.
@@ -2437,7 +2482,7 @@ message GitHubPullRequestObservation {
 }
 message GitHubAutomationAudit {
   uint64 sequence = 1;
-  string issue_id = 2;
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   uint64 repository_id = 3;
   uint64 pull_number = 4;
   uint64 rule_version = 5;
@@ -2446,17 +2491,17 @@ message GitHubAutomationAudit {
   string reason = 8;
   optional IssueStatus previous_status = 9;
   optional IssueStatus resulting_status = 10;
-  optional string step_id = 11;
+  optional string step_id = 11 [(buf.validate.field).string.prefix = "wfs_"];
   string actor = 12;
   string delivery_id = 13;
   uint64 observed_at_ms = 14;
   uint64 recorded_at_ms = 15;
-  optional string previous_step_id = 16;
-  optional string resulting_step_id = 17;
+  optional string previous_step_id = 16 [(buf.validate.field).string.prefix = "wfs_"];
+  optional string resulting_step_id = 17 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GitHubAutomationNotification {
   string id = 1;
-  string issue_id = 2;
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   string assignee = 3;
   uint64 repository_id = 4;
   uint64 pull_number = 5;
@@ -2481,16 +2526,16 @@ message GitHubAutomationSnapshot {
   repeated GitHubAutomationRuleTargetReference target_references = 7;
 }
 message GetGitHubAutomationRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
 }
 message SaveGitHubAutomationRuleRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   uint64 if_revision = 2;
   GitHubAutomationRule rule = 3;
 }
 message SaveGitHubIssueLinkRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 repository_id = 3;
   uint64 pull_number = 4;
   uint64 if_revision = 5;
@@ -2498,16 +2543,16 @@ message SaveGitHubIssueLinkRequest {
   bool confirmed = 7;
 }
 message RevokeGitHubIssueLinkRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 repository_id = 3;
   uint64 pull_number = 4;
   uint64 if_revision = 5;
 }
 message GitHubAutomationRevoked {}
 message ReevaluateGitHubAutomationRequest {
-  string board_id = 1;
-  optional string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  optional string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 
 message SuggestedField {
@@ -2526,8 +2571,8 @@ message SuggestionAction {
   }
 }
 message IssueSuggestion {
-  string id = 1;
-  string issue_id = 2;
+  string id = 1 [(buf.validate.field).string.prefix = "sug_"];
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   SuggestionAction action = 3;
   string state = 4;
   optional string confidence = 5;
@@ -2539,16 +2584,16 @@ message IssueSuggestion {
   optional uint64 issue_event_revision = 11;
 }
 message ProposeIssueSuggestionRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   SuggestionAction action = 3;
   optional string rationale = 4;
   optional string confidence = 5;
   optional string idempotency_key = 6;
 }
 message ListIssueSuggestionsRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   // pending (default), applied, approved, dismissed, replaced, invalidated or all.
   optional string state = 3;
   optional string action = 4;
@@ -2557,9 +2602,9 @@ message IssueSuggestionPage {
   repeated IssueSuggestion suggestions = 1;
 }
 message ReviewIssueSuggestionRequest {
-  string board_id = 1;
-  string issue_id = 2;
-  string id = 3;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  string id = 3 [(buf.validate.field).string.prefix = "sug_"];
   optional string idempotency_key = 4;
 }
 
@@ -2600,7 +2645,7 @@ message TenantIssueDefinition {
 message ListTenantIssueDefinitionsRequest {
   bool include_retired = 1;
   // Supply a board and channel to discover definitions through a scoped credential.
-  optional string board_id = 2;
+  optional string board_id = 2 [(buf.validate.field).string.prefix = "brd_"];
   optional string channel = 3;
 }
 message TenantIssueDefinitions {
@@ -2631,10 +2676,10 @@ message GatewayLocation {
 message GatewayLocationBinding {
   GatewayIntegration integration = 1;
   GatewayLocation location = 2;
-  string board_id = 3;
+  string board_id = 3 [(buf.validate.field).string.prefix = "brd_"];
 }
 message BindGatewayLocationRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   GatewayIntegration integration = 2;
   GatewayLocation location = 3;
 }
@@ -2642,7 +2687,7 @@ message BindGatewayLocationRequest {
 // UnbindGatewayLocationRequest releases a location bound to `board_id`. A
 // location bound to another board is refused.
 message UnbindGatewayLocationRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   GatewayIntegration integration = 2;
   GatewayLocation location = 3;
 }
@@ -2653,7 +2698,7 @@ message UnboundGatewayLocation {
   bool was_bound = 3;
 }
 message ListGatewayBindingsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
 }
 message GatewayLocationBindings {
   repeated GatewayLocationBinding entries = 1;
@@ -2728,7 +2773,7 @@ message IssueFormMultiSelect {
   repeated string required_options = 2;
 }
 message IssueFormArtifactRef {
-  string issue_id = 1;
+  string issue_id = 1 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 number = 2;
 }
 message IssueFormArtifactRefs {
@@ -2740,8 +2785,8 @@ message IssueAttachment {
   uint32 size = 3;
 }
 message GetIssueAttachmentRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint32 number = 3;
 }
 message IssueFormUpload {
@@ -2808,23 +2853,23 @@ message IssueFormTriageRule {
   string reviewer = 3;
 }
 message ListIssueFormsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
 }
 message IssueForms {
   repeated IssueFormDefinition forms = 1;
 }
 message GetIssueFormRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
 }
 message SaveIssueFormRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
   uint64 if_revision = 3;
   IssueFormDefinition form = 4;
 }
 message DeleteIssueFormRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
   uint64 if_revision = 3;
 }
@@ -2833,7 +2878,7 @@ message DeletedIssueForm {
   uint64 revision = 2;
 }
 message SubmitIssueFormRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string id = 2;
   uint64 form_revision = 3;
   optional string title = 4;
@@ -2842,8 +2887,8 @@ message SubmitIssueFormRequest {
 }
 
 message IssueTriageEntry {
-  string id = 1;
-  string issue_id = 2;
+  string id = 1 [(buf.validate.field).string.prefix = "tre_"];
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   uint64 revision = 3;
   string form_id = 4;
   uint64 form_revision = 5;
@@ -2863,7 +2908,10 @@ message IssueTriageDecision {
   string classification = 2;
   string assignee = 3;
   string reason = 4;
-  string duplicate_of = 5;
+  string duplicate_of = 5 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "iss_"
+  ];
   string decided_by = 6;
   uint64 decided_at_ms = 7;
   uint64 issue_revision = 8;
@@ -2880,18 +2928,18 @@ message IssueTriageEntries {
 }
 
 message ListBoardProjectsRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
 }
 
 message GetBoardProjectRequest {
-  string board_id = 1;
-  string project_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string project_id = 2 [(buf.validate.field).string.prefix = "bpr_"];
 }
 
 message CreateBoardProjectRequest {
-  string board_id = 1;
-  // Supply a stable bpr- identifier when retrying a creation.
-  optional string project_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  // Supply a stable bpr_ identifier when retrying a creation.
+  optional string project_id = 2 [(buf.validate.field).string.prefix = "bpr_"];
   string name = 3;
   string outcome = 4;
   string lead_id = 5;
@@ -2900,8 +2948,8 @@ message CreateBoardProjectRequest {
 }
 
 message ChangeBoardProjectRequest {
-  string board_id = 1;
-  string project_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string project_id = 2 [(buf.validate.field).string.prefix = "bpr_"];
   uint64 if_revision = 3;
   oneof action {
     ProjectDetails details = 4;
@@ -2929,8 +2977,8 @@ message ProjectLinks {
 }
 
 message ProjectIssueRef {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional string planned_start_date = 3;
   optional string planned_target_date = 4;
 }
@@ -2955,8 +3003,8 @@ message BoardProjects {
 }
 
 message BoardProject {
-  string id = 1;
-  string home_board_id = 2;
+  string id = 1 [(buf.validate.field).string.prefix = "bpr_"];
+  string home_board_id = 2 [(buf.validate.field).string.prefix = "brd_"];
   uint64 revision = 3;
   string name = 4;
   string outcome = 5;
@@ -2983,12 +3031,12 @@ message ProjectHealthUpdate {
 }
 
 message ProjectMember {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   uint64 number = 3;
   string title = 4;
   IssueStatus status = 5;
-  optional string workflow_step_id = 6;
+  optional string workflow_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
   optional string planned_start_date = 7;
   optional string planned_target_date = 8;
 }
@@ -3002,34 +3050,34 @@ message ProjectProgress {
 }
 
 message GetIssueTriageRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
 }
 
 message ListIssueTriageRequest {
-  string board_id = 1;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   // active, unassigned, snoozed, or all. Empty means active.
   string view = 2;
 }
 
 message TakeIssueTriageRequest {
-  string board_id = 1;
-  string entry_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string entry_id = 2 [(buf.validate.field).string.prefix = "tre_"];
   uint64 if_revision = 3;
   optional string idempotency_key = 4;
 }
 
 message ReassignIssueTriageRequest {
-  string board_id = 1;
-  string entry_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string entry_id = 2 [(buf.validate.field).string.prefix = "tre_"];
   uint64 if_revision = 3;
   string reviewer = 4;
   optional string idempotency_key = 5;
 }
 
 message AcceptIssueTriageRequest {
-  string board_id = 1;
-  string entry_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string entry_id = 2 [(buf.validate.field).string.prefix = "tre_"];
   uint64 if_revision = 3;
   string classification = 4;
   string assignee = 5;
@@ -3037,32 +3085,32 @@ message AcceptIssueTriageRequest {
 }
 
 message DeclineIssueTriageRequest {
-  string board_id = 1;
-  string entry_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string entry_id = 2 [(buf.validate.field).string.prefix = "tre_"];
   uint64 if_revision = 3;
   string reason = 4;
   optional string idempotency_key = 5;
 }
 
 message DuplicateIssueTriageRequest {
-  string board_id = 1;
-  string entry_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string entry_id = 2 [(buf.validate.field).string.prefix = "tre_"];
   uint64 if_revision = 3;
   string target = 4;
   optional string idempotency_key = 5;
 }
 
 message SnoozeIssueTriageRequest {
-  string board_id = 1;
-  string entry_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string entry_id = 2 [(buf.validate.field).string.prefix = "tre_"];
   uint64 if_revision = 3;
   uint64 until_ms = 4;
   optional string idempotency_key = 5;
 }
 
 message ListArtifactVersionsRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   uint64 after_revision = 4;
   uint32 page_size = 5;
@@ -3078,14 +3126,14 @@ message ArtifactVersionPage {
   optional uint64 next_after_revision = 2;
 }
 message GetArtifactVersionRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   uint64 revision = 4;
 }
 message RestoreArtifactVersionRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   uint64 revision = 4;
   uint64 if_revision = 5;
@@ -3093,8 +3141,8 @@ message RestoreArtifactVersionRequest {
 }
 
 message MoveIssueArtifactRequest {
-  string board_id = 1;
-  string issue_id = 2;
+  string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
+  string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   uint64 artifact_number = 3;
   optional uint64 before_number = 4;
   string if_order = 5;

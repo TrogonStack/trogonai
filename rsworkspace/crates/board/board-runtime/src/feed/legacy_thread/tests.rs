@@ -8,7 +8,7 @@ use crate::feed::FeedPayload;
 
 fn message() -> v1::Message {
     v1::Message {
-        id: "msg-1".into(),
+        id: "msg_1".into(),
         author: "ada".into(),
         no_sync: Some(false),
         revision: 1,
@@ -35,7 +35,7 @@ fn message() -> v1::Message {
 
 fn event(change: v1::ThreadChange, task: Option<v1::Task>) -> v1::ThreadEvent {
     v1::ThreadEvent {
-        thread_id: "thr-1".into(),
+        thread_id: "thr_1".into(),
         channel: "dev".into(),
         actor: "ada".into(),
         actor_is_workload: Some(false),
@@ -92,7 +92,7 @@ fn posted_matches_pre_migration_shape() {
             },
             None,
         ),
-        r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":"posted","message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
+        r#"{"thread_id":"thr_1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":"posted","message":{"id":"msg_1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
     );
 }
 
@@ -106,7 +106,7 @@ fn task_created_matches_pre_migration_shape() {
             },
             Some(task),
         ),
-        r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":"task_created","message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":{"status":{"state":"claimed","lease":{"holder":"ada","epoch":1,"expires_at_ms":5010}},"attempts":1,"workload_only":false,"assignee":null,"needs":[],"completed_needs":[]},"receipt":null}"#,
+        r#"{"thread_id":"thr_1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":"task_created","message":{"id":"msg_1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":{"status":{"state":"claimed","lease":{"holder":"ada","epoch":1,"expires_at_ms":5010}},"attempts":1,"workload_only":false,"assignee":null,"needs":[],"completed_needs":[]},"receipt":null}"#,
     );
 }
 
@@ -122,7 +122,7 @@ fn task_claimed_matches_pre_migration_shape() {
             },
             Some(task),
         ),
-        r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"task":{"event":"claimed","lease":{"holder":"ada","epoch":1,"expires_at_ms":5010}}},"message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":{"status":{"state":"claimed","lease":{"holder":"ada","epoch":1,"expires_at_ms":5010}},"attempts":1,"workload_only":false,"assignee":null,"needs":[],"completed_needs":[]},"receipt":null}"#,
+        r#"{"thread_id":"thr_1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"task":{"event":"claimed","lease":{"holder":"ada","epoch":1,"expires_at_ms":5010}}},"message":{"id":"msg_1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":{"status":{"state":"claimed","lease":{"holder":"ada","epoch":1,"expires_at_ms":5010}},"attempts":1,"workload_only":false,"assignee":null,"needs":[],"completed_needs":[]},"receipt":null}"#,
     );
 }
 
@@ -135,7 +135,7 @@ fn collaboration_matches_pre_migration_shape() {
                     action: v1::ConversationAction {
                         action: Some(ConversationActionCase::AddReaction(Box::new(
                             v1::ConversationAddReaction {
-                                message: "msg-1".into(),
+                                message: "msg_1".into(),
                                 content: "+1".into(),
                             },
                         ))),
@@ -145,7 +145,7 @@ fn collaboration_matches_pre_migration_shape() {
             },
             None,
         ),
-        r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"collaboration":{"add_reaction":{"message":"msg-1","content":"+1"}}},"message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
+        r#"{"thread_id":"thr_1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"collaboration":{"add_reaction":{"message":"msg_1","content":"+1"}}},"message":{"id":"msg_1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
     );
 }
 
@@ -165,7 +165,7 @@ fn lock_matches_pre_migration_shape() {
             },
             None,
         ),
-        r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"collaboration":{"lock":{"reason":"ship"}}},"message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
+        r#"{"thread_id":"thr_1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"collaboration":{"lock":{"reason":"ship"}}},"message":{"id":"msg_1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
     );
 }
 
@@ -183,7 +183,7 @@ fn ready_task_event_matches_pre_migration_shape() {
             },
             None,
         ),
-        r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"task":{"event":"ready"}},"message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
+        r#"{"thread_id":"thr_1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"task":{"event":"ready"}},"message":{"id":"msg_1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
     );
 }
 
@@ -200,7 +200,7 @@ fn assert_feed_change_round_trip(change: ThreadChangeCase) {
 fn dependency_feed_change_round_trip() {
     for position_only in [false, true] {
         let dependency = v1::TaskDependencyChangedEvent {
-            dependency: "thr-2".into(),
+            dependency: "thr_2".into(),
             completed: true,
             observed_position: 42,
             position_only: Some(position_only),

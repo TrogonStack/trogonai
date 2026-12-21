@@ -156,9 +156,12 @@ async fn download_for(
 
 pub(crate) fn native_attachment_routes() -> axum::Router<Arc<crate::Gateway>> {
     axum::Router::new()
-        .route("/v1/boards/{board}/attachments", axum::routing::post(native_upload))
         .route(
-            "/v1/boards/{board}/attachments/{id}",
+            "/v1alpha1/boards/{board}/attachments",
+            axum::routing::post(native_upload),
+        )
+        .route(
+            "/v1alpha1/boards/{board}/attachments/{id}",
             axum::routing::get(native_download),
         )
 }

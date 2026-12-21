@@ -27,7 +27,7 @@ impl Store {
         epoch: u64,
         outputs: Vec<NewArtifact>,
     ) -> Result<Vec<u64>> {
-        crate::thread_id(task_id)?;
+        let thread = &work::task_thread(task_id)?;
         ensure!(
             epoch != 0
                 && !outputs.is_empty()
@@ -50,7 +50,7 @@ impl Store {
         for _ in 0..10 {
             let book = self.issue_book(board).await?;
             let issue = book.get(issue_id)?;
-            let task = self.read_thread(board, caller, task_id).await?;
+            let task = self.read_thread(board, caller, thread).await?;
             ensure!(
                 task.root().is_some_and(|message| !message.is_deleted()),
                 IssueError::Missing
@@ -77,7 +77,7 @@ impl Store {
             let claimed_epoch = task
                 .task()
                 .is_some_and(|t| t.status().is_claimed() && t.attempts() == epoch);
-            if !claimed_epoch && let Some(prior) = self.accepted_output_event(board, task_id, epoch).await? {
+            if !claimed_epoch && let Some(prior) = self.accepted_output_event(board, thread, epoch).await? {
                 let intent = output_intent(&prior).context("missing task output intent")?;
                 ensure!(
                     prior.actor == actor
@@ -94,7 +94,7 @@ impl Store {
             }
             ensure!(link.state == WorkState::Active, IssueError::RevisionConflict);
             let complete = TaskCommand::Complete { epoch };
-            self.authorize_work_finish(board, caller, task_id, &complete).await?;
+            self.authorize_work_finish(board, caller, thread, &complete).await?;
             let decision_time = now_ms()?;
             let now = now_ms()?;
             ensure!(
@@ -103,7 +103,7 @@ impl Store {
             );
             let command = CompleteTaskWithOutputs {
                 command: ThreadCommand {
-                    thread_id: task_id.into(),
+                    thread_id: thread.clone(),
                     actor: actor.clone(),
                     actor_profile: None,
                     actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
@@ -184,14 +184,14 @@ impl Store {
         }
     }
 
-    async fn accepted_output_event(&self, board: &str, task_id: &str, epoch: u64) -> Result<Option<ThreadEvent>> {
+    async fn accepted_output_event(&self, board: &str, thread_id: &str, epoch: u64) -> Result<Option<ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let mut from = ReadFrom::Beginning;
         loop {
             let page = adapter
                 .read_stream_bounded(
                     ReadStreamRequest {
-                        stream_id: task_id,
+                        stream_id: thread_id,
                         from,
                     },
                     crate::snapshot::PAGE.get(),

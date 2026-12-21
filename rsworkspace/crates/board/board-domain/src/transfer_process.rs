@@ -208,7 +208,8 @@ impl TransferProcess {
                     || effect.subject
                         != format!(
                             "trogonai.board.v1.events.{}.thread.{}",
-                            effect.board, lock.identity.source.id
+                            effect.board,
+                            crate::board::issue_thread_id(&lock.identity.source.id).ok_or(ProcessError::Conflict)?
                         )
                     || effect.input_digest.len() != 32
                 {
@@ -232,7 +233,7 @@ impl TransferProcess {
                 }
                 if self.fence.is_none()
                     || manifest.destination_board != lock.identity.destination_board
-                    || manifest.root_id != lock.identity.source.id
+                    || crate::board::thread_issue_id(&manifest.root_id).as_ref() != Some(&lock.identity.source.id)
                     || manifest.home_board != lock.home
                     || manifest.input_digest != reservation_digest(manifest)
                     || manifest.message_ids.binary_search(&manifest.root_id).is_err()

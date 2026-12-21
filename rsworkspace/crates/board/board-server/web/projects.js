@@ -1,9 +1,7 @@
+import { ulid } from "./resource-id.js";
+
 const healthLabels = {on_track:"On track", at_risk:"At risk", off_track:"Off track"};
 const lifecycleLabels = {active:"Active", completed:"Completed", archived:"Archived"};
-
-function identifier() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(13)), byte => byte.toString(16).padStart(2, "0")).join("");
-}
 
 export function mountProjects({api, element, report, statuses, board, openMember}) {
   const dialog = document.querySelector("#projectsDialog");
@@ -68,7 +66,7 @@ export function mountProjects({api, element, report, statuses, board, openMember
   }
 
   function plan(project) {
-    const id = project?.id || "bpr-" + identifier();
+    const id = project?.id || "bpr_" + ulid();
     return form(project ? "Save plan" : "Create project", [
       field("Project name", "name", project?.name),
       field("Lead ID", "leadId", project?.leadId),
@@ -98,7 +96,7 @@ export function mountProjects({api, element, report, statuses, board, openMember
   }
 
   function markerForm(project, marker) {
-    const id = marker?.id || identifier();
+    const id = marker?.id || ulid();
     const position = marker?.position ?? project.milestones?.length ?? 0;
     return form(marker ? "Save milestone" : "Add milestone", [
       field("Milestone name", "name", marker?.name),
@@ -191,7 +189,7 @@ export function mountProjects({api, element, report, statuses, board, openMember
     summary.append(element("p", latest ? healthText(latest) : "No health update"));
     panel.replaceChildren(summary);
     if (project.canEdit) {
-      const id = identifier();
+      const id = ulid();
       panel.append(disclosure("Edit project", plan(project),
         form("Change lifecycle", [field("Lifecycle", "lifecycle", project.lifecycle, lifecycleLabels)],
           action => change(project, action))),

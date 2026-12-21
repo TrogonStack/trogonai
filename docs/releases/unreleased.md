@@ -52,27 +52,29 @@ Migration:
 - The `trogon-sandbox-policy-exec` settings key `refuseOpaqueTunnels` keeps its
   own default (`false`), which it writes into the policy explicitly.
 
-## Board contracts use the TrogonAI namespace
+## Board public API moves to v1alpha1
 
-**Breaking, API.** `board_client` now re-exports `trogonai` instead of `board`.
-The Board protobuf moved from `proto/board/v1/board.proto` to
-`proto/trogonai/board/v1/board.proto`, and its package is
-`trogonai.board.v1`.
+**Breaking, API.** Rebuild Board clients and the server together. The public
+contract lives at `proto/trogonai/board/v1alpha1/board.proto`. The server
+does not accept requests on the previous API routes.
 
-What changes:
+- Import `board_client::trogonai::board::v1alpha1::*` in Rust.
+- Send native REST requests to `/v1alpha1/`, for example `GET /v1alpha1/boards`.
+- Use `trogonai.board.v1alpha1.BoardService` for ConnectRPC and gRPC.
+  Generated OpenAPI schemas use the `trogonai.board.v1alpha1` package.
+- Update NATS RPC callers and gateway permissions for
+  `trogonai.board.v1alpha1.*`. Event, schema, snapshot, and watcher subjects
+  keep the `trogonai.board.v1` namespace.
+- Use `iss_` IDs for issues and `tsk_` IDs for tasks. Use the `threadId`
+  returned on each resource to open its discussion. Deployments with
+  hyphenated or shared resource IDs need a data migration before upgrading.
+  No migration is included.
 
-- Replace `board_client::board::v1::*` imports with
-  `board_client::trogonai::board::v1::*`.
-- The ConnectRPC/gRPC service identity, NATS RPC subject, and generated
-  OpenAPI schema names now use `trogonai.board.v1`.
-- Board event, schema, snapshot, and watcher subjects also use
-  `trogonai.board.v1`.
+### Moving from the old `board.v1` storage namespace
 
-Migration:
+The following reset applies only to disposable pre-release installations
+using the old storage namespace. It deletes Board data.
 
-- This is a greenfield change. Rebuild Board clients and the server together,
-  and recreate any pre-release caller or gateway credentials with the new
-  `trogonai.board.v1.*` permissions.
 - Start from fresh Board JetStream state. Stop Board, then delete the
   `BOARD_EVENTS`, `BOARD_SCHEMAS`, `BOARD_WATCHER_DLQ`,
   `BOARD_PULL_WATCHERS`, and `BOARD_SCOPED_SCHEMAS` streams and every

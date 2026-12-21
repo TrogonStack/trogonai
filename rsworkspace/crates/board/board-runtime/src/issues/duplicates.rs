@@ -25,7 +25,7 @@ fn restore_links(entries: Vec<state_v1::IssueLink>) -> Result<BTreeMap<String, S
     for entry in entries {
         for endpoint in [&entry.source, &entry.target] {
             let reference = IssueRef::parse("", endpoint)?;
-            crate::thread_id(reference.id)?;
+            crate::issues::issue_id(reference.id)?;
         }
         ensure!(entry.source != entry.target, "self-referential issue link");
         ensure!(
@@ -238,7 +238,7 @@ impl Store {
                 can_read(&cmd.board, &cmd.caller.access, &source.data.channel),
                 IssueError::Missing
             );
-            if self.thread_state(board, &source.id).await?.conversation.locked {
+            if self.thread_state(board, &source.thread_id).await?.conversation.locked {
                 ensure!(
                     cmd.board
                         .resolve(&cmd.caller.access, &source.data.channel)

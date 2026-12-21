@@ -4,7 +4,7 @@ export async function mountHierarchy(container, boardId, issueId, request, navig
   container.replaceChildren(panel);
 
   function relationships(target) {
-    return request("/v1/boards/" + encodeURIComponent(target.boardId) +
+    return request("/v1alpha1/boards/" + encodeURIComponent(target.boardId) +
       "/issues/" + encodeURIComponent(target.issueId) + "/relationships");
   }
 

@@ -17,7 +17,7 @@ use board_runtime::{
 };
 use std::time::Duration;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 fn caller(id: &str, workload: bool) -> Caller {
     let id = id.to_owned().try_into().unwrap();
@@ -156,7 +156,7 @@ async fn pending_permission(
         )
         .await?;
 
-    let thread = format!("thr-{}", ulid::Ulid::generate().to_string().to_lowercase());
+    let thread = format!("thr_{}", ulid::Ulid::generate().to_string().to_lowercase());
     let create = ThreadCommand {
         actor_profile: None,
         actor_is_workload: false,
@@ -632,7 +632,14 @@ async fn permission_delivery_projection_outage_does_not_block_mentions_or_erase_
     let initial = store.sync_inbox(BOARD, &reviewer).await?;
     assert_eq!(initial.unread_count_at(now), 1);
     let issue = create_issue(&store, &owner).await?;
-    comment(&store, &owner, &issue.id, "during-outage", "@observer independent").await?;
+    comment(
+        &store,
+        &owner,
+        &issue.thread_id,
+        "during-outage",
+        "@observer independent",
+    )
+    .await?;
     let mut outage = store.clone();
     outage.fail_inbox_permission_reads();
     let during = outage.sync_inbox(BOARD, &reviewer).await?;
@@ -839,8 +846,15 @@ async fn mention_and_subscription_group_once_per_recipient_and_survive_restart()
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     grant(&store, &owner, "agent", agent.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
-    let first = comment(&store, &owner, &issue.id, "one", "Please review @observer and @agent").await?;
+    store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
+    let first = comment(
+        &store,
+        &owner,
+        &issue.thread_id,
+        "one",
+        "Please review @observer and @agent",
+    )
+    .await?;
 
     let observer_view = store.sync_inbox(BOARD, &observer).await?;
     let item = &observer_view.items[&issue.id];
@@ -896,7 +910,7 @@ async fn acknowledgement_through_eight_retains_nine_and_exact_comment_link() -> 
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
     let mut comments = Vec::new();
     for index in 1..=9 {
         let text = if index == 9 {
@@ -904,7 +918,7 @@ async fn acknowledgement_through_eight_retains_nine_and_exact_comment_link() -> 
         } else {
             format!("@observer update {index}")
         };
-        comments.push(comment(&store, &owner, &issue.id, &format!("comment-{index}"), &text).await?);
+        comments.push(comment(&store, &owner, &issue.thread_id, &format!("comment-{index}"), &text).await?);
     }
     let state = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(state.items[&issue.id].revision, 9);
@@ -1016,7 +1030,7 @@ async fn revoked_or_deleted_sources_disappear_with_pending_reminders() -> anyhow
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    comment(&store, &owner, &issue.id, "one", "@observer private").await?;
+    comment(&store, &owner, &issue.thread_id, "one", "@observer private").await?;
     store.sync_inbox(BOARD, &observer).await?;
     store
         .set_inbox_reminder(BOARD, &observer, &issue.id, "reminder-1", 1)
@@ -1060,7 +1074,7 @@ async fn deleted_source_disappears_from_reads_and_counts() -> anyhow::Result<()>
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    comment(&store, &owner, &issue.id, "one", "@observer private").await?;
+    comment(&store, &owner, &issue.thread_id, "one", "@observer private").await?;
     store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(
         store
@@ -1091,9 +1105,9 @@ async fn concurrent_readers_keep_the_same_scan_and_attention() -> anyhow::Result
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
     store.sync_inbox(BOARD, &observer).await?;
-    comment(&store, &owner, &issue.id, "first", "@observer first").await?;
+    comment(&store, &owner, &issue.thread_id, "first", "@observer first").await?;
 
     let pause = std::sync::Arc::new(InboxSyncPause::new());
     let mut stale_store = store.clone();
@@ -1102,7 +1116,7 @@ async fn concurrent_readers_keep_the_same_scan_and_attention() -> anyhow::Result
     let stale = tokio::spawn(async move { stale_store.sync_inbox(BOARD, &stale_observer).await });
     tokio::time::timeout(Duration::from_secs(15), pause.arrived()).await?;
 
-    let newest = comment(&store, &owner, &issue.id, "second", "@observer second").await?;
+    let newest = comment(&store, &owner, &issue.thread_id, "second", "@observer second").await?;
     let advanced = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(
         advanced.items[&issue.id].reasons["subscription"].comment_id.as_deref(),
@@ -1131,9 +1145,9 @@ async fn operational_source_and_subscription_errors_leave_scan_retryable() -> an
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
     let before = store.sync_inbox(BOARD, &observer).await?.cursor;
-    let message = comment(&store, &owner, &issue.id, "retry", "@observer retry this").await?;
+    let message = comment(&store, &owner, &issue.thread_id, "retry", "@observer retry this").await?;
 
     let mut source_outage = store.clone();
     source_outage.fail_inbox_source_reads();
@@ -1177,7 +1191,7 @@ async fn operational_source_errors_do_not_suppress_due_reminders() -> anyhow::Re
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    comment(&store, &owner, &issue.id, "one", "@observer private").await?;
+    comment(&store, &owner, &issue.thread_id, "one", "@observer private").await?;
     store.sync_inbox(BOARD, &observer).await?;
     store
         .set_inbox_reminder(BOARD, &observer, &issue.id, "reminder-1", 1)
@@ -1214,8 +1228,8 @@ async fn feed_reasons_use_the_events_recorded_time() -> anyhow::Result<()> {
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
-    let message = comment(&store, &owner, &issue.id, "recorded", "@observer timestamp").await?;
+    store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
+    let message = comment(&store, &owner, &issue.thread_id, "recorded", "@observer timestamp").await?;
     let scanned = Feed::new(&store)
         .scan_page(BOARD, &observer.access, None, &EventFilter::default(), 100)
         .await?;
@@ -1256,12 +1270,12 @@ async fn recent_lower_revision_issue_outranks_older_high_revision_issue() -> any
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
 
     let older = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &older.id, true).await?;
+    store.set_subscription(BOARD, &observer, &older.thread_id, true).await?;
     for index in 0..5 {
         comment(
             &store,
             &owner,
-            &older.id,
+            &older.thread_id,
             &format!("older-{index}"),
             &format!("@observer older {index}"),
         )
@@ -1271,8 +1285,10 @@ async fn recent_lower_revision_issue_outranks_older_high_revision_issue() -> any
 
     tokio::time::sleep(Duration::from_millis(30)).await;
     let recent = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &recent.id, true).await?;
-    let recent_comment = comment(&store, &owner, &recent.id, "recent", "@observer recent").await?;
+    store
+        .set_subscription(BOARD, &observer, &recent.thread_id, true)
+        .await?;
+    let recent_comment = comment(&store, &owner, &recent.thread_id, "recent", "@observer recent").await?;
     let state = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(state.items[&recent.id].revision, 1);
 
@@ -1305,14 +1321,14 @@ async fn same_time_events_keep_the_newest_exact_comment_link() -> anyhow::Result
         .await?;
     grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
     let issue = create_issue(&store, &owner).await?;
-    store.set_subscription(BOARD, &observer, &issue.id, true).await?;
+    store.set_subscription(BOARD, &observer, &issue.thread_id, true).await?;
     let mut comments = Vec::new();
     for index in 0..6 {
         comments.push(
             comment(
                 &store,
                 &owner,
-                &issue.id,
+                &issue.thread_id,
                 &format!("same-time-{index}"),
                 &format!("@observer same time {index}"),
             )

@@ -43,11 +43,11 @@ test("external sessions display the verified identity, echo only the tag and sig
   assert.equal(controls.signIn.hidden, true);
   assert.equal(controls.tokenField.hidden, true);
   assert.equal(controls.signOut.hidden, false);
-  await session.sessionFetch("/v1/boards");
+  await session.sessionFetch("/v1alpha1/boards");
   assert.deepEqual(requests[1].init.headers, {"Board-Session": identity.sessionTag});
   await click();
   assert.deepEqual(navigation, ["/oauth/logout"]);
-  assert.deepEqual(requests.map(request => request.path), ["/auth/session", "/v1/boards", "/auth/session"]);
+  assert.deepEqual(requests.map(request => request.path), ["/auth/session", "/v1alpha1/boards", "/auth/session"]);
 });
 
 test("a stale tab cannot sign another external account out", async t => {
@@ -62,7 +62,7 @@ test("a stale tab cannot sign another external account out", async t => {
 
 test("an absent external session never falls back to local login or a pasted token", async t => {
   const {controls, requests, session} = await page(t, [Response.json({external: true}, {status: 401})]);
-  assert.equal((await session.sessionFetch("/v1/boards")).status, 401);
+  assert.equal((await session.sessionFetch("/v1alpha1/boards")).status, 401);
   assert.equal(requests.length, 1);
   assert.equal(controls.signIn.hidden, true);
   assert.equal(controls.signOut.hidden, true);
@@ -72,8 +72,8 @@ test("an absent external session never falls back to local login or a pasted tok
 
 test("a rejected external session stops further API calls until reload", async t => {
   const {controls, requests, session} = await page(t, [Response.json(identity), new Response(null, {status: 401})]);
-  assert.equal((await session.sessionFetch("/v1/boards")).status, 401);
-  assert.equal((await session.sessionFetch("/v1/boards")).status, 401);
+  assert.equal((await session.sessionFetch("/v1alpha1/boards")).status, 401);
+  assert.equal((await session.sessionFetch("/v1alpha1/boards")).status, 401);
   assert.equal(requests.length, 2);
   assert.equal(controls.signIn.hidden, true);
   assert.equal(controls.signOut.hidden, true);
@@ -84,7 +84,7 @@ test("another external session cannot silently switch the page to a different id
   const {controls, session} = await page(t, [
     Response.json(identity), new Response(null, {status: 409}), Response.json({...identity, sessionTag: "session-two"}),
   ]);
-  assert.equal((await session.sessionFetch("/v1/boards")).status, 409);
+  assert.equal((await session.sessionFetch("/v1alpha1/boards")).status, 409);
   assert.match(controls.identity.textContent, /another tab/);
   assert.equal(controls.signIn.hidden, true);
 });

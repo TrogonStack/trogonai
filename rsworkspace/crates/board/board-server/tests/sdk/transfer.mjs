@@ -11,7 +11,7 @@ export default async function transfer(page) {
   await page.getByRole("listbox",{name:"Platforms",exact:true}).selectOption(["linux","mac"]);
   const schemaRead = board => page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.pathname === "/v1/issue-definitions" && url.searchParams.get("boardId") === board && response.ok();
+    return url.pathname === "/v1alpha1/issue-definitions" && url.searchParams.get("boardId") === board && response.ok();
   });
   await Promise.all([schemaRead(source), page.getByRole("button",{name:"Save shared fields"}).click()]);
   const artifacts = page.locator("#artifacts");

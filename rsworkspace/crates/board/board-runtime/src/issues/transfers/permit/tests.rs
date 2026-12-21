@@ -6,8 +6,8 @@ use board_domain::{
 };
 use tokio::sync::Barrier;
 
-const BOARD: &str = "brd-01jd0000000000000000000051";
-const SOURCE: &str = "brd-01jd0000000000000000000050";
+const BOARD: &str = "brd_01jd0000000000000000000051";
+const SOURCE: &str = "brd_01jd0000000000000000000050";
 
 fn person(name: &str) -> Caller {
     Caller {

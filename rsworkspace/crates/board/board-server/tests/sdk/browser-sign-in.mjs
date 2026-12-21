@@ -26,7 +26,7 @@ async function verify() {
     const context = await browser.newContext();
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
-    const boardPath = "/v1/boards/" + encodeURIComponent(process.env.BOARD_ID);
+    const boardPath = "/v1alpha1/boards/" + encodeURIComponent(process.env.BOARD_ID);
     const boardRequests = [];
     page.on("request", request => {
       if (new URL(request.url()).pathname.startsWith(boardPath)) boardRequests.push(request);

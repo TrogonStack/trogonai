@@ -12,7 +12,7 @@ pub(crate) fn root_id(caller: &Caller, external_thread: &str) -> Result<String> 
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&digest[..16]);
     Ok(format!(
-        "thr-{}",
+        "thr_{}",
         ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase()
     ))
 }
@@ -41,7 +41,7 @@ pub(crate) fn imported_reply_id(
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&digest[..16]);
     Ok(format!(
-        "msg-{}",
+        "msg_{}",
         ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase()
     ))
 }

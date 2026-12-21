@@ -23,7 +23,7 @@ use crate::{
     test_support::Server,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "journal";
 const EXTERNAL_THREAD: &str = "journal:room:root";
 const EXTERNAL_REPLY: &str = "external/keyless";
@@ -177,6 +177,7 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
     .await?
     .thread_id;
 
+    assert!(root.starts_with("thr_"));
     append_fault_test_hook::set(Some(root.clone()));
     let _disarm = Disarm;
     let interrupted = Box::pin(store.import_connector_reply(
@@ -202,6 +203,7 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
         input(&channel, None, EXTERNAL_THREAD, EXTERNAL_REPLY),
     ))
     .await?;
+    assert!(retried.message_id.starts_with("msg_"));
     assert_eq!(
         claimed,
         format!("{root}/{}", retried.message_id),
@@ -239,7 +241,7 @@ async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() 
         .reserve(
             BOARD,
             &location_identity(&connector, Location::Message(thread, message))?,
-            "thr-01jd0000000000000000000001/msg-01jd0000000000000000000001",
+            "thr_01jd0000000000000000000001/msg_01jd0000000000000000000001",
         )
         .await?;
     assert!(matches!(blocker, Reserved::Acquired));
@@ -303,7 +305,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
                 &root,
                 None,
                 ThreadAction::Reply {
-                    id: "msg-01jd0000000000000000000003".into(),
+                    id: "msg_01jd0000000000000000000003".into(),
                     content: Content {
                         markdown: "native reply".into(),
                         ..Default::default()
@@ -338,7 +340,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
         .reserve(
             BOARD,
             &location_identity(&connector, location)?,
-            "thr-01jd0000000000000000000002/msg-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002/msg_01jd0000000000000000000002",
         )
         .await?;
     assert!(
@@ -446,7 +448,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_its_message_id() -
                 &manager,
                 &root,
                 None,
-                native_reply("msg-01jd0000000000000000000004"),
+                native_reply("msg_01jd0000000000000000000004"),
             ))
             .await;
             pause.resume.notify_one();
@@ -496,7 +498,7 @@ async fn another_pending_import_keeps_its_shared_message_id() -> Result<()> {
         &manager,
         &root,
         None,
-        native_reply("msg-01jd0000000000000000000005"),
+        native_reply("msg_01jd0000000000000000000005"),
     ))
     .await?;
 

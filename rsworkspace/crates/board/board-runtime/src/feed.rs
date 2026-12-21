@@ -267,7 +267,10 @@ impl<'a> Feed<'a> {
             thread_id(id)?;
             vec![
                 format!("trogonai.board.v1.events.*.thread.{id}"),
-                format!("trogonai.board.v1.events.*.artifacts.artifacts-{id}"),
+                format!(
+                    "trogonai.board.v1.events.*.artifacts.artifacts-{}",
+                    crate::issues::issue_for_thread(id)?
+                ),
             ]
         } else {
             vec![
@@ -283,7 +286,14 @@ impl<'a> Feed<'a> {
             if options.scoped { "*" } else { board }
         ));
         if options.include_history {
-            subjects.push(stage_subject_filter(board, filter.thread.as_deref()));
+            subjects.push(stage_subject_filter(
+                board,
+                filter
+                    .thread
+                    .as_deref()
+                    .and_then(board_domain::board::thread_issue_id)
+                    .as_deref(),
+            ));
         }
         let deliver_policy = match after {
             Some(cursor) => DeliverPolicy::ByStartSequence {
@@ -916,7 +926,7 @@ impl Visibility {
         {
             return Ok(false);
         }
-        match self.store.logical_content_board(&self.board, issue_id).await {
+        match self.store.logical_issue_content_board(&self.board, issue_id).await {
             Ok(board) => Ok(board.as_deref() == Some(self.board.as_str())),
             // Active local content is authoritative when the destination
             // store does not have the source-side owner record.
@@ -996,7 +1006,11 @@ impl Visibility {
             .await?
             .permissions
             .contains(&Permission::Read)
-            || self.filter.thread.as_ref().is_some_and(|id| id != &coordinate.id)
+            || self
+                .filter
+                .thread
+                .as_ref()
+                .is_some_and(|id| board_domain::board::thread_issue_id(id).as_ref() != Some(&coordinate.id))
             || self
                 .filter
                 .channel
@@ -1052,12 +1066,18 @@ impl Visibility {
             return Ok(None);
         }
         let storage_id = match family {
-            "thread" => Some(id),
-            "artifacts" => id.strip_prefix("artifacts-"),
+            "thread" => Some(crate::issues::issue_for_thread(id)?),
+            "artifacts" => id.strip_prefix("artifacts-").map(str::to_owned),
             _ => None,
         };
         if let Some(storage_id) = storage_id {
-            if self.store.logical_content_board(origin, storage_id).await?.as_deref() != Some(self.board.as_str()) {
+            if self
+                .store
+                .logical_issue_content_board(origin, &storage_id)
+                .await?
+                .as_deref()
+                != Some(self.board.as_str())
+            {
                 return Ok(None);
             }
         } else if origin != self.board && (family != "issue" && (family != "issue_relationships" || remote.is_none())) {
@@ -1073,7 +1093,7 @@ impl Visibility {
             "transfer_stage" => {
                 ensure!(origin == self.board, "transfer feed board mismatch");
                 let (transfer_id, issue_id) = id.split_once(".feed.").context("invalid transfer feed subject")?;
-                thread_id(issue_id)?;
+                crate::issues::issue_id(issue_id)?;
                 let Some(payload) = self
                     .transfer_history_payload(caller, transfer_id, issue_id, input, remote, &mut actor)
                     .await?
@@ -1298,7 +1318,11 @@ impl Visibility {
                     .await?
                     .permissions
                     .contains(&Permission::Read)
-                    || self.filter.thread.as_ref().is_some_and(|id| id != &coordinate.id)
+                    || self
+                        .filter
+                        .thread
+                        .as_ref()
+                        .is_some_and(|id| board_domain::board::thread_issue_id(id).as_ref() != Some(&coordinate.id))
                     || self.filter.channel.as_ref().is_some_and(|p| !p.matches(&t.channel))
                     || (!self.filter.kinds.is_empty() && !self.filter.kinds.contains(event_type))
                     || self.filter.author.as_ref().is_some_and(|a| Some(a) != actor.as_ref())

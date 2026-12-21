@@ -3,7 +3,7 @@ use crate::{Store, test_support::Server};
 use board_domain::board::{AccessContext, BoardAction, Principal};
 use futures_util::StreamExt;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 fn planner() -> Caller {
     Caller {

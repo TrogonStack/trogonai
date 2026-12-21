@@ -36,7 +36,7 @@ use axum::body::Bytes;
 use board_acp_worker::{
     DEFAULT_AGENT_PORT, PermissionPolicy, SandboxRuntime, SandboxSettings, Turn, WorkerSettings, run_one_sandboxed,
 };
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use trogon_nats::jetstream::NatsJetStreamClient;

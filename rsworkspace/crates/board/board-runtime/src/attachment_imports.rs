@@ -1109,6 +1109,10 @@ impl crate::Store {
         message: &str,
         attachment: &str,
     ) -> Result<RetryAttachmentOutcome> {
+        anyhow::ensure!(
+            crate::attachments::valid_attachment_id(attachment),
+            crate::InvalidRequest("invalid attachment ID")
+        );
         let receipt = self
             .write_message(
                 board,

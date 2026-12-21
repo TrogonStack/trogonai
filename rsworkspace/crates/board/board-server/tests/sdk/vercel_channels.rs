@@ -18,7 +18,7 @@ async fn vercel_channel_creation_is_idempotent_and_requires_read_and_post() -> a
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -72,7 +72,7 @@ async fn vercel_channel_creation_is_idempotent_and_requires_read_and_post() -> a
         .await?;
     assert_eq!(listed["channels"], json!([channel]));
 
-    http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+    http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
         .bearer_auth(&auth.owner)
         .json(&json!({
             "grant": {
@@ -89,7 +89,7 @@ async fn vercel_channel_creation_is_idempotent_and_requires_read_and_post() -> a
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let denied_new = request(&auth.observer, json!({"path":"ops/hidden"})).await?;
     assert_eq!(denied_new.status(), StatusCode::FORBIDDEN);
-    http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+    http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
         .bearer_auth(&auth.owner)
         .json(&json!({
             "grant": {

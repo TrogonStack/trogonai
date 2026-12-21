@@ -301,7 +301,7 @@ current Board Read and Manage access and an explicit Read and Manage grant
 on the exact destination channel. The connector workload must already have
 that channel's connector opt-in.
 
-Send this action to `POST /v1/boards/{board_id}:mutate` on the native gateway:
+Send this action to `POST /v1alpha1/boards/{board_id}:mutate` on the native gateway:
 
 ```json
 {

@@ -78,8 +78,8 @@ export function mountClone(issue, sourceBoard, api, request, openDestination, re
     try {
       const prepared = await api(path + ":prepareClone", "POST", {destinationBoardId:board,destinationChannel:channel});
       const [local,shared] = await Promise.all([
-        optionalEntries("/v1/boards/" + encodeURIComponent(board) + "/metadata?kind=METADATA_KIND_FIELD"),
-        optionalEntries("/v1/issue-definitions?" + new URLSearchParams({boardId:board,channel}))
+        optionalEntries("/v1alpha1/boards/" + encodeURIComponent(board) + "/metadata?kind=METADATA_KIND_FIELD"),
+        optionalEntries("/v1alpha1/issue-definitions?" + new URLSearchParams({boardId:board,channel}))
       ]);
       if (panel.dataset.generation !== generation) return;
       proposal = prepared;

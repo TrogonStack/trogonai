@@ -10,9 +10,9 @@ use board_runtime::access::Caller;
 use board_runtime::issue_relationships::BoardCallers;
 use board_runtime::projects::{MembershipRequest, NewHealthUpdate, NewProject};
 
-const A: &str = "brd-0000000000000000000000000a";
-const B: &str = "brd-0000000000000000000000000b";
-const PROJECT: &str = "bpr-00000000000000000000000001";
+const A: &str = "brd_0000000000000000000000000a";
+const B: &str = "brd_0000000000000000000000000b";
+const PROJECT: &str = "bpr_00000000000000000000000001";
 
 #[derive(Clone)]
 struct Credentials(Caller);
@@ -88,6 +88,15 @@ async fn project_progress_is_permission_filtered_durable_and_independent_of_life
     let observer = caller("observer");
     let owner_credentials = Credentials(owner.clone());
     let observer_credentials = Credentials(observer.clone());
+    let malformed = PROJECT.replacen("bpr_", "bpr-", 1);
+    let error = store
+        .get_project(&owner_credentials, &owner, &malformed)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<board_domain::project::ProjectError>(),
+        Some(&board_domain::project::ProjectError::Invalid("project id"))
+    );
     for board in [A, B] {
         store
             .mutate_board(board, &owner, BoardAction::Create { name: board.into() })

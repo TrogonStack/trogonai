@@ -8,7 +8,6 @@ use anyhow::{Context, Result, anyhow, ensure};
 use async_nats::jetstream::object_store::{
     Config, GetErrorKind, InfoErrorKind, Object, ObjectInfo, ObjectMetadata, ObjectStore,
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{ChannelPath, ChannelPattern, GrantScope, Permission, Principal},
     thread::ThreadError,
@@ -230,13 +229,13 @@ impl Store {
         channel: Option<&ChannelPath>,
         scope: Option<&GrantScope>,
     ) -> Result<(Attachment, Option<String>)> {
+        let mut key = attachment_key(board, id)?;
         if let Some(attachment) = self
             .readable_provider_attachment(board, caller, id, channel, scope)
             .await?
         {
             return Ok((attachment, None));
         }
-        let mut key = attachment_key(board, id)?;
         let state = self.board_state(board).await?;
         let access = state.access_summary(&caller.access);
         ensure!(
@@ -493,21 +492,20 @@ fn attachment_key(board: &str, id: &str) -> Result<String> {
 }
 
 pub fn valid_attachment_id(id: &str) -> bool {
-    id.len() == 22
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    let Some(suffix) = id.strip_prefix("att_") else {
+        return false;
+    };
+    uuid::Uuid::try_parse(suffix).is_ok_and(|uuid| uuid.to_string() == suffix)
 }
 
 fn generate_id() -> Result<String> {
-    loop {
-        let mut random = [0; 16];
-        getrandom::fill(&mut random).map_err(|_| anyhow!("attachment ID entropy unavailable"))?;
-        let id = URL_SAFE_NO_PAD.encode(random);
-        if !id.starts_with('-') {
-            return Ok(id);
-        }
-    }
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|_| anyhow!("attachment ID entropy unavailable"))?;
+    Ok(attachment_id(uuid::Builder::from_random_bytes(random).into_uuid()))
+}
+
+pub(crate) fn attachment_id(uuid: uuid::Uuid) -> String {
+    format!("att_{uuid}")
 }
 
 static INVISIBLE: LazyLock<Result<regex::Regex, regex::Error>> =

@@ -16,9 +16,9 @@ use trogon_decider::{EventData, EventDecode, Evolve};
 use board_runtime::issues::transfers::test_hook::{CrashAfter, INTERRUPT};
 #[cfg(feature = "test-support")]
 use trogon_decider::{EventEncode, EventType};
-const A: &str = "brd-01jd0000000000000000000050";
-const B: &str = "brd-01jd0000000000000000000051";
-const C: &str = "brd-01jd0000000000000000000052";
+const A: &str = "brd_01jd0000000000000000000050";
+const B: &str = "brd_01jd0000000000000000000051";
+const C: &str = "brd_01jd0000000000000000000052";
 
 struct Credentials(Caller, Option<&'static str>);
 impl BoardCallers for Credentials {

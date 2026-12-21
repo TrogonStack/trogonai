@@ -125,7 +125,7 @@ request.
    `spec.session.kind` to be `external` and the method to be `trusted-proxy`.
    After login, `GET /auth/session` should return `200` with `external: true`.
    A missing or invalid token returns `401`. A signed-in person without a
-   membership receives `403` from `GET /v1/boards`.
+   membership receives `403` from `GET /v1alpha1/boards`.
 
 Board verifies the signature, issuer, audience, subject and expiry. It
 ignores forwarded usernames and local session cookies in this mode. Writes
@@ -386,7 +386,7 @@ across replicas. Each board has one authoritative store.
 ```json
 [
   {
-    "boards": ["brd-01jd0000000000000000000051"],
+    "boards": ["brd_01jd0000000000000000000051"],
     "natsUrl": "tls://board-peer:4222",
     "credentialsFile": "/run/secrets/board-peer.creds"
   }

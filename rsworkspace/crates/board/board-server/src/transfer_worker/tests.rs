@@ -23,8 +23,8 @@ impl BoardCallers for Credentials {
 
 #[tokio::test]
 async fn expired_arrival_reaches_a_durable_rejection_while_the_source_peer_is_offline() -> Result<()> {
-    let source_id = "brd-01jd0000000000000000000050";
-    let destination_id = "brd-01jd0000000000000000000051";
+    let source_id = "brd_01jd0000000000000000000050";
+    let destination_id = "brd_01jd0000000000000000000051";
     let source_broker = Server::start_dedicated().await;
     let destination_broker = Server::start().await;
     let source_js = source_broker.jetstream().await;

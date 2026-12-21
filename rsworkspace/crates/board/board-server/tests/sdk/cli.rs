@@ -64,7 +64,7 @@ async fn fixture() -> Result<(Cli, common::Server, tokio::task::JoinHandle<std::
                     .join(format!("board{}", std::env::consts::EXE_SUFFIX))
             }),
         endpoint,
-        board: format!("brd-{}", Ulid::generate().to_string().to_lowercase()),
+        board: format!("brd_{}", Ulid::generate().to_string().to_lowercase()),
         owner: auth.owner.clone(),
     };
     Ok((cli, broker, server))
@@ -78,7 +78,8 @@ async fn worker_outputs_complete_a_linked_issue_task() -> Result<()> {
     cli.run(&["create", "Outputs"]).await?;
     cli.run(&["issues", "create", "work", "Produce plan"]).await?;
     let task = cli.run(&["tasks", "create", "work", "Write plan"]).await?;
-    let task = task["threadId"].as_str().context("task id")?;
+    let thread = task["threadId"].as_str().context("task thread")?;
+    let task = task["taskId"].as_str().context("task id")?;
     cli.run(&["tasks", "assign", task, "owner"]).await?;
     cli.run(&["issues", "link-work", "1", task, "execution", "--if-revision", "1"])
         .await?;
@@ -118,7 +119,7 @@ async fn worker_outputs_complete_a_linked_issue_task() -> Result<()> {
     });
     assert!(sdk.complete_task_with_artifacts(request.clone()).await.is_err());
     assert!(cli.run(&["issues", "artifacts", "get", "1", "1"]).await.is_err());
-    assert_eq!(cli.run(&["thread", task]).await?["task"]["state"], "claimed");
+    assert_eq!(cli.run(&["thread", thread]).await?["task"]["state"], "claimed");
     let run = [
         "--idempotency-key",
         "worker-output",
@@ -141,7 +142,7 @@ async fn worker_outputs_complete_a_linked_issue_task() -> Result<()> {
         cli.run(&["issues", "artifacts", "get", "1", "1"]).await?["body"],
         "# Published"
     );
-    assert_eq!(cli.run(&["thread", task]).await?["task"]["state"], "completed");
+    assert_eq!(cli.run(&["thread", thread]).await?["task"]["state"], "completed");
     cli.stdout(&run).await?;
     assert_eq!(
         cli.run(&["issues", "artifacts", "list", "1"]).await?["artifacts"]
@@ -526,7 +527,7 @@ async fn compiled_cli_drives_issue_workflow() -> Result<()> {
     for key in ["query", "inbox", "description", "icon", "layout"] {
         assert_eq!(duplicate[key], saved[key]);
     }
-    let thread = issue["id"].as_str().context("CLI issue thread")?;
+    let thread = issue["threadId"].as_str().context("CLI issue thread")?;
     let reply = cli.run(&["reply", thread, "Review the retry"]).await?;
     let id = reply["messageId"].as_str().context("CLI reply ID")?;
     let cursor = reply["cursor"].as_str().context("CLI reply cursor")?;
@@ -544,7 +545,7 @@ async fn compiled_cli_drives_issue_workflow() -> Result<()> {
     let review_issue = cli.run(&["issues", "create", "triage", "Review the change"]).await?;
     let review_id = review_issue["id"].as_str().context("expected review issue")?;
     let task = cli.run(&["tasks", "create", "triage", "Review the change"]).await?;
-    let task_id = task["threadId"].as_str().context("expected review task")?;
+    let task_id = task["taskId"].as_str().context("expected review task")?;
     cli.run(&["tasks", "assign", task_id, "owner"]).await?;
     let linked = cli
         .run(&[
@@ -582,7 +583,7 @@ async fn compiled_cli_drives_issue_workflow() -> Result<()> {
         let issue = cli.run(&["issues", "create", "triage", "Run verification"]).await?;
         let issue_id = issue["id"].as_str().context("expected execution issue")?;
         let task = cli.run(&["tasks", "create", "triage", "Run verification"]).await?;
-        let task_id = task["threadId"].as_str().context("expected execution task")?;
+        let task_id = task["taskId"].as_str().context("expected execution task")?;
         cli.run(&["tasks", "assign", task_id, "owner"]).await?;
         cli.run(&[
             "issues",

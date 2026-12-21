@@ -4,7 +4,7 @@ import { signIn } from "./session.mjs";
 export default async function clone(page) {
   const {BOARD_ENDPOINT:endpoint, BOARD_TOKEN:token, BOARD_ID:board} = process.env;
   const headers = {Authorization:"Bearer " + token,"Content-Type":"application/json"};
-  const response = await fetch(endpoint + "/v1/boards/" + board + "/issues", {method:"POST",headers,
+  const response = await fetch(endpoint + "/v1alpha1/boards/" + board + "/issues", {method:"POST",headers,
     body:JSON.stringify({title:"Clone source",body:"Review with @observer",channel:"engineering",
       tenantTypeId:"defect",tenantFields:{platforms:{multiSelect:{values:["linux","mac"]}}}})});
   assert.equal(response.ok,true);

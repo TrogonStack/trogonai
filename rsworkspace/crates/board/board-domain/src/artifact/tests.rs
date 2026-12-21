@@ -16,9 +16,9 @@ fn content(kind: ArtifactKind, name: &str, body: &str) -> NewArtifact {
 
 fn command(request: ArtifactRequest) -> ArtifactCommand {
     ArtifactCommand {
-        stream_id: "artifacts-issue-1".to_owned(),
-        issue_id: "issue-1".to_owned(),
-        new_id: "art-1".to_owned(),
+        stream_id: "artifacts-iss_00000000000000000000000001".to_owned(),
+        issue_id: "iss_00000000000000000000000001".to_owned(),
+        new_id: "art_00000000000000000000000001".to_owned(),
         request,
         actor: "actor".to_owned(),
         now_ms: 100,
@@ -44,6 +44,40 @@ fn saved(event: &ArtifactEvent) -> &Artifact {
 }
 
 #[test]
+fn artifact_ids_require_a_canonical_prefixed_ulid() {
+    for id in [
+        "art_",
+        "art_1",
+        "art_80000000000000000000000000",
+        "art_0000000000000000000000000i",
+        "iss_00000000000000000000000001",
+    ] {
+        let mut request = command(create("Plan"));
+        request.new_id = id.into();
+        TestCase::<ArtifactCommand>::new()
+            .given_no_history()
+            .when(request)
+            .then_error(ArtifactError::Invalid("artifact id"));
+    }
+}
+
+#[test]
+fn artifact_ids_are_checked_on_replay_and_snapshot_reads() {
+    let (mut state, mut event) = apply(Artifacts::default(), &command(create("Plan")));
+    let Some(ArtifactOutcomeCase::Saved(artifact)) = event.outcome.get_or_insert_default().outcome.as_mut() else {
+        panic!("expected saved artifact");
+    };
+    artifact.id = "art_".into();
+    assert_eq!(
+        Artifacts::default().evolve(&event),
+        Err(ArtifactError::Invalid("artifact id"))
+    );
+    state.0.active[0].id = "art_".into();
+    assert_eq!(state.get(1), Err(ArtifactError::Invalid("artifact id")));
+    assert_eq!(state.list(), Err(ArtifactError::Invalid("artifact id")));
+}
+
+#[test]
 fn create_assigns_issue_numbers_and_preserves_content() {
     let (state, event) = apply(Artifacts::default(), &command(create("Plan")));
     let artifact = saved(&event);
@@ -54,14 +88,14 @@ fn create_assigns_issue_numbers_and_preserves_content() {
     assert_eq!(artifact.content.name, "Plan");
     assert_eq!(artifact.content.body, "Body");
     assert_eq!(state.order(), vec![1]);
-    assert_eq!(state.get(1).unwrap().id, "art-1");
+    assert_eq!(state.get(1).unwrap().id, "art_00000000000000000000000001");
 }
 
 #[test]
 fn create_keeps_implicit_order_until_an_artifact_is_moved() {
     let (state, _) = apply(Artifacts::default(), &command(create("One")));
     let mut second = command(create("Two"));
-    second.new_id = "art-2".to_owned();
+    second.new_id = "art_00000000000000000000000002".to_owned();
     let (state, _) = apply(state, &second);
 
     assert!(state.order.is_unset());
@@ -123,9 +157,9 @@ fn update_rejects_stale_revisions_and_empty_patches() {
 fn delete_removes_the_artifact_and_its_order_entry() {
     let (state, _) = apply(Artifacts::default(), &command(create("One")));
     let mut second = command(create("Two"));
-    second.new_id = "art-2".to_owned();
+    second.new_id = "art_00000000000000000000000002".to_owned();
     let (state, _) = apply(state, &second);
-    let token = Artifacts::order_token("issue-1", &state.order());
+    let token = Artifacts::order_token("iss_00000000000000000000000001", &state.order());
     let (state, _) = apply(
         state,
         &command(ArtifactRequest::Move {
@@ -153,9 +187,9 @@ fn delete_removes_the_artifact_and_its_order_entry() {
 fn move_requires_the_current_order_token() {
     let (state, one) = apply(Artifacts::default(), &command(create("One")));
     let mut second = command(create("Two"));
-    second.new_id = "art-2".to_owned();
+    second.new_id = "art_00000000000000000000000002".to_owned();
     let (state, two) = apply(state, &second);
-    let token = Artifacts::order_token("issue-1", &state.order());
+    let token = Artifacts::order_token("iss_00000000000000000000000001", &state.order());
 
     let (state, moved) = apply(
         state,

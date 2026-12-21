@@ -93,7 +93,7 @@ impl Store {
         let effect = TransferEffectConfirmed {
             step: TransferStep::ThreadFenced,
             board: board.to_owned(),
-            subject: format!("trogonai.board.v1.events.{board}.thread.{}", lock.issue.id),
+            subject: format!("trogonai.board.v1.events.{board}.thread.{}", lock.issue.thread_id),
             input_digest: digest.finalize().to_vec(),
         };
         self.record_transfer_progress(

@@ -127,7 +127,7 @@ fn a_return_keeps_destination_order_when_the_source_order_is_unchanged() -> Resu
 async fn a_concurrent_relocation_replays_the_quarantined_edge_after_restart() -> Result<()> {
     let server = crate::test_support::Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
-    let board = "brd-01jd0000000000000000000050";
+    let board = "brd_01jd0000000000000000000050";
     let depends = |from: &str, to: &str| {
         relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
             relationship_v1::DependencyAdded {

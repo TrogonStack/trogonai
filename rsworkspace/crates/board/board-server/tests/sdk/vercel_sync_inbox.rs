@@ -22,7 +22,7 @@ impl InboxFixture {
         let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
         let inbox = Self {
             machine: fixture.auth.machine_credential(),
-            mutate_url: format!("{origin}/v1/boards/{}:mutate", fixture.board),
+            mutate_url: format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board),
             inbox: format!("{}/inbox/{KEY}", fixture.mount),
             fixture,
             http: Client::new(),

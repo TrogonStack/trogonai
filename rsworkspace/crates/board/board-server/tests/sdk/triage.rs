@@ -19,7 +19,7 @@ async fn triage_api_routes_deduplicates_decides_and_filters_by_access() -> anyho
     let server = tokio::spawn(async move { axum::serve(listener, handler.router()).await });
     let client = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -293,7 +293,7 @@ async fn triage_review_requests_reach_the_authenticated_inbox_and_retract() -> a
     let server = tokio::spawn(async move { axum::serve(listener, handler.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reviewer = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     owner
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -364,7 +364,7 @@ async fn triage_review_requests_reach_the_authenticated_inbox_and_retract() -> a
     let acknowledged = reviewer
         .acknowledge_inbox(api::MarkInboxReadRequest {
             board_id: board.clone(),
-            issue_id: first.id.clone(),
+            target: Some(api::mark_inbox_read_request::Target::IssueId(first.id.clone())),
             through_revision: Some(inbox.items[0].revision),
             ..Default::default()
         })

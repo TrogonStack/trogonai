@@ -293,7 +293,7 @@ impl IssueForm {
                         .iter()
                         .map(|a| {
                             format!(
-                                "- [Artifact {}](/v1/boards/{board}/issues/{}/artifacts/{})",
+                                "- [Artifact {}](/v1alpha1/boards/{board}/issues/{}/artifacts/{})",
                                 a.number, a.issue_id, a.number
                             )
                         })
