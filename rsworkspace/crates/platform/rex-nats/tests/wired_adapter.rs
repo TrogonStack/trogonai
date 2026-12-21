@@ -900,8 +900,8 @@ async fn round2_reconnect_refreshes_discovery_and_host_status() {
         .expect("adapter run");
 }
 
-#[path = "wired_adapter/real_rex.rs"]
-mod real_rex;
+#[path = "wired_adapter/real_rex_tests.rs"]
+mod real_rex_tests;
 #[path = "wired_adapter/startup_telemetry.rs"]
 mod startup_telemetry;
 
