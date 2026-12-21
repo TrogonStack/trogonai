@@ -1,16 +1,14 @@
 use std::time::Duration;
 
 use async_nats::jetstream::kv;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use trogon_sandbox_contract::{LeaseId, ServiceAccountId, TenantId, TerminalError, TerminalId};
 
 use crate::SessionRecord;
-use crate::constants::DETACHED_TTL;
+use crate::constants::{DETACHED_TTL, TERMINAL_CLAIM_HOLD};
 use crate::session_record::now_secs;
-
-pub(crate) const RENEW: Duration = Duration::from_secs(2);
-const HOLD: Duration = Duration::from_secs(8);
 
 #[derive(Serialize, Deserialize)]
 struct Binding {
@@ -48,7 +46,7 @@ impl Claim {
             tenant: session.tenant.clone(),
             account: session.service_account.clone(),
             lease: lease.clone(),
-            held_until: now + HOLD.as_secs(),
+            held_until: now + TERMINAL_CLAIM_HOLD.as_secs(),
             expires_at: now + DETACHED_TTL.as_secs(),
         };
         let key = id.to_string();
@@ -95,7 +93,7 @@ impl Claim {
             revision: entry.revision,
             binding,
         };
-        claim.binding.held_until = now + HOLD.as_secs();
+        claim.binding.held_until = now + TERMINAL_CLAIM_HOLD.as_secs();
         claim.save().await?;
         Ok(claim)
     }
@@ -128,7 +126,7 @@ impl Claim {
 
     pub async fn renew(&mut self, detached: Option<Instant>) -> Result<(), TerminalError> {
         let now = now()?;
-        self.binding.held_until = now + HOLD.as_secs();
+        self.binding.held_until = now + TERMINAL_CLAIM_HOLD.as_secs();
         self.binding.expires_at = now
             + detached
                 .map_or(DETACHED_TTL, |at| at.saturating_duration_since(Instant::now()))
@@ -152,7 +150,6 @@ impl Claim {
 /// An abrupt stop loses the in-process detach timer. A surviving or restarted gateway
 /// may close an abandoned PTY only after retiring its unchanged, expired revision.
 pub(crate) fn reap_abandoned(state: &crate::AppState, stop: tokio_util::sync::CancellationToken) {
-    use futures::StreamExt;
     let Some(store) = state.sessions.terminal_bucket() else {
         return;
     };
