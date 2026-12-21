@@ -303,6 +303,12 @@ impl IngressLimits {
         self.transport
     }
 
+    pub(super) fn with_deadline_caps(mut self, limits: &TransportLimits) -> Self {
+        self.transport.total_deadline = self.transport.total_deadline.min(limits.total_deadline);
+        self.transport.model_stream_deadline = self.transport.model_stream_deadline.min(limits.stream_deadline());
+        self
+    }
+
     #[must_use]
     pub const fn process_concurrency(self) -> usize {
         self.process_concurrency
@@ -1116,7 +1122,7 @@ impl IngressResponse {
     }
 
     #[must_use]
-    fn from_outcome(outcome: JournaledHttpOutcome) -> Self {
+    pub(super) fn from_outcome(outcome: JournaledHttpOutcome) -> Self {
         match outcome {
             JournaledHttpOutcome::Completed(response) => Self::from_upstream(response),
             JournaledHttpOutcome::Denied(denial) => Self::from_failure(denial.into()),

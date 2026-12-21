@@ -6,7 +6,7 @@
 //! plaintext, HTTP/2, upgrades, pipelining, or a second request on a
 //! connection.
 
-mod streaming;
+pub(super) mod streaming;
 
 use std::future::Future;
 use std::io;
@@ -527,22 +527,22 @@ async fn serve_connection<F>(
                 // The header alone can only allocate a bounded return channel.
                 let (sender, receiver) = stream_channel(1);
                 let mode = sender.mode.subscribe();
-                let stream_deadline = admission.stream_deadline();
+                let deadlines = streaming::Deadlines {
+                    buffered: deadline,
+                    stream: admission.stream_deadline(),
+                };
                 let handle = service.handle(admission, request.with_stream_sender(sender), config.owner_fence);
-                let result = streaming::forward(
-                    &mut tls,
+                let _ = streaming::forward(
+                    tls,
                     receiver,
                     handle,
                     mode,
-                    deadline,
-                    stream_deadline,
+                    deadlines,
+                    &method,
                     config.limits.transport().max_response_header_section,
                 )
                 .await;
-                match result {
-                    Ok(Some(response)) => (response, method),
-                    _ => return,
-                }
+                return;
             } else {
                 let response = service.handle(admission, request, config.owner_fence).await;
                 (response, method)

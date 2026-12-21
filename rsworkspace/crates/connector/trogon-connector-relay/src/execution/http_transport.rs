@@ -704,7 +704,7 @@ impl HttpTransport {
                 reply = dispatch => reply,
             };
             if !matches!(result, Ok(ProviderReply::Streamed(_))) {
-                sender.mode.send_replace(ResponseMode::Buffered);
+                sender.mark_buffered();
             }
             result
         } else {
@@ -747,7 +747,7 @@ impl HttpTransport {
                 CheckedReply::Stream => None,
                 CheckedReply::Native(kind) if status == 200 && kind.is_generic() => Some(kind),
                 CheckedReply::Native(content_type) => {
-                    sender.mode.send_replace(ResponseMode::Buffered);
+                    sender.mark_buffered();
                     let limit = self.limits.max_response_content;
                     let body = Self::read_body(
                         response,

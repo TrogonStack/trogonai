@@ -1,5 +1,5 @@
 use super::{
-    HttpAdmissionRequest, ProviderReply, ProviderResponseObservation, ResponseMode, StreamSender, TransportError,
+    HttpAdmissionRequest, ProviderReply, ProviderResponseObservation, StreamSender, TransportError,
     classify_response_error, contains_secret, native_responses,
 };
 
@@ -176,8 +176,8 @@ pub(super) async fn forward(
         } else {
             pending.extend_from_slice(&chunk);
         }
-        if fallback.is_some() && probe.exhausted(pending.len()) && *sender.mode.borrow() == ResponseMode::ModelStream {
-            sender.mode.send_replace(ResponseMode::Buffered);
+        if fallback.is_some() && probe.exhausted(pending.len()) {
+            sender.mark_buffered();
         }
     }
     if let Some(content_type) = fallback {
