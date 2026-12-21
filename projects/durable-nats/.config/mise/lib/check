@@ -118,12 +118,11 @@ case "$check" in
         pnpm install --frozen-lockfile --ignore-scripts
         pnpm run typecheck
         pnpm run typecheck:fixtures
-        # The samples import the package by name, which resolves to dist.
-        pnpm run build
-        pnpm run typecheck:samples
         # Keep the provider dependencies out of the SDK. CI needs no model access.
         pnpm --dir examples/pi install --frozen-lockfile --ignore-scripts
+        # The Pi check builds the SDK declarations used by all samples.
         pnpm run typecheck:pi
+        pnpm run typecheck:samples
         node docs/samples/approval.ts approve
         node docs/samples/approval.ts deny
         node docs/samples/sandbox-workers.ts
