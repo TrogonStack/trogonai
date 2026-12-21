@@ -328,11 +328,11 @@ artifacts and channels slices.
 Known gaps against the old page:
 
 - Attachment upload and download for channel messages
-  (`POST /v1/boards/{board}/attachments`,
-  `GET /v1/boards/{board}/attachments/{id}`). The Console gateway forwards only
-  Board RPC paths, so these REST routes need their own allowlist.
+  (`POST /v1alpha1/boards/{board}/attachments`,
+  `GET /v1alpha1/boards/{board}/attachments/{id}`). The Console gateway
+  forwards only Board RPC paths, so these REST routes need their own allowlist.
 - The Slack external delivery panel
-  (`GET /v1/boards/{board}/threads/{thread}/external`), a REST route.
+  (`GET /v1alpha1/boards/{board}/threads/{thread}/external`), a REST route.
 - Server-rendered Markdown (`POST /board/markdown`) is replaced by the client
   renderer. Mailto links are no longer rendered.
 - The reaction emoji catalog.

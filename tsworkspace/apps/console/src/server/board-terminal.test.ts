@@ -189,7 +189,13 @@ describe('Board terminal WebSocket forwarding', () => {
   it('refuses every other path and method without reaching Board', async () => {
     const { seen, upstream } = await upstreamServer();
     const port = await consoleServer('trusted-proxy', upstream);
-    for (const path of ['/v1/ws/', '/v1/ws?x=1', '/v1/boards', '/trogonai.board.v1.BoardService/ListIssues', '/']) {
+    for (const path of [
+      '/v1/ws/',
+      '/v1/ws?x=1',
+      '/v1alpha1/boards',
+      '/trogonai.board.v1alpha1.BoardService/ListIssues',
+      '/',
+    ]) {
       expect((await upgrade(port, { ...handshake, authorization: jwt }, path)).status).toBe(404);
     }
     expect((await upgrade(port, { ...handshake, authorization: jwt }, '/v1/ws', 'POST')).status).toBe(400);
