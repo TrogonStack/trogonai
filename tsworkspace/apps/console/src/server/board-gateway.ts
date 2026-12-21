@@ -213,16 +213,20 @@ export type BoardGatewayOptions = {
   credentials: BoardCredentials;
   // Only the local development server holds a static Board token. A deployment never sets it.
   devToken?: string;
+  // Direct sign-in holds the session in the relay, not in this server. This asks the relay for the signed-in
+  // person's token, with only the browser's own cookie, or resolves undefined when there is no live session.
+  // It rejects when the relay cannot answer. The token is attached to the Board call and never reaches the page.
+  sessionToken?: (req: IncomingMessage) => Promise<string | undefined>;
   // The caller proves the request came from the Console page. Board calls are POST only.
   sameOrigin: (req: IncomingMessage) => boolean;
 };
 
 export function boardGateway(options: BoardGatewayOptions) {
-  const { upstream, credentials, devToken, sameOrigin } = options;
+  const { upstream, credentials, devToken, sessionToken, sameOrigin } = options;
   const terminalUpstream = options.terminalUpstream ?? upstream;
   const state: BoardState = !upstream
     ? 'not-configured'
-    : credentials === 'oidc' || (credentials === 'dev-token' && !devToken)
+    : (credentials === 'oidc' && !sessionToken) || (credentials === 'dev-token' && !devToken)
       ? 'credential-unavailable'
       : 'ready';
   const status: BoardStatus = {
@@ -250,9 +254,36 @@ export function boardGateway(options: BoardGatewayOptions) {
         if (tags.length !== 1 || !sessionTag.test(tags[0])) return res.writeHead(409).end();
         headers['board-session'] = tags[0];
       }
+    } else if (credentials === 'oidc') {
+      if (!sessionToken) return refuse(res, 503, 'unavailable', 'Board is not available.', 'credential-unavailable');
+      const aborted = new AbortController();
+      res.once('close', () => aborted.abort());
+      sessionToken(req).then(
+        (token) => {
+          if (aborted.signal.aborted) return;
+          if (token === undefined)
+            return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
+          dispatch(req, res, target, method, { ...headers, authorization: `Bearer ${token}` });
+        },
+        () => {
+          if (!aborted.signal.aborted)
+            refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
+        },
+      );
+      return;
     } else {
       headers.authorization = `Bearer ${devToken}`;
     }
+    dispatch(req, res, target, method, headers);
+  }
+
+  function dispatch(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target: URL,
+    method: string,
+    headers: Record<string, string>,
+  ) {
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     const call = send({
       hostname: target.hostname.replace(/^\[|\]$/g, ''),

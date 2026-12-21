@@ -1,5 +1,8 @@
 //! The browser holds only an opaque cookie. A consumed login stays revocable
 //! while the Console relay exchanges the authorization code outside the lock.
+//!
+//! The verified ID token stays here, beside the session it belongs to, so the Console server can attach it to calls
+//! it makes for the person (Board accepts it as a bearer). It lives only as long as the session and is never logged.
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -33,6 +36,26 @@ use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 
 use constants::{COOKIE_ATTRIBUTES, COOKIE_NAME, LOGIN_TTL, MAX_ENTRIES, RANDOM_BYTES, SESSION_TTL};
 
+/// The person's verified ID token. A secret: it has no `Debug` output and leaves this module only through `expose`.
+#[derive(Clone)]
+pub struct Credential(String);
+
+impl Credential {
+    pub(super) fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credential(..)")
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Sessions {
     entries: Arc<Mutex<HashMap<SessionId, Entry>>>,
@@ -58,9 +81,16 @@ struct Entry {
 }
 
 enum Phase {
-    Waiting { state: String, pending: Pending },
+    Waiting {
+        state: String,
+        pending: Pending,
+    },
     Exchanging,
-    Active { person: SubjectPrincipal, login: SessionId },
+    Active {
+        person: SubjectPrincipal,
+        login: SessionId,
+        credential: Credential,
+    },
 }
 
 impl Entry {
@@ -188,6 +218,7 @@ impl Sessions {
         pending: Pending,
         person: SubjectPrincipal,
         expires: SystemTime,
+        credential: Credential,
     ) -> Option<HeaderValue> {
         let mut entries = self.entries.lock().ok()?;
         let login = entries.remove(&pending.id)?;
@@ -211,6 +242,7 @@ impl Sessions {
                 phase: Phase::Active {
                     person,
                     login: pending.id,
+                    credential,
                 },
             },
         );
@@ -251,6 +283,23 @@ impl Sessions {
                 let ttl = monotonic.min(wall);
                 (!ttl.is_zero()).then(|| (person.clone(), ttl))
             }
+            _ => None,
+        }
+    }
+
+    /// The signed-in person's ID token, for as long as the session is live.
+    pub(super) fn credential(&self, headers: &HeaderMap) -> Option<Credential> {
+        let Browser::Known(id) = Browser::parse(headers)? else {
+            return None;
+        };
+        let mut entries = self.entries.lock().ok()?;
+        let entry = entries.get(&id)?;
+        if !entry.live() {
+            entries.remove(&id);
+            return None;
+        }
+        match &entry.phase {
+            Phase::Active { credential, .. } => Some(credential.clone()),
             _ => None,
         }
     }

@@ -12,6 +12,7 @@ use a2a_auth_callout::jwt::ExternalSubject;
 use axum::http::{HeaderMap, HeaderValue};
 use oidc::Oidc;
 pub use oidc::OidcError;
+pub use sessions::Credential;
 use sessions::Sessions;
 use trogon_dashboard_auth::PublicDashboardAuthentication;
 use trogon_identity_types::SubjectPrincipal;
@@ -84,9 +85,9 @@ impl ConsoleIdentity {
 
     pub async fn finish(&self, headers: &HeaderMap, code: &str, state: &str) -> Result<HeaderValue, OidcError> {
         let pending = self.sessions.consume(headers, state).ok_or(OidcError::Rejected)?;
-        let (person, expiry) = self.oidc.exchange(code, &pending.verifier, &pending.nonce).await?;
+        let (person, expiry, credential) = self.oidc.exchange(code, &pending.verifier, &pending.nonce).await?;
         self.sessions
-            .establish(pending, person, expiry)
+            .establish(pending, person, expiry, credential)
             .ok_or(OidcError::Rejected)
     }
 
@@ -100,6 +101,11 @@ impl ConsoleIdentity {
 
     pub fn remaining(&self, headers: &HeaderMap) -> Option<Duration> {
         self.sessions.remaining(headers)
+    }
+
+    /// The signed-in person's verified ID token, for as long as the session is live.
+    pub fn credential(&self, headers: &HeaderMap) -> Option<Credential> {
+        self.sessions.credential(headers)
     }
 
     pub fn logout(&self, headers: &HeaderMap) -> HeaderValue {

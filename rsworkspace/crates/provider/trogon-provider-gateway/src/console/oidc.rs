@@ -19,6 +19,8 @@ use url::Url;
 #[path = "oidc/constants.rs"]
 mod constants;
 
+use super::sessions::Credential;
+
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
     #[error("invalid Console OIDC settings")]
@@ -174,7 +176,7 @@ impl Oidc {
         code: &str,
         verifier: &str,
         nonce: &str,
-    ) -> Result<(SubjectPrincipal, SystemTime), OidcError> {
+    ) -> Result<(SubjectPrincipal, SystemTime, Credential), OidcError> {
         if code.is_empty()
             || nonce.is_empty()
             || !(43..=128).contains(&verifier.len())
@@ -222,7 +224,7 @@ impl Oidc {
         {
             return Err(OidcError::Rejected);
         }
-        Ok((principal, expiry))
+        Ok((principal, expiry, Credential::new(token.as_str().to_owned())))
     }
 }
 
