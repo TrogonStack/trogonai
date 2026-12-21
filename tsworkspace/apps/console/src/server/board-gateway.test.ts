@@ -13,7 +13,14 @@ import { join } from 'node:path';
 import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { boardMethods, boardPaths, boardServiceName, boardUpstream, localBoardGateway } from './board-gateway';
+import {
+  boardAttachmentLimit,
+  boardMethods,
+  boardPaths,
+  boardServiceName,
+  boardUpstream,
+  localBoardGateway,
+} from './board-gateway';
 import { providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
@@ -462,5 +469,160 @@ describe('local Compose Console', () => {
       terminal: false,
     });
     expect(() => localBoardGateway({ TROGONAI_BOARD_DEV_TOKEN: 'short' }, origin)).toThrow(/TROGONAI_BOARD_DEV_TOKEN/);
+  });
+});
+
+describe('Board channel attachment and external delivery routes', () => {
+  const files = '/board/v1alpha1/boards/brd-1/attachments';
+  const sameOrigin = { origin, authorization: jwt };
+
+  it('streams an upload to the Board attachment route with the file headers and the credential', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({
+      status: 201,
+      body: '{"attachment":{"id":"att-1"}}',
+      headers: { 'Set-Cookie': 'a=b' },
+    }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    const result = await call(
+      'POST',
+      files,
+      {
+        ...sameOrigin,
+        'content-type': 'text/plain',
+        'x-board-filename': 'release%20notes.txt',
+        'trogonai-session': 'tag_1',
+        cookie: 'session=secret',
+      },
+      'green release\n',
+    );
+    expect(result.status).toBe(201);
+    expect(result.text).toBe('{"attachment":{"id":"att-1"}}');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].url).toBe('/v1alpha1/boards/brd-1/attachments');
+    expect(calls[0].body).toBe('green release\n');
+    expect(calls[0].headers['content-type']).toBe('text/plain');
+    expect(calls[0].headers['x-board-filename']).toBe('release%20notes.txt');
+    expect(calls[0].headers.authorization).toBe(jwt);
+    expect(calls[0].headers['board-session']).toBe('tag_1');
+    expect(calls[0].headers.cookie).toBeUndefined();
+    expect(calls[0].headers.origin).toBeUndefined();
+  });
+
+  it('refuses an upload over the Board attachment limit and never forwards more than the limit', async () => {
+    let received = 0;
+    let completed = 0;
+    const port = await listen((req, res) => {
+      req.on('error', () => {});
+      req.on('data', (chunk: Buffer) => (received += chunk.length));
+      req.on('end', () => {
+        completed += 1;
+        res.writeHead(201).end('{}');
+      });
+    });
+    const call = await consoleFor('trusted-proxy', new URL(`http://127.0.0.1:${port}`));
+    const declared = await call('POST', files, {
+      ...sameOrigin,
+      'content-type': 'application/octet-stream',
+      'content-length': String(boardAttachmentLimit + 1),
+    });
+    expect(declared.status).toBe(413);
+    expect(JSON.parse(declared.text)).toEqual({ code: 'too_large', message: 'attachments are at most 4 MB' });
+    expect(received).toBe(0);
+    const streamed = await call(
+      'POST',
+      files,
+      { ...sameOrigin, 'content-type': 'application/octet-stream', 'transfer-encoding': 'chunked' },
+      'a'.repeat(boardAttachmentLimit + 1),
+    );
+    expect(streamed.status).toBe(413);
+    expect(received).toBeLessThanOrEqual(boardAttachmentLimit);
+    expect(completed).toBe(0);
+  });
+
+  it('downloads through a Board GET and returns the file headers Board chose', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({
+      status: 200,
+      body: 'green release\n',
+      headers: {
+        'Content-Type': 'text/plain',
+        'Content-Disposition': "inline; filename*=UTF-8''release.txt",
+        'Content-Security-Policy': "sandbox; default-src 'none'",
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+        'Set-Cookie': 'a=b',
+        Location: 'https://evil.example',
+      },
+    }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    const result = await call('POST', `${files}/att-1`, sameOrigin, 'ignored');
+    expect(result.status).toBe(200);
+    expect(result.text).toBe('green release\n');
+    expect(result.headers['content-type']).toBe('text/plain');
+    expect(result.headers['content-disposition']).toBe("inline; filename*=UTF-8''release.txt");
+    expect(result.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
+    expect(result.headers['x-content-type-options']).toBe('nosniff');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(result.headers.location).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('GET');
+    expect(calls[0].url).toBe('/v1alpha1/boards/brd-1/attachments/att-1');
+    expect(calls[0].body).toBe('');
+    expect(calls[0].headers.authorization).toBe(jwt);
+  });
+
+  it('reads the external delivery records of a thread through a Board GET', async () => {
+    const records = '{"threadId":"t-1","origin":null,"messages":[]}';
+    const { calls, upstream } = await boardUpstreamServer(() => ({
+      status: 200,
+      body: records,
+      headers: { 'Cache-Control': 'private, no-store' },
+    }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    const result = await call('POST', '/board/v1alpha1/boards/brd-1/threads/t-1/external', sameOrigin);
+    expect(result.status).toBe(200);
+    expect(result.text).toBe(records);
+    expect(result.headers['cache-control']).toBe('private, no-store');
+    expect(calls[0].method).toBe('GET');
+    expect(calls[0].url).toBe('/v1alpha1/boards/brd-1/threads/t-1/external');
+    await call('POST', '/board/v1alpha1/boards/brd-1/threads/slack%3AC1/external', sameOrigin);
+    expect(calls[1].url).toBe('/v1alpha1/boards/brd-1/threads/slack%3AC1/external');
+  });
+
+  it('attaches the signed-in persons token in direct sign-in mode', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'bytes' }));
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const result = await call('POST', `${files}/att-1`, { origin, cookie: consoleCookie });
+    expect(result.status).toBe(200);
+    expect(calls[0].headers.authorization).toBe(`Bearer ${idToken}`);
+    expect(calls[0].headers.cookie).toBeUndefined();
+  });
+
+  it('answers 404, 405 or 403 for anything else without reaching Board', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    for (const path of [
+      '/board/v1alpha1/boards/brd-1',
+      '/board/v1alpha1/boards/brd-1/attachments/att-1/extra',
+      '/board/v1alpha1/boards/brd-1/attachments/..',
+      '/board/v1alpha1/boards/brd-1/attachments/%2e%2e',
+      '/board/v1alpha1/boards/brd-1/attachments/att-1?x=1',
+      '/board/v1alpha1/boards/brd-1/threads/t-1',
+      '/board/v1alpha1/boards/brd-1/threads/t-1/messages',
+      '/board/v1alpha1/boards/brd-1/issues/i-1/attachments/1/download',
+      '/board/v1alpha1/boards//attachments',
+      '/board/v1alpha1/boards/brd-1/attachments/a%2Fb',
+      '/board/v1alpha1/boards/brd-1/attachments/%ZZ',
+    ]) {
+      expect((await call('POST', path, sameOrigin)).status, path).toBe(404);
+    }
+    expect((await call('GET', `${files}/att-1`, { authorization: jwt })).status).toBe(405);
+    expect((await call('POST', `${files}/att-1`, { authorization: jwt })).status).toBe(403);
+    expect((await call('POST', `${files}/att-1`, { origin: 'https://evil.example', authorization: jwt })).status).toBe(
+      403,
+    );
+    expect(calls).toHaveLength(0);
   });
 });
