@@ -5,8 +5,8 @@ use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 use trogon_nats::test_support::JetStreamTestServer;
 
-#[path = "service/verified.rs"]
-mod verified;
+#[path = "service/verified_tests.rs"]
+mod verified_tests;
 
 const LIST: &str = "t3code.scheduler.v1.agent.alice.ScheduleQueryService.ListSchedules";
 const DECIDE: &str = "t3code.scheduler.v1.agent.alice.DeciderService.Decide";
