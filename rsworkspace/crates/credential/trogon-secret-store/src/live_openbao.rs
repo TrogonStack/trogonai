@@ -51,6 +51,16 @@ impl LiveOpenBao {
         }
     }
 
+    /// The `http://host:port` address the container is published on.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// The root token of the throwaway dev server.
+    pub fn root_token(&self) -> &'static str {
+        DEV_ROOT_TOKEN
+    }
+
     /// A store over the container, authenticated as the dev root.
     pub fn store(&self) -> OpenBaoSecretStore {
         OpenBaoSecretStore::new(&self.address, DEV_ROOT_TOKEN, OpenBaoTransport::PlaintextAllowed)
