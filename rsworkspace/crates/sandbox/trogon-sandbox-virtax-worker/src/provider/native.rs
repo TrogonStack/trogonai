@@ -1,3 +1,4 @@
+mod config;
 mod profiles;
 
 use std::collections::BTreeMap;
@@ -7,10 +8,11 @@ use serde_json::Value;
 use trogon_sandbox_contract::{CommandEnv, LeaseRequest, NetworkPolicy};
 use trogon_sandbox_protocol::{NativeOptionsError, options_for, reject_unknown_keys};
 
+pub use self::config::VirtaxConfig;
 pub(crate) use self::profiles::Profile;
 pub use self::profiles::TenantProfiles;
+use crate::PROVIDER;
 use crate::provider_error::ProviderError;
-use crate::{PROVIDER, VirtaxConfig};
 
 #[derive(Default)]
 pub(crate) struct Provisioning {

@@ -11,7 +11,7 @@ use trogon_sandbox_protocol::{
 
 use super::{Vx, VxError, checked_id};
 
-const MAX_FRAME: u64 = 1024 * 1024;
+use crate::constants::MAX_FRAME;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]

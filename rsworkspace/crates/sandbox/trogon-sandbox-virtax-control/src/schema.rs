@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use prost_reflect::{DynamicMessage, Kind, MessageDescriptor, MethodDescriptor};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use virtax_client::shape::pool;
 
 pub fn methods() -> Vec<MethodDescriptor> {
@@ -53,14 +53,14 @@ pub fn describe(rpc: &MethodDescriptor) -> Value {
     let mut definitions = Map::new();
     describe_message(rpc.input(), &mut definitions);
     describe_message(rpc.output(), &mut definitions);
-    json!({
-        "method": name(rpc),
-        "input": rpc.input().full_name(),
-        "output": rpc.output().full_name(),
-        "clientStreaming": rpc.is_client_streaming(),
-        "serverStreaming": rpc.is_server_streaming(),
-        "definitions": definitions,
-    })
+    Value::Object(Map::from_iter([
+        ("method".to_owned(), Value::String(name(rpc))),
+        ("input".to_owned(), Value::from(rpc.input().full_name())),
+        ("output".to_owned(), Value::from(rpc.output().full_name())),
+        ("clientStreaming".to_owned(), Value::Bool(rpc.is_client_streaming())),
+        ("serverStreaming".to_owned(), Value::Bool(rpc.is_server_streaming())),
+        ("definitions".to_owned(), Value::Object(definitions)),
+    ]))
 }
 
 fn describe_message(message: MessageDescriptor, definitions: &mut Map<String, Value>) {
@@ -80,20 +80,23 @@ fn describe_message(message: MessageDescriptor, definitions: &mut Map<String, Va
                     .values()
                     .map(|value| value.name().to_owned())
                     .collect::<Vec<_>>();
-                definitions.insert(enumeration.full_name().to_owned(), json!(values));
+                definitions.insert(enumeration.full_name().to_owned(), Value::from(values));
                 enumeration.full_name().to_owned()
             }
             scalar => format!("{scalar:?}").to_lowercase(),
         };
+        let oneof = field
+            .containing_oneof()
+            .filter(|_| !field.field_descriptor_proto().proto3_optional())
+            .map(|group| group.name().to_owned());
         fields.insert(
             field.json_name().to_owned(),
-            json!({
-                "type": kind,
-                "list": field.is_list(),
-                "map": field.is_map(),
-                "oneof": field.containing_oneof().filter(|_| !field.field_descriptor_proto().proto3_optional())
-                    .map(|group| group.name().to_owned()),
-            }),
+            Value::Object(Map::from_iter([
+                ("type".to_owned(), Value::String(kind)),
+                ("list".to_owned(), Value::Bool(field.is_list())),
+                ("map".to_owned(), Value::Bool(field.is_map())),
+                ("oneof".to_owned(), Value::from(oneof)),
+            ])),
         );
     }
     definitions.insert(message.full_name().to_owned(), Value::Object(fields));

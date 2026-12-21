@@ -1,5 +1,6 @@
 use trogon_sandbox_contract::{
-    BootMode, IsolationTier, LeasePrewarm, PrivilegedAccess, ProviderDispatchPayload, SandboxImage, WorkspaceSource,
+    BootMode, CommandExecution, IsolationTier, LeasePrewarm, OutputRetention, PrivilegedAccess,
+    ProviderDispatchPayload, SandboxImage, StreamedOutput, WorkspaceSource,
 };
 
 use super::native::{Provisioning, valid_env};
@@ -73,7 +74,6 @@ impl Provider {
 }
 
 pub(super) fn command(request: &trogon_sandbox_contract::RunCommandRequest) -> Result<(), ProviderError> {
-    use trogon_sandbox_contract::{CommandExecution, OutputRetention, StreamedOutput};
     if !matches!(request.execution, CommandExecution::Attached)
         || request.stream_output != StreamedOutput::Disabled
         || request.output_retention != OutputRetention::Buffer

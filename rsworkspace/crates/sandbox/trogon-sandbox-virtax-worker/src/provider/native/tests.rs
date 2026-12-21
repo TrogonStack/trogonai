@@ -1,3 +1,8 @@
+#[cfg(unix)]
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{LeaseRequest, RunCommandRequest};
 
@@ -134,9 +139,6 @@ fn exec_rejects_malformed_overrides_before_launch() -> anyhow::Result<()> {
 #[cfg(unix)]
 #[tokio::test]
 async fn maps_boot_profile_and_exec_settings_to_distinct_vx_arguments() -> anyhow::Result<()> {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
     let mut input = request();
     input["spec"]["network_policy"] = json!("allow_all");
     input["native"] = json!({"virtax":{

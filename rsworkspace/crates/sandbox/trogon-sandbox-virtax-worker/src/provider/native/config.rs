@@ -4,7 +4,7 @@ use trogon_sandbox_contract::{OciImageRef, WorkerId};
 
 pub struct VirtaxConfig {
     pub api: String,
-    pub profiles: crate::TenantProfiles,
+    pub profiles: super::TenantProfiles,
     pub vx_path: PathBuf,
     pub image: String,
     pub cpus: u32,

@@ -175,20 +175,4 @@ impl TargetedHost for AssignmentHost {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use trogon_sandbox_protocol::NativeOptionsError;
-
-    #[test]
-    fn native_refusal_keeps_its_type_across_targeted_dispatch() {
-        let error = ProviderError::Native(NativeOptionsError::new("unknown option"));
-        assert!(matches!(
-            AssignmentHost::dispatch_failure(&error),
-            ProviderDispatchReply::NativeRejected { native_error } if native_error == "unknown option"
-        ));
-        assert!(matches!(
-            AssignmentHost::dispatch_failure(&ProviderError::Capacity),
-            ProviderDispatchReply::LaunchFailed { .. }
-        ));
-    }
-}
+mod tests;

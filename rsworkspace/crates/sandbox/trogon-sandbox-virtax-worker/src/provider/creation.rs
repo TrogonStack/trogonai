@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use super::{Vx, VxError, checked_id};
-use crate::provider::native::Provisioning;
+use super::native::Provisioning;
+use crate::vx::{Vx, VxError, checked_id};
 
 fn metadata(
     args: &mut Vec<String>,

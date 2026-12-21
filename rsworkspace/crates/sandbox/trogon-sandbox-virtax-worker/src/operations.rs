@@ -1,6 +1,8 @@
 mod files;
 mod lifecycle;
-pub(crate) use lifecycle::Transitions;
+
+#[cfg(all(test, unix))]
+use std::os::unix::fs::PermissionsExt;
 
 use async_nats::Client;
 use bytes::Bytes;
@@ -123,8 +125,6 @@ fn unsupported() -> LeaseError {
 
 #[cfg(all(test, unix))]
 fn fake_vx(script: &str) -> anyhow::Result<(tempfile::TempDir, crate::vx::Vx)> {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("vx");
     std::fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;

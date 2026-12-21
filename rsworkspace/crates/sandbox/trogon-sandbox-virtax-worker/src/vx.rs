@@ -1,7 +1,7 @@
-mod creation;
 mod exec;
 #[cfg(all(test, unix))]
 mod tests;
+pub(crate) mod transitions;
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -13,9 +13,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(25);
-const READY_TIMEOUT: Duration = Duration::from_secs(90);
-const MAX_REPLY: u64 = 64 * 1024;
+use crate::constants::{CONTROL_TIMEOUT, MAX_REPLY, READY_TIMEOUT};
 
 #[derive(Clone, Debug, thiserror::Error)]
 pub(crate) enum VxError {
@@ -119,7 +117,7 @@ impl Vx {
         .map_err(|_| VxError::Deadline)?
     }
 
-    async fn create(&self, args: &[&str], prefix: &str) -> Result<String, VxError> {
+    pub(crate) async fn create(&self, args: &[&str], prefix: &str) -> Result<String, VxError> {
         let bytes = self.control(args, CONTROL_TIMEOUT).await?;
         let created: Created = serde_json::from_slice(&bytes).map_err(|_| VxError::Unconfirmed)?;
         checked_id(&created.id, prefix)?;

@@ -1,4 +1,5 @@
 mod allocation;
+mod creation;
 pub(crate) mod native;
 #[cfg(all(test, unix))]
 mod tests;
@@ -30,7 +31,7 @@ struct HeldMachine {
 
 pub(crate) struct Provider {
     pub(crate) api: Vx,
-    pub(crate) transitions: crate::operations::Transitions,
+    pub(crate) transitions: crate::vx::transitions::Transitions,
     pub(crate) config: VirtaxConfig,
     pub(crate) ledger: Arc<AttemptLedger>,
     admission: Mutex<()>,

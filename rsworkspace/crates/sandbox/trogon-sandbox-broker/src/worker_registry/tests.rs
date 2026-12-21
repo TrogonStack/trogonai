@@ -19,8 +19,8 @@ use crate::default_capability_profile::default_capability_profile;
 use trogon_sandbox_contract::{
     ArtifactType, CapabilityNeed, DormancyCapability, DriveId, DriveMount, DriveMountMode, DriveName, EgressCapability,
     EgressEnforcementLevel, IsolationCapability, IsolationTier, LifecycleCapability, MountPath, NativeVolumeBinding,
-    PerformanceProfile, ProviderVolumeId, ProviderVolumeRef, ResourceLimitMechanism, SnapshotCapability, TenantId,
-    VolumeCapability, WorkerCapacity, WorkerDispatchProtocol,
+    PerformanceProfile, ProviderVolumeId, ProviderVolumeRef, ResourceLimitMechanism, ResourceRange, SnapshotCapability,
+    TenantId, VolumeCapability, WorkerCapacity, WorkerDispatchProtocol,
 };
 use trogon_sandbox_protocol::subjects;
 
@@ -623,8 +623,6 @@ async fn modern_worker_selection_requires_targeted_cleanup_protocol() -> Result<
 #[tokio::test]
 async fn virtax_matches_the_configured_oci_image_and_size_before_load_balancing()
 -> Result<(), Box<dyn std::error::Error>> {
-    use trogon_sandbox_contract::ResourceRange;
-
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     for (worker, image, memory, cpu) in [
         ("a", "alpine:3.22", 512, 1000),

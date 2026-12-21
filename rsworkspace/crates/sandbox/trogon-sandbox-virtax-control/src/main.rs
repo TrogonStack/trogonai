@@ -2,6 +2,8 @@ mod input;
 
 use std::ffi::OsString;
 use std::io::{Write, stdout};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
@@ -118,7 +120,6 @@ async fn main() -> Result<ExitCode> {
             command.args(args);
             #[cfg(unix)]
             {
-                use std::os::unix::process::CommandExt;
                 return Err(command.exec().into());
             }
             #[cfg(not(unix))]

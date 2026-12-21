@@ -96,7 +96,7 @@ pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u
         placement: PlacementCapability {
             template: Some(image.to_owned()),
             supports_native_passthrough: on,
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(0),

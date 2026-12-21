@@ -1,3 +1,5 @@
+mod constants;
+
 use std::io::{BufRead, Read, stdin};
 
 use anyhow::{Result, ensure};
@@ -5,7 +7,7 @@ use prost_reflect::{DynamicMessage, MethodDescriptor};
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 use trogon_sandbox_virtax_control::parse;
 
-const MAX_JSON: u64 = 8 * 1024 * 1024;
+use self::constants::MAX_JSON;
 
 type Input = Receiver<Result<DynamicMessage>>;
 
@@ -56,19 +58,4 @@ pub(super) async fn forward(mut input: Input, output: Sender<DynamicMessage>) ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use trogon_sandbox_virtax_control::method;
-
-    #[test]
-    fn unary_reads_one_document_and_streams_reject_invalid_followup_frames() -> Result<()> {
-        let (send, mut recv) = channel(2);
-        read_from(&b"{\n}\n"[..], &method("Cluster.Version")?, &send)?;
-        assert!(recv.try_recv()?.is_ok());
-        assert!(read_from(&b"{}\n{}"[..], &method("Cluster.Version")?, &send).is_err());
-        assert!(read_from(&b"{}\n{}\ninvalid"[..], &method("Fs.Write")?, &send).is_err());
-        assert!(recv.try_recv()?.is_ok());
-        assert!(recv.try_recv()?.is_ok());
-        Ok(())
-    }
-}
+mod tests;

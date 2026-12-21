@@ -7,7 +7,7 @@ use trogon_sandbox_contract::{CommandOutput, RunCommandRequest};
 
 use super::{Vx, VxError};
 
-fn fake(script: &str) -> anyhow::Result<(TempDir, Vx)> {
+pub(super) fn fake(script: &str) -> anyhow::Result<(TempDir, Vx)> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("vx");
     fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
