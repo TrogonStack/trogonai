@@ -62,7 +62,7 @@ if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
 fi
 step "repo-rust-policy-lint-lockfile-check" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo check --locked' _ "$DYLINT_TOOLCHAIN"
 ensure_wrapped_target
-step "repo-rust-policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" DYLINT_RUSTFLAGS='-Derror-string-comparison' rustup run "$DYLINT_TOOLCHAIN" cargo dylint --all --workspace --no-deps -- --all-features
+step "repo-rust-policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" DYLINT_RUSTFLAGS='-Derror-string-comparison' rustup run "$DYLINT_TOOLCHAIN" python3 "$ROOT/.config/mise/lib/dylint-target-lock.py" cargo dylint --all --workspace --no-deps -- --all-features
 
 # 3. clippy from a clean cache — workspace lints (deny warnings, unwrap_used,
 #    expect_used, panic) only fire on a real rebuild; cached builds skip them.
