@@ -98,7 +98,10 @@ it.each([false, true])('keeps all Console surfaces off with no Console opt-in (b
     undefined,
     board ? ['board'] : [],
   );
-  expect((await send('/healthz', read)).status).toBe(200);
+  for (const path of ['/-/liveness', '/-/readiness']) {
+    expect(await send(path, { method: 'GET' })).toMatchObject({ status: 200, text: '' });
+  }
+  expect((await send('/healthz', read)).status).toBe(404);
   for (const path of [
     '/',
     '/provider-settings?view=personal',

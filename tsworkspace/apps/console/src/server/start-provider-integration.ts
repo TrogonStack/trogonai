@@ -1,8 +1,8 @@
 import { X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer } from 'node:https';
 import { resolve } from 'node:path';
 
+import { createConsoleServer } from './console-http.ts';
 import { dashboardOptions } from './dashboard-features.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
@@ -25,8 +25,8 @@ async function start() {
   });
   const tls = localhostTLS();
   const certificate = new X509Certificate(tls.cert).raw.toString('base64');
-  const server = createServer(tls, (req, res) => {
-    handler(req, res);
+  const { server, stop } = createConsoleServer(tls, handler);
+  server.on('request', (req, res) => {
     // Allow this one local form to send its Origin. Provider redirects and
     // receipts retain the proxy's no-referrer policy.
     if (!res.headersSent && req.method === 'GET' && req.url === '/auth/provider/callback?local-consent') {
@@ -40,15 +40,9 @@ async function start() {
   server.listen(Number(port), '127.0.0.1');
   await once(server, 'listening');
 
-  const stop = () => {
-    server.close();
-    server.closeIdleConnections();
-    process.stdin.destroy();
-  };
+  server.once('close', () => process.stdin.destroy());
   process.stdin.once('close', stop);
   process.stdin.resume();
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
   setTimeout(stop, 5 * 60_000).unref();
   process.stdout.write(JSON.stringify({ ready: true, origin, certificate }) + '\n');
 }

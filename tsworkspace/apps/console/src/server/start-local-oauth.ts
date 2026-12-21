@@ -1,10 +1,10 @@
-import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 
 import { composeGateway, composeTLS } from './compose-demo.ts';
+import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
 import { gatewayProbe } from './llm-gateway.ts';
 import { localOAuth } from './local-oauth.ts';
@@ -54,7 +54,7 @@ async function start() {
     gateway: compose ? composeGateway() : undefined,
     composeIssuer: compose ? config.issuer : undefined,
   });
-  const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  const { server } = createConsoleServer(compose ? composeTLS(directory) : localhostTLS(), handler);
   server.once('close', backend.close);
   server.on('error', () => {
     backend.close();

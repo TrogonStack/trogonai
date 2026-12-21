@@ -1,11 +1,10 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-
 import type { SpanExporter } from '@opentelemetry/sdk-trace';
 
 import { ledgerPage, ledgerRequest } from '../event-ledger.ts';
 import type { DashboardFeature } from '../lib/dashboard-features.ts';
 import type { PlanDeployment } from '../plan-deployment.ts';
 import { workerChange, workerPage, workerRequest } from '../worker-access.ts';
+import { headerValues, type ConsoleRequest, type ConsoleResponse } from './console-http.ts';
 import { consoleIssuer, consoleSignIn, localSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
 import type { ManagedLocal } from './managed-local.ts';
 import { planConsole, planCookie } from './plan-console.ts';
@@ -21,7 +20,7 @@ const accountOperations = {
   '/auth/chatgpt/worker-access': { request: workerChange, page: null },
 };
 
-async function readBody(req: IncomingMessage) {
+async function readBody(req: ConsoleRequest) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -41,14 +40,14 @@ export function localOAuth(
 ) {
   const issuer = backend.compose ? consoleIssuer(configuredIssuer) : undefined;
   const plans = planConsole(origin, backend, deployment, exporter);
-  async function handle(req: IncomingMessage, res: ServerResponse, features: ReadonlySet<DashboardFeature>) {
+  async function handle(req: ConsoleRequest, res: ConsoleResponse, features: ReadonlySet<DashboardFeature>) {
     let path = req.url ?? '';
     const type = req.headers['content-type']?.split(';')[0];
     let body = req.method === 'POST' ? await readBody(req) : '';
     if (body === undefined) return res.writeHead(413).end();
     const route = path.split('?')[0];
     if (issuer) {
-      if ((req.headersDistinct.cookie?.length ?? 0) > 1) return res.writeHead(401).end();
+      if ((headerValues(req, 'cookie')?.length ?? 0) > 1) return res.writeHead(401).end();
       if (sessionRoutes.has(route)) {
         if (route === '/auth/login' || route === '/auth/logout') plans.forget(req.headers.cookie);
         return consoleSignIn(req, res, route, body, origin, issuer, backend);
@@ -71,7 +70,7 @@ export function localOAuth(
         const params = new URLSearchParams(body);
         const fields = operation.request.safeParse(Object.fromEntries(params));
         if (
-          req.headersDistinct['content-type']?.length !== 1 ||
+          headerValues(req, 'content-type')?.length !== 1 ||
           type !== 'application/x-www-form-urlencoded' ||
           params.size !== new Set(params.keys()).size ||
           !fields.success ||
@@ -82,7 +81,7 @@ export function localOAuth(
           path === '/auth/provider/ledger'
             ? req.headers.cookie
             : planCookie(origin, req.headers.cookie, backend.compose);
-        if (req.headersDistinct.cookie?.length !== 1 || !cookie) return res.writeHead(403).end();
+        if (headerValues(req, 'cookie')?.length !== 1 || !cookie) return res.writeHead(403).end();
         const reply = await backend.request(path, params.toString(), cookie, AbortSignal.timeout(12_000));
         if (
           reply.status !== (operation.page ? 200 : 204) ||
@@ -139,13 +138,13 @@ export function localOAuth(
     res.writeHead(reply.status).end();
   }
   return {
-    handle(req: IncomingMessage, res: ServerResponse, features: ReadonlySet<DashboardFeature>) {
+    handle(req: ConsoleRequest, res: ConsoleResponse, features: ReadonlySet<DashboardFeature>) {
       void handle(req, res, features).catch(() => {
         if (!res.headersSent) res.writeHead(503).end();
         else res.destroy();
       });
     },
-    session: (req: IncomingMessage) => localSession(req, backend),
+    session: (req: ConsoleRequest) => localSession(req, backend),
     close: () => plans.close(),
   };
 }

@@ -115,8 +115,17 @@ Pass `--dashboard-config dashboard.toml` to `board-server`. Omitting the
 flag or setting `enabled = []` keeps the browser routes off.
 An unreadable file, unknown name, duplicate entry or malformed configuration
 stops startup.
-Restart after changing the list. The service health check at `/healthz` and
-authenticated service APIs remain available with the dashboard off.
+Restart after changing the list. Authenticated service APIs and operational
+checks remain available with the dashboard off.
+
+Probe the listener directly over HTTP/1.1 or HTTP/2. `GET /-/liveness`
+returns `200` once the process can serve probes. `GET /-/readiness` returns
+`503` until the API is ready, `200` while serving and `503` when shutdown
+begins. Neither requires a login or returns a body. On the same port,
+`grpc.health.v1.Health` supports `Check` and `Watch` for `liveness` and
+`readiness`. The empty service name checks readiness. Configure the edge
+to return 404 for `/-/` and `/grpc.health.v1.Health/` before forwarding
+application requests.
 
 After signing in, request `GET /api/capabilities` on the Board origin to
 verify the enabled modules. This response lists only Board. Disabling Board
@@ -195,10 +204,9 @@ derived from issuer, subject, and tenant, as a bearer for the same subject,
 so the same SpiceDB relationships apply.
 
 Missing or invalid sign-in settings and an unreadable client secret file stop
-the gateway at startup. NATS and bearer issuer discovery stay startup
-dependencies: the gateway connects to NATS and reads the discovery document
-of `BOARD_OIDC_ISSUER` for bearer verification before it listens, and exits
-when either fails. Browser sign-in does not hold the listener back. Once the
+the gateway at startup. The gateway starts answering probes while it connects
+to NATS and reads the discovery document of `BOARD_OIDC_ISSUER` for bearer
+verification. It exits if either step fails. Once the
 gateway serves bearer requests, it reaches the issuer for sign-in discovery
 and its key set, and opens the session buckets, in the background, retrying
 with backoff up to a minute between attempts. Until setup completes,
@@ -211,7 +219,7 @@ and its alias `GET /auth/config` serve public configuration even during setup.
 A `200` from either endpoint only confirms that the configuration is available.
 While setup is pending, `scopeSource` is `required` and `scopes` lists `openid`.
 Once setup completes, `scopeSource` is `effective` and `scopes` lists the
-scopes Board requests at login. To check readiness without signing in, send
+scopes Board requests at login. To check browser sign-in without logging in, send
 `GET /auth/session` without cookies. A ready gateway returns `401` for this
 anonymous request. A gateway with browser sign-in disabled returns `404`.
 

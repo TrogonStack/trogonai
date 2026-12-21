@@ -55,7 +55,7 @@ opentelemetry-otlp = { workspace = true, features = ["metrics", "http-proto", "r
 otlp-reqwest = { workspace = true }
 trogon-nats.workspace = true
 trogon-semconv.workspace = true
-trogon-std = { workspace = true, features = ["signal"] }
+trogon-std = { workspace = true, features = ["rpc-health", "signal"] }
 trogon-dashboard-auth.workspace = true
 sfv = { workspace = true }
 

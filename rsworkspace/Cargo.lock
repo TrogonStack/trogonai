@@ -11972,6 +11972,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tonic-health"
+version = "0.14.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc97d645691d64d96db1afe386d0d2918ac84ab56e2c91e153f22f6349a378cd"
+dependencies = [
+ "prost 0.14.6",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+]
+
+[[package]]
 name = "tonic-prost"
 version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15398,10 +15411,12 @@ dependencies = [
 name = "trogon-std"
 version = "0.1.0"
 dependencies = [
+ "async-stream",
  "axum",
  "bollard",
  "bytesize",
  "clap",
+ "futures-util",
  "log",
  "opentelemetry",
  "rcgen",
@@ -15410,6 +15425,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tonic",
+ "tonic-health",
  "tower",
  "tower-http 0.7.1",
  "tracing",

@@ -214,7 +214,6 @@ impl Gateway {
         let rpc = gateway.clone().register(connectrpc::Router::new());
         axum::Router::new()
             .merge(crate::vercel_reads::native_attachment_routes())
-            .route("/healthz", axum::routing::get(async || http::StatusCode::OK))
             .route(
                 "/v1/boards/{board}/threads/{thread}/external",
                 axum::routing::get(crate::inspector_sync::read),

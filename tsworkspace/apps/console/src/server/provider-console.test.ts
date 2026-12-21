@@ -1,11 +1,13 @@
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type OutgoingHttpHeaders, type RequestListener } from 'node:http';
+import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
+import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
 import { matchesProviderPage, providerConsole } from './provider-console';
 
@@ -74,6 +76,90 @@ function client(port: number, publicOrigin: string) {
     return { status: reply.statusCode, headers: reply.headers, text };
   };
 }
+
+it.each(['oidc', 'trusted-proxy'] as const)('answers health probes before host and %s checks', async (mode) => {
+  const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+  const call = await consoleClient(await listen(relay), mode);
+  for (const path of ['/-/liveness', '/-/readiness']) {
+    for (const method of ['GET', 'HEAD']) {
+      const reply = await call(method, path, { host: 'probe.invalid' });
+      expect(reply).toMatchObject({ status: 200, text: '', headers: { 'cache-control': 'no-store' } });
+      expect(reply.headers.location).toBeUndefined();
+      expect(reply.headers['set-cookie']).toBeUndefined();
+    }
+    expect(await call('POST', path)).toMatchObject({ status: 405, text: '' });
+  }
+  expect((await call('GET', '/healthz')).status).toBe(404);
+  for (const path of ['/-/startup', '/-/liveness/details', '/-/metrics', '/grpc.health.v1.Health/Check']) {
+    expect((await call('GET', path, { host: 'probe.invalid' })).status).toBe(404);
+  }
+  expect(relay).not.toHaveBeenCalled();
+});
+
+it('withdraws readiness before in-flight responses close and keeps liveness available until then', async () => {
+  let started: (response: ConsoleResponse) => void;
+  const active = new Promise<ConsoleResponse>((resolve) => {
+    started = resolve;
+  });
+  const handler = withConsoleHealth((_, res) => started(res));
+  const call = client(await listen(handler), origin);
+  const pending = call('GET', '/app');
+  const response = await active;
+  const close = vi.fn();
+  handler.drain(close);
+  handler.drain(close);
+  expect(await call('GET', '/-/readiness')).toMatchObject({ status: 503, text: '' });
+  expect(await call('GET', '/-/liveness')).toMatchObject({ status: 200, text: '' });
+  expect(await call('GET', '/app')).toMatchObject({ status: 503, text: '' });
+  expect(close).not.toHaveBeenCalled();
+  response.writeHead(200).end('finished');
+  expect(await pending).toMatchObject({ status: 200, text: 'finished' });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('keeps host, origin and session checks on HTTP/2 while probes bypass the relay', async () => {
+  const seen = vi.fn();
+  const relayPort = await listen((req, res) => {
+    seen(req.headers.cookie);
+    res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
+  });
+  const server = createHttp2Server(providerConsole({ features, dist, origin, relayPort })).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected loopback');
+  const peer = connect('http://127.0.0.1:' + address.port);
+  onTestFinished(() => {
+    peer.destroy();
+    server.close();
+  });
+  const call = async (path: string, headers: Record<string, string | string[] | undefined> = {}, body?: string) => {
+    const req = peer.request({ ':scheme': 'https', ':authority': 'localhost:8443', ':path': path, ...headers });
+    if (body) req.write(body);
+    req.end();
+    const [reply] = await once(req, 'response');
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    return { status: reply[':status'], text };
+  };
+  for (const path of ['/-/liveness', '/-/readiness']) {
+    expect(await call(path, { ':authority': 'probe.invalid' })).toEqual({ status: 200, text: '' });
+  }
+  const path = '/auth/session';
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  const post = { ':method': 'POST', origin, cookie };
+  for (const changed of [
+    { ':scheme': 'http' },
+    { ':authority': 'other.test' },
+    { host: 'other.test' },
+    { origin: [origin, origin] },
+  ])
+    expect((await call(path, { ...post, ...changed })).status).toBe(403);
+  expect((await call(path, post, 'unexpected')).status).toBe(400);
+  expect((await call(path, { ...post, cookie: [cookie, cookie] })).status).toBe(401);
+  expect(seen).not.toHaveBeenCalled();
+  expect((await call(path, { ...post, cookie: ['other=1', cookie] })).status).toBe(204);
+  expect(seen).toHaveBeenCalledExactlyOnceWith(cookie);
+});
 
 it('requires a live relay session for settings code, forwarding only the Console cookie', async () => {
   const session = '__Host-trogon_console=' + 's'.repeat(43);

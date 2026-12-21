@@ -64,6 +64,9 @@ extraVolumeMounts: []
 extraContainers: []
 
 service:
+  # Defaults to private, or public when the chart creates an Ingress.
+  # Set public when a separate deployment manages the edge route.
+  audience: ""
   port: 8080
 
 containerPort: 8080
@@ -79,6 +82,11 @@ ingress:
   className: ""
   host: ""
   tlsSecretName: ""
+  # Ingress requires a separate Service in this namespace that answers
+  # operational requests with HTTP 404 without forwarding them to Board.
+  notFoundBackend:
+    name: ""
+    port: 80
   annotations: {}
 
 resources:

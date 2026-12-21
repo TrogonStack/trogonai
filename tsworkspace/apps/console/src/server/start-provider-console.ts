@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:https';
 import { isAbsolute, resolve } from 'node:path';
 
+import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
@@ -29,7 +29,7 @@ async function start() {
   const tls = development
     ? localhostTLS()
     : { cert: requiredFile('TROGONAI_PROVIDER_TLS_CERT_FILE'), key: requiredFile('TROGONAI_PROVIDER_TLS_KEY_FILE') };
-  const server = createServer(tls, handler);
+  const { server } = createConsoleServer(tls, handler);
   server.on('error', () => {
     console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
     process.exitCode = 1;

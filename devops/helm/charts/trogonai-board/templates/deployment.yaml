@@ -1,3 +1,4 @@
+{{- $audience := include "trogonai-board.audience" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -51,30 +52,30 @@ spec:
               drop:
                 - ALL
           ports:
-            - name: http
+            - name: {{ $audience }}
               containerPort: {{ .Values.containerPort }}
               protocol: TCP
           startupProbe:
             httpGet:
-              path: /healthz
-              port: http
+              path: /-/liveness
+              port: {{ $audience }}
             timeoutSeconds: 3
             periodSeconds: 5
             failureThreshold: 60
           livenessProbe:
             httpGet:
-              path: /healthz
-              port: http
+              path: /-/liveness
+              port: {{ $audience }}
             timeoutSeconds: 5
             periodSeconds: 30
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /healthz
-              port: http
+              path: /-/readiness
+              port: {{ $audience }}
             timeoutSeconds: 3
             periodSeconds: 10
-            failureThreshold: 3
+            failureThreshold: 2
           envFrom:
             - configMapRef:
                 name: {{ include "trogonai-board.fullname" . }}

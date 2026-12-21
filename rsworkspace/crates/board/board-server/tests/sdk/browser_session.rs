@@ -75,10 +75,11 @@ async fn service_only_gateway_keeps_health_and_authenticated_apis_without_dashbo
     let fixture = Fixture::start().await?;
     let origin = native_origin(&fixture)?;
     let http = Client::new();
-    assert_eq!(
-        http.get(format!("{origin}/healthz")).send().await?.status(),
-        StatusCode::OK
-    );
+    for path in ["/-/liveness", "/-/readiness"] {
+        let response = http.get(format!("{origin}{path}")).send().await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.bytes().await?.is_empty());
+    }
     let board = format!("{origin}/v1/boards/{}", fixture.board);
     assert_eq!(http.get(&board).send().await?.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -86,6 +87,8 @@ async fn service_only_gateway_keeps_health_and_authenticated_apis_without_dashbo
         StatusCode::OK
     );
     for (method, path) in [
+        (reqwest::Method::GET, "/healthz"),
+        (reqwest::Method::GET, "/-/startup"),
         (reqwest::Method::GET, "/board"),
         (reqwest::Method::GET, "/board/inspect"),
         (reqwest::Method::GET, "/board.js"),

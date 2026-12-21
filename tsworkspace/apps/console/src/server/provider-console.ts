@@ -1,9 +1,16 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
+import { request } from 'node:http';
 import { extname, join } from 'node:path';
 
 import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../lib/dashboard-features.ts';
 import { composeAuthentication } from './compose-authentication.ts';
+import {
+  headerValues,
+  matchesHost,
+  withConsoleHealth,
+  type ConsoleRequest,
+  type ConsoleResponse,
+} from './console-http.ts';
 import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
 import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
@@ -153,15 +160,15 @@ const forwarded = [
   'connect-timeout-ms',
 ];
 
-function proxyAuthorization(req: IncomingMessage) {
-  const values = req.headersDistinct.authorization;
+function proxyAuthorization(req: ConsoleRequest) {
+  const values = headerValues(req, 'authorization');
   if (values?.length === 1 && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(values[0])) {
     return values[0];
   }
 }
 
 // Private chunks need the same verified session as the page, even on a direct asset request.
-async function proxyAssetStatus(req: IncomingMessage, port: number) {
+async function proxyAssetStatus(req: ConsoleRequest, port: number) {
   const authorization = proxyAuthorization(req);
   if (!authorization) return 401;
   try {
@@ -180,17 +187,17 @@ async function proxyAssetStatus(req: IncomingMessage, port: number) {
   }
 }
 
-function forward(req: IncomingMessage, res: ServerResponse, port: number, credentials: ConsoleAuthMode | 'none') {
+function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, credentials: ConsoleAuthMode | 'none') {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
-    const values = req.headersDistinct[name];
+    const values = headerValues(req, name);
     if (!values) continue;
     if (values.length !== 1) return res.writeHead(400).end();
     headers[name] = values[0];
   }
 
   if (credentials === 'oidc') {
-    const cookies = req.headersDistinct.cookie;
+    const cookies = headerValues(req, 'cookie');
     if (cookies && cookies.length !== 1) return res.writeHead(400).end();
     if (cookies) headers.cookie = cookies[0];
   } else if (credentials === 'trusted-proxy') {
@@ -198,7 +205,7 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
     const authorization = proxyAuthorization(req);
     if (!authorization) return res.writeHead(401).end();
     headers.authorization = authorization;
-    const tags = req.headersDistinct['trogonai-session'];
+    const tags = headerValues(req, 'trogonai-session');
     if (req.method === 'POST' && tags) {
       if (tags.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(tags[0])) {
         return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
@@ -262,7 +269,7 @@ type Backend =
 
 export function providerConsole(
   options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
-): RequestListener {
+) {
   const { origin, dist } = options;
   const url = new URL(origin);
   const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
@@ -288,7 +295,7 @@ export function providerConsole(
   const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session
-    : (req: IncomingMessage) =>
+    : (req: ConsoleRequest) =>
         checkSession(req, (cookie, signal) =>
           fetch('http://127.0.0.1:' + options.relayPort + '/auth/session', {
             method: 'POST',
@@ -297,19 +304,16 @@ export function providerConsole(
             redirect: 'manual',
           }),
         );
-  return async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+  return withConsoleHealth(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (
       (req.socket.remoteAddress !== '127.0.0.1' &&
         !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
-      req.headersDistinct.host?.length !== 1 ||
-      req.headers.host !== url.host
+      !matchesHost(req, url.host)
     ) {
       return res.writeHead(403).end();
     }
-    if (compose && req.method === 'GET' && req.url === '/healthz') return res.writeHead(200).end();
     if (!files) return res.writeHead(404).end();
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
@@ -367,7 +371,7 @@ export function providerConsole(
       (features.has('worker-access') && workerPosts.has(target)) ||
       (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
-      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
+      if (headerValues(req, 'origin')?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
     } else if (
       req.method !== 'GET' ||
       (!callbacks.has(path) && !gets.has(path) && !(proxy && target === '/auth/session'))
@@ -387,8 +391,14 @@ export function providerConsole(
     if (!proxy && target === '/auth/session') {
       if (req.headers['transfer-encoding'] || (req.headers['content-length'] ?? '0') !== '0')
         return res.writeHead(400).end();
+      // HTTP/2 may carry DATA frames without a Content-Length field.
+      if ('stream' in req) {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          if (chunk.length) return res.writeHead(400).end();
+        }
+      }
       return reportSession(res, await session(req));
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
-  };
+  });
 }

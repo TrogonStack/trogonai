@@ -316,6 +316,19 @@ against the caller's permissions. Disabling a page does not revoke grants,
 disconnect accounts or stop workers. Revoke access explicitly before
 removing the controls if you also want a worker to stop.
 
+Check the private Console HTTPS listener directly over HTTP/1.1 or HTTP/2.
+`GET /-/liveness` and `GET /-/readiness` return `200` without a body or
+login, even with every page disabled. Readiness changes to `503` before
+in-flight requests finish during shutdown. Compose checks readiness against
+the configured localhost certificate. These checks make no provider requests
+and do not verify a connected account. If you put a proxy in front of the
+Console, return 404 at the edge for `/-/` and `/grpc.health.v1.Health/`.
+
+The separate `serve-provider-console` relay serves the same HTTP probes on
+its loopback port. Readiness stays at `503` during identity setup. Connect
+clients can also use `grpc.health.v1.Health` on that port. Both `Check` and
+`Watch` accept `liveness`, `readiness` and the empty name (readiness).
+
 ### Check the listener in the local Console
 
 Enable `provider-settings` and `gateway` in [dashboard.toml](#select-dashboard-modules)
@@ -2561,9 +2574,9 @@ completion, body failures and cancellation. Completion logs carry the request's
 trace and span identifiers. Raw paths, query strings, request bodies,
 authorization and arbitrary headers are excluded.
 
-Every path under `/-/` bypasses request spans, completion logs and duration
-metrics, including unknown operational paths. The existing endpoint responses
-are unchanged. SIGTERM drains requests before the shared providers flush.
+Every path under `/-/` or `/grpc.health.v1.Health/` bypasses request spans,
+completion logs and duration metrics, including unknown operational paths.
+SIGTERM drains requests before the shared providers flush.
 
 
 ## Container image

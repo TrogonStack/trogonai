@@ -36,11 +36,27 @@ assert_manifest '
   .template.spec.containers[0].securityContext.allowPrivilegeEscalation == false and
   .template.spec.containers[0].securityContext.readOnlyRootFilesystem == true and
   .template.spec.containers[0].securityContext.capabilities.drop[0] == "ALL" and
-  (.template.spec.containers[0].securityContext.capabilities.drop | length) == 1 and
-  .template.spec.containers[0].startupProbe.httpGet.path == "/healthz" and
-  .template.spec.containers[0].livenessProbe.httpGet.path == "/healthz" and
-  .template.spec.containers[0].readinessProbe.httpGet.path == "/healthz")
+  (.template.spec.containers[0].securityContext.capabilities.drop | length) == 1)
 ' "${work}/default.yaml"
+
+assert_serving_port() {
+  AUDIENCE="$2" assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
+    (.ports | length) == 1 and .ports[0].name == strenv(AUDIENCE) and
+    .startupProbe.httpGet.port == strenv(AUDIENCE) and .startupProbe.httpGet.path == "/-/liveness" and
+    .livenessProbe.httpGet.port == strenv(AUDIENCE) and .livenessProbe.httpGet.path == "/-/liveness" and
+    .readinessProbe.httpGet.port == strenv(AUDIENCE) and .readinessProbe.httpGet.path == "/-/readiness" and
+    .startupProbe.failureThreshold > .livenessProbe.failureThreshold and
+    .livenessProbe.failureThreshold > .readinessProbe.failureThreshold)
+  ' "$1"
+  AUDIENCE="$2" assert_manifest '
+    select(.kind == "Service") | .spec | (
+    .type == "ClusterIP" and (.ports | length) == 1 and
+    .ports[0].name == strenv(AUDIENCE) and .ports[0].targetPort == strenv(AUDIENCE) and
+    .ports[0].appProtocol == "kubernetes.io/h2c")
+  ' "$1"
+}
+assert_serving_port "${work}/default.yaml" private
 
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
@@ -89,6 +105,7 @@ assert_dashboard_features "${work}/default.yaml" '[]'
 
 helm template ci "${chart}" -f "${values}" --set 'dashboardFeatures.spec.enabled[0]=board' > "${work}/enabled.yaml"
 assert_dashboard_features "${work}/enabled.yaml" '["board"]'
+assert_serving_port "${work}/enabled.yaml" private
 # A subPath mount needs a new pod when the TOML changes.
 checksum() {
   yq -er 'select(.kind == "Deployment") | .spec.template.metadata.annotations["checksum/'"$1"'"]' "$2"
@@ -274,7 +291,6 @@ assert_manifest '
   ([.containers[0].env[] | select(.name | test("CLIENT_SECRET"))] | length) == 0)
 ' "${work}/sign-in.yaml"
 
-assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
 assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
 if yq eval --exit-status 'select(.kind == "Secret" or .kind == "Job" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding")' "${work}/default.yaml" >/dev/null 2>&1; then
   echo "Board must consume existing credentials and authorization, without provisioning cluster access" >&2
@@ -286,26 +302,54 @@ if ! [[ "${image}" =~ ^ghcr\.io/trogonstack/images/trogonai/trogonai-board:[0-9a
   exit 1
 fi
 
-helm template ci "${chart}" -f "${values}" \
-  --set ingress.enabled=true --set ingress.className=nginx \
-  --set ingress.host=board.example.invalid --set ingress.tlsSecretName=existing-board-tls \
+helm template ci "${chart}" -f "${values}" --set service.audience=public --set ingress.notFoundBackend=null \
+  > "${work}/external-edge.yaml"
+assert_serving_port "${work}/external-edge.yaml" public
+for manifest in default enabled external-edge; do
+  if yq -e 'select(.kind == "Ingress")' "${work}/${manifest}.yaml" >/dev/null 2>&1; then
+    echo "An externally managed or disabled edge must not create an Ingress" >&2
+    exit 1
+  fi
+done
+
+ingress_args=(--set ingress.enabled=true --set ingress.className=nginx
+  --set ingress.host=board.example.invalid --set ingress.tlsSecretName=existing-board-tls)
+helm template ci "${chart}" -f "${values}" "${ingress_args[@]}" \
+  --set ingress.notFoundBackend.name=edge-not-found --set ingress.notFoundBackend.port=8081 \
   --set containerPort=9090 --set service.port=80 \
   --set serviceAccount.create=false --set serviceAccount.name=existing-board \
   --set-string board.telemetry.otlpMetricsEndpoint=http://otel-collector.observability.svc:4318/v1/metrics \
   > "${work}/ingress.yaml"
 kubeconform -strict -summary "${work}/ingress.yaml"
+assert_serving_port "${work}/ingress.yaml" public
 assert_manifest '
   select(.kind == "Ingress") | .spec | (
   .tls[0].secretName == "existing-board-tls" and .tls[0].hosts[0] == "board.example.invalid" and
-  .rules[0].http.paths[0].backend.service.port.name == "http")
+  (.rules | length) == 1 and (.rules[0].http.paths | length) == 3 and
+  (.rules[0].http.paths[] | select(.path == "/") |
+    (.pathType == "Prefix" and .backend.service.name == "ci-trogonai-board" and .backend.service.port.name == "public")))
 ' "${work}/ingress.yaml"
+assert_operational_exclusions() {
+  local prefix
+  for prefix in /-/ /grpc.health.v1.Health/; do
+    PREFIX="$prefix" PORT="$2" assert_manifest '
+      select(.kind == "Ingress") | .spec.rules[0].http.paths[] | select(.path == strenv(PREFIX)) |
+      (.pathType == "Prefix" and .backend.service.name == "edge-not-found" and .backend.service.port.number == env(PORT))
+    ' "$1"
+  done
+}
+assert_operational_exclusions "${work}/ingress.yaml" 8081
+helm template ci "${chart}" -f "${chart}/values.example.yaml" -f "${values}" --set service.audience=public \
+  > "${work}/example.yaml"
+assert_serving_port "${work}/example.yaml" public
+assert_operational_exclusions "${work}/example.yaml" 80
 assert_manifest 'select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data.BOARD_LISTEN == "0.0.0.0:9090"' "${work}/ingress.yaml"
 assert_manifest '
   select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
   "http://otel-collector.observability.svc:4318/v1/metrics"
 ' "${work}/ingress.yaml"
 assert_manifest 'select(.kind == "Deployment") | (.spec.template.spec.serviceAccountName == "existing-board" and .spec.template.spec.containers[0].ports[0].containerPort == 9090)' "${work}/ingress.yaml"
-assert_manifest 'select(.kind == "Service") | (.spec.ports[0].port == 80 and .spec.ports[0].targetPort == "http")' "${work}/ingress.yaml"
+assert_manifest 'select(.kind == "Service") | .spec.ports[0].port == 80' "${work}/ingress.yaml"
 if yq eval --exit-status 'select(.kind == "ServiceAccount")' "${work}/ingress.yaml" >/dev/null 2>&1; then
   echo "An existing service account must not be replaced" >&2
   exit 1
@@ -379,7 +423,16 @@ reject_values --set board.signIn.sessionLifetimeSeconds=60
 reject_values --set-string board.signIn.tokenAuthMethod=private_key_jwt
 reject_values --set-string board.signIn.clientSecret.value=inline-value
 reject_values --set replicaCount=2
-reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid
+reject_values --set service.audience=http
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set ingress.tlsSecretName=
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set service.audience=private
+reject_values "${ingress_args[@]}"
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend=null
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=ci-trogonai-board
+reject_values "${ingress_args[@]}" --set fullnameOverride=board-api --set ingress.notFoundBackend.name=board-api
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge.other-namespace
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set ingress.notFoundBackend.port=0
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set ingress.notFoundBackend.port=65536
 reject_values --set serviceAccount.create=false
 
 preview_tag="pr-1234-${commit}"

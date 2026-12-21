@@ -380,6 +380,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "audience": {
+          "type": "string",
+          "enum": ["", "private", "public"]
+        },
         "port": {
           "type": "integer",
           "minimum": 1,
@@ -387,6 +391,7 @@
         }
       },
       "required": [
+        "audience",
         "port"
       ]
     },
@@ -443,6 +448,23 @@
           "type": "string",
           "maxLength": 253,
           "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "notFoundBackend": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^$|^[a-z]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": ["name", "port"]
         },
         "annotations": {
           "type": "object",
@@ -569,6 +591,11 @@
       },
       "then": {
         "properties": {
+          "service": {
+            "properties": {
+              "audience": { "enum": ["", "public"] }
+            }
+          },
           "ingress": {
             "properties": {
               "className": {
@@ -579,8 +606,14 @@
               },
               "tlsSecretName": {
                 "minLength": 1
+              },
+              "notFoundBackend": {
+                "properties": {
+                  "name": { "minLength": 1 }
+                }
               }
-            }
+            },
+            "required": ["notFoundBackend"]
           }
         }
       }

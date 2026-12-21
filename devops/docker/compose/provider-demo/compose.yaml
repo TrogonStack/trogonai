@@ -305,7 +305,21 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "--input-type=module", "-e", "import https from 'node:https';https.get({hostname:'localhost',family:4,port:process.env.TROGONAI_LOCAL_CONSOLE_PORT,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1))"]
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - |
+          import { get } from 'node:https';
+          import { composeTLS } from './src/server/compose-demo.ts';
+          try {
+            const { cert } = composeTLS(process.env.HOME + '/.local/share/trogonai/console');
+            get({
+              hostname: 'localhost', family: 4, port: process.env.TROGONAI_LOCAL_CONSOLE_PORT,
+              path: '/-/readiness', ca: cert, allowPartialTrustChain: true
+            }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1));
+          } catch { process.exit(1); }
       interval: 3s
       timeout: 4s
       retries: 15
