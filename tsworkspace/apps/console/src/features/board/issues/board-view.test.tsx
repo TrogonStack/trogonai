@@ -98,6 +98,40 @@ describe('IssuesBoard', () => {
     expect(request.patch?.tenantFields['f-owner']?.value).toEqual({ case: 'text', value: 'platform' });
   });
 
+  it('asks for a value or a shared field before a bulk change', async () => {
+    const updateIssue = vi.fn(async () => issue(1n, 'Fix login'));
+    renderWithClient(<IssuesBoard boardId="brd" onOpenIssue={open} />, client({ updateIssue }));
+    await screen.findByText('Fix login');
+    await userEvent.click(screen.getByLabelText('Select #1'));
+    await userEvent.selectOptions(screen.getByLabelText('Bulk action'), 'addLabel');
+    await userEvent.type(screen.getByLabelText('Bulk value'), '   ');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a label.');
+    await userEvent.selectOptions(screen.getByLabelText('Bulk action'), 'sharedFields');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a shared type or field to apply.');
+    expect(updateIssue).not.toHaveBeenCalled();
+  });
+
+  it('shows plain columns when the saved swimlane field is gone', async () => {
+    const view = create(board.IssueViewSchema, {
+      viewId: 'v1',
+      name: 'Grouped by gone field',
+      scope: 'personal',
+      layout: 'board',
+      presentation: { multiSelectSwimlane: { field: { case: 'boardFieldId', value: 'field-gone' } } },
+    });
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client({ listIssueViews: vi.fn(async () => create(board.IssueViewsSchema, { views: [view] })) }),
+    );
+    await screen.findByText('Fix login');
+    await userEvent.click(screen.getByRole('button', { name: 'Grouped by gone field' }));
+    expect(await screen.findByText('Saved swimlane field is unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText('No selection')).not.toBeInTheDocument();
+    expect(screen.getByText('Fix login')).toBeInTheDocument();
+  });
+
   it('keeps the bulk status list free of duplicate steps', async () => {
     renderWithClient(<IssuesBoard boardId="brd" onOpenIssue={open} />, client());
     await screen.findByText('Fix login');
