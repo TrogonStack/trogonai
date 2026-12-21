@@ -3,12 +3,19 @@
 use async_nats::{Client, Message};
 use buffa::{Message as _, MessageField};
 use buffa_types::google::protobuf::{Any, Duration};
+use futures::StreamExt;
+use sha2::{Digest, Sha256};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use trogon_decider_nats_server::constants::{
     CONTENT_TYPE_HEADER, NATS_SERVICE_ERROR_CODE_HEADER, NATS_SERVICE_ERROR_HEADER, PROTOBUF_CONTENT_TYPE,
 };
 use trogon_decider_nats_server::{SubjectPrefix, find_detail};
 use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, StreamRead};
-use trogon_scheduler::command_host::{ScheduleCommandHost, SubjectAccess};
+use trogon_scheduler::command_host::{RouteError, RoutedDecider, ScheduleCommandHost, SubjectAccess};
+use trogon_scheduler::processor::execution::{ExecutionRuntime, ExecutionRuntimeError};
 use trogon_scheduler::v1::delivery::nats_message::{LatestFromSubject, Source};
 use trogon_scheduler::{ScheduleOwner, connect_store, v1};
 use trogonai_proto::content::v1alpha1::Content;
@@ -215,13 +222,6 @@ mod queries_tests;
 #[tokio::test]
 #[ignore = "build the Scheduler component with artifacts:wasm-components first"]
 async fn routed_guest_appends_after_replay_and_lost_authority_fences_resume() {
-    use sha2::{Digest, Sha256};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    use trogon_scheduler::command_host::{RouteError, RoutedDecider};
-
     let component =
         std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../dist/decider/schedules.wasm"))
             .unwrap();
@@ -322,9 +322,6 @@ async fn assert_resumed_delivery(
     store: &trogon_scheduler::Store,
     id: trogon_scheduler::commands::domain::ScheduleId,
 ) {
-    use futures::StreamExt;
-    use trogon_scheduler::processor::execution::ExecutionRuntime;
-
     let mut deliveries = client.subscribe("alice.due").await.unwrap();
     async_nats::jetstream::new(client.clone())
         .create_stream(async_nats::jetstream::stream::Config {
@@ -396,8 +393,6 @@ async fn assert_resumed_delivery(
 
 #[tokio::test]
 async fn withdrawn_authority_stops_timer_intake_before_arming() {
-    use trogon_scheduler::processor::execution::{ExecutionRuntime, ExecutionRuntimeError};
-
     let (_server, client) = nats::start().await;
     let store = connect_store(client.clone()).await.unwrap();
     let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new("alice").unwrap());
