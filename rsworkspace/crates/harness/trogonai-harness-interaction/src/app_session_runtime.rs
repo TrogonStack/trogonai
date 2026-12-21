@@ -43,7 +43,7 @@ pub enum HistoryAppendOutcome {
     Uncommitted,
     /// The durable boundary, when configured, landed before live history.
     Committed,
-    /// Live history committed after durable persistence definitely refused it.
+    /// Live history committed after durable persistence refused it.
     CommittedWithPersistenceFailure(String),
 }
 
@@ -54,7 +54,7 @@ pub enum HistoryAppendMode {
     Strict,
     /// Report a definite durability refusal as uncommitted.
     VisualEpoch,
-    /// Preserve a rendered turn in live history after a definite persistence refusal.
+    /// Preserve a rendered turn in live history after a persistence refusal.
     FinishedPrompt,
 }
 
@@ -590,9 +590,22 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
 
     /// Releases the native writable session, returning the relaunch handoff
     /// that was requested for it.
-    pub fn close_native_session(&mut self) -> Option<ResumeHandoff> {
+    ///
+    /// Turns the log refused while live history kept them are written first, in
+    /// order. A tail that cannot be written is recorded as a shutdown failure and
+    /// leaves no handoff, so a relaunch does not promise a session whose log is
+    /// missing turns.
+    pub async fn close_native_session(
+        &mut self,
+        options: &SessionLogOptions,
+        host: &SessionHost<'_>,
+    ) -> Option<ResumeHandoff> {
         let intent = self.take_resume_handoff_intent();
-        let writable = self.writable.take()?;
+        let mut writable = self.writable.take()?;
+        if let Err(error) = writable.flush_refused_history_turns(options, host).await {
+            self.record_shutdown_failure(error.to_string());
+            return None;
+        }
         ResumeHandoff::from_state(ResumeHandoffState::from_facts(
             intent,
             Some((writable.active_id(), writable.is_pristine_started())),
@@ -799,19 +812,24 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             return Ok(self.commit_live(session, prepared));
         };
         let mut prepared = prepared;
+        // The payload a definite refusal keeps whole, so a later commit can write the turn again.
+        let mut refused = HistoryTurnCommitted {
+            conversation_language: session.conversation_language().clone(),
+            total_input_tokens,
+            total_output_tokens,
+            work_id,
+            turn: prepared.clone(),
+        };
         // Cleared before the first await so a cancelled healthy write leaves no stale warning.
         self.degraded_warning_emitted = false;
         let result = if let Err(error) = writable.prepare_history_turn_for_commit(&mut prepared).await {
             // Nothing was written yet, so this failure is definite whatever its kind.
             self.degraded_warning_emitted = true;
-            return self.fail_append(session, prepared, mode, error.into());
+            Err(error.into())
         } else {
             let event = Event::HistoryTurnCommitted(HistoryTurnCommitted {
-                conversation_language: session.conversation_language().clone(),
-                total_input_tokens,
-                total_output_tokens,
-                work_id,
                 turn: prepared.clone(),
+                ..refused.clone()
             });
             let disposition = FailedTailDisposition::RetryExpectedTail;
             match writable
@@ -830,7 +848,17 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         self.degraded_warning_emitted = result.is_err();
         match result {
             Ok(()) => Ok(self.commit_live(session, prepared)),
-            Err(error) => self.fail_append(session, prepared, mode, error),
+            Err(error) => {
+                let retainable = mode == HistoryAppendMode::FinishedPrompt;
+                // The log definitely does not hold a turn it refused, so keep it to write again, in order.
+                // An uncertain write may have landed, so its turn is never written twice.
+                let retainable = retainable && !history_commit_is_uncertain(&error);
+                if retainable {
+                    refused.turn = prepared.clone();
+                    writable.retain_refused_history_turn(refused, timestamp);
+                }
+                self.fail_append(session, prepared, mode, error)
+            }
         }
     }
 
@@ -1061,6 +1089,12 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
 
 fn replace_preferences(target: &mut Option<DurableSessionPreferences>, source: &DurableSessionPreferences) {
     *target = Some(source.clone());
+}
+
+/// Whether a refused turn's write may have reached the log anyway, so the turn
+/// must never be written again as one the log is missing.
+fn history_commit_is_uncertain(error: &HistoryCommitError) -> bool {
+    matches!(error, HistoryCommitError::Native(CommitError::Indeterminate))
 }
 
 fn apply_preference_patch(

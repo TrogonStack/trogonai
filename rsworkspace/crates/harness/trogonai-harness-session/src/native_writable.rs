@@ -12,7 +12,7 @@ use trogonai_harness_types::time::UnixMillis;
 
 use crate::child_store::SessionChildCapability;
 use crate::durable_state::DurableSessionState;
-use crate::event_log::{Event, ReplacementReason};
+use crate::event_log::{Event, HistoryTurnCommitted, ReplacementReason};
 use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
 use crate::log::{FailedTailDisposition, Options};
 use crate::replay::CommitPosition;
@@ -129,6 +129,37 @@ impl NativeWritableSession {
             .map_err(map_loaded_commit_error)
     }
 
+    /// Holds a turn the caller kept live after this session definitely refused
+    /// to save it, so the next commit or close writes it again, in order.
+    ///
+    /// The caller must not retain a turn after an uncertain refusal
+    /// ([`CommitError::Indeterminate`]): the log may already name it.
+    pub fn retain_refused_history_turn(&mut self, payload: HistoryTurnCommitted, timestamp: UnixMillis) {
+        self.0.retain_refused_history_turn(payload, timestamp.as_millis());
+    }
+
+    /// Whether turns this session refused are still owed to the log.
+    #[must_use]
+    pub fn has_refused_history_turns(&self) -> bool {
+        self.0.has_refused_history_turns()
+    }
+
+    /// Writes the turns this session refused, in order, so they land before anything else.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal that stopped the tail; the turns it did not reach stay owed.
+    pub async fn flush_refused_history_turns(
+        &mut self,
+        _options: &Options,
+        host: &SessionHost<'_>,
+    ) -> Result<(), CommitError> {
+        self.0
+            .flush_refused_history_turns(host.tracer)
+            .await
+            .map_err(map_loaded_commit_error)
+    }
+
     /// Appends one durable event and returns the new commit position.
     pub async fn append_event(
         &mut self,
@@ -203,6 +234,9 @@ fn event_to_session_update(event: Event) -> Result<SessionUpdate, CommitError> {
 fn map_loaded_commit_error(error: LoadedWritableError) -> CommitError {
     match error {
         LoadedWritableError::Durable(error) => CommitError::Unavailable(error),
+        LoadedWritableError::Writer(
+            crate::conversation_writer::ConversationWriterError::SessionPersistenceUncertain,
+        ) => CommitError::Indeterminate,
         LoadedWritableError::ImmutableSessionIdentity => {
             CommitError::Format(crate::event_log::EventLogError::ImmutableSessionIdentity)
         }

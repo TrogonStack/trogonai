@@ -9442,12 +9442,13 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.settle_finished_prompts_for_shutdown();
         mark("settle_finished_prompts");
         if capture_resume_handoff {
+            let host = self.session_host();
             let mut persistence = self
                 .session_persistence
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *self.handoff.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                persistence.close_native_session();
+                block_on(persistence.close_native_session(&SessionLogOptions::default(), &host));
         }
         let handoff = if capture_resume_handoff {
             let handoff = self

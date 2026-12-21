@@ -19,6 +19,10 @@ pub enum CommitError {
     /// What a reader may start from could not be written beside the log.
     #[error("what a reader may start from could not be written beside the log")]
     ProjectionsUnwritable,
+    /// It cannot be told whether the session's last write landed, so no turn
+    /// may be written again as if the log were missing it.
+    #[error("it cannot be told whether the session's last write landed")]
+    Indeterminate,
 }
 
 impl CommitError {
@@ -30,6 +34,7 @@ impl CommitError {
             Self::Format(_) => "InvalidSessionFormat",
             Self::Unavailable(error) => error.name(),
             Self::ProjectionsUnwritable => "SessionProjectionWriteFailed",
+            Self::Indeterminate => "SessionCommitIndeterminate",
         }
     }
 }
