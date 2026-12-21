@@ -1,27 +1,34 @@
 use super::*;
+use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_sdk::metrics::{
     InMemoryMetricExporter,
     data::{AggregatedMetrics, MetricData},
 };
 use std::collections::BTreeMap;
 use trogon_semconv::metric::{BOARD_AUTHENTICATION_ATTEMPTS, BOARD_RPC_REQUESTS, BOARD_TAIL_ERRORS};
-#[tokio::test]
-async fn exports_registry_counters_with_only_closed_attributes() {
+#[test]
+fn exports_registry_counters_with_only_closed_attributes() {
     let exporter = InMemoryMetricExporter::default();
     let provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter.clone())
         .build();
-    global::set_meter_provider(provider.clone());
+    // A private meter provider, not the process-global one: the counters must not bind to the
+    // noop meter another test may have already captured through `METRICS`.
+    let metrics = BoardMetrics::from_meter(&provider.meter(SERVICE_NAME));
     let failure = ConnectError::new(connectrpc::ErrorCode::PermissionDenied, "private error detail");
-    rpc("GetBoard", async {
-        authenticate(async { Ok("private response") }).await
-    })
-    .await
-    .unwrap();
-    rpc("WriteMessage", async { Err::<(), _>(failure.clone()) })
-        .await
-        .unwrap_err();
-    tail_error(&failure);
+    // The same shape `telemetry::rpc` and `telemetry::authenticate` record in production: an
+    // authentication scoped inside an RPC, then a failing RPC and its tail error.
+    let get_board = {
+        let authentication: Result<&str, ConnectError> = Ok("private response");
+        metrics.record_authentication(&authentication);
+        authentication
+    };
+    metrics.record_rpc("GetBoard", &get_board);
+    assert!(matches!(get_board, Ok("private response")));
+    let write_message: Result<(), ConnectError> = Err(failure.clone());
+    metrics.record_rpc("WriteMessage", &write_message);
+    assert!(write_message.is_err());
+    metrics.record_tail_error(&failure);
     provider.force_flush().unwrap();
 
     let mut observed = BTreeMap::<String, Vec<Vec<(String, String)>>>::new();
@@ -69,4 +76,19 @@ async fn exports_registry_counters_with_only_closed_attributes() {
         ])
     );
     provider.shutdown().unwrap();
+}
+
+#[tokio::test]
+async fn production_entry_points_pass_results_through() {
+    // In this binary the process-global METRICS bind to the noop meter, so the wrappers'
+    // counters are not observable here; the recording they delegate to is asserted by the
+    // test above through a private provider. This pins the pass-through behaviour.
+    let failure = ConnectError::new(connectrpc::ErrorCode::PermissionDenied, "private error detail");
+    rpc("GetBoard", authenticate(async { Ok("private response") }))
+        .await
+        .unwrap();
+    rpc("WriteMessage", async { Err::<(), _>(failure.clone()) })
+        .await
+        .unwrap_err();
+    tail_error(&failure);
 }
