@@ -1,13 +1,13 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "c9bd5b35f0b28d365366213631d9556ab3c6c56e"
+REVISION = "15523bceb1bd64063a4ac27e473dc6a994252c18"
 
 SOURCES = {
     "store": "aa107a22e8085b441a4551a859eb33db73a79aff98aad5a0c18c59eca7a86b2b",
-    "promises": "3e37a24af14a883c5293cba6fcd5dea73bda17f44880f6e207b7c53d508b733e",
+    "promises": "aef4eaca16128f7ef993a0ed8c78328bf4dd003e7cc5cb2b201dfc5ede216073",
     "tasks": "046f1ae2c5dbf6ce418214e7dff67b4c14f8912933c101e6ac6f61362b378285",
-    "handler": "2270a11b2df135e085ea174d4eb45da067d1a1fa6d3fdb47cc066628c4e733a9",
-    "protocol": "de07b838f4fab1fb824eb7396e467c223d6de324ee0958df5c454c1d92ce7fa3",
+    "handler": "40edb67f719028eeb47f1745c597a73b62fc389540b9072bec7a6943e8c54f60",
+    "protocol": "339044bced08409e84f4c01fb298dc368666b241e13f7e2ef003ccc431f96863",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
     "pipeline": "9cbc331dd95501098c274c5543b97211aed24ed13e191c3265f71bf90245034f",

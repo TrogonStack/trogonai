@@ -49,4 +49,8 @@ fi
 # `cfg_attr(dylint_lib = ..., allow(<lint>))` there fails as an unknown lint
 # when a scoped run builds it. A --workspace run is unaffected, since every
 # member is a primary package.
-python3 "$MISE_LIB/dylint-target-lock.py" cargo dylint --all "${scope[@]}" -- --keep-going --all-features --all-targets
+# The pinned lint nightly can lag the stable toolchain required by an external
+# provider SDK. Cargo's rust-version check is metadata-only here. The normal
+# compiler checks below still decide whether that SDK is usable on the lint
+# toolchain.
+python3 "$MISE_LIB/dylint-target-lock.py" cargo dylint --all "${scope[@]}" -- --keep-going --all-features --all-targets --ignore-rust-version

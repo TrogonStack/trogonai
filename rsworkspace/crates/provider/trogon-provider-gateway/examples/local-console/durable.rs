@@ -33,6 +33,7 @@ fn positions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ledger::Positions
 }
 
 impl Link {
+    #[cfg(test)]
     async fn replace(&mut self, saved: &Saved) -> Result<(), ()> {
         let bytes = serde_json::to_vec(saved).map_err(|_| ())?;
         self.revision = self
@@ -214,7 +215,8 @@ impl Saved {
     async fn remove_steps(&self, host: &Host, storage: &Storage, link: Link) -> Result<(), ()> {
         let _guard = storage.boot.lock().await;
         let (current, saved) = read(storage, self.slot).await?.ok_or(())?;
-        if current.revision != link.revision || saved.id != self.id || self.until <= now()? {
+        // ChatGPT follows the current operator session. OpenRouter remains bound to its original browser.
+        if current.revision != link.revision || saved.id != self.id || (!link.is_plan() && self.until <= now()?) {
             return Err(());
         }
         let gateway = self.gateway(host, storage).await?;
