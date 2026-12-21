@@ -375,18 +375,33 @@ pub fn without_identical_failure_escalation(content: &str) -> &str {
 
 fn identical_failure_digest(call: &ToolCall) -> CorrectionDigest {
     let mut hasher = Sha256::new();
-    hasher.update(b"trogonai.identical-failure.v1\x00");
+    hasher.update(b"trogonai.identical-failure.v2\x00");
     hasher.update(call.name.as_str().as_bytes());
     hasher.update(b"\x00");
-    hasher.update(call.arguments_json.as_bytes());
+    hash_retry_arguments(&mut hasher, &call.arguments_json);
     hasher.finalize().into()
 }
 
 fn shell_execution_failure_digest(arguments_json: &str) -> CorrectionDigest {
     let mut hasher = Sha256::new();
-    hasher.update(b"trogonai.shell-execution-failure.v1\x00");
-    hasher.update(arguments_json.as_bytes());
+    hasher.update(b"trogonai.shell-execution-failure.v2\x00");
+    hash_retry_arguments(&mut hasher, arguments_json);
     hasher.finalize().into()
+}
+
+/// Hashes arguments as parsed JSON with every object's keys sorted, so a retry
+/// that only reorders fields or respaces them is still the same call.
+///
+/// Arguments that do not parse count by their exact bytes. They cannot collide
+/// with a parsed form, which is always valid JSON.
+fn hash_retry_arguments(hasher: &mut Sha256, arguments_json: &str) {
+    match serde_json::from_str::<serde_json::Value>(arguments_json) {
+        Ok(mut value) => {
+            crate::tool_progress::canonicalize_json(&mut value);
+            hasher.update(value.to_string().as_bytes());
+        }
+        Err(_) => hasher.update(arguments_json.as_bytes()),
+    }
 }
 
 /// The file changes a person refused during this turn.
