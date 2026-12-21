@@ -52,6 +52,31 @@ class HydroLauncherTests(unittest.TestCase):
         self.assertTrue(self.log.exists())
         self.assertNotIn("Verified", result.stdout)
 
+    def test_serial_proof_run_forwards_all_orders(self):
+        (self.root / "mise").write_text(r"""#!/bin/sh
+case "$*" in
+    *" --exact enumerate_proof_orders")
+        printf 'test enumerate_proof_orders ... '
+        case "$*" in
+            *" --show-output "*) [ -z "$RUST_TEST_NOCAPTURE" ] && echo ok ;;
+        esac
+        printf 'proof-order %s\n' ABCD ACBD ACDB CABD CADB CDAB
+        ;;
+    *" --exact proof_orders")
+        [ "$(cat)" = "$(printf '%s\n' ABCD ACBD ACDB CABD CADB CDAB)" ] || exit 1
+        echo 'test proof_orders ... ok'
+        ;;
+    *) exit 1 ;;
+esac
+echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'
+""")
+        result = self.launch(
+            {"RUST_TEST_THREADS": "1", "RUST_TEST_NOCAPTURE": "1"},
+            launcher=LAUNCHER.with_name("verify-proofs"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Verified 36", result.stdout)
+
     def test_mise_root_selects_locked_command_and_forwards_filter(self):
         result = self.launch({"MISE_PROJECT_ROOT": str(self.root)}, ["removal_stays_terminal"])
         self.assertEqual(result.returncode, 0, result.stderr)
