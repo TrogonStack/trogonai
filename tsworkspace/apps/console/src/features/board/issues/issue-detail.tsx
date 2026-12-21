@@ -442,6 +442,7 @@ export function IssueDetail({
   onOpenIssue,
   onOpenSlice,
   onBack,
+  onDeleted = onBack,
 }: {
   boardId: string;
   issueId: string;
@@ -449,6 +450,8 @@ export function IssueDetail({
   onOpenIssue: (boardId: string, issueId: string) => void;
   onOpenSlice?: (slice: RelatedSlice, issueId: string) => void;
   onBack: () => void;
+  /** Leaves the deleted issue; it receives the issue number to announce. */
+  onDeleted?: (number: bigint) => void;
 }) {
   const issue = useIssueQuery(boardId, issueId);
   const workflow = useWorkflowQuery(boardId);
@@ -517,7 +520,7 @@ export function IssueDetail({
             <CloneSection boardId={boardId} issue={data} steps={steps} onOpenIssue={onOpenIssue} />
           ) : null}
           {isOpen(data) ? <TransferSection boardId={boardId} issue={data} onOpenIssue={onOpenIssue} /> : null}
-          <DeleteSection boardId={boardId} issue={data} onDeleted={onBack} />
+          <DeleteSection boardId={boardId} issue={data} onDeleted={() => onDeleted(data.number)} />
         </aside>
       </div>
       <DuplicateDialog

@@ -1,5 +1,5 @@
 import { board } from '@trogonai/proto';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
 import { NativeSelect } from '@/components/field';
@@ -55,10 +55,17 @@ const SORTS: Record<SortToken | '', string> = {
 export function IssuesBoard({
   boardId,
   onOpenIssue,
+  deleted,
 }: {
   boardId: string;
   onOpenIssue: (boardId: string, issueId: string) => void;
+  /** The number of an issue just deleted from its detail page, announced on return. */
+  deleted?: string;
 }) {
+  const newIssue = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (deleted) newIssue.current?.focus();
+  }, [deleted]);
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState('');
   const [layout, setLayout] = useState<'board' | 'list'>('board');
@@ -203,12 +210,17 @@ export function IssuesBoard({
             <Button type="button" variant="outline" onClick={() => setForms(true)}>
               Issue forms
             </Button>
-            <Button type="button" onClick={() => setComposer(true)}>
+            <Button ref={newIssue} type="button" onClick={() => setComposer(true)}>
               New issue
             </Button>
           </>
         }
       />
+      {deleted ? (
+        <p role="status" className="text-[13px]">
+          Deleted issue #{deleted}.
+        </p>
+      ) : null}
       <form
         role="search"
         className="flex flex-wrap items-center gap-2"
