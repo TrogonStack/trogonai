@@ -57,6 +57,7 @@ pub struct TaskClient {
     agent_name: OnceLock<String>,
     live_run: Mutex<Option<LiveRun>>,
     sandbox_lease: Option<LeaseId>,
+    live_probes: OnceLock<async_nats::Client>,
 }
 
 /// The text of a session's latest turn: the user's message and the agent's
@@ -77,6 +78,7 @@ impl TaskClient {
             live_run: Mutex::new(None),
             sandbox_lease: None,
             permission_epoch: Mutex::new(None),
+            live_probes: OnceLock::new(),
         }
     }
 
@@ -98,6 +100,18 @@ impl TaskClient {
         if let Some(info) = response.agent_info.as_ref().filter(|info| !info.name.trim().is_empty()) {
             self.agent_name.get_or_init(|| info.name.clone());
         }
+    }
+
+    /// Answer Board's live-run probes over `nats` while a run is active, so
+    /// Board can verify this process before it offers the run's terminal.
+    /// Board must reach the same NATS account; otherwise it offers none.
+    pub fn answer_live_probes(&self, nats: async_nats::Client) {
+        let _ = self.live_probes.set(nats);
+    }
+
+    /// Where this client answers live-run probes, when it does.
+    pub(crate) fn live_probes(&self) -> Option<async_nats::Client> {
+        self.live_probes.get().cloned()
     }
 
     pub(crate) fn start_run(
