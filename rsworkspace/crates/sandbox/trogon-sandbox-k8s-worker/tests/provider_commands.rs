@@ -320,6 +320,45 @@ async fn a_kill_scan_with_survivors_is_denied_not_not_found() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_kill_reaches_survivors_tracked_by_an_earlier_term() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-tracked");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    // The TERM scan reports a survivor that stays tracked after the exec ends.
+    world.cluster.script(ExecScript::new(" TERM").stdout(b"42 1234"));
+    world.cluster.script(ExecScript::new(" KILL").releases());
+    world.cluster.script(ExecScript::new("run-held").hold());
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    assert_eq!(
+        world
+            .provider
+            .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
+            .await,
+        Some(KillCommandResponse::Signaled)
+    );
+    world.cluster.release();
+    let _ = finished(&world, &lease, &execution).await?;
+    let kill = world
+        .provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    assert_eq!(
+        kill,
+        Some(KillCommandResponse::Signaled),
+        "a later kill must reach the survivor the TERM scan tracked"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_stop_with_an_unconfirmed_term_escalates_to_sigkill() -> TestResult {
     let world = World::start().await?;
     let lease = lease_id("lease-term-unconfirmed");

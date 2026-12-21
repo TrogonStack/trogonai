@@ -181,7 +181,13 @@ find_family() {
       ppid=$2; start=${20}; token="$pid:$start"
       case "$family" in *" $token "*) continue ;; esac
       case "$family" in
-        *" $ppid:"*) family="$family$token "; added=1 ;;
+        *" $ppid:"*)
+          pstat=$(cat "/proc/$ppid/stat" 2>/dev/null) || continue
+          prest=${pstat##*)}
+          set -- $prest
+          [ "$1" = "Z" ] && continue
+          pstart=${20}
+          case "$family" in *" $ppid:$pstart "*) family="$family$token "; added=1 ;; esac ;;
       esac
     done
     [ "$added" = 1 ] || break
@@ -199,6 +205,21 @@ done
 
 if [ "$sig" = "KILL" ]; then
   stopped=" "; freeze_round=0
+  # If this scan is interrupted after SIGSTOP but before SIGKILL, resume the
+  # stopped family rather than leave it suspended; exit 3 marks it unconfirmed.
+  resume_family() {
+    for token in $stopped; do
+      pid=${token%%:*}; start=${token##*:}
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+      rest=${stat##*)}
+      set -- $rest
+      [ "${20}" = "$start" ] || continue
+      kill -CONT "$pid" 2>/dev/null
+    done
+  }
+  trap resume_family EXIT
+  # 1, 2 and 15 are HUP, INT and the stop signal: exit 3 marks it unconfirmed.
+  trap 'exit 3' 1 2 15
   while [ "$freeze_round" -lt 32 ]; do
     for token in $family; do
       pid=${token%%:*}; start=${token##*:}

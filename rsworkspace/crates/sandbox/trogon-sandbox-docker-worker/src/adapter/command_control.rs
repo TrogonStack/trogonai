@@ -288,9 +288,19 @@ impl DockerWorkerProvider {
                 if family.is_empty() {
                     return Ok(true);
                 }
-                let discovered = Self::discover_family(&self.docker, &container_id, execution_id, &family)
-                    .await
-                    .map_err(|error| format!("cannot confirm command process tree ended: {error}"))?;
+                let discovered = match tokio::time::timeout_at(
+                    deadline,
+                    Self::discover_family(&self.docker, &container_id, execution_id, &family),
+                )
+                .await
+                {
+                    Ok(result) => {
+                        result.map_err(|error| format!("cannot confirm command process tree ended: {error}"))?
+                    }
+                    // A stalled discovery must not hold the stop past its grace:
+                    // report not-yet-terminated so the caller escalates.
+                    Err(_) => return Ok(false),
+                };
                 let current = Self::commit_family(&self.executions, execution_id, &family, discovered).await;
                 if current.is_empty() {
                     return Ok(true);
