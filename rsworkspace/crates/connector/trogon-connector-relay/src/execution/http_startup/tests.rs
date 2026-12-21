@@ -738,6 +738,63 @@ fn startup_requires_live_authority_broker_and_journal() {
     ));
 }
 
+#[tokio::test(start_paused = true)]
+async fn release_deadlines_include_upload_time_for_buffered_and_streaming_requests() {
+    let artifact = fixture();
+    let pki = pki("relay.example.invalid");
+    let origin = TrustedHttpsOrigin::parse(RELAY_ORIGIN).unwrap();
+    let authority = Arc::new(FakeAuthority::new(authoritative_admission(&artifact)));
+    for (release, (total, stream), (finite_left, stream_left)) in [
+        (None, (30, 60), (28, 58)),
+        (Some(30), (30, 60), (28, 28)),
+        (Some(12), (30, 60), (10, 10)),
+        (Some(30), (8, 60), (6, 6)),
+        (Some(30), (30, 15), (28, 13)),
+    ] {
+        let mut limits = IngressLimits::default().transport();
+        limits.total_deadline = Duration::from_secs(total);
+        limits.model_stream_deadline = Duration::from_secs(stream);
+        let listener = HttpsListenerConfig::new(
+            origin.clone(),
+            OwnerFence::new(7).unwrap(),
+            IngressLimits::new(limits, 1).unwrap(),
+        );
+        let mut binding = admitted_binding(&artifact, 9).binding().clone();
+        let mut catalog = profile(9);
+        binding.transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
+        catalog.transport_profile = binding.transport_profile;
+        if let Some(seconds) = release {
+            let limits = catalog.limits.get_or_insert_default();
+            limits.total_deadline.get_or_insert_default().seconds = seconds;
+        }
+        let runtime = RelayStartupConfig::new(
+            "127.0.0.1:0".parse().unwrap(),
+            pki.files.clone(),
+            listener,
+            TENANT,
+            vec![binding],
+            catalog,
+        )
+        .validate()
+        .unwrap()
+        .build(
+            ProtectedJournal::Connected(DeciderJournal::new(InMemoryStore::new())),
+            ProtectedBroker::Connected(Arc::new(FakeAcquisition::new())),
+            live_authority(&artifact, 9, Arc::clone(&authority)),
+        )
+        .unwrap();
+        let endpoint = TrustedHttpsEndpoint::from_terminated_tls(origin.clone());
+        let ingress = runtime.ingress_factory().build(endpoint).unwrap();
+        let admission = ingress.begin().unwrap();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert_eq!(admission.remaining(), Some(Duration::from_secs(finite_left)));
+        assert_eq!(
+            admission.stream_deadline().remaining(),
+            Some(Duration::from_secs(stream_left))
+        );
+    }
+}
+
 #[tokio::test]
 async fn local_https_ingress_composes_production_adapters() {
     let pki = pki("relay.example.invalid");

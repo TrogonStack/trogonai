@@ -11,6 +11,7 @@ pub(super) struct Host {
     pub(super) simulated: bool,
     pub(super) tenant: TenantAccount,
     pub(super) person: SubjectPrincipal,
+    pub(super) sign_in: Option<sign_in::SignIn>,
     pub(super) store: jetstream::kv::Store,
     pub(super) attempts: [Arc<Mutex<()>>; 2],
     pub(super) sessions: Mutex<HashMap<Binding, Arc<Mutex<Session>>>>,
@@ -25,7 +26,6 @@ pub(super) struct Host {
 pub(super) struct Slot {
     pub active: Option<Box<Connection>>,
     pub removal_ledger: Option<(String, ledger::Ledger)>,
-    pub approval: Option<approval::Request>,
     pub error: Option<&'static str>,
 }
 
