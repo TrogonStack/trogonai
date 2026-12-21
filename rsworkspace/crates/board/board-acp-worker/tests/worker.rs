@@ -16,8 +16,9 @@ use agent_client_protocol::v1::schema::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock, ContentChunk, Diff, InitializeRequest,
     InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest, NewSessionResponse,
     PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, ResourceLink, SessionNotification, SessionUpdate, StopReason, Terminal, TextContent,
-    ToolCall, ToolCallContent, ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    RequestPermissionRequest, ResourceLink, SessionNotification, SessionStatus, SessionStatusRequest,
+    SessionStatusResponse, SessionUpdate, StopReason, Terminal, TextContent, ToolCall, ToolCallContent,
+    ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use board_acp_worker::{
     BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionPolicy, PermissionResponder, TaskClient,
@@ -34,6 +35,8 @@ use ulid::Ulid;
 
 use support::{BoardFixture, board, board_with_router, expire_claim, ready_task, settings, thread, try_expire_claim};
 
+#[path = "worker/live_probe_tests.rs"]
+mod live_probe_tests;
 #[path = "worker/live_run_tests.rs"]
 mod live_run_tests;
 #[path = "worker/permission_tests.rs"]
@@ -59,6 +62,12 @@ struct Seen {
     /// The operations whose turns ended, answered again without text as the
     /// harness does.
     ended: Mutex<HashSet<String>>,
+    /// What `session/status` answers; none leaves it unsupported.
+    status: Mutex<Option<SessionStatus>>,
+    /// Whether `session/status` never answers, as a stalled agent.
+    status_stalls: std::sync::atomic::AtomicBool,
+    /// The sessions `session/status` was asked about, in order.
+    statuses: Mutex<Vec<String>>,
 }
 
 /// An agent that asks one permission and answers from the prompt: a task
@@ -207,6 +216,16 @@ impl AgentHandler for FakeAgent {
             self.seen.ended.lock().unwrap().insert(operation.to_owned());
         }
         Ok(PromptResponse::new(reason))
+    }
+    async fn session_status(&self, args: SessionStatusRequest) -> agent_client_protocol::Result<SessionStatusResponse> {
+        self.seen.statuses.lock().unwrap().push(args.session_id.0.to_string());
+        if self.seen.status_stalls.load(std::sync::atomic::Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        let status = self.seen.status.lock().unwrap().clone();
+        status
+            .map(SessionStatusResponse::new)
+            .ok_or_else(agent_client_protocol::Error::method_not_found)
     }
     async fn cancel(&self, args: CancelNotification) -> agent_client_protocol::Result<()> {
         self.seen.cancelled.lock().unwrap().push(args.session_id.0.to_string());
