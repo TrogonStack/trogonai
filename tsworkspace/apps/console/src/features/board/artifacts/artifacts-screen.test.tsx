@@ -92,7 +92,8 @@ describe('ArtifactsScreen', () => {
     const srcdoc = frame.getAttribute('srcdoc')!;
     expect(srcdoc).toContain('<h2>Build finished</h2>');
     expect(srcdoc).toContain('type="checkbox"');
-    expect(srcdoc).not.toMatch(/<(img|a|script|form|iframe)[\s>]/);
+    const parsed = new DOMParser().parseFromString(srcdoc, 'text/html');
+    expect(parsed.querySelector('img, a, script, form, iframe')).toBeNull();
     expect(srcdoc).toContain("default-src 'none'");
     expect(p.getByRole('status')).toHaveTextContent('');
     await user.click(p.getByRole('button', { name: 'Source' }));
@@ -113,7 +114,11 @@ describe('ArtifactsScreen', () => {
     expect(p.getByRole('status')).toHaveTextContent(
       'Showing HTML controls. This server has script execution disabled.',
     );
-    expect(document.querySelector('iframe')!.getAttribute('srcdoc')).not.toMatch(/<script|onclick/);
+    const controls = new DOMParser().parseFromString(
+      document.querySelector('iframe')!.getAttribute('srcdoc')!,
+      'text/html',
+    );
+    expect(controls.querySelector('script, [onclick]')).toBeNull();
     await user.click(p.getByRole('button', { name: 'Source' }));
     const link = new URL(p.getByRole('link', { name: 'Permalink' }).getAttribute('href')!);
     expect(link.pathname).toBe('/boards/brd-1/artifacts');
