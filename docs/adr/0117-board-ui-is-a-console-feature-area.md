@@ -66,9 +66,10 @@ The cost of the split shows up in four places.
   nothing with the Console's Tailwind and Base UI components.
 
 What Board already has is a good API. The Board gateway exposes
-`trogonai.board.v1.BoardService`, defined in `proto/trogonai/board/v1/board.proto`,
-as ConnectRPC (the router's fallback service in `src/lib.rs`) and as a JSON REST
-surface under `/v1/...` (`src/transport.rs`). It is an
+`trogonai.board.v1alpha1.BoardService`, defined in
+`proto/trogonai/board/v1alpha1/board.proto`, as ConnectRPC (the router's
+fallback service in `src/lib.rs`) and as a JSON REST surface under
+`/v1alpha1/...` (`src/transport.rs`). It is an
 [ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md) gateway
 instance in all but name. The page uses the REST surface with `fetch`; nothing
 in the repository generates TypeScript clients for it. The shared
@@ -125,10 +126,10 @@ is explicit and default-closed. The Board gateway stays behind that boundary
 and keeps being the gateway onto the NATS backbone; the Console server does not
 learn Board's NATS subjects or domain rules.
 
-The browser client is generated, not hand-written. `proto/trogonai/board/v1`
+The browser client is generated, not hand-written. `proto/trogonai/board/v1alpha1`
 is added to the inputs of `tsworkspace/packages/proto/buf.gen.yaml`, and the
 Console calls `BoardService` through TanStack Query over a `connect-web`
-transport on the Console origin, per ADR#0019 section 6. The REST `/v1/...`
+transport on the Console origin, per ADR#0019 section 6. The REST `/v1alpha1/...`
 JSON surface remains for non-browser clients and is not what the Console uses,
 so there is one typed wire contract from `.proto` to screen. The terminal
 panel's WebSocket (`/v1/ws`, which the Board edge authorizes before
@@ -199,10 +200,11 @@ feature.
 Once the parity checklist below is met, the Board gateway stops serving
 `web/` and the routes that exist only for it (`/board`, `/board/inspect`,
 `/board/inspect.js`, `/board.js`, and the per-module script and style routes).
-It continues to serve `BoardService` over ConnectRPC, the `/v1/...` REST and
-WebSocket surface, attachment download routes, and the health and metrics
-routes. The Board binary no longer embeds browser assets, and the Board Helm
-chart's browser-facing ingress is no longer the way an operator opens Board.
+It continues to serve `BoardService` over ConnectRPC, the `/v1alpha1/...` REST
+surface, the `/v1/ws` WebSocket, attachment download routes, and the health
+and metrics routes. The Board binary no longer embeds browser assets, and the
+Board Helm chart's browser-facing ingress is no longer the way an operator
+opens Board.
 
 Sign-in code is removed only if it is page-only. The Board sign-in routes
 (`/auth/login`, `/auth/callback`, `/auth/session`, `/auth/logout` in
@@ -308,7 +310,7 @@ every step leaves both UIs working.
 - Risk: issuer or audience mismatch between the Console and Board produces a
   signed-in but unauthorized operator. The deploy-time check in section 3 and
   the identity item in the parity checklist exist for this.
-- Risk: `proto/trogonai/board/v1/board.proto` becomes a browser-facing
+- Risk: `proto/trogonai/board/v1alpha1/board.proto` becomes a browser-facing
   contract through generated clients, so breaking changes to `BoardService`
   now break the Console and are subject to the same Buf breaking-change gate as
   other generated contracts.
