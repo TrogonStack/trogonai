@@ -312,6 +312,7 @@ impl HttpInvocationRevalidator for FakeRevalidator {
 #[derive(Clone, Copy)]
 enum EffectMode {
     Complete,
+    Pending,
     RejectInput,
     RejectResponse(HttpResponseRejection),
     Fail,
@@ -360,6 +361,7 @@ impl<'request> HttpEffectPort<HttpAdmissionRequest<'request>> for FakeEffect {
     ) -> Result<HttpEffectResponse, Self::Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match self.mode {
+            EffectMode::Pending => std::future::pending().await,
             EffectMode::Complete => Ok(HttpEffectResponse::from_provider(
                 201,
                 vec![
@@ -863,6 +865,28 @@ async fn completed_invocation_releases_exact_buffered_upstream_response() {
             .map(|(_, value)| value.as_slice()),
         Some(b"upstream".as_slice())
     );
+    assert_eq!(ingress.executor().effect().calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_channel_cannot_extend_a_buffered_binding_deadline() {
+    let artifact = fixture();
+    let vector = vector(&artifact, "valid-buffered-json-request");
+    let ingress = ingress_with(
+        &artifact,
+        vector,
+        FakeEffect::new(EffectMode::Pending),
+        FakeAuthority::new(authoritative_admission(&artifact)),
+        Arc::new(IngressBudget::default()),
+    );
+    let (sender, _receiver) = crate::execution::http_admission::stream_channel(1);
+    let request = parsed_request(&artifact, vector).with_stream_sender(sender);
+    let start = Instant::now();
+    let admission = ingress.begin().unwrap();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let response = ingress.handle(admission, request, 7).await;
+    assert_eq!(response.status(), 504);
+    assert_eq!(start.elapsed(), Duration::from_secs(30));
     assert_eq!(ingress.executor().effect().calls.load(Ordering::SeqCst), 1);
 }
 
