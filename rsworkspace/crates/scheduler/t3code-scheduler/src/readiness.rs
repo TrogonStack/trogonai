@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Result, ensure};
 
-const READY: &[u8] = b"ready\n";
+use super::constants::READY;
 
 pub(super) fn clear_stale(path: Option<PathBuf>) -> Result<Option<PathBuf>> {
     let Some(path) = path else { return Ok(None) };
