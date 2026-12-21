@@ -20,6 +20,7 @@ async-trait = { workspace = true }
 board-client = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true }
+futures-util = { workspace = true }
 hex = { workspace = true }
 humantime = { workspace = true }
 opentelemetry = { workspace = true }

@@ -274,9 +274,9 @@ async fn forward(
 }
 
 fn require_control(ctx: &ToolContext, open: &OpenTerminal) -> Result<(), TerminalError> {
-    match open.access {
+    match &open.access {
         Access::Socket => Ok(()),
-        Access::Writer { .. } if !ctx.session.is_expired().unwrap_or(true) => Ok(()),
+        Access::Writer { guard } if guard.valid() && !ctx.session.is_expired().unwrap_or(true) => Ok(()),
         _ => Err(TerminalError::NotFound),
     }
 }

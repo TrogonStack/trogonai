@@ -261,6 +261,10 @@ impl BrokerCore {
             }
         };
 
+        // Expiry can precede reconciliation. Never forward or wake a lease past its deadline.
+        if record.deadline <= std::time::SystemTime::now() {
+            return TerminalResponse::Denied(LeaseError::LeaseNotRunning { lease_id: req.lease_id });
+        }
         if record.status != LeaseStatus::Running {
             warn!(lease_id = %req.lease_id, status = ?record.status, "terminal denied: lease is not running");
             return TerminalResponse::Denied(self.not_running_error(&record).await);
