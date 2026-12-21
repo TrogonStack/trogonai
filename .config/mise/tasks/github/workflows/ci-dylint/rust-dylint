@@ -3,8 +3,9 @@
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+MISE_LIB="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/lib"
 # shellcheck source=../../../../lib/rustup-path.sh
-source "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/lib/rustup-path.sh"
+source "$MISE_LIB/rustup-path.sh"
 cd "$ROOT/rsworkspace"
 ensure_wrapped_target
 
@@ -48,4 +49,4 @@ fi
 # `cfg_attr(dylint_lib = ..., allow(<lint>))` there fails as an unknown lint
 # when a scoped run builds it. A --workspace run is unaffected, since every
 # member is a primary package.
-cargo dylint --all "${scope[@]}" -- --keep-going --all-features --all-targets
+python3 "$MISE_LIB/dylint-target-lock.py" cargo dylint --all "${scope[@]}" -- --keep-going --all-features --all-targets
