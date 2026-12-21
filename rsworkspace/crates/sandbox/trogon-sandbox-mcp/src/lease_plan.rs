@@ -3,7 +3,9 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trogon_sandbox_contract::{LeaseRequest, OciImageRef, ProviderKind, SandboxImage, TenantId, WorkspaceSource};
+use trogon_sandbox_contract::{
+    LeaseRequest, NetworkPolicy, OciImageRef, ProviderKind, SandboxImage, TenantId, WorkspaceSource,
+};
 use trogon_sandbox_protocol::subjects;
 
 use crate::constants::{DEFAULT_LEASE_CPU_SECONDS, DEFAULT_LEASE_MEMORY_MIB, DEFAULT_LEASE_TTL_SECONDS};
@@ -75,6 +77,33 @@ pub(crate) fn build(input: LeaseInput, tenant: &TenantId) -> Result<LeaseRequest
 /// The `SandboxSpec` object: the caller's `spec` over the defaults, with the top-level shorthands folded in.
 fn spec(input: &LeaseInput) -> Result<Map<String, Value>, ToolError> {
     let mut spec = input.spec.clone().unwrap_or_default();
+    if let Some(providers) = &input.provider_pref
+        && providers
+            .iter()
+            .any(|name| name == subjects::provider_token(ProviderKind::Virtax))
+    {
+        if providers.len() != 1 {
+            return Err(ToolError::Rejected {
+                field: "provider_pref",
+                message: "request virtax as the sole provider".into(),
+            });
+        }
+        let network = spec.entry("network_policy").or_insert(encode(NetworkPolicy::DenyAll)?);
+        let named_profile = input
+            .native
+            .as_ref()
+            .and_then(|native| native.pointer("/virtax/profile"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.is_empty());
+        if network != &encode(NetworkPolicy::DenyAll)?
+            && !(named_profile && network == &encode(NetworkPolicy::AllowAll)?)
+        {
+            return Err(ToolError::Rejected {
+                field: "spec.network_policy",
+                message: "virtax requires deny_all or allow_all with a tenant network profile".into(),
+            });
+        }
+    }
     let shorthands = [
         ("image", input.image.as_deref().map(image).transpose()?),
         ("cpu_seconds", input.cpu_seconds.map(Value::from)),
