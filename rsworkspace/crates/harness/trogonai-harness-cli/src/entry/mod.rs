@@ -1208,6 +1208,8 @@ impl EntryDeps {
                 NativeHttpTransport::new(),
             )),
             Arc::new(self.machine.tracer()),
+            Arc::clone(&self.machine.clock),
+            Arc::clone(&self.machine.timer),
         );
         if let Ok(install_skill_locks) = self.machine.managed_skill_locks() {
             register_install_skill(

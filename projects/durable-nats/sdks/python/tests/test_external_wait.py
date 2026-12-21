@@ -25,6 +25,7 @@ from durable_nats_sdk.waits import (
     ExternalWaitId,
     external_wait_create_data,
 )
+from tests._timeouts import HANG_DEADLINE
 from tests.test_child_suspend_e2e import (
     _client,
     _E2E_ENABLED,
@@ -38,7 +39,7 @@ pytestmark = pytest.mark.asyncio
 WAIT_ID = "order-42/approval"
 
 
-async def _wait_until(predicate, timeout: float = 5.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.01)
@@ -63,7 +64,7 @@ async def _start_worker(
 
 async def _stop_worker(worker, task: asyncio.Task) -> None:
     await worker.stop()
-    await asyncio.wait_for(task, timeout=30.0)
+    await asyncio.wait_for(task, timeout=HANG_DEADLINE)
 
 
 def _approval(ctx: Context, wait_id: str):
@@ -94,7 +95,7 @@ async def test_approval_settled_before_the_waiter_starts() -> None:
         await _wait_until(lambda: client.worker_subject in client._network._subs)
         try:
             handle = await client.workflows.start("early-order", "approval", [WAIT_ID])
-            assert await asyncio.wait_for(handle.result(), 5.0) == "approved"
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "approved"
         finally:
             await _stop_worker(worker, task)
 
@@ -109,7 +110,7 @@ async def test_ctx_external_resumes_a_precreated_external_promise() -> None:
     worker, task = await _start_worker(network, "legacy", _approval)
     try:
         handle = await client.workflows.start("legacy-order", "approval", [WAIT_ID])
-        assert await asyncio.wait_for(handle.result(), 5.0) == "approved"
+        assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "approved"
     finally:
         await _stop_worker(worker, task)
 
@@ -127,7 +128,7 @@ async def test_approval_settled_after_the_workflow_suspended() -> None:
 
         await client.waits.resolve(WAIT_ID, {"approved": True})
 
-        assert await asyncio.wait_for(handle.result(), 5.0) == "approved"
+        assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "approved"
         with pytest.raises(ServerError) as exc_info:
             await client.promises.get("late-order/0")
         assert exc_info.value.status == 404
@@ -159,7 +160,7 @@ async def test_replacement_worker_finishes_a_run_settled_while_no_worker_runs() 
             client.worker_subject,
             _execute("replacement-order", network._tasks["replacement-order"]["version"]),
         )
-        assert await asyncio.wait_for(handle.result(), 5.0) == "approved"
+        assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "approved"
     finally:
         await _stop_worker(replacement, replacement_task)
 
@@ -244,7 +245,7 @@ async def test_an_unrelated_resolved_promise_is_not_accepted_as_approval() -> No
         await _wait_until(lambda: client.worker_subject in client._network._subs)
         try:
             handle = await client.workflows.start("collision-order", "order", [])
-            assert await asyncio.wait_for(handle.result(), 5.0) == (
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == (
                 f'promise "{WAIT_ID}" is not an external wait'
             )
         finally:
@@ -268,7 +269,7 @@ async def test_rejected_wait_is_delivered_to_the_workflow() -> None:
         await _wait_until(lambda: client.worker_subject in client._network._subs)
         try:
             handle = await client.workflows.start("rejected-order", "order", [])
-            assert await asyncio.wait_for(handle.result(), 5.0) == "rejected"
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "rejected"
         finally:
             await _stop_worker(worker, task)
 
@@ -448,4 +449,4 @@ async def test_real_broker_replacement_worker_finishes_offline_settlement(live_e
         replacement = client.worker()
         replacement.register("approval", approval)
         async with _running(replacement):
-            assert await asyncio.wait_for(handle.result(), 20.0) == "approved offline"
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "approved offline"
