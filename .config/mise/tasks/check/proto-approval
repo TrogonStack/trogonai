@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Test the Protobuf message approval gate and lint its workflow"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+python3 -B -m unittest discover -s tests/github_actions -p 'test_proto_*.py'
+actionlint -shellcheck= -pyflakes= .github/workflows/ci-buf-breaking.yml
+bash tests/github_actions/test_proto_breaking.sh

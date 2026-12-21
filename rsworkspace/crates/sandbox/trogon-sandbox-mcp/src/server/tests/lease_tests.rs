@@ -148,6 +148,7 @@ async fn a_lease_without_a_live_provider_is_refused_with_the_way_out() -> TestRe
 async fn celesto_is_a_default_only_when_nothing_else_is_live() -> TestResult {
     for (live, expected) in [
         (vec!["celesto", "local_docker"], json!(["local_docker"])),
+        (vec!["virtax", "local_docker"], json!(["local_docker"])),
         (vec!["celesto"], json!(["celesto"])),
     ] {
         let outcome = call_with(
@@ -168,6 +169,49 @@ async fn celesto_is_a_default_only_when_nothing_else_is_live() -> TestResult {
 }
 
 #[tokio::test]
+async fn virtax_requires_an_explicit_isolated_lease() -> TestResult {
+    let implicit = call("sandbox_lease", json!({"image":"alpine"}), &live_workers(&["virtax"])).await?;
+    assert!(implicit.is_error());
+    assert!(implicit.text()?.contains("provider_pref"));
+
+    let args = json!({"image":"alpine", "provider_pref":["virtax"]});
+    let explicit = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
+    assert!(!explicit.is_error(), "{}", explicit.text()?);
+    let [lease] = explicit.sent.as_slice() else {
+        return Err("expected one explicit lease".into());
+    };
+    assert_eq!(lease.json()?["provider_pref"], json!(["virtax"]));
+    assert_eq!(lease.json()?["spec"]["network_policy"], json!("deny_all"));
+    assert_eq!(lease.timeout, Duration::from_secs(600));
+
+    let networked = call(
+        "sandbox_lease",
+        json!({
+            "image":"alpine", "provider_pref":["virtax"],
+            "spec":{"network_policy":"allow_all"}, "native":{"virtax":{"profile":"ci"}}
+        }),
+        &LeaseResponse::Granted(granted()),
+    )
+    .await?;
+    assert!(!networked.is_error(), "{}", networked.text()?);
+    let [request] = networked.sent.as_slice() else {
+        return Err("expected a profiled lease".into());
+    };
+    assert_eq!(request.json()?["native"]["virtax"]["profile"], "ci");
+    assert_eq!(request.json()?["spec"]["network_policy"], "allow_all");
+
+    for invalid in [
+        json!({"image":"alpine", "provider_pref":["virtax","mock"]}),
+        json!({"image":"alpine", "provider_pref":["virtax"], "spec":{"network_policy":"allow_all"}}),
+    ] {
+        let outcome = call("sandbox_lease", invalid, &LeaseResponse::Granted(granted())).await?;
+        assert!(outcome.is_error());
+        assert!(outcome.sent.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_invalid_request_is_refused_before_the_broker_is_asked_for_providers() -> TestResult {
     let outcome = call("sandbox_lease", json!({"ttl_seconds": 60}), &live_workers(&[])).await?;
     assert!(outcome.is_error());
@@ -177,7 +221,7 @@ async fn an_invalid_request_is_refused_before_the_broker_is_asked_for_providers(
 }
 
 #[tokio::test]
-async fn only_a_darwin_guest_target_gets_the_cold_boot_budget() -> TestResult {
+async fn only_a_darwin_guest_target_gets_the_cold_boot_budget_for_mock() -> TestResult {
     for (platform, seconds) in [
         (json!({}), 30),
         (json!({"guest":{"os":"linux","architecture":"arm64"}}), 30),
