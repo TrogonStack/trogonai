@@ -14,6 +14,7 @@ use crate::session_journal::SessionJournal;
 use trogonai_harness_agent::portable_journal::{JournalError, JournalState};
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::journal::{JournalId, JournalStore};
+use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{ProcessAttach, trace_log};
 use trogonai_harness_mcp::legacy_url_registry::Waiters;
 use trogonai_harness_mcp::runtime::Access;
@@ -28,7 +29,7 @@ use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::WorkspaceRoot as SessionWorkspaceRoot;
 use trogonai_harness_session::authority::AuthorityError;
 use trogonai_harness_session::child_store::ChildStoreError;
-use trogonai_harness_session::discovery::CandidateError;
+use trogonai_harness_session::discovery::{CandidateError, classify_read_only_candidate};
 use trogonai_harness_session::durable_state::{
     DurableSessionPreferences, DurableSessionState, RecoveryCheckpoint, RecoveryToolState,
 };
@@ -198,9 +199,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
     }
 
     async fn has_saved_session(&self, state: &ServerState<Transport>, id: &SessionId) -> bool {
-        use trogonai_harness_host::private_state::PrivateStore;
-        use trogonai_harness_session::discovery::classify_read_only_candidate;
-
         let Some(root) = state.connection.borrow().workspace_root.clone() else {
             return false;
         };
