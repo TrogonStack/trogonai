@@ -544,7 +544,7 @@ impl SubprocessTerminals {
                 },
             }
         };
-        let code = reap(launched, terminal.pgid, hold, closed).await;
+        let code = reap(launched, terminal.pgid, hold, closed, Some(&terminal.master)).await;
         self.finish(&id, &terminal, code).await;
     }
 
@@ -580,13 +580,21 @@ impl SubprocessTerminals {
 fn reap_in_background(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, process: TaskTrackerToken) {
     tokio::spawn(async move {
         let _process = process;
-        reap(launched, pgid, hold, true).await;
+        reap(launched, pgid, hold, true, None).await;
     });
 }
 
 /// Waits for the command to end, hanging it up first when `hang_up`, and
-/// releases its limits and placeholders. Returns its exit code.
-async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_up: bool) -> Option<i32> {
+/// releases its limits and placeholders. Returns its exit code. While it waits, output still queued on `master` is
+/// discarded: a command's exit blocks on its unread pty output for as long as the master is open, and the terminal
+/// holds the master until the reap is over.
+async fn reap(
+    launched: LaunchedProcess,
+    pgid: Pid,
+    hold: PlaceholderHold,
+    hang_up: bool,
+    master: Option<&AsyncFd<OwnedFd>>,
+) -> Option<i32> {
     let LaunchedProcess {
         child,
         limits,
@@ -599,7 +607,16 @@ async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_
             if hang_up && proc.id().is_some() {
                 signal_group(pgid, Signal::SIGHUP);
             }
-            wait_or_kill(proc, pgid, hang_up).await
+            let waited = wait_or_kill(proc, pgid, hang_up);
+            match master {
+                Some(master) => {
+                    tokio::select! {
+                        code = waited => code,
+                        () = discard_output(master) => None,
+                    }
+                }
+                None => waited.await,
+            }
         }
         None => None,
     };
@@ -608,6 +625,14 @@ async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_
     hold.release();
     drop(monitors);
     code
+}
+
+/// Reads and drops what the command writes until the pseudo-terminal ends, then never completes, so it only ever
+/// loses a `select!` to the wait it runs beside.
+async fn discard_output(master: &AsyncFd<OwnedFd>) {
+    let mut buf = vec![0u8; MAX_TERMINAL_OUTPUT_CHUNK_BYTES];
+    while matches!(read_some(master, &mut buf).await, Ok(n) if n > 0) {}
+    std::future::pending::<()>().await;
 }
 
 async fn wait_or_kill(proc: &mut Child, pgid: Pid, hung_up: bool) -> Option<i32> {
