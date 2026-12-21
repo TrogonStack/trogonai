@@ -15,7 +15,7 @@ use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
 
 use crate::sign_in::{BrowserRoutes, BrowserSessions, PublicUrl, SessionId, SignInReadiness};
-pub use audiences::accepted_audiences;
+pub use audiences::{AuthorizedParties, accepted_audiences};
 use serde::Deserialize;
 use trogon_dashboard_auth::{
     DashboardAuthentication,
@@ -177,7 +177,8 @@ impl TenantAuthority {
             !account.trim().is_empty() && !audiences.is_empty() && !graph_token.is_empty(),
             "tenant, OIDC audience and SpiceDB credential are required"
         );
-        let verifier = JwksOidcVerifier::discover(OidcIssuerUrl::parse(issuer)?, audiences).await?;
+        let verifier = JwksOidcVerifier::discover(OidcIssuerUrl::parse(issuer)?, audiences.clone()).await?;
+        let verifier = AuthorizedParties::new(Arc::new(verifier), &audiences)?;
         Self::with_verifier(Arc::new(verifier), account, graph_url, graph_token)
     }
 
