@@ -34,6 +34,45 @@ Config is stored per-profile at `$XDG_CONFIG_HOME/trogon-sandbox/config.json` (o
 
 Set `"apiKeyFromEnvironment": true` in a profile to obtain its key from the `SANDBOX_API_KEY` environment variable. This is useful for a server that injects the key when it starts the CLI.
 
+## Virtax leases
+
+Choose the OCI image configured on your worker. A Virtax lease is ephemeral and starts with networking disabled. The following example assumes a worker configured for nginx:alpine with at least one CPU and 512 MiB of memory.
+
+```sh
+sandbox run --provider virtax --image docker.io/library/nginx:alpine --vcpus 1 --memory-mib 512 -- /bin/echo hello
+```
+
+Both `create` and `run` accept `--env KEY=value`, `--working-dir /absolute/path`, whole `--vcpus`, and `--memory-mib`. Set the image user with `create --user` or `run --lease-user`. On `run` and `exec`, `--user` selects the command user. Use foreground commands with buffered output.
+
+For a tenant allowed native passthrough, add `--virtax-options <file>`. The file contains the inner `native.virtax` object, up to 512 KiB. For example, this starts the image with a custom command and tags the VM.
+
+```json
+{
+  "command": ["/bin/sleep"],
+  "args": ["240"],
+  "stop_signal": "TERM",
+  "when_it_ends": "stop",
+  "tags": ["dev"]
+}
+```
+
+The object also accepts machine `name`, `labels`, disk `disk_name`, `disk_labels`, `disk_tags`, growth limits `most_cpus` and `most_memory_mib`, and a worker-approved `profile`. Names here are Virtax metadata. Omit the broker's `--name` flag. A profile with network interfaces requires explicit `--network-policy allow-all`. The worker verifies the profile grant for your tenant.
+
+To use `suspend`, opt into memory capture with `sandbox create --provider virtax --allow-suspend --image docker.io/library/nginx:alpine`. Captured memory may contain sensitive data. This option conflicts with `--no-snapshots`. Pause and resume work without capture permission.
+
+Use `sandbox copy` for whole files. Use `sandbox fs workspace-op` for structured operations without guest utilities. With `LEASE_ID` set to the result of `create`, the following lists files, pauses and resumes the VM, hibernates it with memory preserved, wakes it and deletes the lease.
+
+```sh
+printf '%s\n' '{"op":"list","path":"."}' | sandbox fs workspace-op "$LEASE_ID"
+sandbox pause "$LEASE_ID" --max-seconds 300
+sandbox resume "$LEASE_ID"
+sandbox suspend "$LEASE_ID" --level memory --max-seconds 600
+sandbox wake "$LEASE_ID"
+sandbox remove "$LEASE_ID"
+```
+
+Virtax accepts list, stat, read, checksum, remove, rename, mkdir with `parents: true`, and whole-file write with `offset: 0`, `truncate: true`, `create_parents: true` and base64 `data`. File operations use the configured VM user. Omit `--user` on copies.
+
 ## Command reference
 
 Leases are the unit of identity: there is no separate sandbox name and no account, scope or project layer. A lease id plus a tenant and a bearer API key identify everything.
@@ -45,7 +84,9 @@ Leases are the unit of identity: there is no separate sandbox name and no accoun
 | `sandbox list` / `ls`                                       | Table of live leases via `listLeases()`.                                                                                                                                          |
 | `sandbox create`                                            | Creates a lease from an OCI image ref; no persistent "sandbox name" identity beyond the lease id (an optional `--name` tag is supported by the wire protocol and passed through). |
 | `sandbox fork <lease-id>`                                   | Forks an existing lease into a new one.                                                                                                                                           |
-| `sandbox run`                                               | Create + exec + stop, one shot; always attempts to stop the lease even on failure.                                                                                                |
+| `sandbox run`                                               | Create a lease and run a command. Attempts to delete Virtax leases or stop other leases even on failure.                                                                          |
+| `sandbox pause <lease-id>` / `resume <lease-id>`            | Freeze a lease in place or resume it. Set `--max-seconds` on pause to limit retention.                                                                                            |
+| `sandbox suspend <lease-id>` / `wake <lease-id>`            | Suspend or wake a lease. Suspend accepts `--level auto`, `memory` or `disk` and `--max-seconds`.                                                                                  |
 | `sandbox exec <lease-id> -- <cmd>`                          | Runs a command in an existing lease; `--detached` mirrors backgrounding.                                                                                                          |
 | `sandbox connect <lease-id>`                                | Delegates entirely to the local `ssh` binary against trogon-sandbox-ssh-gateway; see Limitations.                                                                                 |
 | `sandbox copy <src> <dst>` / `cp`                           | Docker-style `<lease-id>:/path` remote syntax, one direction at a time.                                                                                                           |
@@ -66,19 +107,18 @@ Leases are the unit of identity: there is no separate sandbox name and no accoun
 Not offered, with reasons:
 
 - No account, project or scope flags: there is no hierarchy above a tenant, so `--tenant` plus `--api-key` cover the same ground.
-- No runtime selection or port publishing: the wire protocol has neither concept.
 - No atomic get-or-create for drives: the wire protocol has no such call; see Limitations for what `sandbox drives create` does instead.
 
 ## Limitations
 
 - **`sandbox exec <lease-id> --stdio -- <cmd> [args...]`** sends local stdin and EOF to an existing lease and writes raw guest stdout and stderr to their corresponding local streams. It requires a worker that supports interactive stdin and streamed command output, plus a broker with retained command logs. `--timeout` sets the guest command deadline in seconds and defaults to `3600` for this mode. The wrapper returns the guest exit status on completion and confirms command cleanup when interrupted. It leaves the lease active.
 - **`sandbox exec <lease-id> --stdio --exit-receipt <file> -- <cmd> [args...]`** also creates a local JSON file containing `exit_code` after the guest exits and both streams finish. The destination must be new. Transport failures and interrupts do not produce a receipt.
-- **`sandbox fs workspace-op <lease-id>`** reads a structured list, stat, read, write, or search operation from stdin and prints a JSON reply. Paths are relative to the lease's workspace. A read returns up to 256 KiB and a write accepts up to 512 KiB.
+- **`sandbox fs workspace-op <lease-id>`** reads a structured list, stat, read, write, checksum, mkdir, rename, remove, or search operation from stdin and prints a JSON reply. Paths are relative to the lease's workspace. A read returns up to 256 KiB and a write accepts up to 512 KiB.
 - **Logs are post-hoc by default; `--follow` requires the execution to have been started with `--stream`.** Without `--follow`, `sandbox logs` and non-detached `sandbox exec` poll `pollCommand`/`runCommand` until the command finishes, then print the two buffered stdout/stderr chunks captured at completion (this mirrors `CommandFinished.logs()`/`Command.logs()` in `@trogonai/sandbox-ws-client`, which document the same limitation). `sandbox logs --follow` reads the lease's evidence stream directly and filters it for the given execution id's chunks, but chunks only ever land on that stream if the execution was started with `sandbox exec --stream` (wire `stream_output: true`); for a non-streamed execution, `--follow` silently shows nothing until the post-hoc completion output prints, which is expected, not an error. There is no wire call to retroactively ask whether a given execution id was started with streaming, so `--follow` cannot detect this in advance.
 - **`sandbox connect` delegates to the local `ssh` binary.** There is no TTY support in the WS protocol itself. This command builds `ssh -p <port> <lease-id>@gw@<host>` (per trogon-sandbox-ssh-gateway's `parse_lease_user` convention: everything before the first `@` in the SSH username is the lease id) and execs it with inherited stdio if `ssh` is resolvable on `PATH`, or prints the command for you to run manually otherwise. There is no SSO or passwordless flow: the bearer API key must be typed or pasted as the SSH password when prompted. The gateway host has no compiled-in default (`GatewayConfig`'s bind address is operator-configured), so `--ssh-gateway <host[:port]>` or the `sshGateway` config key is required.
 - **`sandbox drives create` has no guaranteed get-or-create semantics.** `@trogonai/sandbox-ws-client`'s `wire.ts` (`CreateDriveResponse`) and `errors.ts` (`SandboxWsError` and its subclasses `LeaseDeniedError`/`TenantMismatchError`/`TimeoutError`/`TransportError`) have no dedicated "drive already exists" error code or response variant. On any failure from `createDrive`, this command falls back to `listDrives()` and looks for a drive with the requested name; if found, it reports success instead of the original error. This is a heuristic, not a guarantee: a transient failure that isn't actually an "already exists" case will also match this fallback path if a same-named drive happens to already exist for an unrelated reason.
 - **`sandbox snapshots tree` ancestry may be flat.** The wire response (`SnapshotTreeResponse.nodes`) supports multi-node ancestry, but until the backend/builder side actually constructs parent chains, a given digest may only ever resolve to a single node with no `parent`.
 - **`sandbox sessions list` is a straight alias, not a distinct concept.** This backend has no sessions abstraction separate from leases; `sessions list` just calls the same `listLeases()` as `sandbox list`, for callers expecting a `sessions` verb.
-- **`sandbox fs` is `run_command` sugar, not a dedicated wire verb.** Every `fs` subcommand shells out to coreutils (`stat`/`ls`/`rm`/`mkdir`/`cp`/`mv`/`chmod`) inside the sandbox via `runCommand`, mirroring `@trogonai/sandbox-ws-client`'s `FileSystem` class; there is no dedicated filesystem wire protocol.
-- **No port publishing.** Nothing in the wire protocol exposes publishing a sandbox's network port externally (`sandbox domain` only resolves an already-exposed port to a reachable endpoint).
+- Except for `workspace-op`, `sandbox fs` subcommands run utilities such as `ls` and `mkdir` inside the guest. The image must provide them.
+- Port exposure with `--port` requires a provider that supports it. Virtax leases cannot publish ports.
 - **There are no project or scope flags.** Leases plus `--tenant` and `--api-key` (a bearer key) are the full identity model; there is no separate project or team layer to select between.

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
 
 import { readLedger, type LedgerPage } from '../../event-ledger';
+import { sessionFetch } from './directory';
 import { EventTimeline, type EventView } from './event-timeline';
 
 type Account = Parameters<typeof readLedger>[0];
@@ -45,7 +46,7 @@ function History({ provider, slot, connectionId, busy, onAccessChanged }: Accoun
       try {
         let snapshot = older;
         do {
-          const next = await readLedger({ provider, slot, connectionId }, snapshot?.next, request.signal);
+          const next = await readLedger({ provider, slot, connectionId }, snapshot?.next, request.signal, sessionFetch);
           if (request.signal.aborted) return;
           if (next === 'access-changed') {
             setPage(undefined);

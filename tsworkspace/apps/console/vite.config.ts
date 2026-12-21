@@ -7,7 +7,7 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import viteReact from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
 
-import { gatewayStatus } from './src/server/llm-gateway.ts';
+import { dashboardRedirect } from './src/server/dashboard-redirect.ts';
 
 // Vite and Node must load dependencies through the same canonical tree.
 const bazelRoot = process.env.VITE_BAZEL_RUNFILES === '1' ? dirname(realpathSync('vite.config.ts')) : undefined;
@@ -36,12 +36,21 @@ const autoCodeSplitting = process.env.VITEST === undefined;
 const config = defineConfig({
   root: bazelRoot,
   resolve: { tsconfigPaths: true },
-  server: { fs: { strict: !allowOutsideRoot } },
+  build: { manifest: true },
+  server: { fs: { strict: !allowOutsideRoot }, ws: false },
   plugins: [
-    {
-      name: 'local-llm-gateway',
+    !process.env.VITEST && {
+      name: 'signed-in-console',
+      enforce: 'pre',
       configureServer(server) {
-        server.middlewares.use(gatewayStatus(process.env.TROGONAI_LLM_GATEWAY_PORT));
+        server.middlewares.use(
+          dashboardRedirect(process.env.TROGONAI_LOCAL_CONSOLE_PORT, server.config.env.VITE_PROVIDER_CONSOLE_ORIGIN),
+        );
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use(
+          dashboardRedirect(process.env.TROGONAI_LOCAL_CONSOLE_PORT, server.config.env.VITE_PROVIDER_CONSOLE_ORIGIN),
+        );
       },
     },
     devtools(),

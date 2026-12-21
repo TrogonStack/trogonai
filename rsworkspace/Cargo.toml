@@ -133,6 +133,8 @@ trogon-sandbox-substrate-worker = { path = "crates/sandbox/trogon-sandbox-substr
 trogon-sandbox-v8-wasm-worker = { path = "crates/sandbox/trogon-sandbox-v8-wasm-worker" }
 trogon-sandbox-wasmcloud-worker = { path = "crates/sandbox/trogon-sandbox-wasmcloud-worker" }
 trogon-sandbox-vercel-worker = { path = "crates/sandbox/trogon-sandbox-vercel-worker" }
+trogon-sandbox-virtax-control = { path = "crates/sandbox/trogon-sandbox-virtax-control" }
+trogon-sandbox-virtax-worker = { path = "crates/sandbox/trogon-sandbox-virtax-worker" }
 trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
 trogon-sandbox-ws-gateway = { path = "crates/sandbox/trogon-sandbox-ws-gateway" }
@@ -447,7 +449,8 @@ deno_core = "=0.414.0"
 walkdir = "=3.1.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
 prost = "=0.14.6"
-prost-reflect = "=0.14.7"
+prost-reflect = { version = "=0.16.5", features = ["serde"] }
+virtax-client = "=0.1.12"
 prost-types = "=0.14.6"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
