@@ -27,6 +27,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::Agent37, "agent37"),
         (ProviderKind::Instabox, "instabox"),
         (ProviderKind::Celesto, "celesto"),
+        (ProviderKind::Virtax, "virtax"),
         (ProviderKind::Wasmcloud, "wasmcloud"),
         (ProviderKind::Mock, "mock"),
     ];
@@ -151,6 +152,16 @@ fn celesto_is_microvm_capable_but_not_an_implicit_tier_provider() {
     assert!(
         !IsolationTier::MicroVm.providers_supporting().contains(&celesto),
         "generic MicroVm requests must not fall back to operator-metered Celesto capacity"
+    );
+}
+
+#[test]
+fn virtax_is_available_only_as_an_explicit_full_vm_provider() {
+    assert_eq!(ProviderKind::Virtax.isolation_tiers(), &[IsolationTier::FullVm]);
+    assert!(
+        !IsolationTier::FullVm
+            .providers_supporting()
+            .contains(&ProviderKind::Virtax)
     );
 }
 
