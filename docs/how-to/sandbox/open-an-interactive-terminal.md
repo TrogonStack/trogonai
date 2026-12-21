@@ -76,7 +76,7 @@ await shell.detach();
 ```
 
 On the other device, authenticate under the same tenant and service account,
-connect to the same gateway instance and reopen the existing sandbox lease.
+route the connection to the current gateway owner and reopen the existing sandbox lease.
 Use the saved terminal ID to attach. A failed attachment never launches a shell.
 
 ```ts no-check
@@ -87,7 +87,25 @@ await resumed.write('pwd\n');
 - Pass `{readOnly: true}` to watch alongside the writer. A viewer can detach but cannot send input, resize or close. Detach the current writer before requesting control elsewhere.
 - Pass `{resumeFrom: lastDisplayedSeq}` only if the device still has the corresponding screen. Otherwise omit it. On `resync`, clear the screen and warn the user about missing output.
 - The gateway keeps up to 64 frames and 8 KiB of encoded output per terminal, always retaining the latest frame. This window cannot reconstruct every full-screen application.
-- After five minutes without a writer, the gateway requests closure even if viewers remain. Use `close()` to stop sooner. Gateway restart loses the in-memory attachment record. Release the lease to ensure cleanup.
+- After five minutes without a writer, the gateway requests closure even if viewers remain. Use `close()` to stop sooner. Release the lease to ensure cleanup.
+
+### Recover after a gateway restart
+
+Upgrade the broker and workers to support the attach operation before
+deploying the new gateways. Give each gateway access to the same JetStream
+KV bucket, `sandbox-ws-kv-terminal`. The bucket stores ownership and expiry
+metadata. Terminal output stays in memory. Only persistent terminals opened
+through an upgraded gateway have a recovery record.
+
+Keep both clients on the owning gateway while it is healthy. After a crash,
+connect to a replacement gateway and retry the same attachment. Allow up to
+eight seconds for the previous owner's claim to lapse. Recover within five
+minutes of the last renewal and before the sandbox lease expires. Keep the
+gateway clocks synchronized.
+
+The worker must still have the original shell. Recovery can replay only
+the output the worker retained. If the terminal is gone, attachment fails.
+Open a new shell explicitly if you want to start over.
 
 On the wire, request `persistent: true` on `sandbox_terminal_open` and verify
 the same flag on its receipt. Use `sandbox_terminal_attach` with `lease_id`,
