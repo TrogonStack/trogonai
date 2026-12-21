@@ -1964,4 +1964,69 @@ async fn with_sign_in_the_session_route_never_offers_token_entry() {
     assert!(!session.text().await.unwrap().contains("tokenEntry"));
 }
 
+/// The Console signs people in against the same issuer as Board and forwards their ID token, whose audience is the
+/// Console's client. Board must resolve that token to the same caller as its own browser session, so a person keeps
+/// one Board identity (issuer, subject and tenant membership) whichever page they use.
+#[tokio::test]
+async fn a_console_token_and_a_board_session_resolve_to_the_same_board_caller() {
+    const CONSOLE_CLIENT: &str = "console-web";
+    let harness = Harness::start().await;
+    let session = session_id_of(&harness.sign_in().await);
+    let identity = harness.sessions.resolve(&session).await.unwrap().unwrap();
+    let member = identity.caller_id.clone();
+    let graph = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route(
+            "/v1/permissions/check",
+            post(move |axum::Json(check): axum::Json<Value>| {
+                let granted = check["resource"]["objectId"] == TENANT
+                    && check["subject"]["object"]["objectId"] == member.as_str()
+                    && check["permission"] != "workload";
+                async move {
+                    axum::Json(json!({"permissionship": if granted {
+                        "PERMISSIONSHIP_HAS_PERMISSION"
+                    } else {
+                        "PERMISSIONSHIP_NO_PERMISSION"
+                    }}))
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        origin
+    };
+    let audiences = crate::auth::accepted_audiences(BEARER_AUDIENCE, Some(CONSOLE_CLIENT)).unwrap();
+    let verifier = JwksOidcVerifier::with_static_jwks(issuer(), audiences, harness.idp.keys.jwks.clone());
+    let auth = TenantAuthority::with_verifier(Arc::new(verifier), TENANT, &graph, "graph".into())
+        .unwrap()
+        .with_browser_sign_in(harness.readiness.clone());
+    let store = Store::open(harness.js.clone()).await.unwrap();
+    let console_token = |subject: &str| {
+        mint(
+            &harness.idp.keys,
+            json!({"sub": subject, "aud": CONSOLE_CLIENT, "azp": CONSOLE_CLIENT, "preferred_username": "ada"}),
+        )
+    };
+
+    let from_session = auth.session_caller(&store, "", &session, None).await.unwrap();
+    let from_console = auth.caller(&store, "", &console_token("person-1"), None).await.unwrap();
+    assert_eq!(
+        (identity.issuer.as_str(), identity.subject.as_str()),
+        (ISSUER, "person-1")
+    );
+    assert_eq!(from_console.access.principal, from_session.access.principal);
+    assert_eq!(from_console.access.role_cap, from_session.access.role_cap);
+    let board_domain::board::Principal::Person(id) = &from_session.access.principal else {
+        panic!("a signed-in person resolves to a person principal");
+    };
+    assert_eq!(id.as_str(), identity.caller_id);
+
+    // Another subject from the same issuer is a different caller, and the tenant does not admit it.
+    let stranger = auth
+        .caller(&store, "", &console_token("person-2"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(stranger.code, ErrorCode::PermissionDenied);
+}
+
 mod proxy_tests;
