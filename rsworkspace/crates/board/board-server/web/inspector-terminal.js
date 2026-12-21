@@ -12,6 +12,17 @@ function binding(board, thread) {
   return {board, thread: thread.threadId, epoch: lease.epoch, session: task.session, lease_id, terminal_id};
 }
 
+// Recorded state only shows what a worker last wrote. Offer the terminal only
+// while Board's live probe of the worker process confirms this exact run.
+// The confirming worker process, or nothing.
+function confirms(probe, bound) {
+  const live = probe?.verified === true && String(probe.epoch) === String(bound.epoch) &&
+    probe.session === bound.session &&
+    probe.terminal === "sandbox-terminal:" + bound.lease_id + ":" + bound.terminal_id &&
+    typeof probe.instance === "string" && probe.instance !== "";
+  return live ? probe.instance : undefined;
+}
+
 // The authenticated edge owns sandbox credentials and authorizes the upgrade.
 function terminalSocket() {
   const url = new URL("/v1/ws", location.origin);
@@ -20,7 +31,7 @@ function terminalSocket() {
   return new WebSocket(url);
 }
 
-export function terminalPanel(readThread) {
+export function terminalPanel(readThread, probeRun) {
   const panel = byId("task-terminal");
   const status = byId("terminal-status");
   const watch = byId("terminal-watch");
@@ -30,7 +41,7 @@ export function terminalPanel(readThread) {
   const gap = byId("terminal-gap");
   const form = byId("terminal-command");
   const send = form.querySelector("button");
-  let current, connection, lastSeq, decoder;
+  let current, connection, lastSeq, decoder, checking, recheck;
 
   function stop(message) {
     const old = connection;
@@ -54,11 +65,49 @@ export function terminalPanel(readThread) {
     if (JSON.stringify(next) === JSON.stringify(current)) return;
     stop("Viewing does not take input control. Detach to change modes.");
     current = next;
+    clearScreen();
+    panel.hidden = true;
+    check();
+  }
+
+  function clearScreen() {
     lastSeq = undefined;
     decoder = new TextDecoder();
     log.textContent = "";
     gap.hidden = log.hidden = true;
-    panel.hidden = !current;
+  }
+
+  // An attachment belongs to the process that confirmed it. Another process
+  // answering for the same run ends it and its output; attach again by hand.
+  function replaced(instance) {
+    if (!connection?.instance || connection.instance === instance) return false;
+    stop("The task's agent process changed. Attach again to continue.");
+    clearScreen();
+    return true;
+  }
+
+  // The live worker process holding the bound run; any doubt gives none.
+  async function probed(bound, signal) {
+    try { return confirms(await probeRun(bound.thread, signal), bound); }
+    catch { return undefined; }
+  }
+
+  async function check() {
+    clearTimeout(recheck);
+    checking?.abort();
+    const bound = current;
+    if (!bound) return;
+    const abort = checking = new AbortController();
+    const instance = await probed(bound, abort.signal);
+    if (abort.signal.aborted || current !== bound) return;
+    if (!instance) {
+      if (connection) stop("The task's agent process no longer answers.");
+      clearScreen();
+    } else {
+      replaced(instance);
+    }
+    panel.hidden = !instance;
+    recheck = setTimeout(check, 15000);
   }
 
   function transmit(link, action, payload) {
@@ -126,6 +175,17 @@ export function terminalPanel(readThread) {
       update();
       return false;
     }
+    const bound = current;
+    const instance = await probed(bound, link.abort.signal);
+    if (connection !== link || current !== bound) return false;
+    if (!instance) {
+      stop("The task's agent process does not answer. The terminal is unavailable.");
+      clearScreen();
+      panel.hidden = true;
+      return false;
+    }
+    if (replaced(instance)) return false;
+    link.instance = instance;
     return true;
   }
 
