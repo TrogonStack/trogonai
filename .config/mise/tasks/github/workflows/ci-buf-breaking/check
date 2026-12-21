@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Compare the PR merge result with its exact base using Buf"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# Each exemption removes only its own rule. An empty use list would restore
+# Buf's default FILE checks, so just build when both exemptions apply.
+if [[ ${SKIP_BREAKING:-false} == true && ${NON_ALPHA_APPROVED:-false} == true ]]; then
+  buf build proto
+  exit 0
+fi
+
+git archive "${BASE_SHA:?}" proto | tar -x -C "$work"
+cd proto
+config=buf.yaml
+if [[ ${SKIP_BREAKING:-false} == true ]]; then
+  config="$(yq 'del(.breaking.use[] | select(. == "FILE"))' buf.yaml)"
+elif [[ ${NON_ALPHA_APPROVED:-false} == true ]]; then
+  config="$(yq 'del(.breaking.use[] | select(. == "NEW_MESSAGE_REQUIRES_ALPHA"))' buf.yaml)"
+fi
+buf breaking . --against "$work/proto" --exclude-imports --config "$config"

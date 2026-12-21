@@ -1,13 +1,10 @@
-"""Enforce the non-alpha message policy for the PR merge result."""
+"""Verify who applied the non-alpha message approval label."""
 
 import json
 import os
-import sys
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
-
-from proto_messages import added_messages
 
 LABEL = "buf:approve:non-alpha"
 
@@ -49,17 +46,7 @@ def approved(pr, get=github):
     return access["role_name"] in ("admin", "maintain")
 
 
-def main(base, merge):
-    additions = added_messages(
-        json.loads(Path(base).read_bytes()), json.loads(Path(merge).read_bytes())
-    )
-    if not additions:
-        return
-    print("New non-alpha Protobuf messages:", *additions, sep="\n  ")
-    pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]
-    if not approved(pr):
-        sys.exit(f"Use an alpha package or ask a maintainer or admin to apply {LABEL}.")
-
-
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        print(f"approved={str(approved(pr)).lower()}", file=output)
