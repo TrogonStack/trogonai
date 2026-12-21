@@ -88,6 +88,21 @@ describe('client-wide request deadline', () => {
     await expect(client.deleteLease(LEASE)).resolves.toMatchObject({ outcome: 'deleted' });
   });
 
+  it('lets guest file requests use the gateway transfer and structured operation budgets', async () => {
+    const replies: Record<string, unknown> = {
+      sandbox_write_files: { outcome: 'written' },
+      sandbox_read_file: { outcome: 'content', data: [97] },
+      sandbox_file_op: { outcome: 'listing', entries: [], truncated: false },
+    };
+    onRequest(ctx, (frame, socket) => {
+      setTimeout(() => respond(socket, frame, replies[frame.tool]), 150);
+    });
+    client = await connectWithDeadline(ctx, 50);
+    await expect(client.writeFiles(LEASE, [{ path: '/a', content: [97] }])).resolves.toEqual({ outcome: 'written' });
+    await expect(client.readFile(LEASE, '/a')).resolves.toEqual({ outcome: 'content', data: [97] });
+    await expect(client.listDir(LEASE, '/')).resolves.toEqual({ entries: [], truncated: false });
+  });
+
   it('gives a terminal open time for a cold provider on top of the default', async () => {
     onRequest(ctx, (frame, socket) => {
       setTimeout(() => respond(socket, frame, { outcome: 'opened', terminal_id: 'term-1' }), 150);

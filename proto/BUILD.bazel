@@ -104,6 +104,7 @@ exports_files(
             "$(rootpath //.config/bazel:buf)",
             "$(rootpath :buf_cache)",
             check,
+        ] + (["$(rootpath //goworkspace/cmd/buf-plugin-trogonai)"] if check == "lint" else []) + [
             "--",
             "$(rootpaths :buf.lock)",
             "$(rootpaths :buf.yaml)",
@@ -112,7 +113,7 @@ exports_files(
         data = _WORKSPACE + [
             ":buf_cache",
             "//.config/bazel:buf",
-        ],
+        ] + (["//goworkspace/cmd/buf-plugin-trogonai"] if check == "lint" else []),
     )
     for check in [
         "build",

@@ -30,7 +30,7 @@ function parseOctalMode(mode: string): number {
 export function registerFsCommand(program: Command): void {
   const fsCommand = program
     .command('fs')
-    .description('Filesystem operations inside a sandbox lease (run_command sugar, not a dedicated wire verb)');
+    .description('Guest utilities and structured workspace operations inside a sandbox lease');
 
   fsCommand
     .command('workspace-op <lease-id>')
