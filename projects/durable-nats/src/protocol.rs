@@ -463,6 +463,16 @@ pub struct PromiseGetData {
     pub id: String,
 }
 
+#[derive(Deserialize, validator::Validate)]
+pub(crate) struct PromiseGetRequest {
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub get: PromiseGetData,
+    #[serde(default, rename = "journalLimit")]
+    #[validate(range(max = 32))]
+    pub journal_limit: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, validator::Validate)]
 pub struct PromiseCreateData {
     #[validate(

@@ -4,6 +4,9 @@ pub struct WorkerSelectionConstraints<'a> {
         &'a trogon_sandbox_contract::TenantId,
         &'a trogon_sandbox_contract::SandboxSpec,
     )>,
+    /// A Virtax machine must fit its requested growth ceilings as well as its boot size.
+    pub virtax_most_cpus: Option<u64>,
+    pub virtax_most_memory_mib: Option<u64>,
     pub guest: Option<trogon_sandbox_contract::GuestTarget>,
     pub isolation_tier: Option<trogon_sandbox_contract::IsolationTier>,
     pub native_volume_bindings: &'a [trogon_sandbox_contract::NativeVolumeBinding],
