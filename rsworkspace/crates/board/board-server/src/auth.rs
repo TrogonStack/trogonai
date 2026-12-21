@@ -15,6 +15,7 @@ use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
 
 use crate::sign_in::{BrowserRoutes, BrowserSessions, PublicUrl, SessionId, SignInReadiness};
+pub use audiences::accepted_audiences;
 use serde::Deserialize;
 use trogon_dashboard_auth::{
     DashboardAuthentication,
@@ -153,11 +154,30 @@ impl TenantAuthority {
         graph_url: &str,
         graph_token: String,
     ) -> Result<Self> {
+        Self::discover_accepting(
+            issuer,
+            accepted_audiences(audience, None)?,
+            account,
+            graph_url,
+            graph_token,
+        )
+        .await
+    }
+
+    /// Like [`Self::discover`], accepting a bearer token minted for any of `audiences`, such as the Console's own
+    /// OIDC client alongside Board's.
+    pub async fn discover_accepting(
+        issuer: &str,
+        audiences: Vec<String>,
+        account: &str,
+        graph_url: &str,
+        graph_token: String,
+    ) -> Result<Self> {
         ensure!(
-            !account.trim().is_empty() && !audience.trim().is_empty() && !graph_token.is_empty(),
+            !account.trim().is_empty() && !audiences.is_empty() && !graph_token.is_empty(),
             "tenant, OIDC audience and SpiceDB credential are required"
         );
-        let verifier = JwksOidcVerifier::discover(OidcIssuerUrl::parse(issuer)?, vec![audience.into()]).await?;
+        let verifier = JwksOidcVerifier::discover(OidcIssuerUrl::parse(issuer)?, audiences).await?;
         Self::with_verifier(Arc::new(verifier), account, graph_url, graph_token)
     }
 
@@ -532,5 +552,6 @@ impl TenantAuthority {
     }
 }
 
+mod audiences;
 mod directory;
 mod spicedb;
