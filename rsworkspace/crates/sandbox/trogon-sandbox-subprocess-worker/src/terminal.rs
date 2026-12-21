@@ -234,6 +234,28 @@ impl SubprocessTerminals {
                     })
                 })
             }
+            TerminalOp::Attach { resume_from } => match self.owned(lease, id) {
+                Err(error) => TerminalResponse::Failed(error),
+                Ok(terminal) => {
+                    let seq = terminal.seq.lock().await;
+                    if seq.is_none() {
+                        return Some(TerminalResponse::Failed(TerminalError::Exited));
+                    }
+                    let frames = locked(&terminal.replay).recovery_frames(*resume_from);
+                    match frames {
+                        Err(error) => TerminalResponse::Failed(error),
+                        Ok(frames) => {
+                            for frame in frames {
+                                publish(self.sink.as_ref(), id, &frame).await;
+                            }
+                            drop(seq);
+                            TerminalResponse::Opened {
+                                terminal_id: id.clone(),
+                            }
+                        }
+                    }
+                }
+            },
             TerminalOp::Input { data } => {
                 let bytes = match terminal_input_bytes(data) {
                     Ok(b) => b,
