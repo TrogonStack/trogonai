@@ -5,7 +5,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SpanExporter } from '@opentelemetry/sdk-trace';
 import { z } from 'zod';
 
-import { deploymentKey, deploymentSchema, lockedPlanSchema, type PlanDeployment } from '../plan-deployment.ts';
+import { deploymentKey, deploymentSchema, type PlanDeployment } from '../plan-deployment.ts';
+import { sessionCookie } from './console-sign-in.ts';
 import type { ManagedLocal } from './managed-local.ts';
 import { planModels, PlanRequestError, planTurn, readJson } from './plan-responses.ts';
 import {
@@ -17,7 +18,6 @@ import {
 
 const opaque = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const status = z.discriminatedUnion('state', [
-  lockedPlanSchema,
   z.strictObject({
     state: z.literal('active'),
     connectionId: opaque,
@@ -99,12 +99,29 @@ class Conflict extends PlanRequestError {
   }
 }
 
-async function checkConflict(response: Response) {
+class SessionExpired extends PlanRequestError {
+  constructor() {
+    super('unavailable', undefined, 401);
+  }
+}
+
+async function checkConflict(response: Response, compose: boolean) {
+  if (compose && response.status === 401 && !response.headers.has('x-trogonai-recovery')) {
+    void response.body?.cancel().catch(() => {});
+    throw new SessionExpired();
+  }
   if (response.status === 409) {
     const { error } = z.strictObject({ error: z.enum(['busy', 'reconnect']) }).parse(await readJson(response, 1024));
     throw new Conflict(error);
   }
   return response;
+}
+
+export function planCookie(origin: string, cookie: string | undefined, compose: boolean) {
+  if (compose) return sessionCookie(cookie);
+  const prefix = '__Host-trogonai-plan-' + new URL(origin).port + '=';
+  const matches = cookie?.split(/;\s*/).filter((part) => part.startsWith(prefix));
+  if (matches?.length === 1 && opaque.safeParse(matches[0].slice(prefix.length)).success) return matches[0];
 }
 
 export function planConsole(
@@ -119,13 +136,10 @@ export function planConsole(
   const histories = new Map<string, History>();
   const shutdown = new AbortController();
 
-  const cookiePrefix = '__Host-trogonai-plan-' + new URL(origin).port + '=';
-
   // The backend authenticates every request. Only retain a digest for grouping UI history.
   function historyKey(cookie: string | undefined, slot: string) {
-    const matches = cookie?.split(/;\s*/).filter((part) => part.startsWith(cookiePrefix));
-    if (matches?.length !== 1 || !opaque.safeParse(matches[0].slice(cookiePrefix.length)).success) return;
-    return slot + ':' + createHash('sha256').update(matches[0]).digest('base64url');
+    const binding = planCookie(origin, cookie, backend.compose);
+    if (binding) return slot + ':' + createHash('sha256').update(binding).digest('base64url');
   }
 
   function issuedKey(cookie: string, slot: string) {
@@ -145,6 +159,13 @@ export function planConsole(
     histories.delete(key);
   }
 
+  function forget(cookie: string | undefined) {
+    for (const slot of ['personal', 'work']) {
+      const key = historyKey(cookie, slot);
+      if (key) discardHistory(key);
+    }
+  }
+
   function historyFor(key: string) {
     const history: History = histories.get(key) ?? { failures: authorizationTraces(tracer) };
     histories.delete(key);
@@ -160,7 +181,10 @@ export function planConsole(
     const signal = AbortSignal.any([shutdown.signal, connection.controller.signal, AbortSignal.timeout(12_000)]);
     const result = await connection.traces.run({ operation: 'models' }, ({ traceparent }) =>
       planModels(async () =>
-        checkConflict(await backend.request('/auth/chatgpt/models', body, cookie, signal, traceparent)),
+        checkConflict(
+          await backend.request('/auth/chatgpt/models', body, cookie, signal, traceparent),
+          backend.compose,
+        ),
       ),
     );
     connection.controller.signal.throwIfAborted();
@@ -169,7 +193,8 @@ export function planConsole(
       return;
     }
     const { kind } = result.failure;
-    if (result.failure instanceof Conflict || kind === 'reconnect') throw result.failure;
+    if (result.failure instanceof SessionExpired || result.failure instanceof Conflict || kind === 'reconnect')
+      throw result.failure;
     connection.catalog = { models: [], modelError: kind === 'incomplete' ? 'unavailable' : kind };
   }
 
@@ -195,7 +220,7 @@ export function planConsole(
     } catch {
       return unconfirmed(deadline.aborted ? 'timeout' : 'unavailable');
     }
-    const response = await checkConflict(reply);
+    const response = await checkConflict(reply, backend.compose);
     void response.body?.cancel().catch(() => {});
     if (response.status === 303 && path === '/auth/chatgpt/connect') {
       const location = response.headers.get('location');
@@ -259,7 +284,7 @@ export function planConsole(
                 viaGateway();
                 return response;
               }
-              return checkConflict(response);
+              return checkConflict(response, backend.compose);
             },
             model,
             deadline,
@@ -270,7 +295,7 @@ export function planConsole(
       if (res.destroyed) return;
       if (history.connection !== connection) return reply(409, { error: 'reconnect' });
       if (!result.failure) return reply(200, { ...result.value, trace: result.trace });
-      if (result.failure instanceof Conflict) throw result.failure;
+      if (result.failure instanceof SessionExpired || result.failure instanceof Conflict) throw result.failure;
       if (result.failure.kind === 'reconnect') clearConnection(history);
       const { via, httpStatus } = result.trace;
       const status = via === 'llm-gateway' && httpStatus && httpStatus >= 400 ? httpStatus : 502;
@@ -312,10 +337,11 @@ export function planConsole(
     if (!checking && !opaque.safeParse(connectionId).success) return json(res, 409, { error: 'reconnect' });
 
     let history = key && histories.get(key);
-    if (checking || !history || history.connection?.id !== connectionId) {
+    if (backend.compose || checking || !history || history.connection?.id !== connectionId) {
       const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(12_000)]);
       const response = await checkConflict(
         await backend.request('/auth/chatgpt/status', checking ? body : 'slot=' + slot, cookie, signal),
+        backend.compose,
       );
       if (response.status !== 200) {
         void response.body?.cancel().catch(() => {});
@@ -323,17 +349,13 @@ export function planConsole(
       }
       const state = status.parse(await readJson(response, 4096));
       const cookies = response.headers.getSetCookie();
+      if (backend.compose && cookies.length) throw new Error('Unexpected session change');
       const bound = cookies.length ? issuedKey(cookies[0], slot) : key;
-      const canBind = checking && (state.state === 'available' || state.state === 'locked');
+      const canBind = checking && state.state === 'available';
       if (!bound || cookies.length > 1 || (bound !== key && !canBind))
         return json(res, checking ? 503 : 409, { error: 'reconnect' });
       if (cookies.length) res.setHeader('Set-Cookie', cookies[0]);
       if (key && key !== bound) discardHistory(key);
-      if (state.state === 'locked') {
-        discardHistory(bound);
-        if (!checking) return json(res, 409, { error: 'reconnect' });
-        return json(res, 200, { ...state, deployment });
-      }
       if (state.state === 'active' && state.requiresReconnection) {
         discardHistory(bound);
         if (!checking) return json(res, 409, { error: 'reconnect' });
@@ -379,7 +401,12 @@ export function planConsole(
       try {
         await connection.loading;
       } catch (error) {
-        if (error instanceof Conflict || !(error instanceof PlanRequestError) || error.kind !== 'reconnect')
+        if (
+          error instanceof SessionExpired ||
+          error instanceof Conflict ||
+          !(error instanceof PlanRequestError) ||
+          error.kind !== 'reconnect'
+        )
           throw error;
         if (history.connection === connection) clearConnection(history);
         if (testing) return json(res, 409, { error: 'reconnect' });
@@ -409,12 +436,17 @@ export function planConsole(
   }
 
   return {
+    forget,
     async handle(req: IncomingMessage, res: ServerResponse, body: string) {
       try {
         await route(req, res, body);
       } catch (error) {
         if (res.destroyed) return;
         if (res.headersSent) return res.destroy();
+        if (error instanceof SessionExpired) {
+          forget(req.headers.cookie);
+          return res.writeHead(401).end();
+        }
         if (error instanceof Conflict) return json(res, 409, { error: error.error });
         return json(res, 503, { error: 'unavailable' });
       }

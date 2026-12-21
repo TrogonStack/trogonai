@@ -153,7 +153,7 @@ fn projection() -> InMemoryProjection {
 
 async fn host_snapshot(projection: &InMemoryProjection) -> HostSnapshot {
     let page = projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("snapshot");
     assert_eq!(page.part, 0);
@@ -310,7 +310,7 @@ async fn round2_cached_pages_require_the_original_host_or_session_scope() {
         let first = projection
             .snapshot(SnapshotRequest {
                 session: scope.clone(),
-                ..SnapshotRequest::first_page()
+                ..SnapshotRequest::test_page()
             })
             .await
             .expect("first page");
@@ -319,6 +319,7 @@ async fn round2_cached_pages_require_the_original_host_or_session_scope() {
             session,
             snapshot_id: Some(first.snapshot_id.clone()),
             part: 1,
+            ..SnapshotRequest::test_page()
         };
         for requested in [None, Some(session_key()), Some(SessionKey::new("other").expect("key"))] {
             if requested != scope {
@@ -328,6 +329,11 @@ async fn round2_cached_pages_require_the_original_host_or_session_scope() {
                 );
             }
         }
+        let other = SnapshotRequest {
+            principal: SubjectPrincipal::from_tokens("agent", "other-agent").expect("other principal"),
+            ..next(scope.clone())
+        };
+        assert_eq!(projection.snapshot(other).await, Err(ProjectionError::SnapshotExpired));
         let page = projection.snapshot(next(scope)).await.expect("same scope");
         assert_eq!(page.host_revision, first.host_revision);
         assert_eq!(page.sha256, first.sha256);
@@ -339,12 +345,12 @@ async fn round2_cached_page_stays_pinned_while_live_and_rejects_resync() {
     let projection = projection();
     projection.set_live();
     let first = projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("first page");
     let request = SnapshotRequest {
         snapshot_id: Some(first.snapshot_id.clone()),
-        ..SnapshotRequest::first_page()
+        ..SnapshotRequest::test_page()
     };
     projection
         .apply(&event(session_subject(EventKind::SessionCreated), session_created()), 1)
@@ -416,9 +422,9 @@ async fn review_resync_blocks_session_and_host_snapshots_until_the_required_revi
     projection.apply(&notice(8), 3).expect("resync");
     let session = || SnapshotRequest {
         session: Some(session_key()),
-        ..SnapshotRequest::first_page()
+        ..SnapshotRequest::test_page()
     };
-    for request in [session(), SnapshotRequest::first_page()] {
+    for request in [session(), SnapshotRequest::test_page()] {
         assert!(matches!(
             projection.snapshot(request).await,
             Err(ProjectionError::Unavailable)
@@ -570,7 +576,7 @@ async fn snapshot_pages_reassemble_to_the_declared_hash() {
         .expect("block");
 
     let first = projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("first page");
     assert!(first.parts > 1, "small pages must split the snapshot");
@@ -578,9 +584,9 @@ async fn snapshot_pages_reassemble_to_the_declared_hash() {
     for part in 1..first.parts {
         let page = projection
             .snapshot(SnapshotRequest {
-                session: None,
                 snapshot_id: Some(first.snapshot_id.clone()),
                 part,
+                ..SnapshotRequest::test_page()
             })
             .await
             .expect("page");
@@ -608,8 +614,7 @@ async fn session_snapshots_are_scoped_and_missing_sessions_are_rejected() {
     let page = projection
         .snapshot(SnapshotRequest {
             session: Some(session_key()),
-            snapshot_id: None,
-            part: 0,
+            ..SnapshotRequest::test_page()
         })
         .await
         .expect("session snapshot");
@@ -621,8 +626,7 @@ async fn session_snapshots_are_scoped_and_missing_sessions_are_rejected() {
         projection
             .snapshot(SnapshotRequest {
                 session: Some(SessionKey::new("missing").expect("key")),
-                snapshot_id: None,
-                part: 0,
+                ..SnapshotRequest::test_page()
             })
             .await,
         Err(ProjectionError::SessionNotFound(_))
@@ -642,13 +646,12 @@ async fn expired_snapshots_are_rejected() {
     projection
         .apply(&event(adapter_subject(EventKind::AdapterStarted), started()), 1)
         .expect("started");
-    let first = projection.snapshot(SnapshotRequest::first_page()).await.expect("first");
+    let first = projection.snapshot(SnapshotRequest::test_page()).await.expect("first");
     assert!(matches!(
         projection
             .snapshot(SnapshotRequest {
-                session: None,
                 snapshot_id: Some(first.snapshot_id.clone()),
-                part: 0,
+                ..SnapshotRequest::test_page()
             })
             .await,
         Err(ProjectionError::SnapshotExpired)
@@ -673,7 +676,7 @@ async fn a_new_epoch_clears_state_and_forces_a_fresh_snapshot() {
     assert_eq!(projection.host_revision(), HostRevision::ZERO);
     assert!(projection.session_ids().is_empty());
     assert!(matches!(
-        projection.snapshot(SnapshotRequest::first_page()).await,
+        projection.snapshot(SnapshotRequest::test_page()).await,
         Err(ProjectionError::Unavailable)
     ));
 }
@@ -722,7 +725,7 @@ async fn snapshot_cache_is_bounded() {
     for _ in 0..500 {
         last = Some(
             projection
-                .snapshot(SnapshotRequest::first_page())
+                .snapshot(SnapshotRequest::test_page())
                 .await
                 .expect("snapshot"),
         );
@@ -732,9 +735,8 @@ async fn snapshot_cache_is_bounded() {
     let last = last.expect("last snapshot");
     projection
         .snapshot(SnapshotRequest {
-            session: None,
             snapshot_id: Some(last.snapshot_id),
-            part: 0,
+            ..SnapshotRequest::test_page()
         })
         .await
         .expect("the newest snapshot stays readable");
@@ -755,7 +757,7 @@ async fn snapshot_cache_evicts_expired_entries() {
         .expect("started");
     for _ in 0..3 {
         projection
-            .snapshot(SnapshotRequest::first_page())
+            .snapshot(SnapshotRequest::test_page())
             .await
             .expect("snapshot");
         tokio::time::sleep(Duration::from_millis(2)).await;

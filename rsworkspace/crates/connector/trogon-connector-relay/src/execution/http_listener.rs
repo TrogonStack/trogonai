@@ -6,7 +6,7 @@
 //! plaintext, HTTP/2, upgrades, pipelining, or a second request on a
 //! connection.
 
-mod streaming;
+pub(super) mod streaming;
 
 use std::future::Future;
 use std::io;
@@ -24,7 +24,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
 use super::completion_outbox::CompletionAuditOutbox;
-use super::http_admission::{HttpAdmissionRequest, HttpGrantResolver};
+use super::http_admission::{HttpAdmissionRequest, HttpGrantResolver, stream_channel};
 use super::http_ingress::{
     BodyFraming, ChunkedBodyDecoder, ChunkedProgress, FiniteHttp1Parser, HttpIngress, IngressAdmission,
     IngressDeadline, IngressError, IngressFailure, IngressLimits, IngressResponse, ParsedIngressRequest,
@@ -254,10 +254,8 @@ pub struct HttpsListenerConfig {
 impl HttpsListenerConfig {
     #[must_use]
     pub fn new(origin: TrustedHttpsOrigin, owner_fence: OwnerFence, limits: IngressLimits) -> Self {
-        let drain_timeout = limits
-            .total_deadline()
-            .checked_add(DEFAULT_HANDSHAKE_TIMEOUT)
-            .unwrap_or_else(|| limits.total_deadline());
+        let longest = limits.total_deadline().max(limits.transport().stream_deadline());
+        let drain_timeout = longest.saturating_add(DEFAULT_HANDSHAKE_TIMEOUT);
         Self {
             origin,
             owner_fence,
@@ -527,20 +525,24 @@ async fn serve_connection<F>(
             }) {
                 // The signed request and the pinned profile are checked in the effect.
                 // The header alone can only allocate a bounded return channel.
-                let (sender, receiver) = tokio::sync::mpsc::channel(1);
+                let (sender, receiver) = stream_channel(1);
+                let mode = sender.mode.subscribe();
+                let deadlines = streaming::Deadlines {
+                    buffered: deadline,
+                    stream: admission.stream_deadline(),
+                };
                 let handle = service.handle(admission, request.with_stream_sender(sender), config.owner_fence);
-                let result = streaming::forward(
-                    &mut tls,
+                let _ = streaming::forward(
+                    tls,
                     receiver,
                     handle,
-                    deadline,
+                    mode,
+                    deadlines,
+                    &method,
                     config.limits.transport().max_response_header_section,
                 )
                 .await;
-                match result {
-                    Ok(Some(response)) => (response, method),
-                    _ => return,
-                }
+                return;
             } else {
                 let response = service.handle(admission, request, config.owner_fence).await;
                 (response, method)

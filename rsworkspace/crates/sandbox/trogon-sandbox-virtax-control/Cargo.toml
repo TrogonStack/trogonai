@@ -1,0 +1,25 @@
+[package]
+name = "trogon-sandbox-virtax-control"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Direct operator access to the Virtax control API"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true, features = ["env", "derive"] }
+prost = { workspace = true }
+prost-reflect = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "io-util"] }
+tokio-stream = { workspace = true }
+tonic = { workspace = true }
+trogon-std = { workspace = true }
+virtax-client = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+http-body-util = { workspace = true }

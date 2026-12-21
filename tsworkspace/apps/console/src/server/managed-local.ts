@@ -3,9 +3,11 @@ import { request } from 'node:http';
 import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
 
+import { sessionCookie, sessionRoutes } from './console-sign-in.ts';
 import type { TraceParent } from './telemetry/plan-traces.ts';
 
 export type ManagedLocal = {
+  readonly compose: boolean;
   request(
     path: string,
     body: string,
@@ -18,6 +20,8 @@ export type ManagedLocal = {
 const operations = new Set([
   '/ready',
   '/auth/chatgpt/ledger',
+  '/auth/chatgpt/workers',
+  '/auth/chatgpt/worker-access',
   '/auth/provider/ledger',
   '/auth/chatgpt/status',
   '/auth/chatgpt/connect',
@@ -34,10 +38,13 @@ const operations = new Set([
 ]);
 
 // No provider credentials, caller-supplied destinations or generic HTTP proxy.
-export function managedLocal(socketPath: string, origin: string): ManagedLocal {
+export function managedLocal(socketPath: string, origin: string, compose = false): ManagedLocal {
+  const router = '__Host-trogonai-router-' + new URL(origin).port + '=';
+  const plan = '__Host-trogonai-plan-' + new URL(origin).port + '=';
   return {
+    compose,
     async request(path, body, cookie, signal, traceparent) {
-      if (!operations.has(path)) throw new Error('Unknown local operation');
+      if (!operations.has(path) && !(compose && sessionRoutes.has(path))) throw new Error('Unknown local operation');
       const traceable = path === '/auth/chatgpt/models' || path === '/auth/chatgpt/test';
       const parent = lstatSync(dirname(socketPath));
       const socket = lstatSync(socketPath);
@@ -50,13 +57,16 @@ export function managedLocal(socketPath: string, origin: string): ManagedLocal {
         socket.mode & 0o077
       )
         throw new Error('Unsafe local backend socket');
-      const selected = cookie
-        ?.split(/;\s*/)
-        .filter((item) =>
-          ['plan', 'router'].some((kind) =>
-            item.startsWith('__Host-trogonai-' + kind + '-' + new URL(origin).port + '='),
-          ),
+      const session = compose ? sessionCookie(cookie) : undefined;
+      const openRouter =
+        path.startsWith('/auth/provider/') &&
+        !(path === '/auth/provider/callback' && new URLSearchParams(body).has('receipt'));
+      const selected = cookie?.split(/;\s*/).filter((item) => {
+        if (!compose) return item.startsWith(plan) || item.startsWith(router);
+        return (
+          item === session || (openRouter && item.startsWith(router) && /^[\w-]{43}$/.test(item.slice(router.length)))
         );
+      });
       return new Promise<Response>((resolve, reject) => {
         const upstream = request({
           socketPath,
@@ -81,6 +91,11 @@ export function managedLocal(socketPath: string, origin: string): ManagedLocal {
               if (values.length) headers.set(name, values[0]);
             }
             const status = reply.statusCode ?? 502;
+            if (path === '/auth/session' && reply.statusCode === 204) {
+              const name = 'x-trogonai-session-seconds';
+              const seconds = reply.headersDistinct[name];
+              if (seconds?.length === 1) headers.set(name, seconds[0]);
+            }
             if (path === '/auth/chatgpt/test') {
               const verified = reply.headersDistinct['x-trogonai-upstream'];
               if (verified?.length === 1 && verified[0] === '1') headers.set('x-trogonai-upstream', '1');

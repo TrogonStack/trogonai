@@ -83,6 +83,44 @@ describe('sandbox run guest routing', () => {
     },
   );
 
+  it('runs a foreground command in an ephemeral Virtax VM and releases the lease', async () => {
+    let payload: unknown;
+    let command: unknown;
+    let deleted = false;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'guest',
+        provider: 'virtax',
+        sandbox_id: 'guest',
+        evidence_subject: '',
+        deadline: { secs_since_epoch: 2000, nanos_since_epoch: 0 },
+      });
+    });
+    onRequest(gateway, 'sandbox_run_command', (frame, socket) => {
+      command = frame.payload;
+      sendResult(socket, frame.id, { outcome: 'completed', exit_code: 7, stdout: [], stderr: [] });
+    });
+    onRequest(gateway, 'sandbox_delete_lease', (frame, socket) => {
+      deleted = true;
+      sendResult(socket, frame.id, { outcome: 'deleted', lease_id: 'guest' });
+    });
+    const code = await runCli(
+      baseArgv(gateway, ['run', '--image', 'images.example/guest:test', '--provider', 'virtax', '--', '/bin/probe']),
+    );
+    expect(code).toBe(7);
+    expect(payload).toMatchObject({
+      provider_pref: ['virtax'],
+      timeout_seconds: 600,
+      persistent: false,
+      spec: { boot_mode: 'entrypoint_default', network_policy: 'deny_all', retention: { snapshots: false } },
+    });
+    expect(command).toMatchObject({ command: ['/bin/probe'] });
+    expect(command).not.toHaveProperty('env');
+    expect(command).not.toHaveProperty('timeout_seconds');
+    expect(deleted).toBe(true);
+  });
+
   it('stops the created lease when command execution fails', async () => {
     let stopped = false;
     onRequest(gateway, 'sandbox_lease', (frame, socket) =>
