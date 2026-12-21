@@ -13,6 +13,7 @@ use std::{borrow::Cow, sync::Arc};
 pub mod auth;
 pub mod gateway_ingress;
 mod inspector_sync;
+mod live_run_probe;
 pub mod nats_connection;
 mod preview;
 pub mod reactors;
@@ -225,6 +226,10 @@ impl Gateway {
             .route(
                 "/v1/boards/{board}/threads/{thread}/external",
                 axum::routing::get(crate::inspector_sync::read),
+            )
+            .route(
+                "/v1/boards/{board}/threads/{thread}/live-run",
+                axum::routing::get(crate::live_run_probe::read),
             )
             .route(
                 "/board/inspect.css",
