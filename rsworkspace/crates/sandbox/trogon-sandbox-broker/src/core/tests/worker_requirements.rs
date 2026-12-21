@@ -151,12 +151,15 @@ async fn inject_targeted_worker(
 ) -> anyhow::Result<()> {
     let mut profile = default_capability_profile();
     profile.provider = provider;
-    profile.isolation.default_tier = IsolationTier::MicroVm;
-    profile.isolation.supported_tiers = vec![IsolationTier::MicroVm];
-    if provider == ProviderKind::Celesto {
-        profile.resources.memory_mib = Some(ResourceRange::new(TEST_MEMORY_MIB, TEST_MEMORY_MIB)?);
-        profile.placement.template = Some("ubuntu:24.04".to_owned());
-    }
+    let tier = if provider == ProviderKind::Virtax {
+        IsolationTier::FullVm
+    } else {
+        IsolationTier::MicroVm
+    };
+    profile.isolation.default_tier = tier;
+    profile.isolation.supported_tiers = vec![tier];
+    profile.resources.memory_mib = Some(ResourceRange::new(TEST_MEMORY_MIB, TEST_MEMORY_MIB)?);
+    profile.placement.template = Some("ubuntu:24.04".to_owned());
     let mut heartbeat = worker_heartbeat(worker_id, provider, profile)?;
     heartbeat.dispatch_protocol = trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1;
     heartbeat.supports_lease_epoch = CapabilitySupport::Supported;
@@ -174,8 +177,8 @@ impl crate::bus::BrokerBus for TargetedReceiptBus {
             .target
             .ok_or_else(|| anyhow::anyhow!("targeted dispatch was missing its assignment"))?;
         let receipt = trogon_sandbox_contract::ProviderLease {
-            sandbox_id: trogon_sandbox_contract::SandboxId::new("celesto-sandbox")?,
-            evidence_subject: "sandbox.evidence.celesto.>".to_string(),
+            sandbox_id: trogon_sandbox_contract::SandboxId::new("targeted-sandbox")?,
+            evidence_subject: "sandbox.evidence.targeted.>".to_string(),
             worker_id: Some(target.worker_id),
             attempt_id: Some(target.attempt_id),
             epoch: target.epoch,
@@ -247,33 +250,61 @@ async fn an_explicit_mock_microvm_request_keeps_the_existing_tier_rule() -> Test
 
     assert!(
         matches!(response, LeaseResponse::Denied(LeaseError::NoProviderAvailable)),
-        "only Celesto has an explicit-provider exception to the tier's provider list: {response:?}"
+        "Mock must not bypass the tier's provider list: {response:?}"
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn an_explicit_celesto_microvm_request_uses_its_targeted_worker() -> TestResult {
-    let registry = thirty_second_registry();
-    inject_targeted_worker(&registry, "celesto-w1", ProviderKind::Celesto).await?;
-    let core = CoreParts {
-        worker_registry: registry,
-        config: BrokerConfig {
-            enforce_worker_registry: true,
-            ..default_config()
-        },
-        ..CoreParts::new(Arc::new(TargetedReceiptBus))
+async fn virtax_never_serves_as_a_fallback_or_a_microvm() -> TestResult {
+    for (providers, tier) in [
+        (
+            vec![ProviderKind::Virtax, ProviderKind::KubeVirt],
+            Some(IsolationTier::FullVm),
+        ),
+        (vec![ProviderKind::Virtax, ProviderKind::KubeVirt], None),
+        (vec![ProviderKind::Virtax], Some(IsolationTier::MicroVm)),
+    ] {
+        let registry = thirty_second_registry();
+        inject_targeted_worker(&registry, "virtax-w1", ProviderKind::Virtax).await?;
+        let core = make_core_with_registry(mock_provider_response()?, registry, true)?;
+        let mut request = make_request(providers)?;
+        request.isolation_tier = tier;
+        let response = core.handle_lease_request(request).await;
+        assert!(
+            matches!(response, LeaseResponse::Denied(LeaseError::NoProviderAvailable)),
+            "{response:?}"
+        );
     }
-    .build()?;
-    let mut request = make_request(vec![ProviderKind::Celesto])?;
-    request.isolation_tier = Some(IsolationTier::MicroVm);
+    Ok(())
+}
 
-    let response = core.handle_lease_request(request).await;
-
-    assert!(
-        matches!(response, LeaseResponse::Granted(ref granted) if granted.provider == ProviderKind::Celesto),
-        "an explicit Celesto request should use its targeted worker: {response:?}"
-    );
+#[tokio::test]
+async fn explicit_celesto_and_virtax_requests_use_their_targeted_workers() -> TestResult {
+    for (provider, tier) in [
+        (ProviderKind::Celesto, Some(IsolationTier::MicroVm)),
+        (ProviderKind::Virtax, Some(IsolationTier::FullVm)),
+        (ProviderKind::Virtax, None),
+    ] {
+        let registry = thirty_second_registry();
+        inject_targeted_worker(&registry, "targeted-w1", provider).await?;
+        let core = CoreParts {
+            worker_registry: registry,
+            config: BrokerConfig {
+                enforce_worker_registry: true,
+                ..default_config()
+            },
+            ..CoreParts::new(Arc::new(TargetedReceiptBus))
+        }
+        .build()?;
+        let mut request = make_request(vec![provider])?;
+        request.isolation_tier = tier;
+        let response = core.handle_lease_request(request).await;
+        assert!(
+            matches!(response, LeaseResponse::Granted(ref granted) if granted.provider == provider),
+            "explicit {provider:?} placement failed: {response:?}"
+        );
+    }
     Ok(())
 }
 
