@@ -48,6 +48,7 @@ impl DockerApi {
             sidecar_running: AtomicBool::new(false),
             stop_answers: AtomicUsize::new(usize::MAX),
             end_inspections: CancellationToken::new(),
+            removal_event_id: StdMutex::default(),
             image_removals: StdMutex::default(),
         });
         let stop = CancellationToken::new();
@@ -266,8 +267,26 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             .await
         }
     } else if path.ends_with("/events") {
-        // An event stream that ends at once: the wait resubscribes and counts no progress.
-        json_reply(&mut stream, "200 OK", serde_json::json!({})).await
+        let removal_event_id = locked(&remote.removal_event_id).clone();
+        if let Some(id) = removal_event_id {
+            let event = serde_json::json!({
+                "Type": "container",
+                "Action": "destroy",
+                "Actor": {"ID": id, "Attributes": {}},
+                "scope": "local",
+            });
+            let body = format!("{}\n", serde_json::to_string(&event)?);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).await?;
+            stream.write_all(body.as_bytes()).await?;
+            Ok(())
+        } else {
+            // An event stream that ends at once: the wait resubscribes and counts no progress.
+            json_reply(&mut stream, "200 OK", serde_json::json!({})).await
+        }
     } else if path.ends_with("/info") {
         json_reply(&mut stream, "200 OK", serde_json::json!({"ExperimentalBuild":true})).await
     } else if path.ends_with("/containers/probe-source/exec") || path.ends_with("/containers/probe-restored/exec") {
