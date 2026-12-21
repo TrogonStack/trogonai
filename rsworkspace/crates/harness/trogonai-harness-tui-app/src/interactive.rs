@@ -10663,6 +10663,12 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         }
     }
 
+    fn request_footer_frame(&self) {
+        if let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
+    }
+
     fn scroll_info_panel(&self, step: trogonai_harness_types::MenuStep) {
         let (rows, cols) = self.transcript.lock().map_or((0, 0), |transcript| {
             (transcript.layout.rows(), transcript.layout.cols())
