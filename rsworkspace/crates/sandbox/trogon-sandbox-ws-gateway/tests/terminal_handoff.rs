@@ -2,15 +2,17 @@ mod support;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use support::{
     MockSandboxBackend, Socket, TestResult, WAIT, api_key, call_err, call_ok, connect_with_token, read_event, serve,
     session_token, test_state,
 };
+use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_auth::{ApiKeyRecord, BearerToken, InMemoryApiKeyStore};
 use trogon_sandbox_contract::{ServiceAccountId, TenantId, TerminalOp};
+use trogon_sandbox_ws_gateway::NatsKvSessionStore;
 
 async fn gateway(mock: Arc<MockSandboxBackend>) -> TestResult<SocketAddr> {
     serve(authority(mock).await?).await
@@ -300,10 +302,6 @@ async fn an_invalid_cursor_does_not_claim_the_writer_or_start_a_replacement() ->
 
 #[tokio::test]
 async fn lost_gateway_runtime_recovers_only_its_live_terminals_through_jetstream() -> TestResult {
-    use std::time::Duration;
-    use trogon_nats::test_support::JetStreamTestServer;
-    use trogon_sandbox_ws_gateway::NatsKvSessionStore;
-
     let server = JetStreamTestServer::start().await;
     let mock = Arc::new(MockSandboxBackend::new());
     let mut first = authority(mock.clone()).await?;
