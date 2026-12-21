@@ -1,0 +1,32 @@
+[
+  {
+    "name": "get board accepts a canonical board ID",
+    "type": "trogonai.board.v1.GetBoardRequest",
+    "message": { "boardId": "brd-01hzx3k5m7n9p1q3r5s7t9v0w2" },
+    "valid": true
+  },
+  {
+    "name": "get board rejects a thread ID",
+    "type": "trogonai.board.v1.GetBoardRequest",
+    "message": { "boardId": "thr-01hzx3k5m7n9p1q3r5s7t9v0w2" },
+    "valid": false,
+    "expectedViolations": [
+      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
+    ]
+  },
+  {
+    "name": "tenant definitions allow omitted board scope",
+    "type": "trogonai.board.v1.ListTenantIssueDefinitionsRequest",
+    "message": {},
+    "valid": true
+  },
+  {
+    "name": "tenant definitions reject a supplied board ID without its prefix",
+    "type": "trogonai.board.v1.ListTenantIssueDefinitionsRequest",
+    "message": { "boardId": "01hzx3k5m7n9p1q3r5s7t9v0w2" },
+    "valid": false,
+    "expectedViolations": [
+      { "ruleId": "string.prefix", "fieldPath": [{ "fieldName": "board_id" }] }
+    ]
+  }
+]
