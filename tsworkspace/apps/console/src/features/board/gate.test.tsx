@@ -86,7 +86,7 @@ describe('BoardGate', () => {
     expect(request.mock.calls.map(([url]) => new URL(String(url), window.location.origin).pathname)).toEqual([
       '/auth/session',
       '/board/status',
-      '/trogonai.board.v1.BoardService/ListTenantIssueDefinitions',
+      '/trogonai.board.v1alpha1.BoardService/ListTenantIssueDefinitions',
       '/auth/session',
     ]);
   });
