@@ -420,6 +420,37 @@ async fn a_finished_exec_with_a_surviving_descendant_cannot_claim_a_term_stop() 
 }
 
 #[tokio::test]
+async fn a_survivor_that_leaves_before_its_kill_reports_already_completed() -> TestResult {
+    let world = World::start().await?;
+    let lease = lease_id("lease-vanished-survivor");
+    world.provider.lease(&lease_request()?, &lease).await?;
+    // The exec finishes before the stop, the family probe finds a survivor,
+    // and the kill scan finds nothing left: no TERM was ever delivered, so
+    // the stop answers already completed instead of claiming SIGTERM.
+    world.cluster.script(ExecScript::new(" KILL").exit(1));
+    world.cluster.script(ExecScript::new("environ").stdout(b"42 1234"));
+    world.cluster.script(ExecScript::new("run-held").exit(0));
+    let execution = started(
+        &world,
+        &lease,
+        "run-held",
+        StdinMode::Closed,
+        OutputRetention::Buffer,
+        SOON,
+    )
+    .await?;
+    let _ = finished(&world, &lease, &execution).await?;
+    assert_eq!(
+        world
+            .provider
+            .stop_command_for_lease(&lease, &execution, Duration::ZERO)
+            .await,
+        Some(StopCommandResponse::AlreadyCompleted)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_signal_without_a_marker_is_retried_until_the_command_ends() -> TestResult {
     let world = World::start().await?;
     let lease = lease_id("lease-retry");

@@ -299,6 +299,7 @@ impl K8sWorkerProvider {
         let marker = execution_marker(execution_id);
         let mut tracked = self.tracked_family(lease_id, execution_id).await;
         let mut skip_grace = false;
+        let mut term_delivered = false;
         let term = self
             .signal_command(lease_id, execution_id, UnixSignal::Term, &mut tracked)
             .await?;
@@ -309,7 +310,8 @@ impl K8sWorkerProvider {
             SignalOutcome::AlreadyCompleted => {
                 // The exec ended, but a descendant can outlive it. An empty
                 // family confirms the stop; a live one is SIGKILLed rather
-                // than merely denied.
+                // than merely denied. No TERM scan ran, so a family that
+                // vanishes before the kill is simply already completed.
                 match self.inner.probe_marker_family(&sandbox_id, &marker, &tracked).await {
                     Some(alive) if alive.is_empty() => {
                         self.record_tracked_family(lease_id, execution_id, Vec::new()).await;
@@ -324,7 +326,7 @@ impl K8sWorkerProvider {
             }
             // A TERM scan that leaves survivors is not a confirmed stop: the
             // grace period and the SIGKILL scan decide, with the survivors tracked.
-            SignalOutcome::Signaled | SignalOutcome::Unconfirmed => {}
+            SignalOutcome::Signaled | SignalOutcome::Unconfirmed => term_delivered = true,
         }
         if !skip_grace {
             // The exec and its family get the whole grace period: the exec can
@@ -380,7 +382,15 @@ impl K8sWorkerProvider {
             // itself has settled too.
             SignalOutcome::AlreadyCompleted => {
                 return Some(if self.wait_finished(lease_id, execution_id, STOP_KILL_SETTLE).await {
-                    StopOutcome::Stopped(StopSignal::Term)
+                    // The family ended between the signals. When a TERM scan
+                    // ran, the stop counts as ended by the grace-period
+                    // SIGTERM; when the exec had already finished and no TERM
+                    // was delivered, it is simply already completed.
+                    if term_delivered {
+                        StopOutcome::Stopped(StopSignal::Term)
+                    } else {
+                        StopOutcome::AlreadyCompleted
+                    }
                 } else {
                     StopOutcome::StillRunning
                 });
