@@ -52,11 +52,19 @@ impl Terminals {
             if session.lease != req.lease_id {
                 return Ok(TerminalResponse::Failed(TerminalError::IdInUse));
             }
-            if let TerminalOp::Open { resume_from, .. } = &req.op {
+            if let TerminalOp::Open { resume_from, .. } | TerminalOp::Attach { resume_from } = &req.op {
                 let entry = session.clone();
                 drop(sessions);
                 let replay = entry.replay.lock().await;
-                for frame in replay.reattach_frames(*resume_from)? {
+                let frames = if matches!(req.op, TerminalOp::Attach { .. }) {
+                    match replay.recovery_frames(*resume_from) {
+                        Ok(frames) => frames,
+                        Err(error) => return Ok(TerminalResponse::Failed(error)),
+                    }
+                } else {
+                    replay.reattach_frames(*resume_from)?
+                };
+                for frame in frames {
                     self.publish(&req.terminal_id, &frame).await?;
                 }
                 return Ok(TerminalResponse::Opened {
