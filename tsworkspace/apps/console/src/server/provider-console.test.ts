@@ -121,10 +121,68 @@ it('serves only Provider Settings and production assets on the configured host',
     '/assets/demo-test.js',
     '/assets/../index.html',
     '/@vite/client',
+    '/boards',
+    '/boards/brd-1/issues',
   ]) {
     expect((await call('GET', path)).status).toBe(404);
   }
   expect(relay).not.toHaveBeenCalled();
+});
+
+it('serves Board pages from a relay with a Board upstream and keeps their code behind the session', async () => {
+  writeFileSync(join(dist, 'assets', 'board-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'providers-test.js'), 'export {}');
+  writeFileSync(
+    join(dist, '.vite', 'manifest.json'),
+    JSON.stringify({
+      'index.html': { file: 'assets/index-test.js' },
+      'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/demo.tsx': {
+        file: 'assets/demo-test.js',
+        dynamicImports: ['src/routes/boards.$boardId.tsx?tsr-split=component', 'src/routes/providers.index.tsx'],
+      },
+      'src/routes/boards.$boardId.tsx?tsr-split=component': { file: 'assets/board-test.js' },
+      'src/routes/providers.index.tsx': { file: 'assets/providers-test.js' },
+    }),
+  );
+  let active = false;
+  const relayPort = await listen((_req, res) => {
+    if (!active) return res.writeHead(401).end();
+    res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
+  });
+  const port = await listen(
+    providerConsole({ dist, origin, relayPort, authMode: 'oidc', boardUpstream: new URL('http://127.0.0.1:1') }),
+  );
+  const call = client(port, origin);
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  for (const path of [
+    '/boards',
+    '/boards/',
+    '/boards/brd-1',
+    '/boards/brd-1/inbox',
+    '/boards/brd-1/issues/ISS-1?x=1',
+  ]) {
+    for (const method of ['GET', 'HEAD']) {
+      const result = await call(method, path);
+      expect(result.status).toBe(200);
+      expect(result.headers['content-type']).toBe('text/html; charset=utf-8');
+      expect(result.headers['cache-control']).toBe('no-store');
+      if (method === 'GET') expect(matchesProviderPage(result.text, 'relay')).toBe(true);
+    }
+  }
+  for (const path of ['/boards/brd-1/unknown', '/boards/brd-1/inbox/1', '/boards/brd-1/issues/1/2', '/providers']) {
+    expect((await call('GET', path)).status).toBe(404);
+  }
+  expect((await call('POST', '/boards/brd-1', { origin })).status).toBe(404);
+  expect((await call('GET', '/boards', { host: 'other.example' })).status).toBe(403);
+  for (const script of ['/assets/demo-test.js', '/assets/board-test.js']) {
+    expect((await call('GET', script, { cookie })).status).toBe(401);
+  }
+  active = true;
+  for (const script of ['/assets/demo-test.js', '/assets/board-test.js']) {
+    expect((await call('GET', script, { cookie })).status).toBe(200);
+  }
+  expect((await call('GET', '/assets/providers-test.js', { cookie })).status).toBe(404);
 });
 
 it('preserves callback queries and separate cookies without following login or provider redirects', async () => {

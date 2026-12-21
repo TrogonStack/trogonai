@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 
 import { ConsoleSession } from './components/console-session';
-import { isDashboardPath } from './lib/dashboard-path';
+import { isBoardPath, isDashboardPath } from './lib/dashboard-path';
 
 import './styles.css';
 
@@ -23,13 +23,12 @@ function App() {
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
   const workers = marker('trogonai-worker-access');
-  if (settings && backend === 'relay' && local === undefined && workers === undefined) {
-    if (signIn === 'trusted-proxy') return <ProviderSettings expectedSession="external" />;
+  // The relay serves Board pages only when it forwards Board calls.
+  if ((settings || isBoardPath(pathname)) && backend === 'relay' && local === undefined && workers === undefined) {
+    if (signIn === 'trusted-proxy') return settings ? <ProviderSettings expectedSession="external" /> : <Demo />;
     if (signIn === 'required') {
       return (
-        <ConsoleSession hosted>
-          <ProviderSettings expectedSession="gateway" />
-        </ConsoleSession>
+        <ConsoleSession hosted>{settings ? <ProviderSettings expectedSession="gateway" /> : <Demo />}</ConsoleSession>
       );
     }
   }
