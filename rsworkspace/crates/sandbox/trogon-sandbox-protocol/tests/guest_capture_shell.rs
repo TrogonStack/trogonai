@@ -160,8 +160,9 @@ fn marker_signal_reaches_a_child_that_cleared_its_environment() -> TestResult {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    // Use SIGKILL so the assertion cannot pass just because the child exits on a forwarded SIGTERM.
     let status = Command::new("sh")
-        .args(["-c", SIGNAL_BY_MARKER_SCRIPT, "sh", &marker, "TERM"])
+        .args(["-c", SIGNAL_BY_MARKER_SCRIPT, "sh", &marker, "KILL"])
         .stderr(Stdio::null())
         .status()?;
     let _ = spawner.wait();

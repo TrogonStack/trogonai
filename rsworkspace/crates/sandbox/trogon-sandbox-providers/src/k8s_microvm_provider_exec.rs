@@ -4,6 +4,13 @@ use trogon_sandbox_protocol::{DEFAULT_MAX_OUTPUT_BYTES, SIGNAL_BY_MARKER_SCRIPT}
 use crate::k8s_ops::constants::WORKSPACE_PATH;
 use crate::{InteractivePodExec, K8sMicroVmProvider, K8sProviderError, PodExecOutput, TtyPodExec};
 
+/// Whether a marker signal scan confirmed its result. Exit 0 means at least
+/// one process was signaled; a `KILL` scan that printed any surviving process
+/// is not confirmed termination.
+pub(crate) fn marker_signal_confirmed(signal: UnixSignal, exit_code: i32, stdout: &[u8]) -> bool {
+    exit_code == 0 && (signal != UnixSignal::Kill || stdout.iter().all(u8::is_ascii_whitespace))
+}
+
 impl K8sMicroVmProvider {
     /// Export `/workspace` from the running agent container via the Kubernetes exec API.
     pub async fn export_workspace_tar(&self, job_name: &str) -> Result<Vec<u8>, K8sProviderError> {
@@ -116,7 +123,8 @@ impl K8sMicroVmProvider {
     }
 
     /// Signals every process in the pod whose environment carries `marker`
-    /// (`KEY=VALUE`). Returns whether at least one process was signaled.
+    /// (`KEY=VALUE`). Returns whether the signal scan confirmed its result: at
+    /// least one process was signaled, and a `KILL` scan reported no survivor.
     pub async fn signal_exec_by_marker(&self, pod_name: &str, marker: &str, signal: UnixSignal) -> bool {
         let script = vec![
             "sh".to_string(),
@@ -127,7 +135,7 @@ impl K8sMicroVmProvider {
             signal.as_str().to_string(),
         ];
         match tokio::time::timeout(std::time::Duration::from_secs(10), self.exec_in_pod(pod_name, script)).await {
-            Ok(Ok(output)) => output.exit_code == 0,
+            Ok(Ok(output)) => marker_signal_confirmed(signal, output.exit_code, &output.stdout),
             Ok(Err(error)) => {
                 tracing::warn!(pod = pod_name, error = %error, "signaling exec by marker failed");
                 false

@@ -33,7 +33,7 @@
     "rsworkspace/crates/sandbox/trogon-sandbox-policy-exec/src/settings/tests.rs": 3340,
     "rsworkspace/crates/sandbox/trogon-sandbox-protocol/tests/attempt_ledger.rs": 1382,
     "rsworkspace/crates/sandbox/trogon-sandbox-protocol/tests/dispatch_auth.rs": 1204,
-    "rsworkspace/crates/sandbox/trogon-sandbox-providers/src/k8s_microvm_tests.rs": 1048,
+    "rsworkspace/crates/sandbox/trogon-sandbox-providers/src/k8s_microvm_tests.rs": 1023,
     "rsworkspace/crates/sandbox/trogon-sandbox-providers/src/k8s_ownership_provider/tests.rs": 1122,
     "rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/src/isolation/mount_plan.rs": 2013,
     "rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/tests/seatbelt_read_bypass.rs": 1250,
