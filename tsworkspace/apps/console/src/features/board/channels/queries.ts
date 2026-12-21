@@ -7,6 +7,7 @@ import { boardKeys, invalidateBoardIssues } from '../query-keys';
 import { boardRestPath, useBoardRest } from '../rest';
 import { readExternalDelivery, type ExternalDelivery } from './external';
 import { activityKinds, workspaceKinds, type TaskStateFilter } from './model';
+import type { TaskAction } from './tab-state';
 
 export interface ThreadFilters {
   channel: string;
@@ -176,6 +177,27 @@ export function useChangeTask(boardId: string) {
     mutationFn: (request: Parameters<typeof client.changeTask>[0]) => client.changeTask(request),
     onSettled: invalidate,
   });
+}
+
+// Task writes for the task panel. The panel owns its write keys and refreshes, as the old page did:
+// a write is followed by a read of the thread whose success or failure the panel reports.
+export function useTaskWrites(boardId: string, threadId: string, taskId: string) {
+  const client = useBoardClient();
+  const queryClient = useQueryClient();
+  return {
+    change: (request: { idempotencyKey: string; action: TaskAction }) =>
+      client.changeTask({ boardId, taskId, ...request }),
+    refresh: async () => {
+      await queryClient.refetchQueries(
+        { queryKey: key(boardId, 'thread', threadId), exact: true },
+        { throwOnError: true },
+      );
+      void queryClient.invalidateQueries({
+        queryKey: boardKeys.slice(boardId, 'channels'),
+        predicate: (query) => query.queryKey[3] !== 'thread',
+      });
+    },
+  };
 }
 
 export function useCreateSchedule(boardId: string) {

@@ -9,6 +9,7 @@ import {
   permissionChoiceLabel,
   readPositions,
   reactionGlyph,
+  runReference,
   sandboxTerminalRef,
   savePositions,
   taskIds,
@@ -24,6 +25,7 @@ describe('model helpers', () => {
     expect(() => labelMap('nope')).toThrow('key=value');
     expect(() => labelMap('=x')).toThrow();
     expect(() => labelMap('k=')).toThrow();
+    expect(() => labelMap('k=1\n k =2')).toThrow('A label key can only appear once.');
   });
 
   it('parses task ids without duplicates', () => {
@@ -68,12 +70,26 @@ describe('model helpers', () => {
         task: create(board.TaskSchema, { state: 'claimed', lease: { ...lease, holder } }),
         taskAccess: create(board.TaskLeaseAccessSchema, { canComplete: true, canBlock: true, canCancel: true }),
       });
-    expect(taskStatusAllowed('complete', make('alice'), 'alice')).toBe(true);
-    expect(taskStatusAllowed('complete', make('bob'), 'alice')).toBe(false);
-    expect(taskStatusAllowed('block', make('bob'), 'alice')).toBe(false);
-    expect(taskStatusAllowed('cancel', make('bob'), 'alice')).toBe(true);
-    expect(taskStatusAllowed('reopen', make('alice'), 'alice')).toBe(false);
-    expect(taskStatusAllowed('cancel', thread('t', []), 'alice')).toBe(false);
+    expect(taskStatusAllowed('complete', make('alice'), true)).toBe(true);
+    expect(taskStatusAllowed('complete', make('alice'), false)).toBe(false);
+    expect(taskStatusAllowed('block', make('bob'), false)).toBe(false);
+    expect(taskStatusAllowed('cancel', make('bob'), false)).toBe(true);
+    expect(taskStatusAllowed('reopen', make('alice'), true)).toBe(false);
+    expect(taskStatusAllowed('cancel', thread('t', []), false)).toBe(false);
+  });
+});
+
+describe('runReference', () => {
+  it('links only HTTPS URLs without credentials', () => {
+    expect(runReference('https://runs.example/a b')).toEqual({ href: 'https://runs.example/a%20b' });
+    for (const value of [
+      'http://runs.example',
+      'data:text/plain,x',
+      'javascript:alert(1)',
+      'run-17',
+      'https://u:p@x.example',
+    ])
+      expect(runReference(value)).toBeUndefined();
   });
 });
 

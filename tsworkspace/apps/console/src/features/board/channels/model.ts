@@ -73,7 +73,9 @@ export function labelMap(text: string): Record<string, string> {
   for (const line of labelLines(text)) {
     const at = line.indexOf('=');
     if (at < 1 || at === line.length - 1) throw new Error('Enter labels as key=value, one per line.');
-    labels[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+    const key = line.slice(0, at).trim();
+    if (Object.hasOwn(labels, key)) throw new Error('A label key can only appear once.');
+    labels[key] = line.slice(at + 1).trim();
   }
   return labels;
 }
@@ -120,7 +122,18 @@ export function isRejection(option: board.TaskPermissionOption): boolean {
 }
 
 export function hasLiveLease(task: board.Task | undefined, now = Date.now()): boolean {
-  return Boolean(task?.lease && task.lease.epoch > 0n && Number(task.lease.expiresAtMs) > now);
+  return task?.state === 'claimed' && Number(task.lease?.expiresAtMs ?? 0) > now;
+}
+
+// A run reference becomes a link only when it is an HTTPS URL without credentials; anything else stays text.
+export function runReference(value: string): { href: string } | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  return url.protocol === 'https:' && !url.username && !url.password ? { href: url.href } : undefined;
 }
 
 export function pendingPermission(task: board.Task | undefined, now = Date.now()): board.TaskPermission | undefined {
@@ -154,20 +167,11 @@ export const taskStatusActions: Record<
   cancel: { button: 'Cancel task', confirm: 'Confirm cancellation', saved: 'Task canceled.' },
 };
 
-export function leaseHeldBy(task: board.Task | undefined, viewer: string, now = Date.now()): boolean {
-  return Boolean(task?.lease && task.lease.holder === viewer && Number(task.lease.expiresAtMs) > now);
-}
-
-export function taskStatusAllowed(
-  kind: TaskStatusKind,
-  thread: board.Thread,
-  viewer: string,
-  now = Date.now(),
-): boolean {
+// `heldHere` is whether this tab holds the task's lease; see `leaseHeldHere`.
+export function taskStatusAllowed(kind: TaskStatusKind, thread: board.Thread, heldHere: boolean): boolean {
   const task = thread.task;
   const access = thread.taskAccess;
   if (!task || !access) return false;
-  const heldHere = leaseHeldBy(task, viewer, now);
   switch (kind) {
     case 'complete':
       return access.canComplete && heldHere;
