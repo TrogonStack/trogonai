@@ -338,7 +338,7 @@ async fn launch_fenced(
     policy: &NetworkPolicy,
     vault: Option<crate::lease_proxy::VaultBindingEndpoint>,
 ) -> anyhow::Result<(FencedProcess, LeaseProxy)> {
-    let ca = if policy.requires_tls_intercept() {
+    let ca = if policy.requires_tls_intercept() || vault.is_some() {
         Some(fence.ca().await?)
     } else {
         None

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::{BootMode, DispatchAttemptId, LeaseId, NetworkPolicy, SandboxPhase};
-use trogon_sandbox_protocol::{ca_trust_env, run_phase};
+use trogon_sandbox_protocol::{ca_trust_env, requests_vault_binding, run_phase};
 
 use crate::docker::constants::{SANDBOX_CA_PATH, WORKSPACE_MOUNT_PATH};
 use crate::local_docker_egress::{SidecarLease, utf8_path, workload_proxy_env};
@@ -40,11 +40,19 @@ fn workspace_binds(spec: &SandboxSpec, workspace_dir: &str) -> Result<Vec<String
     Ok(binds)
 }
 
+/// Whether the workload gets the sidecar's CA and is told to trust it: when the policy makes the sidecar terminate
+/// TLS (see [`requires_tls_intercept`]), and when the lease asks for a vault binding, because substituting the real
+/// value for the sentinel needs the sidecar to terminate TLS at the inject hosts, whatever the policy rules say.
+/// Without the CA a vault-only lease would relay HTTPS untouched and the upstream would receive the sentinel.
+fn exposes_ca(spec: &SandboxSpec) -> bool {
+    spec.network_policy.as_ref().is_some_and(requires_tls_intercept) || requests_vault_binding(&spec.env)
+}
+
 /// Creates the empty CA bundle the sidecar fills in once both containers run.
 ///
 /// It is a host bind mount rather than a copy, so both containers see the same,
-/// eventually populated, file. The workload is told to trust it only when the
-/// policy makes the sidecar terminate TLS (see [`requires_tls_intercept`]).
+/// eventually populated, file. The workload is told to trust it only when
+/// [`exposes_ca`] says so.
 async fn create_ca_file(dir: &Path) -> Result<PathBuf, DockerError> {
     let path = dir.join(format!("sandbox-egress-ca-{}.pem", uuid::Uuid::new_v4()));
     tokio::fs::write(&path, b"")
@@ -118,7 +126,7 @@ impl LocalDockerProvider {
             env.extend(workload_proxy_env(token));
         }
 
-        let ca_host_path = if spec.network_policy.as_ref().is_some_and(requires_tls_intercept) {
+        let ca_host_path = if exposes_ca(&spec) {
             let path = create_ca_file(&std::env::temp_dir()).await?;
             let path_str = utf8_path("ca file", &path)?;
             binds.push(format!("{path_str}:{SANDBOX_CA_PATH}:ro"));

@@ -6,10 +6,10 @@ use trogon_sandbox_contract::{DispatchAttemptId, LeaseId, NetworkPolicy, ProxyUi
 
 use crate::docker::constants::{
     DOCKER_HOST_ALIAS, PROXY_BINARY, PROXY_CA_OUT_FILE_ENV, PROXY_LISTEN_ADDR_ENV, PROXY_MUX_LISTEN_ADDR_ENV,
-    PROXY_MUX_TOKEN_ENV, PROXY_POLICY_FILE_ENV, SIDECAR_CA_PATH, SIDECAR_CAPABILITIES, SIDECAR_LISTEN_ADDR,
-    SIDECAR_LISTEN_PORT, SIDECAR_MUX_LISTEN_ADDR, SIDECAR_PIDS_LIMIT, SIDECAR_POLICY_PATH, SIDECAR_READY_PATH,
-    SIDECAR_READY_POLL, SIDECAR_READY_TIMEOUT, SIDECAR_TMPFS_OPTIONS, WORKLOAD_NO_PROXY, WORKLOAD_NO_PROXY_ENV,
-    WORKLOAD_PROXY_ENV, WORKLOAD_PROXY_USER,
+    PROXY_MUX_TOKEN_ENV, PROXY_POLICY_FILE_ENV, PROXY_UPSTREAM_CA_FILES_ENV, SIDECAR_CA_PATH, SIDECAR_CAPABILITIES,
+    SIDECAR_LISTEN_ADDR, SIDECAR_LISTEN_PORT, SIDECAR_MUX_LISTEN_ADDR, SIDECAR_PIDS_LIMIT, SIDECAR_POLICY_PATH,
+    SIDECAR_READY_PATH, SIDECAR_READY_POLL, SIDECAR_READY_TIMEOUT, SIDECAR_TMPFS_OPTIONS, SIDECAR_UPSTREAM_CA_PATH,
+    WORKLOAD_NO_PROXY, WORKLOAD_NO_PROXY_ENV, WORKLOAD_PROXY_ENV, WORKLOAD_PROXY_USER,
 };
 use crate::local_docker_sidecar_launch::{EgressSidecarLaunch, EgressSidecarPlacement};
 use crate::local_docker_sidecar_ready::SidecarReadyMarker;
@@ -46,6 +46,15 @@ pub(crate) fn workload_proxy_env(token: &EgressProxyToken) -> Vec<String> {
                 .map(|name| format!("{name}={WORKLOAD_NO_PROXY}")),
         )
         .collect()
+}
+
+/// The environment variable and bind mount that give a sidecar the extra upstream trust roots at `path`.
+fn upstream_ca_mount(path: &Path) -> Result<(String, String), DockerError> {
+    let path = utf8_path("upstream ca file", path)?;
+    Ok((
+        format!("{PROXY_UPSTREAM_CA_FILES_ENV}={SIDECAR_UPSTREAM_CA_PATH}"),
+        format!("{path}:{SIDECAR_UPSTREAM_CA_PATH}:ro"),
+    ))
 }
 
 /// Writes the sidecar's initial policy into a fresh file under `dir`.
@@ -101,6 +110,12 @@ impl LocalDockerProvider {
             let ca_host_path_str = utf8_path("ca file", ca_host_path)?;
             env.push(format!("{PROXY_CA_OUT_FILE_ENV}={SIDECAR_CA_PATH}"));
             binds.push(format!("{ca_host_path_str}:{SIDECAR_CA_PATH}"));
+        }
+
+        if let Some(path) = &self.upstream_ca_file {
+            let (variable, bind) = upstream_ca_mount(path)?;
+            env.push(variable);
+            binds.push(bind);
         }
 
         if let Some(vault) = vault_binding {

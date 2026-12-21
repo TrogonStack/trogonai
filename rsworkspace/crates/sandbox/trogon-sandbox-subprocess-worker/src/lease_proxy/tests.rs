@@ -564,3 +564,35 @@ fn the_worker_flags_build_the_config_and_check_the_token_variable() -> Result<()
     assert!(Cli::try_parse_from(["worker", "--vault-binding-openbao-addr=https://bao:8200"]).is_err());
     Ok(())
 }
+
+#[test]
+fn a_vault_binding_makes_the_command_trust_the_ca_even_under_a_pass_through_policy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let policy = trogon_sandbox_contract::NetworkPolicy::DenyAll;
+
+    let plain = LeaseProxyExtras::default();
+    assert!(!plain.exposes_ca(&policy), "a plain allowlist lease needs no CA");
+
+    let vault = vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?;
+    assert!(vault.is_some());
+    let bound = LeaseProxyExtras {
+        vault,
+        ..LeaseProxyExtras::default()
+    };
+    assert!(
+        bound.exposes_ca(&policy),
+        "the proxy terminates the inject hosts, so the CA must be trusted"
+    );
+
+    let no_session = vault_worker_config().endpoint_for(&std::collections::BTreeMap::new(), &lease_id)?;
+    let unbound = LeaseProxyExtras {
+        vault: no_session,
+        ..LeaseProxyExtras::default()
+    };
+    assert!(
+        !unbound.exposes_ca(&policy),
+        "a lease that names no vault session stays without a CA"
+    );
+    Ok(())
+}

@@ -143,6 +143,17 @@ a lease when it has no configuration or the lease has no sidecar. The stock egre
 now build the proxy daemon with the `vault-binding` feature; it stays inactive unless `EGRESS_PROXY_VAULT_BINDING_NATS_URL`
 is set.
 
+A lease that asks for a vault binding now gets the egress proxy CA provisioned and trusted even when none of its rules
+transforms traffic. Before, a vault-only lease relayed HTTPS untouched and the inject host received the sentinel. The
+Docker worker, the subprocess worker and the Windows worker do this; the proxy terminates TLS only at the inject hosts,
+other hosts still receive the sentinel, and plaintext HTTP is never substituted. An inject host must be a domain name
+covered by a policy rule, because the proxy decides from the TLS server name. A live Docker test now proves it over
+HTTPS against two upstreams.
+
+The egress proxy daemon reads `EGRESS_PROXY_UPSTREAM_CA_FILES`, a comma-separated list of PEM files it also trusts when
+verifying an upstream it re-encrypts to, and fails at start when one is unreadable. The Docker provider sets it with
+`LocalDockerProvider::with_upstream_ca_file`, which mounts the file read-only into each sidecar; unset, nothing changes.
+
 A bind request now carries the secret version and the proxy reads exactly that version instead of scanning for the
 newest one.
 

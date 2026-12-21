@@ -79,6 +79,17 @@ pub struct LeaseProxyExtras {
     pub vault: Option<VaultBindingEndpoint>,
 }
 
+impl LeaseProxyExtras {
+    /// Whether the command must trust the proxy's CA. A rule that transforms or forwards traffic needs it, and so
+    /// does anything that substitutes a value into HTTPS: sealed `secrets`, or an Agent Vault `vault` binding. A
+    /// vault-only lease has no rule that terminates TLS, yet the proxy terminates the inject hosts once the
+    /// binding arrives. Without the CA the command would reject the proxy's certificate there, or, if the proxy
+    /// relayed the stream untouched, send the upstream the sentinel.
+    pub(crate) fn exposes_ca(&self, policy: &NetworkPolicy) -> bool {
+        policy.requires_tls_intercept() || self.secrets.is_some() || self.vault.is_some()
+    }
+}
+
 /// The PEM files of a CA the proxy signs with instead of a generated one.
 #[derive(Debug, Clone)]
 pub struct CaFilePaths {
@@ -156,7 +167,7 @@ impl LeaseProxy {
         };
         std::fs::write(&paths.policy_file, serde_json::to_vec(policy)?).context("writing the lease policy")?;
         let token = LeaseProxyToken::generate()?;
-        let expose_ca = policy.requires_tls_intercept() || extras.secrets.is_some();
+        let expose_ca = extras.exposes_ca(policy);
 
         #[cfg(unix)]
         let (reader, writer) = match extras.secrets.take() {

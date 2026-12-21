@@ -85,6 +85,24 @@ build of the daemon passes `--features vault-binding`. A bind request names the 
 rotated secret never changes what an earlier bind resolves to. Without a secrets handoff the registry starts empty and
 bindings fill it.
 
+### Terminating TLS at the inject hosts
+
+The proxy substitutes into HTTPS only, and only at the inject hosts. Once a binding is registered, the proxy terminates
+TLS for a connection whose server name matches an inject host, even under a `PassThrough` rule, and replaces the
+sentinel in the decrypted request. Every other host is relayed as before, so it receives the sentinel and the upstream's
+own certificate. Plaintext HTTP is never substituted (`plaintext_inject` stays off in the daemon). The decision is made
+from the TLS server name, so an inject host must be a domain name: a connection to an IP literal has no server name and
+is always relayed untouched. The inject host must also be covered by a rule of the lease's network policy, because the
+per-lease CA is name-constrained to the policy's domains.
+
+The command must trust that CA, so every worker that starts a lease with `TROGON_VAULT_SESSION_ID` or
+`TROGON_VAULT_INJECT_HOSTS` exposes the CA to it, whether or not a rule transforms traffic: the Docker worker mounts the
+CA and sets the usual trust variables, the subprocess worker passes the CA file and trust variables, and the Windows
+worker installs the fence CA.
+
+An upstream with a private CA is trusted by listing the CA's PEM file in `EGRESS_PROXY_UPSTREAM_CA_FILES`
+(comma-separated; an unreadable file stops the daemon). The platform roots stay trusted.
+
 ### Getting the sentinel into a command
 
 A process only uses a sentinel it can find, so the proxy also answers `sandbox.egress.runtime_env.{lease_id}`
