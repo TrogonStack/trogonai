@@ -291,6 +291,58 @@ fn shell_execution_failures_retain_independent_batch_identities() {
 }
 
 #[test]
+fn a_shell_call_with_its_fields_in_another_order_repeats_the_same_failure() {
+    let failed = ToolExecutionResult::failure("exit 7");
+    let mut state = ShellExecutionFailureRetryState::new();
+
+    state.begin_batch();
+    state.observe(&call("c1", "shell", r#"{"action":"run","command":"exit 7"}"#), &failed);
+    assert!(!state.finish_batch());
+
+    state.begin_batch();
+    state.observe(
+        &call("c2", "shell", r#"{ "command" : "exit 7", "action" : "run" }"#),
+        &failed,
+    );
+    assert!(state.finish_batch());
+}
+
+#[test]
+fn a_shell_call_with_another_value_is_a_new_failure() {
+    let failed = ToolExecutionResult::failure("exit 7");
+    let mut state = ShellExecutionFailureRetryState::new();
+
+    state.begin_batch();
+    state.observe(&call("c1", "shell", r#"{"action":"run","command":"exit 7"}"#), &failed);
+    assert!(!state.finish_batch());
+
+    state.begin_batch();
+    state.observe(&call("c2", "shell", r#"{"command":"exit 8","action":"run"}"#), &failed);
+    assert!(!state.finish_batch());
+}
+
+#[test]
+fn the_identical_failure_count_reads_arguments_as_parsed_json() {
+    let mut state = IdenticalFailureEscalationState::default();
+    let mut observe = |name: &str, arguments: &str| state.observe(&call("c", name, arguments), true);
+
+    assert_eq!(observe("read_file", r#"{"path":"x","range":{"a":1,"b":[1,2]}}"#), 1);
+    assert_eq!(
+        observe(
+            "read_file",
+            r#"{ "range" : { "b" : [1, 2], "a" : 1 }, "path" : "\u0078" }"#
+        ),
+        2
+    );
+    assert_eq!(observe("read_file", r#"{"path":"x","range":{"a":1,"b":[2,1]}}"#), 1);
+    assert_eq!(observe("read_file", r#"{"path":"y","range":{"a":1,"b":[1,2]}}"#), 1);
+    assert_eq!(observe("grep_files", r#"{"path":"x","range":{"a":1,"b":[1,2]}}"#), 1);
+    assert_eq!(observe("read_file", r#"{"path":"#), 1);
+    assert_eq!(observe("read_file", r#"{"path":"#), 2);
+    assert_eq!(observe("read_file", r#"{ "path":"#), 1);
+}
+
+#[test]
 fn a_command_row_waits_for_the_approval_notice_only_where_one_is_written() {
     let registry = registry();
     let exec = serde_json::json!({"action": "exec", "command": "pwd"});
