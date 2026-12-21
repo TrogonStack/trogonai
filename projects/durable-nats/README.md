@@ -18,6 +18,26 @@ A registered worker picks up the oldest eligible call. If that worker dies,
 another worker can resume from the last checkpoint before the next call runs.
 Try the [four-SDK crash test](conformance/interop.md#durable-actors).
 
+## Recover a support agent after a refund
+
+Alice asks for a refund. The payment service accepts it, then the worker
+dies before it can save the receipt. Can a replacement finish the conversation
+without issuing a second refund?
+
+Try the [support agent](sdks/ts/docs/samples/support-agent.ts) with Node.js
+and pnpm. From this directory, run the in-memory example. It tries both a
+confirmed refund and an unknown outcome. No model key or payment account is needed.
+
+```sh
+cd sdks/ts
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run demo:support:local
+```
+
+Then [kill a real worker](sdks/ts/docs/support-recovery.md) with a disposable
+JetStream broker. Watch Bob's chat finish while Alice's follow-up stays queued.
+The replacement uses the saved intent to find Alice's receipt.
+
 ## Recover an order on a replacement worker
 
 An order reserves inventory in an independent local ledger and waits for

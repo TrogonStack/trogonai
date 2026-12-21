@@ -23,6 +23,7 @@ impl ToolContext {
     pub(crate) fn terminal_context(&self) -> crate::terminal_directory::TerminalContext<'_> {
         crate::terminal_directory::TerminalContext {
             session: &self.session,
+            store: self.sessions.terminal_bucket(),
             backend: &self.backend,
             events: &self.events,
         }
