@@ -13,6 +13,7 @@ import { boardFieldDefinitions, FieldControl, tenantDefinitions, TenantFields, t
 import { MetadataPicker } from './metadata-picker';
 import { creatableStep, splitList, stepOptions } from './model';
 import { useDefinitionsQuery, useMetadataQuery } from './queries';
+import { withUnlisted, withUnlistedType } from './unlisted';
 
 export interface IssueDraft {
   title: string;
@@ -114,7 +115,10 @@ export function DraftForm({
   const definitions = useDefinitionsQuery(boardId, definitionChannel);
   const metadata = useMetadataQuery(boardId);
   const tenant = tenantDefinitions(definitions.data ?? []);
-  const boardFields = boardFieldDefinitions(metadata.data ?? []);
+  // Values the draft starts with stay editable even where this catalog does not list them.
+  const tenantTypes = withUnlistedType(tenant.types, initial.tenantTypeId);
+  const tenantFields = withUnlisted(tenant.fields, initial.tenantFields, (def) => def.id, initial.tenantTypeId);
+  const boardFields = withUnlisted(boardFieldDefinitions(metadata.data ?? []), initial.fields, (def) => def.name);
   return (
     <form
       aria-label="Issue draft"
@@ -258,8 +262,8 @@ export function DraftForm({
               />
             ))}
             <TenantFields
-              types={tenant.types}
-              fields={tenant.fields}
+              types={tenantTypes}
+              fields={tenantFields}
               typeId={values.tenantTypeId}
               onType={(id) => form.setFieldValue('tenantTypeId', id)}
               values={values.tenantFields}
