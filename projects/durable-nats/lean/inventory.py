@@ -1,6 +1,6 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "cf857e4c7c1dab515a6133412fd51b118c2f9df1"
+REVISION = "c9bd5b35f0b28d365366213631d9556ab3c6c56e"
 
 SOURCES = {
     "store": "aa107a22e8085b441a4551a859eb33db73a79aff98aad5a0c18c59eca7a86b2b",
@@ -10,7 +10,7 @@ SOURCES = {
     "protocol": "de07b838f4fab1fb824eb7396e467c223d6de324ee0958df5c454c1d92ce7fa3",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
-    "pipeline": "9e397ea2f0bf2806874e2c96d4f0dfb477493239299136da3470f64ad72e20c5",
+    "pipeline": "9cbc331dd95501098c274c5543b97211aed24ed13e191c3265f71bf90245034f",
 }
 
 # Each key also names the assumptions in README.md.
