@@ -36,9 +36,9 @@ jobs and devices.
 
 | Priority | Capability | Reviewer question | TrogonAI today | Gap or reuse |
 | --- | --- | --- | --- | --- |
-| P0 | Live agent supervision | Is the agent on this task still running? | **Partial.** The [task API][task-api] returns the recorded session ID and live-run metadata when present. The [inspector][inspector] shows the lease, session, agent and run status. Detailed reporting adds the checkout, worker host and any terminal, diff and result references. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Verify process identity before attaching an interactive terminal. |
+| P0 | Live agent supervision | Is the agent on this task still running? | **Live check for terminal access.** The [task API][task-api] returns recorded session and run details. The [inspector][inspector] shows the lease, session, agent and run status. Detailed reporting adds the checkout, worker host and any terminal, diff and result references. [Console teams][preview] uses sample data. | [Check the run](#find-the-running-agent) before attachment. Agents must support ACP session status. |
 | P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Available in supervised mode.** The Board task stores the request identity, available operation details and options. The Inbox directs an authorized reviewer to the task. Board records one decision. Delivery depends on a live ACP callback. | Verify the complete route in production. Keep the task action as the source of truth and reject stale, replaced, timed-out or canceled replies. |
-| P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Available for persistent terminals on one gateway instance.** Authorized viewers can [rejoin the same shell](#return-to-the-same-terminal). One socket can write. The inspector warns about replay gaps. | Verify handoff across devices behind the deployed proxy. Gateway restart loses the attachment record. |
+| P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Available for persistent terminals with gateway affinity and restart recovery.** Authorized viewers can [rejoin the same shell](#return-to-the-same-terminal). One socket can write. The inspector warns about replay gaps. | Verify handoff from two physical devices behind the deployed proxy. |
 | P1 | Machine and checkout discovery | Which machine holds my active checkout? | **Fragmented.** Sandbox offers [SSH to a lease][ssh] and a [worker dashboard][dashboard]. | Show which machines are reachable, which checkouts are active and where to continue a run. |
 | P1 | Checkout, diff and result navigation | Which change produced this test result? | **Fragmented.** Harness isolates [child worktrees][children]. Sandbox reserves [Git slots][slots]. Board shows [artifacts][artifacts]. | Link each task to its checkout, branch, diff and results. Separate hiding a view, detaching, stopping work and discarding it. |
 | P1 | Peer handoff and job visibility | Who picked up the work and what is blocking it? | **Fragmented.** [Peer delivery][peers], [worker limits][scheduler], task claims and results live in separate services. | Show the owner, queue, blocking resource, pending questions and last result. Distinguish receipt from completion. |
@@ -72,7 +72,13 @@ updates to the [task API][task-api]. While the lease is current, the
 [inspector][inspector] shows the agent and reported status. A pending
 call changes the displayed state to
 **Waiting for permission**. A lease bounds how long a report stays visible.
-It cannot prove that the agent process is still responding.
+Before offering the terminal, Board sends a fresh challenge to the worker.
+The worker asks the connected agent for `session/status` on the recorded
+session. Only an open session qualifies. Board matches the answer against
+the claim, session, agent, machine and terminal. A timeout, conflicting
+workers or an unsupported status request leaves the terminal unavailable.
+This check establishes responsiveness at the time of the request. The
+agent may still be waiting for a tool or permission.
 
 With `BOARD_LIVE_RUN_DETAILS=true`, Board also records the checkout,
 worker hostname and the latest terminal ID, changed file path and result
@@ -175,8 +181,9 @@ shell it opened. The distinction comes from who owns each resource.
 The gateway allows one writer and concurrent read-only viewers. Detach to
 release input control. After five minutes without a writer the gateway
 requests closure. A reconnect cannot start a replacement shell. Keep both
-devices on the same gateway instance and use the [handoff guide][open]
-to handle lost output. The gateway keeps up to 64 frames and 8 KiB of
+devices on the owning gateway while it is healthy. After a restart, a
+replacement gateway can reclaim the terminal through JetStream and request
+replay from the live worker. Use the [handoff guide][open] to handle gaps. The gateway keeps up to 64 frames and 8 KiB of
 encoded output, retaining at least the latest frame.
 
 The [terminal protocol](../../how-to/sandbox/open-an-interactive-terminal.md)
