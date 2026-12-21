@@ -40,6 +40,17 @@ function setup(client: Partial<Record<keyof BoardClient, unknown>>, navigation?:
 }
 
 describe('InboxScreen', () => {
+  // React reports a missing key once per component, so this runs before any other task-only row renders.
+  it('keys each task-only row by its thread', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = item({ issueId: undefined, issueNumber: 0n, threadId: 'thr-1', title: 'First task' });
+    const second = item({ issueId: undefined, issueNumber: 0n, threadId: 'thr-2', title: 'Second task' });
+    setup({ readInbox: vi.fn(async () => inbox([first, second])) });
+    expect(await screen.findByRole('button', { name: 'Open Second task' })).toBeInTheDocument();
+    expect(error.mock.calls.flat().join(' ')).not.toContain('"key"');
+    error.mockRestore();
+  });
+
   it('lists unread attention with reasons, the summary and the badge', async () => {
     setup({ readInbox: vi.fn(async () => inbox([item()])) });
     expect(await screen.findByRole('button', { name: /Private inbox scenario/ })).toBeInTheDocument();

@@ -144,7 +144,12 @@ export function InboxScreen({ boardId, navigation }: { boardId: string; navigati
             <Card>
               <ul aria-label="Inbox items">
                 {query.data.items.map((item) => (
-                  <InboxRow key={item.issueId} boardId={boardId} item={item} navigation={navigation} />
+                  <InboxRow
+                    key={item.issueId ?? `thread:${item.threadId}`}
+                    boardId={boardId}
+                    item={item}
+                    navigation={navigation}
+                  />
                 ))}
               </ul>
             </Card>
