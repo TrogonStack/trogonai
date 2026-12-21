@@ -2038,6 +2038,10 @@ impl AppRuntimeComposition for Runtime {
     fn request_full_transcript_frame(&self) {
         self.rendering.borrow_mut().full_transcript.invalidate();
     }
+
+    fn request_footer_frame(&self) {
+        self.rendering.borrow_mut().request_footer();
+    }
     fn question_freeform_selected(&self) -> bool {
         self.interaction.state().question.is_freeform_selected()
     }

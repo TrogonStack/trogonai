@@ -181,6 +181,20 @@ impl Gestures {
         self.disarm_escape_interrupt()
     }
 
+    /// Takes every hint down whose window has passed, and says which ones
+    /// were showing.
+    ///
+    /// A loop that has no input to react to calls this, so a footer still
+    /// promising a second press stops promising it once that press can no
+    /// longer deliver.
+    pub fn expire(&mut self, now: UnixMillis) -> Cleared {
+        Cleared {
+            ctrl_c_exit: self.expire_ctrl_c_exit(now),
+            escape_clear: self.expire_escape_clear(now),
+            escape_interrupt: self.expire_escape_interrupt(now),
+        }
+    }
+
     /// Takes every hint down, and says which ones were showing.
     pub fn reset(&mut self) -> Cleared {
         Cleared {
