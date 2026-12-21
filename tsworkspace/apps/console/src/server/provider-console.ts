@@ -2,10 +2,15 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 
+import { isDashboardPath } from '../lib/dashboard-path.ts';
 import { composeAuthentication } from './compose-authentication.ts';
+import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
+import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
+import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
+const workerPosts = new Set(['/auth/chatgpt/workers', '/auth/chatgpt/worker-access']);
 const gets = new Set(['/.well-known/trogonai-authentication', '/auth/config']);
 const localPosts = new Set([
   '/auth/chatgpt/ledger',
@@ -47,6 +52,10 @@ const assetTypes = new Map([
 
 const relayMarker = '<meta name="trogonai-provider-backend" content="relay">';
 const localMarker = '<meta name="trogonai-local-oauth" content="openrouter">';
+const workerMarker = '<meta name="trogonai-worker-access" content="enabled">';
+const signInMarker = '<meta name="trogonai-console-sign-in" content="required">';
+
+const proxyMarker = '<meta name="trogonai-console-sign-in" content="trusted-proxy">';
 
 export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
   const relay = page.includes(relayMarker);
@@ -54,22 +63,57 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
   return mode === 'relay' ? relay && !local : mode === 'local' && local && !relay;
 }
 
+// Only the static import graph of the login entry may load before sign-in.
+// Route chunks are lazy, including settings, setup and the sample backend.
+function consoleScripts(dist: string, relay: boolean) {
+  const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
+    readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'),
+  );
+  const scripts = new Set<string>();
+  function visit(key: string) {
+    const entry = manifest[key];
+    if (scripts.has(entry.file)) return;
+    scripts.add(entry.file);
+    for (const dependency of entry.imports ?? []) visit(dependency);
+  }
+  visit('index.html');
+  const bootstrap = new Set(scripts);
+  // The standalone relay exposes only Provider Settings after sign-in.
+  if (relay) visit('src/features/provider-settings/provider-settings.tsx');
+  return { bootstrap, scripts };
+}
+
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string, local: boolean) {
-  const files = new Map<string, { type: string; data: Buffer }>();
+function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean) {
+  const { bootstrap, scripts } = consoleScripts(dist, !local);
+  const files = new Map<string, { type: string; data: Buffer; protected: boolean }>();
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
-  if (!html.includes('<head>') || html.includes(localMarker) || html.includes(relayMarker)) {
+  if (
+    !html.includes('<head>') ||
+    [localMarker, relayMarker, workerMarker, signInMarker, proxyMarker].some((marker) => html.includes(marker))
+  ) {
     throw new Error('Expected an unconfigured Console build');
   }
-  const page = html.replace('<head>', '<head>' + (local ? localMarker : relayMarker));
-  const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page) };
+  const page = html.replace(
+    '<head>',
+    '<head>' +
+      (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
+      (compose ? workerMarker + signInMarker : ''),
+  );
+  const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page), protected: false };
   files.set('/provider-settings', entry);
   files.set('/provider-settings/', entry);
   const assets = join(dist, 'assets');
   for (const file of readdirSync(assets, { withFileTypes: true })) {
     const type = assetTypes.get(extname(file.name));
-    if (!type || !file.isFile() || file.name.startsWith('demo-')) continue;
-    files.set('/assets/' + file.name, { type, data: readFileSync(join(assets, file.name)) });
+    if (!type || !file.isFile()) continue;
+    const protectedScript = type === 'text/javascript' && !bootstrap.has('assets/' + file.name);
+    if (protectedScript && !compose && !scripts.has('assets/' + file.name)) continue;
+    files.set('/assets/' + file.name, {
+      type,
+      data: readFileSync(join(assets, file.name)),
+      protected: protectedScript,
+    });
   }
   return files;
 }
@@ -82,6 +126,33 @@ const forwarded = [
   'connect-protocol-version',
   'connect-timeout-ms',
 ];
+
+function proxyAuthorization(req: IncomingMessage) {
+  const values = req.headersDistinct.authorization;
+  if (values?.length === 1 && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(values[0])) {
+    return values[0];
+  }
+}
+
+// Private chunks need the same verified session as the page, even on a direct asset request.
+async function proxyAssetStatus(req: IncomingMessage, port: number) {
+  const authorization = proxyAuthorization(req);
+  if (!authorization) return 401;
+  try {
+    const reply = await fetch('http://127.0.0.1:' + port + '/auth/session', {
+      headers: { authorization },
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'manual',
+    });
+    await reply.body?.cancel();
+    if (reply.status === 401 || reply.status === 403) return reply.status;
+    return reply.status === 200 && reply.headers.get('content-type')?.split(';', 1)[0] === 'application/json'
+      ? 204
+      : 503;
+  } catch {
+    return 503;
+  }
+}
 
 function forward(req: IncomingMessage, res: ServerResponse, port: number, credentials: ConsoleAuthMode | 'none') {
   const headers: Record<string, string> = {};
@@ -98,14 +169,9 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
     if (cookies) headers.cookie = cookies[0];
   } else if (credentials === 'trusted-proxy') {
     // Only the Rust relay verifies the signature and authorizes the subject.
-    const authorization = req.headersDistinct.authorization;
-    if (
-      authorization?.length !== 1 ||
-      !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization[0])
-    ) {
-      return res.writeHead(401).end();
-    }
-    headers.authorization = authorization[0];
+    const authorization = proxyAuthorization(req);
+    if (!authorization) return res.writeHead(401).end();
+    headers.authorization = authorization;
     const tags = req.headersDistinct['trogonai-session'];
     if (req.method === 'POST' && tags) {
       if (tags.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(tags[0])) {
@@ -161,7 +227,12 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
 
 type Backend =
   | { relayPort: number; authMode?: ConsoleAuthMode }
-  | { localOAuth: RequestListener; gateway?: string; composeIssuer?: unknown };
+  | {
+      localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
+      gateway?: string;
+      composeIssuer?: unknown;
+      probe?: ReturnType<typeof gatewayProbe>;
+    };
 
 export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
   const { origin, dist } = options;
@@ -182,9 +253,21 @@ export function providerConsole(options: { dist: string; origin: string } & Back
   }
   const local = 'localOAuth' in options;
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
-  const discovery = local && options.gateway ? composeAuthentication(origin, options.composeIssuer) : undefined;
-  const files = settingsFiles(dist, local);
-  return (req, res) => {
+  const compose = local && !!options.gateway;
+  const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
+  const files = settingsFiles(dist, local, compose, proxy);
+  const session = local
+    ? options.localOAuth.session
+    : (req: IncomingMessage) =>
+        checkSession(req, (cookie, signal) =>
+          fetch('http://127.0.0.1:' + options.relayPort + '/auth/session', {
+            method: 'POST',
+            headers: { Origin: origin, Cookie: cookie },
+            signal,
+            redirect: 'manual',
+          }),
+        );
+  return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -201,8 +284,36 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
-    const file = files.get(path);
-    if (file && (req.method === 'GET' || req.method === 'HEAD')) {
+    // Keep the local entry point on the same authenticated Console. Never forward a return URL.
+    if (compose && path === '/' && (req.method === 'GET' || req.method === 'HEAD')) {
+      return res.writeHead(303, { Location: '/provider-settings?view=personal' }).end();
+    }
+    const read = req.method === 'GET' || req.method === 'HEAD';
+    const dashboard = compose && read && isDashboardPath(path);
+    const file = read ? files.get(dashboard ? '/provider-settings' : path) : undefined;
+    const listener = compose && path === gatewayPath;
+    if (listener) {
+      if (req.method !== 'GET') return res.writeHead(405, { Allow: 'GET' }).end();
+      if (target !== gatewayPath) return res.writeHead(400).end();
+      if (
+        (req.headers.origin !== undefined && req.headers.origin !== origin) ||
+        (req.headers['sec-fetch-site'] !== undefined && req.headers['sec-fetch-site'] !== 'same-origin')
+      )
+        return res.writeHead(403).end();
+    }
+    if (dashboard || file?.protected || listener) {
+      const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
+      if (dashboard && (status === 401 || status === 403)) {
+        // A validated path fragment stays in this tab and never enters the OIDC flow.
+        return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
+      }
+      if (status !== 204) return res.writeHead(status).end();
+      if (listener && options.probe) {
+        const summary = await options.probe();
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(summary));
+      }
+    }
+    if (file) {
       // A no-referrer document would send Origin: null on form submissions.
       res.setHeader('Referrer-Policy', 'same-origin');
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
@@ -211,20 +322,33 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     if (proxy && (path === '/auth/login' || path === '/auth/logout' || path === '/auth/callback')) {
       return res.writeHead(404).end();
     }
-    const session = proxy && target === '/auth/session';
-    if (req.method === 'POST' && (posts.has(target) || (local && localPosts.has(target)))) {
+    const admitted =
+      posts.has(target) ||
+      (local && localPosts.has(target)) ||
+      (compose && workerPosts.has(target)) ||
+      (((!local && !proxy) || compose) && target === '/auth/session');
+    if (req.method === 'POST' && admitted) {
       if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
-    } else if (req.method !== 'GET' || (!callbacks.has(path) && !gets.has(path) && !session)) {
+    } else if (
+      req.method !== 'GET' ||
+      (!callbacks.has(path) && !gets.has(path) && !(proxy && target === '/auth/session'))
+    ) {
       return res.writeHead(404).end();
     }
     if (local) {
+      if (compose && sessionRoutes.has(path)) return options.localOAuth.handle(req, res);
       if (
         (!path.startsWith('/auth/provider/') && !path.startsWith('/auth/chatgpt/')) ||
         path === '/auth/provider/reconnect' ||
         path === '/auth/provider/test'
       )
         return res.writeHead(404).end();
-      return options.localOAuth(req, res);
+      return options.localOAuth.handle(req, res);
+    }
+    if (!proxy && target === '/auth/session') {
+      if (req.headers['transfer-encoding'] || (req.headers['content-length'] ?? '0') !== '0')
+        return res.writeHead(400).end();
+      return reportSession(res, await session(req));
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };

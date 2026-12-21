@@ -2,8 +2,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use a2a_auth_callout::AudienceAccount;
 use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcClientId, OidcIssuerUrl};
+use a2a_auth_callout::{AudienceAccount, jwt::ExternalSubject};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -12,10 +12,15 @@ use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
-use super::constants::{MAX_DOCUMENT_BYTES, MAX_ISSUANCE_AGE};
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(redundant_module_path, reason = "keep OIDC constants beside the OIDC implementation")
+)]
+#[path = "oidc/constants.rs"]
+mod constants;
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum OidcError {
+pub enum OidcError {
     #[error("invalid Console OIDC settings")]
     Configuration,
     #[error("Console OIDC discovery failed")]
@@ -44,13 +49,14 @@ struct TokenResponse {
 
 pub(super) struct Oidc {
     http: Client,
-    issuer: OidcIssuerUrl,
+    pub(super) issuer: OidcIssuerUrl,
     client: OidcClientId,
     account: AudienceAccount,
     callback: Url,
     authorization: Url,
     token: Url,
     jwks: Url,
+    owner: Option<ExternalSubject>,
     pub(super) authentication: PublicDashboardAuthentication,
 }
 
@@ -65,7 +71,7 @@ fn transport() -> reqwest::ClientBuilder {
 }
 
 impl Oidc {
-    pub(super) fn authentication_contract(
+    fn authentication_contract(
         issuer: &str,
         client_id: &str,
         origin: &str,
@@ -94,18 +100,17 @@ impl Oidc {
         client_id: &str,
         origin: &str,
         tenant: &TenantAccount,
+        owner: Option<ExternalSubject>,
+        ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        let http = transport().build().map_err(|_| OidcError::Configuration)?;
-        Self::discover_with(http, issuer, client_id, origin, tenant).await
-    }
-
-    async fn discover_with(
-        http: Client,
-        issuer: &str,
-        client_id: &str,
-        origin: &str,
-        tenant: &TenantAccount,
-    ) -> Result<Self, OidcError> {
+        let authentication = Self::authentication_contract(issuer, client_id, origin)?.public_view();
+        let mut transport = transport();
+        if let Some(pem) = ca_pem {
+            let roots = reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
+            let [root] = roots.try_into().map_err(|_| OidcError::Configuration)?;
+            transport = transport.tls_built_in_root_certs(false).add_root_certificate(root);
+        }
+        let http = transport.build().map_err(|_| OidcError::Configuration)?;
         let issuer = OidcIssuerUrl::parse(issuer).map_err(|_| OidcError::Configuration)?;
         let base = https_url(issuer.as_str()).ok_or(OidcError::Configuration)?;
         let mut callback = https_url(origin).ok_or(OidcError::Configuration)?;
@@ -131,11 +136,9 @@ impl Oidc {
                 .filter(|url| url.origin() == base.origin())
                 .ok_or(OidcError::Discovery)
         };
-        let authentication = Self::authentication_contract(issuer.as_str(), client.as_str(), origin)
-            .map_err(|_| OidcError::Configuration)?
-            .public_view();
         Ok(Self {
             http,
+            owner,
             issuer,
             client,
             account,
@@ -154,12 +157,15 @@ impl Oidc {
             ("client_id", self.client.as_str()),
             ("redirect_uri", self.callback.as_str()),
             ("scope", "openid"),
-            ("prompt", "select_account"),
             ("state", state),
             ("nonce", nonce),
             ("code_challenge", challenge),
             ("code_challenge_method", "S256"),
         ]);
+        // The single-owner Console lets the issuer reuse its existing SSO session.
+        if self.owner.is_none() {
+            url.query_pairs_mut().append_pair("prompt", "select_account");
+        }
         url
     }
 
@@ -211,6 +217,7 @@ impl Oidc {
         let claims: LoginClaims = serde_json::from_slice(&bytes).map_err(|_| OidcError::Rejected)?;
         let expiry = claims.deadline(self.issuer.as_str(), self.client.as_str(), nonce, SystemTime::now())?;
         if claims.sub != verified.claims().sub.as_str()
+            || self.owner.as_ref().is_some_and(|owner| owner != &verified.claims().sub)
             || i64::try_from(claims.exp).ok() != Some(verified.expires_at().unix_seconds())
         {
             return Err(OidcError::Rejected);
@@ -247,13 +254,15 @@ async fn document<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, Oid
         .ok_or(OidcError::Request)?;
     if response.status() != StatusCode::OK
         || !(ty.eq_ignore_ascii_case("application/json") || ty.eq_ignore_ascii_case("application/jwk-set+json"))
-        || response.content_length().is_some_and(|n| n > MAX_DOCUMENT_BYTES as u64)
+        || response
+            .content_length()
+            .is_some_and(|n| n > constants::MAX_DOCUMENT_BYTES as u64)
     {
         return Err(OidcError::Request);
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| OidcError::Request)? {
-        if bytes.len().saturating_add(chunk.len()) > MAX_DOCUMENT_BYTES {
+        if bytes.len().saturating_add(chunk.len()) > constants::MAX_DOCUMENT_BYTES {
             return Err(OidcError::Request);
         }
         bytes.extend_from_slice(&chunk);
@@ -303,7 +312,7 @@ impl LoginClaims {
             || !audience_matches
             || self.azp.as_deref().is_some_and(|party| party != client)
             || expiry <= now
-            || now.duration_since(issued).map_err(|_| OidcError::Rejected)? > MAX_ISSUANCE_AGE
+            || now.duration_since(issued).map_err(|_| OidcError::Rejected)? > constants::MAX_ISSUANCE_AGE
         {
             return Err(OidcError::Rejected);
         }
@@ -312,4 +321,5 @@ impl LoginClaims {
 }
 
 #[cfg(test)]
+#[path = "oidc/unit.rs"]
 mod tests;

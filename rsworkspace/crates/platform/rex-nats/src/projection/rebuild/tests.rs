@@ -173,7 +173,7 @@ fn session_created_event(session_id: &str, session_key: &str, display_name: &str
 
 async fn host_snapshot(projection: &InMemoryProjection) -> (HostSnapshot, SnapshotPage) {
     let page = projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("snapshot");
     let mut payload = page.payload.clone();

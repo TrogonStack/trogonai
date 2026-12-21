@@ -252,17 +252,58 @@ describe('sandbox create', () => {
     expect(payload).toMatchObject({ provider_pref: ['celesto'], spec: { memory_mib: memoryMib } });
   });
 
-  it('refuses Celesto as an implicit alternate provider', async () => {
-    const requested = vi.fn();
-    onRequest(gateway, 'sandbox_lease', requested);
+  it('requests a Virtax VM without networking or persistence', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'virtax-test',
+        provider: 'virtax',
+        sandbox_id: 'virtax-test',
+        evidence_subject: 'sandbox.evidence.virtax-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
 
     const exitCode = await runCli(
-      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', 'celesto', '--provider', 'local_docker']),
+      baseArgv(gateway, ['create', '--image', 'docker.io/library/busybox:1.37', '--provider', 'virtax', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['virtax'],
+      persistent: false,
+      spec: {
+        network_policy: 'deny_all',
+        retention: { monitoring: true, snapshots: false },
+        image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/busybox', tag: '1.37' } },
+      },
+    });
+  });
+
+  it('refuses open networking on Virtax before issuing a lease', async () => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'busybox', '--provider', 'virtax', '--network-policy', 'allow-all']),
     );
 
     expect(exitCode).toBe(1);
     expect(requested).not.toHaveBeenCalled();
-    expect(stderrSpy.mock.calls.flat().join('')).toContain('--provider celesto cannot be combined');
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('--provider virtax requires --network-policy deny-all');
+  });
+
+  it.each(['celesto', 'virtax'])('refuses %s as an implicit alternate provider', async (provider) => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', provider, '--provider', 'local_docker']),
+    );
+
+    expect(exitCode).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join('')).toContain(`--provider ${provider} cannot be combined`);
   });
 
   it('rejects memory that does not match a configured Celesto size', async () => {
