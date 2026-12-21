@@ -691,6 +691,7 @@ impl SandboxBackend for MockSandboxBackend {
             _ => match open.get(terminal_id.as_str()) {
                 None => TerminalResponse::Failed(TerminalError::NotFound),
                 Some(owner) if owner != lease_id => TerminalResponse::Failed(TerminalError::IdInUse),
+                Some(_) if matches!(op, TerminalOp::Attach { .. }) => TerminalResponse::Opened { terminal_id },
                 Some(_) => {
                     if op == TerminalOp::Close {
                         open.remove(terminal_id.as_str());
@@ -717,8 +718,8 @@ impl SandboxBackend for MockSandboxBackend {
         }
         locked(&self.terminal_subscriptions).push(terminal_id.as_str().to_string());
         let (completed, completion) = tokio::sync::oneshot::channel();
-        locked(&self.terminal_outputs).insert(terminal_id.as_str().to_string(), (tx.clone(), stop, completed, 1));
-        let greeting = json!({"type": "data", "seq": 0, "data": "JCA="});
+        let next = self.subscribe_output(&terminal_id, tx.clone(), stop, completed);
+        let greeting = json!({"type": "data", "seq": next-1, "data": "JCA="});
         let _ = tx.send((terminal_id.as_str().to_string(), greeting)).await;
         Ok(TerminalSubscription::new(completion))
     }

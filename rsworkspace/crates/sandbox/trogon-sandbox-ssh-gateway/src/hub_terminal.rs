@@ -15,6 +15,7 @@ pub(crate) struct HubTerminal {
     pub(crate) resize: mpsc::Sender<(TerminalDimension, TerminalDimension)>,
     /// Next output `seq`. Held across the publish so frames leave in order.
     pub(crate) seq: tokio::sync::Mutex<u64>,
+    pub(crate) replay: Mutex<trogon_sandbox_protocol::TerminalReplayRing>,
     pub(crate) stop_reader: CancellationToken,
     pub(crate) close: CancellationToken,
     /// Paces the activity signal output sends, so a terminal that only prints (a build, `tail -f`) still counts
@@ -36,6 +37,7 @@ impl HubTerminal {
             input: tokio::sync::Mutex::new(input),
             resize,
             seq: tokio::sync::Mutex::new(0),
+            replay: Mutex::new(trogon_sandbox_protocol::TerminalReplayRing::with_default_capacity()),
             stop_reader: CancellationToken::new(),
             close,
             activity: ActivitySignal::default(),
