@@ -17,13 +17,16 @@ type Kind = 'label' | 'milestone';
 const kindOf = (entry: board.IssueMetadata): Kind | undefined =>
   entry.definition.case === 'label' ? 'label' : entry.definition.case === 'milestone' ? 'milestone' : undefined;
 
+// Board stores a label color as six hex digits with no leading '#'.
+export const defaultLabelColor = '6b7280';
+
 function entryFor(kind: Kind, name: string): board.IssueMetadata {
   return create(board.IssueMetadataSchema, {
     id: newId(kind),
     name,
     definition:
       kind === 'label'
-        ? { case: 'label', value: { color: '#6b7280' } }
+        ? { case: 'label', value: { color: defaultLabelColor } }
         : { case: 'milestone', value: { closed: false } },
   });
 }
