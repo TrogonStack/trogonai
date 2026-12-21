@@ -219,9 +219,9 @@ def shared_account(environ):
             "Shared releases require TLS, a trusted CA and an operator credentials file")
     for endpoint in environ["NATS_URL"].split(","):
         url = urlsplit(endpoint)
-        require(url.scheme in ("tls", "nats") and url.hostname and url.port and url.username is None
+        require(url.scheme == "tls" and url.hostname and url.port and url.username is None
                 and not url.query and not url.fragment and not url.path,
-                "Use explicit NATS server URLs without credentials")
+                "Use tls://host:port for every NATS server without embedded credentials")
     for name in ("NATS_CREDS", "NATS_CA"):
         path = Path(environ[name])
         require(path.is_absolute() and path.is_file(), f"Set {name} to a mounted file")
