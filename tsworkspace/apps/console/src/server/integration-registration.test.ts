@@ -18,7 +18,9 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 function run(slot: string, input: unknown = null) {
-  return spawnSync(process.execPath, [join(import.meta.dirname, 'integration-registration.ts')], {
+  // Bazel's process.execPath wrapper needs environment variables this isolated child omits.
+  const node = process.env.JS_BINARY__NODE_BINARY ?? process.execPath;
+  return spawnSync(node, [join(import.meta.dirname, 'integration-registration.ts')], {
     encoding: 'utf8',
     input: JSON.stringify(input),
     env: { ...nodeLauncherEnv, HOME: home, TROGONAI_CHATGPT_SLOT: slot },

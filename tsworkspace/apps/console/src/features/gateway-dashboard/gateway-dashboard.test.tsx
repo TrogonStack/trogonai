@@ -8,7 +8,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('checks the configured listener without credentials and refreshes after startup', async () => {
+it('checks the configured listener through the signed-in Console and refreshes after startup', async () => {
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ port: 8500, status: 'unreachable' }))
@@ -22,7 +22,8 @@ it('checks the configured listener without credentials and refreshes after start
     '/__console/llm-gateway',
     expect.objectContaining({
       cache: 'no-store',
-      credentials: 'omit',
+      credentials: 'same-origin',
+      mode: 'same-origin',
       redirect: 'error',
     }),
   );

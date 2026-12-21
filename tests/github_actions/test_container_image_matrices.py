@@ -63,7 +63,7 @@ class ImageMatricesTest(unittest.TestCase):
         images = {row["service"]: row["tooling"] for row in matrices["images"]["include"]}
         amd64 = {row["service"]: row for row in matrices["binary"]["include"] if row["arch"] == "amd64"}
 
-        for service in ("trogon-sandbox-celesto-worker", "trogon-sandbox-instabox-worker"):
+        for service in ("trogon-sandbox-celesto-worker", "trogon-sandbox-instabox-worker", "trogon-sandbox-virtax-worker"):
             self.assertFalse(images[service])
             self.assertEqual(amd64[service]["binaries"], f"{service}:{service}")
         for service in ("sandbox-agent", "sandbox-browser"):

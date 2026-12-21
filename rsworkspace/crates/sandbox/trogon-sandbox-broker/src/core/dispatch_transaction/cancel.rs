@@ -117,6 +117,7 @@ impl BrokerCore {
         let payload = Bytes::from(serde_json::to_vec(&request)?);
         let timeout = match record.provider {
             ProviderKind::Celesto => trogon_sandbox_protocol::CELESTO_CLEANUP_REPLY_TIMEOUT,
+            ProviderKind::Virtax => trogon_sandbox_protocol::VIRTAX_CLEANUP_REPLY_TIMEOUT,
             _ => trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
         };
         let reply = self

@@ -1,0 +1,229 @@
+import { LogInIcon, LogOutIcon } from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+
+import { PageHeader } from '@/components/page-header';
+import { ThemeProvider } from '@/components/theme-provider';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { sessionEvents, sessionFetch, signOut } from '@/lib/console-session';
+import { rememberDashboardPath, rememberSettingsView, takeDashboardPath } from '@/lib/dashboard-return';
+
+type Session =
+  | 'checking'
+  | 'suspended'
+  | 'active'
+  | 'anonymous'
+  | 'expired'
+  | 'denied'
+  | 'unavailable'
+  | 'signing-out'
+  | 'sign-out-failed'
+  | 'signed-out';
+
+function useConsoleSession(hosted: boolean) {
+  const [session, setSession] = useState<Session>('checking');
+  const channel = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    const hide = () => flushSync(() => setSession('suspended'));
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) setSession('checking');
+    };
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', restore);
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel.current = new BroadcastChannel('trogonai-console-session');
+      channel.current.onmessage = ({ data }) => {
+        if (data === 'signed-out') setSession('signed-out');
+      };
+    }
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', restore);
+      channel.current?.close();
+      channel.current = null;
+    };
+  }, []);
+
+  const observing = session === 'checking' || session === 'active';
+  useEffect(() => {
+    if (!observing) return;
+    let request: AbortController | undefined;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      const started = performance.now();
+      try {
+        const response = await sessionFetch('/auth/session', {
+          method: 'POST',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        });
+        if (signal.aborted) return;
+        if (response.status === 403) return setSession('denied');
+        if (response.status === 401) {
+          const denied = new URLSearchParams(window.location.search).get('signin') === 'denied';
+          return setSession((current) => (current === 'active' ? 'expired' : denied ? 'denied' : 'anonymous'));
+        }
+        const ttl = response.headers.get('x-trogonai-session-seconds');
+        if (response.status !== 204 || !ttl || !/^-?\d{1,4}$/.test(ttl) || Number(ttl) > 3600)
+          return setSession('unavailable');
+        const remaining = Number(ttl) * 1000 - (performance.now() - started);
+        if (remaining <= 0) return setSession('expired');
+        if (!hosted && expiry === undefined) {
+          const destination = takeDashboardPath();
+          if (destination) {
+            setSession('suspended');
+            // The saved value can supply a route, never the scheme or host.
+            const target = new URL(window.location.origin);
+            target.pathname = destination;
+            window.location.replace(target.href);
+            return;
+          }
+        }
+        clearTimeout(expiry);
+        expiry = setTimeout(() => setSession('expired'), remaining);
+        setSession('active');
+      } catch {
+        if (!signal.aborted) setSession('unavailable');
+      }
+    };
+    void check();
+    const visible = () => {
+      if (!document.hidden) void check();
+    };
+    window.addEventListener('focus', visible);
+    document.addEventListener('visibilitychange', visible);
+    sessionEvents.addEventListener('recheck', check);
+    return () => {
+      request?.abort();
+      clearTimeout(expiry);
+      sessionEvents.removeEventListener('recheck', check);
+      window.removeEventListener('focus', visible);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [hosted, observing]);
+
+  const logout = async () => {
+    setSession('signing-out');
+    try {
+      await signOut();
+      channel.current?.postMessage('signed-out');
+      setSession('signed-out');
+    } catch {
+      setSession('sign-out-failed');
+    }
+  };
+
+  return { session, logout, retry: () => setSession('checking') };
+}
+
+const SignOutContext = createContext<(() => Promise<void>) | null>(null);
+
+export function useConsoleSignOut() {
+  return useContext(SignOutContext);
+}
+
+export function ConsoleSignOut() {
+  const logout = useConsoleSignOut();
+  if (!logout) return null;
+  return (
+    <Button type="button" variant="ghost" title="Sign out of the Console only" onClick={logout}>
+      <LogOutIcon aria-hidden="true" /> Sign out
+    </Button>
+  );
+}
+
+export function ConsoleSession({ children, hosted = false }: { children: ReactNode; hosted?: boolean }) {
+  const { session, logout, retry } = useConsoleSession(hosted);
+  if (session === 'active') return <SignOutContext value={logout}>{children}</SignOutContext>;
+
+  return (
+    <ThemeProvider>
+      <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
+        <PageHeader
+          eyebrow={hosted ? 'TrogonAI Console' : 'TrogonAI Console · Local'}
+          title={hosted ? 'Provider settings' : 'LLM Gateway'}
+          description={
+            hosted
+              ? 'Sign in to manage provider connections and project credentials.'
+              : 'Manage provider connections, worker access and request history.'
+          }
+        />
+        {session === 'checking' || session === 'suspended' || session === 'signing-out' ? (
+          <p className="text-muted-foreground text-sm" role="status">
+            {session === 'signing-out' ? 'Signing out…' : 'Checking your Console session…'}
+          </p>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>Console access</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col items-start gap-3 text-sm">
+              {session === 'unavailable' || session === 'sign-out-failed' ? (
+                <>
+                  <p role="alert" className="text-danger-ink">
+                    {session === 'unavailable'
+                      ? 'Could not verify your Console session. Try again.'
+                      : 'Could not confirm sign-out. Your Console session may still be active.'}
+                  </p>
+                  <Button type="button" variant="outline" onClick={session === 'unavailable' ? retry : logout}>
+                    {session === 'unavailable' ? 'Try again' : 'Retry sign-out'}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {session === 'denied' && (
+                    <p role="alert" className="text-danger-ink">
+                      Sign-in failed. Try again or use {hosted ? 'an' : 'a Keycloak'} account with access to this
+                      Console.
+                    </p>
+                  )}
+                  {session === 'expired' && <p role="status">Your Console session expired.</p>}
+                  {session === 'signed-out' && (
+                    <p role="status">
+                      You’re signed out of the Console. This leaves your {hosted ? 'identity provider' : 'Keycloak'}{' '}
+                      session open.
+                    </p>
+                  )}
+                  {!hosted && (
+                    <p>
+                      If you have an active Keycloak session, you can continue without signing in again. Otherwise,
+                      Keycloak will ask you to sign in.
+                    </p>
+                  )}
+                  <form
+                    className="flex flex-wrap gap-2"
+                    method="post"
+                    action="/auth/login"
+                    onSubmit={
+                      hosted
+                        ? () => rememberSettingsView(window.location.search === '?view=personal')
+                        : rememberDashboardPath
+                    }
+                  >
+                    <Button type="submit">
+                      <LogInIcon aria-hidden="true" /> {hosted ? 'Sign in' : 'Continue with Keycloak'}
+                    </Button>
+                    {!hosted && (session === 'denied' || session === 'signed-out') && (
+                      <Button type="submit" variant="outline" name="prompt" value="login">
+                        Use a different Keycloak account
+                      </Button>
+                    )}
+                  </form>
+                  {!hosted && (
+                    <p className="text-muted-foreground text-xs">
+                      Your connections stay saved and authorized workers can keep running while you’re signed out.
+                    </p>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </main>
+    </ThemeProvider>
+  );
+}
