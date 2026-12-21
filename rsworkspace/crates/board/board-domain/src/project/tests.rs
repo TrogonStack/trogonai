@@ -66,6 +66,17 @@ fn issue_status(status: IssueStatus) -> ProjectProgress {
 }
 
 #[test]
+fn project_ids_distinguish_new_ids_from_legacy_references() {
+    let current = "bpr_fedcba98765432100000000001";
+    let legacy = "bpr-00000000000000000000000001";
+    assert!(valid_new_project_id(current));
+    assert!(valid_project_id(current));
+    assert!(valid_project_id(legacy));
+    assert!(!valid_new_project_id(legacy));
+    assert!(!valid_project_id("bpr_0000000000000000000000000!"));
+}
+
+#[test]
 fn project_replay_preserves_legacy_board_references_and_checks_new_ulids() {
     let mut created = created_event();
     created.project.home_board_id = "brd-0000000000000000000000000I".into();

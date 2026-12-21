@@ -22,9 +22,24 @@ use trogon_std::post_quantum_preferred_provider;
 
 pub type BoardClient = trogonai::board::v1::BoardServiceClient<HttpClient>;
 
-/// Generate an ID for a new board.
+fn new_id(prefix: &str) -> String {
+    format!("{prefix}_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
+}
+
 pub fn new_board_id() -> String {
-    format!("brd_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
+    new_id("brd")
+}
+
+pub fn new_thread_id() -> String {
+    new_id("thr")
+}
+
+pub fn new_message_id() -> String {
+    new_id("msg")
+}
+
+pub fn new_schedule_id() -> String {
+    new_id("sch")
 }
 
 /// Connect with the host trust store. The server verifies the bearer and any requested profile.

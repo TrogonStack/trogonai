@@ -212,7 +212,7 @@ export function mountWorkflow({api, report, refresh}) {
     run(() => mutate(async () => {
       await api("/workflow/steps", "POST", {
         ifRevision:workflow.revision,
-        stepId:"wfs-" + crypto.randomUUID().replaceAll("-", ""),
+        stepId:"wfs_" + crypto.randomUUID().replaceAll("-", ""),
         name:form.elements.name.value,
         baseStatus:form.elements.baseStatus.value,
         position:Number(form.elements.position.value),

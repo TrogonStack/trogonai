@@ -596,10 +596,16 @@ pub enum ProjectError {
     Invalid(&'static str),
 }
 
+fn valid_project_suffix(id: &str) -> bool {
+    id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+pub fn valid_new_project_id(value: &str) -> bool {
+    value.strip_prefix("bpr_").is_some_and(valid_project_suffix)
+}
+
 pub fn valid_project_id(value: &str) -> bool {
-    value
-        .strip_prefix("bpr-")
-        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    valid_new_project_id(value) || value.strip_prefix("bpr-").is_some_and(valid_project_suffix)
 }
 
 fn valid_board_id(value: &str) -> bool {

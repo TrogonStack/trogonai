@@ -25,7 +25,7 @@ fn settings() -> SandboxSettings {
 
 fn thread_labelled(labels: &[(&str, &str)]) -> api::Thread {
     api::Thread {
-        thread_id: "thr-1".into(),
+        thread_id: "thr_1".into(),
         messages: vec![api::Message {
             labels: labels
                 .iter()
@@ -60,8 +60,8 @@ fn a_task_without_a_sha_label_gets_the_default_commit() {
 
 #[test]
 fn the_lease_exposes_the_agent_port_and_denies_the_network() {
-    let request = lease_request(&settings(), "board-acp-worker-thr-1-3", &thread_labelled(&[])).unwrap();
-    assert_eq!(request.idempotency_key.as_str(), "board-acp-worker-thr-1-3");
+    let request = lease_request(&settings(), "board-acp-worker-thr_1-3", &thread_labelled(&[])).unwrap();
+    assert_eq!(request.idempotency_key.as_str(), "board-acp-worker-thr_1-3");
     assert_eq!(request.provider_pref, [ProviderKind::Subprocess]);
     assert_eq!(request.ttl_seconds, 3600);
     let spec = &request.spec;
@@ -83,9 +83,9 @@ fn the_lease_exposes_the_agent_port_and_denies_the_network() {
 
 #[test]
 fn every_claim_of_a_task_names_its_lease_after_the_task() {
-    let first = lease_request(&settings(), "board-acp-worker-thr-1-1", &thread_labelled(&[])).unwrap();
-    let next = lease_request(&settings(), "board-acp-worker-thr-1-2", &thread_labelled(&[])).unwrap();
-    assert_eq!(first.name.as_ref().map(|name| name.as_str()), Some("board-task-thr-1"));
+    let first = lease_request(&settings(), "board-acp-worker-thr_1-1", &thread_labelled(&[])).unwrap();
+    let next = lease_request(&settings(), "board-acp-worker-thr_1-2", &thread_labelled(&[])).unwrap();
+    assert_eq!(first.name.as_ref().map(|name| name.as_str()), Some("board-task-thr_1"));
     assert_eq!(
         first.name, next.name,
         "the next claim would not get the lost claim's sandbox"

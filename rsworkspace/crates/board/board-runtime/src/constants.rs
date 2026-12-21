@@ -54,7 +54,7 @@ pub(crate) const INVALID_BOARD_ID: &str = concat!(
     ", such as brd_01hzx3k5m7n9p1q3r5s7t9v0w2. Board IDs are issued when a board is created, so ask whoever runs the board for yours; a guessed one never matches"
 );
 pub(crate) const INVALID_THREAD_ID: &str = concat!(
-    "invalid thread id: expected `thr-` followed by ",
+    "invalid thread id: expected `thr_` followed by ",
     ulid_form!(),
-    ", such as thr-01hzx3k5m7n9p1q3r5s7t9v0w2. ListTasks or ListThreads returns the thread IDs of a board"
+    ", such as thr_01hzx3k5m7n9p1q3r5s7t9v0w2. ListTasks or ListThreads returns the thread IDs of a board"
 );

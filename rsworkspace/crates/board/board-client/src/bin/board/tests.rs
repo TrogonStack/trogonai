@@ -22,7 +22,9 @@ fn cli_supports_scoped_handles_and_reference_entry_points() {
         Cli::try_parse_from(["board", "boards"]).unwrap().command,
         Command::Boards
     ));
-    assert!(Cli::try_parse_from(["board", "wait", "msg-anchor"]).is_ok());
+    for anchor in ["msg_anchor", "msg-anchor"] {
+        assert!(Cli::try_parse_from(["board", "wait", anchor]).is_ok());
+    }
 }
 
 #[test]
@@ -43,11 +45,26 @@ fn create_generates_an_underscore_board_id_and_reads_preserve_existing_ids() {
 }
 
 #[test]
+fn generated_write_ids_use_underscores_and_lowercase_ulids() {
+    for (id, prefix) in [
+        (write_id(None, new_thread_id, None), "thr_"),
+        (write_id(None, new_message_id, None), "msg_"),
+        (new_schedule_id(), "sch_"),
+    ] {
+        let payload = id.strip_prefix(prefix).unwrap();
+        assert_eq!(
+            payload.parse::<Ulid>().unwrap().to_string().to_ascii_lowercase(),
+            payload
+        );
+    }
+}
+
+#[test]
 fn retryable_creates_request_server_assigned_ids() {
-    assert_eq!(write_id(None, "thr", Some("post")), "");
-    assert_eq!(write_id(None, "msg", Some("reply")), "");
-    assert!(write_id(None, "thr", None).starts_with("thr-"));
-    assert_eq!(write_id(Some("chosen".into()), "thr", Some("post")), "chosen");
+    assert_eq!(write_id(None, new_thread_id, Some("post")), "");
+    assert_eq!(write_id(None, new_message_id, Some("reply")), "");
+    let existing = "thr-01hzx3k5m7n9p1q3r5s7t9v0w2";
+    assert_eq!(write_id(Some(existing.into()), new_thread_id, Some("post")), existing);
     let cli = Cli::try_parse_from(["board", "--idempotency-key", "task", "tasks", "create", "dev", "work"]).unwrap();
     let Command::Tasks { task } = cli.command else {
         panic!("expected tasks")
@@ -63,12 +80,12 @@ fn retryable_creates_request_server_assigned_ids() {
 #[test]
 fn common_task_flags_produce_a_typed_protobuf_oneof() {
     let task = TaskOp::Renew {
-        thread: "thr-1".into(),
+        thread: "thr_1".into(),
         epoch: 4,
         lease_ms: 8000,
     };
     let request = task.request("brd_1", Some("renew")).unwrap();
-    assert_eq!(request.thread_id, "thr-1");
+    assert_eq!(request.thread_id, "thr_1");
     assert_eq!(request.idempotency_key.as_deref(), Some("renew"));
     let wire = serde_json::to_value(request).unwrap();
     assert_eq!(wire["renew"]["epoch"], "4");

@@ -259,10 +259,7 @@ fn delivery(caller: &Caller, input: ConnectorReceiptInput) -> Result<(String, Co
             ConnectorDeliveryActionCase::Failed(Box::new(v1::ConnectorFailedDelivery { error })),
         ),
     };
-    ensure!(
-        crate::valid_id(&message, "thr-") || crate::valid_id(&message, "msg-"),
-        ConnectorDeliveryError::Invalid
-    );
+    ensure!(crate::valid_message_id(&message), ConnectorDeliveryError::Invalid);
     Ok((
         message,
         delivery_from(owner(caller)?.clone(), target.try_into()?, action)?,
@@ -381,7 +378,7 @@ impl Store {
         };
         let root = match &claimed {
             Some(root) => root.clone(),
-            None => crate::connector_identity::root_id(caller, external_thread)?,
+            None => crate::connector_identity::root_id(board, caller, external_thread)?,
         };
         let state = Box::pin(self.thread_state(board, &root)).await?;
         let Some(primary) = state.root() else {
@@ -454,10 +451,7 @@ impl Store {
         id: &str,
     ) -> Result<(String, ThreadState, ChannelPath, Vec<SyncedKey>)> {
         owner(caller)?;
-        ensure!(
-            crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
-            ConnectorDeliveryError::Invalid
-        );
+        ensure!(crate::valid_message_id(id), ConnectorDeliveryError::Invalid);
         let root = Box::pin(self.resolve_thread_id(board, &caller.access, id)).await?;
         let state = self.read_thread(board, caller, &root).await?;
         ensure!(

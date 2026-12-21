@@ -102,8 +102,30 @@ pub fn board_id(value: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn valid_thread_id(id: &str) -> bool {
+    valid_id(id, "thr_") || valid_id(id, "thr-")
+}
+
+pub fn valid_reply_id(id: &str) -> bool {
+    valid_id(id, "msg_") || valid_id(id, "msg-")
+}
+
+/// A thread's first message shares its thread ID.
+pub fn valid_message_id(id: &str) -> bool {
+    valid_thread_id(id) || valid_reply_id(id)
+}
+
+pub fn valid_schedule_id(id: &str) -> bool {
+    valid_id(id, "sch_") || valid_id(id, "sch-")
+}
+
+/// Retries must derive the same IDs as the original writes on legacy boards.
+pub(crate) fn replay_id_separator(board: &str) -> char {
+    if board.starts_with("brd-") { '-' } else { '_' }
+}
+
 pub(crate) fn thread_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "thr-"), InvalidRequest(constants::INVALID_THREAD_ID));
+    ensure!(valid_thread_id(value), InvalidRequest(constants::INVALID_THREAD_ID));
     Ok(())
 }
 
@@ -172,17 +194,15 @@ impl StreamSubjectResolver<str> for Resolver {
         id: &str,
     ) -> Result<SubjectState, ResolveError> {
         let valid = match self.family {
-            Family::Artifacts | Family::TransferArtifacts => {
-                id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-"))
-            }
+            Family::Artifacts | Family::TransferArtifacts => id.strip_prefix("artifacts-").is_some_and(valid_thread_id),
             Family::Board => id == self.board,
             Family::TransferContent
             | Family::Thread
             | Family::TransferThread
             | Family::IssueHome
-            | Family::IssueOwner => valid_id(id, "thr-"),
+            | Family::IssueOwner => valid_thread_id(id),
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-            Family::Schedule => valid_id(id, "sch-"),
+            Family::Schedule => valid_schedule_id(id),
             Family::Issues => id == "issues",
             Family::TaskClaim | Family::TaskPlan => {
                 id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

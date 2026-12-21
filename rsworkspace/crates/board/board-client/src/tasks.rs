@@ -396,9 +396,8 @@ pub async fn hold<T>(
 
 /// Post `text` as a reply on the task's thread.
 pub async fn reply(client: &BoardClient, board: &str, task: &HeldTask, text: &str) -> Result<()> {
-    let message_id = format!("msg-{}", ulid::Ulid::generate().to_string().to_lowercase());
     let reply = api::Reply {
-        message_id,
+        message_id: crate::new_message_id(),
         content: api::Content {
             markdown: text.into(),
             ..Default::default()

@@ -21,15 +21,15 @@ The MCP host starts `board-mcp` and passes these environment variables.
 ## Identifiers
 
 A new board ID is `brd_` followed by 26 lowercase ULID characters, such as
-`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. For an existing board, use its ID exactly as issued,
-including the original `brd-` prefix if present.
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. Use existing IDs exactly as issued, including
+the original hyphen if present.
 
-A thread ID, which names a task or an issue, is
-`thr-` followed by the same 26 characters. The characters are lowercase
-Crockford base32 (no `i`, `l`, `o` or `u`) and the first is `0` to `7`. A
-caller chooses the board ID when it creates the board
-(`board_mutate_board` with `createName`); the gateway chooses thread IDs, and
-`board_list_tasks` and `board_list_threads` return them.
+New threads, tasks and issues use `thr_` followed by 26 ULID characters.
+The first message uses its thread ID. Replies use `msg_` followed by 26 ULID
+characters. The characters are lowercase
+Crockford base32 (no `i`, `l`, `o` or `u`) and the first is `0` to `7`.
+Supply a board ID when calling `board_mutate_board` with `createName`.
+Use `board_list_tasks` or `board_list_threads` to find thread IDs.
 
 ## Try it against a local gateway
 

@@ -80,7 +80,7 @@ impl Store {
         let thread = match &input.target {
             ConnectorTargetInput::Message(id) => {
                 ensure!(
-                    crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
+                    crate::valid_message_id(id),
                     crate::InvalidRequest("invalid connector message")
                 );
                 match Box::pin(self.resolve_thread_id(board, &caller.access, id)).await {
@@ -93,8 +93,7 @@ impl Store {
             }
             ConnectorTargetInput::NativeMessage { thread, message } => {
                 ensure!(
-                    crate::valid_id(thread, "thr-")
-                        && (crate::valid_id(message, "thr-") || crate::valid_id(message, "msg-")),
+                    crate::valid_thread_id(thread) && crate::valid_message_id(message),
                     crate::InvalidRequest("invalid connector message")
                 );
                 confirmed = Some((*message).to_owned());
@@ -118,7 +117,7 @@ impl Store {
                 } else if let Some(native) = self.connector_claimed_thread(board, caller, input.key, thread).await? {
                     native
                 } else {
-                    crate::connector_identity::root_id(caller, thread)?
+                    crate::connector_identity::root_id(board, caller, thread)?
                 }
             }
             ConnectorTargetInput::RootOrigin(thread) => {
@@ -132,7 +131,7 @@ impl Store {
                     confirmed = Some(native.clone());
                     native
                 } else {
-                    crate::connector_identity::root_id(caller, thread)?
+                    crate::connector_identity::root_id(board, caller, thread)?
                 }
             }
         };

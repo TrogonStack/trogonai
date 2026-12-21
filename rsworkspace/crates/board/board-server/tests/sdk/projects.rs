@@ -122,7 +122,7 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
     let owner = fixture.owner()?;
     let home = fixture.home.clone();
     let create: api::CreateBoardProjectRequest = from_value(json!({
-        "boardId":home,"projectId":format!("bpr-{}",Ulid::generate().to_string().to_lowercase()),
+        "boardId":home,"projectId":format!("bpr_{}",Ulid::generate().to_string().to_lowercase()),
         "name":"Billing reliability","leadId":"owner","outcome":"No missed invoices",
         "startDate":"2026-01-01","targetDate":"2026-04-01"
     }))?;

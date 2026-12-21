@@ -10,7 +10,7 @@ use board_domain::{
 use board_runtime::{Store, access::Caller, schedules::Schedules};
 
 const BOARD: &str = "brd_01jd0000000000000000000a01";
-const SCHEDULE: &str = "sch-01jd0000000000000000000a02";
+const SCHEDULE: &str = "sch_01jd0000000000000000000a02";
 
 fn caller() -> Caller {
     Caller {
@@ -63,6 +63,10 @@ async fn resubmitting_an_attached_schedule_reuses_the_stored_definition() -> any
         labels: Labels::new(),
     };
     let schedules = Box::pin(Schedules::open(&store)).await?;
+
+    let legacy = SCHEDULE.replacen("sch_", "sch-", 1);
+    let error = schedules.create(BOARD, &legacy, &who, spec.clone()).await.unwrap_err();
+    assert!(error.is::<board_runtime::InvalidRequest>());
 
     schedules
         .create_with_attachments(BOARD, SCHEDULE, &who, spec.clone(), vec![attachment.id.clone()])

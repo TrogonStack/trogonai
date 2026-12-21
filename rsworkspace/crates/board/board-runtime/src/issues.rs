@@ -1021,7 +1021,7 @@ fn new_issue_id() -> String {
     if let Ok(root) = admission::TEST_ROOT.try_with(Clone::clone) {
         return root;
     }
-    let mut id = format!("thr-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
+    let mut id = format!("thr_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     id.replace_range(14..17, "brd");
     id
 }

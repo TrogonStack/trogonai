@@ -3800,7 +3800,7 @@ paths:
                     - string
                     - "null"
                   title: project_id
-                  description: Supply a stable bpr- identifier when retrying a creation.
+                  description: Supply a stable bpr_ identifier when retrying a creation.
                 name:
                   type: string
                   title: name
@@ -7691,7 +7691,7 @@ components:
             - string
             - "null"
           title: project_id
-          description: Supply a stable bpr- identifier when retrying a creation.
+          description: Supply a stable bpr_ identifier when retrying a creation.
         name:
           type: string
           title: name

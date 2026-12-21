@@ -12,7 +12,7 @@ use board_runtime::projects::{MembershipRequest, NewHealthUpdate, NewProject};
 
 const A: &str = "brd_0000000000000000000000000a";
 const B: &str = "brd_0000000000000000000000000b";
-const PROJECT: &str = "bpr-00000000000000000000000001";
+const PROJECT: &str = "bpr_00000000000000000000000001";
 
 #[derive(Clone)]
 struct Credentials(Caller);

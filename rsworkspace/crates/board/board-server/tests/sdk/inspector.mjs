@@ -74,7 +74,7 @@ async function verify() {
     assert.equal(await firstReply.getByRole("button", {name: "Thumbs up, 1 reaction"}).count(), 0);
 
     const permalink = page.url();
-    assert.match(permalink, /[?&]thread=thr-/);
+    assert.match(permalink, /[?&]thread=thr_/);
     assert.ok(!permalink.includes(process.env.BOARD_TOKEN));
 
     await page.getByLabel("Channel", {exact: true}).fill("operations");

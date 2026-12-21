@@ -1930,7 +1930,7 @@ function scheduleId() {
     encoded = alphabet[Number(value & 31n)] + encoded;
     value >>= 5n;
   }
-  return "sch-" + encoded;
+  return "sch_" + encoded;
 }
 
 function renderSchedules() {

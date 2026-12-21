@@ -328,7 +328,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     let replay = grpc.write_message(post).await.unwrap().into_owned();
     assert_eq!(original, replay);
     let thread = original.thread_id.clone();
-    assert!(thread.starts_with("thr-"));
+    assert!(thread.starts_with("thr_"));
     assert!(!original.cursor.is_empty());
     let nats = broker.jetstream().await.client();
     let _micro = handler.micro(&nats).await.unwrap();
@@ -424,7 +424,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
 }
 
 async fn assert_rest_schedule_cancel(client: &board_client::BoardClient, endpoint: &str, bearer: &str, board: &str) {
-    let id = format!("sch-{}", Ulid::generate().to_string().to_lowercase());
+    let id = format!("sch_{}", Ulid::generate().to_string().to_lowercase());
     let due = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -548,7 +548,7 @@ async fn assert_schema_and_rest(
         ids.push(resp.json::<api::WriteResponse>().await.unwrap());
     }
     assert_eq!(ids[0], ids[1]);
-    assert!(ids[0].thread_id.starts_with("thr-"));
+    assert!(ids[0].thread_id.starts_with("thr_"));
     let thread = &ids[0].thread_id;
     let reply = api::WriteMessageRequest {
         board_id: board.into(),
@@ -569,7 +569,7 @@ async fn assert_schema_and_rest(
     let created = client.write_message(reply.clone()).await.unwrap().into_owned();
     let repeated = grpc.write_message(reply).await.unwrap().into_owned();
     assert_eq!(created, repeated);
-    assert!(created.message_id.starts_with("msg-"));
+    assert!(created.message_id.starts_with("msg_"));
     let nested = client
         .write_message(api::WriteMessageRequest {
             board_id: board.into(),

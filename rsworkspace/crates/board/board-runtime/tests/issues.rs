@@ -77,6 +77,8 @@ async fn issue_lifecycle_is_guarded_replayable_and_shares_a_conversation() {
         store.create_issue(BOARD, &who, draft.clone(), Some("submit"))
     );
     let issue = a.unwrap();
+    assert!(issue.id.starts_with("thr_"));
+    assert_eq!(issue.id.get(14..17), Some("brd"));
     assert_eq!(issue, b.unwrap());
     assert_eq!((issue.number, issue.revision), (1, 1));
     assert_eq!(store.get_issue(BOARD, &who, "1").await.unwrap(), issue);

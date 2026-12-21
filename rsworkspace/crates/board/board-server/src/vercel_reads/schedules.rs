@@ -127,7 +127,7 @@ pub(super) async fn create(
     let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
-    let id = format!("sch-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let id = format!("sch_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let result = scheduler
         .create_vercel(
             &reads.board,
@@ -240,7 +240,14 @@ pub(super) async fn cancel(
         .or_else(|| id.strip_prefix("sch-"))
         .ok_or(MISSING)?;
     let native = Ulid::from_string(suffix).map_err(|_| MISSING)?;
-    let id = format!("sch-{}", native.to_string().to_ascii_lowercase());
+    let suffix = native.to_string().to_ascii_lowercase();
+    let current = format!("sch_{suffix}");
+    let legacy = format!("sch-{suffix}");
+    let (current_record, legacy_record) = tokio::join!(
+        Box::pin(Schedules::created_at(&reads.gateway.store, &reads.board, &current)),
+        Box::pin(Schedules::created_at(&reads.gateway.store, &reads.board, &legacy)),
+    );
+    let id = cancellation_id(current_record.map(|_| current), legacy_record.map(|_| legacy))?;
     let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
@@ -254,6 +261,18 @@ pub(super) async fn cancel(
         schedule: view(&reads, &schedule).await?,
         canceled,
     })?))
+}
+
+// Both native formats have the same Vercel wire ID. Never cancel an ambiguous target.
+fn cancellation_id(current: anyhow::Result<String>, legacy: anyhow::Result<String>) -> Result<String, ReadError> {
+    fn present(record: anyhow::Result<String>) -> Result<Option<String>, ReadError> {
+        match record {
+            Ok(id) => Ok(Some(id)),
+            Err(error) if matches!(error.downcast_ref::<ScheduleError>(), Some(ScheduleError::Missing)) => Ok(None),
+            Err(error) => Err(schedule_error(error)),
+        }
+    }
+    present(current)?.xor(present(legacy)?).ok_or(MISSING)
 }
 
 pub(super) async fn pending_for_thread(
@@ -469,3 +488,6 @@ fn schedule_error(error: anyhow::Error) -> ReadError {
     }
     write_error(error)
 }
+
+#[cfg(test)]
+mod tests;

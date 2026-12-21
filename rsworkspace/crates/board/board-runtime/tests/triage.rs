@@ -189,6 +189,7 @@ async fn intake_dedupes_submission_identity_routes_and_never_enqueues_a_worker()
     assert_eq!(first.issue, replay.issue);
     assert_eq!(first.triage_entry, replay.triage_entry);
     let entry = first.triage_entry.unwrap();
+    assert!(entry.id.starts_with("tre_"));
     assert_eq!(entry.rule_id.as_deref(), Some("billing"));
     assert_eq!(entry.requested_reviewer.as_deref(), Some("billing"));
     assert_eq!(entry.reviewer.as_deref(), Some("billing"));

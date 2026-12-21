@@ -68,7 +68,7 @@ export function mountProjects({api, element, report, statuses, board, openMember
   }
 
   function plan(project) {
-    const id = project?.id || "bpr-" + identifier();
+    const id = project?.id || "bpr_" + identifier();
     return form(project ? "Save plan" : "Create project", [
       field("Project name", "name", project?.name),
       field("Lead ID", "leadId", project?.leadId),

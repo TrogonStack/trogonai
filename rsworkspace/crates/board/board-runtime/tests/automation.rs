@@ -27,7 +27,7 @@ use trogon_decider_nats::TROGON_EVENT_TYPE;
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
 const THREAD: &str = "thr-01jd0000000000000000000001";
-const SCH: &str = "sch-01jd0000000000000000000002";
+const SCH: &str = "sch_01jd0000000000000000000002";
 const DLQ_STREAM: &str = "BOARD_WATCHER_DLQ";
 const DLQ_SUBJECT: &str = "trogonai.board.v1.watchers.dlq.hook";
 const REACTOR_STREAM: &str = "BOARD_REACTORS";
@@ -134,7 +134,7 @@ async fn schedules_preserve_actor_bound_recurrence_and_stop_on_permission_loss()
         .unwrap();
     assert_eq!(posts.len(), 2);
     assert!(posts.iter().all(|event| event.actor.as_deref() == Some("ada+ops")));
-    let revoked = "sch-01jd0000000000000000000003";
+    let revoked = "sch_01jd0000000000000000000003";
     restarted.create(BOARD, revoked, &who, spec).await.unwrap();
     let mut denied = who.clone();
     denied.access.role_cap.remove(&Permission::Post);

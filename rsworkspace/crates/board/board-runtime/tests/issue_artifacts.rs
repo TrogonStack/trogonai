@@ -100,6 +100,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     }
     let (page, next) = store.list_issue_artifacts(BOARD, &owner, id, 0, 2).await.unwrap();
     assert_eq!(page.iter().map(|a| a.number).collect::<Vec<_>>(), [1, 2]);
+    assert!(page.iter().all(|artifact| artifact.id.starts_with("art_")));
     let (page, next) = store
         .list_issue_artifacts(BOARD, &owner, id, next.unwrap(), 2)
         .await

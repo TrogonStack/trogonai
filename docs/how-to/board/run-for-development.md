@@ -63,15 +63,29 @@ For an MCP client, see the [`board-mcp` README](https://github.com/TrogonStack/t
 
 ## Identifiers
 
-A new board ID is `brd_` followed by 26 lowercase ULID characters, such as
-`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`. For an existing board, use its ID exactly as issued,
-including the original `brd-` prefix if present.
+Board uses these prefixes for new IDs. For example, a board ID looks like
+`brd_01hzx3k5m7n9p1q3r5s7t9v0w2`.
+Use existing IDs exactly as issued, including their original hyphen if present.
 
-A thread ID, which is also a task or issue
-ID, is `thr-` followed by the same 26 characters, such as
-`thr-01hzx3k5m7n9p1q3r5s7t9v0w2`. The characters are Crockford base32 in lowercase
-(`0123456789abcdefghjkmnpqrstvwxyz`, no `i`, `l`, `o` or `u`), and the first
-is `0` to `7`. The gateway chooses the thread ID when it creates the thread;
-list threads or tasks (`board_list_threads`, `board_list_tasks`) to find one.
-A caller picks the board ID when it creates the board, and the gateway rejects
-any other shape.
+| Object | Prefix |
+| --- | --- |
+| Board | `brd_` |
+| Thread, task or issue | `thr_` |
+| Reply | `msg_` |
+| Schedule | `sch_` |
+| Board project | `bpr_` |
+| Artifact | `art_` |
+| Custom workflow step | `wfs_` |
+| Triage entry | `tre_` |
+
+A thread's first message has the thread ID. You can also look up an issue by
+its number within the board, such as `42` or `#42`. Built-in workflow steps keep
+their original names. Connector imports and schedule deliveries can reproduce
+older hyphenated IDs when replaying work.
+
+Board, thread, reply and schedule IDs have a 26-character ULID after the prefix.
+The ULID uses lowercase Crockford base32
+(`0123456789abcdefghjkmnpqrstvwxyz`, no `i`, `l`, `o` or `u`). Its first
+character is `0` to `7`. The CLI generates a board ID when you create a board
+without supplying one. Use `board_list_threads` or `board_list_tasks` to find
+the thread ID for a task or issue.

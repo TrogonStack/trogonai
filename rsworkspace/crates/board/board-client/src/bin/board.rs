@@ -8,8 +8,8 @@ mod views;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use board_client::label_map;
 use board_client::trogonai::board::v1::{change_task_request::Action, *};
+use board_client::{label_map, new_message_id, new_schedule_id, new_thread_id};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;
 use serde::Serialize;
@@ -494,11 +494,8 @@ enum TaskOp {
     },
 }
 
-fn new_id(prefix: &str) -> String {
-    format!("{prefix}-{}", Ulid::generate().to_string().to_ascii_lowercase())
-}
-fn write_id(id: Option<String>, prefix: &str, key: Option<&str>) -> String {
-    id.unwrap_or_else(|| if key.is_some() { String::new() } else { new_id(prefix) })
+fn write_id(id: Option<String>, generate: fn() -> String, key: Option<&str>) -> String {
+    id.unwrap_or_else(|| if key.is_some() { String::new() } else { generate() })
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -526,7 +523,7 @@ impl TaskOp {
                 needs,
                 draft,
             } => (
-                write_id(id, "thr", key),
+                write_id(id, new_thread_id, key),
                 CreateTask {
                     post: buffa::MessageField::some(draft.post(&channel)?),
                     needs,
@@ -792,7 +789,7 @@ async fn main() -> Result<()> {
             };
             let p = CreateScheduleRequest {
                 board_id: board,
-                schedule_id: id.unwrap_or_else(|| new_id("sch")),
+                schedule_id: id.unwrap_or_else(new_schedule_id),
                 spec: buffa::MessageField::some(spec),
                 ..Default::default()
             };
@@ -1121,7 +1118,9 @@ async fn main() -> Result<()> {
         }
         other => {
             let (thread_id, action) = match other {
-                Command::Post { channel, id, draft } => (write_id(id, "thr", key), draft.post(&channel)?.into()),
+                Command::Post { channel, id, draft } => {
+                    (write_id(id, new_thread_id, key), draft.post(&channel)?.into())
+                }
                 Command::Reply {
                     thread,
                     id,
@@ -1130,7 +1129,7 @@ async fn main() -> Result<()> {
                 } => (
                     thread,
                     Reply {
-                        message_id: write_id(id, "msg", key),
+                        message_id: write_id(id, new_message_id, key),
                         after_message_id: after,
                         content: buffa::MessageField::some(draft.content()?),
                         labels: label_map(&draft.labels)?.into_iter().collect(),

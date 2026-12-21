@@ -68,7 +68,6 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         .create_board_workflow_step(api::CreateBoardWorkflowStepRequest {
             board_id: board.clone(),
             if_revision: 1,
-            step_id: "wfs-api-implementing".into(),
             name: "Implementing".into(),
             base_status: api::IssueStatus::InProgress.into(),
             position: Some(4),
@@ -78,6 +77,13 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         .await?
         .into_owned();
     assert_eq!(workflow.revision, 2);
+    let generated = &workflow
+        .steps
+        .iter()
+        .find(|step| step.name == "Implementing")
+        .unwrap()
+        .id;
+    assert!(generated.starts_with("wfs_"));
     assert_eq!(
         owner
             .create_board_workflow_step(api::CreateBoardWorkflowStepRequest {
@@ -194,11 +200,7 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
             && column.issues.iter().any(|issue| issue.id == moved.id)
     }));
     assert!(filtered.workflow_columns.iter().any(|column| {
-        column
-            .step
-            .as_option()
-            .is_some_and(|step| step.id == "wfs-api-implementing")
-            && column.issues.is_empty()
+        column.step.as_option().is_some_and(|step| &step.id == generated) && column.issues.is_empty()
     }));
     server.abort();
     Ok(())

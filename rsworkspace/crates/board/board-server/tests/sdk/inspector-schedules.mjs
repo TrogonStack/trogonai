@@ -51,7 +51,7 @@ async function verify() {
     let loseAcknowledgement = true;
     await page.route("**/schedules/*", async route => {
       const request = route.request();
-      if (request.method() !== "POST" || !/\/schedules\/sch-[^/:]+$/.test(new URL(request.url()).pathname)) {
+      if (request.method() !== "POST" || !/\/schedules\/sch_[^/:]+$/.test(new URL(request.url()).pathname)) {
         await route.continue();
         return;
       }
@@ -120,7 +120,7 @@ async function verify() {
       if (target === "reply" && mode === "repeat") {
         await form.getByLabel("Attach files", {exact: true}).setInputFiles(replyFile);
       }
-      const creation = page.waitForResponse(response => response.request().method() === "POST" && /\/schedules\/sch-[^/:]+$/.test(new URL(response.url()).pathname));
+      const creation = page.waitForResponse(response => response.request().method() === "POST" && /\/schedules\/sch_[^/:]+$/.test(new URL(response.url()).pathname));
       await form.getByRole("button", {name: target === "root" ? "Schedule message" : "Schedule reply", exact: true}).click();
       assert.equal((await creation).status(), 200);
       await schedules.getByText(text, {exact: true}).waitFor();
@@ -161,7 +161,7 @@ async function verify() {
     await denied.getByLabel("Reply", {exact: true}).fill("A refused schedule keeps its draft.");
     await denied.getByLabel("Reply delivery", {exact: true}).selectOption("once");
     await denied.getByLabel("Send at", {exact: true}).fill(at.value);
-    const rejection = observer.waitForResponse(response => response.request().method() === "POST" && /\/schedules\/sch-[^/:]+$/.test(new URL(response.url()).pathname));
+    const rejection = observer.waitForResponse(response => response.request().method() === "POST" && /\/schedules\/sch_[^/:]+$/.test(new URL(response.url()).pathname));
     await denied.getByRole("button", {name: "Schedule reply", exact: true}).click();
     assert.equal((await rejection).status(), 403);
     await observer.locator("#workspace:not([aria-busy])").waitFor();

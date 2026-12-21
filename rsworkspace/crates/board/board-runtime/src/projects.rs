@@ -269,7 +269,7 @@ impl Store {
                 );
                 id
             }
-            None => format!("bpr-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+            None => format!("bpr_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
         };
         let create = CreateProject {
             home_board_id: request.home_board_id,
@@ -289,6 +289,10 @@ impl Store {
             ensure!(same, ProjectError::AlreadyExists);
             return self.get_project(callers, viewer, &id).await;
         }
+        ensure!(
+            board_domain::project::valid_new_project_id(&id),
+            ProjectError::Invalid("project id")
+        );
         let command = ProjectCommand {
             tenant_id: self.tenant_id().to_owned(),
             project_id: id.clone(),

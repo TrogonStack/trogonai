@@ -455,7 +455,7 @@ async fn after_position(
     let Some(after) = after else {
         return Ok(0);
     };
-    if after.starts_with("thr-") || after.starts_with("msg-") {
+    if board_runtime::valid_message_id(after) {
         let (_, history) = Box::pin(resolve(reads, caller, after)).await?;
         if let Some(scope) = scope {
             scope.for_read(caller, &channel_of(&history.state)?)?;

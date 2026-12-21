@@ -34,7 +34,7 @@ use crate::{
     watchers::{DeliveryOutcome, Egress, Watchers, delivery_id},
 };
 
-const SCH: &str = "sch-01jd0000000000000000000002";
+const SCH: &str = "sch_01jd0000000000000000000002";
 const THREAD: &str = "thr-01jd0000000000000000000001";
 const TARGET: &str = "board.watchers.targets.reactors";
 /// How long a send counter waits for one more send before it concludes there are no more.

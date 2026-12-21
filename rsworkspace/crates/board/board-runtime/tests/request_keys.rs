@@ -86,6 +86,7 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
     );
     let one = one.unwrap();
     let two = two.unwrap();
+    assert!(one.thread_id.starts_with("thr_"));
     assert_eq!((&one.thread_id, &one.cursor), (&two.thread_id, &two.cursor));
     let conflict = store
         .write_message(BOARD, &owner, "", key("auto"), post("different"))
@@ -106,7 +107,14 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
     );
     let r1 = r1.unwrap();
     let r2 = r2.unwrap();
-    assert!(r1.message_id.starts_with("msg-"));
+    assert!(r1.message_id.starts_with("msg_"));
+    assert_eq!(
+        store
+            .resolve_thread_id(BOARD, &owner.access, &r1.message_id)
+            .await
+            .unwrap(),
+        one.thread_id
+    );
     assert_eq!((&r1.message_id, &r1.cursor), (&r2.message_id, &r2.cursor));
     let task = ThreadAction::CreateTask {
         channel: "dev".into(),
@@ -119,6 +127,7 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
         .write_message(BOARD, &owner, "", key("task"), task.clone())
         .await
         .unwrap();
+    assert!(first.thread_id.starts_with("thr_"));
     // Admit only the request binding, reject the thread append after it, then reconnect a fresh writer.
     let info = js
         .get_stream("BOARD_EVENTS")

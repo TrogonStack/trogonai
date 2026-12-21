@@ -15,7 +15,7 @@ use crate::{
     access::Caller,
     connector_claims::commit_pause_test_hook,
     connector_delivery::ConnectorDeliveryError,
-    connector_identity::imported_reply_id,
+    connector_identity::{imported_reply_id, root_id},
     connector_import::ConnectorPostInput,
     lookup_index::connector_locations::Location,
     pull_watchers::SyncRegistration,
@@ -166,6 +166,19 @@ async fn copies_of(store: &Store, root: &str, message: &str) -> Result<usize> {
         .count())
 }
 
+#[test]
+fn legacy_connector_retries_rebuild_the_original_thread_and_message_ids() -> Result<()> {
+    let board = "brd-01jd0000000000000000000000";
+    let connector = caller(Principal::Workload("connector".to_owned().try_into()?));
+    let root = root_id(board, &connector, EXTERNAL_THREAD)?;
+    assert_eq!(root, "thr-6z3d5a0vhehmqk6d5a9pej6vtq");
+    assert_eq!(
+        imported_reply_id(board, &connector, &root, EXTERNAL_THREAD, EXTERNAL_REPLY)?,
+        "msg-6evc3kwhx1mqhsb280k3nznpxc"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> Result<()> {
     let (_server, store, connector, channel) = started().await?;
@@ -177,6 +190,7 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
     .await?
     .thread_id;
 
+    assert!(root.starts_with("thr_"));
     append_fault_test_hook::set(Some(root.clone()));
     let _disarm = Disarm;
     let interrupted = Box::pin(store.import_connector_reply(
@@ -202,6 +216,7 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
         input(&channel, None, EXTERNAL_THREAD, EXTERNAL_REPLY),
     ))
     .await?;
+    assert!(retried.message_id.starts_with("msg_"));
     assert_eq!(
         claimed,
         format!("{root}/{}", retried.message_id),
@@ -359,7 +374,7 @@ async fn a_reply_refused_by_its_own_landed_retry_keeps_the_location() -> Result<
     ))
     .await?
     .thread_id;
-    let reply_id = imported_reply_id(&connector, &root, RETRY_THREAD, external)?;
+    let reply_id = imported_reply_id(BOARD, &connector, &root, RETRY_THREAD, external)?;
 
     // A retry of the same import finds the paused attempt's reservation held and lands first, so the
     // paused attempt is refused on its retry. The landed retry still relies on the reservation.
@@ -424,7 +439,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_its_message_id() -
     ))
     .await?;
     let root = receipt.thread_id;
-    let reply_id = imported_reply_id(&connector, &root, RELEASE_THREAD, external)?;
+    let reply_id = imported_reply_id(BOARD, &connector, &root, RELEASE_THREAD, external)?;
 
     // The first attempt reserves the reply's message id, then a native reply moves the root past the
     // import's anchor, so the retry is refused before it appends.
@@ -474,7 +489,7 @@ async fn another_pending_import_keeps_its_shared_message_id() -> Result<()> {
     ))
     .await?;
     let root = receipt.thread_id;
-    let reply_id = imported_reply_id(&connector, &root, SHARED_THREAD, external)?;
+    let reply_id = imported_reply_id(BOARD, &connector, &root, SHARED_THREAD, external)?;
 
     // The anchored import reserves the reply's message id and waits before its append.
     let first = commit_pause_test_hook::arm(&root);

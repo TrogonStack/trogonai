@@ -315,7 +315,7 @@ impl Store {
         external: &str,
         root: &str,
     ) -> Result<()> {
-        let deterministic = crate::connector_identity::root_id(caller, external)?;
+        let deterministic = crate::connector_identity::root_id(board, caller, external)?;
         let adapter = self.aggregate(board, Family::Thread)?;
         match adapter
             .0
