@@ -83,3 +83,8 @@ describe('presentation', () => {
     expect(optionsOf(undefined).showLabels).toBe(true);
   });
 });
+
+it('groups issues by type with untyped issues last', () => {
+  const lanes = groupLanes([issue(1n, 'Unsorted'), issue(2n, 'Crash', { issueType: 'Bug' })], { kind: 'issueType' });
+  expect(lanes.map((lane) => lane.issues.map((item) => item.title))).toEqual([['Crash'], ['Unsorted']]);
+});

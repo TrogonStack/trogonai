@@ -1,4 +1,4 @@
-import { create, fromJson, type JsonValue } from '@bufbuild/protobuf';
+import { create, fromJson, type JsonObject, type JsonValue } from '@bufbuild/protobuf';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
@@ -222,4 +222,140 @@ describe('form answers', () => {
     expect(uploadProblem([{ size: 200 * 1024 }, { size: 200 * 1024 }, { size: 200 * 1024 }])).toMatch(/512 KiB/);
     expect(uploadProblem([{ size: 1 }])).toBeUndefined();
   });
+});
+
+const report: JsonObject & { id: string } = {
+  id: 'browser-report',
+  name: 'Report',
+  channel: 'eng',
+  labels: ['Billing'],
+  triage: { enabled: true, rules: [{ id: 'billing', label: 'Billing', reviewer: 'owner' }] },
+  defaultTitle: 'Filed from form',
+  elements: [
+    { instructions: 'Include a reproduction.' },
+    { question: { id: 'summary', label: 'Summary', text: {} } },
+    { question: { id: 'details', label: 'Report details', required: true, textarea: {} } },
+    { question: { id: 'audience', label: 'Audience', select: { values: ['engineering', 'support'] } } },
+    { question: { id: 'files', label: 'Supporting files', required: true, upload: {} } },
+    {
+      question: {
+        id: 'checks',
+        label: 'Checks',
+        multiSelect: { options: ['reproduced', 'verified'], requiredOptions: ['verified'] },
+      },
+    },
+  ],
+};
+const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }));
+const reportForm = fromJson(board.IssueFormDefinitionSchema, { ...report, revision: '6' });
+
+it('publishes JSON, edits the listed form and confirms removal at the latest revision', async () => {
+  let forms: board.IssueFormDefinition[] = [];
+  const saveIssueForm = vi.fn(async (request: board.SaveIssueFormRequest) => {
+    forms = [create(board.IssueFormDefinitionSchema, { ...request.form!, revision: request.ifRevision + 1n })];
+    return forms[0];
+  });
+  const deleteIssueForm = vi.fn(async () => {
+    forms = [];
+  });
+  renderWithClient(<FormsDialog boardId="brd" open onOpenChange={vi.fn()} onCreated={vi.fn()} />, {
+    listIssueForms: async () => ({ forms }),
+    saveIssueForm,
+    deleteIssueForm,
+  });
+  expect(await screen.findByText('No issue forms are available on this board.')).toBeVisible();
+  await click('Publish new form');
+  await userEvent.type(screen.getByLabelText('Form ID'), report.id);
+  const source = screen.getByLabelText('Form definition (JSON)');
+  fireEvent.change(source, { target: { value: '{' } });
+  await click('Publish form');
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(saveIssueForm).not.toHaveBeenCalled();
+  fireEvent.change(source, { target: { value: JSON.stringify(report) } });
+  await click('Publish form');
+  await click('Edit Report');
+  expect(saveIssueForm.mock.calls[0]![0]).toMatchObject({
+    boardId: 'brd',
+    id: report.id,
+    ifRevision: 0n,
+    form: {
+      channel: 'eng',
+      triage: { enabled: true, rules: [{ id: 'billing', label: 'Billing', reviewer: 'owner' }] },
+    },
+  });
+  expect(screen.getByLabelText('Form ID')).toHaveValue(report.id);
+  const edit = screen.getByLabelText<HTMLTextAreaElement>('Form definition (JSON)');
+  expect(JSON.parse(edit.value)).toMatchObject({ name: 'Report', channel: 'eng' });
+  fireEvent.change(edit, { target: { value: JSON.stringify({ ...report, name: 'Revised' }) } });
+  await click('Save changes');
+  await click('Delete Revised');
+  expect(saveIssueForm.mock.calls[1]![0].ifRevision).toBe(1n);
+  expect(deleteIssueForm).not.toHaveBeenCalled();
+  await click('Confirm deletion');
+  expect(await screen.findByText('No issue forms are available on this board.')).toBeVisible();
+  expect(deleteIssueForm).toHaveBeenCalledWith({ boardId: 'brd', id: report.id, ifRevision: 2n });
+});
+
+it('submits answers and binary uploads, retries unchanged input safely and opens the created issue', async () => {
+  const created = issue(4n, 'Filed from form');
+  const onCreated = vi.fn();
+  const submitIssueForm = vi.fn().mockRejectedValueOnce(new Error('Try again')).mockResolvedValue(created);
+  renderWithClient(<FormsDialog boardId="brd" open onOpenChange={vi.fn()} onCreated={onCreated} />, {
+    listIssueForms: async () => ({ forms: [reportForm] }),
+    submitIssueForm,
+  });
+  await click('Use Report');
+  expect(screen.getByText('Include a reproduction.')).toBeVisible();
+  expect(screen.getByLabelText('Issue title (required)')).toHaveValue('Filed from form');
+  await userEvent.type(screen.getByLabelText('Summary'), 'Timeout');
+  await userEvent.type(screen.getByLabelText(/Report details/), 'Slow query');
+  await userEvent.selectOptions(screen.getByLabelText('Audience'), 'engineering');
+  await userEvent.click(screen.getByLabelText(/verified/));
+  const input = screen.getByLabelText(/Supporting files/);
+  await userEvent.upload(input, new File([new Uint8Array(262145)], 'large'));
+  await click('Create issue');
+  expect(await screen.findByRole('alert')).toHaveTextContent('256 KiB');
+  expect(submitIssueForm).not.toHaveBeenCalled();
+  const bytes = new Uint8Array([0, 255, 129, 60, 33, 127]);
+  const file = Object.assign(new File([bytes], 'résumé Ω.html'), { arrayBuffer: async () => bytes.buffer });
+  await userEvent.upload(input, file);
+  await click('Create issue');
+  await screen.findByText(/Try again/);
+  await click('Create issue');
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  const request = submitIssueForm.mock.calls[0]![0];
+  expect(request).toMatchObject({
+    boardId: 'brd',
+    id: report.id,
+    formRevision: 6n,
+    title: 'Filed from form',
+    idempotencyKey: expect.any(String),
+    answers: {
+      summary: { value: { case: 'text', value: 'Timeout' } },
+      details: { value: { case: 'text', value: 'Slow query' } },
+      audience: { value: { case: 'choice', value: 'engineering' } },
+      checks: { value: { case: 'choices', value: { values: ['verified'] } } },
+      files: { value: { case: 'uploads', value: { values: [{ name: 'résumé Ω.html', content: bytes }] } } },
+    },
+  });
+  expect(submitIssueForm.mock.calls[1]![0]).toEqual(request);
+});
+
+it.each([
+  [9, 1, 'eight files'],
+  [3, 180000, '512 KiB'],
+] as const)('blocks %i uploads above the form limits', async (count, size, reason) => {
+  const submitIssueForm = vi.fn();
+  renderWithClient(<FormsDialog boardId="brd" open onOpenChange={vi.fn()} onCreated={vi.fn()} />, {
+    listIssueForms: async () => ({ forms: [reportForm] }),
+    submitIssueForm,
+  });
+  await click('Use Report');
+  await userEvent.upload(
+    screen.getByLabelText(/Supporting files/),
+    Array.from({ length: count }, (_, i) => new File([new Uint8Array(size)], String(i))),
+  );
+  await click('Create issue');
+  expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+  expect(submitIssueForm).not.toHaveBeenCalled();
 });
