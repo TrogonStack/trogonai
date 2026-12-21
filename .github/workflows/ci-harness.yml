@@ -72,7 +72,7 @@ on:
 concurrency:
   # The nightly runs get their own group so a push to main never replaces one
   # that is still queued.
-  group: ci-harness-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  group: ci-harness-${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   # main runs are the only ones that save the caches pull requests restore.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 

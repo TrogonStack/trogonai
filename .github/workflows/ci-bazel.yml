@@ -15,7 +15,8 @@ on:
     # the filter skipped would wait forever on a check nothing reports.
 
 concurrency:
-  group: ci-bazel-${{ github.ref }}
+  # A rerun after merge can have the main ref. Keep the original PR group.
+  group: ci-bazel-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   # A newer push supersedes a pull request's verify, but main runs finish:
   # merges land faster than a full run, so cancelling there left main with no
   # completed verification. Pushes waiting behind it still collapse into one.

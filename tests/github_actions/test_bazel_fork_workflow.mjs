@@ -332,6 +332,25 @@ test('coverage producers, consumers and helper dependencies remain aligned', () 
 const queueRef = 'refs/heads/gh-readonly-queue/main/pr-7-0123456789abcdef0123456789abcdef01234567';
 const writerContext = (event, ref) => ({ github: { event_name: event, ref, event: {} } });
 
+test('workflows isolate pull request reruns even when their ref is main', () => {
+  const main = 'refs/heads/main';
+  for (const name of ['CI Bazel', 'CodeQL', 'PR Title Lint', 'CI Harness', 'CI OSV', 'CI Sandbox Ratchets', 'CI Dylint']) {
+    const { concurrency } = workflows.find((workflow) => workflow.name === name);
+    function group(event_name, ref, number, run_id) {
+      const context = { github: { event_name, ref, event: number ? { number } : {}, run_id } };
+      return concurrency.group.replace(/\$\{\{.*?\}\}/g, (expr) => evaluate(expr, context));
+    }
+    const original = group('pull_request', 'refs/pull/7/merge', '7', '100');
+    const retry = group('pull_request', main, '7', '100');
+    assert.equal(retry, original, name);
+    assert.equal(group('pull_request', 'refs/pull/7/merge', '7', '101'), original, name);
+    assert.notEqual(retry, group('pull_request', main, '8', '102'), name);
+    assert.notEqual(retry, group('push', main), name);
+    assert.notEqual(group('pull_request', main, undefined, '103'), group('pull_request', main, undefined, '104'), name);
+    assert.notEqual(group('merge_group', queueRef), group('merge_group', queueRef + 'a'), name);
+  }
+});
+
 test('a merge queue entry runs the full verification and gates on every supplemental suite', () => {
   assert.deepEqual(bazel.on.merge_group, { types: ['checks_requested'] });
   const gate = bazel.jobs.result;
