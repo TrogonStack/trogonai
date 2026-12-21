@@ -12,9 +12,17 @@ pub(crate) struct TerminalHistory {
     bytes: usize,
     next: u64,
     ended: bool,
+    reset: Option<u64>,
 }
 
 impl TerminalHistory {
+    pub(crate) fn recovered(seen: Option<u64>) -> Self {
+        Self {
+            next: seen.map_or(0, |seq| seq.saturating_add(1)),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn ended(&self) -> bool {
         self.ended
     }
@@ -31,6 +39,13 @@ impl TerminalHistory {
     }
 
     pub(crate) fn push(&mut self, frame: Value) {
+        if frame["type"] == "resync" {
+            if let Some(from) = frame["from_seq"].as_u64().filter(|from| *from >= self.next) {
+                self.reset = Some(from);
+                self.next = from;
+            }
+            return;
+        }
         let Some(seq) = frame["seq"].as_u64() else { return };
         if seq < self.next || self.ended {
             return;
@@ -46,8 +61,13 @@ impl TerminalHistory {
         }
     }
 
-    pub(crate) fn read(&self, cursor: &mut u64) -> Vec<Value> {
+    pub(crate) fn read(&self, cursor: &mut u64, reset_seen: &mut Option<u64>) -> Vec<Value> {
         let mut batch = Vec::new();
+        if let Some(from) = self.reset.filter(|from| *from >= *cursor && *reset_seen != Some(*from)) {
+            *reset_seen = Some(from);
+            batch.push(serde_json::json!({"type":"resync","from_seq":from}));
+            *cursor = from;
+        }
         for (seq, frame) in &self.frames {
             if *seq < *cursor {
                 continue;
