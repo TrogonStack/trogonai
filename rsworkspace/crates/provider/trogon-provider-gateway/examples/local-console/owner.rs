@@ -1,8 +1,6 @@
-//! Local operator approval lives on the backend's private filesystem.
-//! The browser can select a request, but only this socket can approve one.
+//! Private local control routes for the demo service and test-only inspection.
 use super::*;
-use approval::Request;
-use request::slot;
+pub use request::slot;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
 pub async fn listen() -> std::io::Result<(UnixListener, PathBuf)> {
@@ -23,44 +21,13 @@ pub async fn listen() -> std::io::Result<(UnixListener, PathBuf)> {
 }
 
 pub fn router(host: &Arc<Host>) -> Router {
-    let app = Router::new()
-        .route("/unlock", post(unlock))
-        .route("/service", post(service::configure));
+    let app = Router::new().route("/service", post(service::configure));
     #[cfg(test)]
     let app = app
         .route("/verify-audit", post(verify_audit))
         .route("/expire", post(expire))
         .route("/expire-executor", post(expire_executor));
     app.layer(DefaultBodyLimit::max(1024)).with_state(host.clone())
-}
-
-async fn unlock(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Result<Code, Code> {
-    let form = Form::parse(&body)?;
-    form.only(&["slot", "requestId"])?;
-    let index = slot(&form)?;
-    let id = form.get("requestId").ok_or(constants::BAD)?;
-    if id.len() != 24 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-        return Err(constants::BAD);
-    }
-    host.reap(false).await;
-    for (binding, entry) in host.entries().await {
-        let Ok(mut session) = entry.try_lock() else { continue };
-        if session.expired() || session.pending.is_some() || session.slots[index].active.is_some() {
-            continue;
-        }
-        let Some(request) = Request::take(&mut session.slots[index].approval, id) else {
-            continue;
-        };
-        host.plans[index]
-            .lock()
-            .await
-            .approve_browser(&host, index, request.revision, binding, session.expires)
-            .await
-            .map_err(|_| Code::CONFLICT)?;
-        session.slots[index] = Slot::default();
-        return Ok(Code::NO_CONTENT);
-    }
-    Err(Code::CONFLICT)
 }
 
 #[cfg(test)]
