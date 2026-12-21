@@ -166,6 +166,7 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
     '/boards/brd-1',
     '/boards/brd-1/inbox',
     '/boards/brd-1/issues/ISS-1?x=1',
+    '/board?board=brd-1&issue=ISS-1',
   ]) {
     for (const method of ['GET', 'HEAD']) {
       const result = await call(method, path);

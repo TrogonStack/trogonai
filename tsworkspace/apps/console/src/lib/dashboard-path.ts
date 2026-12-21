@@ -27,8 +27,10 @@ const boardSections = new Set([
   'channels',
 ]);
 
-// Board routes: /boards, /boards/{board}, /boards/{board}/{section} and /boards/{board}/issues/{issue}.
+// Board routes: /boards, /boards/{board}, /boards/{board}/{section} and /boards/{board}/issues/{issue}, plus the
+// /board entry URL that redirects to one of them.
 export function isBoardPath(path: string): boolean {
+  if (path === '/board') return true;
   if (path.length > 512 || !/^\/boards(?:\/[A-Za-z0-9_-]+){0,3}\/?$/.test(path)) return false;
   const [, , board, section, issue] = path.replace(/\/$/, '').split('/');
   if (!board || !section) return true;

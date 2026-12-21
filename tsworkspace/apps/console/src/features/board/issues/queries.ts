@@ -23,6 +23,7 @@ export const issueKeys = {
   definitions: (boardId: string, channel: string) => sliceKey(boardId, 'definitions', channel),
   metadata: (boardId: string) => sliceKey(boardId, 'metadata'),
   detail: (boardId: string, issueId: string) => sliceKey(boardId, 'detail', issueId),
+  location: (boardId: string, issueId: string) => sliceKey(boardId, 'location', issueId),
   relationships: (boardId: string, issueId: string) => sliceKey(boardId, 'relationships', issueId),
   thread: (boardId: string, threadId: string) => sliceKey(boardId, 'thread', threadId),
   access: (boardId: string, channel: string) => sliceKey(boardId, 'access', channel),
