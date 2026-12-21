@@ -1,6 +1,7 @@
 use super::*;
+use crate::execution::http_admission::{ResponseMode, stream_channel as channel};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc::{Receiver, channel};
+use tokio::sync::mpsc::Receiver;
 
 const BODY: &[u8] = br#"{"model":"m","messages":[{"role":"user","content":"hello"}],"stream":true}"#;
 const ACCEPT: &[(&str, &str)] = &[("accept", "text/event-stream"), ("anthropic-version", "2023-06-01")];
@@ -267,6 +268,44 @@ async fn native_responses_streams_generic_events_before_eof() {
 }
 
 #[tokio::test]
+async fn a_finite_native_reply_restores_the_ordinary_budget_before_eof() {
+    for kind in ["application/json", "text/plain"] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut effect = streaming_effect(port, TransportLimits::platform());
+        effect.enable_native_responses();
+        let binding = streaming_binding(port);
+        let headers = signed_headers(BODY, &ACCEPT[..1]);
+        let (sender, receiver) = channel(1);
+        let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+        let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+            uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+        )));
+        let serve = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            while !data.ends_with(BODY) {
+                assert!(socket.read_buf(&mut data).await.unwrap() > 0);
+            }
+            let mut mode = sender.mode.subscribe();
+            assert_eq!(*mode.borrow(), ResponseMode::ModelStream);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nTransfer-Encoding: chunked\r\n\r\n");
+            socket.write_all(head.as_bytes()).await.unwrap();
+            write_chunk(&mut socket, b"{}\n\n").await;
+            tokio::time::timeout(Duration::from_secs(3), mode.changed())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(*mode.borrow(), ResponseMode::Buffered);
+            socket.write_all(b"0\r\n\r\n").await.unwrap();
+        };
+        let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+        assert_eq!(result.unwrap().body(), b"{}\n\n");
+        assert!(receiver.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn native_responses_preserves_provider_status_type_and_uninterpreted_bytes() {
     let event = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
     let quota = r#"{"error":{"type":"usage_limit_reached","message":"provider detail"}}"#;
@@ -449,6 +488,7 @@ async fn native_responses_forwards_quota_body_without_private_headers() {
     let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
     server.join().unwrap();
     assert!(receiver.is_empty());
+    assert_eq!(*sender.mode.borrow(), ResponseMode::Buffered);
     let response = result.expect("expected a finite provider refusal before any stream bytes");
     assert_eq!(response.status(), 429);
     assert_eq!(response.streamed_bytes, None);
@@ -550,6 +590,7 @@ async fn responses_can_complete_after_the_buffered_http_deadline() {
         while !data.ends_with(BODY) {
             assert!(socket.read_buf(&mut data).await.unwrap() > 0);
         }
+        assert_eq!(*sender.mode.borrow(), ResponseMode::ModelStream);
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n",
             first.len() + last.len()
@@ -587,7 +628,7 @@ async fn listener_backpressure_cannot_outlive_the_transport_deadline() {
         },
     );
     let (sender, receiver) = channel(1);
-    let _occupied = sender.reserve().await.unwrap();
+    let _occupied = sender.chunks.reserve().await.unwrap();
     let headers = signed_headers(BODY, &ACCEPT[..1]);
     let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
     let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(

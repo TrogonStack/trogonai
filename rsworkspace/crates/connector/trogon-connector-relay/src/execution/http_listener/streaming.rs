@@ -1,16 +1,19 @@
 //! Provisional data is visible immediately. A clean end of the chunked
 //! response proves that the relay also confirmed the terminal receipt.
 use super::{AsyncWrite, AsyncWriteExt, IngressDeadline, IngressResponse, io};
-use tokio::sync::mpsc;
+use crate::execution::http_admission::ResponseMode;
+use tokio::sync::{mpsc, watch};
 
 pub(super) async fn forward<S: AsyncWrite + Unpin>(
     socket: &mut S,
     receiver: mpsc::Receiver<Vec<u8>>,
     handle: impl Future<Output = IngressResponse>,
+    mut mode: watch::Receiver<ResponseMode>,
     deadline: IngressDeadline,
+    stream_deadline: IngressDeadline,
     max_headers: usize,
 ) -> io::Result<Option<IngressResponse>> {
-    tokio::time::timeout_at(deadline.instant(), async {
+    let forwarding = async {
         let (response, written) = tokio::join!(handle, pump(socket, receiver, max_headers));
         let written = written?;
         if written == 0 && response.streamed_bytes.is_none() {
@@ -25,9 +28,20 @@ pub(super) async fn forward<S: AsyncWrite + Unpin>(
         socket.flush().await?;
         socket.shutdown().await?;
         Ok(None)
-    })
-    .await
-    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+    };
+    tokio::pin!(forwarding);
+    loop {
+        let until = match *mode.borrow_and_update() {
+            ResponseMode::Buffered => deadline,
+            ResponseMode::ModelStream => stream_deadline,
+        };
+        tokio::select! {
+            biased;
+            Ok(()) = mode.changed() => continue,
+            () = tokio::time::sleep_until(until.instant()) => return Err(io::ErrorKind::TimedOut.into()),
+            result = &mut forwarding => return result,
+        }
+    }
 }
 
 async fn pump<S: AsyncWrite + Unpin>(

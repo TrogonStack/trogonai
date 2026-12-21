@@ -77,12 +77,17 @@ pub(super) struct StreamProbe {
 }
 
 impl StreamProbe {
+    const MAX_PREFIX: usize = 64 * 1024;
+
+    pub(super) fn exhausted(&self, bytes: usize) -> bool {
+        self.finite || bytes >= Self::MAX_PREFIX
+    }
+
     pub(super) fn recognizes(&mut self, pending: &[u8], previous: usize) -> bool {
-        const MAX_PREFIX: usize = 64 * 1024;
         if self.finite {
             return false;
         }
-        for i in previous..pending.len().min(MAX_PREFIX) {
+        for i in previous..pending.len().min(Self::MAX_PREFIX) {
             if pending[i] != b'\n' {
                 continue;
             }
@@ -102,7 +107,7 @@ impl StreamProbe {
             self.finite = true;
             return is_response_event(frame);
         }
-        self.finite = pending.len() >= MAX_PREFIX;
+        self.finite = pending.len() >= Self::MAX_PREFIX;
         false
     }
 }

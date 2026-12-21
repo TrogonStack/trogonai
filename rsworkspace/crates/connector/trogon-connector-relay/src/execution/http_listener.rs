@@ -24,7 +24,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
 use super::completion_outbox::CompletionAuditOutbox;
-use super::http_admission::{HttpAdmissionRequest, HttpGrantResolver};
+use super::http_admission::{HttpAdmissionRequest, HttpGrantResolver, stream_channel};
 use super::http_ingress::{
     BodyFraming, ChunkedBodyDecoder, ChunkedProgress, FiniteHttp1Parser, HttpIngress, IngressAdmission,
     IngressDeadline, IngressError, IngressFailure, IngressLimits, IngressResponse, ParsedIngressRequest,
@@ -525,13 +525,16 @@ async fn serve_connection<F>(
             }) {
                 // The signed request and the pinned profile are checked in the effect.
                 // The header alone can only allocate a bounded return channel.
-                let (sender, receiver) = tokio::sync::mpsc::channel(1);
+                let (sender, receiver) = stream_channel(1);
+                let mode = sender.mode.subscribe();
                 let stream_deadline = admission.stream_deadline();
                 let handle = service.handle(admission, request.with_stream_sender(sender), config.owner_fence);
                 let result = streaming::forward(
                     &mut tls,
                     receiver,
                     handle,
+                    mode,
+                    deadline,
                     stream_deadline,
                     config.limits.transport().max_response_header_section,
                 )
