@@ -21,6 +21,63 @@ x-telemetry-networks: &telemetry-networks
   telemetry: {}
 
 services:
+  issuer-setup:
+    profiles: [bootstrap]
+    image: node:24.23.0-bookworm-slim
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./issuer-setup.mjs:/app/issuer-setup.mjs:ro
+      - issuer-bootstrap:/issuer
+      - issuer-dev-import-v2:/issuer/import
+      - issuer-trust:/public
+    entrypoint: ["node", "/app/issuer-setup.mjs"]
+    stdin_open: true
+
+  keycloak:
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    image: trogonai-provider-demo-keycloak:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Keycloak.Dockerfile
+    command: ["start", "--optimized", "--import-realm"]
+    env_file: ./keycloak-demo.env
+    environment:
+      KC_HOSTNAME: "https://login.localhost:${PROVIDER_SIGN_IN_PORT:-18447}"
+      KC_HTTPS_PORT: "${PROVIDER_SIGN_IN_PORT:-18447}"
+      KC_HTTPS_CERTIFICATE_FILE: /issuer/server.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /issuer/server.key
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_CACHE: local
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+      KC_LOG_LEVEL: warn
+    networks:
+      default:
+        aliases: [login.localhost]
+    ports:
+      - "127.0.0.1:${PROVIDER_SIGN_IN_PORT:-18447}:${PROVIDER_SIGN_IN_PORT:-18447}"
+    volumes:
+      - issuer-bootstrap:/issuer:ro
+      - issuer-dev-data-v3:/opt/keycloak/data
+      - issuer-dev-import-v2:/opt/keycloak/data/import:ro
+    labels:
+      dev.orbstack.domains: ""
+      dev.orbstack.http-port: "0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3; read -r reply <&3; [[ $$reply == *' 200 '* ]]"]
+      interval: 3s
+      timeout: 4s
+      retries: 35
+      start_period: 60s
+
   trace-storage:
     image: node:26.15.1-bookworm-slim
     network_mode: none
@@ -91,6 +148,9 @@ services:
     <<: *app
     image: trogonai-provider-demo-backend:local
     entrypoint: ["local-console", "provision"]
+    environment:
+      <<: *environment
+      PROVIDER_SIGN_IN_PORT: "${PROVIDER_SIGN_IN_PORT:-18447}"
     network_mode: service:openbao
     depends_on:
       openbao:
@@ -99,6 +159,8 @@ services:
       - bootstrap:/var/lib/provider-demo
       - seal:/var/lib/provider-seal
       - bus-config:/var/lib/provider-bus
+      - issuer-dev-import-v2:/issuer/import
+      - issuer-trust:/public
 
   nats:
     image: nats:2.14.2-alpine
@@ -175,9 +237,12 @@ services:
       - console:/home/node
       - bootstrap:/var/lib/provider-demo:ro
       - seal:/var/lib/provider-seal:ro
+      - issuer-trust:/run/console-issuer:ro
       - service-socket:/run/trogonai-services
       - workload-api:/run/spire:ro
     depends_on:
+      keycloak:
+        condition: service_healthy
       traces:
         condition: service_started
       identity:
@@ -188,7 +253,8 @@ services:
         condition: service_healthy
       restore:
         condition: service_healthy
-    stop_grace_period: 35s
+    # Let an active 60-second model stream finish before shutting down.
+    stop_grace_period: 65s
     init: true
     healthcheck:
       test: ["CMD", "node", "--input-type=module", "-e", "import http from 'node:http';http.request({socketPath:process.env.HOME+'/.local/share/trogonai/console/backend-'+process.env.TROGONAI_LOCAL_CONSOLE_PORT+'.sock',method:'POST',path:'/ready'},r=>process.exit(r.statusCode===200?0:1)).end()"]
@@ -225,6 +291,7 @@ services:
     init: true
     environment:
       <<: *environment
+      TROGONAI_LLM_GATEWAY_PORT: "${TROGONAI_LLM_GATEWAY_PORT:-8319}"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: *trace-endpoint
     build:
       context: ../../../..
@@ -245,6 +312,12 @@ networks:
     internal: true
 
 volumes:
+  # Keycloak resolves the demo password once at import. A password change
+  # needs a fresh database but can reuse the same owner and realm definition.
+  issuer-dev-data-v3:
+  issuer-dev-import-v2:
+  issuer-bootstrap:
+  issuer-trust:
   trace-data:
   workload-api:
   service-socket:

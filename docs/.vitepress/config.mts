@@ -170,6 +170,7 @@ export default async () => {
                   { text: "SPACE Worker", link: "/how-to/sandbox/space-worker" },
                   { text: "V8 and Wasm Worker", link: "/how-to/sandbox/v8-wasm-worker" },
                   { text: "Vercel Sandbox Worker", link: "/how-to/sandbox/vercel-worker" },
+                  { text: "Virtax Worker", link: "/how-to/sandbox/virtax-worker" },
                   { text: "wasmCloud Worker", link: "/how-to/sandbox/wasmcloud-worker" },
                   { text: "Agent Substrate Sandbox", link: "/how-to/sandbox/run-a-substrate-sandbox" },
                   { text: "Native Passthrough and Regions", link: "/how-to/sandbox/native-passthrough-and-regions" },
