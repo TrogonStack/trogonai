@@ -98,3 +98,40 @@ fn a_recovered_session_name_is_worked_out_again_from_its_source_and_attempt() {
     assert_ne!(first, recovered_session_id(&source, 1));
     assert_ne!(first, recovered_session_id(&id("other-source"), 0));
 }
+
+#[test]
+fn a_minted_identifier_never_starts_with_a_dash() {
+    // A first byte from 0xf8 to 0xfb encodes to a leading `-`, which a command line reads as a flag.
+    struct DashFirst(std::sync::atomic::AtomicBool);
+    impl Entropy for DashFirst {
+        fn fill(&self, bytes: &mut [u8]) {
+            let byte = if self.0.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                0xf8
+            } else {
+                0xab
+            };
+            bytes.fill(byte);
+        }
+    }
+    let minted = generate_session_id(&FixedClock::new(), &DashFirst(true.into()));
+    assert_eq!(minted.as_str(), "q6urq6urq6ur");
+}
+
+#[test]
+fn a_recovered_session_name_never_starts_with_a_dash() {
+    // This source's first digest encodes to `-KQbAG4DytHV`.
+    let recovered = recovered_session_id(&id("source-49"), 0);
+    assert!(!recovered.as_str().starts_with('-'), "{recovered}");
+    assert_eq!(recovered.as_str().len(), 12);
+    assert_eq!(recovered, recovered_session_id(&id("source-49"), 0));
+}
+
+#[test]
+fn a_recovered_session_name_without_a_leading_dash_is_the_one_it_always_was() {
+    assert_eq!(recovered_session_id(&id("torn-source"), 0).as_str(), "_AdqyKRA9N6o");
+}
+
+#[test]
+fn a_session_written_under_a_leading_dash_still_has_a_name() {
+    assert!(SessionId::new("-KQbAG4DytHV").is_ok());
+}
