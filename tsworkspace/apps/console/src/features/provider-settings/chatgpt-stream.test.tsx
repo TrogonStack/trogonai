@@ -99,7 +99,7 @@ it('shows a terminal quota failure and discards provisional text without replayi
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it.each(['truncated', 'transfer failed', 'approval changed'])('clears provisional output when %s', async (failure) => {
+it.each(['truncated', 'transfer failed', 'access changed'])('clears provisional output when %s', async (failure) => {
   const { fetch, push, close, source } = await start();
   await push(delta('Provisional'));
   expect(screen.getByText('Provisional')).toBeVisible();
@@ -107,12 +107,10 @@ it.each(['truncated', 'transfer failed', 'approval changed'])('clears provisiona
     await push(completed);
     await act(async () => source.error(new Error('private diagnostic')));
   } else {
-    if (failure === 'approval changed') await push(event('error', { error: 'reconnect' }));
+    if (failure === 'access changed') await push(event('error', { error: 'reconnect' }));
     await close();
   }
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    failure === 'approval changed' ? /access changed/i : /may count/i,
-  );
+  expect(screen.getByRole('alert')).toHaveTextContent(failure === 'access changed' ? /access changed/i : /may count/i);
   expect(screen.queryByText(/Provisional|private diagnostic|Final answer/)).toBeNull();
   expect(screen.queryByRole('region', { name: 'Request traces' })).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(2);

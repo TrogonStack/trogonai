@@ -21,8 +21,6 @@ const event =
 
 afterEach(() => void vi.restoreAllMocks());
 
-const locked = { state: 'locked', requestId: '0123456789abcdef01234567' };
-
 it('roots a separate trusted socket trace for discovery and inference regardless of browser headers', async () => {
   const { send, calls } = await fixture(({ path }, res) => {
     if (path.endsWith('/status')) return json(res, active);
@@ -56,26 +54,6 @@ it('roots a separate trusted socket trace for discovery and inference regardless
     expect(call.tracestate).toBeUndefined();
     expect(call.baggage).toBeUndefined();
   }
-});
-
-it('forwards a locked status and browser binding without exposing an account or calling the provider', async () => {
-  const { call, calls } = await fixture(({ cookie: incoming }, res) => {
-    if (!incoming) res.setHeader('Set-Cookie', cookie);
-    json(res, locked);
-  });
-  const status = await call('status', personal, '');
-  expect(status.status).toBe(200);
-  expect(status.headers['set-cookie']).toEqual([cookie]);
-  expect(status.data).toEqual({ ...locked, deployment });
-  for (const [action, body] of [
-    ['models', models],
-    ['test', test],
-  ]) {
-    const result = await call(action, body);
-    expect(result.status).toBe(409);
-    expect(result.data).toEqual({ error: 'reconnect' });
-  }
-  expect(calls.map((c) => c.path)).toEqual(Array(3).fill('/auth/chatgpt/status'));
 });
 
 const legacy = { ...active, requiresReconnection: true };
@@ -135,93 +113,27 @@ it.each([
   expect(calls.map((c) => c.path)).toEqual(['/auth/chatgpt/status']);
 });
 
-it('keeps unlock local and preserves browser access decisions for the ledger and account controls', async () => {
+it('preserves access decisions for the ledger and account controls without routing unlock commands', async () => {
   const { call, calls } = await fixture(({ path, cookie: incoming }, res) => {
     if (path.endsWith('/ledger') && incoming === otherBrowser) return res.writeHead(403).end();
-    if (path.endsWith('/status')) return json(res, locked);
     json(res, { error: 'reconnect' }, 409);
   });
   expect((await call('ledger', models, otherBrowser)).status).toBe(403);
-  expect((await call('status')).data).toEqual({ ...locked, deployment });
-  expect((await call('unlock', personal + '&requestId=' + locked.requestId)).status).toBe(404);
+  expect((await call('unlock')).status).toBe(404);
   expect((await call('ledger', models)).status).toBe(409);
   expect((await call('connect', connect)).status).toBe(409);
   expect((await call('disconnect', models)).status).toBe(409);
   expect(calls.some((c) => c.path.endsWith('/unlock'))).toBe(false);
 });
 
-it.each([
-  { state: 'locked' },
-  { ...locked, requestId: 'a'.repeat(23) },
-  { ...locked, requestId: 'f'.repeat(25) },
-  { ...locked, requestId: 'B'.repeat(24) },
-  { ...locked, requestId: 'a'.repeat(20) + ';foo' },
-  { ...locked, connectionId },
-])('rejects a malformed or overbroad unlock response without setting a cookie', async (body) => {
+it('refuses unsafe cookies, removed states and browser binding on an active account', async () => {
+  const available = { state: 'available' };
+  let state: object = available;
   const { call } = await fixture((_, res) => {
-    res.setHeader('Set-Cookie', cookie);
-    json(res, body);
-  });
-  const status = await call('status', personal, '');
-  expect(status.status).toBe(503);
-  expect(status.headers['set-cookie']).toBeUndefined();
-  expect(status.data).toEqual({ error: 'unavailable' });
-});
-
-it('discards stale models and traces across a browser lock and local approval', async () => {
-  let state: object = active;
-  const { call, calls } = await fixture(({ path }, res) => json(res, path.endsWith('/status') ? state : catalog));
-  const first = await call('status');
-  state = locked;
-  expect((await call('status')).data).toEqual({ ...locked, deployment });
-  expect(calls.filter((c) => c.path.endsWith('/models'))).toHaveLength(1);
-  state = active;
-  const next = await call('status');
-  expect(next.data).toMatchObject({ ...active, models: ['example'] });
-  expect(next.data.traces).toHaveLength(1);
-  expect(next.data.traces[0].id).not.toBe(first.data.traces[0].id);
-  expect(calls.filter((c) => c.path.endsWith('/models'))).toHaveLength(2);
-});
-
-it('separates a provider model denial from a local session expiry and accepts a fresh locked binding', async () => {
-  let expired = false;
-  const replacement = cookie.replace(browser, otherBrowser);
-  const { call, calls } = await fixture(({ path }, res) => {
-    if (path.endsWith('/status')) {
-      if (!expired) return json(res, active);
-      res.setHeader('Set-Cookie', replacement);
-      return json(res, locked);
-    }
-    if (expired) return json(res, { error: 'reconnect' }, 409);
-    json(res, { error: 'reconnect' }, 403);
-  });
-  expect((await call('status')).data).toMatchObject({
-    ...active,
-    modelError: 'rejected',
-    traces: [{ operation: 'models', httpStatus: 403 }],
-  });
-  expired = true;
-  const result = await call('models', models);
-  expect(result.status).toBe(409);
-  expect(result.data).toEqual({ error: 'reconnect' });
-  const next = await call('status');
-  expect(next.headers['set-cookie']).toEqual([replacement]);
-  expect(next.data).toEqual({ ...locked, deployment });
-  expect(calls.map((c) => c.path)).toEqual([
-    '/auth/chatgpt/status',
-    '/auth/chatgpt/models',
-    '/auth/chatgpt/models',
-    '/auth/chatgpt/status',
-  ]);
-});
-
-it('refuses an unsafe locked cookie and cannot silently bind a new browser to an active account', async () => {
-  let state: object = locked;
-  const { call } = await fixture((_, res) => {
-    res.setHeader('Set-Cookie', state === locked ? browser + '; Path=/' : cookie);
+    res.setHeader('Set-Cookie', state === available ? browser + '; Path=/' : cookie);
     json(res, state);
   });
-  for (const account of [locked, active, legacy]) {
+  for (const account of [available, { state: 'locked' }, active, legacy]) {
     state = account;
     const result = await call('status', personal, '');
     expect(result.status).toBe(503);
