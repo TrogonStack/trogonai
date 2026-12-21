@@ -32,6 +32,7 @@ JOURNAL = {
         "mise, Docker and the TLC jar pinned by the launcher.",
     ),
 }
+RECEIPT_PREFIX = b'{"artifacts":'
 MAX_OBJECTS = 4096
 MAX_PACKET = 256 * 1024
 MAX_SCAN = 32 * 1024 * 1024
@@ -79,19 +80,23 @@ def newest(store):
             metadata = path.stat()
             if metadata.st_size > MAX_PACKET:
                 with path.open("rb") as file:
-                    if file.read(13).startswith(b'{"artifacts":'):
+                    if file.read(len(RECEIPT_PREFIX)) == RECEIPT_PREFIX:
                         return {}, True
                 continue
             budget -= metadata.st_size
             if budget < 0:
                 return {}, True
             raw = ev.artifact(path)
+            # A short output can be complete, even when empty. A partial receipt
+            # is named for the full packet, so its bytes won't match the digest.
+            if RECEIPT_PREFIX.startswith(raw) and ev.digest(raw) != path.name:
+                return {}, True
             if not raw.lstrip().startswith(b"{"):
                 continue
             try:
                 packet = json.loads(raw, object_pairs_hook=catalog.unique_fields)
             except INVALID:
-                if raw.startswith(b'{"artifacts":'):
+                if raw.startswith(RECEIPT_PREFIX):
                     return {}, True
                 continue
             name = packet.get("producer") if isinstance(packet, dict) else None
@@ -211,6 +216,10 @@ def probe(tool, pin):
                     catalog.ROOT / "projects/scheduler-proof/.tools/aeneas",
                 )
             )
+            try:
+                folder = folder.expanduser()
+            except RuntimeError:
+                return result
             binary = shutil.which(str(folder / "charon"))
         elif tool == "lean":
             binary = query("mise", "which", "lean", "--tool", ev.TOOLCHAIN)
