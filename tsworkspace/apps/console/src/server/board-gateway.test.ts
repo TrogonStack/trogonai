@@ -262,6 +262,18 @@ describe('Board forwarding in trusted-proxy mode', () => {
 const consoleCookie = '__Host-trogon_console=' + 'A'.repeat(43);
 const idToken = 'header.payload.signature';
 
+// A token shaped like the one the relay verified. The Console only reads its claims to name the person and to stop
+// sending it once it expires; Board verifies it on every call.
+function signedToken(claims: Record<string, unknown>, expiresInSeconds = 3600) {
+  const payload = {
+    iss: 'https://idp.example',
+    sub: 'person-1',
+    exp: Math.floor(Date.now() / 1000) + expiresInSeconds,
+    ...claims,
+  };
+  return `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.c2ln`;
+}
+
 type RelaySeen = { method?: string; url?: string; headers: IncomingHttpHeaders };
 
 function credentialRelay(reply: (seen: RelaySeen) => { status: number; body?: string }) {
@@ -351,6 +363,29 @@ describe('Board forwarding in direct sign-in mode', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('never sends an expired token to Board and asks to sign in instead of failing', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: signedToken({}, -1) }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const result = await call('POST', listMethod, { ...post, cookie: consoleCookie });
+    expect(result.status).toBe(401);
+    expect(result.headers['trogonai-board-state']).toBe('sign-in-required');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('turns a Board refusal of the credential into a sign-in prompt', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({
+      status: 401,
+      body: '{"code":"unauthenticated","message":"credential verification failed"}',
+    }));
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: signedToken({}) }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const result = await call('POST', listMethod, { ...post, cookie: consoleCookie });
+    expect(result.status).toBe(401);
+    expect(result.headers['trogonai-board-state']).toBe('sign-in-required');
+    expect(result.headers['set-cookie']).toBeUndefined();
+  });
+
   it('never lets the browser reach the relay credential endpoint', async () => {
     const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
     const call = await consoleFor('oidc', undefined, relay.listener);
@@ -381,14 +416,47 @@ describe('Board states', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('reports ready, with a server-held credential and no terminal, in direct sign-in mode', async () => {
+  it('reports who Board will see in direct sign-in mode, the same way Board names the person', async () => {
     const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
-    const call = await consoleFor('oidc', upstream);
-    expect(JSON.parse((await call('GET', '/board/status')).text)).toEqual({
+    const token = signedToken({ preferred_username: 'ada', email: 'ada@example.com' });
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const status = await call('GET', '/board/status', { cookie: consoleCookie });
+    expect(status.status).toBe(200);
+    expect(JSON.parse(status.text)).toEqual({
       state: 'ready',
-      credentials: 'server',
+      credentials: 'session',
       terminal: false,
+      identity: { issuer: 'https://idp.example', subject: 'person-1', displayName: 'ada' },
     });
+    expect(status.text).not.toContain(token);
+  });
+
+  it('asks to sign in, in direct sign-in mode, without a live or unexpired sign-in', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    for (const [answer, cookie] of [
+      [{ status: 200, body: JSON.stringify({ token: signedToken({}) }) }, undefined],
+      [{ status: 401 }, consoleCookie],
+      [{ status: 200, body: JSON.stringify({ token: signedToken({}, -60) }) }, consoleCookie],
+    ] as const) {
+      const relay = credentialRelay(() => answer);
+      const call = await consoleFor('oidc', upstream, relay.listener);
+      const status = await call('GET', '/board/status', cookie === undefined ? {} : { cookie });
+      expect(JSON.parse(status.text)).toEqual({
+        state: 'sign-in-required',
+        credentials: 'session',
+        terminal: false,
+      });
+    }
+  });
+
+  it('reports the sign-in service as unavailable when the relay cannot answer', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const relay = credentialRelay(() => ({ status: 500 }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const status = await call('GET', '/board/status', { cookie: consoleCookie });
+    expect(status.status).toBe(502);
+    expect(status.headers['trogonai-board-state']).toBe('unavailable');
   });
 
   it('reports ready and the credential source in trusted-proxy mode', async () => {
@@ -624,5 +692,99 @@ describe('Board channel attachment and external delivery routes', () => {
       403,
     );
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('local token entry', () => {
+  async function entry(upstream: URL) {
+    const localOAuth = {
+      handle: vi.fn<RequestListener>((_, res) => res.writeHead(500).end()),
+      session: vi.fn(async () => ({ status: 204, seconds: '3600' }) as const),
+    };
+    const board = localBoardGateway(
+      { TROGONAI_BOARD_UPSTREAM_URL: upstream.origin, TROGONAI_BOARD_TOKEN_ENTRY: 'local-development' },
+      origin,
+    );
+    const send = client(await listen(providerConsole({ dist, origin, localOAuth, gateway: '172.16.0.1', board })));
+    return { send, page: { origin, 'content-type': 'application/json' } };
+  }
+
+  it('asks for a token, keeps it on the server behind an HttpOnly cookie, and attaches it', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{"boards":[]}' }));
+    const { send, page } = await entry(upstream);
+    const list = `/${boardServiceName}/ListBoards`;
+    expect(JSON.parse((await send('GET', '/board/status')).text)).toEqual({
+      state: 'token-required',
+      credentials: 'token-entry',
+      terminal: false,
+    });
+    const refused = await send('POST', list, page, '{}');
+    expect(refused.status).toBe(401);
+    expect(refused.headers['trogonai-board-state']).toBe('token-required');
+
+    const saved = await send('POST', '/board/token', page, JSON.stringify({ token: ' aaa.bbb.ccc ' }));
+    expect(saved.status).toBe(204);
+    const setCookie = String(saved.headers['set-cookie']?.[0]);
+    expect(setCookie).toMatch(/^trogon_board_token=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict$/);
+    expect(setCookie).not.toContain('aaa.bbb.ccc');
+    const cookie = setCookie.split(';')[0];
+
+    expect(JSON.parse((await send('GET', '/board/status', { cookie })).text)).toEqual({
+      state: 'ready',
+      credentials: 'token-entry',
+      terminal: true,
+    });
+    expect(
+      (await send('POST', list, { ...page, cookie, authorization: 'Bearer page.minted.token' }, '{}')).status,
+    ).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].headers.authorization).toBe('Bearer aaa.bbb.ccc');
+    expect(calls[0].headers.cookie).toBeUndefined();
+
+    const forgotten = await send('DELETE', '/board/token', { origin: page.origin, cookie });
+    expect(forgotten.status).toBe(204);
+    expect(String(forgotten.headers['set-cookie']?.[0])).toContain('Max-Age=0');
+    expect(JSON.parse((await send('GET', '/board/status', { cookie })).text).state).toBe('token-required');
+  });
+
+  it('refuses a token that is not a JWT, or one sent from another origin', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const { send, page } = await entry(upstream);
+    for (const body of ['{"token":"not a jwt"}', '{}', 'nope']) {
+      expect((await send('POST', '/board/token', page, body)).status).toBe(400);
+    }
+    const foreign = { ...page, origin: 'http://evil.example' };
+    expect((await send('POST', '/board/token', foreign, '{"token":"aaa.bbb.ccc"}')).status).toBe(403);
+    expect((await send('GET', '/board/token', page)).status).toBe(405);
+  });
+
+  it('drops a pasted token Board refuses and asks for a new one', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 401, body: '{"code":"unauthenticated"}' }));
+    const { send, page } = await entry(upstream);
+    const saved = await send('POST', '/board/token', page, '{"token":"aaa.bbb.ccc"}');
+    const cookie = String(saved.headers['set-cookie']?.[0]).split(';')[0];
+    const result = await send('POST', `/${boardServiceName}/ListBoards`, { ...page, cookie }, '{}');
+    expect(result.status).toBe(401);
+    expect(result.headers['trogonai-board-state']).toBe('token-required');
+    expect(String(result.headers['set-cookie']?.[0])).toContain('Max-Age=0');
+    expect(JSON.parse((await send('GET', '/board/status', { cookie })).text).state).toBe('token-required');
+  });
+
+  it('is only for local development, and never alongside a static token', () => {
+    expect(() => localBoardGateway({ TROGONAI_BOARD_TOKEN_ENTRY: 'on' }, origin)).toThrow(/TROGONAI_BOARD_TOKEN_ENTRY/);
+    expect(() =>
+      localBoardGateway(
+        { TROGONAI_BOARD_TOKEN_ENTRY: 'local-development', TROGONAI_BOARD_DEV_TOKEN: 'dev-0123456789abcdef' },
+        origin,
+      ),
+    ).toThrow(/not both/);
+  });
+
+  it('is not served by the deployed Console', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    for (const mode of ['oidc', 'trusted-proxy'] as const) {
+      const call = await consoleFor(mode, upstream);
+      expect((await call('POST', '/board/token', post, '{"token":"aaa.bbb.ccc"}')).status).toBe(404);
+    }
   });
 });

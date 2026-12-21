@@ -263,7 +263,14 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
 }
 
 type Backend =
-  | { relayPort: number; authMode?: ConsoleAuthMode; boardUpstream?: URL; boardTerminalUpstream?: URL }
+  | {
+      relayPort: number;
+      authMode?: ConsoleAuthMode;
+      boardUpstream?: URL;
+      boardTerminalUpstream?: URL;
+      // Direct sign-in only: lets a signed-in person open the Board terminal on a sandbox session minted server side.
+      sandboxApiKey?: string;
+    }
   | {
       localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
       gateway?: string;
@@ -323,6 +330,7 @@ export function providerConsole(
         terminalUpstream: options.boardTerminalUpstream,
         credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
         sessionToken: proxy ? undefined : relayBoardToken(options.relayPort, origin),
+        sandboxApiKey: proxy ? undefined : options.sandboxApiKey,
         sameOrigin: consolePageRequest(origin),
       });
   const listener: RequestListener = async (req, res) => {
@@ -345,7 +353,8 @@ export function providerConsole(
         const status = (await session(req)).status;
         if (status !== 204) return res.writeHead(status).end();
       }
-      board.handle(req, res);
+      // The token route exists only for local token entry; every other gateway leaves it unhandled.
+      if (!board.handle(req, res)) res.writeHead(404).end();
       return;
     }
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {

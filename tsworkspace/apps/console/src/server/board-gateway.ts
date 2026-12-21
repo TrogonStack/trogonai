@@ -1,12 +1,14 @@
+import { randomBytes } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Duplex } from 'node:stream';
 
-import { boardTerminalPath, forwardTerminalUpgrade } from './board-terminal.ts';
+import { boardTerminalPath, forwardTerminalUpgrade, type TerminalGrant } from './board-terminal.ts';
 import { RelayStartupError } from './provider-relay.ts';
 
 export const boardServiceName = 'trogonai.board.v1alpha1.BoardService';
 export const boardStatusPath = '/board/status';
+export const boardTokenPath = '/board/token';
 
 // Every unary and streaming method of trogonai.board.v1alpha1.BoardService. The test beside this file compares the
 // list with the generated service descriptor in both directions, so a method added to the proto fails the
@@ -146,11 +148,17 @@ const longLived = new Set<string>(['Tail', 'Wait']);
 
 export const boardPaths: ReadonlySet<string> = new Set(boardMethods.map((method) => `/${boardServiceName}/${method}`));
 
-export type BoardCredentials = 'trusted-proxy' | 'oidc' | 'dev-token';
-export type BoardState = 'ready' | 'not-configured' | 'credential-unavailable';
-// `terminal` is a separate capability: direct sign-in forwards Board calls, but has no sandbox credential to open
-// the terminal WebSocket with yet, so the page must not offer terminal controls there.
-export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none'; terminal: boolean };
+export type BoardCredentials = 'trusted-proxy' | 'oidc' | 'dev-token' | 'token-entry';
+export type BoardState = 'ready' | 'not-configured' | 'credential-unavailable' | 'sign-in-required' | 'token-required';
+// Who Board will see the caller as: the issuer and subject of the credential the Console server attaches.
+export type BoardIdentity = { issuer: string; subject: string; displayName?: string };
+// `terminal` is a separate capability: the page only offers terminal controls when this server can open the socket.
+export type BoardStatus = {
+  state: BoardState;
+  credentials: 'proxy' | 'server' | 'session' | 'token-entry' | 'none';
+  terminal: boolean;
+  identity?: BoardIdentity;
+};
 
 // The Board REST routes the channel inspector uses besides the RPC service: channel attachment upload and
 // download, and the Slack external delivery records of a thread. The page always POSTs, so the Console origin
@@ -245,7 +253,29 @@ function rpcRoute(method: string): BoardRoute {
 }
 
 const bearer = /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i;
+const jwtShape = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const sessionTag = /^[A-Za-z0-9_-]+$/;
+
+// Reads the claims of a token the relay already verified. Nothing here trusts them for access: Board verifies the
+// token again on every call. They only tell the page who it is signed in as, the same way Board names the person.
+export function tokenClaims(token: string): { identity?: BoardIdentity; expiresAtMs?: number } {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+    const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined);
+    const issuer = text(claims.iss);
+    const subject = text(claims.sub);
+    const displayName = text(claims.preferred_username) ?? text(claims.email) ?? text(claims.name);
+    const expiresAtMs = typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : undefined;
+    const identity =
+      issuer && subject ? { issuer, subject, ...(displayName === undefined ? {} : { displayName }) } : undefined;
+    return { identity, expiresAtMs };
+  } catch {
+    return {};
+  }
+}
 
 function plaintextAllowed({ hostname }: URL) {
   return (
@@ -305,6 +335,109 @@ function tooLarge(res: ServerResponse) {
     .end(JSON.stringify({ code: 'too_large', message: 'attachments are at most 4 MB' }));
 }
 
+// Local token entry keeps a pasted Board token in this server's memory, keyed by an HttpOnly cookie, so page
+// JavaScript never holds it (ADR 0018). Only the local development server offers it.
+export type BoardTokenStore = {
+  get(req: IncomingMessage): string | undefined;
+  // Returns the Set-Cookie value that binds the browser to the token.
+  save(req: IncomingMessage, token: string): string | undefined;
+  // Returns the Set-Cookie value that clears the binding.
+  forget(req: IncomingMessage): string;
+};
+
+const tokenCookie = 'trogon_board_token';
+const maxStoredTokens = 64;
+
+function cookieValue(req: IncomingMessage, name: string): string | undefined {
+  const headers = req.headersDistinct.cookie;
+  if (headers?.length !== 1) return undefined;
+  const values = headers[0]
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.startsWith(`${name}=`))
+    .map((pair) => pair.slice(name.length + 1));
+  return values.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(values[0]) ? values[0] : undefined;
+}
+
+export function boardTokenStore(): BoardTokenStore {
+  const tokens = new Map<string, string>();
+  const clear = `${tokenCookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+  return {
+    get: (req) => {
+      const id = cookieValue(req, tokenCookie);
+      return id === undefined ? undefined : tokens.get(id);
+    },
+    save: (req, token) => {
+      const previous = cookieValue(req, tokenCookie);
+      if (previous !== undefined) tokens.delete(previous);
+      if (!jwtShape.test(token) || token.length > 8192) return undefined;
+      // The oldest pasted token goes first; this only bounds memory on a developer's machine.
+      if (tokens.size >= maxStoredTokens) tokens.delete(tokens.keys().next().value!);
+      const id = randomBytes(32).toString('base64url');
+      tokens.set(id, token);
+      return `${tokenCookie}=${id}; Path=/; HttpOnly; SameSite=Strict`;
+    },
+    forget: (req) => {
+      const id = cookieValue(req, tokenCookie);
+      if (id !== undefined) tokens.delete(id);
+      return clear;
+    },
+  };
+}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > limit) throw new Error('Body too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+type SandboxSession = { token: string; expiresAtMs: number };
+
+// Mints a short-lived sandbox session with the operator's server-held API key, as the terminal guide asks of the
+// edge in front of the sandbox WebSocket gateway. The key and the session token never reach the page.
+export function mintSandboxSession(upstream: URL, apiKey: string): Promise<SandboxSession> {
+  return new Promise((resolve, reject) => {
+    const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest;
+    const call = send(
+      {
+        hostname: upstream.hostname.replace(/^\[|\]$/g, ''),
+        port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80),
+        method: 'POST',
+        path: '/v1/sessions',
+        headers: { 'X-Sandbox-API-Key': apiKey, 'Content-Length': '0' },
+        agent: false,
+        signal: AbortSignal.timeout(5_000),
+      },
+      (reply) => {
+        if (reply.statusCode !== 201 && reply.statusCode !== 200) {
+          reply.resume();
+          return reject(new Error('The sandbox gateway refused to mint a session.'));
+        }
+        readJson(reply, 16 * 1024).then((body) => {
+          const { token, expires_at: expiresAt } = (body ?? {}) as { token?: unknown; expires_at?: unknown };
+          if (
+            typeof token === 'string' &&
+            /^[A-Za-z0-9_-]{16,512}$/.test(token) &&
+            typeof expiresAt === 'number' &&
+            Number.isFinite(expiresAt)
+          ) {
+            resolve({ token, expiresAtMs: expiresAt * 1000 });
+          } else {
+            reject(new Error('The sandbox gateway returned an unusable session.'));
+          }
+        }, reject);
+      },
+    );
+    call.once('error', reject);
+    call.end();
+  });
+}
+
 export type BoardGatewayOptions = {
   upstream?: URL;
   // Serves the terminal WebSocket only. Defaults to `upstream` when unset.
@@ -312,30 +445,66 @@ export type BoardGatewayOptions = {
   credentials: BoardCredentials;
   // Only the local development server holds a static Board token. A deployment never sets it.
   devToken?: string;
+  // Local token entry only: where pasted tokens live. Required when `credentials` is 'token-entry'.
+  tokens?: BoardTokenStore;
   // Direct sign-in holds the session in the relay, not in this server. This asks the relay for the signed-in
   // person's token, with only the browser's own cookie, or resolves undefined when there is no live session.
   // It rejects when the relay cannot answer. The token is attached to the Board call and never reaches the page.
   sessionToken?: (req: IncomingMessage) => Promise<string | undefined>;
+  // Direct sign-in only: the operator's sandbox API key. With it, a signed-in person's terminal upgrade gets a
+  // freshly minted sandbox session attached server side. Without it the terminal answers 503.
+  sandboxApiKey?: string;
   // The caller proves the request came from the Console page. Board calls are POST only.
   sameOrigin: (req: IncomingMessage) => boolean;
 };
 
 export function boardGateway(options: BoardGatewayOptions) {
-  const { upstream, credentials, devToken, sessionToken, sameOrigin } = options;
+  const { upstream, credentials, devToken, tokens, sessionToken, sandboxApiKey, sameOrigin } = options;
   const terminalUpstream = options.terminalUpstream ?? upstream;
   const state: BoardState = !upstream
     ? 'not-configured'
-    : (credentials === 'oidc' && !sessionToken) || (credentials === 'dev-token' && !devToken)
+    : (credentials === 'oidc' && !sessionToken) ||
+        (credentials === 'dev-token' && !devToken) ||
+        (credentials === 'token-entry' && !tokens)
       ? 'credential-unavailable'
       : 'ready';
-  // Matches the upgrade refusal below, so the page only offers a terminal this server can open.
+  // Matches the upgrade refusal below, so the page only offers a terminal this server can open. Direct sign-in needs
+  // the operator's sandbox API key to mint a session per signed-in person.
   const terminalForwarded =
-    credentials !== 'oidc' && !(credentials === 'dev-token' && !devToken) && terminalUpstream !== undefined;
-  const status: BoardStatus = {
+    terminalUpstream !== undefined &&
+    (credentials === 'trusted-proxy' ||
+      (credentials === 'dev-token' && !!devToken) ||
+      (credentials === 'token-entry' && !!tokens) ||
+      (credentials === 'oidc' && !!sessionToken && !!sandboxApiKey));
+  const fixed: BoardStatus = {
     state,
     credentials: state !== 'ready' ? 'none' : credentials === 'trusted-proxy' ? 'proxy' : 'server',
     terminal: state === 'ready' && terminalForwarded,
   };
+
+  // Board's own answer that the credential no longer works (an expired token, a revoked session) asks the page
+  // to sign in again instead of surfacing as an error.
+  const expired: BoardState | undefined =
+    credentials === 'token-entry' ? 'token-required' : credentials === 'dev-token' ? undefined : 'sign-in-required';
+
+  async function status(req: IncomingMessage): Promise<BoardStatus> {
+    if (state !== 'ready') return fixed;
+    if (credentials === 'token-entry') {
+      const held = tokens!.get(req) !== undefined;
+      return {
+        state: held ? 'ready' : 'token-required',
+        credentials: 'token-entry',
+        terminal: held && fixed.terminal,
+      };
+    }
+    if (credentials !== 'oidc') return fixed;
+    const token = await sessionToken!(req);
+    if (token === undefined) return { state: 'sign-in-required', credentials: 'session', terminal: false };
+    const { identity, expiresAtMs } = tokenClaims(token);
+    if (expiresAtMs !== undefined && expiresAtMs <= Date.now())
+      return { state: 'sign-in-required', credentials: 'session', terminal: false };
+    return { state: 'ready', credentials: 'session', terminal: fixed.terminal, ...(identity ? { identity } : {}) };
+  }
 
   function forward(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute) {
     const headers: Record<string, string> = {};
@@ -370,7 +539,9 @@ export function boardGateway(options: BoardGatewayOptions) {
       sessionToken(req).then(
         (token) => {
           if (aborted.signal.aborted) return;
-          if (token === undefined)
+          const expiresAtMs = token === undefined ? undefined : tokenClaims(token).expiresAtMs;
+          // A token past its expiry never leaves this server: the person signs in again instead.
+          if (token === undefined || (expiresAtMs !== undefined && expiresAtMs <= Date.now()))
             return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
           dispatch(req, res, target, route, { ...headers, authorization: `Bearer ${token}` });
         },
@@ -380,6 +551,11 @@ export function boardGateway(options: BoardGatewayOptions) {
         },
       );
       return;
+    } else if (credentials === 'token-entry') {
+      const token = tokens?.get(req);
+      if (token === undefined)
+        return refuse(res, 401, 'unauthenticated', 'Enter a Board access token.', 'token-required');
+      headers.authorization = `Bearer ${token}`;
     } else {
       headers.authorization = `Bearer ${devToken}`;
     }
@@ -419,6 +595,11 @@ export function boardGateway(options: BoardGatewayOptions) {
         const value = reply.headers[name];
         if (value !== undefined) res.setHeader(name, value);
       }
+      if (reply.statusCode === 401 && expired !== undefined) {
+        res.setHeader('TrogonAI-Board-State', expired);
+        // A pasted token Board refuses is useless; drop it so the page asks for a new one.
+        if (credentials === 'token-entry') res.setHeader('Set-Cookie', tokens!.forget(req));
+      }
       // Relays the upstream status only; the response headers are the fixed set chosen above.
       res.statusCode = reply.statusCode ?? 502;
       reply.pipe(res);
@@ -446,15 +627,56 @@ export function boardGateway(options: BoardGatewayOptions) {
   }
 
   // The browser cannot set headers on a WebSocket, so the credential comes from the same single validated
-  // bearer (trusted-proxy) or the server-held token (local development) as the HTTP calls.
-  function terminalAuthorization(req: IncomingMessage): string | undefined {
-    if (credentials !== 'trusted-proxy') return devToken === undefined ? undefined : `Bearer ${devToken}`;
-    const authorization = req.headersDistinct.authorization;
-    return authorization?.length === 1 && bearer.test(authorization[0]) ? authorization[0] : undefined;
+  // bearer (trusted-proxy), the server-held or pasted token (local development), or, in direct sign-in, a sandbox
+  // session this server mints for a signed-in person.
+  function terminalAuthorization(req: IncomingMessage): TerminalGrant | Promise<TerminalGrant | undefined> | undefined {
+    if (credentials === 'trusted-proxy') {
+      const authorization = req.headersDistinct.authorization;
+      return authorization?.length === 1 && bearer.test(authorization[0])
+        ? { authorization: authorization[0] }
+        : undefined;
+    }
+    if (credentials === 'oidc') return directTerminalGrant(req);
+    if (credentials === 'token-entry') {
+      const token = tokens?.get(req);
+      return token === undefined ? undefined : { authorization: `Bearer ${token}` };
+    }
+    return devToken === undefined ? undefined : { authorization: `Bearer ${devToken}` };
+  }
+
+  async function directTerminalGrant(req: IncomingMessage): Promise<TerminalGrant | undefined> {
+    const token = await sessionToken!(req);
+    if (token === undefined) return undefined;
+    const personUntil = tokenClaims(token).expiresAtMs;
+    if (personUntil !== undefined && personUntil <= Date.now()) return undefined;
+    const sandbox = await mintSandboxSession(terminalUpstream!, sandboxApiKey!);
+    return {
+      authorization: `Bearer ${sandbox.token}`,
+      // The socket lives no longer than the shorter of the person's sign-in and the sandbox session.
+      untilMs: Math.min(sandbox.expiresAtMs, personUntil ?? sandbox.expiresAtMs),
+      // The page never chooses a credential, so a bearer smuggled in a subprotocol never reaches the gateway.
+      dropProtocol: true,
+    };
+  }
+
+  async function tokenRoute(req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== 'POST' && req.method !== 'DELETE') return res.writeHead(405, { Allow: 'POST, DELETE' }).end();
+    if (!sameOrigin(req)) return res.writeHead(403).end();
+    if (req.method === 'DELETE') return res.writeHead(204, { 'Set-Cookie': tokens!.forget(req) }).end();
+    let token: unknown;
+    try {
+      token = ((await readJson(req, 16 * 1024)) as { token?: unknown } | null)?.token;
+    } catch {
+      return res.writeHead(400).end();
+    }
+    const cookie = typeof token === 'string' ? tokens!.save(req, token.trim()) : undefined;
+    if (cookie === undefined) {
+      return refuse(res, 400, 'invalid_argument', 'Paste a Board access token.', 'token-required');
+    }
+    res.writeHead(204, { 'Set-Cookie': cookie }).end();
   }
 
   return {
-    status,
     // Forwards only the terminal WebSocket upgrade. Returns false for any other path so the caller keeps
     // its own upgrade handling, for example the Vite reload socket.
     upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
@@ -476,7 +698,16 @@ export function boardGateway(options: BoardGatewayOptions) {
       const target = req.url ?? '';
       if (target === boardStatusPath) {
         if (req.method !== 'GET') res.writeHead(405, { Allow: 'GET' }).end();
-        else res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status));
+        else {
+          status(req).then(
+            (current) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(current)),
+            () => refuse(res, 502, 'unavailable', 'The Console sign-in service did not answer.', 'unavailable'),
+          );
+        }
+        return true;
+      }
+      if (target === boardTokenPath && credentials === 'token-entry' && tokens) {
+        void tokenRoute(req, res);
         return true;
       }
       const route = boardPaths.has(target)
@@ -508,7 +739,12 @@ export function boardGateway(options: BoardGatewayOptions) {
 }
 
 export function isBoardRequest(target: string) {
-  return target === boardStatusPath || boardPaths.has(target) || target.startsWith(boardRestPrefix);
+  return (
+    target === boardStatusPath ||
+    target === boardTokenPath ||
+    boardPaths.has(target) ||
+    target.startsWith(boardRestPrefix)
+  );
 }
 
 // A Board call must come from the Console page itself: one Origin equal to the Console origin, one Host naming
@@ -536,11 +772,19 @@ export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
   if (devToken !== undefined && !/^[\x21-\x7e]{16,}$/.test(devToken)) {
     throw new RelayStartupError('TROGONAI_BOARD_DEV_TOKEN must be at least 16 printable characters.');
   }
+  const entry = env.TROGONAI_BOARD_TOKEN_ENTRY;
+  if (entry !== undefined && entry !== 'local-development') {
+    throw new RelayStartupError('TROGONAI_BOARD_TOKEN_ENTRY must be local-development or unset.');
+  }
+  if (entry !== undefined && devToken !== undefined) {
+    throw new RelayStartupError('Set either TROGONAI_BOARD_DEV_TOKEN or TROGONAI_BOARD_TOKEN_ENTRY, not both.');
+  }
   return boardGateway({
     upstream: boardUpstream(env.TROGONAI_BOARD_UPSTREAM_URL),
     terminalUpstream: boardTerminalUpstream(env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
-    credentials: 'dev-token',
+    credentials: entry === undefined ? 'dev-token' : 'token-entry',
     devToken,
+    tokens: entry === undefined ? undefined : boardTokenStore(),
     sameOrigin: consolePageRequest(origin),
   });
 }

@@ -6,12 +6,20 @@ import type { Duplex } from 'node:stream';
 // forwarding stays default-closed like the Board RPC allowlist.
 export const boardTerminalPath = '/v1/ws';
 
+// The one credential the upstream receives. The page never supplies it: trusted-proxy mode takes the one validated
+// bearer the proxy sent, local development takes the server-held token, and direct sign-in mints a sandbox session.
+export type TerminalGrant = {
+  authorization: string;
+  // When set, the socket closes at this time (milliseconds since the epoch), so it never outlives its credential.
+  untilMs?: number;
+  // Drop the page's Sec-WebSocket-Protocol, which the sandbox gateway would otherwise read as a credential.
+  dropProtocol?: boolean;
+};
+
 export type BoardTerminalOptions = {
   upstream: URL;
-  // The one credential header the upstream receives, or undefined when the caller has none. The page never
-  // supplies it: trusted-proxy mode takes the one validated bearer the proxy sent, local development takes the
-  // server-held token.
-  authorization: (req: IncomingMessage) => string | undefined;
+  // Resolves undefined when the caller has no credential, and rejects when one could not be obtained.
+  authorization: (req: IncomingMessage) => TerminalGrant | undefined | Promise<TerminalGrant | undefined>;
   // The caller proves the upgrade came from the Console page.
   sameOrigin: (req: IncomingMessage) => boolean;
 };
@@ -44,27 +52,51 @@ export function forwardTerminalUpgrade(
     refuse(socket, 403, 'Forbidden');
     return true;
   }
-  const authorization = options.authorization(req);
-  if (authorization === undefined) {
-    refuse(socket, 401, 'Unauthorized');
-    return true;
-  }
   const key = single(req, 'sec-websocket-key');
   const version = single(req, 'sec-websocket-version');
   if (!key || !version) {
     refuse(socket, 400, 'Bad Request');
     return true;
   }
+  let grant: TerminalGrant | undefined | Promise<TerminalGrant | undefined>;
+  try {
+    grant = options.authorization(req);
+  } catch {
+    refuse(socket, 502, 'Bad Gateway');
+    return true;
+  }
+  if (grant instanceof Promise) {
+    grant.then(
+      (resolved) => connect(options, req, socket, head, key, version, resolved),
+      () => refuse(socket, 502, 'Bad Gateway'),
+    );
+  } else {
+    connect(options, req, socket, head, key, version, grant);
+  }
+  return true;
+}
+
+function connect(
+  options: BoardTerminalOptions,
+  req: IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+  key: string,
+  version: string,
+  grant: TerminalGrant | undefined,
+) {
+  if (socket.destroyed) return;
+  if (grant === undefined) return refuse(socket, 401, 'Unauthorized');
   // Cookies, forwarding headers and extensions never cross. Only the handshake headers and the credential do.
   const headers: Record<string, string> = {
     connection: 'Upgrade',
     upgrade: 'websocket',
     'sec-websocket-key': key,
     'sec-websocket-version': version,
-    authorization,
+    authorization: grant.authorization,
   };
   const protocol = single(req, 'sec-websocket-protocol');
-  if (protocol) headers['sec-websocket-protocol'] = protocol;
+  if (protocol && !grant.dropProtocol) headers['sec-websocket-protocol'] = protocol;
   const origin = single(req, 'origin');
   if (origin) headers.origin = origin;
 
@@ -91,9 +123,15 @@ export function forwardTerminalUpgrade(
   call.once('upgrade', (reply, upstreamSocket, upstreamHead) => {
     call.off('error', fail);
     const close = () => {
+      clearTimeout(deadline);
       socket.destroy();
       upstreamSocket.destroy();
     };
+    // setTimeout holds at most about 24.8 days; a longer credential is closed then and the page reattaches.
+    const deadline =
+      grant.untilMs === undefined
+        ? undefined
+        : setTimeout(close, Math.min(Math.max(grant.untilMs - Date.now(), 0), 2 ** 31 - 1));
     socket.once('error', close);
     upstreamSocket.once('error', close);
     socket.once('close', close);
@@ -111,5 +149,4 @@ export function forwardTerminalUpgrade(
     upstreamSocket.pipe(socket);
   });
   call.end();
-  return true;
 }
