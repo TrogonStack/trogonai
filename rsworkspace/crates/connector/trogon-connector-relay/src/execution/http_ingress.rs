@@ -69,8 +69,8 @@ use tokio::time::Instant;
 use trogonai_proto::connections::access::v1alpha1::ConnectionProxyFailure;
 use trogonai_proto::connections::audit::v1alpha1::{DelegatedUse, GrantedUse};
 use trogonai_proto::connections::types::v1alpha1::{
-    AuditCorrelationId, ConnectionRateLimitSource, ConnectionRef, ConnectionUseMode, ConnectionUseResult, InvocationId,
-    PrincipalId, ProviderAccountRef, ProxyBindingRef,
+    AuditCorrelationId, ConnectionRateLimitSource, ConnectionRef, ConnectionUseMode, ConnectionUseResult,
+    HttpTransportProfile, InvocationId, PrincipalId, ProviderAccountRef, ProxyBindingRef,
 };
 use trogonai_proto::files::types_v1alpha1::FileImportId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
@@ -80,7 +80,8 @@ use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCre
 use super::http_admission::{HttpAdmission, HttpAdmissionFailure, HttpAdmissionRequest, HttpProofError};
 use super::http_transport::{
     ABSOLUTE_MAX_HEADER_FIELDS, ABSOLUTE_MAX_HEADER_SECTION, ABSOLUTE_MAX_IN_FLIGHT_PER_GRANT,
-    ABSOLUTE_MAX_REQUEST_CONTENT, ABSOLUTE_MAX_REQUEST_TARGET, ABSOLUTE_TOTAL_DEADLINE, TransportLimits,
+    ABSOLUTE_MAX_REQUEST_CONTENT, ABSOLUTE_MAX_REQUEST_TARGET, ABSOLUTE_TOTAL_DEADLINE, MAX_MODEL_STREAM_DEADLINE,
+    TransportLimits,
 };
 use super::journaled_http::{
     AdmittedHttpBinding, HttpEffectResponse, HttpInvocationDenial, HttpResponseRejection, JournaledHttpError,
@@ -284,6 +285,8 @@ impl IngressLimits {
             || transport.max_request_target > ABSOLUTE_MAX_REQUEST_TARGET
             || transport.total_deadline.is_zero()
             || transport.total_deadline > ABSOLUTE_TOTAL_DEADLINE
+            || transport.model_stream_deadline.is_zero()
+            || transport.model_stream_deadline > MAX_MODEL_STREAM_DEADLINE
             || transport.max_in_flight_per_grant == 0
             || transport.max_in_flight_per_grant > ABSOLUTE_MAX_IN_FLIGHT_PER_GRANT
         {
@@ -298,6 +301,12 @@ impl IngressLimits {
     #[must_use]
     pub const fn transport(self) -> TransportLimits {
         self.transport
+    }
+
+    pub(super) fn with_deadline_caps(mut self, limits: &TransportLimits) -> Self {
+        self.transport.total_deadline = self.transport.total_deadline.min(limits.total_deadline);
+        self.transport.model_stream_deadline = self.transport.model_stream_deadline.min(limits.stream_deadline());
+        self
     }
 
     #[must_use]
@@ -507,9 +516,14 @@ pub struct IngressAdmission {
     _process: IngressProcessPermit,
     _grant: Option<OwnedSemaphorePermit>,
     deadline: IngressDeadline,
+    stream_deadline: IngressDeadline,
 }
 
 impl IngressAdmission {
+    pub(super) const fn stream_deadline(&self) -> IngressDeadline {
+        self.stream_deadline
+    }
+
     #[must_use]
     pub const fn deadline(&self) -> IngressDeadline {
         self.deadline
@@ -1108,7 +1122,7 @@ impl IngressResponse {
     }
 
     #[must_use]
-    fn from_outcome(outcome: JournaledHttpOutcome) -> Self {
+    pub(super) fn from_outcome(outcome: JournaledHttpOutcome) -> Self {
         match outcome {
             JournaledHttpOutcome::Completed(response) => Self::from_upstream(response),
             JournaledHttpOutcome::Denied(denial) => Self::from_failure(denial.into()),
@@ -1264,11 +1278,12 @@ where
     /// Acquires the process/grant budget and starts the shared deadline.
     pub fn begin(&self) -> Result<IngressAdmission, IngressFailure> {
         let permit = self.budget.try_acquire_process().map_err(IngressFailure::from)?;
-        let deadline = IngressDeadline::start(self.limits.total_deadline());
+        let start = Instant::now();
         Ok(IngressAdmission {
             _process: permit,
             _grant: None,
-            deadline,
+            deadline: IngressDeadline::at(start + self.limits.total_deadline()),
+            stream_deadline: IngressDeadline::at(start + self.limits.transport().stream_deadline()),
         })
     }
 
@@ -1318,6 +1333,13 @@ where
                 self.limits.max_in_flight_per_grant(),
             )
             .map_err(IngressFailure::from)?;
+        // Only a verified model binding can use the stream budget. Both
+        // deadlines include the time already spent reading and admitting the request.
+        if admission_request.stream_sender().is_some()
+            && claimed.binding().binding().transport_profile == HttpTransportProfile::ModelSseHttpsV1
+        {
+            admission.deadline = admission.stream_deadline;
+        }
         if let Some(expiry) = claimed.binding().grant_expires_at().and_then(unix_to_instant) {
             admission.deadline.narrow_to(expiry);
         }

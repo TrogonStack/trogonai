@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { ConsoleSignOut } from '@/components/console-session';
 import { OnboardingDialog } from '@/components/onboarding-dialog';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
@@ -35,7 +36,6 @@ import { useProjectQuery, useProjectsQuery } from '@/features/projects/queries';
 import { useConnectionQuery, useConnectionsQuery } from '@/features/provider-connections/queries';
 import { useSchedulesQuery } from '@/features/schedules/queries';
 import { useCredentialQuery, useCredentialsQuery, useVaultQuery } from '@/features/secrets/queries';
-import { localConsole } from '@/lib/local-console';
 import { cn } from '@/lib/utils';
 
 const sidebarKey = 'trogonai-console-sidebar';
@@ -578,7 +578,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <Sidebar collapsed={collapsed} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="border-border bg-background/80 sticky top-0 z-30 flex h-12 shrink-0 items-center gap-3 border-b px-4 backdrop-blur-md">
+        <header className="border-border bg-background/80 sticky top-0 z-30 flex min-h-12 shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2 backdrop-blur-md">
           <Button
             type="button"
             variant="ghost"
@@ -591,16 +591,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             <PanelLeftIcon />
           </Button>
           <RouteBreadcrumbs />
-          <div className="ml-auto flex items-center gap-2">
-            {localConsole && (
-              <a href="/" className="text-xs underline underline-offset-4">
-                Gateway dashboard
-              </a>
-            )}
+          <div className="ml-auto flex flex-wrap items-center gap-3">
             <span className="micro border-border text-muted-foreground inline-flex h-6 items-center gap-2 rounded-sm border px-2 text-[10px]">
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
-              In-memory fake
+              Sample data
             </span>
+            <a href="/gateway" className="text-xs underline underline-offset-4">
+              Gateway dashboard
+            </a>
+            <a href="/provider-settings?view=personal" className="text-xs underline underline-offset-4">
+              Provider settings
+            </a>
+            <ConsoleSignOut />
           </div>
         </header>
         <main id="main" className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-6 py-6">

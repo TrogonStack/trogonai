@@ -51,10 +51,11 @@ export async function readLedger(
   { provider, slot, connectionId }: { provider: 'chatgpt' | 'provider'; slot: string; connectionId: string },
   before: string | undefined,
   signal: AbortSignal,
+  request: typeof fetch = fetch,
 ): Promise<LedgerPage | 'access-changed'> {
   const body = new URLSearchParams({ slot, connectionId });
   if (before) body.set('cursor', before);
-  const response = await fetch('/auth/' + provider + '/ledger', {
+  const response = await request('/auth/' + provider + '/ledger', {
     method: 'POST',
     body,
     credentials: 'same-origin',
