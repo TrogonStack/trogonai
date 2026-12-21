@@ -201,3 +201,42 @@ async fn a_zero_sized_resize_is_an_invalid_request() {
         TerminalResponse::Failed(TerminalError::InvalidRequest { .. })
     ));
 }
+
+#[tokio::test]
+async fn attach_never_allocates_and_replays_only_unseen_output_on_the_same_lease() -> TestResult {
+    let (hub, sink, lease) = (TerminalHub::default(), Collect::default(), LeaseId::new("L"));
+    let attach = request("L", "t1", json!({"op":"attach","resume_from":0}));
+    assert_eq!(
+        hub.handle(&sink, &lease, &attach).await,
+        TerminalResponse::Failed(TerminalError::NotFound)
+    );
+    assert_eq!(hub.open_count(&lease), 0);
+    hub.handle(&sink, &lease, &open("L", "t1")).await;
+    let input = request("L", "t1", json!({"op":"input","data":"eA=="}));
+    hub.handle(&sink, &lease, &input).await;
+    let other = request("B", "t1", json!({"op":"attach"}));
+    assert_eq!(
+        hub.handle(&sink, &LeaseId::new("B"), &other).await,
+        TerminalResponse::Failed(TerminalError::IdInUse)
+    );
+    let ahead = request("L", "t1", json!({"op":"attach","resume_from":2}));
+    assert!(matches!(
+        hub.handle(&sink, &lease, &ahead).await,
+        TerminalResponse::Failed(TerminalError::InvalidRequest { .. })
+    ));
+    assert!(matches!(
+        hub.handle(&sink, &lease, &attach).await,
+        TerminalResponse::Opened { .. }
+    ));
+    assert_eq!(
+        sink.frames()?.iter().map(data_seq).collect::<Vec<_>>(),
+        vec![Some(0), Some(1), Some(1)]
+    );
+    hub.close_lease(&sink, &lease).await;
+    assert_eq!(
+        hub.handle(&sink, &lease, &attach).await,
+        TerminalResponse::Failed(TerminalError::NotFound)
+    );
+    assert_eq!(hub.open_count(&lease), 0);
+    Ok(())
+}
