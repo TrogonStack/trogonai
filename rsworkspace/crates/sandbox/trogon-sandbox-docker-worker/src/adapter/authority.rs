@@ -199,6 +199,8 @@ impl DockerWorkerProvider {
             Ok(_) => return Err(host_failure("Docker resource remains after exact purge")),
         }
         self.active.lock().await.remove(lease.as_str());
+        // After the lease is gone: the exit watcher reads the mark first.
+        self.tearing_down.lock().await.remove(resource);
         self.authority_paused.lock().await.remove(expected);
         self.forget_executions(lease).await;
         self.rollback_state.forget(lease).await;

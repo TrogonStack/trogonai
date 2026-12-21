@@ -2591,6 +2591,8 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         &mut tool_registry,
         Arc::new(UnavailableSearchProvider::default()),
         Arc::new(Tracer::disabled()),
+        Arc::new(FixedClock::new()),
+        Arc::new(FixedTimer::default()),
     );
     trogonai_harness_cli::ask::subagent_registry::register_native_subagent_tool(
         &mut tool_registry,
@@ -4211,6 +4213,7 @@ fn with_native_writable_tool_result_runtime_and_home(
     assertions(&runtime, &faults);
 }
 
+mod missing_key_tests;
 mod replay_hardness_tests;
 
 use trogonai_harness_core::app::AppRuntimeComposition;
