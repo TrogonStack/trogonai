@@ -12,15 +12,15 @@ import {
 import { useState } from 'react';
 import { z } from 'zod';
 
+import { ConsoleSignOut } from '@/components/console-session';
 import { CopyButton } from '@/components/copy-button';
 import { PageHeader } from '@/components/page-header';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { sessionFetch } from '@/lib/console-session';
 import { cn } from '@/lib/utils';
-
-import { settingsLink } from './settings-destination';
 
 const probe = z.object({
   port: z.number().int().min(1).max(65535),
@@ -28,11 +28,8 @@ const probe = z.object({
 });
 
 async function checkListener(signal: AbortSignal) {
-  const response = await fetch('/__console/llm-gateway', {
+  const response = await sessionFetch('/__console/llm-gateway', {
     signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    cache: 'no-store',
-    credentials: 'omit',
-    redirect: 'error',
   });
   if (!response.ok) throw new Error('Gateway check unavailable');
   return probe.parse(await response.json());
@@ -90,7 +87,7 @@ function Dashboard() {
   return (
     <>
       <header className="border-sidebar-border bg-sidebar/95 border-b">
-        <div className="mx-auto flex min-h-14 max-w-4xl items-center gap-2.5 px-4 sm:px-6">
+        <div className="mx-auto flex min-h-14 max-w-4xl flex-wrap items-center gap-2.5 px-4 sm:px-6">
           <span className="keycap-primary flex size-8 items-center justify-center rounded-md">
             <BirdIcon className="size-4" aria-hidden="true" />
           </span>
@@ -98,9 +95,10 @@ function Dashboard() {
             <span className="text-sm font-semibold tracking-tight">TrogonAi</span>
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
-          <a className={buttonVariants({ variant: 'outline' })} href={settingsLink(false)} referrerPolicy="no-referrer">
+          <a className={buttonVariants({ variant: 'outline' })} href="/provider-settings" referrerPolicy="no-referrer">
             Provider settings <ArrowRightIcon aria-hidden="true" />
           </a>
+          <ConsoleSignOut />
         </div>
       </header>
       <main className="mx-auto flex max-w-4xl flex-col gap-5 px-4 py-8 sm:px-6 sm:py-12">
@@ -118,9 +116,9 @@ function Dashboard() {
           <CardContent className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
               <h2 className="font-semibold">Personal accounts</h2>
-              <p className="text-muted-foreground">Connect or manage your provider accounts with OAuth.</p>
+              <p className="text-muted-foreground">Manage your connections and worker access.</p>
             </div>
-            <a className={buttonVariants()} href={settingsLink(true)} referrerPolicy="no-referrer">
+            <a className={buttonVariants()} href="/provider-settings?view=personal" referrerPolicy="no-referrer">
               Connect account <ArrowRightIcon aria-hidden="true" />
             </a>
           </CardContent>
@@ -193,6 +191,10 @@ function Dashboard() {
           </dl>
         </Card>
         <footer className="text-muted-foreground text-xs">
+          <a className="underline underline-offset-4" href="/setup">
+            Console setup and other deployments
+          </a>
+          <span aria-hidden="true"> · </span>
           <a className="underline underline-offset-4" href="/providers">
             Explore the Console demo with sample data
           </a>

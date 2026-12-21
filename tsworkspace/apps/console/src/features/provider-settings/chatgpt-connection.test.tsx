@@ -1,10 +1,9 @@
 // @vitest-environment-options { "url": "https://localhost:8443/provider-settings" }
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
 
-const marker = document.createElement('meta');
 const deployment = { organization: 'acme', environment: 'development', displayName: 'Acme AI Dev' };
 const available = { state: 'available', deployment, intent: 'reconnect' };
 const authorization = {
@@ -24,14 +23,7 @@ const active = {
 };
 const button = (name: string) => screen.getByRole('button', { name });
 
-beforeEach(() => {
-  marker.name = 'trogonai-local-oauth';
-  marker.content = 'openrouter';
-  document.head.append(marker);
-});
-
 afterEach(() => {
-  marker.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/provider-settings');
@@ -40,28 +32,8 @@ afterEach(() => {
 function open(initial: unknown) {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(initial));
   vi.stubGlobal('fetch', request);
-  render(<ProviderSettings />);
+  render(<ProviderSettings local />);
   return request;
-}
-
-const locked = { state: 'locked', deployment, requestId: '0123456789abcdef01234567' };
-
-function expectLocked() {
-  expect(screen.getByRole('heading', { name: 'Approve this browser to manage ChatGPT' })).toBeVisible();
-  expect(screen.getByText(/authorized services can still use your saved connection/i)).toBeVisible();
-  expect(screen.queryByText(/(?:account|connection) is locked/i)).toBeNull();
-  expect(
-    screen.queryByRole('button', {
-      name: /Reconnect ChatGPT|Create ChatGPT registration|Cancel ChatGPT sign-in|Disconnect ChatGPT|Send test prompt/,
-    }),
-  ).toBeNull();
-  expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull();
-  expect(screen.queryByRole('textbox', { name: 'Test prompt' })).toBeNull();
-  expect(screen.queryByRole('region', { name: 'Event ledger' })).toBeNull();
-  expect(screen.queryByRole('region', { name: 'ChatGPT response' })).toBeNull();
-  expect(screen.queryByRole('region', { name: 'Request traces' })).toBeNull();
-  expect(screen.queryByText(active.email)).toBeNull();
-  expect(button('Check connection')).toBeEnabled();
 }
 
 const legacy = { ...active, requiresReconnection: true, models: [], traces: [] };
@@ -129,88 +101,45 @@ it.each([false, 'true'])('rejects an invalid reconnection flag in the Console', 
   expect(screen.queryByRole('button', { name: 'Send test prompt' })).toBeNull();
 });
 
-it('shows only the Work browser approval command and waits for manual checks', async () => {
-  window.history.replaceState(null, '', '/provider-settings?chatgpt=returned&slot=work');
-  const request = open(locked);
-  const command = await screen.findByText('mise run provider-demo:unlock work ' + locked.requestId);
-  expect(command).toHaveClass('select-all');
-  expectLocked();
-  vi.useFakeTimers();
-  await act(() => vi.advanceTimersByTimeAsync(301_000));
-  vi.useRealTimers();
-  expect(request).toHaveBeenCalledTimes(1);
-  const nextId = 'f'.repeat(24);
-  request
-    .mockResolvedValueOnce(Response.json({ ...locked, requestId: nextId }))
-    .mockResolvedValueOnce(Response.json(active));
-  fireEvent.click(button('Check connection'));
-  expect(await screen.findByText('mise run provider-demo:unlock work ' + nextId)).toBeVisible();
-  expect(command).not.toBeInTheDocument();
-  expectLocked();
-  fireEvent.click(button('Check connection'));
-  expect(await screen.findByText(active.email)).toBeVisible();
-  expect(button('Send test prompt')).toBeEnabled();
-  expect(screen.queryByText(/provider-demo:unlock/)).toBeNull();
-  expect(request.mock.calls.map(([url, options]) => [url, options?.body?.toString()])).toEqual(
-    Array(3).fill(['/auth/chatgpt/status', 'slot=work']),
-  );
-});
-
-it.each([403, 409])('clears the draft and answer across browser approval after HTTP %i', async (status) => {
+it.each([403, 409])('clears the draft and answer after account access changes with HTTP %i', async (status) => {
   const request = open(active);
   fireEvent.change(await screen.findByRole('textbox', { name: 'Test prompt' }), { target: { value: 'draft' } });
   request
     .mockResolvedValueOnce(Response.json({ model: 'model-one', text: 'Previous answer' }))
     .mockResolvedValueOnce(Response.json({ error: 'reconnect' }, { status }))
-    .mockResolvedValueOnce(Response.json(locked))
-    .mockResolvedValueOnce(Response.json(active));
+    .mockResolvedValueOnce(Response.json(available));
   fireEvent.click(button('Send test prompt'));
   expect(await screen.findByText('Previous answer')).toBeVisible();
   fireEvent.click(button('Check connection'));
-  expect(await screen.findByText('mise run provider-demo:unlock personal ' + locked.requestId)).toBeVisible();
-  expectLocked();
+  expect(await screen.findByRole('button', { name: 'Reconnect ChatGPT' })).toBeVisible();
   expect(screen.queryByDisplayValue('draft')).toBeNull();
-  fireEvent.click(button('Check connection'));
-  expect(await screen.findByRole('textbox', { name: 'Test prompt' })).not.toHaveValue('draft');
   expect(screen.queryByText('Previous answer')).toBeNull();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     '/auth/chatgpt/status',
     '/auth/chatgpt/test',
     '/auth/chatgpt/models',
     '/auth/chatgpt/status',
-    '/auth/chatgpt/status',
   ]);
 });
 
-it('removes a prompt after local session expiry and waits for a manual status check', async () => {
+it('removes a prompt after account access changes and waits for a manual status check', async () => {
   const request = open(active);
   fireEvent.change(await screen.findByRole('textbox', { name: 'Test prompt' }), { target: { value: 'draft' } });
   request
     .mockResolvedValueOnce(Response.json({ error: 'reconnect' }, { status: 409 }))
-    .mockResolvedValueOnce(Response.json(locked));
+    .mockResolvedValueOnce(Response.json(active));
   fireEvent.click(button('Send test prompt'));
   expect(await screen.findByRole('alert')).toHaveTextContent(/browser access changed/i);
   expect(screen.queryByDisplayValue('draft')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reconnect ChatGPT' })).toBeNull();
   expect(request).toHaveBeenCalledTimes(2);
   fireEvent.click(button('Check connection'));
-  await screen.findByText('mise run provider-demo:unlock personal ' + locked.requestId);
-  expectLocked();
+  expect(await screen.findByRole('textbox', { name: 'Test prompt' })).not.toHaveValue('draft');
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     '/auth/chatgpt/status',
     '/auth/chatgpt/test',
     '/auth/chatgpt/status',
   ]);
-});
-
-it.each([
-  { ...locked, requestId: 'a'.repeat(20) + ';foo' },
-  { ...locked, connectionId: active.connectionId },
-])('never renders a command for an invalid locked status', async (status) => {
-  open(status);
-  expect(await screen.findByRole('alert')).toHaveTextContent(/could not check/i);
-  expect(screen.queryByText(/provider-demo:unlock/)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Reconnect ChatGPT' })).toBeNull();
 });
 
 it('shows the deployment before login and includes its identity only on the connect form', async () => {
@@ -363,7 +292,7 @@ it('ignores late status responses when switching accounts', async () => {
     )
     .mockResolvedValueOnce(Response.json(available));
   vi.stubGlobal('fetch', request);
-  render(<ProviderSettings />);
+  render(<ProviderSettings local />);
   fireEvent.click(screen.getByText('Work'));
   expect(await screen.findByRole('button', { name: 'Reconnect ChatGPT' })).toBeVisible();
   expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
