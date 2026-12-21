@@ -54,11 +54,10 @@ impl Fixture {
     }
 
     async fn enroll() -> Self {
-        assert!(!compose(), "recovery tests require isolated storage");
         trogon_std::tls::install_default_crypto_provider();
         let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
         let (issuer, provider, listener) = issuer::Provider::start().await;
-        let host = Host::start(home.path().to_owned(), 8443, provider, true).await.unwrap();
+        let host = isolated_host(&home, provider).await;
         let mut session = Session {
             expires: Instant::now() + Duration::from_secs(3600),
             pending: None,
@@ -393,11 +392,9 @@ fn addresses(servers: &Servers) -> Vec<String> {
         .collect()
 }
 
-/// An isolated connection refuses to start against a live provider.
-async fn live_host(home: &tempfile::TempDir, provider: ChatGpt) -> Arc<Host> {
-    Host::start(home.path().to_owned(), 8443, provider, false)
-        .await
-        .unwrap()
+async fn isolated_host(home: &tempfile::TempDir, provider: ChatGpt) -> Arc<Host> {
+    assert!(!compose(), "recovery tests require isolated storage");
+    Host::start(home.path().to_owned(), 8443, provider, true).await.unwrap()
 }
 
 #[test]
@@ -430,7 +427,7 @@ fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_re
     bounded_runtime().block_on(async {
         let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
         let (_issuer, provider, listener) = issuer::Provider::start().await;
-        let host = live_host(&home, provider.clone()).await;
+        let host = isolated_host(&home, provider.clone()).await;
         let mut servers = Servers::new(host.removals.clone());
         let key = SecretString::new(local_stack_tests::rotated_access()).unwrap();
         let enrollment = Box::pin(connection::Enrollment::start(
@@ -442,9 +439,11 @@ fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_re
         .await;
         let started = addresses(&servers);
         let hold = hold_removals();
+        // Request live activation only after enrollment has allocated the containers.
+        // The gateway must refuse it for the isolated identity.
         let result = tokio::time::timeout(
             Duration::from_secs(60),
-            Box::pin(enrollment.activate(&host.tenant, host.person.clone(), host.simulated, servers)),
+            Box::pin(enrollment.activate(&host.tenant, host.person.clone(), false, servers)),
         )
         .await
         .expect("the failed enrollment waits for the removals");
@@ -464,7 +463,7 @@ fn a_panic_while_the_broker_starts_leaves_its_containers_for_shutdown_to_remove(
     bounded_runtime().block_on(async {
         let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
         let (_issuer, provider, listener) = issuer::Provider::start().await;
-        let host = live_host(&home, provider.clone()).await;
+        let host = isolated_host(&home, provider.clone()).await;
         let mut servers = Servers::new(host.removals.clone());
         // The last step of the broker's start panics on a subject it can't decode.
         let grant = Grant {

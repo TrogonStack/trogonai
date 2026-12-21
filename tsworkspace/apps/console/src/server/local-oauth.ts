@@ -4,11 +4,22 @@ import type { SpanExporter } from '@opentelemetry/sdk-trace';
 
 import { ledgerPage, ledgerRequest } from '../event-ledger.ts';
 import type { PlanDeployment } from '../plan-deployment.ts';
+import { workerChange, workerPage, workerRequest } from '../worker-access.ts';
+import { consoleIssuer, consoleSignIn, localSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
 import type { ManagedLocal } from './managed-local.ts';
-import { planConsole } from './plan-console.ts';
+import { planConsole, planCookie } from './plan-console.ts';
 import { readJson } from './plan-responses.ts';
 
 const callback = '/auth/provider/callback';
+// A malformed audit summary must not strand valid grants that an owner may need to revoke.
+const workerSummary = workerPage.extend({ activity: workerPage.shape.activity.catch(null) });
+const accountOperations = {
+  '/auth/chatgpt/ledger': { request: ledgerRequest, page: ledgerPage },
+  '/auth/provider/ledger': { request: ledgerRequest, page: ledgerPage },
+  '/auth/chatgpt/workers': { request: workerRequest, page: workerSummary },
+  '/auth/chatgpt/worker-access': { request: workerChange, page: null },
+};
+
 async function readBody(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -20,14 +31,30 @@ async function readBody(req: IncomingMessage) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function localOAuth(origin: string, backend: ManagedLocal, deployment: PlanDeployment, exporter?: SpanExporter) {
+export function localOAuth(
+  origin: string,
+  backend: ManagedLocal,
+  deployment: PlanDeployment,
+  exporter?: SpanExporter,
+  configuredIssuer?: unknown,
+) {
+  const issuer = backend.compose ? consoleIssuer(configuredIssuer) : undefined;
   const plans = planConsole(origin, backend, deployment, exporter);
   async function handle(req: IncomingMessage, res: ServerResponse) {
     let path = req.url ?? '';
     const type = req.headers['content-type']?.split(';')[0];
     let body = req.method === 'POST' ? await readBody(req) : '';
     if (body === undefined) return res.writeHead(413).end();
-    if (path.split('?')[0] === callback) {
+    const route = path.split('?')[0];
+    if (issuer) {
+      if ((req.headersDistinct.cookie?.length ?? 0) > 1) return res.writeHead(401).end();
+      if (sessionRoutes.has(route)) {
+        if (route === '/auth/login' || route === '/auth/logout') plans.forget(req.headers.cookie);
+        return consoleSignIn(req, res, route, body, origin, issuer, backend);
+      }
+      if (!sessionCookie(req.headers.cookie)) return res.writeHead(401).end();
+    }
+    if (route === callback) {
       const manual = req.method === 'POST';
       if (manual && type !== 'text/plain') return res.writeHead(400).end();
       const target = manual ? body : origin + path;
@@ -38,24 +65,35 @@ export function localOAuth(origin: string, backend: ManagedLocal, deployment: Pl
     } else {
       if (req.method !== 'POST' || (body && type !== 'application/x-www-form-urlencoded'))
         return res.writeHead(400).end();
-      if (path === '/auth/chatgpt/ledger' || path === '/auth/provider/ledger') {
+      if (Object.hasOwn(accountOperations, path)) {
+        const operation = accountOperations[path as keyof typeof accountOperations];
         const params = new URLSearchParams(body);
-        const fields = ledgerRequest.safeParse(Object.fromEntries(params));
+        const fields = operation.request.safeParse(Object.fromEntries(params));
         if (
           req.headersDistinct['content-type']?.length !== 1 ||
           type !== 'application/x-www-form-urlencoded' ||
           params.size !== new Set(params.keys()).size ||
           !fields.success ||
-          fields.data.slot === (path === '/auth/chatgpt/ledger' ? 'default' : 'personal')
+          fields.data.slot === (path === '/auth/provider/ledger' ? 'personal' : 'default')
         )
           return res.writeHead(400).end();
-        if (req.headersDistinct.cookie?.length !== 1) return res.writeHead(403).end();
-        const reply = await backend.request(path, params.toString(), req.headers.cookie, AbortSignal.timeout(12_000));
-        if (reply.status !== 200 || reply.headers.has('location') || reply.headers.has('set-cookie')) {
+        const cookie =
+          path === '/auth/provider/ledger'
+            ? req.headers.cookie
+            : planCookie(origin, req.headers.cookie, backend.compose);
+        if (req.headersDistinct.cookie?.length !== 1 || !cookie) return res.writeHead(403).end();
+        const reply = await backend.request(path, params.toString(), cookie, AbortSignal.timeout(12_000));
+        if (
+          reply.status !== (operation.page ? 200 : 204) ||
+          reply.headers.has('location') ||
+          reply.headers.has('set-cookie')
+        ) {
           await reply.body?.cancel();
-          return res.writeHead([400, 403, 409].includes(reply.status) ? reply.status : 503).end();
+          const known = [400, 401, 403, 409].includes(reply.status) || (!operation.page && reply.status === 412);
+          return res.writeHead(known ? reply.status : 503).end();
         }
-        const page = ledgerPage.parse(await readJson(reply, 32_768));
+        if (!operation.page) return res.writeHead(204).end();
+        const page = operation.page.parse(await readJson(reply, 32_768));
         return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(page));
       }
       if (path.startsWith('/auth/chatgpt/')) return plans.handle(req, res, body);
@@ -78,11 +116,17 @@ export function localOAuth(origin: string, backend: ManagedLocal, deployment: Pl
     )
       throw new Error('Invalid authorization redirect');
     if (reply.status === 303 && !location) throw new Error('Missing authorization redirect');
-    if (
-      cookie &&
-      (!status || reply.status !== 200 || !cookie.startsWith('__Host-trogonai-router-' + new URL(origin).port + '='))
-    )
-      throw new Error('Unexpected browser binding');
+    if (cookie) {
+      const prefix = '__Host-trogonai-router-' + new URL(origin).port + '=';
+      if (
+        !status ||
+        reply.status !== 200 ||
+        !cookie.startsWith(prefix) ||
+        (backend.compose &&
+          !/^[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800$/.test(cookie.slice(prefix.length)))
+      )
+        throw new Error('Unexpected browser binding');
+    }
     if (status && reply.status === 200) {
       const data = await readJson(reply, 16_384);
       if (cookie) res.setHeader('Set-Cookie', cookie);
@@ -99,6 +143,7 @@ export function localOAuth(origin: string, backend: ManagedLocal, deployment: Pl
         else res.destroy();
       });
     },
+    session: (req: IncomingMessage) => localSession(req, backend),
     close: () => plans.close(),
   };
 }
