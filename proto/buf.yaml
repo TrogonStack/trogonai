@@ -20,8 +20,8 @@ plugins:
   - plugin:
       - sh
       - -c
-      - 'if [ -d proto ]; then cd proto || exit 1; fi; exec ./buf-plugin-http-version "$@"'
-      - buf-plugin-http-version
+      - 'if [ -d proto ]; then cd proto || exit 1; fi; exec ./buf-plugin-trogonai "$@"'
+      - buf-plugin-trogonai
 
 lint:
   use:
@@ -65,3 +65,4 @@ lint:
 breaking:
   use:
     - FILE
+    - NEW_MESSAGE_REQUIRES_ALPHA

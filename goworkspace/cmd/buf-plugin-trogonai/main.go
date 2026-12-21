@@ -12,12 +12,20 @@ import (
 )
 
 func main() {
-	check.Main(&check.Spec{Rules: []*check.RuleSpec{{
-		ID:      "HTTP_PATH_PACKAGE_VERSION",
-		Purpose: "Require HTTP paths to start with the protobuf package version.",
-		Type:    check.RuleTypeLint,
-		Handler: checkutil.NewMethodRuleHandler(checkHTTPVersion, checkutil.WithoutImports()),
-	}}})
+	check.Main(&check.Spec{Rules: []*check.RuleSpec{
+		{
+			ID:      "HTTP_PATH_PACKAGE_VERSION",
+			Purpose: "Require HTTP paths to start with the protobuf package version.",
+			Type:    check.RuleTypeLint,
+			Handler: checkutil.NewMethodRuleHandler(checkHTTPVersion, checkutil.WithoutImports()),
+		},
+		{
+			ID:      "NEW_MESSAGE_REQUIRES_ALPHA",
+			Purpose: "Require new messages to use a numbered alpha package version.",
+			Type:    check.RuleTypeBreaking,
+			Handler: check.RuleHandlerFunc(checkNewMessages),
+		},
+	}})
 }
 
 func checkHTTPVersion(_ context.Context, out check.ResponseWriter, _ check.Request, method protoreflect.MethodDescriptor) error {

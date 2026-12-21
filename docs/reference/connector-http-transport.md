@@ -50,10 +50,13 @@ additionally enforces its text and usage contract.
 
 For streaming, the relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
 charset. It checks complete lines for literal credential echoes before
-forwarding them. A bounded queue applies backpressure. The same total
-deadline, byte limits, concurrency and content coding rules apply as
-for finite traffic. The relay emits fixed HTTP/1.1 headers and chunked
-data. By default, provider error bodies stay inside the relay.
+forwarding them. A bounded queue applies backpressure. Streaming requests
+have up to 60 seconds from ingress, including request upload and admission.
+The relay selects this deadline only for a verified model binding with a
+streaming request. Finite requests, including token counting and model
+discovery, retain the 30-second deadline. Both paths share the same byte,
+concurrency and content coding limits. The relay emits fixed HTTP/1.1 headers
+and chunked data. By default, provider error bodies stay inside the relay.
 
 The local Provider Settings demo enables native replies on `/v1/responses`.
 For HTTP 200 with a missing media type, `text/plain` or
@@ -70,6 +73,13 @@ the relay preserves the status and body bytes. It accepts JSON, including
 becomes `application/octet-stream`. The relay checks framing, size, coding and
 credential echoes before releasing the buffered data. Error bodies have a
 16 KiB limit. Redirects, HTML and ambiguous framing are refused.
+
+If the relay identifies a finite reply before the ordinary deadline, delivery
+must finish by that deadline or the stream deadline, whichever comes first.
+If a verified stream only proves to be finite after the ordinary deadline,
+the relay can deliver the reply in the remaining stream time. Neither timer
+restarts. When delivery times out early, the relay closes the socket and can
+use the remaining stream time to record the outcome without sending again.
 
 The LLM Gateway forwards verified upstream replies to the authenticated
 client. The Console interprets the result for display and keeps private
@@ -99,15 +109,18 @@ within the absolute ceiling and does not widen any origin or permission.
 | Header fields per message | 128 | 128 |
 | Request target, path and query | 8 KiB | 8 KiB |
 | DNS, TCP and TLS connection establishment combined | 5 seconds | 5 seconds |
-| Entire relay operation | 30 seconds | 30 seconds |
+| Finite relay operation | 30 seconds | 30 seconds |
+| Streaming model request | 60 seconds | 60 seconds |
 | Concurrent operations per grant | 4 | 4 |
 
 A release's `ProxyLimits` may only lower the current platform value. Omitted
 fields inherit it; supplying a value below an absolute schema ceiling does not
-authorize exceeding the current platform value. The effective deadline is the
-earliest of the selected total deadline, proof expiry, grant expiry, Session or
-attempt end, and cancellation. The total timer starts at relay ingress and
-includes upload, queues, name resolution, custody, upstream transfer and checks.
+authorize exceeding the current platform value. An explicit release
+`total_deadline` caps both finite and streaming requests. The effective
+deadline is the earliest of the selected total deadline, proof expiry, grant
+expiry, credential expiry, Session or attempt end, and cancellation. The
+total timer starts at relay ingress and includes upload, queues, name
+resolution, custody, upstream transfer, checks and writes to the client.
 The connection timer is also bounded by the remaining total deadline.
 
 Content bytes are counted after HTTP transfer framing is removed. Header bytes
