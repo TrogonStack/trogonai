@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -20,12 +21,13 @@ enum Command {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), llm::ServeError> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match Command::parse() {
         Command::DecisionInfo { settings } => {
-            println!("{}", llm::decision_info(&settings).await?);
-            Ok(())
+            let info = llm::decision_info(&settings).await?;
+            writeln!(std::io::stdout().lock(), "{info}")?;
         }
-        Command::Serve { settings } => llm::serve(&settings).await,
+        Command::Serve { settings } => llm::serve(&settings).await?,
     }
+    Ok(())
 }

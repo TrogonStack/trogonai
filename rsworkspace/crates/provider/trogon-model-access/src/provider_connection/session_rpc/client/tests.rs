@@ -12,7 +12,7 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_secrets_client::TenantAccount;
 use zeroize::Zeroizing;
 
-mod decision_receipt;
+mod decision_receipt_tests;
 mod native_tests;
 
 const MODEL: &str = "claude-sonnet-4-6";

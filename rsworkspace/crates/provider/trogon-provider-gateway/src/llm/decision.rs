@@ -1,5 +1,6 @@
 //! Opt-in receipts for one authenticated, fully consumed Responses stream.
 mod completion;
+mod constants;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -24,9 +25,6 @@ use trogon_model_access::provider_connection::{
 
 use super::{Settings, SettingsError, load_policy, read_seed, telemetry::BufferedStream};
 
-const MAX_STREAM_BYTES: usize = 2 * 1024 * 1024;
-const PRIVATE: [(&str, &str); 2] = [("cache-control", "no-store"), ("x-should-retry", "false")];
-
 pub(super) async fn signer(
     settings: &Settings,
     confirmation: &[u8; 32],
@@ -39,6 +37,13 @@ pub(super) async fn signer(
         return Err(SettingsError::Policy);
     }
     Ok(Some(Arc::new(SigningKey::from_bytes(&seed))))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DecisionInfo {
+    public_key: String,
+    connection_sha256: String,
 }
 
 /// Read the public pins locally, independently of the evidence being verified.
@@ -55,10 +60,11 @@ pub async fn decision_info(path: &Path) -> Result<serde_json::Value, SettingsErr
         account.revision,
         &account.model,
     );
-    Ok(serde_json::json!({
-        "publicKey": URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes()),
-        "connectionSha256": pin,
-    }))
+    serde_json::to_value(DecisionInfo {
+        public_key: URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes()),
+        connection_sha256: pin,
+    })
+    .map_err(|_| SettingsError::Serve)
 }
 
 pub(super) fn install(router: Router, key: Option<Arc<SigningKey>>) -> Router {
@@ -80,7 +86,7 @@ async fn witness(State(key): State<Arc<SigningKey>>, mut request: Request, next:
     }
     // Only the authenticated native route can supply this extension. It also
     // checks the grant again at EOF, even after a provider completion event.
-    let failure = || (StatusCode::BAD_GATEWAY, PRIVATE).into_response();
+    let failure = || (StatusCode::BAD_GATEWAY, constants::PRIVATE).into_response();
     let Some(admitted) = response.extensions_mut().remove::<DecisionRequest>() else {
         return failure();
     };
@@ -89,7 +95,7 @@ async fn witness(State(key): State<Arc<SigningKey>>, mut request: Request, next:
     let mut bytes = Vec::new();
     let complete = loop {
         match stream.try_next().await {
-            Ok(Some(chunk)) if chunk.len() <= MAX_STREAM_BYTES - bytes.len() => {
+            Ok(Some(chunk)) if chunk.len() <= constants::MAX_STREAM_BYTES - bytes.len() => {
                 observer.push(&chunk);
                 bytes.extend_from_slice(&chunk);
             }
@@ -99,8 +105,8 @@ async fn witness(State(key): State<Arc<SigningKey>>, mut request: Request, next:
     };
     let mut reply = if complete && let Some(answer) = completion::completed(&bytes).await {
         match issue(&key, &admitted, &answer) {
-            Some(evidence) => (PRIVATE, Json(evidence)).into_response(),
-            None => (StatusCode::INTERNAL_SERVER_ERROR, PRIVATE).into_response(),
+            Some(evidence) => (constants::PRIVATE, Json(evidence)).into_response(),
+            None => (StatusCode::INTERNAL_SERVER_ERROR, constants::PRIVATE).into_response(),
         }
     } else {
         failure()
