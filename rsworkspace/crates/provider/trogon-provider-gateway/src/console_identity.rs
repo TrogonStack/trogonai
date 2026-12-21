@@ -1,0 +1,108 @@
+//! OIDC sign-in and opaque browser sessions shared by both Console servers.
+//! The HTTP server must check the request origin before beginning or ending a session.
+
+#[path = "console/oidc.rs"]
+mod oidc;
+#[path = "console/sessions.rs"]
+mod sessions;
+
+use std::{sync::Arc, time::Duration};
+
+use a2a_auth_callout::jwt::ExternalSubject;
+use axum::http::{HeaderMap, HeaderValue};
+use oidc::Oidc;
+pub use oidc::OidcError;
+use sessions::Sessions;
+use trogon_dashboard_auth::PublicDashboardAuthentication;
+use trogon_identity_types::SubjectPrincipal;
+use trogon_secrets_client::TenantAccount;
+use url::Url;
+
+#[derive(Clone)]
+pub struct ConsoleIdentity {
+    oidc: Arc<Oidc>,
+    sessions: Sessions,
+}
+
+impl ConsoleIdentity {
+    /// Restrict sign-in to one configured issuer subject. The private root, if
+    /// present, applies only to discovery, token exchange and key verification.
+    pub async fn discover(
+        issuer: &str,
+        client_id: &str,
+        origin: &str,
+        tenant: &TenantAccount,
+        owner_subject: &str,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OidcError> {
+        if owner_subject.trim() != owner_subject || owner_subject.chars().any(char::is_control) {
+            return Err(OidcError::Configuration);
+        }
+        let owner = ExternalSubject::new(owner_subject).map_err(|_| OidcError::Configuration)?;
+        Self::open(issuer, client_id, origin, tenant, Some(owner), ca_pem).await
+    }
+
+    /// The hosted relay authorizes each signed-in person at the requested service.
+    pub async fn discover_for_tenant(
+        issuer: &str,
+        client_id: &str,
+        origin: &str,
+        tenant: &TenantAccount,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OidcError> {
+        Self::open(issuer, client_id, origin, tenant, None, ca_pem).await
+    }
+
+    async fn open(
+        issuer: &str,
+        client_id: &str,
+        origin: &str,
+        tenant: &TenantAccount,
+        owner: Option<ExternalSubject>,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, OidcError> {
+        let oidc = Oidc::discover(issuer, client_id, origin, tenant, owner, ca_pem).await?;
+        Ok(Self {
+            oidc: Arc::new(oidc),
+            sessions: Sessions::default(),
+        })
+    }
+
+    pub fn issuer(&self) -> &str {
+        self.oidc.issuer.as_str()
+    }
+
+    pub fn authentication(&self) -> &PublicDashboardAuthentication {
+        &self.oidc.authentication
+    }
+
+    pub fn begin(&self, headers: &HeaderMap) -> Option<(HeaderValue, Url)> {
+        let login = self.sessions.begin(headers)?;
+        let url = self.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
+        Some((login.cookie, url))
+    }
+
+    pub async fn finish(&self, headers: &HeaderMap, code: &str, state: &str) -> Result<HeaderValue, OidcError> {
+        let pending = self.sessions.consume(headers, state).ok_or(OidcError::Rejected)?;
+        let (person, expiry) = self.oidc.exchange(code, &pending.verifier, &pending.nonce).await?;
+        self.sessions
+            .establish(pending, person, expiry)
+            .ok_or(OidcError::Rejected)
+    }
+
+    pub fn authenticate(&self, headers: &HeaderMap) -> Option<SubjectPrincipal> {
+        self.sessions.authenticate(headers)
+    }
+
+    pub fn binding(&self, headers: &HeaderMap) -> Option<[u8; 32]> {
+        self.sessions.binding(headers)
+    }
+
+    pub fn remaining(&self, headers: &HeaderMap) -> Option<Duration> {
+        self.sessions.remaining(headers)
+    }
+
+    pub fn logout(&self, headers: &HeaderMap) -> HeaderValue {
+        self.sessions.logout(headers)
+    }
+}

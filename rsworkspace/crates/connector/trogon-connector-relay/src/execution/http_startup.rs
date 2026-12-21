@@ -616,7 +616,8 @@ where
             None::<AdmittedHttpBinding>,
             self.tenant.clone(),
         )?;
-        let config = HttpIngressConfig::new(endpoint, Arc::clone(&self.budget), self.limits)?;
+        let limits = self.limits.with_deadline_caps(self.effect.limits());
+        let config = HttpIngressConfig::new(endpoint, Arc::clone(&self.budget), limits)?;
         Ok(HttpIngress::new(admission, executor, self.authority.clone(), config)?)
     }
 }
