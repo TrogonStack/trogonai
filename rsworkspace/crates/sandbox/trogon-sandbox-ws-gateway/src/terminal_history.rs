@@ -64,8 +64,11 @@ impl TerminalHistory {
     pub(crate) fn read(&self, cursor: &mut u64, reset_seen: &mut Option<u64>) -> Vec<Value> {
         let mut batch = Vec::new();
         if let Some(from) = self.reset.filter(|from| *from >= *cursor && *reset_seen != Some(*from)) {
+            let Ok(reset) = serde_json::to_value(TerminalOutput::Resync { from_seq: from }) else {
+                return batch;
+            };
             *reset_seen = Some(from);
-            batch.push(serde_json::json!({"type":"resync","from_seq":from}));
+            batch.push(reset);
             *cursor = from;
         }
         for (seq, frame) in &self.frames {
