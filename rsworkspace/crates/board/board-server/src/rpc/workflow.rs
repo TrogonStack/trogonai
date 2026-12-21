@@ -115,7 +115,7 @@ impl Gateway {
         let request = input.to_owned_message();
         let caller = self.caller(&ctx, &request.board_id).await?;
         let base_status = base_status_in(request.base_status)?;
-        let step_id = if request.step_id.trim().is_empty() {
+        let step_id = if request.step_id.is_empty() {
             WorkflowStepId::parse(format!("wfs_{}", ulid::Ulid::generate().to_string().to_lowercase()))
                 .map_err(invalid)?
         } else {

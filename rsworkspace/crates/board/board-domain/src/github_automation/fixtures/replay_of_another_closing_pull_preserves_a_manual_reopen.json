@@ -82,7 +82,7 @@
         "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "done",
-          "step_id": "done"
+          "step_id": "wfs_custom-done"
         },
         "state": "pending",
         "blocked_reason": null,
@@ -104,7 +104,7 @@
         "reason": null,
         "resulting_issue_revision": 4,
         "previous_step_id": "wfs_in-progress",
-        "resulting_step_id": "done",
+        "resulting_step_id": "wfs_custom-done",
         "settled_at_ms": 11
       }
     },
@@ -121,9 +121,9 @@
         "reason": null,
         "previous_status": "in_progress",
         "resulting_status": "done",
-        "step_id": "done",
+        "step_id": "wfs_custom-done",
         "previous_step_id": "wfs_in-progress",
-        "resulting_step_id": "done",
+        "resulting_step_id": "wfs_custom-done",
         "actor": "workload:connector",
         "delivery_id": "merged-8",
         "observed_at_ms": 1796202000000,

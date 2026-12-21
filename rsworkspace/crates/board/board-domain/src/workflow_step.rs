@@ -72,10 +72,10 @@ pub struct WorkflowStepId(String);
 impl WorkflowStepId {
     pub fn parse(value: impl Into<String>) -> Result<Self, WorkflowStepIdError> {
         let value = value.into();
-        if value.is_empty()
-            || value.starts_with("wfs-")
+        let suffix = value.strip_prefix("wfs_").ok_or(WorkflowStepIdError)?;
+        if suffix.is_empty()
             || value.len() > 128
-            || !value
+            || !suffix
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         {

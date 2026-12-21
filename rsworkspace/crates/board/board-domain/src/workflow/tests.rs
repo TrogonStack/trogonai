@@ -7,11 +7,15 @@ fn step_id(value: &str) -> WorkflowStepId {
 }
 
 #[test]
-fn step_ids_reserve_the_separator_but_accept_custom_names() {
-    assert!(WorkflowStepId::parse("wfs-review").is_err());
-    assert!(serde_json::from_str::<WorkflowStepId>(r#""wfs-review""#).is_err());
-    assert!(WorkflowStepId::parse("wfs_review").is_ok());
-    assert!(WorkflowStepId::parse("custom-review").is_ok());
+fn step_ids_require_the_workflow_prefix_and_a_nonempty_suffix() {
+    for invalid in ["custom-review", "wfs-review", "iss_review", "wfs_", "wfs_bad/id"] {
+        assert!(WorkflowStepId::parse(invalid).is_err(), "{invalid}");
+        assert!(
+            serde_json::from_value::<WorkflowStepId>(invalid.into()).is_err(),
+            "{invalid}"
+        );
+    }
+    assert_eq!(step_id("wfs_custom-review").as_str(), "wfs_custom-review");
 }
 
 fn issue(status: IssueStatus, step: Option<&str>) -> Issue {

@@ -1536,7 +1536,7 @@ message Issue {
   IssueTriageEntry triage_entry = 28;
   // Stable workflow step identity. The base status remains in status for
   // compatibility with status-only clients.
-  optional string workflow_step_id = 30;
+  optional string workflow_step_id = 30 [(buf.validate.field).string.prefix = "wfs_"];
   // First entry into a started base status for the current work period.
   optional uint64 started_at_ms = 29;
   string thread_id = 31 [(buf.validate.field).string.prefix = "thr_"];
@@ -1555,7 +1555,7 @@ message CreateIssueRequest {
   optional string idempotency_key = 11;
   optional string tenant_type_id = 12;
   map<string, IssueField> tenant_fields = 13;
-  optional string workflow_step_id = 14;
+  optional string workflow_step_id = 14 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GetIssueRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -1588,7 +1588,7 @@ message IssuePatch {
   }
   map<string, IssueField> tenant_fields = 15;
   repeated string clear_tenant_fields = 16;
-  optional string workflow_step_id = 17;
+  optional string workflow_step_id = 17 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message UpdateIssueRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -1624,7 +1624,7 @@ message TransferIssueRequest {
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
   // Required when the destination cannot infer one compatible step.
-  optional string destination_step_id = 6;
+  optional string destination_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message ResolveIssueLocationRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -1655,7 +1655,7 @@ message CloseIssueRequest {
   optional string duplicate_of = 4 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
-  optional string workflow_step_id = 7;
+  optional string workflow_step_id = 7 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message ReopenIssueRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -1663,7 +1663,7 @@ message ReopenIssueRequest {
   IssueStatus status = 3;
   optional uint64 if_revision = 4;
   optional string idempotency_key = 5;
-  optional string workflow_step_id = 6;
+  optional string workflow_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message IssueFilter {
   IssueState state = 1;
@@ -1679,7 +1679,7 @@ message IssueFilter {
   map<string, IssueField> tenant_fields = 11;
   // Stable workflow step IDs. Retirement redirects may resolve an old ID to
   // its replacement so saved filters keep their meaning.
-  repeated string workflow_step_ids = 12;
+  repeated string workflow_step_ids = 12 [(buf.validate.field).repeated.items.string.prefix = "wfs_"];
 }
 message ListIssuesRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -1885,12 +1885,12 @@ message BoardWorkflow {
 }
 
 message BoardWorkflowStep {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "wfs_"];
   string name = 2;
   IssueStatus base_status = 3;
   uint32 position = 4;
   bool retired = 5;
-  optional string replacement_step_id = 6;
+  optional string replacement_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 issue_count = 7;
   uint64 rule_count = 8;
   bool default_for_base = 9;
@@ -1898,14 +1898,17 @@ message BoardWorkflowStep {
 
 message BoardWorkflowDefault {
   IssueStatus base_status = 1;
-  string step_id = 2;
+  string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
 }
 
 message CreateBoardWorkflowStepRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   uint64 if_revision = 2;
   // Optional client-generated stable ID makes retries idempotent.
-  string step_id = 3;
+  string step_id = 3 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "wfs_"
+  ];
   string name = 4;
   IssueStatus base_status = 5;
   optional uint32 position = 6;
@@ -1914,7 +1917,7 @@ message CreateBoardWorkflowStepRequest {
 
 message UpdateBoardWorkflowStepRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
-  string step_id = 2;
+  string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 if_revision = 3;
   optional string name = 4;
   optional uint32 position = 5;
@@ -1923,9 +1926,9 @@ message UpdateBoardWorkflowStepRequest {
 
 message RetireBoardWorkflowStepRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
-  string step_id = 2;
+  string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 if_revision = 3;
-  optional string replacement_step_id = 4;
+  optional string replacement_step_id = 4 [(buf.validate.field).string.prefix = "wfs_"];
   uint64 confirmed_issue_count = 5;
   uint64 confirmed_rule_count = 6;
 }
@@ -1935,7 +1938,7 @@ message SetBoardWorkflowReferenceRequest {
   uint64 if_revision = 2;
   string reference_id = 3;
   string kind = 4;
-  string step_id = 5;
+  string step_id = 5 [(buf.validate.field).string.prefix = "wfs_"];
 }
 
 message ClearBoardWorkflowReferenceRequest {
@@ -2116,7 +2119,7 @@ message MultiSelectSwimlane {
 }
 message RepositoryPresentation {
   repeated IssueStatus hidden_columns = 1;
-  repeated string hidden_workflow_step_ids = 8;
+  repeated string hidden_workflow_step_ids = 8 [(buf.validate.field).repeated.items.string.prefix = "wfs_"];
   RepositorySwimlane swimlane = 2;
   // Omission preserves the default visibility of labels.
   optional bool show_labels = 3;
@@ -2432,7 +2435,7 @@ message IssueWorkList {
 
 message GitHubWorkflowTarget {
   IssueStatus base_status = 1;
-  optional string step_id = 2;
+  optional string step_id = 2 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GitHubAutomationRule {
   string id = 1;
@@ -2450,7 +2453,7 @@ message GitHubAutomationRuleTargetReference {
   string rule_id = 1;
   string transition = 2;
   IssueStatus base_status = 3;
-  optional string step_id = 4;
+  optional string step_id = 4 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GitHubIssueLink {
   string issue_id = 1 [(buf.validate.field).string.prefix = "iss_"];
@@ -2488,13 +2491,13 @@ message GitHubAutomationAudit {
   string reason = 8;
   optional IssueStatus previous_status = 9;
   optional IssueStatus resulting_status = 10;
-  optional string step_id = 11;
+  optional string step_id = 11 [(buf.validate.field).string.prefix = "wfs_"];
   string actor = 12;
   string delivery_id = 13;
   uint64 observed_at_ms = 14;
   uint64 recorded_at_ms = 15;
-  optional string previous_step_id = 16;
-  optional string resulting_step_id = 17;
+  optional string previous_step_id = 16 [(buf.validate.field).string.prefix = "wfs_"];
+  optional string resulting_step_id = 17 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GitHubAutomationNotification {
   string id = 1;
@@ -3033,7 +3036,7 @@ message ProjectMember {
   uint64 number = 3;
   string title = 4;
   IssueStatus status = 5;
-  optional string workflow_step_id = 6;
+  optional string workflow_step_id = 6 [(buf.validate.field).string.prefix = "wfs_"];
   optional string planned_start_date = 7;
   optional string planned_target_date = 8;
 }

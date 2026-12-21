@@ -37,7 +37,7 @@
         "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "in_review",
-          "step_id": "review"
+          "step_id": "wfs_review"
         },
         "state": "pending",
         "blocked_reason": null,
@@ -72,7 +72,7 @@
         "reason": "permission_changed",
         "previous_status": "in_progress",
         "resulting_status": null,
-        "step_id": "review",
+        "step_id": "wfs_review",
         "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "delivery-1",
@@ -99,7 +99,7 @@
         "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "in_review",
-          "step_id": "review"
+          "step_id": "wfs_review"
         },
         "state": "pending",
         "blocked_reason": null,

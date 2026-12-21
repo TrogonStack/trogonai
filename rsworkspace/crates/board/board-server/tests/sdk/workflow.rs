@@ -50,6 +50,20 @@ async fn workflow_api_is_authenticated_configurable_and_compatible() -> anyhow::
         ErrorCode::PermissionDenied
     );
 
+    for invalid in ["investigating", "wfs_", " "] {
+        let error = owner
+            .create_board_workflow_step(api::CreateBoardWorkflowStepRequest {
+                board_id: board.clone(),
+                step_id: invalid.into(),
+                name: "Investigating".into(),
+                base_status: api::IssueStatus::InProgress.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+    }
+
     let workflow = owner
         .create_board_workflow_step(api::CreateBoardWorkflowStepRequest {
             board_id: board.clone(),

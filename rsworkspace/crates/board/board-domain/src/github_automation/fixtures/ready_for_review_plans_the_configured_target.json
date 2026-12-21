@@ -37,7 +37,7 @@
         "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "in_review",
-          "step_id": "review"
+          "step_id": "wfs_review"
         },
         "state": "pending",
         "blocked_reason": null,
