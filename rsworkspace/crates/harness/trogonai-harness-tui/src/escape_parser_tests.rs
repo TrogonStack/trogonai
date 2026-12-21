@@ -587,6 +587,23 @@ sequence_test!(
     b"[127;3u",
     Action::DeleteWordLeft
 );
+#[test]
+fn input_escape_parser_maps_ctrl_backspace_to_word_deletion() {
+    for sequence in [
+        b"[127;5u".as_slice(),
+        b"[127;6u".as_slice(),
+        b"[127;69u".as_slice(),
+        b"[127;133u".as_slice(),
+        b"[127;5:1u".as_slice(),
+        b"[127;5:2u".as_slice(),
+        b"[27;5;127~".as_slice(),
+    ] {
+        expect(sequence, Action::DeleteWordLeft);
+    }
+    expect(b"[127;5:3u", Action::Ignore);
+    expect(b"[127;13u", Action::DeleteToLineStart);
+}
+
 sequence_test!(
     input_escape_parser_handles_cmd_backspace_as_delete_to_line_start,
     b"[127;9u",
