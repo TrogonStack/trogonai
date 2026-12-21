@@ -45,4 +45,5 @@ trogon-sandbox-substrate-worker = { workspace = true }
 trogon-sandbox-v8-wasm-worker = { workspace = true }
 trogon-sandbox-wasmcloud-worker = { workspace = true }
 trogon-sandbox-vercel-worker = { workspace = true }
+trogon-sandbox-virtax-worker = { workspace = true }
 trogon-sandbox-volumes = { workspace = true }

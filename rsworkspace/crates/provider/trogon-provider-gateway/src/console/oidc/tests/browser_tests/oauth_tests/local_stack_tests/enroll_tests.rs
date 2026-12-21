@@ -1,6 +1,7 @@
 use super::*;
 use crate::console::oauth::{Enrollment, EnrollmentIntent};
 use async_nats::jetstream::kv;
+use serde::Deserialize;
 use tokio::sync::{Mutex, oneshot};
 use trogon_secrets_service::chatgpt::{
     Error, Grant, Registration,
@@ -236,8 +237,15 @@ pub(super) async fn authorize(
     if fixture.is_none() {
         routes = live_tests::launch_page(
             routes,
-            sessions,
-            stack.person.clone(),
+            complete(
+                &stack.issuer,
+                &sessions,
+                "owner.example",
+                Proof::Signed,
+                Some("select_account"),
+            )
+            .await
+            .unwrap(),
             installation.slot,
             installation.registration.is_some(),
         );

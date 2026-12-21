@@ -16,9 +16,17 @@ modules:
   - path: .
     name: buf.build/trogonstack/trogonai
 
+plugins:
+  - plugin:
+      - sh
+      - -c
+      - 'if [ -d proto ]; then cd proto || exit 1; fi; exec ./buf-plugin-trogonai "$@"'
+      - buf-plugin-trogonai
+
 lint:
   use:
     - STANDARD
+    - HTTP_PATH_PACKAGE_VERSION
   except:
     - FIELD_NOT_REQUIRED
   # `status.proto`, `code.proto`, and `error_details.proto` carry what travels
@@ -57,3 +65,4 @@ lint:
 breaking:
   use:
     - FILE
+    - NEW_MESSAGE_REQUIRES_ALPHA
