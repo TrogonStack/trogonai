@@ -3,6 +3,7 @@
 //! A hung proxy sleeps; one on a busy host is ready to run and waits its turn. The two look the same on a clock, so
 //! the time the proxy waited for a CPU is not charged to it, up to a ceiling on the whole start.
 
+use std::path::Path;
 use std::time::Duration;
 
 use crate::constants::{READY_CEILING, READY_TIMEOUT};
@@ -20,7 +21,13 @@ pub(super) struct CpuUse {
 
 impl CpuUse {
     pub(super) fn of(pid: u32) -> Self {
-        let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        Self::in_dir(&Path::new("/proc").join(pid.to_string()).join("task"))
+    }
+
+    /// Reads every thread directory under `tasks`, adding up what each reports. A thread that exits while it is read
+    /// adds nothing.
+    fn in_dir(tasks: &Path) -> Self {
+        let Ok(threads) = std::fs::read_dir(tasks) else {
             return Self::default();
         };
         threads

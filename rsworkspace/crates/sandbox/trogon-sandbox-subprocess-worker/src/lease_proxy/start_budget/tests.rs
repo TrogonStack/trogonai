@@ -56,21 +56,59 @@ fn a_proxy_that_only_waits_for_a_cpu_still_fails_at_the_ceiling() {
 
 #[test]
 fn a_thread_is_read_from_its_schedstat_and_stat_lines() {
-    let thread = |runnable| CpuUse {
-        ran: Duration::from_millis(160),
-        waited: Duration::from_millis(9800),
-        runnable,
-    };
+    let thread = |ran, waited, runnable| CpuUse { ran, waited, runnable };
     let schedstat = "160000000 9800000000 42\n";
-    assert_eq!(CpuUse::parse(schedstat, "7 (a) R (b) R 1 7"), Some(thread(true)));
-    assert_eq!(CpuUse::parse(schedstat, "7 (a) R (b) S 1 7"), Some(thread(false)));
+    assert_eq!(
+        CpuUse::parse(schedstat, "7 (a) R (b) R 1 7"),
+        Some(thread(Duration::from_millis(160), Duration::from_millis(9800), true))
+    );
+    assert_eq!(
+        CpuUse::parse(schedstat, "7 (a) R (b) S 1 7"),
+        Some(thread(Duration::from_millis(160), Duration::from_millis(9800), false))
+    );
+    // A thread that has not waited for a CPU yet, as on an idle host, reports zero waited.
+    assert_eq!(
+        CpuUse::parse("160000000 0 42\n", "7 (a) R 1 7"),
+        Some(thread(Duration::from_millis(160), Duration::ZERO, true))
+    );
     assert_eq!(CpuUse::parse("", "7 (a) S 1 7"), None);
+}
+
+#[test]
+fn threads_add_up_their_ran_and_waited_time() -> Result<(), Box<dyn std::error::Error>> {
+    let tasks = tempfile::tempdir()?;
+    let write = |name: &str, schedstat: &str, stat: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tasks.path().join(name);
+        std::fs::create_dir(&dir)?;
+        std::fs::write(dir.join("schedstat"), schedstat)?;
+        std::fs::write(dir.join("stat"), stat)?;
+        Ok(())
+    };
+    write("1", "500000000 0 0\n", "1 (a) R 1")?;
+    write("2", "250000000 750000000 0\n", "2 (b) S 1")?;
+    // A thread that exits while it is read adds nothing.
+    std::fs::create_dir(tasks.path().join("3"))?;
+    std::fs::write(tasks.path().join("3/stat"), "3 (c) S 1")?;
+
+    assert_eq!(
+        CpuUse::in_dir(tasks.path()),
+        CpuUse {
+            ran: Duration::from_millis(750),
+            waited: Duration::from_millis(750),
+            runnable: true,
+        }
+    );
+    assert_eq!(CpuUse::in_dir(&tasks.path().join("missing")), CpuUse::default());
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn a_live_process_reports_its_cpu_use() {
     let cpu = CpuUse::of(std::process::id());
-    assert!(cpu.ran > Duration::ZERO && cpu.waited > Duration::ZERO, "{cpu:?}");
+    assert!(
+        cpu.ran > Duration::ZERO,
+        "the live process reports the CPU time it used: {cpu:?}"
+    );
     assert!(cpu.runnable, "the thread running this test has a CPU: {cpu:?}");
 }
