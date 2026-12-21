@@ -309,18 +309,65 @@ pub fn handle_promise_get(
     data: &PromiseGetData,
     _now: i64,
 ) -> Vec<u8> {
-    match state.promises.get(&data.id) {
-        None => crate::protocol::response("promise.get", &head.corr_id, 404, "not found"),
-        Some(sp) => {
-            let p = sp.to_promise();
-            crate::protocol::response(
-                "promise.get",
-                &head.corr_id,
-                200,
-                serde_json::json!({"promise": p}),
-            )
-        }
+    get_with_journal(state, head, data, 0)
+}
+
+const JOURNAL_REPLY_BYTES: usize = 128 * 1024;
+
+pub(crate) fn get_with_journal(
+    state: &OriginState,
+    head: &RequestHead,
+    data: &PromiseGetData,
+    limit: u32,
+) -> Vec<u8> {
+    let Some(first) = state.promises.get(&data.id) else {
+        return crate::protocol::response("promise.get", &head.corr_id, 404, "not found");
+    };
+    let mut body = serde_json::json!({"promise": first.to_promise()});
+    let ordinary = crate::protocol::response("promise.get", &head.corr_id, 200, &body);
+    if limit <= 1 || ordinary.len() >= JOURNAL_REPLY_BYTES {
+        return ordinary;
     }
+    let Some((parent, suffix)) = data.id.rsplit_once('/') else {
+        return ordinary;
+    };
+    let Ok(start) = suffix.parse::<u32>() else {
+        return ordinary;
+    };
+    if parent.is_empty() || suffix != start.to_string() {
+        return ordinary;
+    }
+
+    // Charge the enclosing field and each separator against the wire budget.
+    // An oversized child is read as the first promise of the next request.
+    let available =
+        (JOURNAL_REPLY_BYTES - ordinary.len()).saturating_sub(br#","journalTail":[]"#.len());
+    let mut scratch = vec![0u8; available];
+    let mut remaining = scratch.as_mut_slice();
+    let mut tail = Vec::new();
+    for offset in 1..limit {
+        let Some(index) = start.checked_add(offset) else {
+            break;
+        };
+        let Some(child) = state.promises.get(&format!("{parent}/{index}")) else {
+            break;
+        };
+        if !tail.is_empty() {
+            let Some(rest) = remaining.get_mut(1..) else {
+                break;
+            };
+            remaining = rest;
+        }
+        if serde_json::to_writer(&mut remaining, child).is_err() {
+            break;
+        }
+        tail.push(child.to_promise());
+    }
+    if tail.is_empty() {
+        return ordinary;
+    }
+    body["journalTail"] = serde_json::json!(tail);
+    crate::protocol::response("promise.get", &head.corr_id, 200, body)
 }
 
 pub fn handle_promise_search(
