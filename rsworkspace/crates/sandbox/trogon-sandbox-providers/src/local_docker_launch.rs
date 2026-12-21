@@ -6,13 +6,14 @@ use trogon_sandbox_contract::{BootMode, DispatchAttemptId, LeaseId, NetworkPolic
 use trogon_sandbox_protocol::{ca_trust_env, run_phase};
 
 use crate::docker::constants::{SANDBOX_CA_PATH, WORKSPACE_MOUNT_PATH};
-use crate::local_docker_egress::{utf8_path, workload_proxy_env};
+use crate::local_docker_egress::{SidecarLease, utf8_path, workload_proxy_env};
 use crate::local_docker_policy::{network_mode, requires_tls_intercept};
 use crate::local_docker_sidecar_launch::EgressSidecarPlacement;
+use crate::local_docker_vault_binding::refuse_unconfigured;
 use crate::local_docker_workspace::clone_workspace;
 use crate::{
     ContainerRunSpec, DockerError, EgressProxyToken, LocalDockerHandle, LocalDockerProvider, SandboxError,
-    SandboxHandle, SandboxProvider, SandboxSpec, UID_CHANGE_CAPABILITIES, reject_proxy_uid_workload,
+    SandboxHandle, SandboxProvider, SandboxSpec, UID_CHANGE_CAPABILITIES, VaultBindingError, reject_proxy_uid_workload,
 };
 
 /// Entrypoint and command for a boot mode: `Bare` keeps the container alive with nothing else running.
@@ -69,6 +70,19 @@ impl LocalDockerProvider {
 
         let container_name = format!("sandbox-{}", uuid::Uuid::new_v4());
 
+        let uses_egress_sidecar = matches!(spec.network_policy, Some(NetworkPolicy::UserDefined { .. }));
+        // Decide admission before cloning or starting anything, so a refused lease leaves no resources behind.
+        let vault_binding = match &self.vault_binding {
+            Some(config) => config.endpoint_for(&spec.env, spec.lease_id.as_ref())?,
+            None => {
+                refuse_unconfigured(&spec.env)?;
+                None
+            }
+        };
+        if vault_binding.is_some() && !uses_egress_sidecar {
+            return Err(VaultBindingError::NeedsSidecar.into());
+        }
+
         let workspace_dir = format!("/tmp/sandbox-ws/{}-{}", spec.repo.name, spec.resolved_sha.as_str());
 
         if let Some(creds) = spec.clone.as_ref() {
@@ -90,7 +104,6 @@ impl LocalDockerProvider {
         let (entrypoint_override, cmd_override) = boot_overrides(spec.boot_mode);
         let network_mode = network_mode(spec.network_policy.as_ref(), &spec.egress_policy);
 
-        let uses_egress_sidecar = matches!(spec.network_policy, Some(NetworkPolicy::UserDefined { .. }));
         if uses_egress_sidecar && let Some(user) = spec.user.as_deref().or(self.default_user.as_deref()) {
             reject_proxy_uid_workload(user)?;
         }
@@ -171,7 +184,10 @@ impl LocalDockerProvider {
                             },
                             policy,
                             ca_host_path.as_deref(),
-                            spec.lease_id.as_ref(),
+                            SidecarLease {
+                                lease_id: spec.lease_id.as_ref(),
+                                vault_binding: vault_binding.as_ref(),
+                            },
                             proxy_token,
                         )
                         .await?;

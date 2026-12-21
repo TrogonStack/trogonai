@@ -6,7 +6,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use trogon_agent_vault_domain::domain::{AttemptId, IdempotencyKey, ItemId, SessionId, UseFailureReason, VariableName};
+use trogon_agent_vault_domain::domain::{
+    AttemptId, IdempotencyKey, ItemId, SecretVersion, SessionId, UseFailureReason, VariableName,
+};
 use trogon_agent_vault_service::adapters::sandbox_binding::NatsSandboxBinding;
 use trogon_agent_vault_service::plaintext::Plaintext;
 use trogon_agent_vault_service::ports::{SandboxBindingProcessor, VaultSecretStore};
@@ -34,7 +36,7 @@ async fn the_vault_binds_a_secret_into_a_running_lease_and_a_repeat_binds_once()
     // The vault writes the secret through its own store type, the proxy reads it back.
     let store = InMemorySecretStore::default();
     let vault_store = CredentialSecretStore::new(store.clone());
-    let (secret_ref, _) = vault_store
+    let (secret_ref, version) = vault_store
         .write_new(&ItemId::parse(ITEM)?, &Plaintext::new(REAL.to_owned()))
         .await?;
 
@@ -57,7 +59,7 @@ async fn the_vault_binds_a_secret_into_a_running_lease_and_a_repeat_binds_once()
     let key = IdempotencyKey::for_attempt(&AttemptId::parse(ATTEMPT)?);
 
     let lease = adapter
-        .bind(&secret_ref, &variable, &session, &key)
+        .bind(&secret_ref, version, &variable, &session, &key)
         .await
         .map_err(|reason| format!("bind failed: {reason:?}"))?;
     assert_eq!(lease.as_str(), "lease-1");
@@ -71,7 +73,7 @@ async fn the_vault_binds_a_secret_into_a_running_lease_and_a_repeat_binds_once()
 
     // A repeat of the same attempt answers the same and registers nothing more.
     let again = adapter
-        .bind(&secret_ref, &variable, &session, &key)
+        .bind(&secret_ref, version, &variable, &session, &key)
         .await
         .map_err(|reason| format!("repeat failed: {reason:?}"))?;
     assert_eq!(again, lease);
@@ -80,7 +82,7 @@ async fn the_vault_binds_a_secret_into_a_running_lease_and_a_repeat_binds_once()
 
     // The same key for another variable is refused, not bound.
     let other = VariableName::parse("OTHER_TOKEN")?;
-    let refused = adapter.bind(&secret_ref, &other, &session, &key).await;
+    let refused = adapter.bind(&secret_ref, version, &other, &session, &key).await;
     assert_eq!(refused.err(), Some(UseFailureReason::LeaseUnavailable));
     assert_eq!(bindings.environment().len(), 1);
 
@@ -113,13 +115,25 @@ async fn a_missing_secret_and_a_foreign_session_fail_without_binding() -> TestRe
     let key = IdempotencyKey::for_attempt(&AttemptId::parse(OTHER_ATTEMPT)?);
 
     let missing = adapter
-        .bind(&secret_ref, &variable, &SessionId::parse("session-1")?, &key)
+        .bind(
+            &secret_ref,
+            SecretVersion::FIRST,
+            &variable,
+            &SessionId::parse("session-1")?,
+            &key,
+        )
         .await;
     assert_eq!(missing.err(), Some(UseFailureReason::SecretUnavailable));
 
     // No proxy owns this session, so nobody answers and the adapter times out.
     let foreign = adapter
-        .bind(&secret_ref, &variable, &SessionId::parse("session-2")?, &key)
+        .bind(
+            &secret_ref,
+            SecretVersion::FIRST,
+            &variable,
+            &SessionId::parse("session-2")?,
+            &key,
+        )
         .await;
     assert_eq!(foreign.err(), Some(UseFailureReason::LeaseUnavailable));
     assert!(bindings.environment().is_empty());

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use buffa::Message as _;
 use trogon_agent_vault_domain::domain::{AttemptId, IdempotencyKey, ItemId, SessionId, VariableName};
 use trogon_agent_vault_service::adapters::sandbox_binding::NatsSandboxBinding;
 use trogon_agent_vault_service::plaintext::Plaintext;
@@ -13,6 +14,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{DomainPattern, InjectHosts, LeaseId};
 use trogon_sandbox_protocol::{SentinelRegistry, fetch_runtime_environment};
 use trogon_secret_store::InMemorySecretStore;
+use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
 
 use super::{BindTarget, CredentialStoreSource, VaultBindingResponder};
 use crate::runtime_binding::RuntimeBindings;
@@ -45,7 +47,7 @@ async fn a_bind_reaches_the_runtime_environment_and_the_sentinel_is_substituted_
     let client = server.client().await;
 
     let store = InMemorySecretStore::default();
-    let (secret_ref, _) = CredentialSecretStore::new(store.clone())
+    let (secret_ref, version) = CredentialSecretStore::new(store.clone())
         .write_new(&ItemId::parse(ITEM)?, &Plaintext::new(REAL.to_owned()))
         .await?;
 
@@ -76,6 +78,7 @@ async fn a_bind_reaches_the_runtime_environment_and_the_sentinel_is_substituted_
     adapter
         .bind(
             &secret_ref,
+            version,
             &VariableName::parse("API_TOKEN")?,
             &SessionId::parse("session-1")?,
             &IdempotencyKey::for_attempt(&AttemptId::parse(ATTEMPT)?),
@@ -107,5 +110,83 @@ async fn a_lease_nobody_serves_has_an_empty_runtime_environment() -> TestResult 
     let client = server.client().await;
     let env = fetch_runtime_environment(&client, &LeaseId::new("lease-9"), Duration::from_secs(5)).await?;
     assert!(env.is_empty());
+    Ok(())
+}
+
+const ROTATED: &str = "sk-live-fedcba9876543210";
+const SECOND_ATTEMPT: &str = "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d70";
+
+fn bind_request(secret_ref: &str, version: u32, variable: &str, key: &str) -> Vec<u8> {
+    proto::SandboxBindRequest {
+        secret_ref: secret_ref.to_owned(),
+        variable_name: variable.to_owned(),
+        session_id: "session-1".to_owned(),
+        idempotency_key: key.to_owned(),
+        secret_version: version,
+    }
+    .encode_to_vec()
+}
+
+#[tokio::test]
+async fn a_bind_reads_the_exact_version_it_names_after_the_secret_was_rotated() -> TestResult {
+    let store = InMemorySecretStore::default();
+    let vault_store = CredentialSecretStore::new(store.clone());
+    let (secret_ref, first) = vault_store
+        .write_new(&ItemId::parse(ITEM)?, &Plaintext::new(REAL.to_owned()))
+        .await?;
+    let second = vault_store
+        .write_version(&secret_ref, first, &Plaintext::new(ROTATED.to_owned()))
+        .await?;
+    assert_ne!(first.get(), second.get());
+
+    let substitution = SecretSubstitution::new(Arc::new(SentinelRegistry::new()));
+    let bindings = Arc::new(RuntimeBindings::new(
+        substitution.clone(),
+        InjectHosts::new(vec![DomainPattern::new(HOST)?])?,
+    ));
+    let responder = VaultBindingResponder::new(
+        Arc::clone(&bindings),
+        CredentialStoreSource::new(store),
+        BindTarget::new("session-1", LeaseId::new("lease-1")),
+    );
+    for (version, variable, key) in [(first, "OLD_TOKEN", ATTEMPT), (second, "NEW_TOKEN", SECOND_ATTEMPT)] {
+        let reply = responder
+            .handle(&bind_request(secret_ref.as_str(), version.get(), variable, key))
+            .await
+            .ok_or("no reply")?;
+        let reply = proto::SandboxBindReply::decode_from_slice(&reply)?;
+        assert!(matches!(
+            reply.outcome,
+            Some(trogonai_proto::agent_vault::SandboxBindReplyCase::Bound(_))
+        ));
+    }
+    let environment = bindings.environment();
+    let sentinel = |name: &str| {
+        environment
+            .iter()
+            .find(|(variable, _)| variable == name)
+            .map(|(_, sentinel)| sentinel.as_str().to_owned())
+    };
+    let old = sentinel("OLD_TOKEN").ok_or("no old sentinel")?;
+    let new = sentinel("NEW_TOKEN").ok_or("no new sentinel")?;
+    assert_eq!(forwarded(&substitution, HOST, &old)?, REAL);
+    assert_eq!(forwarded(&substitution, HOST, &new)?, ROTATED);
+
+    // A version the store never wrote is a missing secret, not the nearest one.
+    let reply = responder
+        .handle(&bind_request(
+            secret_ref.as_str(),
+            99,
+            "GONE_TOKEN",
+            "0194f1c2-7a3b-7c10-8d55-1f2a3b4c5d71",
+        ))
+        .await
+        .ok_or("no reply")?;
+    let reply = proto::SandboxBindReply::decode_from_slice(&reply)?;
+    assert!(matches!(
+        reply.outcome,
+        Some(trogonai_proto::agent_vault::SandboxBindReplyCase::Failed(_))
+    ));
+    assert!(sentinel("GONE_TOKEN").is_none());
     Ok(())
 }

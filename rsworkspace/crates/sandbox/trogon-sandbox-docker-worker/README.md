@@ -8,6 +8,22 @@ The worker implements the provider side of `trogon-sandbox-protocol` for the `lo
 the daemon through `trogon-sandbox-providers`, reads leases and writes lifecycle events in the types of
 `trogon-sandbox-contract`, and pushes and pulls snapshots as OCI artifacts.
 
+## Agent Vault runtime binding
+
+With `--vault-binding-nats-url` (`SANDBOX_VAULT_BINDING_NATS_URL`), `--vault-binding-openbao-addr` and
+`--vault-binding-openbao-token-env`, which names the worker variable holding the OpenBao token, every egress sidecar
+the worker starts answers the Agent Vault's runtime bind requests. `--vault-binding-nats-creds-file` and
+`--vault-binding-openbao-allow-plaintext` are optional. The worker refuses to start when the token variable is unset.
+
+A lease opts in with `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS` in its spec environment. The sidecar then
+gets the `EGRESS_PROXY_VAULT_BINDING_*` variables for that lease. The token reaches it through the container
+environment only, never a label or an argument. The NATS credentials file is mounted read-only, and the sidecar runs as
+uid 65531, so the file must be readable by that user. Loopback hosts in either URL are rewritten to
+`host.docker.internal`. The sidecar image must be built with the `vault-binding` feature, as the stock image is.
+
+Only a lease with a `UserDefined` network policy has a sidecar. A lease that names a vault session on a worker without
+this configuration, or without a sidecar, is refused before any container starts.
+
 ## CPU limits
 
 A lease's CPU size rides on the container's CPU limit (`NanoCPUs`). A daemon without the CPU CFS scheduler or the

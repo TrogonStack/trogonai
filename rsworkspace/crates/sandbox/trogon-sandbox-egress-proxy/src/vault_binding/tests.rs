@@ -16,13 +16,17 @@ const REAL: &str = "sk-live-0123456789abcdef";
 /// A source that counts its reads and returns one fixed value.
 struct Counting {
     reads: Arc<AtomicUsize>,
+    versions: Arc<std::sync::Mutex<Vec<u32>>>,
     outcome: Result<&'static str, SecretSourceError>,
 }
 
 #[async_trait]
 impl SecretValueSource for Counting {
-    async fn resolve(&self, _secret_ref: &str) -> Result<RealValue, SecretSourceError> {
+    async fn resolve(&self, _secret_ref: &str, secret_version: u32) -> Result<RealValue, SecretSourceError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut versions) = self.versions.lock() {
+            versions.push(secret_version);
+        }
         self.outcome.map(|value| RealValue::new(value.to_owned()))
     }
 }
@@ -41,6 +45,7 @@ fn fixture(outcome: Result<&'static str, SecretSourceError>) -> TestResult<Fixtu
     let reads = Arc::new(AtomicUsize::new(0));
     let source = Counting {
         reads: Arc::clone(&reads),
+        versions: Arc::default(),
         outcome,
     };
     let target = BindTarget::new(SESSION, LeaseId::new("lease-1"));
@@ -65,6 +70,7 @@ fn request(session: &str, key: &str) -> Vec<u8> {
         variable_name: "API_TOKEN".to_owned(),
         session_id: session.to_owned(),
         idempotency_key: key.to_owned(),
+        secret_version: 1,
     }
     .encode_to_vec()
 }
@@ -83,6 +89,32 @@ async fn the_owner_binds_and_names_its_lease() -> TestResult<()> {
         SandboxBindReplyCase::Bound(bound) => assert_eq!(bound.lease_id, "lease-1"),
         SandboxBindReplyCase::Failed(_) => return Err("expected a bound reply".into()),
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_requested_secret_version_reaches_the_source() -> TestResult<()> {
+    let substitution = SecretSubstitution::new(Arc::new(SentinelRegistry::new()));
+    let hosts = InjectHosts::new(vec![DomainPattern::new("api.example.com")?])?;
+    let bindings = Arc::new(RuntimeBindings::new(substitution, hosts));
+    let versions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let source = Counting {
+        reads: Arc::default(),
+        versions: Arc::clone(&versions),
+        outcome: Ok(REAL),
+    };
+    let responder = VaultBindingResponder::new(bindings, source, BindTarget::new(SESSION, LeaseId::new("lease-1")));
+    let payload = proto::SandboxBindRequest {
+        secret_ref: "vault-item/a".to_owned(),
+        variable_name: "API_TOKEN".to_owned(),
+        session_id: SESSION.to_owned(),
+        idempotency_key: "key-1".to_owned(),
+        secret_version: 2000,
+    }
+    .encode_to_vec();
+    let reply = responder.handle(&payload).await.ok_or("no reply")?;
+    assert!(matches!(outcome(&reply)?, SandboxBindReplyCase::Bound(_)));
+    assert_eq!(*versions.lock().map_err(|_| "poisoned")?, vec![2000]);
     Ok(())
 }
 
@@ -128,9 +160,18 @@ async fn a_malformed_request_fails_as_lease_unavailable() -> TestResult<()> {
         variable_name: String::new(),
         session_id: SESSION.to_owned(),
         idempotency_key: "key-1".to_owned(),
+        secret_version: 1,
     }
     .encode_to_vec();
-    for payload in [empty_variable, vec![0xff, 0xff, 0xff]] {
+    let no_version = proto::SandboxBindRequest {
+        secret_ref: "vault-item/a".to_owned(),
+        variable_name: "API_TOKEN".to_owned(),
+        session_id: SESSION.to_owned(),
+        idempotency_key: "key-1".to_owned(),
+        secret_version: 0,
+    }
+    .encode_to_vec();
+    for payload in [empty_variable, no_version, vec![0xff, 0xff, 0xff]] {
         let reply = responder.handle(&payload).await.ok_or("no reply")?;
         match outcome(&reply)? {
             SandboxBindReplyCase::Failed(failed) => assert_eq!(

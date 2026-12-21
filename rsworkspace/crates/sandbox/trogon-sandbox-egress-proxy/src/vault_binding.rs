@@ -1,8 +1,9 @@
 //! Answers the Agent Vault's request to bind an environment secret into a
 //! running lease.
 //!
-//! The vault asks on [`SANDBOX_BIND_SUBJECT`] with a secret reference, a
-//! variable name, a session id and an idempotency key. It never sends a value.
+//! The vault asks on [`SANDBOX_BIND_SUBJECT`] with a secret reference, the
+//! version of the secret to bind, a variable name, a session id and an
+//! idempotency key. It never sends a value.
 //! The proxy of the lease that owns the session answers: it reads the value
 //! through a [`SecretValueSource`], adds a masked binding to the registry it
 //! serves from ([`RuntimeBindings`]), and replies with its lease id. The
@@ -63,10 +64,10 @@ pub enum SecretSourceError {
     Unavailable,
 }
 
-/// Reads the value a secret reference names. Never log what it returns.
+/// Reads one exact version of the value a secret reference names. Never log what it returns.
 #[async_trait]
 pub trait SecretValueSource: Send + Sync {
-    async fn resolve(&self, secret_ref: &str) -> Result<RealValue, SecretSourceError>;
+    async fn resolve(&self, secret_ref: &str, secret_version: u32) -> Result<RealValue, SecretSourceError>;
 }
 
 /// The session a proxy answers for.
@@ -148,6 +149,7 @@ impl<S: SecretValueSource + 'static> VaultBindingResponder<S> {
             || !fits(&request.variable_name, VARIABLE_NAME_MAX_LEN)
             || !fits(&request.session_id, SESSION_ID_MAX_LEN)
             || !fits(&request.idempotency_key, IDEMPOTENCY_KEY_MAX_LEN)
+            || request.secret_version == 0
         {
             return Err(lease_unavailable);
         }
@@ -165,10 +167,14 @@ impl<S: SecretValueSource + 'static> VaultBindingResponder<S> {
         {
             return Ok(());
         }
-        let value = self.source.resolve(secret).await.map_err(|error| {
-            tracing::warn!(variable, %error, "sandbox bind could not read the secret");
-            VaultUseFailureReason::VAULT_USE_FAILURE_REASON_SECRET_UNAVAILABLE
-        })?;
+        let value = self
+            .source
+            .resolve(secret, request.secret_version)
+            .await
+            .map_err(|error| {
+                tracing::warn!(variable, %error, "sandbox bind could not read the secret");
+                VaultUseFailureReason::VAULT_USE_FAILURE_REASON_SECRET_UNAVAILABLE
+            })?;
         self.bindings.bind(key, variable, secret, value).map_err(refused)?;
         tracing::info!(variable, lease = %self.target.lease_id.as_str(), "secret bound into the running lease");
         Ok(())

@@ -13,6 +13,7 @@ use crate::docker::constants::{
 };
 use crate::local_docker_sidecar_launch::{EgressSidecarLaunch, EgressSidecarPlacement};
 use crate::local_docker_sidecar_ready::SidecarReadyMarker;
+use crate::local_docker_vault_binding::VaultBindingEndpoint;
 use crate::{
     ContainerHardening, ContainerRunSpec, DockerError, EgressProxyToken, EgressRulesError, EgressViolationEvents,
     InspectStatus, LocalDockerProvider, egress_lockdown_command, exempt_uid_env_pair, rewrite_loopback_host,
@@ -59,15 +60,25 @@ async fn write_policy_file(dir: &Path, policy_json: &str) -> Result<PathBuf, Doc
     Ok(path)
 }
 
+/// What identifies the lease a sidecar serves.
+pub(crate) struct SidecarLease<'a> {
+    pub(crate) lease_id: Option<&'a LeaseId>,
+    pub(crate) vault_binding: Option<&'a VaultBindingEndpoint>,
+}
+
 impl LocalDockerProvider {
     pub(crate) async fn launch_egress_sidecar(
         &self,
         placement: EgressSidecarPlacement<'_>,
         policy: &NetworkPolicy,
         ca_host_path: Option<&Path>,
-        lease_id: Option<&LeaseId>,
+        lease: SidecarLease<'_>,
         proxy_token: &EgressProxyToken,
     ) -> Result<EgressSidecarLaunch, DockerError> {
+        let SidecarLease {
+            lease_id,
+            vault_binding,
+        } = lease;
         let policy_file_path = write_policy_file(&std::env::temp_dir(), &policy_json(policy)?).await?;
 
         let policy_file_str = utf8_path("policy file", &policy_file_path)?;
@@ -90,6 +101,11 @@ impl LocalDockerProvider {
             let ca_host_path_str = utf8_path("ca file", ca_host_path)?;
             env.push(format!("{PROXY_CA_OUT_FILE_ENV}={SIDECAR_CA_PATH}"));
             binds.push(format!("{ca_host_path_str}:{SIDECAR_CA_PATH}"));
+        }
+
+        if let Some(vault) = vault_binding {
+            env.extend(vault.env().iter().cloned());
+            binds.extend(vault.bind().map(str::to_owned));
         }
 
         let violation_events = match (self.violation_nats_url.as_deref(), lease_id) {
