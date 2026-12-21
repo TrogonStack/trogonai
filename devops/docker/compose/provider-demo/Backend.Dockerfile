@@ -25,7 +25,7 @@ USER root
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN install -d -m 0700 -o node -g node /var/lib/provider-demo /var/lib/provider-seal /var/lib/provider-bus
 RUN install -d -m 0750 -o node -g node /run/trogonai-services
-COPY devops/docker/compose/provider-demo/bootstrap.mjs /app/
+COPY --chmod=0444 devops/docker/compose/provider-demo/bootstrap.mjs devops/docker/compose/provider-demo/console-owner.mjs devops/docker/compose/provider-demo/realm.mjs /app/
 USER node
 FROM runtime AS check
 COPY --from=check-build /out/check /usr/local/bin/check
