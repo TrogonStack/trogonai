@@ -6,14 +6,13 @@ fn person() -> SubjectPrincipal {
 
 fn headers(cookie: &HeaderValue) -> HeaderMap {
     assert!(cookie.is_sensitive());
-    let mut parts = cookie.to_str().unwrap().split("; ");
-    let pair = parts.next().unwrap();
-    let attributes = parts.collect::<Vec<_>>();
-    for flag in ["Secure", "HttpOnly", "Path=/", "SameSite=Lax"] {
-        assert!(attributes.contains(&flag));
-    }
-    assert!(!attributes.iter().any(|item| item.starts_with("Domain=")));
-    assert!(pair.starts_with("__Host-"));
+    let (pair, attributes) = cookie.to_str().unwrap().split_once("; ").unwrap();
+    let value = pair.strip_prefix("__Host-trogon_console=").unwrap();
+    assert!(URL_SAFE_NO_PAD.decode(value).is_ok_and(|bytes| bytes.len() == 32));
+    let age = attributes
+        .strip_prefix("Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=")
+        .unwrap();
+    assert!(age.parse::<u64>().is_ok_and(|seconds| (1..=3600).contains(&seconds)));
     let mut headers = HeaderMap::new();
     let mut value = HeaderValue::from_str(pair).unwrap();
     value.set_sensitive(true);
@@ -38,6 +37,7 @@ fn establish(sessions: &Sessions, pending: Pending) -> HeaderValue {
 fn login_binds_the_browser_nonce_and_s256_verifier_and_rotates_the_cookie() {
     let sessions = Sessions::default();
     let login = sessions.begin(&HeaderMap::new()).unwrap();
+    assert!(login.cookie.to_str().unwrap().ends_with("; Max-Age=300"));
     let browser = headers(&login.cookie);
     for value in [&login.nonce, &login.state, &login.challenge] {
         assert_eq!(URL_SAFE_NO_PAD.decode(value).unwrap().len(), RANDOM_BYTES);
@@ -59,7 +59,7 @@ fn login_binds_the_browser_nonce_and_s256_verifier_and_rotates_the_cookie() {
     assert!(sessions.authenticate(&browser).is_none());
     assert!(sessions.consume(&browser, &login.state).is_none());
     let cleared = sessions.logout(&authenticated);
-    assert!(cleared.to_str().unwrap().contains("Max-Age=0"));
+    assert!(cleared == "__Host-trogon_console=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
     assert!(sessions.authenticate(&authenticated).is_none());
 }
 
@@ -136,6 +136,7 @@ fn only_unexpired_person_grants_establish_a_session() {
     let (_, pending) = exchange(&sessions);
     let expires = SystemTime::now() + Duration::from_secs(45);
     let cookie = sessions.establish(pending, person(), expires).unwrap();
+    assert!(sessions.remaining(&headers(&cookie)).unwrap() <= Duration::from_secs(45));
     let seconds: u64 = cookie
         .to_str()
         .unwrap()
@@ -153,6 +154,7 @@ fn only_unexpired_person_grants_establish_a_session() {
     let cookie = sessions
         .establish(pending, person(), SystemTime::now() + SESSION_TTL * 2)
         .unwrap();
+    assert!(sessions.remaining(&headers(&cookie)).unwrap() <= SESSION_TTL);
     assert!(
         cookie
             .to_str()
@@ -178,6 +180,7 @@ fn expiry_is_checked_at_consumption_exchange_completion_and_each_use() {
             .is_none()
     );
     assert!(sessions.authenticate(&browser).is_none());
+    assert!(sessions.remaining(&authenticated).is_none());
     assert!(sessions.authenticate(&authenticated).is_none());
 }
 

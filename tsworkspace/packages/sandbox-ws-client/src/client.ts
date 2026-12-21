@@ -277,6 +277,10 @@ const COMMAND_RETIREMENT_WAIT_MS = 30_000;
  */
 const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
   sandbox_run_command: 60,
+  // FILE_TRANSFER_TIMEOUT and FILE_OP_TIMEOUT in the gateway's Rust client.
+  sandbox_write_files: 30,
+  sandbox_read_file: 30,
+  sandbox_file_op: 60,
   sandbox_wait_ready: 30,
   sandbox_wait_sandbox_ready: 30,
   sandbox_lease: 30,
@@ -618,8 +622,11 @@ export class SandboxWsClient {
 
   async lease(request: LeaseRequest, opts?: { timeoutSeconds?: number }): Promise<LeaseGranted> {
     const payload: Record<string, unknown> = { ...request };
-    // A cold ARM64 guest can use the broker's full provider dispatch budget.
-    const timeoutSeconds = opts?.timeoutSeconds ?? (request.spec?.platform?.guest?.os === 'darwin' ? 600 : undefined);
+    // Cold VM boots can use the broker's full provider dispatch budget.
+    const coldBoot =
+      request.spec?.platform?.guest?.os === 'darwin' ||
+      (request.provider_pref?.length === 1 && request.provider_pref[0] === 'virtax');
+    const timeoutSeconds = opts?.timeoutSeconds ?? (coldBoot ? 600 : undefined);
     if (timeoutSeconds !== undefined) {
       payload.timeout_seconds = timeoutSeconds;
     }
