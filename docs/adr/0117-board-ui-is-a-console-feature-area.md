@@ -166,6 +166,18 @@ meets.
   SpiceDB authorization are unchanged. Caller identity derives from the issuer
   and subject, not the audience, so a person keeps the same Board identity
   whether they arrive through the Console or through a CLI or SDK.
+- Board's bearer verification enforces the exact acceptance rule for a token
+  that does not carry Board's primary audience. Board accepts it only when the
+  token comes from the same issuer Board trusts, its `aud` contains the
+  Console client id, and its `azp` equals that same Console client id. A token
+  issued to some other client that merely lists the Console client id among
+  its audiences is refused. A token whose `aud` contains Board's primary
+  audience is verified as before.
+- The operator must list in `BOARD_OIDC_ACCEPTED_AUDIENCES` only client ids
+  owned by this Console deployment. The `azp` check holds a token to the
+  client it was issued to, but it cannot tell whether that client is this
+  Console: listing another application's client id lets every token issued to
+  that application act on Board.
 - A signed-out or expired session answers the Board call with 401 and the
   `sign-in-required` state. Token exchange is not used: it needs issuer
   support that is not universal, and the ID token the Console already holds
