@@ -789,3 +789,24 @@ async fn with_replay_off_a_reattach_that_missed_output_must_resync() -> TestResu
     f.terminals.handle(&request("l1", "t1", close())).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn attach_requires_a_live_pty_and_does_not_launch_a_replacement() -> TestResult {
+    let f = fixture_with_replay(&["l1"], 0)?;
+    let attach = || request("l1", "t1", json!({"op":"attach"}));
+    let missing = Some(TerminalResponse::Failed(TerminalError::NotFound));
+    assert_eq!(f.terminals.handle(&attach()).await, missing);
+    f.terminals
+        .handle(&request("l1", "t1", open(&["/bin/sh", "-c", "printf hello; sleep 30"])))
+        .await;
+    f.sink.wait_until("prompt", |s| s.text("t1").contains("hello")).await?;
+    let next = data_seqs(&f.sink, "t1").len() as u64;
+    assert_eq!(f.terminals.handle(&attach()).await, opened("t1"));
+    assert_eq!(
+        f.sink.output("t1").last(),
+        Some(&TerminalOutput::Resync { from_seq: next })
+    );
+    f.terminals.handle(&request("l1", "t1", close())).await;
+    assert_eq!(f.terminals.handle(&attach()).await, missing);
+    Ok(())
+}

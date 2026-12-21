@@ -86,6 +86,32 @@ impl TerminalReplayRing {
         }
     }
 
+    /// A gateway rebuilding its history must validate the cursor against the live worker.
+    pub fn recovery_frames(
+        &self,
+        seen: Option<u64>,
+    ) -> Result<Vec<TerminalOutput>, trogon_sandbox_contract::TerminalError> {
+        use trogon_sandbox_contract::TerminalError;
+        if seen.is_some_and(|seq| self.newest.is_none_or(|last| seq > last)) {
+            return Err(TerminalError::InvalidRequest {
+                reason: "terminal cursor is ahead of output".into(),
+            });
+        }
+        let mut frames = self
+            .reattach_frames(seen)
+            .map_err(|error| TerminalError::InvalidRequest {
+                reason: error.to_string(),
+            })?;
+        if seen.is_none() && self.lost_through.is_some() {
+            let from_seq = self
+                .frames
+                .front()
+                .map_or_else(|| self.newest.unwrap_or_default().saturating_add(1), |(seq, _)| *seq);
+            frames.insert(0, TerminalOutput::Resync { from_seq });
+        }
+        Ok(frames)
+    }
+
     /// The frames to send a reader that reattaches having seen output up to `resume_from`.
     ///
     /// `None` means it has seen nothing, or does not say, so it gets everything retained. When bytes after
