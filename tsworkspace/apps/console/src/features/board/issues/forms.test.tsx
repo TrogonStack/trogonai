@@ -359,3 +359,114 @@ it.each([
   expect(await screen.findByRole('alert')).toHaveTextContent(reason);
   expect(submitIssueForm).not.toHaveBeenCalled();
 });
+
+it('shows descriptions, body and hints, prefills defaults and enforces title, answers and required choices', async () => {
+  const guided = fromJson(board.IssueFormDefinitionSchema, {
+    id: 'guided',
+    revision: '2',
+    name: 'Guided report',
+    description: 'Report a production fault.',
+    body: 'Filed through the guided form.',
+    defaultTitle: '',
+    elements: [
+      {
+        question: {
+          id: 'summary',
+          label: 'Summary',
+          description: 'One line, please.',
+          required: true,
+          text: {},
+          defaultAnswer: { text: 'It broke' },
+        },
+      },
+      {
+        question: {
+          id: 'details',
+          label: 'Report details',
+          description: 'Steps to reproduce.',
+          required: true,
+          textarea: {},
+        },
+      },
+      {
+        question: {
+          id: 'audience',
+          label: 'Audience',
+          description: 'Who should look first.',
+          select: { values: ['engineering', 'support'] },
+          defaultAnswer: { choice: 'engineering' },
+        },
+      },
+      {
+        question: {
+          id: 'checks',
+          label: 'Checks',
+          description: 'Confirm before filing.',
+          multiSelect: { options: ['reproduced', 'verified'], requiredOptions: ['verified'] },
+          defaultAnswer: { choices: { values: ['reproduced'] } },
+        },
+      },
+      { question: { id: 'files', label: 'Supporting files', description: 'Logs help.', upload: {} } },
+    ],
+  });
+  const submitIssueForm = vi.fn(async (_request: board.SubmitIssueFormRequest) => issue(9n, 'Outage'));
+  renderWithClient(<FormsDialog boardId="brd" open onOpenChange={vi.fn()} onCreated={vi.fn()} />, {
+    listIssueForms: async () => create(board.IssueFormsSchema, { forms: [guided] }),
+    submitIssueForm,
+  });
+  expect(await screen.findByText('Report a production fault.')).toBeVisible();
+  await click('Use Guided report');
+  expect(screen.getByText('Report a production fault.')).toBeVisible();
+  expect(screen.getByText('Filed through the guided form.')).toBeVisible();
+  expect(screen.getByLabelText(/Summary/)).toHaveValue('It broke');
+  expect(screen.getByLabelText(/Summary/)).toHaveAccessibleDescription('One line, please.');
+  expect(screen.getByLabelText(/Report details/)).toHaveAccessibleDescription('Steps to reproduce.');
+  expect(screen.getByLabelText('Audience')).toHaveValue('engineering');
+  expect(screen.getByText('Confirm before filing.')).toBeVisible();
+  expect(screen.getByLabelText(/reproduced/)).toBeChecked();
+  expect(screen.getByLabelText(/Supporting files/)).toHaveAccessibleDescription(
+    'Logs help. Up to eight files per issue, 256 KiB per file and 512 KiB total.',
+  );
+  await click('Create issue');
+  expect(await screen.findByText('Enter an issue title')).toBeVisible();
+  await userEvent.type(screen.getByLabelText('Issue title (required)'), 'Outage');
+  await click('Create issue');
+  expect(await screen.findByText('Answer Report details')).toBeVisible();
+  await userEvent.type(screen.getByLabelText(/Report details/), 'Restart the worker');
+  await click('Create issue');
+  expect(await screen.findByText('Check verified for Checks')).toBeVisible();
+  expect(submitIssueForm).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByLabelText(/verified/));
+  await click('Create issue');
+  await waitFor(() => expect(submitIssueForm).toHaveBeenCalled());
+  expect(submitIssueForm.mock.calls[0]![0]).toMatchObject({
+    title: 'Outage',
+    answers: {
+      summary: { value: { case: 'text', value: 'It broke' } },
+      details: { value: { case: 'text', value: 'Restart the worker' } },
+      audience: { value: { case: 'choice', value: 'engineering' } },
+      checks: { value: { case: 'choices', value: { values: ['reproduced', 'verified'] } } },
+    },
+  });
+});
+
+it('requires at least one option for a required multi-select', async () => {
+  const picky = fromJson(board.IssueFormDefinitionSchema, {
+    id: 'picky',
+    revision: '1',
+    name: 'Picky',
+    defaultTitle: 'Filed',
+    elements: [{ question: { id: 'area', label: 'Area', required: true, multiSelect: { options: ['api', 'web'] } } }],
+  });
+  const submitIssueForm = vi.fn(async () => issue(2n, 'Filed'));
+  renderWithClient(<FormsDialog boardId="brd" open onOpenChange={vi.fn()} onCreated={vi.fn()} />, {
+    listIssueForms: async () => create(board.IssueFormsSchema, { forms: [picky] }),
+    submitIssueForm,
+  });
+  await click('Use Picky');
+  await click('Create issue');
+  expect(await screen.findByText('Choose at least one option for Area')).toBeVisible();
+  await userEvent.click(screen.getByLabelText('web'));
+  await click('Create issue');
+  await waitFor(() => expect(submitIssueForm).toHaveBeenCalled());
+});
