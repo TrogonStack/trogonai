@@ -236,10 +236,36 @@ describe('IssueDetail', () => {
     expect(screen.queryByText(/Done child/)).not.toBeInTheDocument();
     expect(getIssueRelationships).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole('button', { name: 'Expand #8' }));
-    await userEvent.click(await screen.findByRole('button', { name: /Grandchild/ }));
+    await userEvent.click(await screen.findByRole('link', { name: /Grandchild/ }));
     expect(onOpenIssue).toHaveBeenCalledWith('other', 'g');
-    await userEvent.click(screen.getByRole('button', { name: /Epic/ }));
+    await userEvent.click(screen.getByRole('link', { name: /Epic/ }));
     expect(onOpenIssue).toHaveBeenCalledWith('brd', 'p');
+  });
+
+  it('exposes parent and child permalinks and leaves modified clicks to the browser', async () => {
+    const relationships = create(board.IssueRelationshipsSchema, {
+      parentIssueId: 'p',
+      children: ['c1'],
+      hierarchyIssues: { p: hier('brd', 'p', 1n, 'Release train'), c1: hier('other board', 'c1', 8n, 'Check route') },
+    });
+    const onOpenIssue = vi.fn();
+    renderWithClient(
+      <IssueDetail {...props} onOpenIssue={onOpenIssue} />,
+      client({ getIssueRelationships: async () => relationships }),
+    );
+    const parent = await screen.findByRole('link', { name: /Release train/ });
+    const child = screen.getByRole('link', { name: /Check route/ });
+    expect(parent).toHaveAttribute('href', '/boards/brd/issues/p');
+    expect(child).toHaveAttribute('href', '/boards/other%20board/issues/c1');
+    for (const modifier of ['{Control>}', '{Meta>}', '{Shift>}', '{Alt>}']) {
+      const user = userEvent.setup();
+      await user.keyboard(modifier);
+      await user.click(child);
+      await user.keyboard('{/Control}{/Meta}{/Shift}{/Alt}');
+    }
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    await userEvent.click(child);
+    expect(onOpenIssue).toHaveBeenCalledWith('other board', 'c1');
   });
 
   it('approves and dismisses suggestions', async () => {
