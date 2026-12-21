@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-pub(crate) const AUTH_TRACE_SCOPE: &str = "auth";
-
 pub(crate) const INPUT_TRACE_SCOPE: &str = "input";
 
 /// Bound on how long a fresh-session transition (`/new`, `/clear`,
