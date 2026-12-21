@@ -8,7 +8,7 @@ use std::{
 fn main() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from("../../../../proto");
     let inputs =
-        ["common", "proof", "lifecycle"].map(|name| root.join(format!("trogonai/verification/v1/{name}.proto")));
+        ["common", "proof", "lifecycle"].map(|name| root.join(format!("trogonai/verification/v1alpha1/{name}.proto")));
     for input in &inputs {
         writeln!(io::stdout().lock(), "cargo:rerun-if-changed={}", input.display())?;
     }
@@ -45,7 +45,7 @@ fn descriptor(root: &Path) -> io::Result<PathBuf> {
             "build",
             ".",
             "--path",
-            "trogonai/verification/v1",
+            "trogonai/verification/v1alpha1",
             "--as-file-descriptor-set",
             "-o",
         ])
