@@ -74,6 +74,13 @@ becomes `application/octet-stream`. The relay checks framing, size, coding and
 credential echoes before releasing the buffered data. Error bodies have a
 16 KiB limit. Redirects, HTML and ambiguous framing are refused.
 
+If the relay identifies a finite reply before the ordinary deadline, delivery
+must finish by that deadline or the stream deadline, whichever comes first.
+If a verified stream only proves to be finite after the ordinary deadline,
+the relay can deliver the reply in the remaining stream time. Neither timer
+restarts. When delivery times out early, the relay closes the socket and can
+use the remaining stream time to record the outcome without sending again.
+
 The LLM Gateway forwards verified upstream replies to the authenticated
 client. The Console interprets the result for display and keeps private
 provider diagnostics out of the browser and traces. Messages and the default
@@ -113,7 +120,7 @@ authorize exceeding the current platform value. An explicit release
 deadline is the earliest of the selected total deadline, proof expiry, grant
 expiry, credential expiry, Session or attempt end, and cancellation. The
 total timer starts at relay ingress and includes upload, queues, name
-resolution, custody, upstream transfer and checks.
+resolution, custody, upstream transfer, checks and writes to the client.
 The connection timer is also bounded by the remaining total deadline.
 
 Content bytes are counted after HTTP transfer framing is removed. Header bytes

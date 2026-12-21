@@ -358,6 +358,10 @@ impl HttpEffect {
         })
     }
 
+    pub(super) const fn limits(&self) -> &TransportLimits {
+        self.transport.limits()
+    }
+
     /// Allow bounded native replies before a stream starts on the approved Responses route.
     pub fn enable_native_responses(&mut self) {
         self.transport.native_responses = true;

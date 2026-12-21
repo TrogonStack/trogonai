@@ -38,8 +38,9 @@ use crate::journal::{ClaimInvocation, RelayInvocationKey, RelayJournal};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResponseMode {
-    Buffered,
+    Pending,
     ModelStream,
+    Buffered(tokio::time::Instant),
 }
 
 #[derive(Clone, Debug)]
@@ -48,9 +49,22 @@ pub(crate) struct StreamSender {
     pub(crate) mode: watch::Sender<ResponseMode>,
 }
 
+impl StreamSender {
+    pub(crate) fn mark_buffered(&self) {
+        // EOF or a transfer error must not move an earlier classification.
+        self.mode.send_if_modified(|mode| {
+            if *mode != ResponseMode::ModelStream {
+                return false;
+            }
+            *mode = ResponseMode::Buffered(tokio::time::Instant::now());
+            true
+        });
+    }
+}
+
 pub(crate) fn stream_channel(capacity: usize) -> (StreamSender, mpsc::Receiver<Vec<u8>>) {
     let (chunks, receiver) = mpsc::channel(capacity);
-    let (mode, _) = watch::channel(ResponseMode::Buffered);
+    let (mode, _) = watch::channel(ResponseMode::Pending);
     (StreamSender { chunks, mode }, receiver)
 }
 

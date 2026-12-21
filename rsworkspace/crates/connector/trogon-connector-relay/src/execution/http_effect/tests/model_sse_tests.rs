@@ -296,7 +296,7 @@ async fn a_finite_native_reply_restores_the_ordinary_budget_before_eof() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(*mode.borrow(), ResponseMode::Buffered);
+            assert!(matches!(*mode.borrow(), ResponseMode::Buffered(_)));
             socket.write_all(b"0\r\n\r\n").await.unwrap();
         };
         let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
@@ -488,7 +488,7 @@ async fn native_responses_forwards_quota_body_without_private_headers() {
     let result = effect.dispatch(&streaming_binding(port), req, &credential).await;
     server.join().unwrap();
     assert!(receiver.is_empty());
-    assert_eq!(*sender.mode.borrow(), ResponseMode::Buffered);
+    assert!(matches!(*sender.mode.borrow(), ResponseMode::Buffered(_)));
     let response = result.expect("expected a finite provider refusal before any stream bytes");
     assert_eq!(response.status(), 429);
     assert_eq!(response.streamed_bytes, None);
