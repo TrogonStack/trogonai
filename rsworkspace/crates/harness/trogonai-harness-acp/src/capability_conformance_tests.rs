@@ -190,9 +190,9 @@ impl Client {
 }
 
 /// Whether each optional session method answers a request for `session_id`
-/// rather than being refused as not found, in the order load, list, resume,
+/// rather than being refused as not found, in the order load, list, resume, status,
 /// close. Close is asked last because it ends the session the others name.
-fn session_methods_that_answer(client: &mut Client, session_id: &upstream::SessionId) -> [bool; 4] {
+fn session_methods_that_answer(client: &mut Client, session_id: &upstream::SessionId) -> [bool; 5] {
     let answers = |frame: Value| frame["error"]["code"] != error_code::METHOD_NOT_FOUND;
     [
         answers(client.call(
@@ -204,17 +204,22 @@ fn session_methods_that_answer(client: &mut Client, session_id: &upstream::Sessi
             "session/resume",
             &upstream::ResumeSessionRequest::new(session_id.clone(), WORKSPACE),
         )),
+        answers(client.call(
+            "session/status",
+            &upstream::SessionStatusRequest::new(session_id.clone()),
+        )),
         answers(client.call("session/close", &upstream::CloseSessionRequest::new(session_id.clone()))),
     ]
 }
 
-/// What `initialize` promised for the same four methods, in the same order.
-fn session_methods_advertised(capabilities: &upstream::AgentCapabilities) -> [bool; 4] {
+/// What `initialize` promised for the same methods, in the same order.
+fn session_methods_advertised(capabilities: &upstream::AgentCapabilities) -> [bool; 5] {
     let session = &capabilities.session_capabilities;
     [
         capabilities.load_session,
         session.list.is_some(),
         session.resume.is_some(),
+        session.status.is_some(),
         session.close.is_some(),
     ]
 }
@@ -225,7 +230,7 @@ fn the_native_arm_advertises_exactly_the_session_methods_it_answers() {
     let advertised = session_methods_advertised(&client.initialize());
     let session_id = client.new_session();
 
-    assert_eq!(advertised, [true, true, true, true]);
+    assert_eq!(advertised, [true; 5]);
     assert_eq!(session_methods_that_answer(&mut client, &session_id), advertised);
 }
 
@@ -237,7 +242,7 @@ fn the_component_arm_advertises_exactly_the_session_methods_it_answers() {
 
     // This arm answers every optional session method, which is what lets
     // negotiation settle it on a revision that requires them.
-    assert_eq!(advertised, [true, true, true, true]);
+    assert_eq!(advertised, [true; 5]);
     assert_eq!(session_methods_that_answer(&mut client, &session_id), advertised);
 }
 
@@ -313,6 +318,24 @@ fn an_upstream_client_walks_a_native_session_through_its_whole_life() {
         client.ask("session/close", &upstream::CloseSessionRequest::new(session_id));
 
     client.assert_every_update_reads_whole();
+}
+
+#[test]
+fn session_status_distinguishes_the_component_session_from_its_saved_copy() {
+    let mut client = Client::component();
+    assert!(client.initialize().session_capabilities.status.is_some());
+    let session_id = client.new_session();
+    let status = upstream::SessionStatusRequest::new(session_id.clone());
+    let open: upstream::SessionStatusResponse = client.ask("session/status", &status);
+    assert_eq!(open.status, upstream::SessionStatus::Open);
+    let _: upstream::CloseSessionResponse =
+        client.ask("session/close", &upstream::CloseSessionRequest::new(session_id));
+    let saved: upstream::SessionStatusResponse = client.ask("session/status", &status);
+    assert_eq!(saved.status, upstream::SessionStatus::Saved);
+    assert!(client.state.active_session_id().is_none());
+    for params in [json!({}), json!({"sessionId":""}), json!({"sessionId":7})] {
+        assert_eq!(client.refusal("session/status", &params), error_code::INVALID_PARAMS);
+    }
 }
 
 #[test]
