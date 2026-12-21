@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package trogonai.verification.v1;
+package trogonai.verification.v1alpha1;
 
-import "trogonai/verification/v1/journal.proto";
+import "trogonai/verification/v1alpha1/journal.proto";
 
 message CommandReply {
   oneof result {
