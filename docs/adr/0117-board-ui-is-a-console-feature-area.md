@@ -338,10 +338,6 @@ Known gaps against the old page:
 - The reaction emoji catalog.
 - Artifact-reference form questions.
 - The `ResolveIssueLocation` wrong-board redirect.
-- The direct-OIDC Board credential (section 3).
-- The production Console server does not yet serve the routed app (it serves
-  `/provider-settings`), so the Board area is reachable through the Vite dev
-  server only.
 - The terminal upstream needs a sandbox session credential. The Board bearer
   the Console forwards may not be accepted by the sandbox gateway.
 
