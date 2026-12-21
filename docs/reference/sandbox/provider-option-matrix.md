@@ -85,6 +85,19 @@ The workload resolves names through the proxy: its `HTTP_PROXY`, `HTTPS_PROXY` (
 
 Per-lease overrides go in `platform.container` (`ContainerOverrides`: `pids_limit`, `writable_rootfs`, `extra_capabilities`, `shm_size_mib`). Only workers that declare `supports_hardening_overrides` accept them, and the broker denies them for every tenant unless the tenant is listed in `--hardening-override-tenants` (`SANDBOX_HARDENING_OVERRIDE_TENANTS`, comma separated).
 
+## Agent Vault runtime bindings
+
+A worker asks the lease's egress proxy for runtime binding sentinels each time it starts a command, and layers them over
+the lease's start environment and under the command's own.
+
+| Worker | Asks | Notes |
+| --- | --- | --- |
+| Subprocess | Terminals | Starts the proxy daemon with the vault responder when run with `--vault-binding-nats-url`, `--vault-binding-openbao-addr` and `--vault-binding-openbao-token-env`, for a lease whose spec env sets `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS`. |
+| Docker | Synchronous, detached, supervised and terminal commands | Its egress sidecar is not given vault binding configuration, so nothing answers yet. |
+| Firecracker, Proxmox, Kubernetes and the API-exec providers | No | No daemon the worker spawns serves the subject, or commands run through a guest agent. |
+
+See the [egress proxy README](../../../rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/README.md) for the full list.
+
 ## Related pages
 
 - [Capability profiles](../../architecture/sandbox/capability-profiles.md)

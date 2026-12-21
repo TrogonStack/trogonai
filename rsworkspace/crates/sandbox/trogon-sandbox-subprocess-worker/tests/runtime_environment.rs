@@ -104,8 +104,16 @@ fn request(terminal: &str, op: Value) -> Vec<u8> {
     body.to_string().into_bytes()
 }
 
-fn open(cmd: &[&str], env: Value) -> Value {
+fn open(cmd: Value, env: Value) -> Value {
     json!({ "op": "open", "cols": 100, "rows": 30, "cmd": cmd, "env": env })
+}
+
+/// Prints only the variables under test, so neither the output nor a failure message carries the host environment
+/// that `PassthroughBackend` inherits, then a marker that says the command has finished writing.
+const PROBE: &str = "printf 'api=[%s]\\nother=[%s]\\n' \"$API_TOKEN\" \"$OTHER_TOKEN\"; echo probe-done";
+
+fn probe() -> Value {
+    json!(["/bin/sh", "-c", PROBE])
 }
 
 fn input(text: &str) -> Value {
@@ -141,7 +149,7 @@ async fn a_command_started_after_a_bind_sees_the_sentinel_and_never_the_real_val
 
     // A shell started before the bind keeps the environment it started with.
     assert!(matches!(
-        terminals.handle(&request("early", open(&[], json!({})))).await,
+        terminals.handle(&request("early", open(json!([]), json!({})))).await,
         Some(TerminalResponse::Opened { .. })
     ));
 
@@ -151,24 +159,20 @@ async fn a_command_started_after_a_bind_sees_the_sentinel_and_never_the_real_val
 
     assert!(matches!(
         terminals
-            .handle(&request(
-                "late",
-                open(&["/usr/bin/env"], json!({ "OTHER_TOKEN": "explicit" }))
-            ))
+            .handle(&request("late", open(probe(), json!({ "OTHER_TOKEN": "explicit" }))))
             .await,
         Some(TerminalResponse::Opened { .. })
     ));
-    sink.wait_for("the environment listing", |sink| {
-        sink.text("late").contains("API_TOKEN=")
-    })
-    .await?;
+    // Wait for the command to finish, not for a partial read of its output.
+    sink.wait_for("the probe to finish", |sink| sink.text("late").contains("probe-done"))
+        .await?;
     let late = sink.text("late");
-    assert!(late.contains(&format!("API_TOKEN={sentinel}")), "{late:?}");
+    assert!(late.contains(&format!("api=[{sentinel}]")), "late output: {late}");
     // The command's own environment wins over a runtime binding, and a binding wins over the lease start.
-    assert!(late.contains("OTHER_TOKEN=explicit"), "{late:?}");
-    assert!(!late.contains(other.sentinel().as_str()), "{late:?}");
-    assert!(!late.contains("from-lease-start"), "{late:?}");
-    assert!(!late.contains(REAL), "{late:?}");
+    assert!(late.contains("other=[explicit]"), "late output: {late}");
+    assert!(!late.contains(other.sentinel().as_str()), "late output: {late}");
+    assert!(!late.contains("from-lease-start"), "late output: {late}");
+    assert!(!late.contains(REAL), "late output: {late}");
 
     terminals
         .handle(&request("early", input("echo \"[$API_TOKEN]\"\r")))
@@ -178,8 +182,8 @@ async fn a_command_started_after_a_bind_sees_the_sentinel_and_never_the_real_val
     })
     .await?;
     let early = sink.text("early");
-    assert!(!early.contains(&sentinel), "{early:?}");
-    assert!(!early.contains(REAL), "{early:?}");
+    assert!(!early.contains(&sentinel), "early output: {early}");
+    assert!(!early.contains(REAL), "early output: {early}");
 
     for terminal in ["early", "late"] {
         terminals.handle(&request(terminal, json!({ "op": "close" }))).await;
@@ -205,12 +209,9 @@ async fn a_lease_without_runtime_bindings_starts_commands_with_its_own_environme
         spec_in(&root),
         Arc::new(PassthroughBackend::default()),
     );
-    terminals
-        .handle(&request("t", open(&["/usr/bin/env"], json!({}))))
-        .await;
-    sink.wait_for("the environment listing", |sink| {
-        sink.text("t").contains("API_TOKEN=from-lease-start")
-    })
-    .await?;
+    terminals.handle(&request("t", open(probe(), json!({})))).await;
+    sink.wait_for("the probe to finish", |sink| sink.text("t").contains("probe-done"))
+        .await?;
+    assert!(sink.text("t").contains("api=[from-lease-start]"));
     Ok(())
 }

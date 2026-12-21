@@ -10,11 +10,14 @@ use trogon_sandbox_egress_proxy::start_budget::READY_TIMEOUT;
 #[cfg(target_os = "linux")]
 use trogon_sandbox_egress_proxy::start_budget::{CpuUse, READY_CEILING};
 use trogon_sandbox_protocol::RegistryHandoff;
-use trogon_std::env::SystemEnv;
+use trogon_std::env::{InMemoryEnv, SystemEnv};
 
 #[cfg(unix)]
 use super::LeaseProxy;
-use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+use super::{
+    BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, VAULT_INJECT_HOSTS_ENV,
+    VAULT_SESSION_ID_ENV, VaultBindingWorkerConfig, proxy_command,
+};
 #[cfg(unix)]
 use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
 
@@ -50,8 +53,9 @@ fn the_proxy_command_carries_only_a_descriptor_number_for_secrets() -> Result<()
         upstream_ca_bundle: None,
         broker: None,
         ca: None,
+        vault: None,
     };
-    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, Some(7), &SystemEnv);
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, Some(7), &SystemEnv)?;
     let std_command = command.as_std();
     let mut seen = format!("{:?}", std_command.get_program());
     for arg in std_command.get_args() {
@@ -76,7 +80,7 @@ fn a_supplied_ca_reaches_the_proxy_as_file_paths() -> Result<(), Box<dyn std::er
         }),
         ..LeaseProxyExtras::default()
     };
-    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv);
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv)?;
     let envs: Vec<_> = command
         .as_std()
         .get_envs()
@@ -99,7 +103,7 @@ fn the_broker_creds_file_reaches_the_proxy_as_a_path() -> Result<(), Box<dyn std
         }),
         ..LeaseProxyExtras::default()
     };
-    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv);
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &SystemEnv)?;
     let envs: Vec<_> = command
         .as_std()
         .get_envs()
@@ -360,5 +364,135 @@ async fn a_descendant_holding_the_secret_pipe_cannot_block_a_failed_start() -> R
     assert_eq!(unsafe { libc::kill(descendant as libc::pid_t, 0) }, 0);
     // SAFETY: the descendant is this test's own leftover; killing it lets the detached writer finish.
     unsafe { libc::kill(descendant as libc::pid_t, libc::SIGKILL) };
+    Ok(())
+}
+fn vault_worker_config() -> VaultBindingWorkerConfig {
+    VaultBindingWorkerConfig {
+        nats_url: "nats://vault:4222".to_string(),
+        nats_creds_file: Some(PathBuf::from("/creds/vault.creds")),
+        openbao_addr: "https://bao:8200".to_string(),
+        openbao_allow_plaintext: false,
+        openbao_token_env: "WORKER_BAO_TOKEN".to_string(),
+    }
+}
+
+fn vault_spec_env() -> std::collections::BTreeMap<String, String> {
+    [
+        (VAULT_SESSION_ID_ENV, "session-1"),
+        (VAULT_INJECT_HOSTS_ENV, "api.example.com, *.example.org"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect()
+}
+
+fn command_view(command: &tokio::process::Command) -> (String, Vec<String>) {
+    let std_command = command.as_std();
+    let mut args = format!("{:?}", std_command.get_program());
+    for arg in std_command.get_args() {
+        args.push_str(&format!(" {arg:?}"));
+    }
+    let envs = std_command
+        .get_envs()
+        .map(|(key, value)| format!("{key:?}={value:?}"))
+        .collect();
+    (args, envs)
+}
+
+#[test]
+fn the_daemon_gets_the_vault_env_when_the_worker_is_configured() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let env = InMemoryEnv::new();
+    env.set("WORKER_BAO_TOKEN", "bao-token-value");
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let vault = vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?;
+    let extras = LeaseProxyExtras {
+        vault,
+        ..LeaseProxyExtras::default()
+    };
+    let command = proxy_command(Path::new("/bin/proxyd"), &paths(), &token, &extras, None, &env)?;
+    let (args, envs) = command_view(&command);
+    for expected in [
+        "\"EGRESS_PROXY_VAULT_BINDING_NATS_URL\"=Some(\"nats://vault:4222\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE\"=Some(\"/creds/vault.creds\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_SESSION_ID\"=Some(\"session-1\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_LEASE_ID\"=Some(\"lease-9\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS\"=Some(\"api.example.com,*.example.org\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR\"=Some(\"https://bao:8200\")",
+        "\"EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN\"=Some(\"bao-token-value\")",
+    ] {
+        assert!(envs.contains(&expected.to_string()), "{expected} missing from {envs:?}");
+    }
+    assert!(
+        !envs.iter().any(|entry| entry.contains("ALLOW_PLAINTEXT")),
+        "plaintext is off unless configured"
+    );
+    assert!(
+        !args.contains("bao-token-value"),
+        "the token must not be on argv: {args}"
+    );
+    assert!(!format!("{extras:?}").contains("bao-token-value"));
+    Ok(())
+}
+
+#[test]
+fn the_daemon_gets_no_vault_env_when_the_lease_names_no_session() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let vault = vault_worker_config().endpoint_for(&std::collections::BTreeMap::new(), &lease_id)?;
+    assert!(vault.is_none());
+    let extras = LeaseProxyExtras {
+        vault,
+        ..LeaseProxyExtras::default()
+    };
+    let command = proxy_command(
+        Path::new("/bin/proxyd"),
+        &paths(),
+        &token,
+        &extras,
+        None,
+        &InMemoryEnv::new(),
+    )?;
+    let (_, envs) = command_view(&command);
+    assert!(
+        !envs.iter().any(|entry| entry.contains("VAULT_BINDING")),
+        "no vault env expected: {envs:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_missing_token_variable_stops_the_proxy_from_starting() -> Result<(), Box<dyn std::error::Error>> {
+    let token = LeaseProxyToken::parse("abc123")?;
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let extras = LeaseProxyExtras {
+        vault: vault_worker_config().endpoint_for(&vault_spec_env(), &lease_id)?,
+        ..LeaseProxyExtras::default()
+    };
+    let result = proxy_command(
+        Path::new("/bin/proxyd"),
+        &paths(),
+        &token,
+        &extras,
+        None,
+        &InMemoryEnv::new(),
+    );
+    let error = result.err().ok_or("expected an error")?.to_string();
+    assert!(error.contains("WORKER_BAO_TOKEN"), "{error}");
+    assert!(vault_worker_config().ensure_token_is_set(&InMemoryEnv::new()).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_half_specified_binding_or_an_unconfigured_worker_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let lease_id = trogon_sandbox_contract::LeaseId::new("lease-9");
+    let mut only_session = vault_spec_env();
+    only_session.remove(VAULT_INJECT_HOSTS_ENV);
+    assert!(vault_worker_config().endpoint_for(&only_session, &lease_id).is_err());
+    let mut only_hosts = vault_spec_env();
+    only_hosts.remove(VAULT_SESSION_ID_ENV);
+    assert!(vault_worker_config().endpoint_for(&only_hosts, &lease_id).is_err());
+    assert!(super::refuse_unconfigured(&vault_spec_env()).is_err());
+    assert!(super::refuse_unconfigured(&std::collections::BTreeMap::new()).is_ok());
     Ok(())
 }

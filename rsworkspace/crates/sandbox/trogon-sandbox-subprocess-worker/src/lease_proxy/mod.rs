@@ -47,6 +47,11 @@ use crate::network_policy_needs::NetworkPolicyNeeds;
 pub use crate::proxy_env::LeaseProxyToken;
 use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvironment};
 
+mod vault_binding;
+pub use vault_binding::{
+    VAULT_INJECT_HOSTS_ENV, VAULT_SESSION_ID_ENV, VaultBindingEndpoint, VaultBindingWorkerConfig, refuse_unconfigured,
+};
+
 /// The broker a `Transform` rule in the proxy fetches its credentials from.
 #[derive(Debug, Clone)]
 pub struct BrokerEndpoint {
@@ -69,6 +74,8 @@ pub struct LeaseProxyExtras {
     pub upstream_ca_bundle: Option<PathBuf>,
     pub broker: Option<BrokerEndpoint>,
     pub ca: Option<CaFilePaths>,
+    /// Starts the daemon's Agent Vault responder for this lease.
+    pub vault: Option<VaultBindingEndpoint>,
 }
 
 /// The PEM files of a CA the proxy signs with instead of a generated one.
@@ -169,7 +176,7 @@ impl LeaseProxy {
             None
         };
 
-        let mut command = proxy_command(proxy_binary, &paths, &token, &extras, secrets_fd, &SystemEnv);
+        let mut command = proxy_command(proxy_binary, &paths, &token, &extras, secrets_fd, &SystemEnv)?;
         let child = command
             .spawn()
             .with_context(|| format!("starting {}", proxy_binary.display()))?;
@@ -373,7 +380,7 @@ fn proxy_command(
     extras: &LeaseProxyExtras,
     secrets_fd: Option<i32>,
     env: &impl ReadEnv,
-) -> Command {
+) -> anyhow::Result<Command> {
     let mut command = Command::new(proxy_binary);
     command
         .env_clear()
@@ -414,6 +421,9 @@ fn proxy_command(
     if let Some(fd) = secrets_fd {
         command.env("EGRESS_PROXY_SECRETS_FD", fd.to_string());
     }
+    if let Some(vault) = &extras.vault {
+        vault.apply(&mut command, env)?;
+    }
     #[cfg(windows)]
     for name in ["SystemRoot", "windir", "SystemDrive"] {
         if let Some(value) = env.var_os(name) {
@@ -435,7 +445,7 @@ fn proxy_command(
             Ok(())
         });
     }
-    command
+    Ok(command)
 }
 
 #[cfg(target_os = "linux")]

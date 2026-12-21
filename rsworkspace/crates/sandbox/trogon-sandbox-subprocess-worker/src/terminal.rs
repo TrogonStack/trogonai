@@ -131,13 +131,13 @@ impl SubprocessTerminals {
         })
     }
 
-    /// Makes `lease_id` reachable for terminals, launched from `spec`.
     /// Layers the lease's runtime binding sentinels into the environment of every terminal opened from now on, over
     /// the lease environment and under the request's. Set once; `false` when a source was already set.
     pub fn set_runtime_environment(&self, source: Arc<dyn RuntimeEnvironmentSource>) -> bool {
         self.runtime_environment.set(source).is_ok()
     }
 
+    /// Makes `lease_id` reachable for terminals, launched from `spec`.
     pub fn register_lease(&self, lease_id: &LeaseId, spec: LaunchSpec, backend: Arc<dyn IsolationBackend>) {
         self.register_lease_with_preview(lease_id, spec, backend, None);
     }
@@ -394,10 +394,7 @@ impl SubprocessTerminals {
         }
         let mut lease_spec = target.spec.clone();
         if let Some(source) = self.runtime_environment.get() {
-            for (variable, sentinel) in source.current(lease_id).await {
-                lease_spec.env.retain(|(key, _)| *key != variable);
-                lease_spec.env.push((variable, sentinel));
-            }
+            trogon_sandbox_protocol::layer_over_lease_env(&mut lease_spec.env, source.current(lease_id).await);
         }
         let spec = terminal_spec(&lease_spec, cmd, env, cwd, target.backend.runs_in_own_pid_namespace());
         let hold = PlaceholderLedger::shared().begin();

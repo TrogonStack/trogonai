@@ -164,6 +164,7 @@ mod response_header_matching;
 mod restore_verdict;
 mod run_phase;
 mod runtime_environment;
+mod runtime_environment_source;
 mod sandbox_phase_label;
 mod sandbox_users;
 mod sentinel;
@@ -391,6 +392,10 @@ pub use response_header_matching::{fold_header_name, response_header_is_stripped
 pub use restore_verdict::RestoreVerdict;
 pub use run_phase::run_phase;
 pub use runtime_environment::{RuntimeEnvironment, RuntimeEnvironmentError, fetch_runtime_environment};
+pub use runtime_environment_source::{
+    NatsRuntimeEnvironment, RUNTIME_ENVIRONMENT_TIMEOUT, RuntimeEnvironmentSource, layer_over_lease_env,
+    layer_under_command_env,
+};
 pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};

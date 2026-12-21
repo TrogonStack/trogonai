@@ -67,6 +67,7 @@ pub struct SubprocessWorker {
     credentials: Option<Arc<dyn CredentialSources>>,
     committed_fence: Option<trogon_sandbox_credential_broker::CommittedFence>,
     upstream_ca_bundle: Option<PathBuf>,
+    vault_binding: Option<crate::lease_proxy::VaultBindingWorkerConfig>,
     fs_violations: Option<Arc<FsViolationReporter>>,
     tool_proxy_env: ToolProxyEnv,
     workspaces: crate::file_ops::WorkspaceRegistry,
@@ -150,6 +151,7 @@ impl SubprocessWorker {
             credentials: None,
             committed_fence: None,
             upstream_ca_bundle: None,
+            vault_binding: None,
             fs_violations: None,
             tool_proxy_env: ToolProxyEnv::Disabled,
             workspaces: crate::file_ops::WorkspaceRegistry::new(),
@@ -222,6 +224,13 @@ impl SubprocessWorker {
     /// in place of the system store.
     pub fn with_upstream_ca_bundle(mut self, bundle: PathBuf) -> Self {
         self.upstream_ca_bundle = Some(bundle);
+        self
+    }
+
+    /// Starts each lease proxy's Agent Vault responder, for a lease that names a session in its spec environment. The
+    /// token is read by the variable name `config` holds, at the time the proxy starts.
+    pub fn with_vault_binding(mut self, config: crate::lease_proxy::VaultBindingWorkerConfig) -> Self {
+        self.vault_binding = Some(config);
         self
     }
 
@@ -314,8 +323,19 @@ impl SubprocessWorker {
         // would pull the directory out from under file operations served from the host.
         let scratch = workspace._scratch.take();
         let route = map_egress_route(req.spec.network_policy());
+        let vault = match &self.vault_binding {
+            Some(config) => config.endpoint_for(req.spec.env(), lease_id)?,
+            None => {
+                crate::lease_proxy::refuse_unconfigured(req.spec.env())?;
+                None
+            }
+        };
         let (egress_policy, lease_proxy) = match route {
             EgressRoute::Direct(policy) => {
+                anyhow::ensure!(
+                    vault.is_none(),
+                    "an Agent Vault runtime binding needs the lease proxy, which this egress policy does not run"
+                );
                 anyhow::ensure!(
                     !secrets.has_masked_secrets(),
                     "masked secrets need the lease proxy, which this egress policy does not run"
@@ -348,6 +368,7 @@ impl SubprocessWorker {
                     upstream_ca_bundle: self.upstream_ca_bundle.clone(),
                     broker,
                     ca: None,
+                    vault,
                 };
                 let proxy = LeaseProxy::spawn_with(&self.config.resolve_egress_proxy_path()?, policy, extras).await?;
                 let egress = self.proxy_egress(&proxy)?;

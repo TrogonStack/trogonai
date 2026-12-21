@@ -85,14 +85,47 @@ bindings fill it.
 ### Getting the sentinel into a command
 
 A process only uses a sentinel it can find, so the proxy also answers `sandbox.egress.runtime_env.{lease_id}`
-(`RuntimeEnvironmentResponder`, always built) with the variable and sentinel of every runtime binding. The subprocess
-worker asks on that subject each time it opens a terminal and layers the answer over the lease's start environment and
-under the command's own, so a command started after a bind sees `<variable>=<sentinel>`. A process that was already
-running keeps the environment it started with and never sees the binding; start a new command. The reply type
+(`RuntimeEnvironmentResponder`, always built) with the variable and sentinel of every runtime binding. A worker asks on
+that subject each time it starts a command in a lease and layers the answer over the lease's start environment and under
+the command's own, so a command started after a bind sees `<variable>=<sentinel>`. A process that was already running
+keeps the environment it started with and never sees the binding; start a new command. The reply type
 (`trogon_sandbox_protocol::RuntimeEnvironment`) is built from sentinels and refuses any value that is not sentinel-shaped
 when decoded, so a real value can neither be put on the channel nor accepted from it. If the proxy does not answer in
-time the command starts without the variable, which cannot leak anything. Only the terminal path of the subprocess worker
-asks today; a command run through the in-sandbox agent keeps the lease's fixed environment.
+time the command starts without the variable, which cannot leak anything.
+
+Workers share one helper, `trogon_sandbox_protocol::RuntimeEnvironmentSource` (`NatsRuntimeEnvironment` in production),
+and the two layering functions `layer_over_lease_env` and `layer_under_command_env`.
+
+| Path | Asks for runtime bindings | Why |
+| --- | --- | --- |
+| Subprocess worker terminal | Yes | |
+| Docker worker synchronous command | Yes | |
+| Docker worker detached or process command, including the native-supervised and controlled paths | Yes | The supervised path layers the sentinels between the supervisor's environment and the command's. |
+| Docker worker terminal | Yes | |
+| Subprocess worker lease agent | No | It starts with the lease, before any binding exists. The subprocess worker has no separate per-command exec; commands go through terminals. |
+| Policy exec | No | A library with no message bus. Its proxy runs in process and answers no NATS subject. |
+| Actor agent | No | An in-guest HTTP agent with no NATS connection. |
+| Proxmox | No | The proxy runs inside the worker with no daemon, so nothing serves the subject. |
+| Firecracker | No | Commands run through the guest agent over vsock, and masked secrets are not supported there. |
+| Kubernetes, Modal, Daytona, E2B and the other API-exec providers | No | The provider runs the command, and the worker spawns no proxy daemon that serves the subject. |
+
+The Docker worker asks on every start, but the egress sidecar the Docker provider launches is not given vault binding
+configuration yet, so its commands receive nothing until it is.
+
+### Starting the daemon with the vault responder
+
+The subprocess worker starts one `trogon-sandbox-egress-proxyd` per lease. It passes the vault responder settings
+through when it is configured with `--vault-binding-nats-url` (`SANDBOX_VAULT_BINDING_NATS_URL`), which also needs
+`--vault-binding-openbao-addr` and `--vault-binding-openbao-token-env`, and optionally
+`--vault-binding-nats-creds-file` and `--vault-binding-openbao-allow-plaintext`. `--vault-binding-openbao-token-env`
+names the worker environment variable holding the OpenBao token. The worker reads the token from that variable when it
+starts a proxy and hands it to the daemon in its environment only, never in argv, a flag or a log, and it refuses to
+start when the variable is unset.
+
+A lease opts in with two keys of its spec environment: `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS`
+(comma-separated domain patterns). Without a session id the lease's proxy runs no responder. Either key alone, or either
+key on a worker with no vault binding configured, or on an egress policy that runs no proxy, fails the lease instead of
+starting it without the binding. The daemon must be built with the `vault-binding` feature.
 
 ## Records of allowed traffic
 

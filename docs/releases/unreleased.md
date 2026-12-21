@@ -96,7 +96,18 @@ sandbox never sees the value. The binding applies to connections and requests op
 
 The egress proxy daemon serves this when `EGRESS_PROXY_VAULT_BINDING_NATS_URL` and the rest of the
 `EGRESS_PROXY_VAULT_BINDING_*` variables are set, in a build with the `vault-binding` feature (off by default). A
-partial configuration, or a build without the feature, fails at start instead of skipping it. A command opened in a
-subprocess worker terminal after a bind gets `<variable>=<sentinel>` in its environment, from a new
+partial configuration, or a build without the feature, fails at start instead of skipping it. A command started in a
+lease after a bind gets `<variable>=<sentinel>` in its environment, from a new
 `sandbox.egress.runtime_env.{lease_id}` request that carries sentinels only; a process already running does not see it.
 That subject is restricted like the other `sandbox.egress.*` subjects.
+
+Every Docker worker command path (synchronous, detached, supervised and terminal) and the subprocess worker terminal ask
+for it through one shared helper, `RuntimeEnvironmentSource`. Paths with no proxy daemon that serves the subject do not
+ask; the egress proxy README lists them.
+
+The subprocess worker starts each lease's proxy daemon with the vault responder when it is run with
+`--vault-binding-nats-url` (`SANDBOX_VAULT_BINDING_NATS_URL`), `--vault-binding-openbao-addr` and
+`--vault-binding-openbao-token-env`, which names the worker variable holding the OpenBao token. The token reaches the
+daemon through its environment only. A lease opts in with `TROGON_VAULT_SESSION_ID` and `TROGON_VAULT_INJECT_HOSTS` in
+its spec environment; naming them on a worker without the configuration, or with an egress policy that runs no proxy,
+fails the lease.
