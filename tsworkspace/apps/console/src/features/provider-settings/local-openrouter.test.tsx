@@ -1,6 +1,6 @@
 // @vitest-environment-options { "url": "https://localhost:8443/provider-settings" }
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
 import { stubProviderFetch } from './test-support';
@@ -18,17 +18,9 @@ const available = {
   authorizationOrigin: 'https://openrouter.ai',
 };
 const active = { ...available, state: 'active', connectionId: 'local-connection', revision: '1' };
-const marker = document.createElement('meta');
 const button = (name: string) => screen.getByRole('button', { name });
 
-beforeEach(() => {
-  marker.name = 'trogonai-local-oauth';
-  marker.content = 'openrouter';
-  document.head.append(marker);
-});
-
 afterEach(() => {
-  marker.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/provider-settings');
@@ -47,7 +39,7 @@ function open(reply: Response) {
         )
       : request(url, options),
   );
-  render(<ProviderSettings />);
+  render(<ProviderSettings local />);
   const expand = screen.queryByRole('button', { name: 'Check OpenRouter access' });
   if (expand) fireEvent.click(expand);
   return request;
@@ -164,7 +156,6 @@ it.each([
 });
 
 it('keeps local errors out of the hosted account contract', async () => {
-  marker.remove();
   window.history.replaceState(null, '', '/provider-settings?view=personal');
   stubProviderFetch(vi.fn().mockResolvedValueOnce(Response.json({ ...available, localError: 'denied' })));
   render(<ProviderSettings />);
