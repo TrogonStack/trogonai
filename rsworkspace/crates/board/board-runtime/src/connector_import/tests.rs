@@ -35,7 +35,7 @@ fn release_asset(installation_id: u64, repository_id: u64, asset_id: u64, owner:
 
 fn file(kind: Kind) -> Attachment {
     Attachment {
-        id: "AbCdEfGhIjKlMnOpQrSt-_".to_owned(),
+        id: format!("att_{}", uuid::Uuid::from_u128(1)),
         name: "report.pdf".to_owned(),
         content_type: "application/pdf".to_owned(),
         size: 2048,

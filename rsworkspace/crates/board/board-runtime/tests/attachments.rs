@@ -92,13 +92,8 @@ async fn only_admitted_uploaders_and_unrestricted_readers_can_fetch_unattached_b
     assert_eq!(saved.name, "after fix.png");
     assert_eq!(saved.content_type, "image/png");
     assert_eq!(saved.size, ATTACHMENT_LIMIT as u64);
-    assert!(saved.id.len() == 22 && !saved.id.starts_with('-'));
-    assert!(
-        saved
-            .id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    );
+    let suffix = saved.id.strip_prefix("att_").unwrap();
+    assert_eq!(uuid::Uuid::try_parse(suffix)?.get_version_num(), 4);
     assert!(matches!(
         store
             .download_attachment(BOARD, &reader, &saved.id)
@@ -264,19 +259,18 @@ async fn within_deadline(test: impl std::future::Future<Output = anyhow::Result<
         .map_err(|_| anyhow::anyhow!("test did not finish within its deadline"))?
 }
 
-const SEEDED_ID: &str = "seededticket0000000001";
-
 /// Starts a pending upload whose ticket expires at `expires_at`, an expiry the public API never
 /// issues, by appending its start event straight to the upload stream.
 async fn expiring_ticket(
     js: &async_nats::jetstream::Context,
     expires_at: u64,
 ) -> anyhow::Result<board_runtime::attachments::DirectUpload> {
+    let id = format!("att_{}", uuid::Uuid::new_v4());
     let key = URL_SAFE_NO_PAD.encode([9; 32]);
     let event = uploads_v1::UploadEvent {
         event: Some(UploadEventCase::Started(Box::new(uploads_v1::UploadStarted {
             attachment: Attachment {
-                id: SEEDED_ID.into(),
+                id: id.clone(),
                 name: "seeded.txt".into(),
                 content_type: "text/plain".into(),
                 size: 4,
@@ -300,14 +294,14 @@ async fn expiring_ticket(
         trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
     );
     js.publish_with_headers(
-        format!("trogonai.board.v1.events.tenant.uploads.{BOARD}.{SEEDED_ID}"),
+        format!("trogonai.board.v1.events.tenant.uploads.{BOARD}.{id}"),
         headers,
         event.encode()?.into(),
     )
     .await?
     .await?;
     Ok(board_runtime::attachments::DirectUpload {
-        id: SEEDED_ID.into(),
+        id,
         content_type: "text/plain".into(),
         key,
         expires_at: String::new(),
@@ -453,14 +447,14 @@ async fn land_after_expiry() -> anyhow::Result<()> {
         + 2;
     let seeded = expiring_ticket(&js, expires_at).await?;
     let admission = store
-        .admit_attachment_upload(BOARD, SEEDED_ID, &seeded.key, "text/plain")
+        .admit_attachment_upload(BOARD, &seeded.id, &seeded.key, "text/plain")
         .await?;
     // The body was still streaming when the ticket expired.
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     // A request that arrives now is refused, while the admitted one still lands.
     assert!(matches!(
         store
-            .admit_attachment_upload(BOARD, SEEDED_ID, &seeded.key, "text/plain")
+            .admit_attachment_upload(BOARD, &seeded.id, &seeded.key, "text/plain")
             .await
             .unwrap_err()
             .downcast_ref(),
@@ -469,9 +463,9 @@ async fn land_after_expiry() -> anyhow::Result<()> {
     store
         .upload_attachment_payload(&admission, &mut payload(b"late").await?)
         .await?;
-    let finished = store.finish_attachment_upload(BOARD, &owner, SEEDED_ID).await?;
+    let finished = store.finish_attachment_upload(BOARD, &owner, &seeded.id).await?;
     assert_eq!(
-        store.download_attachment(BOARD, &owner, SEEDED_ID).await?,
+        store.download_attachment(BOARD, &owner, &seeded.id).await?,
         (finished, b"late".to_vec())
     );
     Ok(())

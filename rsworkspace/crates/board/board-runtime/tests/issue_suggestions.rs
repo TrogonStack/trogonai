@@ -56,6 +56,17 @@ async fn typed_field_suggestions_follow_catalog_changes_and_dismiss_leaves_the_i
     };
     assert!(command(&store, &owner, propose_value(11.0), None).await.is_err());
     let first = command(&store, &owner, propose_value(3.0), None).await?;
+    assert!(board_domain::board::valid_prefixed_ulid(&first.id, "sug_"));
+    for invalid in [
+        Command::Approve(issue.id.clone()),
+        Command::Dismiss(first.id[4..].into()),
+    ] {
+        let error = command(&store, &owner, invalid, None).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<IssueError>(),
+            Some(IssueError::Invalid("suggestion id"))
+        ));
+    }
     let next = command(&store, &owner, propose_value(6.0), None).await?;
     assert_eq!(
         store

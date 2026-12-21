@@ -1193,7 +1193,10 @@ impl Store {
 
     pub async fn record_pending_review_request(&self, request: PendingReviewRequest) -> Result<()> {
         board_id(&request.board)?;
-        ensure!(!request.issue_id.is_empty(), crate::InvalidRequest("review issue"));
+        ensure!(
+            board_domain::board::valid_issue_id(&request.issue_id) || crate::valid_thread_id(&request.issue_id),
+            crate::InvalidRequest("review issue")
+        );
         ensure!(!request.source_id.is_empty(), crate::InvalidRequest("review source"));
         let now = current_time();
         let context = ReasonContext {

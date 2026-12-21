@@ -1521,7 +1521,7 @@ impl BoardCallers for BothBoards {
 
 fn slack_file() -> Attachment {
     Attachment {
-        id: "AbCdEfGhIjKlMnOpQrSt-_".to_owned(),
+        id: format!("att_{}", uuid::Uuid::from_u128(1)),
         name: "report.pdf".to_owned(),
         content_type: "application/pdf".to_owned(),
         size: 2048,

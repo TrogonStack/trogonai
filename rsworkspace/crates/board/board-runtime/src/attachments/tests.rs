@@ -5,13 +5,28 @@ use async_nats::jetstream::object_store::ObjectMetadata;
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
 use trogonai_proto::board::threads::v1::Attachment;
 
-use super::principal_to_proto;
+use super::{generate_id, principal_to_proto, valid_attachment_id};
 use crate::Store;
 use crate::access::Caller;
 use crate::test_support::Server;
 
 const BOARD: &str = "brd_01jd0000000000000000000a01";
 const OTHER_BOARD: &str = "brd_01jd0000000000000000000a02";
+
+#[test]
+fn attachment_resource_ids_require_the_prefix_and_canonical_uuid() -> anyhow::Result<()> {
+    let id = generate_id()?;
+    let suffix = id.strip_prefix("att_").unwrap();
+    assert_eq!(uuid::Uuid::try_parse(suffix)?.get_version_num(), 4);
+    assert!(valid_attachment_id(&id));
+    assert!(!valid_attachment_id(suffix));
+    assert!(!valid_attachment_id(&format!("msg_{suffix}")));
+    assert!(!valid_attachment_id(&id.replace('-', "")));
+    assert!(!valid_attachment_id("att_"));
+    assert!(!valid_attachment_id("AAAAAAAAAAAAAAAAAAAAAA"));
+    assert!(!valid_attachment_id("att_AAAAAAAAAAAAAAAAAAAAAA"));
+    Ok(())
+}
 
 fn caller() -> Caller {
     Caller {
@@ -56,7 +71,7 @@ async fn prior_wrapped_records_keep_their_uploader_for_reads_and_copies() -> any
             .mutate_board(board, &who, BoardAction::Create { name: "Files".into() })
             .await?;
     }
-    let id = "AAAAAAAAAAAAAAAAAAAAAA";
+    let id = &generate_id()?;
     // This is the object description written before the uploader moved into
     // `Attachment`. Keep it independent of the current decoder types.
     let record = serde_json::to_string(&serde_json::json!({
@@ -99,7 +114,7 @@ async fn bare_records_remain_readable_during_a_mixed_version_rollout() -> anyhow
     store
         .mutate_board(BOARD, &who, BoardAction::Create { name: "Files".into() })
         .await?;
-    let id = "BBBBBBBBBBBBBBBBBBBBBB";
+    let id = &generate_id()?;
     let bare = Attachment {
         id: id.into(),
         name: "bare.txt".into(),

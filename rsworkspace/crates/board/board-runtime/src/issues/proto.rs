@@ -326,22 +326,23 @@ fn status_step_to_proto(value: &StatusStepDescriptor) -> v1::StatusStepDescripto
     }
 }
 
-fn status_step_from_proto(value: &v1::StatusStepDescriptor) -> StatusStepDescriptor {
-    StatusStepDescriptor {
+fn status_step_from_proto(value: &v1::StatusStepDescriptor) -> Result<StatusStepDescriptor, IssueCodecError> {
+    WorkflowStepId::parse(&value.id).map_err(|_| IssueCodecError::Invalid("workflow step id"))?;
+    Ok(StatusStepDescriptor {
         id: value.id.clone(),
         name: value.name.clone(),
         base_status: value.base_status,
         category: value.category.clone(),
         position: value.position,
-    }
+    })
 }
 
 fn status_change_from_proto(value: &v1::StatusChange) -> Result<StatusChange, IssueCodecError> {
     Ok(StatusChange {
         from: value.from.as_option().map(status_descriptor_from_proto),
         to: status_descriptor_from_proto(required(value.to.as_option(), "status change target")?),
-        from_step: value.from_step.as_option().map(status_step_from_proto),
-        to_step: value.to_step.as_option().map(status_step_from_proto),
+        from_step: value.from_step.as_option().map(status_step_from_proto).transpose()?,
+        to_step: value.to_step.as_option().map(status_step_from_proto).transpose()?,
         previous_state: value.previous_state.clone(),
         previous_state_reason: value.previous_state_reason.as_option().map(|reason| PreviousReason {
             from: reason.from.clone(),
@@ -696,7 +697,7 @@ pub(crate) fn transfer_to_proto(value: &Transfer) -> v1::Transfer {
 }
 
 pub(crate) fn transfer_from_proto(value: &v1::Transfer) -> Result<Transfer, IssueCodecError> {
-    Ok(Transfer {
+    let transfer = Transfer {
         receipt: transfer_receipt_from_proto(required(value.receipt.as_option(), "transfer receipt")?)?,
         home: value.home.clone(),
         home_number: value.home_number,
@@ -705,7 +706,9 @@ pub(crate) fn transfer_from_proto(value: &v1::Transfer) -> Result<Transfer, Issu
         key: value.key.clone(),
         expected: value.expected,
         destination_step_id: value.destination_step_id.clone(),
-    })
+    };
+    transfer.validate().map_err(|_| IssueCodecError::Invalid("transfer"))?;
+    Ok(transfer)
 }
 
 fn catalog_kind_to_proto(value: CatalogKind) -> v1::CatalogKind {
@@ -1003,6 +1006,9 @@ pub(crate) fn suggestion_to_proto(value: &Suggestion) -> v1::Suggestion {
 }
 
 pub(crate) fn suggestion_from_proto(value: &v1::Suggestion) -> Result<Suggestion, IssueCodecError> {
+    if !crate::valid_id(&value.id, "sug_") || !board_domain::board::valid_issue_id(&value.issue_id) {
+        return Err(IssueCodecError::Invalid("suggestion identity"));
+    }
     Ok(Suggestion {
         id: value.id.clone(),
         issue_id: value.issue_id.clone(),
@@ -1626,13 +1632,14 @@ fn suggestions_from_state(state: Option<&state_v1::SuggestionState>) -> Result<S
                         .suggestions
                         .iter()
                         .map(|suggestion| {
-                            Ok((
-                                suggestion.id.clone(),
-                                suggestion_from_proto(required(
-                                    suggestion.suggestion.as_option(),
-                                    "suggestion entry",
-                                )?)?,
-                            ))
+                            let item = suggestion_from_proto(required(
+                                suggestion.suggestion.as_option(),
+                                "suggestion entry",
+                            )?)?;
+                            if suggestion.id != item.id || entry.issue_id != item.issue_id {
+                                return Err(IssueCodecError::Invalid("suggestion index"));
+                            }
+                            Ok((suggestion.id.clone(), item))
                         })
                         .collect::<Result<BTreeMap<_, _>, IssueCodecError>>()?,
                 ))
@@ -1653,21 +1660,20 @@ fn suggestions_from_state(state: Option<&state_v1::SuggestionState>) -> Result<S
                                 actor
                                     .receipts
                                     .iter()
-                                    .map(|entry| {
-                                        let receipt = required(entry.receipt.as_option(), "suggestion receipt entry")?;
-                                        Ok((
-                                            entry.key.clone(),
-                                            (
-                                                receipt_from_proto(required(
-                                                    receipt.receipt.as_option(),
-                                                    "suggestion receipt",
-                                                )?)?,
-                                                suggestion_from_proto(required(
-                                                    receipt.suggestion.as_option(),
-                                                    "suggestion receipt suggestion",
-                                                )?)?,
-                                            ),
-                                        ))
+                                    .map(|saved| {
+                                        let receipt = required(saved.receipt.as_option(), "suggestion receipt entry")?;
+                                        let item = suggestion_from_proto(required(
+                                            receipt.suggestion.as_option(),
+                                            "suggestion receipt suggestion",
+                                        )?)?;
+                                        if item.issue_id != entry.issue_id {
+                                            return Err(IssueCodecError::Invalid("suggestion receipt issue"));
+                                        }
+                                        let receipt = receipt_from_proto(required(
+                                            receipt.receipt.as_option(),
+                                            "suggestion receipt",
+                                        )?)?;
+                                        Ok((saved.key.clone(), (receipt, item)))
                                     })
                                     .collect::<Result<BTreeMap<_, _>, IssueCodecError>>()?,
                             ))

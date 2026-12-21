@@ -78,12 +78,16 @@ Board uses these ID prefixes. For example, a board ID looks like
 | Artifact | `art_` |
 | Workflow step | `wfs_` |
 | Triage entry | `tre_` |
+| Issue suggestion | `sug_` |
+| Message attachment | `att_` |
 
 A thread's first message has the thread ID. You can look up a thread by a
 reply's `msg_` ID or an issue by its number within the board, such as `42` or
 `#42`. Built-in workflow steps use names such as `wfs_todo`.
 
-Board, thread, task, issue, reply and schedule IDs have a 26-character ULID after the prefix.
+Message attachments use a lowercase UUID after the prefix.
+Workflow steps can use a custom suffix. All other IDs in the table have a
+26-character ULID after the prefix.
 The ULID uses lowercase Crockford base32
 (`0123456789abcdefghjkmnpqrstvwxyz`, no `i`, `l`, `o` or `u`). Its first
 character is `0` to `7`. The CLI generates a board ID when you create a board

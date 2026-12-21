@@ -57,8 +57,13 @@ const BOARD: &str = "brd_01jd0000000000000000000a01";
 const OTHER_BOARD: &str = "brd_01jd0000000000000000000a02";
 const THREAD: &str = "thr_01jd0000000000000000000b01";
 const OTHER_THREAD: &str = "thr_01jd0000000000000000000b02";
-const ATTACHMENT: &str = "attachment-a";
-const OTHER_ATTACHMENT: &str = "attachment-b";
+macro_rules! attachment_fixture {
+    ($number:literal) => {
+        concat!("att_00000000-0000-4000-8000-00000000000", $number)
+    };
+}
+const ATTACHMENT: &str = attachment_fixture!(1);
+const OTHER_ATTACHMENT: &str = attachment_fixture!(2);
 
 struct TestEnv(BTreeMap<String, String>);
 

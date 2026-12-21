@@ -38,11 +38,11 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
 fn identity(actor: &str, key: &str) -> TransferIdentity {
     TransferIdentity::new(
         IssueLocation {
-            board: "board-a".to_owned(),
+            board: "brd_01jd0000000000000000000001".to_owned(),
             id: "iss_01jd0000000000000000000001".to_owned(),
             number: 7,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         actor,
         key,
         Some(3),
@@ -54,7 +54,7 @@ fn lock(actor: &str, key: &str) -> TransferLock {
     TransferLock::new(
         identity(actor, key),
         issue("iss_01jd0000000000000000000001", 7, 3),
-        "board-a",
+        "brd_01jd0000000000000000000001",
         7,
         1_000,
     )
@@ -64,11 +64,11 @@ fn lock(actor: &str, key: &str) -> TransferLock {
 fn competing_lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-c".to_owned(),
+            board: "brd_01jd0000000000000000000003".to_owned(),
             id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
@@ -77,7 +77,7 @@ fn competing_lock() -> TransferLock {
     TransferLock::new(
         identity,
         issue("iss_01jd0000000000000000000002", 8, 3),
-        "board-c",
+        "brd_01jd0000000000000000000003",
         8,
         1_000,
     )
@@ -109,6 +109,27 @@ fn apply(saga: &mut TransferSaga, command: TransferCommand) -> bool {
 }
 
 #[test]
+fn transfer_ids_require_canonical_board_and_issue_ids() {
+    let mut transfer = identity("actor", "key");
+    let source = transfer.source.clone();
+    transfer.source.board = "source".into();
+    assert!(transfer.validate().is_err());
+    transfer.source = source.clone();
+    transfer.source.id = "thr_01jd0000000000000000000001".into();
+    assert!(transfer.validate().is_err());
+    transfer.source = source;
+    transfer.destination_board = "brd_invalid".into();
+    assert!(transfer.validate().is_err());
+
+    let mut lock = lock("actor", "key");
+    let mut moved = arrival(&lock).transfer;
+    lock.home = "home".into();
+    assert!(lock.validate().is_err());
+    moved.home = "home".into();
+    assert!(moved.validate().is_err());
+}
+
+#[test]
 fn lock_retains_the_issue_for_retry_and_fences_reads_and_mutations() {
     let mut saga = TransferSaga::default();
     let lock = lock("actor", "key");
@@ -132,7 +153,7 @@ fn lock_identity_is_stable_and_key_reuse_conflicts() {
     let mut saga = TransferSaga::default();
     let original = lock("actor", "key");
     let mut changed = original.clone();
-    changed.home = "other-home".to_owned();
+    changed.home = "brd_01jd0000000000000000000004".to_owned();
 
     apply(&mut saga, TransferCommand::Lock(original.clone()));
     assert_eq!(original.id, identity("actor", "key").id());
@@ -143,11 +164,11 @@ fn lock_identity_is_stable_and_key_reuse_conflicts() {
 
     let other_identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-a".to_owned(),
+            board: "brd_01jd0000000000000000000001".to_owned(),
             id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
@@ -156,7 +177,7 @@ fn lock_identity_is_stable_and_key_reuse_conflicts() {
     let other = TransferLock::new(
         other_identity,
         issue("iss_01jd0000000000000000000002", 8, 3),
-        "board-a",
+        "brd_01jd0000000000000000000001",
         8,
         1_000,
     )

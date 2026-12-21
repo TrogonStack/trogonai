@@ -60,7 +60,10 @@ pub(in crate::issues) fn entry_to_proto(value: &TriageEntry) -> v1::TriageEntry 
 }
 
 pub(super) fn entry_from_proto(value: &v1::TriageEntry) -> Result<TriageEntry, IssueCodecError> {
-    if value.id.is_empty() || value.issue_id.is_empty() || value.form_id.is_empty() {
+    if !crate::valid_id(&value.id, "tre_")
+        || !board_domain::board::valid_issue_id(&value.issue_id)
+        || value.form_id.is_empty()
+    {
         return Err(IssueCodecError::Invalid("triage entry"));
     }
     Ok(TriageEntry {

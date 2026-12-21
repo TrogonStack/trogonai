@@ -278,6 +278,15 @@ impl Gateway {
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
             )
             .route(
+                "/resource-id.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/resource-id.js"),
+                    )
+                }),
+            )
+            .route(
                 "/projects.js",
                 axum::routing::get(async || {
                     (

@@ -1,3 +1,4 @@
+import {ulid} from "/resource-id.js";
 import {terminalPanel} from "/board/inspect-terminal.js";
 import {renderMarkdown} from "/markdown.js";
 import {reactionCatalog} from "/board/inspect-emojis.js";
@@ -1923,21 +1924,6 @@ function configureSchedule(form) {
   form.querySelector('button:not([type="button"])').textContent = label;
 }
 
-function scheduleId() {
-  const alphabet = "0123456789abcdefghjkmnpqrstvwxyz";
-  let entropy = 0n;
-  for (const byte of crypto.getRandomValues(new Uint8Array(10))) {
-    entropy = (entropy << 8n) | BigInt(byte);
-  }
-  let value = (BigInt(Date.now()) << 80n) | entropy;
-  let encoded = "";
-  for (let index = 0; index < 26; index += 1) {
-    encoded = alphabet[Number(value & 31n)] + encoded;
-    value >>= 5n;
-  }
-  return "sch_" + encoded;
-}
-
 function renderSchedules() {
   const list = byId("schedule-list");
   list.replaceChildren();
@@ -2019,7 +2005,7 @@ async function scheduleComposer(form, target, content, labels) {
   let pending = pendingSchedules.get(form);
   if (pending?.signature !== signature) {
     if (past) throw Error("Choose a future send time.");
-    pending = {signature, id: scheduleId()};
+    pending = {signature, id: "sch_" + ulid()};
     pendingSchedules.set(form, pending);
   }
   await request("/schedules/" + pending.id, "POST", {spec});

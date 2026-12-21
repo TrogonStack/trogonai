@@ -12,6 +12,60 @@ use trogon_decider::{EventData, EventDecode, EventType};
 #[cfg(feature = "test-support")]
 use trogon_decider_runtime::{StreamPosition, snapshot::EncodedSnapshot};
 
+#[test]
+fn stored_resource_ids_require_their_own_prefix() {
+    let mut entry = v1::TriageEntry {
+        id: "tre_01jd0000000000000000000001".into(),
+        issue_id: "iss_01jd0000000000000000000001".into(),
+        form_id: "form".into(),
+        state: "pending".into(),
+        ..Default::default()
+    };
+    assert!(triage::entry_from_proto(&entry).is_ok());
+    entry.id = entry.issue_id.clone();
+    assert!(triage::entry_from_proto(&entry).is_err());
+    entry.id = "tre_01jd0000000000000000000001".into();
+    entry.issue_id = "issue".into();
+    assert!(triage::entry_from_proto(&entry).is_err());
+}
+
+#[test]
+fn stored_resource_ids_reject_unprefixed_workflow_steps() {
+    let change = |id: &str| v1::StatusChange {
+        to: v1::StatusDescriptor::default().into(),
+        to_step: v1::StatusStepDescriptor {
+            id: id.into(),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    assert!(status_change_from_proto(&change("wfs_in-progress")).is_ok());
+    assert!(status_change_from_proto(&change("in-progress")).is_err());
+}
+
+#[test]
+fn stored_resource_ids_require_a_suggestion_and_its_issue() {
+    let mut item = v1::Suggestion {
+        id: "sug_01jd0000000000000000000001".into(),
+        issue_id: "iss_01jd0000000000000000000001".into(),
+        proposal: proposal_to_proto(&Proposal {
+            action: Action::AddLabel("bug".into()),
+            confidence: None,
+            rationale: None,
+        })
+        .into(),
+        state: suggestion_state_to_proto(State::Pending).into(),
+        ..Default::default()
+    };
+    assert!(suggestion_from_proto(&item).is_ok());
+    item.id = "01jd0000000000000000000001".into();
+    assert!(suggestion_from_proto(&item).is_err());
+    item.id = "sug_01jd0000000000000000000001".into();
+    item.issue_id = item.id.clone();
+    assert!(suggestion_from_proto(&item).is_err());
+}
+
 fn issue(id: &str, number: u64, revision: u64) -> Issue {
     Issue {
         silent_mentions: Default::default(),
@@ -46,11 +100,11 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
 fn lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-a".to_owned(),
+            board: "brd_01jd0000000000000000000001".to_owned(),
             id: "iss_01jd0000000000000000000001".to_owned(),
             number: 7,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
@@ -59,7 +113,7 @@ fn lock() -> TransferLock {
     TransferLock::new(
         identity,
         issue("iss_01jd0000000000000000000001", 7, 3),
-        "board-a",
+        "brd_01jd0000000000000000000001",
         7,
         1_000,
     )
@@ -70,11 +124,11 @@ fn lock() -> TransferLock {
 fn competing_lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-c".to_owned(),
+            board: "brd_01jd0000000000000000000003".to_owned(),
             id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
@@ -83,7 +137,7 @@ fn competing_lock() -> TransferLock {
     TransferLock::new(
         identity,
         issue("iss_01jd0000000000000000000002", 8, 3),
-        "board-c",
+        "brd_01jd0000000000000000000003",
         8,
         1_000,
     )
@@ -98,7 +152,7 @@ fn arrival(lock: &TransferLock) -> TransferArrival {
         transfer_id: lock.id.clone(),
         source: lock.identity.source.clone(),
         destination: IssueLocation {
-            board: "board-b".to_owned(),
+            board: "brd_01jd0000000000000000000002".to_owned(),
             id: accepted.id.clone(),
             number: accepted.number,
         },
@@ -127,6 +181,17 @@ fn round_trip(event: TransferEvent) -> TransferEvent {
         .into_decoded()
         .unwrap();
     decode_transfer(&decoded).unwrap().unwrap()
+}
+
+#[test]
+fn transfer_decode_rejects_invalid_resource_ids() {
+    let mut moved = arrival(&lock()).transfer;
+    assert_eq!(transfer_from_proto(&transfer_to_proto(&moved)).unwrap(), moved);
+    moved.destination_step_id = Some("review".into());
+    assert!(transfer_from_proto(&transfer_to_proto(&moved)).is_err());
+    moved.destination_step_id = None;
+    moved.receipt.destination.id = "other".into();
+    assert!(transfer_from_proto(&transfer_to_proto(&moved)).is_err());
 }
 
 #[test]
@@ -326,9 +391,9 @@ fn catalog_changes_that_would_invalidate_a_locked_suggestion_are_fenced() {
         .entry(lock.issue.id.clone())
         .or_default()
         .insert(
-            "suggestion-1".to_owned(),
+            "sug_01jd0000000000000000000001".to_owned(),
             Suggestion {
-                id: "suggestion-1".to_owned(),
+                id: "sug_01jd0000000000000000000001".to_owned(),
                 issue_id: lock.issue.id.clone(),
                 actor_id: "actor".to_owned(),
                 proposal: Proposal {

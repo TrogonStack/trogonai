@@ -178,12 +178,15 @@ impl Store {
             key.is_none_or(|k| !k.trim().is_empty() && k.len() <= 512),
             IssueError::Invalid("idempotency key")
         );
+        if let Command::Approve(id) | Command::Dismiss(id) = &command {
+            ensure!(crate::valid_id(id, "sug_"), IssueError::Invalid("suggestion id"));
+        }
         let fingerprint: [u8; 32] = Sha256::digest(serde_json::to_vec(&command)?).into();
         let receipt = key.map(|k| Receipt {
             key: k.into(),
             fingerprint,
         });
-        let new_id = ulid::Ulid::generate().to_string().to_ascii_lowercase();
+        let new_id = format!("sug_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
         for _ in 0..10 {
             let family = self.issue_ledgers_last().await?;
             let head = self.stream.get_info().await?.state.last_sequence;

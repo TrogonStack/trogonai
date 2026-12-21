@@ -66,10 +66,31 @@ fn issue_status(status: IssueStatus) -> ProjectProgress {
 }
 
 #[test]
-fn project_ids_accept_browser_hex_and_require_the_project_prefix() {
-    assert!(!valid_project_id("bpr-00000000000000000000000001"));
-    assert!(valid_project_id("bpr_fedcba98765432100000000001"));
-    assert!(!valid_project_id("bpr_0000000000000000000000000!"));
+fn project_ids_require_a_canonical_prefixed_ulid() {
+    assert!(valid_project_id("bpr_01hzx3k5m7n9p1q3r5s7t9v0w2"));
+    for invalid in [
+        "bpr-00000000000000000000000001",
+        "bpr_fedcba98765432100000000001",
+        "bpr_0000000000000000000000000i",
+        "bpr_0000000000000000000000000A",
+        "bpr_",
+    ] {
+        assert!(!valid_project_id(invalid), "{invalid}");
+    }
+}
+
+#[test]
+fn project_memberships_require_a_canonical_issue_id() {
+    let mut project = project();
+    let member = ProjectMembership {
+        board_id: project.home_board_id.clone(),
+        issue_id: "thr_00000000000000000000000002".into(),
+        planned_start_date: None,
+        planned_target_date: None,
+        linked_at_ms: 2,
+    };
+    project.memberships.insert(member.coordinate(), member);
+    assert_eq!(project.validate(), Err(ProjectError::Invalid("project membership")));
 }
 
 #[test]

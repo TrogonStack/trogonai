@@ -39,7 +39,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     epoch: 1,
                     actor: "actor".into(),
                     now_ms: 1,
-                    outputs: vec![("art_1".into(), value)],
+                    outputs: vec![("art_00000000000000000000000001".into(), value)],
                 };
                 match CommandExecution::new(&adapter, &cmd)
                     .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
@@ -56,7 +56,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                 let cmd = ArtifactCommand {
                     stream_id: stream.clone(),
                     issue_id: issue.into(),
-                    new_id: "art_1".into(),
+                    new_id: "art_00000000000000000000000001".into(),
                     actor: "actor".into(),
                     now_ms: 1,
                     request: ArtifactRequest::Create(value),

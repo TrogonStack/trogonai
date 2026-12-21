@@ -880,7 +880,7 @@ message Block {
   google.protobuf.Value data = 2;
 }
 message MessageAttachment {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "att_"];
   string name = 2;
   string media_type = 3;
   uint64 size = 4;
@@ -889,7 +889,7 @@ message Content {
   string markdown = 1;
   repeated Block blocks = 2;
   // Write requests reference verified uploads by ID.
-  repeated string attachment_ids = 3;
+  repeated string attachment_ids = 3 [(buf.validate.field).repeated.items.string.prefix = "att_"];
   // Responses include descriptors for attachments visible to the reader.
   repeated MessageAttachment attachments = 4;
 }
@@ -1272,7 +1272,7 @@ message IssueStatusChange {
 
 // Step identity and the name recorded at a transition.
 message WorkflowStepStatus {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "wfs_"];
   string name = 2;
   IssueStatus base_status = 3;
   string category = 4;
@@ -2571,7 +2571,7 @@ message SuggestionAction {
   }
 }
 message IssueSuggestion {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "sug_"];
   string issue_id = 2 [(buf.validate.field).string.prefix = "iss_"];
   SuggestionAction action = 3;
   string state = 4;
@@ -2604,7 +2604,7 @@ message IssueSuggestionPage {
 message ReviewIssueSuggestionRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
-  string id = 3;
+  string id = 3 [(buf.validate.field).string.prefix = "sug_"];
   optional string idempotency_key = 4;
 }
 
