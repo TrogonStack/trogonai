@@ -138,6 +138,11 @@ pub trait SessionBackend<Transport> {
         Err(SessionBackendError::Unsupported)
     }
 
+    /// Whether this arm recognizes a saved session without opening it.
+    async fn has_saved_session(&self, _state: &ServerState<Transport>, _id: &SessionId) -> bool {
+        false
+    }
+
     /// `session/list`.
     ///
     /// # Errors
