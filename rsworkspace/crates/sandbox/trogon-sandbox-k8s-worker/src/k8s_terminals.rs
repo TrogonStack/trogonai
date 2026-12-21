@@ -123,6 +123,30 @@ impl K8sTerminals {
                 self.open(lease, id, size, &cmd, env, cwd.as_deref(), *resume_from)
                     .await
             }
+            TerminalOp::Attach { resume_from } => match self.owned(lease, id) {
+                Err(error) => TerminalResponse::Failed(error),
+                Ok(terminal) => {
+                    let seq = terminal.seq.lock().await;
+
+                    let frames = terminal
+                        .replay
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .recovery_frames(*resume_from);
+                    match frames {
+                        Err(error) => TerminalResponse::Failed(error),
+                        Ok(frames) => {
+                            for frame in frames {
+                                publish(&self.client, id, &frame).await;
+                            }
+                            drop(seq);
+                            TerminalResponse::Opened {
+                                terminal_id: id.clone(),
+                            }
+                        }
+                    }
+                }
+            },
             TerminalOp::Input { data } => done_or_failed(self.write_input(lease, id, data).await),
             TerminalOp::Resize { cols, rows } => done_or_failed(self.resize(lease, id, (cols.get(), rows.get())).await),
             TerminalOp::Close => match self.owned(lease, id) {
