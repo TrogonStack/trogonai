@@ -1,7 +1,7 @@
 use buffa::MessageField;
 use buffa_types::google::protobuf::Struct;
 use grpc_nats_micro::ServiceFault;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trogonai_proto::rex::v1::{
     __buffa::oneof::layout_node::Node, BlockPlacement, BlockSummary, InitialWindow, LayoutNode, ListBlocksRequest,
@@ -85,6 +85,7 @@ pub(super) enum Layout<'a> {
     },
     Split {
         direction: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         ratio: Option<f64>,
         before: Option<Box<Layout<'a>>>,
         after: Option<Box<Layout<'a>>>,
@@ -125,6 +126,7 @@ pub(super) fn split_direction_name(value: trogonai_proto::rex::v1::SplitDirectio
 
 #[derive(Serialize)]
 pub(super) struct Window<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
     window_label: Option<&'a str>,
     layout: Option<Layout<'a>>,
 }
@@ -160,7 +162,7 @@ pub(crate) fn program_status_records(value: &Value) -> Vec<ProgramStatusRecord> 
                 .and_then(|value| u32::try_from(value).ok()),
             owner: record
                 .get("owner")
-                .and_then(|owner| serde_json::from_value::<ProcessIdentityWire>(owner.clone()).ok())
+                .and_then(|owner| ProcessIdentityWire::deserialize(owner).ok())
                 .map(process_identity)
                 .map(MessageField::some)
                 .unwrap_or_default(),

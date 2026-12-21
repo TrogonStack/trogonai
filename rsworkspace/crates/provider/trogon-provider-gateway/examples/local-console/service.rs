@@ -21,7 +21,7 @@ impl Connected<axum::serve::IncomingStream<'_, UnixListener>> for Peer {
 }
 
 impl Access {
-    fn parse(access: &str, model: Option<&str>) -> Result<Self, Code> {
+    pub(super) fn parse(access: &str, model: Option<&str>) -> Result<Self, Code> {
         match (access, model) {
             ("models", None) => Ok(Self::Models),
             ("responses", Some(m)) if PersonalProtocol::Responses.valid_native_model(m) => {
@@ -113,7 +113,10 @@ async fn handle(
     let caller = match identity {
         Ok(caller) => caller,
         Err(code) => {
-            let _ = storage.audit.decision(None, "authenticate", None).await;
+            let _ = storage
+                .audit
+                .decision(None, "authenticate", audit::Decision::Deny)
+                .await;
             return Err(code);
         }
     };
@@ -131,12 +134,19 @@ async fn handle(
             trogon_provider_gateway::llm::telemetry::Stage::Authorize
                 .start()
                 .complete(false);
-            let _ = storage.audit.decision(Some(&caller), request.name(), None).await;
+            let _ = storage
+                .audit
+                .decision(Some(&caller), request.name(), audit::Decision::Deny)
+                .await;
             return Err(code);
         }
     };
     let mut plan = host.plans[index].lock().await;
-    Box::pin(plan.service_call(&host, index, &caller, &id, request)).await
+    let mut response = Box::pin(plan.service_call(&host, index, &caller, &id, request))
+        .await
+        .into_response();
+    storage.audit.observe(&mut response);
+    Ok(response)
 }
 
 pub async fn listen() -> std::io::Result<(UnixListener, PathBuf)> {

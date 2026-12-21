@@ -18,7 +18,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 
 use super::*;
-use crate::console::{Console, Relay, Sessions, public_origin, router};
+use crate::console::{Console, Relay, public_origin, router};
 use crate::credential_directory;
 
 #[derive(Clone, Copy)]
@@ -157,14 +157,14 @@ struct BrowserFixture {
     client: async_nats::Client,
     subject: String,
     relay_nats: NatsConfig,
-    sessions: Sessions,
+    sessions: ConsoleIdentity,
     app: Router,
 }
 
 async fn browser_fixture() -> BrowserFixture {
     let issuer = Issuer::new().await;
     let tenant = tenant();
-    let oidc = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
+    let sessions = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
     let operator = KeyPair::new_user();
     let relay = KeyPair::new_user();
     let subject = format!("{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials");
@@ -196,13 +196,11 @@ async fn browser_fixture() -> BrowserFixture {
     let client = trogon_provider_gateway::operator::connect_operator(&config(&operator))
         .await
         .unwrap();
-    let sessions = Sessions::default();
     let relay_nats = config(&relay);
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
             oauth: None,
-            oidc,
             sessions: sessions.clone(),
         },
         Relay {
@@ -223,6 +221,31 @@ async fn browser_fixture() -> BrowserFixture {
 }
 
 #[tokio::test]
+async fn console_session_requires_same_origin_and_a_live_oidc_login() {
+    let BrowserFixture {
+        _server, issuer, app, ..
+    } = browser_fixture().await;
+    let path = "/auth/session";
+    send(&app, post(path, "other=1"), StatusCode::UNAUTHORIZED).await;
+    let pending = send(&app, post("/auth/login", "other=1"), StatusCode::SEE_OTHER).await;
+    send(&app, post(path, cookie(&pending)), StatusCode::UNAUTHORIZED).await;
+    let active = login(&app, &issuer, cookie(&pending), "person.example").await;
+    let mut foreign = post(path, &active);
+    foreign.headers_mut().append(header::ORIGIN, CONSOLE.parse().unwrap());
+    send(&app, foreign, StatusCode::FORBIDDEN).await;
+    let verified = send(&app, post(path, &active), StatusCode::NO_CONTENT).await;
+    let seconds = verified.headers()["x-trogonai-session-seconds"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..=3600).contains(&seconds));
+    assert!(!verified.headers().contains_key(header::SET_COOKIE));
+    send(&app, post("/auth/logout", &active), StatusCode::NO_CONTENT).await;
+    send(&app, post(path, &active), StatusCode::UNAUTHORIZED).await;
+}
+
+#[tokio::test]
 async fn public_auth_config_returns_only_browser_safe_configuration() {
     let fixture = browser_fixture().await;
     for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
@@ -235,6 +258,11 @@ async fn public_auth_config_returns_only_browser_safe_configuration() {
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let value: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["issuer"],
+            fixture.sessions.issuer(),
+            "{path}"
+        );
         assert_eq!(value["spec"]["methods"][0]["kind"], "oidc", "{path}");
         assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
         assert_eq!(
@@ -431,13 +459,77 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
     check_directory(&current, "project-b", "project-a", &second_ref).await;
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/activation.rs"]
 mod activation;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/enrollment.rs"]
 mod enrollment;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/oauth_tests.rs"]
 mod oauth_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/proxy_tests.rs"]
 mod proxy_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/registration_tests.rs"]
 mod registration_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/revocation_tests.rs"]
 mod revocation_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/session_tests.rs"]
 mod session_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/status_tests.rs"]
 mod status_tests;
 
 #[tokio::test]

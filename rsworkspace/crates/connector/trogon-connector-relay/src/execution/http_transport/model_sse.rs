@@ -1,6 +1,6 @@
 use super::{
-    HttpAdmissionRequest, ProviderReply, ProviderResponseObservation, Sender, TransportError, classify_response_error,
-    contains_secret, native_responses,
+    HttpAdmissionRequest, ProviderReply, ProviderResponseObservation, StreamSender, TransportError,
+    classify_response_error, contains_secret, native_responses,
 };
 
 #[derive(serde::Deserialize)]
@@ -52,7 +52,7 @@ pub(super) fn validate_request(
     request: &HttpAdmissionRequest<'_>,
     path_query: &str,
     headers: &[(String, String)],
-) -> Result<Option<Sender<Vec<u8>>>, TransportError> {
+) -> Result<Option<StreamSender>, TransportError> {
     let has = |name: &str, value: &str| {
         headers
             .iter()
@@ -111,7 +111,7 @@ pub(super) fn validate_request(
     }
     request
         .stream_sender()
-        .filter(|sender| !sender.is_closed())
+        .filter(|sender| !sender.chunks.is_closed())
         .cloned()
         .map(Some)
         .ok_or(TransportError::InvalidBinding)
@@ -129,16 +129,20 @@ pub(super) fn content_type(content_types: &[&[u8]]) -> bool {
         && fields.next().is_none()
 }
 
-async fn emit(sender: &Sender<Vec<u8>>, bytes: Vec<u8>, secrets: &[&[u8]]) -> Result<(), TransportError> {
+async fn emit(sender: &StreamSender, bytes: Vec<u8>, secrets: &[&[u8]]) -> Result<(), TransportError> {
     if contains_secret(&bytes, secrets) {
         return Err(TransportError::CredentialEcho);
     }
-    sender.send(bytes).await.map_err(|_| TransportError::ResponseIncomplete)
+    sender
+        .chunks
+        .send(bytes)
+        .await
+        .map_err(|_| TransportError::ResponseIncomplete)
 }
 
 pub(super) async fn forward(
     mut response: reqwest::Response,
-    sender: &Sender<Vec<u8>>,
+    sender: &StreamSender,
     secrets: &[&[u8]],
     limit: usize,
     observation: &mut ProviderResponseObservation,
@@ -171,6 +175,9 @@ pub(super) async fn forward(
             pending.extend_from_slice(&chunk[end + 1..]);
         } else {
             pending.extend_from_slice(&chunk);
+        }
+        if fallback.is_some() && probe.exhausted(pending.len()) {
+            sender.mark_buffered();
         }
     }
     if let Some(content_type) = fallback {

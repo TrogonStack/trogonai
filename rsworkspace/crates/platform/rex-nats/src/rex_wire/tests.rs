@@ -35,7 +35,8 @@ fn session_view_reads_windows_layers_and_blocks() {
         }]
     });
 
-    let view = session_view(&value, "fallback-host").expect("view");
+    let session_id = value["session_id"].as_str().expect("session id");
+    let view = inventory_view(&value, "fallback-host", session_id).expect("view");
     assert_eq!(
         view.session_id.as_deref(),
         Some("session:8f4c6d4e-2d0f-4b0d-9a1b-6e4df3ef6d01")
@@ -87,7 +88,7 @@ fn split_layouts_are_read_recursively() {
         }]
     });
 
-    let view = session_view(&value, "host").expect("view");
+    let view = inventory_view(&value, "host", "session:s").expect("view");
     let layout = view.windows[0].layers[0].layout.as_option().expect("layout");
     let Some(layout_state::Node::Split(split)) = &layout.node else {
         panic!("expected split, got {:?}", layout.node);
@@ -156,5 +157,17 @@ fn inventory_allows_omitted_optional_windows_but_rejects_malformed_children() {
     ] {
         value["windows"] = windows;
         assert!(inventory_view(&value, "host", "session:s").is_err());
+    }
+}
+
+#[test]
+fn inventory_rejects_malformed_or_mismatched_session_headers() {
+    for reply in [
+        json!(["session:s", 1]),
+        json!({"session_id": "session:s"}),
+        json!({"session_id": "session:s", "revision": "1"}),
+        json!({"session_id": "session:other", "revision": 1}),
+    ] {
+        assert!(inventory_view(&reply, "host", "session:s").is_err());
     }
 }

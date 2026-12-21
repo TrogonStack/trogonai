@@ -562,3 +562,31 @@ async fn round3_older_enrichment_keeps_the_requested_session_revision_pending() 
         Some(event_envelope::Data::SessionResyncRequired(required)) if required.session_revision == Some(9)
     ));
 }
+
+#[tokio::test]
+async fn unknown_nested_events_ignore_opaque_payloads_but_known_payloads_are_checked() {
+    let normalizer = normalizer();
+    for value in [
+        json!({"type": "session_event", "payload": {
+            "session_id": SESSION_ID, "event": {"type": "future", "payload": [1, false]}
+        }}),
+        block_event("future", json!([{"future": 1}])),
+    ] {
+        let event = raw(1, value);
+        assert!(normalizer.screen_invalidated(&event).is_none());
+        assert!(
+            normalizer
+                .normalize(&event, &HeldState::default(), &NoEnrichment)
+                .await
+                .expect("unknown event")
+                .is_empty()
+        );
+    }
+    let malformed = raw(2, block_event("pwd_changed", json!({"pwd": false})));
+    assert!(matches!(
+        normalizer
+            .normalize(&malformed, &HeldState::default(), &NoEnrichment)
+            .await,
+        Err(NormalizeError::Malformed(_))
+    ));
+}

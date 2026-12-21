@@ -1,8 +1,9 @@
 //! Direct, non-delegated model checks for the local host. A ceiling only narrows
 //! the independently authorized connection and its pinned catalog model.
 
-use super::constants;
 use std::time::SystemTime;
+
+use crate::constants;
 
 use async_nats::jetstream;
 use buffa::{Message as _, MessageField, MessageName as _};
@@ -113,7 +114,7 @@ enum State {
     Missing,
     Recorded {
         agent: AgentId,
-        ceiling: Option<ModelCeiling>,
+        model: Option<ModelId>,
     },
 }
 
@@ -131,15 +132,15 @@ impl Evolve<Event> for State {
     type Error = InvalidError;
 
     fn evolve(self, event: &Event) -> Result<Self, Self::Error> {
-        let (subject, ceiling) = match event {
+        let (subject, model) = match event {
             Event::Set(event) => {
                 let policy = event.policy.as_option().ok_or(InvalidError::Policy)?;
-                if policy.within.len() != 1 {
+                let [matcher] = policy.within.as_slice() else {
                     return Err(InvalidError::Policy);
-                }
+                };
                 (
                     event.subject.as_option(),
-                    Some(ModelCeiling::try_from(policy).map_err(|_| InvalidError::Policy)?),
+                    Some(ModelId::try_from(matcher).map_err(|_| InvalidError::Policy)?),
                 )
             }
             Event::Cleared(event) => (event.subject.as_option(), None),
@@ -150,10 +151,10 @@ impl Evolve<Event> for State {
             return Err(InvalidError::Agent);
         };
         match self {
-            Self::Missing if ceiling.is_none() => Err(InvalidError::Transition),
+            Self::Missing if model.is_none() => Err(InvalidError::Transition),
             Self::Recorded { agent: current, .. } if current != agent => Err(InvalidError::Agent),
-            Self::Recorded { ceiling: current, .. } if current == ceiling => Err(InvalidError::Transition),
-            _ => Ok(Self::Recorded { agent, ceiling }),
+            Self::Recorded { model: current, .. } if current == model => Err(InvalidError::Transition),
+            _ => Ok(Self::Recorded { agent, model }),
         }
     }
 }
@@ -284,6 +285,14 @@ impl ModelPolicy {
         Ok((state, history.current_position))
     }
 
+    pub async fn pin(&self, agent: &str) -> Result<ModelId, ()> {
+        let agent = AgentId::new(agent).map_err(|_| ())?;
+        match self.load(&agent).await? {
+            (State::Recorded { model: Some(model), .. }, Some(_)) => Ok(model),
+            _ => Err(()),
+        }
+    }
+
     /// The owner and registered Agent must have been verified by the provisioning caller.
     pub async fn set(&self, agent: &str, model: &str) -> Result<(), ()> {
         let agent = AgentId::new(agent).map_err(|_| ())?;
@@ -294,9 +303,9 @@ impl ModelPolicy {
             None => self.dispatch(Set::<true> { agent, command }, None).await,
             Some(position) => {
                 if let State::Recorded {
-                    ceiling: Some(ceiling), ..
+                    model: Some(current), ..
                 } = state
-                    && ceiling.admits(&model)
+                    && current == model
                 {
                     let current = self
                         .store
@@ -335,17 +344,11 @@ impl ModelPolicy {
         let as_of = SystemTime::now();
         let (state, revision) = self.load(&agent).await?;
         // This route requires an explicit pin. The general evaluator treats absence as unbounded.
-        let (
-            State::Recorded {
-                ceiling: Some(ceiling), ..
-            },
-            Some(position),
-        ) = (state, revision)
-        else {
+        let (State::Recorded { model: Some(pin), .. }, Some(position)) = (state, revision) else {
             return Ok(false);
         };
         let snapshot = PolicySnapshot::builder(as_of)
-            .model_ceiling(agent.clone(), position.as_u64(), ceiling)
+            .model_ceiling(agent.clone(), position.as_u64(), ModelCeiling::new([pin]))
             .build();
         Ok(evaluate(snapshot, agent, model))
     }
@@ -463,6 +466,7 @@ mod tests {
         let a = agent();
         let id = a.as_str();
         assert!(!policy.admits(id, "catalog-a").await.unwrap());
+        assert!(policy.pin(id).await.is_err());
         assert!(policy.set("", "catalog-a").await.is_err());
         assert!(policy.set(id, "bad model").await.is_err());
         policy.set(id, "catalog-a").await.unwrap();
@@ -470,6 +474,7 @@ mod tests {
         policy.set(id, "catalog-a").await.unwrap();
         assert_eq!(version, policy.load(&a).await.unwrap().1);
         let reopened = ModelPolicy::open(js).await.unwrap();
+        assert_eq!(reopened.pin(id).await.unwrap(), model());
         assert!(reopened.admits(id, "catalog-a").await.unwrap());
         assert!(!reopened.admits("agent.b", "catalog-a").await.unwrap());
         assert!(!reopened.admits(id, "catalog-b").await.unwrap());
