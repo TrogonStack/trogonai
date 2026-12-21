@@ -351,6 +351,29 @@ describe('IssueDetail', () => {
     expect(screen.queryByRole('form', { name: 'Issue draft' })).not.toBeInTheDocument();
   });
 
+  it('downloads an attachment and keeps its object URL alive while the browser saves it', async () => {
+    let finish: (file: board.IssueFormUpload) => void = () => {};
+    const getIssueAttachment = vi.fn(() => new Promise<board.IssueFormUpload>((resolve) => (finish = resolve)));
+    const createObjectURL = vi.fn(() => 'blob:file');
+    const revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const attached = issue(7n, 'Seven', {
+      attachments: [create(board.IssueAttachmentSchema, { number: 2, name: 'trace.log' })],
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssueAttachment }, attached));
+    const button = await screen.findByRole('button', { name: 'Download trace.log' });
+    await userEvent.click(button);
+    expect(getIssueAttachment).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'iss-7', number: 2 }));
+    expect(button).toBeDisabled();
+    finish(create(board.IssueFormUploadSchema, { name: 'trace.log', content: new Uint8Array([1]) }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    await waitFor(() => expect(button).toBeEnabled());
+    click.mockRestore();
+  });
+
   it('queues the issue for a worker with a stable key', async () => {
     const enqueueIssue = vi.fn(async () => create(board.WriteResponseSchema, {}));
     renderWithClient(<IssueDetail {...props} />, client({ enqueueIssue }));

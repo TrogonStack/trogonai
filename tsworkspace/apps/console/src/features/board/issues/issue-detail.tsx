@@ -309,7 +309,8 @@ function Attachments({ boardId, issue }: { boardId: string; issue: board.Issue }
       link.href = url;
       link.download = file.name;
       link.click();
-      URL.revokeObjectURL(url);
+      // Some browsers start the download after click returns, so the URL must outlive this call.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     },
   });
   if (issue.attachments.length === 0) return null;
@@ -323,6 +324,7 @@ function Attachments({ boardId, issue }: { boardId: string; issue: board.Issue }
           variant="outline"
           size="sm"
           className="w-fit"
+          disabled={download.isPending && download.variables?.number === attachment.number}
           onClick={() => download.mutate(attachment)}
         >
           Download {attachment.name}
