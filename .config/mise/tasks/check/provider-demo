@@ -9,18 +9,18 @@ COMPOSE_PROJECT_NAME="trogonai-provider-demo-check-$(node --input-type=module -e
 export COMPOSE_PROJECT_NAME
 unset TROGONAI_CONSOLE_CONFIG_FILE TROGONAI_DEMO_OTLP_TRACES_ENDPOINT
 node --test "$demo"/*.test.mjs
-read -r TROGONAI_LOCAL_CONSOLE_PORT PROVIDER_PERSONAL_CALLBACK_PORT PROVIDER_WORK_CALLBACK_PORT < <(
+read -r TROGONAI_LOCAL_CONSOLE_PORT PROVIDER_PERSONAL_CALLBACK_PORT PROVIDER_WORK_CALLBACK_PORT PROVIDER_SIGN_IN_PORT < <(
   node --input-type=module <<'JS'
 import {once} from 'node:events';
 import {createServer} from 'node:net';
-const sockets = [createServer(), createServer(), createServer()];
+const sockets = Array.from({ length: 4 }, () => createServer());
 await Promise.all(sockets.map(s => once(s.listen(0,'127.0.0.1'), 'listening')));
 console.log(...sockets.map(s=>s.address().port));
 for (const s of sockets) s.close();
 JS
 )
-export TROGONAI_LOCAL_CONSOLE_PORT PROVIDER_PERSONAL_CALLBACK_PORT PROVIDER_WORK_CALLBACK_PORT
-"${compose[@]}" build console identity
+export TROGONAI_LOCAL_CONSOLE_PORT PROVIDER_PERSONAL_CALLBACK_PORT PROVIDER_WORK_CALLBACK_PORT PROVIDER_SIGN_IN_PORT
+"${compose[@]}" build console identity keycloak
 docker compose -f "$demo/compose.yaml" build backend
 "${compose[@]}" build backend
 
@@ -36,6 +36,5 @@ export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
 DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
 export DOCKER_HOST
 HOME="$work" node "$demo/prepare.mjs"
-"${compose[@]}" up -d --no-build --wait --wait-timeout 90
 node "$demo/verify.mjs"
 HOME="$work" "$BASH" .config/mise/tasks/provider-demo/reset --delete-data

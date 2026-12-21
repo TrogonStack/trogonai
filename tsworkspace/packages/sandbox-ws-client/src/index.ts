@@ -25,4 +25,5 @@ export * from './shell.ts';
 export * from './transfer.ts';
 export { Sha256 } from './sha256.ts';
 export * from './user.ts';
+export { parseVirtaxNativeOptions, virtaxNativeOptionsSchema, type VirtaxNativeOptions } from './virtax.ts';
 export * from './wire.ts';

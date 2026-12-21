@@ -6,6 +6,11 @@
       "skillPath": "plugins/trogonstack-engineering/skills/run-controlled-experiments/SKILL.md",
       "source": "TrogonStack/agentskills",
       "sourceType": "github"
+    },
+    "sandbox-provider-integration": {
+      "computedHash": "e3e9996e61bad01d790bedc4907cace7565804a9077881b4d7b5383217d7bc8e",
+      "source": "./.agents/skills/sandbox-provider-integration",
+      "sourceType": "local"
     }
   },
   "version": 2
