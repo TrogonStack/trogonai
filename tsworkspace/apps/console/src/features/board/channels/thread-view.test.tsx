@@ -230,11 +230,11 @@ it.each(['once', 'repeat'])(
     const local = '2099-02-03T12:00';
     await userEvent.type(form.getByLabelText('Send at'), local);
     if (mode === 'repeat') await userEvent.clear(form.getByLabelText('Total deliveries'));
-    await userEvent.click(form.getByText('Send reply'));
+    await userEvent.click(form.getByRole('button', { name: 'Schedule reply' }));
     expect(await form.findByRole('alert')).toHaveTextContent('Schedule denied');
     expect(form.getByLabelText('Reply')).toHaveValue('Follow up');
     expect(form.getByLabelText('Send at')).toHaveValue(local);
-    await userEvent.click(form.getByText('Send reply'));
+    await userEvent.click(form.getByRole('button', { name: 'Schedule reply' }));
     expect(await screen.findByText('Reply scheduled.')).toBeVisible();
     const spec = createSchedule.mock.calls[1]![0].spec;
     expect(spec).toMatchObject({

@@ -195,27 +195,44 @@ export function unreadKey(boardId: string, viewer: string): string {
   return `board.inspector.seen:${JSON.stringify([boardId, viewer])}`;
 }
 
-export function readPositions(key: string): Record<string, string> {
+// The read positions another visit saved, or undefined when there are none yet.
+export function readPositions(key: string): Record<string, string> | undefined {
   try {
     const saved = localStorage.getItem(key);
-    const parsed: unknown = saved === null ? {} : JSON.parse(saved);
-    if (!parsed || typeof parsed !== 'object') return {};
+    if (saved === null) return undefined;
+    const parsed: unknown = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object') return undefined;
     return Object.fromEntries(
       Object.entries(parsed).filter(
         (entry): entry is [string, string] => typeof entry[1] === 'string' && positionPattern.test(entry[1]),
       ),
     );
   } catch {
-    return {};
+    return undefined;
   }
 }
 
-export function savePositions(key: string, positions: Record<string, string>): void {
+// Keeps whichever position is newer for each channel, so tabs never move each other's reads back.
+export function mergePositions(
+  positions: Record<string, string>,
+  other: Record<string, string> | undefined,
+): Record<string, string> {
+  const merged = { ...positions };
+  for (const [channel, position] of Object.entries(other ?? {})) {
+    if (isNewer(position, merged[channel])) merged[channel] = position;
+  }
+  return merged;
+}
+
+// Saves the positions merged with any newer ones another tab stored, and returns what was saved.
+export function savePositions(key: string, positions: Record<string, string>): Record<string, string> {
+  const merged = mergePositions(positions, readPositions(key));
   try {
-    localStorage.setItem(key, JSON.stringify(positions));
+    localStorage.setItem(key, JSON.stringify(merged));
   } catch {
     // Unread dots are a convenience.
   }
+  return merged;
 }
 
 export function isNewer(position: bigint | string | undefined, seen: string | undefined): boolean {

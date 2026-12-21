@@ -6,9 +6,10 @@ import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 
 import { PostComposer } from './composer';
-import { isNewer, readPositions, savePositions, unreadKey, type TaskStateFilter } from './model';
+import { isNewer, mergePositions, readPositions, savePositions, unreadKey, type TaskStateFilter } from './model';
 import { NoticeProvider } from './notice';
-import { useBoardTail, useChannelsBoardQuery, type TaskFilters, type ThreadFilters } from './queries';
+import { usePageHidden } from './page-lifecycle';
+import { useBoardTail, useChannelsBoardQuery, useThreadQuery, type TaskFilters, type ThreadFilters } from './queries';
 import { SchedulesPanel } from './schedules-panel';
 import type { ChannelsSearch } from './search';
 import { ActivityList, SearchForm, TaskFilterForm, TaskList, ThreadList } from './thread-lists';
@@ -84,7 +85,7 @@ export function ChannelInspector({
 }: {
   boardId: string;
   search: ChannelsSearch;
-  onSearch: (next: ChannelsSearch) => void;
+  onSearch: (next: ChannelsSearch, options?: { replace?: boolean }) => void;
 }) {
   const boardQuery = useChannelsBoardQuery(boardId);
   const info = boardQuery.data;
@@ -95,29 +96,62 @@ export function ChannelInspector({
   const hasSearch = Boolean(search.text) || labels.length > 0;
   const channel = search.channel ?? '';
 
+  // The destination channel: an open thread's own channel, else the requested channel when it is
+  // readable, else the first readable one. The composer waits until the destination is restored.
+  const threadQuery = useThreadQuery(boardId, search.thread);
+  const threadSettled = !search.thread || threadQuery.isSuccess || threadQuery.isError;
+  const destination =
+    !boardQuery.isSuccess || !threadSettled
+      ? undefined
+      : (threadQuery.data?.channel ?? (channels.includes(channel) ? channel : (channels[0] ?? '')));
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  useEffect(() => {
+    if (destination === undefined || destination === channel) return;
+    onSearch({ ...searchRef.current, channel: destination || undefined }, { replace: true });
+  }, [destination, channel]);
+  const restoredNow = destination !== undefined && destination === channel;
+  // Restoring happens once: a later thread load must not hide the composer again.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (restoredNow) setSettled(true);
+  }, [restoredNow]);
+  const restored = settled || restoredNow;
+
   const open = (threadId: string, messageId?: string) => onSearch({ ...search, thread: threadId, message: messageId });
   const openRef = useRef(open);
   openRef.current = open;
+  // A hidden page keeps no live stream open; showing it again from history resumes one.
+  const hidden = usePageHidden();
   useBoardTail(boardId, {
-    enabled: true,
+    enabled: !hidden,
     onEvents: (events) => notifyEvents(events, boardId, viewer, (id, message) => openRef.current(id, message)),
   });
 
-  // A channel counts as read once the viewer has looked at it without a search or another view in the way.
+  // A channel counts as read once the viewer has looked at it without a search or another view in
+  // the way. A first visit counts everything already posted as read, and tabs share the newest reads.
   const storeKey = viewer ? unreadKey(boardId, viewer) : undefined;
   const [seen, setSeen] = useState<Record<string, string>>({});
+  const activity = info?.channelActivity;
+  const activityLoaded = activity !== undefined;
   useEffect(() => {
-    if (storeKey) setSeen(readPositions(storeKey));
-  }, [storeKey]);
-  const position = info?.channelActivity[channel];
+    if (!storeKey || !activity) return;
+    const initial =
+      readPositions(storeKey) ??
+      Object.fromEntries(Object.entries(activity).map(([name, position]) => [name, String(position)]));
+    setSeen(savePositions(storeKey, initial));
+    const merge = (event: StorageEvent) => {
+      if (event.key === storeKey) setSeen((current) => mergePositions(current, readPositions(storeKey)));
+    };
+    window.addEventListener('storage', merge);
+    return () => window.removeEventListener('storage', merge);
+  }, [storeKey, activityLoaded]);
+  const position = activity?.[channel];
   useEffect(() => {
-    if (!storeKey || view !== 'threads' || hasSearch || !channel || position === undefined) return;
-    const stored = readPositions(storeKey);
-    if (!isNewer(position, stored[channel]) && !isNewer(position, seen[channel])) return;
-    const next = { ...stored, [channel]: String(position) };
-    savePositions(storeKey, next);
-    setSeen(next);
-  }, [storeKey, view, hasSearch, channel, position, seen]);
+    if (!storeKey || !restored || view !== 'threads' || hasSearch || !channel || position === undefined) return;
+    if (!isNewer(position, seen[channel])) return;
+    setSeen(savePositions(storeKey, { ...seen, [channel]: String(position) }));
+  }, [storeKey, restored, view, hasSearch, channel, position, seen]);
 
   const [notifications, setNotifications] = useState(() => window.Notification?.permission);
   const threadFilters: ThreadFilters = {
@@ -274,12 +308,14 @@ export function ChannelInspector({
                 onOpen={open}
               />
             )}
-            <PostComposer
-              key={channel}
-              boardId={boardId}
-              defaultChannel={channel}
-              onOpenThread={(threadId) => onSearch({ ...search, thread: threadId, message: undefined })}
-            />
+            {restored ? (
+              <PostComposer
+                boardId={boardId}
+                channel={channel}
+                taskView={view === 'tasks' ? { channel: taskFilters.channel } : undefined}
+                onOpenThread={(threadId) => onSearch({ ...search, thread: threadId, message: undefined })}
+              />
+            ) : null}
             <SchedulesPanel boardId={boardId} />
           </section>
 

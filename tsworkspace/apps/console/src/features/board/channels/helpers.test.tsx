@@ -103,7 +103,16 @@ describe('unread storage', () => {
     localStorage.setItem(key, JSON.stringify({ a: '3', b: 'x', c: 4 }));
     expect(readPositions(key)).toEqual({ a: '3' });
     localStorage.setItem(key, 'not json');
-    expect(readPositions(key)).toEqual({});
+    expect(readPositions(key)).toBeUndefined();
+    localStorage.removeItem(key);
+    expect(readPositions(key)).toBeUndefined();
+  });
+
+  it('keeps the newer position another tab saved', () => {
+    const key = unreadKey('b', 'v');
+    savePositions(key, { a: '9', b: '1' });
+    expect(savePositions(key, { a: '3', b: '4' })).toEqual({ a: '9', b: '4' });
+    expect(readPositions(key)).toEqual({ a: '9', b: '4' });
   });
 
   it('compares positions', () => {

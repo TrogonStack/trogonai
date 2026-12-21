@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { board } from '@trogonai/proto';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -14,8 +14,25 @@ import { MessageDelivery, type ExternalMessage } from './external';
 import { reactionGlyph, reactionIds, reactionName } from './model';
 import { failure, useNotify } from './notice';
 import { useChangeReaction, useWriteMessage } from './queries';
+import { dropWriteKey, writeKey } from './tab-state';
 
 type Editing = 'none' | 'content' | 'delete' | 'label';
+
+type WriteAction = Parameters<ReturnType<typeof useWriteMessage>['mutateAsync']>[0]['action'];
+
+// What the viewer saw when an editor opened. Live refreshes leave it alone, so a write still names
+// the revision and labels it was based on and Board refuses it if they have since changed.
+interface Snapshot {
+  revision: bigint;
+  content: board.Message['content'];
+  labels: Record<string, string>;
+}
+
+const snapshotOf = (message: board.Message): Snapshot => ({
+  revision: message.revision,
+  content: message.content,
+  labels: { ...message.labels },
+});
 
 export function MessageItem({
   boardId,
@@ -35,11 +52,30 @@ export function MessageItem({
   const [draft, setDraft] = useState(message.content?.markdown ?? '');
   const [labelKey, setLabelKey] = useState('');
   const [labelValue, setLabelValue] = useState('');
+  const [base, setBase] = useState(() => snapshotOf(message));
+  // One write key per editor, reused until Board acknowledges the same write.
+  const [owners] = useState(() => ({ content: {}, delete: {}, label: {} }));
   const write = useWriteMessage(boardId);
   const react = useChangeReaction(boardId);
   const notify = useNotify();
   const deleted = !message.content;
   const labels = Object.entries(message.labels);
+  const element = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (highlighted) element.current?.focus();
+  }, [highlighted]);
+
+  const openEditor = (next: Editing) => {
+    setBase(snapshotOf(message));
+    setEditing(next);
+  };
+
+  const send = async (owner: object, action: WriteAction) => {
+    const request = { boardId, threadId, action };
+    const receipt = await write.mutateAsync({ ...request, idempotencyKey: writeKey(owner, request) });
+    dropWriteKey(owner);
+    return receipt;
+  };
 
   const run = async (action: () => Promise<unknown>, saved: string) => {
     try {
@@ -53,19 +89,15 @@ export function MessageItem({
 
   const saveEdit = (event: FormEvent) => {
     event.preventDefault();
-    if (draft === (message.content?.markdown ?? '')) return setEditing('none');
+    if (draft === (base.content?.markdown ?? '')) return setEditing('none');
     void run(
       () =>
-        write.mutateAsync({
-          boardId,
-          threadId,
-          action: {
-            case: 'edit',
-            value: {
-              messageId: message.id,
-              ifRevision: message.revision,
-              content: { markdown: draft, blocks: message.content?.blocks ?? [] },
-            },
+        send(owners.content, {
+          case: 'edit',
+          value: {
+            messageId: message.id,
+            ifRevision: base.revision,
+            content: { markdown: draft, blocks: base.content?.blocks ?? [] },
           },
         }),
       'Message edited.',
@@ -75,19 +107,14 @@ export function MessageItem({
   const changeLabel = (remove: boolean) => {
     const key = labelKey.trim();
     if (!key) return notify('Enter a label key.', true);
-    const current = message.labels[key];
+    const current = base.labels[key];
     const change = create(board.LabelChangeSchema, {
       key,
       condition: current === undefined ? { case: 'absent', value: {} } : { case: 'equals', value: current },
       ...(remove ? {} : { value: labelValue }),
     });
     void run(
-      () =>
-        write.mutateAsync({
-          boardId,
-          threadId,
-          action: { case: 'labels', value: { messageId: message.id, changes: [change] } },
-        }),
+      () => send(owners.label, { case: 'labels', value: { messageId: message.id, changes: [change] } }),
       remove ? 'Label removed.' : 'Label saved.',
     );
   };
@@ -100,6 +127,8 @@ export function MessageItem({
 
   return (
     <article
+      ref={element}
+      tabIndex={highlighted ? -1 : undefined}
       aria-label={`Message from ${message.author}`}
       data-message={message.id}
       data-highlight={highlighted}
@@ -142,14 +171,14 @@ export function MessageItem({
         <ul aria-label="Labels" className="flex flex-wrap gap-1">
           {labels.map(([key, value]) => (
             <li key={key}>
-              {message.canLabel ? (
+              {message.canLabel && !key.startsWith('board.') ? (
                 <button
                   type="button"
                   aria-label={`Edit label ${key}`}
                   onClick={() => {
                     setLabelKey(key);
                     setLabelValue(value);
-                    setEditing('label');
+                    openEditor('label');
                   }}
                 >
                   <Badge variant="outline">{`${key}=${value}`}</Badge>
@@ -224,7 +253,7 @@ export function MessageItem({
             <Button type="submit" size="sm">
               Save label
             </Button>
-            {labelKey.trim() in message.labels ? (
+            {labelKey.trim() in base.labels ? (
               <Button type="button" size="sm" variant="outline" onClick={() => changeLabel(true)}>
                 Remove label
               </Button>
@@ -244,10 +273,9 @@ export function MessageItem({
             onClick={() =>
               void run(
                 () =>
-                  write.mutateAsync({
-                    boardId,
-                    threadId,
-                    action: { case: 'delete', value: { messageId: message.id, ifRevision: message.revision } },
+                  send(owners.delete, {
+                    case: 'delete',
+                    value: { messageId: message.id, ifRevision: base.revision },
                   }),
                 'Message deleted.',
               )
@@ -269,12 +297,12 @@ export function MessageItem({
                 variant="ghost"
                 onClick={() => {
                   setDraft(message.content?.markdown ?? '');
-                  setEditing('content');
+                  openEditor('content');
                 }}
               >
                 Edit message
               </Button>
-              <Button size="xs" variant="ghost" onClick={() => setEditing('delete')}>
+              <Button size="xs" variant="ghost" onClick={() => openEditor('delete')}>
                 Delete message
               </Button>
             </>
@@ -286,7 +314,7 @@ export function MessageItem({
               onClick={() => {
                 setLabelKey('');
                 setLabelValue('');
-                setEditing('label');
+                openEditor('label');
               }}
             >
               Edit labels

@@ -283,7 +283,7 @@ describe('terminal controls', () => {
     it(`hides the terminal ${name}`, async () => {
       const fetch = serveStatus({ state: 'ready', credentials: 'server', ...status });
       renderInspector(withThread(running()), open);
-      await screen.findByRole('region', { name: /task/i });
+      await screen.findByRole('region', { name: 'Task details' });
       await waitFor(() => expect(fetch).toHaveBeenCalled());
       expect(screen.queryByRole('region', { name: 'Sandbox terminal' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'View terminal' })).toBeNull();
