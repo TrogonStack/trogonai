@@ -23,6 +23,8 @@ async fn provisional_bytes_precede_the_receipt_and_only_confirmed_counts_close_c
                 &mut listener,
                 rx,
                 handle,
+                watch::channel(ResponseMode::ModelStream).1,
+                IngressDeadline::start(Duration::from_secs(1)),
                 IngressDeadline::start(Duration::from_secs(2)),
                 4096,
             )
@@ -50,4 +52,58 @@ async fn provisional_bytes_precede_the_receipt_and_only_confirmed_counts_close_c
             assert!(end.is_empty());
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unverified_stream_or_finite_fallback_keeps_the_original_deadline() {
+    for initial in [ResponseMode::Buffered, ResponseMode::ModelStream] {
+        let mut socket = tokio::io::sink();
+        let (_sender, receiver) = mpsc::channel(1);
+        let (mode, observed) = watch::channel(initial);
+        let start = tokio::time::Instant::now();
+        let handle = async move {
+            if initial == ResponseMode::ModelStream {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                mode.send_replace(ResponseMode::Buffered);
+            }
+            std::future::pending::<IngressResponse>().await
+        };
+        let result = forward(
+            &mut socket,
+            receiver,
+            handle,
+            observed,
+            IngressDeadline::start(Duration::from_secs(30)),
+            IngressDeadline::start(Duration::from_secs(60)),
+            4096,
+        )
+        .await;
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(start.elapsed(), Duration::from_secs(30));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn verified_dispatch_can_wait_for_a_late_first_event() {
+    let mut socket = tokio::io::sink();
+    let (sender, receiver) = mpsc::channel(1);
+    let (mode, observed) = watch::channel(ResponseMode::Buffered);
+    let handle = async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        mode.send_replace(ResponseMode::ModelStream);
+        tokio::time::sleep(Duration::from_secs(32)).await;
+        sender.send(b"abc".to_vec()).await.unwrap();
+        IngressResponse::from_upstream(HttpEffectResponse::from_stream(3))
+    };
+    let result = forward(
+        &mut socket,
+        receiver,
+        handle,
+        observed,
+        IngressDeadline::start(Duration::from_secs(30)),
+        IngressDeadline::start(Duration::from_secs(60)),
+        4096,
+    )
+    .await;
+    assert!(result.unwrap().is_none());
 }

@@ -879,7 +879,7 @@ async fn a_stream_channel_cannot_extend_a_buffered_binding_deadline() {
         FakeAuthority::new(authoritative_admission(&artifact)),
         Arc::new(IngressBudget::default()),
     );
-    let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, _receiver) = crate::execution::http_admission::stream_channel(1);
     let request = parsed_request(&artifact, vector).with_stream_sender(sender);
     let start = Instant::now();
     let admission = ingress.begin().unwrap();

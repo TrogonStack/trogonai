@@ -19,7 +19,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::mpsc::Sender;
 use trogonai_proto::connections::catalog::v1alpha1::{
     ApiDestination, ProxyLimits, ProxyProfile, api_destination::Authentication as ApiDestinationAuthentication,
 };
@@ -29,7 +28,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::policy::connection_permissions::v1alpha1::WorkloadPurpose;
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
-use super::http_admission::HttpAdmissionRequest;
+use super::http_admission::{HttpAdmissionRequest, ResponseMode, StreamSender};
 use super::journaled_http::{AdmittedHttpBinding, ProviderResponseObservation};
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError};
 
@@ -362,7 +361,7 @@ pub struct PreparedProviderRequest {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     response_policy: Option<LinearResponsePolicy>,
-    stream_sender: Option<Sender<Vec<u8>>>,
+    stream_sender: Option<StreamSender>,
 }
 
 impl std::fmt::Debug for PreparedProviderRequest {
@@ -696,13 +695,18 @@ impl HttpTransport {
             self.read_response(request, response, secrets, received).await
         };
         if let Some(sender) = &request.stream_sender {
-            // Reqwest's timeout alone cannot interrupt a blocked channel send.
-            tokio::select! {
+            // Only a validated stream dispatch may extend the listener's wait for the first byte.
+            sender.mode.send_replace(ResponseMode::ModelStream);
+            let result = tokio::select! {
                 biased;
-                () = sender.closed() => Err(TransportError::ResponseIncomplete),
+                () = sender.chunks.closed() => Err(TransportError::ResponseIncomplete),
                 () = tokio::time::sleep(deadline) => Err(TransportError::ResponseTimeout),
                 reply = dispatch => reply,
+            };
+            if !matches!(result, Ok(ProviderReply::Streamed(_))) {
+                sender.mode.send_replace(ResponseMode::Buffered);
             }
+            result
         } else {
             dispatch.await
         }
@@ -743,6 +747,7 @@ impl HttpTransport {
                 CheckedReply::Stream => None,
                 CheckedReply::Native(kind) if status == 200 && kind.is_generic() => Some(kind),
                 CheckedReply::Native(content_type) => {
+                    sender.mode.send_replace(ResponseMode::Buffered);
                     let limit = self.limits.max_response_content;
                     let body = Self::read_body(
                         response,
