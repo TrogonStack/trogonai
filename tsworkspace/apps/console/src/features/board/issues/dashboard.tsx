@@ -148,6 +148,8 @@ export function DashboardDialog({
     setScope(board.IssueInboxScope.ALL);
     setSearch(EVERYTHING);
     setNotice(undefined);
+    // A reset reloads the results even when the search is already everything, as the Board page did.
+    void queryClient.invalidateQueries({ queryKey: [...issueKeys.dashboard(), 'results'] });
   }
 
   const found = (results.data?.pages ?? []).flatMap((page) => page.issues);
