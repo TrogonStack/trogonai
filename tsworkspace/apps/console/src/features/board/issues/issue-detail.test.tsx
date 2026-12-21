@@ -866,7 +866,7 @@ it('keeps unavailable type and option names and shows populated fields outside M
     tenantTypeName: 'Incident',
     tenantFields: {
       urgency: { value: { case: 'singleSelect', value: 'gone' } },
-      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'old'] } } },
+      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'old', 'bsd'] } } },
     },
     tenantOptionNames: { urgency: 'Critical' },
     tenantSelectedOptions: {
@@ -874,6 +874,7 @@ it('keeps unavailable type and option names and shows populated fields outside M
         options: [
           { id: 'linux', name: 'Linux' },
           { id: 'old', name: 'Solaris', retired: true },
+          { id: 'bsd', name: 'FreeBSD' },
         ],
       },
     },
@@ -886,6 +887,7 @@ it('keeps unavailable type and option names and shows populated fields outside M
   expect(await screen.findByLabelText('Urgency')).toHaveDisplayValue('Critical (unavailable)');
   const solaris = screen.getByLabelText('Solaris (retired)');
   expect(solaris).toBeChecked();
+  expect(screen.getByLabelText('FreeBSD (unavailable)')).toBeChecked();
   const more = within(screen.getByText('More fields').closest('details')!);
   expect(more.getByLabelText('Target date')).toBeInTheDocument();
   expect(more.queryByLabelText('Urgency')).not.toBeInTheDocument();

@@ -14,7 +14,13 @@ export interface FieldOption {
   readonly description?: string;
   readonly color?: string;
   readonly retired?: boolean;
+  /** Missing from the reader's catalog, kept so a saved choice stays visible. */
+  readonly unavailable?: boolean;
 }
+
+/** Names an option the way the Board page did: retired by the server, or missing from the catalog. */
+const optionLabel = (option: FieldOption) =>
+  option.unavailable ? `${option.name} (unavailable)` : option.retired ? `${option.name} (retired)` : option.name;
 
 export interface FieldDef {
   readonly id: string;
@@ -154,7 +160,7 @@ export function FieldControl({ def, value, onChange, disabled, missingName }: Co
             { value: '', label: 'No selection' },
             ...options.map((option) => ({
               value: option.id,
-              label: option.retired ? `${option.name} (retired)` : option.name,
+              label: optionLabel(option),
             })),
             ...(selected && !options.some((option) => option.id === selected)
               ? [{ value: selected, label: `${missingName || selected} (unavailable)` }]
@@ -189,7 +195,7 @@ export function FieldControl({ def, value, onChange, disabled, missingName }: Co
                 onChange(next.length === 0 ? undefined : multiField(next));
               }}
             />
-            {option.retired ? `${option.name} (retired)` : option.name}
+            {optionLabel(option)}
           </label>
         ))}
       </div>
@@ -228,10 +234,14 @@ interface TenantFieldsProps {
 function withProjectedOptions(field: FieldDef, issue: board.Issue | undefined, value: board.IssueField | undefined) {
   if (!issue || field.kind !== 'multiSelect') return field;
   const known = new Set(field.options.map((option) => option.id));
-  const projected = new Map((issue.tenantSelectedOptions[field.id]?.options ?? []).map((o) => [o.id, o.name]));
+  const projected = new Map((issue.tenantSelectedOptions[field.id]?.options ?? []).map((o) => [o.id, o]));
+  // Neither kind can be chosen again once cleared; only the server's retired flag earns the retired label.
   const extra: FieldOption[] = selectedIds(fieldValue(value))
     .filter((selected) => !known.has(selected))
-    .map((selected) => ({ id: selected, name: projected.get(selected) || selected, retired: true }));
+    .map((selected) => {
+      const option = projected.get(selected);
+      return { id: selected, name: option?.name || selected, retired: true, unavailable: !option?.retired };
+    });
   return extra.length > 0 ? { ...field, options: [...field.options, ...extra] } : field;
 }
 
