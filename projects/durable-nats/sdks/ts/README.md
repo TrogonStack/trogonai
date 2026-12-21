@@ -39,6 +39,12 @@ Requests travel over HTTP (Connect-RPC gateway); work delivery stays on NATS.
 
 See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 
+## Try a support agent
+
+[Recover a refund after losing the reply](docs/support-recovery.md). Start with
+`pnpm run demo:support:local` after installing dependencies. Then run the same
+handler on JetStream and watch a second worker pick up the conversation.
+
 ## Feature checklist
 
 - [Durable actors](../../docs/durable-actors.md) retain calls and results
