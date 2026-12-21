@@ -34,11 +34,10 @@ async fn signed_in_prompt_rechecks_connection_and_releases_only_settled_text() {
         tenant: tenant.clone(),
         nats: NatsConfig::from_url(server.address()).with_tls(NatsTls::Disabled),
     };
-    let sessions = Sessions::default();
+    let sessions = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
     let sign_in = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
-            oidc: issuer.discover(issuer.metadata(), &tenant).await.unwrap(),
             sessions: sessions.clone(),
             oauth: None,
         },
@@ -88,7 +87,6 @@ async fn signed_in_prompt_rechecks_connection_and_releases_only_settled_text() {
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
-            oidc: issuer.discover(issuer.metadata(), &tenant).await.unwrap(),
             sessions: sessions.clone(),
             oauth: Some(oauth),
         },
@@ -126,8 +124,7 @@ async fn signed_in_prompt_rechecks_connection_and_releases_only_settled_text() {
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
-            oidc: issuer.discover(issuer.metadata(), &tenant).await.unwrap(),
-            sessions: Sessions::default(),
+            sessions: issuer.discover(issuer.metadata(), &tenant).await.unwrap(),
             oauth: Some(restarted),
         },
         relay(),

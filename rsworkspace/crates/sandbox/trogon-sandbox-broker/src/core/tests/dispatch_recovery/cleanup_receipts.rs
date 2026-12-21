@@ -73,11 +73,15 @@ fn managed_workspace_record(tenant: &TenantId, id: &LeaseId, key: &LeaseRequestK
 }
 
 #[tokio::test]
-async fn ordinary_delete_gives_only_celesto_the_longer_worker_cleanup_deadline() -> TestResult {
+async fn ordinary_delete_observes_provider_cleanup_deadlines() -> TestResult {
     let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
     let core = make_core_with_bus(bus.clone())?;
     let tenant = TenantId::new("delete-deadline")?;
-    for (provider, label, seconds) in [(ProviderKind::Celesto, "celesto", 100), (ProviderKind::Fly, "fly", 30)] {
+    for (provider, label, seconds) in [
+        (ProviderKind::Celesto, "celesto", 100),
+        (ProviderKind::Virtax, "virtax", 100),
+        (ProviderKind::Fly, "fly", 30),
+    ] {
         let lease_id = LeaseId::new(label);
         let key = LeaseRequestKey::new(label)?;
         let mut running = managed_workspace_record(&tenant, &lease_id, &key)?;

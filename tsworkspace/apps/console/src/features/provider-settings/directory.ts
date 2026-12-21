@@ -20,6 +20,9 @@ import {
 } from '@trogonai/proto';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
+import { sessionFetch as consoleFetch } from '@/lib/console-session';
+
+export { signOut } from '@/lib/console-session';
 
 export const openAI = { providerId: 'openai', baseUrl: 'https://api.openai.com/v1' } as const;
 
@@ -47,13 +50,7 @@ export function sessionRequest(signal: AbortSignal, sessionTag?: string): Sessio
 }
 
 export const sessionFetch: typeof fetch = async (url, init) => {
-  const response = await fetch(url, {
-    ...init,
-    credentials: 'same-origin',
-    mode: 'same-origin',
-    redirect: 'error',
-    cache: 'no-store',
-  });
+  const response = await consoleFetch(url, init);
   if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') {
     throw new ConnectError('Session changed', Code.Unauthenticated);
   }
@@ -275,9 +272,4 @@ export async function listReferences(
     }
   }
   return { references: Array.from(references), options };
-}
-
-export async function signOut(): Promise<void> {
-  const response = await sessionFetch('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(15_000) });
-  if (response.status !== 204) throw new Error('Sign-out could not be confirmed.');
 }

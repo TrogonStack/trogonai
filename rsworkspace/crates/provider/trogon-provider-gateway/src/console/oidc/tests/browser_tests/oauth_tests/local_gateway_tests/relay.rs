@@ -1,4 +1,3 @@
-use futures_util::{StreamExt, stream};
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +9,7 @@ use axum::{
     http::{HeaderMap, header},
     routing::{get, post},
 };
+use futures_util::{StreamExt, stream};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_rustls::rustls::ServerConfig;
 use tokio_util::sync::CancellationToken;
@@ -190,11 +190,12 @@ async fn simulated_provider(statuses: ModelStatuses) -> (EgressPolicy, Option<Jo
                 assert_eq!(input["stream"], true);
                 assert_eq!(input["store"], false);
                 let (status, kind, body) = match input["input"][0]["content"][0]["text"].as_str() {
-                    Some("fixture-cancel") => {
+                    Some(fixture @ ("fixture-cancel" | "fixture-slow-stream")) => {
+                        let delay = if fixture == "fixture-slow-stream" { 32 } else { 4 };
                         let (initial, terminal) = STREAM.split_at(STREAM.rfind("data: ").unwrap());
                         let frames = stream::once(async move { Ok::<_, std::io::Error>(initial) })
                             .chain(stream::once(async move {
-                                tokio::time::sleep(Duration::from_secs(4)).await;
+                                tokio::time::sleep(Duration::from_secs(delay)).await;
                                 Ok(terminal)
                             }));
                         return (axum::http::StatusCode::OK, [(header::CONTENT_TYPE, "text/event-stream")], axum::body::Body::from_stream(frames));
