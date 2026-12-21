@@ -243,6 +243,7 @@ pub fn versioned_queue_group(function: &str, version: &str) -> String {
 /// `Disconnected` is recoverable. `Closed` is terminal for an
 /// application-owned network because the worker must not replace it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NetworkConnectionState {
     Connected,
     Disconnected,
