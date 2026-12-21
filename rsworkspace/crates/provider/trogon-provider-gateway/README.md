@@ -1000,6 +1000,34 @@ optional, take an origin with no path, and allow plain `http` only for loopback
 and in-cluster service names. Without a Board upstream, the Console server
 serves only Provider Settings.
 
+With direct OIDC, the Console server calls Board with the signed-in person's
+ID token, which the relay holds and the page never sees. Its audience is the
+Console client ID, so add that ID to `BOARD_OIDC_ACCEPTED_AUDIENCES` on Board.
+Board then resolves the person to the same caller as its own sign-in: same
+issuer, subject and tenant. When nobody is signed in, or the token has expired
+or Board refuses it, the Board pages ask the person to sign in to the Console
+again, which returns them to the page they were on.
+
+The Board terminal in this mode is off until you set
+`TROGONAI_SANDBOX_API_KEY_FILE` to the absolute path of a file holding the
+sandbox gateway API key. The Console server then opens a short sandbox session
+for each signed-in person and closes the socket when that session or the
+person's token expires, whichever comes first. Anyone signed in to the Console
+can open it, so set it only where Console sign-in already limits who reaches
+the sandbox.
+
+The Console does not request an access token for Board. The relay session
+lasts at most an hour and ends with the ID token, so a refreshed access token
+would not keep a person signed in for longer, and refreshing needs the
+`offline_access` scope and a stored refresh token. Revisit this if Console
+sessions grow longer than the issuer's token lifetime.
+
+For local development against a Board that verifies tokens itself, set
+`TROGONAI_BOARD_TOKEN_ENTRY=local-development` instead of
+`TROGONAI_BOARD_DEV_TOKEN`. The Board pages then ask for an access token, which
+the local server keeps in memory behind an HttpOnly cookie until the person
+forgets it or Board refuses it.
+
 ## Route Claude CLI through Model Access
 
 For TrogonAI to manage sign-in and refresh, use
