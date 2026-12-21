@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
 use trogon_decider_nats::JetStreamStore;
+use trogon_project_membership_service::client::{self, GrantedRole, Operation};
 use trogon_project_membership_service::projector::MembershipProjector;
 use trogon_project_membership_service::service::MembershipService;
 use trogon_project_membership_service::subjects::MembershipSubjects;
@@ -33,6 +34,80 @@ enum Command {
     Provision,
     /// Answer membership commands and keep the membership bucket current.
     Serve,
+    /// Name a project's first administrator, as the service principal.
+    ///
+    /// The command is sent under the subject `project_membership.service.{id}...`
+    /// and the server only trusts that subject when NATS permissions let this
+    /// connection's credentials publish there, so `--nats-creds` must be an
+    /// operator credential allowed to publish as the service principal.
+    Establish {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        administrator: String,
+        /// The service principal id the credentials may publish as.
+        #[arg(long, env = "PROJECT_MEMBERSHIP_SERVICE_PRINCIPAL")]
+        service_principal: String,
+    },
+    /// Grant a project role, as an acting administrator.
+    Grant {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        principal: String,
+        #[arg(long, value_enum)]
+        role: GrantedRole,
+        /// The administrator the credentials may publish as.
+        #[arg(long)]
+        acting_administrator: String,
+    },
+    /// Revoke a project role, as an acting administrator.
+    Revoke {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        principal: String,
+        #[arg(long)]
+        acting_administrator: String,
+    },
+}
+
+impl Command {
+    /// The client operation this subcommand sends, if it is one.
+    fn operation(&self) -> Option<Operation> {
+        match self {
+            Self::Establish {
+                project,
+                administrator,
+                service_principal,
+            } => Some(Operation::Establish {
+                project: project.clone(),
+                administrator: administrator.clone(),
+                service_principal: service_principal.clone(),
+            }),
+            Self::Grant {
+                project,
+                principal,
+                role,
+                acting_administrator,
+            } => Some(Operation::Grant {
+                project: project.clone(),
+                principal: principal.clone(),
+                role: *role,
+                acting_administrator: acting_administrator.clone(),
+            }),
+            Self::Revoke {
+                project,
+                principal,
+                acting_administrator,
+            } => Some(Operation::Revoke {
+                project: project.clone(),
+                principal: principal.clone(),
+                acting_administrator: acting_administrator.clone(),
+            }),
+            Self::Provision | Self::Serve => None,
+        }
+    }
 }
 
 #[tokio::main]
@@ -67,9 +142,20 @@ async fn run(cli: Cli) -> Result<()> {
         .connect(&cli.nats_url)
         .await
         .context("failed to connect to NATS")?;
+    let operation = cli.command.operation();
+    if let Some(operation) = operation {
+        let outcome = client::send(&nats, operation).await?;
+        println!("{outcome}");
+        return if outcome.is_success() {
+            Ok(())
+        } else {
+            anyhow::bail!("the command was not applied")
+        };
+    }
     let js = async_nats::jetstream::new(nats.clone());
     let topology = topology::open(&js).await?;
     match cli.command {
+        Command::Establish { .. } | Command::Grant { .. } | Command::Revoke { .. } => {}
         Command::Provision => tracing::info!("project membership topology provisioned"),
         Command::Serve => {
             let store = JetStreamStore::builder(js, topology.events.clone(), topology.snapshots.clone())
