@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { Digest, ExecutionId, LeaseId, PullSecretId, ServiceAccountId, StdinSeq, TenantId } from './ids.ts';
+import type { VirtaxNativeOptions } from './virtax.ts';
 
 export const providerKindSchema = z.enum([
   'k8s_micro_vm',
@@ -14,6 +15,7 @@ export const providerKindSchema = z.enum([
   'agent37',
   'instabox',
   'celesto',
+  'virtax',
   'docker_sandboxes',
   'fly',
   'proxmox',
@@ -463,7 +465,7 @@ export interface LeaseRequest {
    * `{ daytona: { auto_stop_interval: 30 } }`. Denied unless the tenant is
    * allowed it; only the named provider's worker sees its entry.
    */
-  native?: Record<string, Record<string, unknown>>;
+  native?: Record<string, Record<string, unknown>> & { virtax?: VirtaxNativeOptions };
   /** Region to place the sandbox in. Absent means any worker. */
   region?: string;
   /** Regions to try, in order, when no worker serves `region`. Needs `region`. */

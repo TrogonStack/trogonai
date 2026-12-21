@@ -37,6 +37,29 @@ optional target is `session.<key>`, `window.<key>`, or `block.<key>`. Input and
 screen reads require an explicit method-and-target grant in addition to NATS
 subject permission.
 
+## Snapshot ownership
+
+Continue a paged snapshot with the same principal kind, principal ID and
+host or session scope that requested its first page. The same principal
+can reconnect and continue. A different principal or scope receives
+`SNAPSHOT_EXPIRED`, just as it would for an unknown snapshot ID.
+
+## Create requests and retries
+
+`OpenSession`, `OpenWindow` and `OpenPane` accept an optional idempotency key.
+The adapter scopes it to the subject principal, method and effective operation.
+An identical request can recover the original response while Rex remembers
+the key. Rex API revision 31 specifies a short retention period without a
+minimum duration. In an isolated Rex 1.0.1 test, all three methods returned
+the original result after five minutes and created new resources after ten
+minutes. Each interval used a separate key. Restarting Rex also lost the
+keys even though the sessions and blocks survived.
+
+The adapter sends each create once. After a timeout, inspect the live
+inventory before deciding whether to send another request. Include the
+observed `state_epoch` in the request context so a rebuild invalidates an
+old request. A key alone cannot prevent duplicates across restarts.
+
 ## Close requests
 
 `CloseSession` and `CloseWindow` forward `undoable` to Rex. Rex controls the
@@ -86,3 +109,19 @@ change `num_replicas` to 1. The adapter accepts 1 through 3 replicas.
 Keep publish acknowledgements enabled and leave `max_msgs` and
 `max_msgs_per_subject` unlimited. The adapter advances the host revision
 only on an acknowledgement from `REX_EVENTS`.
+
+## Real Rex recovery test
+
+With Docker running and Rex API revision 31 installed, run this from the
+repository root.
+
+```sh
+REX_TEST_BIN="$(command -v rex)" mise exec -- cargo test --manifest-path rsworkspace/Cargo.toml \
+  -p rex-nats --test wired_adapter isolated_rex_ -- --ignored
+```
+
+The test runs a separate Rex server with a temporary home, state directory
+and Unix socket. It exercises keyed creates over authenticated NATS, restarts
+only that server and checks discovery, the new epoch, restored inventory and
+rejection of a stale request. The regular suite uses a simulated Rex server
+and verifies startup error delivery with a local OTLP collector.
