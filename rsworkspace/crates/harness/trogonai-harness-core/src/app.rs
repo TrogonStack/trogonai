@@ -4978,19 +4978,19 @@ impl<'host> App<'host> {
     fn retain_deferred_native_clear_probe_input(&mut self) -> Result<bool, AppError> {
         while let Some(byte) = self.terminal_input_runtime.terminal_cursor_probe.take_deferred_byte() {
             if !self.terminal_input_runtime.native_clear_probe.can_retain_bytes(1) {
-                debug_assert!(
-                    self.terminal_input_runtime
-                        .terminal_cursor_probe
-                        .consume_deferred_input_dispatch()
-                );
+                let dispatched = self
+                    .terminal_input_runtime
+                    .terminal_cursor_probe
+                    .consume_deferred_input_dispatch();
+                debug_assert!(dispatched);
                 self.finish_native_clear_probe(false)?;
                 self.handle_terminal_input_byte(byte)?;
                 while let Some(remaining) = self.terminal_input_runtime.terminal_cursor_probe.take_deferred_byte() {
-                    debug_assert!(
-                        self.terminal_input_runtime
-                            .terminal_cursor_probe
-                            .consume_deferred_input_dispatch()
-                    );
+                    let dispatched = self
+                        .terminal_input_runtime
+                        .terminal_cursor_probe
+                        .consume_deferred_input_dispatch();
+                    debug_assert!(dispatched);
                     self.handle_terminal_input_byte(remaining)?;
                     if self.exit_requested {
                         break;
@@ -5002,11 +5002,11 @@ impl<'host> App<'host> {
                 .native_clear_probe
                 .retain_bytes(&[byte])
                 .map_err(|error| AppError::Runtime(error.to_string()))?;
-            debug_assert!(
-                self.terminal_input_runtime
-                    .terminal_cursor_probe
-                    .consume_deferred_input_dispatch()
-            );
+            let dispatched = self
+                .terminal_input_runtime
+                .terminal_cursor_probe
+                .consume_deferred_input_dispatch();
+            debug_assert!(dispatched);
         }
         Ok(true)
     }
