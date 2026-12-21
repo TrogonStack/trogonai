@@ -2,6 +2,32 @@ use super::*;
 use trogon_sandbox_contract::NetworkPolicy;
 
 #[tokio::test]
+async fn terminal_recovery_refuses_an_expired_lease_before_reconciliation() -> TestResult {
+    let terminal_id = trogon_sandbox_contract::TerminalId::new("t-1")?;
+    let opened = TerminalResponse::Opened {
+        terminal_id: terminal_id.clone(),
+    };
+    let (core, lease_id) = core_with_isolation_flags(Bytes::from(serde_json::to_vec(&opened)?), |i| {
+        i.supports_terminal = CapabilitySupport::Supported;
+    })
+    .await?;
+    let request = TerminalRequest {
+        lease_id: lease_id.clone(),
+        terminal_id,
+        op: TerminalOp::Attach { resume_from: None },
+    };
+    assert_eq!(core.handle_terminal(request.clone()).await, opened);
+    let mut record = core.active_leases.get(&lease_id).await?.ok_or("missing lease")?;
+    record.deadline = SystemTime::UNIX_EPOCH;
+    core.active_leases.put(&record).await?;
+    assert_eq!(
+        core.handle_terminal(request).await,
+        TerminalResponse::Denied(LeaseError::LeaseNotRunning { lease_id })
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn terminal_is_unsupported_when_the_provider_profile_lacks_it() -> TestResult {
     let response = terminal_with_profile_flag(
         false,
