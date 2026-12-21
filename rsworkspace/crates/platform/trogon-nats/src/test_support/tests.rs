@@ -2,6 +2,7 @@ use std::process::Command;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use testcontainers_modules::testcontainers::{
     bollard::{
@@ -380,19 +381,39 @@ async fn an_ended_lifeline_is_pruned_once_it_is_old_enough() {
     let docker = docker_client_instance().await.expect("connect to the engine");
     let value = uuid::Uuid::new_v4().to_string();
     let label = format!("{}={value}", lifeline::LISTENER_LABEL);
+    // Freeze the age cutoff before waiting for the prune slot, so the container is young against it however long
+    // another prune holds the engine.
+    let young_cutoff = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the system clock is after the Unix epoch")
+        .as_secs()
+        - 10 * 60;
     let ended = reclaim_test_container(&docker, lifeline::LISTENER_LABEL, &value, "true").await;
     let _ = futures::StreamExt::next(&mut docker.wait_container(&ended, None)).await;
 
-    lifeline::prune_lifelines(&docker, &label, Some(lifeline::RECLAIMED_LIFELINE_AGE))
-        .await
-        .expect("prune old lifelines");
+    prune_after_others(&docker, &label, Some(&young_cutoff.to_string())).await;
     let young_left = !is_removed(&docker, &ended).await;
-    lifeline::prune_lifelines(&docker, &label, None)
-        .await
-        .expect("prune lifelines of any age");
+    prune_after_others(&docker, &label, None).await;
 
     assert_removed(&ended).await;
     assert!(young_left, "the prune removed a lifeline younger than its age limit");
+}
+
+/// Prunes once the engine has no other prune running. There is no deadline: that takes as long as the other prune does.
+async fn prune_after_others(docker: &Docker, label: &str, age: Option<&str>) {
+    let mut waiting = false;
+    loop {
+        match lifeline::prune_lifelines(docker, label, age).await {
+            Err(error) if lifeline::prune_running(&error) => {
+                if !waiting {
+                    eprintln!("waiting for another prune to finish before pruning {label}");
+                    waiting = true;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            pruned => return pruned.expect("prune lifelines"),
+        }
+    }
 }
 
 fn undecodable(state: &str) -> DockerError {
@@ -430,15 +451,11 @@ async fn an_engine_is_asked_again_until_a_stopping_container_settled() {
         asked.set(asked.get() + 1);
         std::future::ready(match asked.get() {
             1 => Err(undecodable("stopped")),
-            2 => Err(DockerError::DockerResponseServerError {
-                status_code: 409,
-                message: "a prune operation is already running".to_owned(),
-            }),
             _ => Ok("exited"),
         })
     })
     .await;
-    assert_eq!((reply.unwrap(), asked.get()), ("exited", 3));
+    assert_eq!((reply.unwrap(), asked.get()), ("exited", 2));
 
     let stuck = lifeline::settled(|| std::future::ready(Err::<(), _>(undecodable("stopped")))).await;
     assert!(matches!(stuck, Err(DockerError::JsonDataError { .. })), "{stuck:?}");
