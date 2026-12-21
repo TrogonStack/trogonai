@@ -10,3 +10,12 @@ export function useBoardsQuery() {
     queryFn: async ({ signal }) => (await client.listBoards({}, { signal })).boards,
   });
 }
+
+/** The connected board, for its name. */
+export function useBoardQuery(boardId: string) {
+  const client = useBoardClient();
+  return useQuery({
+    queryKey: boardKeys.slice(boardId, 'summary'),
+    queryFn: ({ signal }) => client.getBoard({ boardId }, { signal }),
+  });
+}
