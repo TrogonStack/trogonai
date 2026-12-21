@@ -103,11 +103,13 @@ export function IssuesBoard({
   if (!swimlaneChoices.some((choice) => choice.value === current)) {
     swimlaneChoices.push({ value: current, label: 'Unavailable field' });
   }
+  const laneField =
+    options.swimlane.kind === 'boardField'
+      ? boardFields.find((field) => field.id === (options.swimlane as { id: string }).id)
+      : undefined;
   const lanes = {
-    boardFieldOrder:
-      options.swimlane.kind === 'boardField'
-        ? boardFields.find((field) => field.id === (options.swimlane as { id: string }).id)?.options.map((o) => o.id)
-        : undefined,
+    boardFieldName: laneField?.name,
+    boardFieldOrder: laneField?.options.map((o) => o.id),
     tenantFieldOrder:
       options.swimlane.kind === 'tenantField'
         ? tenant.fields.find((field) => field.id === (options.swimlane as { id: string }).id)?.options.map((o) => o.id)

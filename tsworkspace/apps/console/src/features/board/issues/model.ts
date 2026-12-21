@@ -161,6 +161,8 @@ export interface Lane {
 }
 
 export interface LaneContext {
+  // Issues hold board field values under the field name, while the swimlane names the field by its id.
+  readonly boardFieldName?: string;
   readonly boardFieldOrder?: readonly string[];
   readonly tenantFieldOrder?: readonly string[];
   readonly tenantOptionNames?: ReadonlyMap<string, string>;
@@ -168,7 +170,7 @@ export interface LaneContext {
 
 const EMPTY = '\u0000';
 
-function laneKeys(issue: Issue, swimlane: Swimlane): string[] {
+function laneKeys(issue: Issue, swimlane: Swimlane, context: LaneContext): string[] {
   switch (swimlane.kind) {
     case 'none':
       return [''];
@@ -180,8 +182,9 @@ function laneKeys(issue: Issue, swimlane: Swimlane): string[] {
       return [issue.channel || EMPTY];
     case 'boardField':
     case 'tenantField': {
+      const key = swimlane.kind === 'boardField' ? context.boardFieldName : swimlane.id;
       const source = swimlane.kind === 'boardField' ? issue.fields : issue.tenantFields;
-      const selected = fieldValue(source[swimlane.id]);
+      const selected = key === undefined ? undefined : fieldValue(source[key]);
       return Array.isArray(selected) && selected.length > 0 ? selected : [EMPTY];
     }
   }
@@ -200,7 +203,7 @@ export function groupLanes(issues: readonly Issue[], swimlane: Swimlane, context
   if (swimlane.kind === 'none') return [{ key: '', title: '', issues }];
   const groups = new Map<string, Issue[]>();
   for (const issue of issues) {
-    for (const key of laneKeys(issue, swimlane)) {
+    for (const key of laneKeys(issue, swimlane, context)) {
       const bucket = groups.get(key) ?? [];
       bucket.push(issue);
       groups.set(key, bucket);

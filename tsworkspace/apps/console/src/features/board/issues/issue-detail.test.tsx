@@ -88,6 +88,34 @@ describe('IssueDetail', () => {
     expect(request.patch?.labels?.values).toEqual(['bug', 'ui']);
   });
 
+  it('reads and writes board field values under the field name, as the server keys them', async () => {
+    const updateIssue = vi.fn(async () => issue(7n, 'Seven'));
+    const size = create(board.IssueMetadataSchema, {
+      id: 'field-1',
+      name: 'Size',
+      definition: { case: 'textField', value: {} },
+    });
+    renderWithClient(
+      <IssueDetail {...props} />,
+      client(
+        {
+          updateIssue,
+          listIssueMetadata: vi.fn(async () => create(board.IssueMetadataListSchema, { entries: [size] })),
+        },
+        issue(7n, 'Seven', { fields: { Size: { value: { case: 'text', value: 'small' } } } }),
+      ),
+    );
+    const field = await screen.findByLabelText('Size');
+    expect(field).toHaveValue('small');
+    await userEvent.clear(field);
+    await userEvent.type(field, 'large');
+    await userEvent.click(screen.getByRole('button', { name: 'Save issue' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalled());
+    const request = (updateIssue.mock.calls[0] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(Object.keys(request.patch?.fields ?? {})).toEqual(['Size']);
+    expect(request.patch?.fields?.Size?.value).toEqual({ case: 'text', value: 'large' });
+  });
+
   it('offers deletion only to a manager and shows a failure in the dialog', async () => {
     const { unmount } = renderWithClient(<IssueDetail {...props} />, client());
     await screen.findByRole('heading', { name: 'Seven' });

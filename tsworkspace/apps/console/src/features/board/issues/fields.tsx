@@ -63,6 +63,7 @@ export function tenantDefinitions(entries: readonly board.TenantIssueDefinition[
   return { types, fields };
 }
 
+/** Board field definitions; an issue holds each value under the field name, not the definition id. */
 export function boardFieldDefinitions(entries: readonly board.IssueMetadata[]): FieldDef[] {
   const fields: FieldDef[] = [];
   for (const entry of entries) {
