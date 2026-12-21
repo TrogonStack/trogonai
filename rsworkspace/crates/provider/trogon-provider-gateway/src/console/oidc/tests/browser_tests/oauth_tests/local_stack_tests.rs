@@ -15,8 +15,32 @@ use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogonai_proto::connections::control::v1alpha1 as rpc;
 use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/enroll_tests.rs"]
 mod enroll_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/issuer.rs"]
 mod issuer;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/live_tests.rs"]
 mod live_tests;
 use local_gateway_tests::bus;
 use managed_broker::NativeBrokerFixture;
@@ -52,6 +76,16 @@ impl ConnectionAuthorizer for ProjectOwner {
             _ => Err(ConnectionControlError::PermissionDenied),
         }
     }
+}
+
+fn transport() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
 }
 
 struct Web {
@@ -303,8 +337,8 @@ impl Stack {
         let issuer = &self.issuer;
         let tenant = &self.tenant;
         let origin = format!("https://localhost:{https}");
-        let (oidc, _) = tokio::join!(
-            Oidc::discover_with(issuer.client.clone(), &issuer.issuer, CLIENT, &origin, tenant),
+        let (sessions, _) = tokio::join!(
+            ConsoleIdentity::discover_for_tenant(&issuer.issuer, CLIENT, &origin, tenant, Some(issuer.ca.as_bytes())),
             issuer.respond(
                 "GET /oidc/.well-known/openid-configuration",
                 "200 OK",
@@ -322,8 +356,7 @@ impl Stack {
         .await;
         Console {
             origin: public_origin(&origin).unwrap(),
-            oidc: oidc.unwrap(),
-            sessions: Sessions::default(),
+            sessions: sessions.unwrap(),
             oauth: Some(oauth),
         }
     }
