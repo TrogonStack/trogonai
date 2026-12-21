@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use async_nats::jetstream::{message::PublishMessage, stream::Config};
+use async_nats::jetstream::{
+    message::PublishMessage,
+    stream::{Config, StorageType},
+};
 use trogon_nats::{
     NatsToken, connect_once,
     test_support::{JetStreamTestServer, TlsJetStreamCluster},
@@ -59,6 +62,45 @@ async fn a_project_withdrawal_fences_another_subject_and_replay_skips_other_proj
         .await?;
     assert!(accepted.sequence > withdrawal);
     assert!(resumed.read("demo").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_probe_requires_operator_migration_without_replacing_project_storage() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let journal = JetStreamJournal::open(server.client().await, 1).await?;
+    let incarnation = journal.incarnation();
+    let position = journal.append("demo", "claim", "design", 0, vec![1]).await?;
+    let evidence = journal.stage("demo", b"model").await?;
+    drop(journal);
+
+    let js = server.jetstream().await;
+    let name = "VERIFICATION_GUARD";
+    let config = js.get_stream(name).await?.cached_info().config.clone();
+    js.delete_stream(name).await?;
+    js.create_stream(Config {
+        storage: StorageType::Memory,
+        ..config.clone()
+    })
+    .await?;
+    let error = JetStreamJournal::resume(server.client().await, 1, &incarnation)
+        .await
+        .err()
+        .context("accepted a memory-backed probe")?;
+    assert!(
+        error.to_string().contains("VERIFICATION_GUARD requires file storage"),
+        "{error}"
+    );
+    assert_eq!(
+        js.get_stream(name).await?.cached_info().config.storage,
+        StorageType::Memory
+    );
+
+    js.delete_stream(name).await?;
+    js.create_stream(config).await?;
+    let resumed = JetStreamJournal::resume(server.client().await, 1, &incarnation).await?;
+    assert_eq!(resumed.project_head("demo").await?, position);
+    assert_eq!(resumed.retrieve("demo", &evidence).await?, b"model");
     Ok(())
 }
 

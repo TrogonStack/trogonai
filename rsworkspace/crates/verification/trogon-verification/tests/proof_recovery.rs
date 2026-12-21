@@ -12,6 +12,7 @@ use trogon_verification::{
 
 #[tokio::test]
 async fn restarting_after_authorization_times_out_the_missing_dispatch_without_reuploading() -> Result<()> {
+    const RESUME: u64 = 160;
     let mut rig = Rig::start(vec![requirement("task", 7, false)], 7).await?;
     let provider = rig.bind::<100>("worker", "contributor").await?;
     let coordinator = rig.bind::<100>("grants", "coordinator").await?;
@@ -40,10 +41,24 @@ async fn restarting_after_authorization_times_out_the_missing_dispatch_without_r
         );
         assert!(!coordinator.send(&report).await?.refusal.is_empty());
     }
-    assert_eq!(before.load("proofs").await?.version("check", "first"), 0);
+    let authorized = before.load("proofs").await?;
+    assert_eq!(authorized.version("check", "first"), 0);
+    let pending = |now| {
+        let mut work = authorized
+            .proofs
+            .pending(now, &authorized.restrictions(), &authorized.policy);
+        assert_eq!(work.len(), 1);
+        let item = work.remove(0);
+        assert_eq!(item.key, "first");
+        item.command.action
+    };
+    assert!(matches!(pending(119), Some(Proof::RequestCheck(request)) if request.task == "task"));
+    for now in [120, RESUME] {
+        assert!(matches!(pending(now), Some(Proof::ReportInterruption(report)) if report.timed_out));
+    }
     drop(before);
-    let restored = rig.reopen::<120>().await?;
-    let other = rig.reopen::<120>().await?;
+    let restored = rig.reopen::<RESUME>().await?;
+    let other = rig.reopen::<RESUME>().await?;
     let (a, b) = tokio::try_join!(restored.process("proofs", 4), other.process("proofs", 4))?;
     assert!(!a.is_empty() || !b.is_empty());
     assert!(a.iter().chain(&b).all(|receipt| receipt.event == "CheckInterrupted"));
@@ -52,12 +67,12 @@ async fn restarting_after_authorization_times_out_the_missing_dispatch_without_r
     assert_eq!(interrupted.version("task", "task"), 4);
     assert_eq!(interrupted.pins.len(), 1);
     assert_eq!(interrupted.pins.get(&artifact.generation), Some(&artifact));
-    let retry = rig.bind::<120>("retry", "coordinator").await?;
+    let retry = rig.bind::<RESUME>("retry", "coordinator").await?;
     for invalid in [
         check("repeated", 4, 1, "checker", 170),
         check("over-limit", 4, 3, "checker", 170),
         check("self-check", 4, 2, "worker", 170),
-        check("expired", 4, 2, "checker", 120),
+        check("expired", 4, 2, "checker", RESUME),
     ] {
         assert!(!retry.send(&invalid).await?.refusal.is_empty());
     }
@@ -65,7 +80,7 @@ async fn restarting_after_authorization_times_out_the_missing_dispatch_without_r
     let accepted = retry.send(&second).await?;
     assert_eq!(accepted.event, "CheckAuthorized");
     assert_eq!(events(&other.process("proofs", 4).await?), ["CheckRequested"]);
-    let authorizer = rig.bind::<120>("checker", "verifier").await?;
+    let authorizer = rig.bind::<RESUME>("checker", "verifier").await?;
     let evidence: ObjectPin = rig.store.stage("proofs", b"checked model").await?.into();
     let support = attest("verify", "second", &artifact, &evidence);
     let mut late = support.clone();
