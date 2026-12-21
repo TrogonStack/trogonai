@@ -207,10 +207,7 @@ async fn interrupted_prompt(disk: &Disk) -> anyhow::Result<(String, RecoveryChec
     let pending = Arc::new(tokio::sync::Notify::new());
     let provider = RecoveryProvider::new(disk, None, Reply::Hold(pending.clone()));
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("embed component"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let backend = disk.backend().await?;
     let state = HostState::native(
         HostStores::in_memory().with_sessions(backend.clone()),
@@ -474,10 +471,7 @@ async fn continue_core(
     provider: Arc<RecoveryProvider>,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-core.wasm").expect("core component required"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-core.wasm"))?;
     let input = Input::default();
     let output = MemoryOutputPipe::new(512 * 1024);
     let stderr = MemoryOutputPipe::new(128 * 1024);

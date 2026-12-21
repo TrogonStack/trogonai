@@ -2,7 +2,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { z } from 'zod';
 
 import { parsePlanAnswer } from './chatgpt-plan';
-import { invalidConnectionToken, sessionFetch, validPrompt, validRevision } from './directory';
+import { invalidConnectionToken, sessionFetch, validPrompt, validRevision, type SessionRequest } from './directory';
 
 const description = z
   .string()
@@ -115,16 +115,18 @@ const limits = new Map([
   ['/auth/provider/disconnect', 50_000],
 ]);
 
-async function post(path: string, signal: AbortSignal, body?: URLSearchParams | string) {
+async function post(path: string, request: SessionRequest, body?: URLSearchParams | string) {
   const response = await sessionFetch(path, {
     method: 'POST',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(limits.get(path) ?? 15_000)]),
-    headers:
-      path === '/auth/provider/status' || path === '/auth/provider/test'
+    signal: AbortSignal.any([request.signal, AbortSignal.timeout(limits.get(path) ?? 15_000)]),
+    headers: {
+      ...request.headers,
+      ...(path === '/auth/provider/status' || path === '/auth/provider/test'
         ? { Accept: 'application/json' }
         : typeof body === 'string'
           ? { 'Content-Type': 'text/plain' }
-          : undefined,
+          : undefined),
+    },
     body,
   });
   if (response.status === 401) throw new ConnectError('Sign in required', Code.Unauthenticated);
@@ -135,17 +137,17 @@ function slotBody(selected: AccountSlot) {
   return selected === defaultSlot ? undefined : new URLSearchParams({ slot: selected });
 }
 
-export async function cancelLocalSignIn(selected: AccountSlot, signal: AbortSignal) {
-  const response = await post('/auth/provider/cancel', signal, slotBody(selected));
+export async function cancelLocalSignIn(selected: AccountSlot, request: SessionRequest) {
+  const response = await post('/auth/provider/cancel', request, slotBody(selected));
   if (response.status !== 204) throw new Error('Could not cancel sign-in.');
 }
 
 export async function readPersonalAccount(
   selected: AccountSlot,
-  signal: AbortSignal,
+  request: SessionRequest,
   local: boolean,
 ): Promise<PersonalAccount | undefined> {
-  const response = await post('/auth/provider/status', signal, slotBody(selected));
+  const response = await post('/auth/provider/status', request, slotBody(selected));
   if (response.status === 404 || response.status === 204) return undefined;
   if (response.status !== 200) throw new Error('Could not check the personal account.');
   const checked = (local ? localAccount : account).parse(await response.json());
@@ -168,12 +170,12 @@ export function validGatewayPrompt(prompt: string) {
 export async function testGatewayAccount(
   account: Extract<BoundAccount, { state: 'active' }>,
   prompt: string,
-  signal: AbortSignal,
+  request: SessionRequest,
 ) {
   if (!account.gatewayModel || !validGatewayPrompt(prompt)) throw new Error('Invalid gateway request.');
   const response = await post(
     '/auth/provider/test',
-    signal,
+    request,
     new URLSearchParams({
       slot: account.slot,
       connectionId: account.connectionId,
@@ -195,10 +197,10 @@ export async function testGatewayAccount(
   return result;
 }
 
-export async function disconnectPersonalAccount(account: BoundAccount, signal: AbortSignal) {
+export async function disconnectPersonalAccount(account: BoundAccount, request: SessionRequest) {
   const response = await post(
     '/auth/provider/disconnect',
-    signal,
+    request,
     new URLSearchParams({
       ...(account.slot !== defaultSlot && { slot: account.slot }),
       connectionId: account.connectionId,
@@ -208,7 +210,7 @@ export async function disconnectPersonalAccount(account: BoundAccount, signal: A
   if (response.status !== 204) throw new Error('Could not confirm disconnection.');
 }
 
-export async function submitProviderCallback(value: string, signal: AbortSignal) {
+export async function submitProviderCallback(value: string, request: SessionRequest) {
   const path = '/auth/provider/callback';
   if (
     window.location.protocol !== 'https:' ||
@@ -218,7 +220,7 @@ export async function submitProviderCallback(value: string, signal: AbortSignal)
   ) {
     throw new Error('Invalid callback address.');
   }
-  const response = await post(path, signal, value);
+  const response = await post(path, request, value);
   const location = response.headers.get('Location');
   const route = '/provider-settings';
   const returned = location?.startsWith(route) && returnedAccountSlot(location.slice(route.length));

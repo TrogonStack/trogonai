@@ -35,6 +35,12 @@ pub struct Gateway {
     pub auth: Arc<dyn auth::Authority>,
 }
 
+enum Credential<'a> {
+    Session(sign_in::SessionId),
+    External(Box<trogon_dashboard_auth::proxy::ProxyIdentity>),
+    Bearer(&'a str),
+}
+
 impl Gateway {
     async fn for_board(&self, board: &str) -> Result<Cow<'_, Self>, ConnectError> {
         Ok(
@@ -52,29 +58,44 @@ impl Gateway {
         crate::telemetry::authenticate(self.resolve_caller(ctx, board_id)).await
     }
 
-    async fn resolve_caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
+    async fn credential<'a>(&self, headers: &'a http::HeaderMap) -> Result<Credential<'a>, ConnectError> {
         let required = || ConnectError::new(ErrorCode::Unauthenticated, "bearer credential required");
-        // An Authorization header always wins, so a browser session never changes what a bearer resolves to.
-        let credential = match ctx.headers().get(http::header::AUTHORIZATION) {
-            Some(header) => Err(header
-                .to_str()
-                .ok()
-                .and_then(|h| h.split_once(' '))
-                .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("bearer") && !value.is_empty())
-                .map(|(_, value)| value)
-                .ok_or_else(required)?),
-            None => {
-                let session = sign_in::session_id(ctx.headers()).ok_or_else(required)?;
-                // The cookie is shared by every tab; refuse a page still acting for the identity it showed.
-                if !sign_in::session_tag_matches(ctx.headers(), &session) {
-                    return Err(ConnectError::new(
-                        ErrorCode::Aborted,
-                        "browser session changed in another tab; reload the page",
-                    ));
-                }
-                Ok(session)
-            }
+        let changed = || {
+            ConnectError::new(
+                ErrorCode::Aborted,
+                "browser session changed in another tab; reload the page",
+            )
         };
+        if let Some(proxy) = self.auth.trusted_proxy() {
+            let identity = proxy.authenticate(headers).await.map_err(|_| required())?;
+            if !identity.matches_session(headers, sign_in::SESSION_TAG_HEADER) {
+                return Err(changed());
+            }
+            return Ok(Credential::External(Box::new(identity)));
+        }
+        // An Authorization header always wins, so a browser session never changes what a bearer resolves to.
+        Ok(match headers.get(http::header::AUTHORIZATION) {
+            Some(header) => Credential::Bearer(
+                header
+                    .to_str()
+                    .ok()
+                    .and_then(|h| h.split_once(' '))
+                    .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("bearer") && !value.is_empty())
+                    .map(|(_, value)| value)
+                    .ok_or_else(required)?,
+            ),
+            None => {
+                let session = sign_in::session_id(headers).ok_or_else(required)?;
+                if !sign_in::session_tag_matches(headers, &session) {
+                    return Err(changed());
+                }
+                Credential::Session(session)
+            }
+        })
+    }
+
+    async fn resolve_caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
+        let credential = self.credential(ctx.headers()).await?;
         if !board_id.is_empty() {
             board_runtime::board_id(board_id).map_err(rpc::service_error)?;
         }
@@ -86,8 +107,11 @@ impl Gateway {
             .transpose()
             .map_err(|_| ConnectError::new(ErrorCode::InvalidArgument, "invalid profile selector"))?;
         let bearer = match credential {
-            Ok(session) => return self.auth.session_caller(store, board_id, &session, profile).await,
-            Err(bearer) => bearer,
+            Credential::Session(session) => return self.auth.session_caller(store, board_id, &session, profile).await,
+            Credential::External(identity) => {
+                return self.auth.external_caller(store, board_id, &identity, profile).await;
+            }
+            Credential::Bearer(bearer) => bearer,
         };
         if bearer.starts_with(board_runtime::handles::PREFIX) {
             let invalid = || ConnectError::new(ErrorCode::Unauthenticated, "invalid or expired handle");
@@ -122,7 +146,7 @@ impl Gateway {
         ttl_seconds: u32,
     ) -> Result<(String, u64), ConnectError> {
         // ADR 0018: a browser session never becomes a bearer that page script could read and carry elsewhere.
-        if !ctx.headers().contains_key(http::header::AUTHORIZATION) {
+        if self.auth.trusted_proxy().is_some() || !ctx.headers().contains_key(http::header::AUTHORIZATION) {
             return Err(ConnectError::new(
                 ErrorCode::PermissionDenied,
                 "handles require a bearer credential",

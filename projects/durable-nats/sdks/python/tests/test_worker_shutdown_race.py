@@ -13,13 +13,10 @@ from durable_nats_sdk.durable import _make_envelope
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.worker import Worker, WorkerStopResult
 
+from tests._timeouts import HANG_DEADLINE
 from tests.test_retry import _make_task
 
 pytestmark = pytest.mark.asyncio
-
-# Waits here only guard against a hang, so the deadline is generous enough for
-# a loaded host. It is not a performance bound.
-_HANG_DEADLINE = 30.0
 
 
 def _execute(task_id: str, version: int) -> bytes:
@@ -32,7 +29,7 @@ def _execute(task_id: str, version: int) -> bytes:
     ).encode()
 
 
-async def _wait_until(predicate, timeout: float = _HANG_DEADLINE) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0)
@@ -165,15 +162,15 @@ async def test_delivery_admitted_before_stop_is_settled_before_stop_succeeds():
         network, "shutdown-admitted", lambda worker: worker.register("slow", slow)
     )
     await _push(network, "shutdown-admitted", "shutdown-admitted")
-    await asyncio.wait_for(entered.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
 
     stopping = asyncio.create_task(worker.stop())
     await _wait_until(lambda: not worker._running)
     assert not stopping.done()
 
     release.set()
-    assert await asyncio.wait_for(stopping, _HANG_DEADLINE) == WorkerStopResult("drained")
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    assert await asyncio.wait_for(stopping, HANG_DEADLINE) == WorkerStopResult("drained")
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert network._promises["shutdown-admitted"]["state"] == "resolved"
 
 
@@ -192,13 +189,13 @@ async def test_delivery_arriving_after_stop_starts_is_left_unacquired():
         lambda worker: worker.register("tracked", tracked),
     )
     stopping = asyncio.create_task(worker.stop())
-    await asyncio.wait_for(network.unsubscribe_started.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(network.unsubscribe_started.wait(), HANG_DEADLINE)
 
     await _push(network, "shutdown-after-stop", "shutdown-after-stop")
     network.finish_unsubscribe.set()
 
-    assert await asyncio.wait_for(stopping, _HANG_DEADLINE) == WorkerStopResult("drained")
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    assert await asyncio.wait_for(stopping, HANG_DEADLINE) == WorkerStopResult("drained")
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert runs == []
     assert network._tasks["shutdown-after-stop"]["state"] == "pending"
 
@@ -241,16 +238,16 @@ async def test_stop_cancels_the_delivery_waiting_for_an_admission_slot():
     worker._admission = admission
 
     await _push(network, "shutdown-queued", "shutdown-active")
-    await asyncio.wait_for(active_entered.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(active_entered.wait(), HANG_DEADLINE)
     await _push(network, "shutdown-queued", "shutdown-queued")
-    await asyncio.wait_for(admission.waiter_started.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(admission.waiter_started.wait(), HANG_DEADLINE)
 
     stopping = asyncio.create_task(worker.stop())
     await _wait_until(lambda: not worker._running)
     release_active.set()
 
-    assert await asyncio.wait_for(stopping, _HANG_DEADLINE) == WorkerStopResult("drained")
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    assert await asyncio.wait_for(stopping, HANG_DEADLINE) == WorkerStopResult("drained")
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert started == ["shutdown-active"]
     assert network._tasks["shutdown-queued"]["state"] == "pending"
 
@@ -283,15 +280,15 @@ async def test_stop_waits_for_an_admitted_handler_and_settles_its_result():
         network, "shutdown-drain", lambda worker: worker.register("slow", slow)
     )
     await _push(network, "shutdown-drain", "shutdown-drain")
-    await asyncio.wait_for(entered.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
 
     stopping = asyncio.create_task(worker.stop())
     await _wait_until(lambda: not worker._running)
     assert not stopping.done()
     release.set()
 
-    assert await asyncio.wait_for(stopping, _HANG_DEADLINE) == WorkerStopResult("drained")
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    assert await asyncio.wait_for(stopping, HANG_DEADLINE) == WorkerStopResult("drained")
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert network._promises["shutdown-drain"]["state"] == "resolved"
 
 
@@ -310,7 +307,7 @@ async def test_stop_deadline_reports_the_active_handler_as_unknown():
         network, "shutdown-deadline", lambda worker: worker.register("slow", slow)
     )
     await _push(network, "shutdown-deadline", "shutdown-deadline")
-    await asyncio.wait_for(entered.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
 
     result = await worker.stop(timeout=0)
     assert result == WorkerStopResult(
@@ -319,7 +316,7 @@ async def test_stop_deadline_reports_the_active_handler_as_unknown():
     assert network._promises["shutdown-deadline"]["state"] == "pending"
 
     release.set()
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert network._promises["shutdown-deadline"]["state"] == "resolved"
 
 
@@ -342,14 +339,14 @@ async def test_delayed_heartbeat_finishes_before_stop_reports_success(
         network, "shutdown-heartbeat", lambda worker: worker.register("slow", slow)
     )
     await _push(network, "shutdown-heartbeat", "shutdown-heartbeat")
-    await asyncio.wait_for(entered.wait(), _HANG_DEADLINE)
-    await asyncio.wait_for(network.heartbeat_started.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
+    await asyncio.wait_for(network.heartbeat_started.wait(), HANG_DEADLINE)
 
     stopping = asyncio.create_task(worker.stop())
     await _wait_until(lambda: not worker._running)
     release.set()
-    await asyncio.wait_for(network.fulfilled.wait(), _HANG_DEADLINE)
-    await asyncio.wait_for(network.heartbeat_cancel_seen.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(network.fulfilled.wait(), HANG_DEADLINE)
+    await asyncio.wait_for(network.heartbeat_cancel_seen.wait(), HANG_DEADLINE)
     assert not stopping.done()
 
     caplog.set_level(logging.DEBUG)
@@ -359,10 +356,10 @@ async def test_delayed_heartbeat_finishes_before_stop_reports_success(
     loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
     try:
         network.finish_heartbeat.set()
-        assert await asyncio.wait_for(stopping, _HANG_DEADLINE) == WorkerStopResult("drained")
+        assert await asyncio.wait_for(stopping, HANG_DEADLINE) == WorkerStopResult("drained")
     finally:
         loop.set_exception_handler(previous_handler)
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     network.events.append("stop-returned")
 
     assert network.heartbeat_finished.is_set()
@@ -392,7 +389,7 @@ async def test_late_delivery_from_the_old_subscription_cannot_reach_the_handler(
     old_sub = network._subs["workers.shutdown-late"][0]
 
     assert await worker.stop() == WorkerStopResult("drained")
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
     old_sub._queue.put_nowait(_execute("shutdown-late", 0))
     for _ in range(5):
@@ -415,11 +412,11 @@ async def test_stop_during_subscribe_does_not_resume_intake():
     worker = Worker(network, "shutdown-subscribing", "worker-1")
     worker.register("tracked", tracked)
     start_task = asyncio.create_task(worker.start())
-    await asyncio.wait_for(network.subscribe_started.wait(), _HANG_DEADLINE)
+    await asyncio.wait_for(network.subscribe_started.wait(), HANG_DEADLINE)
 
     assert await worker.stop() == WorkerStopResult("drained")
     network.finish_subscribe.set()
-    await asyncio.wait_for(start_task, _HANG_DEADLINE)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
     assert network.last_subscription is not None
     await network.last_subscription.push(_execute("shutdown-subscribing", 0))

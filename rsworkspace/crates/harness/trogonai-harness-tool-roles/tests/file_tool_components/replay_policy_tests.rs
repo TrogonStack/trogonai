@@ -11,6 +11,7 @@ use trogonai_harness_tool_roles::test_components::FILE_TOOLS;
 
 use crate::support::{Fixture, tool};
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn no_file_tool_that_changes_a_file_declares_a_rerun_safe() {
     let registry = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS);
