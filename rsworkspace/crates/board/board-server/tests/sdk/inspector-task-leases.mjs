@@ -3,7 +3,7 @@ import { signIn } from "./session.mjs";
 
 export default async function inspectorTaskLeases(browser) {
   const endpoint = process.env.BOARD_ENDPOINT;
-  const base = endpoint + "/v1/boards/" + process.env.BOARD_ID;
+  const base = endpoint + "/v1alpha1/boards/" + process.env.BOARD_ID;
   const ownerToken = process.env.BOARD_TOKEN;
   const observerToken = process.env.BOARD_OBSERVER_TOKEN;
   async function request(path, data, token = ownerToken) {

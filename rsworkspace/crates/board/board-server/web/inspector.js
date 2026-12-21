@@ -1810,7 +1810,7 @@ submit(credentials, async () => {
   if (!adoptToken()) return;
   session = {
     board,
-    base: "/v1/boards/" + encodeURIComponent(board),
+    base: "/v1alpha1/boards/" + encodeURIComponent(board),
   };
   let result;
   try {

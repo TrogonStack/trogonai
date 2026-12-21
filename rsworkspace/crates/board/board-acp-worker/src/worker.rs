@@ -13,7 +13,7 @@ use agent_client_protocol::v1::schema::{
 use anyhow::{Context, Result, bail};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask, RunTarget};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};

@@ -112,7 +112,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
@@ -332,6 +332,10 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     assert!(!original.cursor.is_empty());
     let nats = broker.jetstream().await.client();
     let _micro = handler.micro(&nats).await.unwrap();
+    let retired = nats
+        .request("trogonai.board.v1.GetBoard", request.encode_to_vec().into())
+        .await;
+    assert!(matches!(retired, Err(error) if error.kind() == async_nats::RequestErrorKind::NoResponders));
     check_stream_transports(&nats, &auth.owner, &endpoint, &board, &created.cursor, &original.cursor).await;
     assert_eq!(
         grpc.get_board(request.clone()).await.unwrap().into_owned().channels,
@@ -448,7 +452,7 @@ async fn assert_rest_schedule_cancel(client: &board_client::BoardClient, endpoin
         .await
         .unwrap();
     let response = reqwest::Client::new()
-        .post(format!("{endpoint}/v1/boards/{board}/schedules/{id}:cancel"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}/schedules/{id}:cancel"))
         .bearer_auth(bearer)
         .send()
         .await
@@ -484,9 +488,14 @@ async fn check_stream_transports(
     };
     let inbox = nats.new_inbox();
     let mut replies = nats.subscribe(inbox.clone()).await.unwrap();
-    nats.publish_with_reply_and_headers("trogonai.board.v1.Tail", inbox, headers, request.encode_to_vec().into())
-        .await
-        .unwrap();
+    nats.publish_with_reply_and_headers(
+        "trogonai.board.v1alpha1.Tail",
+        inbox,
+        headers,
+        request.encode_to_vec().into(),
+    )
+    .await
+    .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(10), replies.next())
         .await
         .unwrap()
@@ -495,7 +504,7 @@ async fn check_stream_transports(
     assert_eq!(received.cursor, expected);
 
     let mut response = reqwest::Client::new()
-        .post(format!("{endpoint}/v1/boards/{board}/events:tail"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}/events:tail"))
         .bearer_auth(bearer)
         .json(&serde_json::json!({"after":after,"filter":{"mention":"owner"}}))
         .timeout(Duration::from_secs(10))
@@ -522,7 +531,7 @@ async fn assert_schema_and_rest(
 ) {
     let rest = reqwest::Client::new();
     let board_response = rest
-        .get(format!("{endpoint}/v1/boards/{board}"))
+        .get(format!("{endpoint}/v1alpha1/boards/{board}"))
         .bearer_auth(token)
         .send()
         .await
@@ -531,7 +540,7 @@ async fn assert_schema_and_rest(
         .unwrap();
     let board_json: serde_json::Value = board_response.json().await.unwrap();
     assert_eq!(board_json["id"], board);
-    let url = format!("{endpoint}/v1/boards/{board}/messages:write");
+    let url = format!("{endpoint}/v1alpha1/boards/{board}/messages:write");
     let post = serde_json::json!({"post":{"channel":"rest","content":{"markdown":"REST retry"}}});
     let mut ids = Vec::new();
     for _ in 0..2 {
@@ -770,7 +779,7 @@ async fn assert_metadata_api(
         .await
         .unwrap();
     let board = catalog_board.as_str();
-    let url = format!("{endpoint}/v1/boards/{board}/metadata/priority");
+    let url = format!("{endpoint}/v1alpha1/boards/{board}/metadata/priority");
     let http = reqwest::Client::new();
     let response=http.put(&url).bearer_auth(credential).json(&serde_json::json!({"entry":{"name":"Priority","description":"First response","singleSelectField":{"options":["urgent","normal"]}}})).send().await.unwrap().error_for_status().unwrap();
     let saved = response.json::<api::IssueMetadata>().await.unwrap();

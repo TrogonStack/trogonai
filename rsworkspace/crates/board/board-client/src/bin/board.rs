@@ -8,7 +8,7 @@ mod views;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use board_client::trogonai::board::v1::{change_task_request::Action, *};
+use board_client::trogonai::board::v1alpha1::{change_task_request::Action, *};
 use board_client::{label_map, new_message_id, new_schedule_id, new_task_id, new_thread_id};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;

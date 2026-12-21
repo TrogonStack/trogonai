@@ -4,7 +4,7 @@ mod constants;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
-use board_client::{BoardClient, trogonai::board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1alpha1 as api};
 use constants::{BOARD_ID_FORMAT, METHODS};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -123,7 +123,7 @@ fn tools_and_boards(default_board: Option<&str>) -> Result<(Vec<Tool>, BTreeSet<
                 schema.insert("$defs".into(), serde_json::to_value(defs)?);
             }
             let rpc = input
-                .trim_start_matches("trogonai.board.v1.")
+                .trim_start_matches("trogonai.board.v1alpha1.")
                 .trim_end_matches("Request");
             if let Some(at) = board_pointer(&schema) {
                 let mut root = Value::Object(schema);

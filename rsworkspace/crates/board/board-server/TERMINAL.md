@@ -49,7 +49,7 @@ Never include a token, key or session grant in the reference.
 The recorded live run and lease only show what a worker last wrote. A
 crashed worker leaves both behind until the lease expires. Before it offers
 the terminal, and again on each attachment and input, the inspector asks
-`GET /v1/boards/{board}/threads/{thread}/live-run`. Board then probes the
+`GET /v1alpha1/boards/{board}/threads/{thread}/live-run`. Board then probes the
 worker, and the worker asks its agent for the session's `session/status`.
 The worker replies only when the agent answers `open` within a second. Board
 accepts one reply, from one process, that matches the recorded lease epoch

@@ -216,7 +216,7 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
         .await
         .unwrap();
     let tag = session["sessionTag"].as_str().unwrap();
-    let boards = || http.get(format!("{board}/v1/boards"));
+    let boards = || http.get(format!("{board}/v1alpha1/boards"));
     let list = || boards().bearer_auth(&jwt).header("Board-Session", tag);
     assert_eq!(
         http.get(format!("{board}/board")).send().await.unwrap().status(),

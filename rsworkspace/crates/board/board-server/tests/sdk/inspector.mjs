@@ -115,7 +115,7 @@ async function verify() {
     await match.waitFor();
     assert.equal(await labelFilters.inputValue(), "state=blocked|ready\nreview=done");
 
-    const listUrl = new URL("/v1/boards/" + process.env.BOARD_ID + "/threads", process.env.BOARD_ENDPOINT);
+    const listUrl = new URL("/v1alpha1/boards/" + process.env.BOARD_ID + "/threads", process.env.BOARD_ENDPOINT);
     listUrl.search = new URLSearchParams({label: "Kind=runbook", limit: "1"});
     const limited = await fetch(listUrl, {headers: {Authorization: "Bearer " + process.env.BOARD_TOKEN}});
     assert.equal(limited.status, 200);
@@ -176,7 +176,7 @@ async function verify() {
     await coffeeReaction.waitFor({state: "detached"});
 
     const threadId = new URL(permalink).searchParams.get("thread");
-    const threadUrl = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID +
+    const threadUrl = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID +
       "/threads/" + threadId;
     const headers = {Authorization: "Bearer " + process.env.BOARD_OBSERVER_TOKEN};
     const writeAsOwner = action => fetch(threadUrl + "/messages:write", {
@@ -306,7 +306,7 @@ async function verify() {
     await page.getByRole("status").getByText("message revision differs from the requested revision", {exact: true}).waitFor();
     assert.equal(await rootEditor.inputValue(), "Conflicting local draft.");
 
-    const boardUrl = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID;
+    const boardUrl = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID;
     const ownerJson = {Authorization: "Bearer " + process.env.BOARD_TOKEN, "Content-Type": "application/json"};
     const privateGrant = await fetch(boardUrl + ":mutate", {
       method: "POST",

@@ -128,7 +128,7 @@ impl Fixture {
             mount,
             http: Client::new(),
         };
-        let mutate = format!("{origin}/v1/boards/{}:mutate", fixture.board);
+        let mutate = format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board);
         for body in [
             json!({"createName":"Workflow schema creators"}),
             json!({"grant":{"id":"workflow-manager","pattern":"*","grantee":{"workload":SUBJECT},"permissions":["PERMISSION_READ","PERMISSION_MANAGE"]}}),

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use board_client::BoardClient;
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::Store;
 use board_runtime::access::Caller;

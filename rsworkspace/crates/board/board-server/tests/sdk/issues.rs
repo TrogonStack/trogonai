@@ -30,7 +30,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
             ..Default::default()
         })
         .await?;
-    let base = format!("{endpoint}/v1/boards/{board}/issues");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}/issues");
     let http = reqwest::Client::new();
     let request = json!({"channel":"triage","title":"Investigate cold starts","body":"The initial handshake times out.","labels":["network","bug"],"assignees":["owner"],"issueType":"Bug","milestone":"v2","fields":{"Priority":{"singleSelect":"High"}}});
     let create = || {
@@ -319,8 +319,8 @@ async fn collaboration_workflow(
     board: &str,
     thread: &str,
 ) -> anyhow::Result<()> {
-    let mutate = format!("{}/v1/boards/{board}:mutate", base);
-    let api = format!("{base}/v1/boards/{board}/issues/1");
+    let mutate = format!("{}/v1alpha1/boards/{board}:mutate", base);
+    let api = format!("{base}/v1alpha1/boards/{board}/issues/1");
     let client = |verb, path: &str, token: &str| http.request(verb, format!("{api}/{path}")).bearer_auth(token);
     let subscribe = |token: &str, subscribed| {
         client(reqwest::Method::PUT, "subscription", token).json(&json!({"subscribed":subscribed}))
@@ -340,9 +340,11 @@ async fn collaboration_workflow(
     let initial = notify().send().await?.error_for_status()?.json::<Value>().await?;
     assert!(initial["events"].as_array().is_none_or(Vec::is_empty));
     let reply = |token: &str, markdown: &str| {
-        http.post(format!("{base}/v1/boards/{board}/threads/{thread}/messages:write"))
-            .bearer_auth(token)
-            .json(&json!({"reply":{"content":{"markdown":markdown}}}))
+        http.post(format!(
+            "{base}/v1alpha1/boards/{board}/threads/{thread}/messages:write"
+        ))
+        .bearer_auth(token)
+        .json(&json!({"reply":{"content":{"markdown":markdown}}}))
     };
     let posted = reply(reader, "Proposed follow-up")
         .send()
@@ -505,7 +507,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    http.put(format!("{endpoint}/v1/boards/{a}/issue-forms/report"))
+    http.put(format!("{endpoint}/v1alpha1/boards/{a}/issue-forms/report"))
         .bearer_auth(&auth.owner)
         .json(
             &serde_json::json!({"form":{"name":"Report","channel":"dev","defaultTitle":"Move across boards",
@@ -523,7 +525,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         )?)
         .await?
         .into_owned();
-    let path = format!("{endpoint}/v1/boards/{a}/issues/1");
+    let path = format!("{endpoint}/v1alpha1/boards/{a}/issues/1");
     let upload = api::CreateIssueArtifactRequest {
         board_id: a.clone(),
         issue_id: made.id.clone(),
@@ -590,7 +592,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     assert_eq!(moved.destination.as_option().unwrap().issue_id, made.id);
     let response = http.get(&path).bearer_auth(&auth.owner).send().await?;
     assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(response.headers()["location"], format!("/v1/boards/{b}/issues/1"));
+    assert_eq!(response.headers()["location"], format!("/v1alpha1/boards/{b}/issues/1"));
     let denied = http.get(&path).bearer_auth(&auth.observer).send().await?;
     assert_eq!(denied.status(), reqwest::StatusCode::NOT_FOUND);
     assert!(denied.headers().get("location").is_none());
@@ -661,7 +663,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         ErrorCode::NotFound
     );
     let metadata = http
-        .get(format!("{endpoint}/v1/boards/{b}/issues/1"))
+        .get(format!("{endpoint}/v1alpha1/boards/{b}/issues/1"))
         .bearer_auth(&auth.observer)
         .send()
         .await?
@@ -670,7 +672,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         .await?;
     assert!(!metadata.contains(&a));
     assert!(metadata.contains("report.txt"));
-    let download = format!("{endpoint}/v1/boards/{b}/issues/1/attachments/1/download");
+    let download = format!("{endpoint}/v1alpha1/boards/{b}/issues/1/attachments/1/download");
     assert_eq!(
         http.get(&download)
             .bearer_auth(&auth.observer)
@@ -712,7 +714,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
         sdk.get_artifact_media(media(&b)).await.unwrap_err().code,
         ErrorCode::NotFound
     );
-    let base = format!("{endpoint}/v1/boards/{b}");
+    let base = format!("{endpoint}/v1alpha1/boards/{b}");
     let current = format!("{base}/issues/1");
     let as_owner = |url: String| http.get(url).bearer_auth(&auth.owner);
     let create = |url: String, value: serde_json::Value| http.post(url).bearer_auth(&auth.owner).json(&value);

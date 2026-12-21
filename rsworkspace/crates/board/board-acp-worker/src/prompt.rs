@@ -3,7 +3,7 @@ mod tests;
 
 use std::fmt::Write as _;
 
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 
 /// The prompt for a claimed task: its thread, oldest message first, and how
 /// the answer will be used.

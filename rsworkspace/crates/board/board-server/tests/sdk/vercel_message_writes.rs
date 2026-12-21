@@ -30,7 +30,7 @@ async fn vercel_message_writes_guard_the_content_revision_and_reply_target() -> 
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let http = Client::new();
-    let board_url = format!("{endpoint}/v1/boards/{board}");
+    let board_url = format!("{endpoint}/v1alpha1/boards/{board}");
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     native
         .mutate_board(api::MutateBoardRequest {

@@ -6,7 +6,7 @@ const { chromium } = await loadPlaywright();
 async function verify() {
   const endpoint = process.env.BOARD_ENDPOINT;
   const board = process.env.BOARD_ID;
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const headers = {Authorization: "Bearer " + process.env.BOARD_TOKEN, "Content-Type": "application/json"};
   const rootResponse = await fetch(base + "/messages:write", {
     method: "POST", headers,

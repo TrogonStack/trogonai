@@ -15,7 +15,7 @@ export function inbox(request, openIssue) {
 
   async function api(path, method = "GET", data) {
     const active = generation;
-    const result = await request("/v1/boards/" + encodeURIComponent(board) + path, method, data);
+    const result = await request("/v1alpha1/boards/" + encodeURIComponent(board) + path, method, data);
     if (active !== generation) throw new DOMException("Inbox closed", "AbortError");
     return result;
   }

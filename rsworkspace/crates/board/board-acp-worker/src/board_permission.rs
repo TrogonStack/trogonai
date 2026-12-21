@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use agent_client_protocol::v1::schema::PermissionOptionKind;
 use board_client::BoardClient;
-use board_client::trogonai::board::v1::{self as api, change_task_request::Action};
+use board_client::trogonai::board::v1alpha1::{self as api, change_task_request::Action};
 use connectrpc::ErrorCode;
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, timeout, timeout_at};

@@ -293,7 +293,7 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
         filed
             .data
             .body
-            .contains(&format!("/v1/boards/{BOARD}/issues/{}/artifacts/1", visible.id))
+            .contains(&format!("/v1alpha1/boards/{BOARD}/issues/{}/artifacts/1", visible.id))
     );
     assert!(!filed.data.body.contains("https://example.org"));
 }

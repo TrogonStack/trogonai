@@ -25,7 +25,7 @@ use board_acp_worker::{
     Turn, run_one,
 };
 use board_client::tasks::{self, RunTarget};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use buffa::Message;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::jetstream::NatsJetStreamClient;

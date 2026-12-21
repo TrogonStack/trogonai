@@ -30,7 +30,7 @@ async fn vercel_message_metadata_uses_actor_scoped_receipts_and_atomic_labels() 
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let http = Client::new();
-    let mutate = format!("{endpoint}/v1/boards/{board}:mutate");
+    let mutate = format!("{endpoint}/v1alpha1/boards/{board}:mutate");
     response(
         http.post(&mutate)
             .bearer_auth(&auth.owner)

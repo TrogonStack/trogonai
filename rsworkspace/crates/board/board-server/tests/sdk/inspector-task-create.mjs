@@ -3,7 +3,7 @@ import { signIn } from "./session.mjs";
 
 export default async function createInspectorTasks(browser) {
   const endpoint = process.env.BOARD_ENDPOINT;
-  const boardUrl = endpoint + "/v1/boards/" + process.env.BOARD_ID;
+  const boardUrl = endpoint + "/v1alpha1/boards/" + process.env.BOARD_ID;
   const headers = {Authorization: "Bearer " + process.env.BOARD_TOKEN, "Content-Type": "application/json"};
   const prerequisiteResponse = await fetch(boardUrl + "/tasks:change", {
     method: "POST", headers,

@@ -30,7 +30,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
         .await?;
 
     let http = Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let grant = |id: &str, permissions: &[&str]| {
         http.post(format!("{base}:mutate"))
             .bearer_auth(&auth.owner)

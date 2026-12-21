@@ -181,7 +181,7 @@ async function readFieldDefinitions(channel) {
   };
   const [board, tenant] = await Promise.all([
     readable(api("/metadata?kind=METADATA_KIND_FIELD")),
-    readable(request("/v1/issue-definitions?" + query)),
+    readable(request("/v1alpha1/issue-definitions?" + query)),
   ]);
   return {board:board.filter(d => d.multiSelectField),tenant:tenant.filter(d => d.field?.multiSelect)};
 }
@@ -278,7 +278,7 @@ on("#pinView","click",async () => {
 });
 async function connectBoard(board) {
   const form = $("#credentials");
-  const base = "/v1/boards/" + encodeURIComponent(board);
+  const base = "/v1alpha1/boards/" + encodeURIComponent(board);
   const repo = await request(base);
   if (session?.board !== board) openInbox.reset();
   session = {base, board};
@@ -346,7 +346,7 @@ on("#issueForm select[name=issueStatus]","change", async () => {
 async function readableSharedFields(channel) {
   const query = new URLSearchParams({boardId:session.board});
   if (channel) query.set("channel",channel);
-  try { return (await request("/v1/issue-definitions?" + query)).entries || []; }
+  try { return (await request("/v1alpha1/issue-definitions?" + query)).entries || []; }
   catch (error) { if (error.status === 403) return []; throw error; }
 }
 let readComposerFields = () => ({}), composerGeneration = 0, composerCatalog;
@@ -559,7 +559,7 @@ async function openIssue(id, revealArtifact, revealVersion, revealComment) {
     form.after(fields);
   }
   fields.replaceChildren();
-  const definitions = request("/v1/issue-definitions?" + new URLSearchParams({boardId, channel:issue.channel}));
+  const definitions = request("/v1alpha1/issue-definitions?" + new URLSearchParams({boardId, channel:issue.channel}));
   const hierarchy = mountHierarchy($("#hierarchy"), boardId, issueId,
     (path) => request(path),
     async (target) => {

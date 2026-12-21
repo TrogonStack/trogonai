@@ -31,7 +31,7 @@ async fn general_message_reactions_are_normalized_authorized_and_replayable() ->
         .await?;
 
     let http = Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let root = http
         .post(format!("{base}/messages:write"))
         .bearer_auth(&auth.owner)

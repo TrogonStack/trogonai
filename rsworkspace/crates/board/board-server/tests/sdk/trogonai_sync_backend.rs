@@ -28,7 +28,7 @@ impl NativeMount {
         Ok(Self {
             server: tokio::spawn(async move { axum::serve(listener, router).await }),
             url,
-            mutate: format!("{endpoint}/v1/boards/{board}:mutate"),
+            mutate: format!("{endpoint}/v1alpha1/boards/{board}:mutate"),
         })
     }
 }

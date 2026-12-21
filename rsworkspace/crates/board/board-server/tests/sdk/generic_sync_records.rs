@@ -46,7 +46,7 @@ impl Connector {
     async fn from_fixture(fixture: Fixture) -> anyhow::Result<Self> {
         let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
         let connector = Self {
-            mutate_url: format!("{origin}/v1/boards/{}:mutate", fixture.board),
+            mutate_url: format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board),
             token: fixture.auth.machine_credential(),
             fixture,
             http: Client::new(),

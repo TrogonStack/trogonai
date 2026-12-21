@@ -7,7 +7,7 @@ export default async function verifyInbox(page) {
   const board = suiteBoard.slice(0, -1) + (suiteBoard.endsWith("a") ? "b" : "a");
   const owner = {authorization:"Bearer " + process.env.BOARD_TOKEN, "content-type":"application/json"};
   const reader = {authorization:"Bearer " + process.env.BOARD_TEST_READER, "content-type":"application/json"};
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const send = async (path, method, body, headers = owner) => {
     const response = await page.request.fetch(base + path, {method, headers, data:body});
     assert.ok(response.ok(), path + " returned " + response.status());
@@ -54,7 +54,7 @@ export default async function verifyInbox(page) {
   const fresh = await openInbox(second);
   await fresh.getByRole("button", {name:/Private inbox scenario/}).waitFor();
   await send(":mutate", "POST", {revokeGrantId:"inbox-browser-observer"});
-  await second.route("**/v1/boards/" + board + "/inbox", route =>
+  await second.route("**/v1alpha1/boards/" + board + "/inbox", route =>
     route.fulfill({status:503, json:{message:"Inbox unavailable"}}), {times:1});
   await fresh.getByRole("button", {name:"Refresh", exact:true}).click();
   await fresh.getByText("Inbox unavailable", {exact:true}).waitFor();

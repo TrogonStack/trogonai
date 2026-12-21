@@ -83,7 +83,7 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
         .await?;
 
     reqwest::Client::new()
-        .post(format!("{endpoint}/v1/boards/{board}:mutate"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
         .bearer_auth(&auth.owner)
         .json(&serde_json::json!({"grant": {
             "id": "inspector-reactor",

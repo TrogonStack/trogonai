@@ -150,8 +150,18 @@ async fn list_boards_returns_only_boards_the_caller_can_read_over_rpc_and_rest()
         "reading one channel is enough to see the board"
     );
 
-    let rest: Value = reqwest::Client::new()
-        .get(format!("{endpoint}/v1/boards"))
+    let http = reqwest::Client::new();
+    for retired in [
+        http.get(format!("{endpoint}/v1/boards")),
+        http.post(format!("{endpoint}/trogonai.board.v1.BoardService/ListBoards"))
+            .json(&serde_json::json!({})),
+    ] {
+        let response = retired.bearer_auth(&auth.observer).send().await?;
+        assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+    }
+
+    let rest: Value = http
+        .get(format!("{endpoint}/v1alpha1/boards"))
         .bearer_auth(&auth.observer)
         .send()
         .await?

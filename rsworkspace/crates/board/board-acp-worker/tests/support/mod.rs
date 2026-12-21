@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use board_acp_worker::WorkerSettings;
 use board_client::tasks::create_plan;
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand};

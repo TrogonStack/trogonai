@@ -197,7 +197,7 @@ async fn board_project_rest_archives_one_plan_without_changing_another() -> anyh
     let fixture = Fixture::start().await?;
     let owner = fixture.owner()?;
     let http = reqwest::Client::new();
-    let path = format!("{}/v1/boards/{}/projects", fixture.endpoint, fixture.home);
+    let path = format!("{}/v1alpha1/boards/{}/projects", fixture.endpoint, fixture.home);
     let mut projects = Vec::new();
     for name in ["Billing reliability", "Quarterly delivery"] {
         let project = owner

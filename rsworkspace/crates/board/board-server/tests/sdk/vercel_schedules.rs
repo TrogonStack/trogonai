@@ -466,7 +466,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
             .await?;
     }
 
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let http = reqwest::Client::new();
     let root: Value = http
         .post(format!("{base}/messages:write"))

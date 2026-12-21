@@ -6,7 +6,7 @@ use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use axum::{extract::Request, middleware::Next, response::IntoResponse};
 use board_acp_worker::{BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionResponder};
 use board_client::tasks::{self, RunTarget};
-use board_client::trogonai::board::v1::{ChangeTaskRequest, change_task_request::Action};
+use board_client::trogonai::board::v1alpha1::{ChangeTaskRequest, change_task_request::Action};
 use buffa::Message;
 use tokio::sync::Notify;
 

@@ -5,7 +5,7 @@
 // nests deeper than the default limit.
 #![recursion_limit = "256"]
 use axum::response::IntoResponse;
-use board_client::trogonai::board::v1::BoardServiceExt;
+use board_client::trogonai::board::v1alpha1::BoardServiceExt;
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
@@ -224,11 +224,11 @@ impl Gateway {
                 axum::routing::get(async || axum::response::Html(include_str!("../web/inspector.html"))),
             )
             .route(
-                "/v1/boards/{board}/threads/{thread}/external",
+                "/v1alpha1/boards/{board}/threads/{thread}/external",
                 axum::routing::get(crate::inspector_sync::read),
             )
             .route(
-                "/v1/boards/{board}/threads/{thread}/live-run",
+                "/v1alpha1/boards/{board}/threads/{thread}/live-run",
                 axum::routing::get(crate::live_run_probe::read),
             )
             .route(
@@ -415,10 +415,10 @@ impl Gateway {
                 }),
             )
             .route(
-                "/v1/boards/{board}/issues/{issue}/attachments/{number}/download",
+                "/v1alpha1/boards/{board}/issues/{issue}/attachments/{number}/download",
                 axum::routing::get(transport::download_attachment),
             )
-            .route("/v1/{*rest}", axum::routing::any(transport::rest))
+            .route("/v1alpha1/{*rest}", axum::routing::any(transport::rest))
             .with_state(gateway)
             .fallback_service(rpc.into_axum_service())
     }

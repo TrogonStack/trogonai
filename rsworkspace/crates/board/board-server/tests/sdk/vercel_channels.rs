@@ -72,7 +72,7 @@ async fn vercel_channel_creation_is_idempotent_and_requires_read_and_post() -> a
         .await?;
     assert_eq!(listed["channels"], json!([channel]));
 
-    http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+    http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
         .bearer_auth(&auth.owner)
         .json(&json!({
             "grant": {
@@ -89,7 +89,7 @@ async fn vercel_channel_creation_is_idempotent_and_requires_read_and_post() -> a
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let denied_new = request(&auth.observer, json!({"path":"ops/hidden"})).await?;
     assert_eq!(denied_new.status(), StatusCode::FORBIDDEN);
-    http.post(format!("{endpoint}/v1/boards/{board}:mutate"))
+    http.post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
         .bearer_auth(&auth.owner)
         .json(&json!({
             "grant": {

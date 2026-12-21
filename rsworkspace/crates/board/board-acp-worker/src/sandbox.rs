@@ -43,7 +43,7 @@ use agent_client_protocol::ErrorCode;
 use anyhow::{Context, Result, bail};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use opentelemetry::metrics::Meter;
 use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpStream;

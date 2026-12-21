@@ -118,7 +118,7 @@ impl TaskClient {
         &self,
         session: &str,
         cwd: &std::path::Path,
-    ) -> tokio::sync::watch::Receiver<board_client::trogonai::board::v1::TaskLiveRun> {
+    ) -> tokio::sync::watch::Receiver<board_client::trogonai::board::v1alpha1::TaskLiveRun> {
         let name = self.agent_name.get().map_or("ACP agent", String::as_str);
         let (run, updates) = LiveRun::start(session, cwd, name, self.sandbox_lease.clone());
         *self.live_run.lock().unwrap_or_else(PoisonError::into_inner) = Some(run);

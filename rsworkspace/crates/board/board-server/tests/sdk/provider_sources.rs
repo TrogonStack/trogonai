@@ -118,7 +118,7 @@ impl Fixture {
             server: server.abort_handle(),
             auth,
             http: Client::new(),
-            native: format!("{origin}/v1/boards/{board}:mutate"),
+            native: format!("{origin}/v1alpha1/boards/{board}:mutate"),
             mount,
         };
         fixture.mutate(json!({"createName":"Provider source access"})).await?;

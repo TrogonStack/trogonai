@@ -5,7 +5,7 @@ export default async function verifyDeletion(browser) {
   const reader = await browser.newPage();
   const manager = await browser.newPage();
   const endpoint = process.env.BOARD_ENDPOINT, board = process.env.BOARD_ID;
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const owner = {Authorization:"Bearer " + process.env.BOARD_TOKEN};
   const limited = {Authorization:"Bearer " + process.env.BOARD_TEST_READER};
   async function mutate(data) {

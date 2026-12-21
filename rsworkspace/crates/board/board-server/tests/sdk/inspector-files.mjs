@@ -84,7 +84,7 @@ async function verify() {
     await article.getByRole("button", {name: "Download unsafe.html", exact: true}).waitFor();
     assert.equal(await article.locator("img, video, iframe, object, embed").count(), 2);
     assert.equal(await owner.locator("#messages > article.message").count(), 1);
-    const threadList = await fetch(new URL("/v1/boards/" + board + "/threads?channel=media", endpoint), {
+    const threadList = await fetch(new URL("/v1alpha1/boards/" + board + "/threads?channel=media", endpoint), {
       headers: {Authorization: "Bearer " + token},
     });
     assert.equal(threadList.status, 200);
@@ -133,7 +133,7 @@ async function verify() {
     assert.ok(!new URL(fetched.url()).search, "attachment URL contains no credentials");
     const anonymous = await fetch(fetched.url());
     assert.ok([401, 403, 404].includes(anonymous.status), "an anonymous download cannot read attachment bytes");
-    const privateChannel = await fetch(new URL("/v1/boards/" + board + ":mutate", endpoint), {
+    const privateChannel = await fetch(new URL("/v1alpha1/boards/" + board + ":mutate", endpoint), {
       method: "POST",
       headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
       body: JSON.stringify({grant: {

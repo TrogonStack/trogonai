@@ -20,7 +20,7 @@ use http::{HeaderMap, HeaderValue, Uri, header};
 use std::sync::Arc;
 use trogon_std::post_quantum_preferred_provider;
 
-pub type BoardClient = trogonai::board::v1::BoardServiceClient<HttpClient>;
+pub type BoardClient = trogonai::board::v1alpha1::BoardServiceClient<HttpClient>;
 
 fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
@@ -104,10 +104,10 @@ pub async fn as_handle(
     parent: &BoardClient,
     board_id: &str,
     profile: &str,
-    can: &[trogonai::board::v1::Permission],
+    can: &[trogonai::board::v1alpha1::Permission],
     ttl_seconds: u32,
 ) -> Result<BoardClient> {
-    let request = trogonai::board::v1::NarrowHandleRequest {
+    let request = trogonai::board::v1alpha1::NarrowHandleRequest {
         board_id: board_id.into(),
         profile: profile.into(),
         can: can.iter().copied().map(Into::into).collect(),

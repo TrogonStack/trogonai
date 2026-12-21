@@ -83,7 +83,7 @@ impl Native {
             server: server.abort_handle(),
             auth,
             http: Client::new(),
-            board_url: format!("{endpoint}/v1/boards/{board}"),
+            board_url: format!("{endpoint}/v1alpha1/boards/{board}"),
         };
         native
             .mutate(

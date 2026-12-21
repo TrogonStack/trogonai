@@ -7,7 +7,7 @@ async function verify() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BOARD_TEST_CHROMIUM});
   try {
     const endpoint = process.env.BOARD_ENDPOINT;
-    const board = "/v1/boards/" + process.env.BOARD_ID;
+    const board = "/v1alpha1/boards/" + process.env.BOARD_ID;
     const send = (path, action, token = process.env.BOARD_TOKEN) => fetch(endpoint + board + path, {
       method: "POST",
       headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json"},

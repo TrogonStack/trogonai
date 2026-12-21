@@ -30,7 +30,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
     owner.mutate_board(serde_json::from_value(json!({"boardId":board,"grant":{"id":"shared-owner","pattern":"shared","grantee":{"person":"owner"},"permissions":["PERMISSION_READ","PERMISSION_POST","PERMISSION_LABEL","PERMISSION_MANAGE"]}}))?).await.context("grant owner shared channel management")?;
     owner.mutate_board(serde_json::from_value(json!({"boardId":board,"grant":{"id":"reader","pattern":"shared","grantee":{"person":"observer"},"permissions":["PERMISSION_READ","PERMISSION_POST"]}}))?).await?;
     let http = reqwest::Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let mut posted = Vec::new();
     for (channel, title, labels) in [
         ("shared", "One", vec!["bug", "rust"]),

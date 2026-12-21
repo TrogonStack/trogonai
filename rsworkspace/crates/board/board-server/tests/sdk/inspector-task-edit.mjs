@@ -3,7 +3,7 @@ import { signIn } from "./session.mjs";
 
 export default async function editInspectorTasks(browser) {
   const endpoint = process.env.BOARD_ENDPOINT;
-  const base = endpoint + "/v1/boards/" + process.env.BOARD_ID;
+  const base = endpoint + "/v1alpha1/boards/" + process.env.BOARD_ID;
   const ownerHeaders = {Authorization: "Bearer " + process.env.BOARD_TOKEN, "Content-Type": "application/json"};
   async function request(path, data) {
     const response = await fetch(base + path, {method: data ? "POST" : "GET", headers: ownerHeaders, body: data && JSON.stringify(data)});

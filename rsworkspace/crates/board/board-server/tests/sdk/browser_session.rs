@@ -31,7 +31,7 @@ async fn a_browser_session_cannot_issue_a_handle() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let response = Client::new()
         .post(format!(
-            "{}/v1/boards/{}/handles:narrow",
+            "{}/v1alpha1/boards/{}/handles:narrow",
             native_origin(&fixture)?,
             fixture.board
         ))
@@ -46,7 +46,7 @@ async fn a_browser_session_cannot_issue_a_handle() -> anyhow::Result<()> {
 #[tokio::test]
 async fn a_page_acting_for_a_replaced_session_is_refused() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
-    let url = format!("{}/v1/boards/{}", native_origin(&fixture)?, fixture.board);
+    let url = format!("{}/v1alpha1/boards/{}", native_origin(&fixture)?, fixture.board);
     let read = |tag: Option<String>| {
         let request = Client::new()
             .get(&url)
@@ -102,43 +102,43 @@ async fn every_cookie_route_refuses_a_page_acting_for_a_replaced_session() -> an
         (
             "REST read",
             reqwest::Method::GET,
-            format!("{origin}/v1/boards/{board}"),
+            format!("{origin}/v1alpha1/boards/{board}"),
             json!(null),
         ),
         (
             "REST mutation",
             reqwest::Method::POST,
-            format!("{origin}/v1/boards/{board}:mutate"),
+            format!("{origin}/v1alpha1/boards/{board}:mutate"),
             json!({"createName": "Renamed"}),
         ),
         (
             "REST stream",
             reqwest::Method::POST,
-            format!("{origin}/v1/boards/{board}/events:tail"),
+            format!("{origin}/v1alpha1/boards/{board}/events:tail"),
             json!({"filter": {}}),
         ),
         (
             "attachment download",
             reqwest::Method::GET,
-            format!("{origin}/v1/boards/{board}/attachments/none"),
+            format!("{origin}/v1alpha1/boards/{board}/attachments/none"),
             json!(null),
         ),
         (
             "attachment upload",
             reqwest::Method::POST,
-            format!("{origin}/v1/boards/{board}/attachments"),
+            format!("{origin}/v1alpha1/boards/{board}/attachments"),
             json!(null),
         ),
         (
             "inspector sync read",
             reqwest::Method::GET,
-            format!("{origin}/v1/boards/{board}/threads/none/external"),
+            format!("{origin}/v1alpha1/boards/{board}/threads/none/external"),
             json!(null),
         ),
         (
             "Connect RPC",
             reqwest::Method::POST,
-            format!("{origin}/trogonai.board.v1.BoardService/GetBoard"),
+            format!("{origin}/trogonai.board.v1alpha1.BoardService/GetBoard"),
             json!({"boardId": board}),
         ),
         (

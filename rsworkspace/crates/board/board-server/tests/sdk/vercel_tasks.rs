@@ -1212,7 +1212,7 @@ async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<
 async fn supervised_task() -> anyhow::Result<(vercel_schemas_tests::Fixture, reqwest::RequestBuilder)> {
     let fixture = vercel_schemas_tests::Fixture::start_supervised().await?;
     let http = reqwest::Client::new();
-    let base = format!("{}/v1/boards/{}", fixture.endpoint, fixture.board);
+    let base = format!("{}/v1alpha1/boards/{}", fixture.endpoint, fixture.board);
     let created: Value = http
         .post(format!("{base}/tasks:change"))
         .bearer_auth(&fixture.auth.owner)

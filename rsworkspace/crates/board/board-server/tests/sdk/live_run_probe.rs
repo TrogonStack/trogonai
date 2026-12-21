@@ -160,7 +160,7 @@ async fn ready_task(
         })
         .await?;
     let http = Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let created: Value = http
         .post(format!("{base}/tasks:change"))
         .bearer_auth(&auth.owner)

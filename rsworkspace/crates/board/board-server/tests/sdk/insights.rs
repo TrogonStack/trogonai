@@ -152,7 +152,10 @@ async fn insights_are_available_through_sdk_and_rest_with_permission_filtering()
     assert!(visible.issues.iter().all(|issue| issue.title != "Private completion"));
 
     let rest: Value = reqwest::Client::new()
-        .get(format!("{}/v1/boards/{}/insights", fixture.endpoint, fixture.board))
+        .get(format!(
+            "{}/v1alpha1/boards/{}/insights",
+            fixture.endpoint, fixture.board
+        ))
         .query(&[("startDate", "2020-01-01"), ("endDate", "2999-01-01")])
         .bearer_auth(&fixture.auth.owner)
         .send()

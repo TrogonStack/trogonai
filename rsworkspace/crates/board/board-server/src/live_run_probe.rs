@@ -21,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use board_client::live_probe::{ProbeReply, ProbeRequest, probe_subject};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use connectrpc::RequestContext;
 use futures_util::StreamExt;
 use http::{HeaderMap, header::CACHE_CONTROL};
@@ -273,7 +273,7 @@ async fn verify(gateway: &Gateway, board: &str, thread: &str, headers: HeaderMap
     Ok(settle(&before, after.as_ref(), &nonce, &replies, now))
 }
 
-/// `GET /v1/boards/{board}/threads/{thread}/live-run`: probe the task's
+/// `GET /v1alpha1/boards/{board}/threads/{thread}/live-run`: probe the task's
 /// worker now. Readers of the thread may ask; the answer never carries more
 /// than the thread's recorded live run already shows, plus an opaque
 /// process identity.

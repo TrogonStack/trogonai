@@ -7,7 +7,7 @@ const { chromium } = await loadPlaywright();
 async function verify() {
   const endpoint = process.env.BOARD_ENDPOINT;
   const board = process.env.BOARD_ID;
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const ownerToken = process.env.BOARD_TOKEN;
   const observerToken = process.env.BOARD_OBSERVER_TOKEN;
 
