@@ -24,12 +24,12 @@ const KINDS = [
 
 type Kind = (typeof KINDS)[number][0];
 
-const VALUE_NAMES: Partial<Record<Kind, string>> = {
-  addLabel: 'label',
-  removeLabel: 'label',
-  addAssignee: 'assignee',
-  removeAssignee: 'assignee',
-  milestone: 'milestone',
+const BLANK_VALUE: Partial<Record<Kind, string>> = {
+  addLabel: 'Enter a label.',
+  removeLabel: 'Enter a label.',
+  addAssignee: 'Enter an assignee.',
+  removeAssignee: 'Enter an assignee.',
+  milestone: 'Enter a milestone.',
 };
 
 export function BulkBar({
@@ -57,8 +57,8 @@ export function BulkBar({
   if (selected.length === 0 && !apply.data) return null;
 
   const run = () => {
-    const missing = VALUE_NAMES[kind];
-    if (missing && !value.trim()) return setInvalid(`Enter a ${missing}.`);
+    const blank = BLANK_VALUE[kind];
+    if (blank && !value.trim()) return setInvalid(blank);
     if (kind === 'sharedFields' && typeChange === 'keep' && !fields.some((field) => applied[field.id]))
       return setInvalid('Choose a shared type or field to apply.');
     setInvalid('');
@@ -83,7 +83,10 @@ export function BulkBar({
             className="w-44"
             value={kind}
             options={KINDS.map(([id, label]) => ({ value: id, label }))}
-            onChange={setKind}
+            onChange={(next) => {
+              setKind(next);
+              setInvalid('');
+            }}
           />
           {kind === 'status' ? (
             <NativeSelect
@@ -94,16 +97,29 @@ export function BulkBar({
               onChange={setStepId}
             />
           ) : null}
-          {VALUE_NAMES[kind] ? (
+          {BLANK_VALUE[kind] ? (
             <Input
               aria-label="Bulk value"
               className="h-8 w-48"
               value={value}
-              onChange={(event) => setValue(event.target.value)}
+              onChange={(event) => {
+                setValue(event.target.value);
+                setInvalid('');
+              }}
             />
           ) : null}
           <Button type="button" disabled={apply.isPending} onClick={run}>
             Apply to selected
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setInvalid('');
+              onDone();
+            }}
+          >
+            Clear selection
           </Button>
         </div>
       ) : null}
@@ -118,7 +134,10 @@ export function BulkBar({
               { value: 'clear', label: 'Clear shared type' },
               ...types.filter((type) => !type.retired).map((type) => ({ value: type.id, label: type.name })),
             ]}
-            onChange={setTypeChange}
+            onChange={(next) => {
+              setTypeChange(next);
+              setInvalid('');
+            }}
           />
           {fields
             .filter((field) => !field.retired)
@@ -128,7 +147,11 @@ export function BulkBar({
                   type="checkbox"
                   aria-label={`Apply ${field.name}`}
                   checked={Boolean(applied[field.id])}
-                  onChange={(event) => setApplied((current) => ({ ...current, [field.id]: event.target.checked }))}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setApplied((current) => ({ ...current, [field.id]: checked }));
+                    setInvalid('');
+                  }}
                   className="mt-1"
                 />
                 <FieldControl
