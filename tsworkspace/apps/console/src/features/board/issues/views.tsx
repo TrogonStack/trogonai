@@ -43,6 +43,11 @@ export function usePinView(boardId: string) {
         ifRevision: view.revision,
         pinned: !view.pinned,
       }),
+    // The rail follows the answer at once instead of waiting for the list to reload.
+    onSuccess: (changed) =>
+      queryClient.setQueryData<board.IssueView[]>(issueKeys.views(boardId), (views) =>
+        views?.map((view) => (sameView(view, changed) ? changed : view)),
+      ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: issueKeys.views(boardId) }),
   });
 }
@@ -57,6 +62,12 @@ export function useDeleteView(boardId: string) {
   });
 }
 
+export function sameView(a: Pick<board.IssueView, 'scope' | 'viewId'> | undefined, b: typeof a): boolean {
+  return Boolean(a && b && a.scope === b.scope && a.viewId === b.viewId);
+}
+
+const scopeName = (view: board.IssueView) => (view.scope === 'shared' ? 'Shared' : 'Personal');
+
 const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -68,12 +79,12 @@ const initials = (name: string) =>
 export function ViewsSidebar({
   boardId,
   views,
-  activeId,
+  active,
   onSelect,
 }: {
   boardId: string;
   views: readonly board.IssueView[];
-  activeId: string;
+  active: board.IssueView | undefined;
   onSelect: (view: board.IssueView | undefined) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -86,14 +97,22 @@ export function ViewsSidebar({
     <li key={`${view.scope}:${view.viewId}`} className="flex items-center gap-1">
       <Button
         type="button"
-        variant={activeId === view.viewId ? 'secondary' : 'ghost'}
+        variant={sameView(active, view) ? 'secondary' : 'ghost'}
         size="sm"
         className="min-w-0 flex-1 justify-start"
-        aria-label={collapsed ? view.name : undefined}
-        aria-pressed={activeId === view.viewId}
+        aria-label={view.name}
+        title={`${scopeName(view)} view`}
+        aria-pressed={sameView(active, view)}
         onClick={() => onSelect(view)}
       >
-        {collapsed ? initials(view.name) : view.name}
+        {collapsed ? (
+          initials(view.name)
+        ) : (
+          <>
+            <span className="truncate">{view.name}</span>
+            <span className="text-muted-foreground text-[11px] font-normal">{scopeName(view)}</span>
+          </>
+        )}
       </Button>
       {collapsed ? null : (
         <>
@@ -139,10 +158,10 @@ export function ViewsSidebar({
         <li>
           <Button
             type="button"
-            variant={activeId === '' ? 'secondary' : 'ghost'}
+            variant={active ? 'ghost' : 'secondary'}
             size="sm"
             className="w-full justify-start"
-            aria-pressed={activeId === ''}
+            aria-pressed={!active}
             aria-label={collapsed ? 'All issues' : undefined}
             onClick={() => onSelect(undefined)}
           >
@@ -150,7 +169,8 @@ export function ViewsSidebar({
           </Button>
         </li>
         {pinned.map(item)}
-        {other.map(item)}
+        {/* The collapsed rail keeps only the pinned shortcuts. */}
+        {collapsed ? null : other.map(item)}
       </ul>
       {pin.error || remove.error ? <FaultAlert error={pin.error ?? remove.error} /> : null}
       <ConfirmDialog
@@ -161,7 +181,7 @@ export function ViewsSidebar({
         description={`Delete ${pending?.name ?? ''}? This cannot be undone.`}
         confirmLabel="Delete view"
         onConfirm={() => {
-          if (pending) remove.mutate(pending, { onSuccess: () => activeId === pending.viewId && onSelect(undefined) });
+          if (pending) remove.mutate(pending, { onSuccess: () => sameView(active, pending) && onSelect(undefined) });
           setPending(undefined);
         }}
       />
@@ -173,6 +193,7 @@ export function SaveViewDialog({
   boardId,
   open,
   onOpenChange,
+  view,
   query,
   layout,
   options,
@@ -181,62 +202,102 @@ export function SaveViewDialog({
   boardId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The active view; saving edits it in place at its revision instead of creating a new one. */
+  view: board.IssueView | undefined;
   query: string;
   layout: 'board' | 'list';
   options: ViewOptions;
   onSaved: (view: board.IssueView) => void;
 }) {
-  const [name, setName] = useState('');
-  const [scope, setScope] = useState<'personal' | 'shared'>('personal');
-  const save = useSaveView(boardId);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Save view</DialogTitle>
-          <DialogDescription>Keep this search, layout and card options.</DialogDescription>
+          <DialogDescription>
+            {view
+              ? `Update ${view.name} with this search, layout and card options.`
+              : 'Keep this search, layout and card options.'}
+          </DialogDescription>
         </DialogHeader>
-        <TextField id="view-name" label="View name" value={name} onChange={setName} />
-        <NativeSelect
-          label="View scope"
-          value={scope}
-          options={[
-            { value: 'personal', label: 'Personal' },
-            { value: 'shared', label: 'Shared' },
-          ]}
-          onChange={setScope}
-        />
-        {save.error ? <FaultAlert error={save.error} /> : null}
-        <DialogFooter>
-          <Button
-            type="button"
-            disabled={!name.trim() || save.isPending}
-            onClick={() =>
-              save.mutate(
-                {
-                  scope,
-                  viewId: newId('view'),
-                  name: name.trim(),
-                  query,
-                  layout,
-                  ifRevision: 0n,
-                  presentation: presentationOf(options),
-                },
-                {
-                  onSuccess: (view) => {
-                    setName('');
-                    onSaved(view);
-                    onOpenChange(false);
-                  },
-                },
-              )
-            }
-          >
-            Save view
-          </Button>
-        </DialogFooter>
+        {open ? (
+          <SaveViewForm
+            key={view ? `${view.scope}:${view.viewId}:${view.revision}` : 'new'}
+            boardId={boardId}
+            view={view}
+            query={query}
+            layout={layout}
+            options={options}
+            onSaved={(saved) => {
+              onSaved(saved);
+              onOpenChange(false);
+            }}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function SaveViewForm({
+  boardId,
+  view,
+  query,
+  layout,
+  options,
+  onSaved,
+}: {
+  boardId: string;
+  view: board.IssueView | undefined;
+  query: string;
+  layout: 'board' | 'list';
+  options: ViewOptions;
+  onSaved: (view: board.IssueView) => void;
+}) {
+  const [name, setName] = useState(view?.name ?? '');
+  const [scope, setScope] = useState<'personal' | 'shared'>(view?.scope === 'shared' ? 'shared' : 'personal');
+  const save = useSaveView(boardId);
+  return (
+    <>
+      <TextField id="view-name" label="View name" value={name} onChange={setName} />
+      <NativeSelect
+        label="View scope"
+        value={scope}
+        disabled={Boolean(view)}
+        options={[
+          { value: 'personal', label: 'Personal' },
+          { value: 'shared', label: 'Shared' },
+        ]}
+        onChange={setScope}
+      />
+      {save.error ? <FaultAlert error={save.error} /> : null}
+      <DialogFooter>
+        <Button
+          type="button"
+          disabled={!name.trim() || save.isPending}
+          onClick={() =>
+            save.mutate(
+              {
+                scope: view?.scope ?? scope,
+                viewId: view?.viewId ?? newId('view'),
+                name: name.trim(),
+                query,
+                layout,
+                ifRevision: view?.revision ?? 0n,
+                filter: view?.filter,
+                inbox: view?.inbox,
+                description: view?.description,
+                icon: view?.icon,
+                presentation: presentationOf(options),
+              },
+              { onSuccess: onSaved },
+            )
+          }
+        >
+          Save view
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 

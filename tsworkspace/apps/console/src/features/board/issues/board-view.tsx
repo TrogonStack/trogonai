@@ -40,7 +40,7 @@ import {
   useViewsQuery,
   useWorkflowQuery,
 } from './queries';
-import { SaveViewDialog, ViewOptionsDialog, ViewsSidebar } from './views';
+import { SaveViewDialog, sameView, usePinView, ViewOptionsDialog, ViewsSidebar } from './views';
 
 type Issue = board.Issue;
 
@@ -74,7 +74,10 @@ export function IssuesBoard({
 
   const workflow = useWorkflowQuery(boardId);
   const views = useViewsQuery(boardId);
-  const filter = activeView?.filter;
+  // The listed copy carries the latest revision and pin state of the active view.
+  const currentView = activeView && (views.data?.find((view) => sameView(view, activeView)) ?? activeView);
+  const pinView = usePinView(boardId);
+  const filter = currentView?.filter;
   const board_ = useRepositoryBoardQuery(boardId, query, filter);
   const search = useSearchIssuesQuery(boardId, query, layout === 'list', filter);
   const definitions = useDefinitionsQuery(boardId, '');
@@ -249,17 +252,24 @@ export function IssuesBoard({
         <Button type="button" variant="outline" onClick={() => setSaving(true)}>
           Save view
         </Button>
+        {currentView ? (
+          <Button
+            type="button"
+            variant="outline"
+            aria-pressed={currentView.pinned}
+            disabled={pinView.isPending}
+            onClick={() => pinView.mutate(currentView, { onSuccess: setActiveView })}
+          >
+            {currentView.pinned ? 'Unpin view' : 'Pin view'}
+          </Button>
+        ) : null}
       </form>
       <div className="flex gap-4">
-        <ViewsSidebar
-          boardId={boardId}
-          views={views.data ?? []}
-          activeId={activeView?.viewId ?? ''}
-          onSelect={applyView}
-        />
+        <ViewsSidebar boardId={boardId} views={views.data ?? []} active={currentView} onSelect={applyView} />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <BulkBar boardId={boardId} selected={selectedIssues} steps={steps} onDone={() => setSelected(new Set())} />
           {changeStep.error ? <FaultAlert error={changeStep.error} /> : null}
+          {pinView.error ? <FaultAlert error={pinView.error} /> : null}
           {active.error ? <FaultAlert error={active.error} /> : null}
           {active.isPending ? null : (
             <p role="status" aria-label="Issue count" className="text-muted-foreground text-xs">
@@ -307,6 +317,7 @@ export function IssuesBoard({
         boardId={boardId}
         open={saving}
         onOpenChange={setSaving}
+        view={currentView}
         query={query}
         layout={layout}
         options={options}
