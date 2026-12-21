@@ -1,9 +1,11 @@
 import { create } from '@bufbuild/protobuf';
 import { useForm } from '@tanstack/react-form';
 import { board } from '@trogonai/proto';
+import { useId, useState } from 'react';
 
-import { NativeSelect, TextField } from '@/components/field';
+import { FieldShell, NativeSelect, TextField } from '@/components/field';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -85,16 +87,31 @@ interface Props {
   onSubmit: (draft: IssueDraft) => void;
   onChange?: (draft: IssueDraft) => void;
   onCancel?: () => void;
+  /** Board channels offered as suggestions; the channel stays free text. */
+  channels?: readonly string[];
 }
 
-export function DraftForm({ boardId, steps, initial, submitLabel, pending, onSubmit, onChange, onCancel }: Props) {
+export function DraftForm({
+  boardId,
+  steps,
+  initial,
+  submitLabel,
+  pending,
+  onSubmit,
+  onChange,
+  onCancel,
+  channels = [],
+}: Props) {
   const form = useForm({
     defaultValues: initial,
     onSubmit: ({ value }) => onSubmit(value),
     listeners: { onChange: ({ formApi }) => onChange?.(formApi.state.values) },
   });
   const choices = stepOptions(steps, creatableStep);
-  const definitions = useDefinitionsQuery(boardId, initial.channel);
+  // Shared definitions are scoped by channel: reload them once a channel change is committed.
+  const [definitionChannel, setDefinitionChannel] = useState(initial.channel.trim());
+  const suggestions = useId();
+  const definitions = useDefinitionsQuery(boardId, definitionChannel);
   const metadata = useMetadataQuery(boardId);
   const tenant = tenantDefinitions(definitions.data ?? []);
   const boardFields = boardFieldDefinitions(metadata.data ?? []);
@@ -154,7 +171,29 @@ export function DraftForm({ boardId, steps, initial, submitLabel, pending, onSub
         ) : null}
         <form.Field name="channel">
           {(field) => (
-            <TextField id="draft-channel" label="Channel" value={field.state.value} onChange={field.handleChange} />
+            <FieldShell id="draft-channel" label="Channel">
+              <Input
+                id="draft-channel"
+                name="draft-channel"
+                className="h-8"
+                autoComplete="off"
+                spellCheck={false}
+                list={channels.length > 0 ? suggestions : undefined}
+                value={field.state.value}
+                onChange={(event) => field.handleChange(event.target.value)}
+                onBlur={() => {
+                  field.handleBlur();
+                  setDefinitionChannel(field.state.value.trim());
+                }}
+              />
+              {channels.length > 0 ? (
+                <datalist id={suggestions}>
+                  {channels.map((channel) => (
+                    <option key={channel} value={channel} />
+                  ))}
+                </datalist>
+              ) : null}
+            </FieldShell>
           )}
         </form.Field>
         <form.Field name="labels">

@@ -8,6 +8,7 @@ import { useBoardClient } from '../context';
 import { DraftForm, emptyDraft, requestOf } from './draft-form';
 import { creatableStep, newId } from './model';
 import { useInvalidateIssues } from './mutations';
+import { useBoardChannelsQuery } from './queries';
 
 export function Composer({
   boardId,
@@ -33,6 +34,8 @@ export function Composer({
     },
   });
   const first = steps.find(creatableStep)?.id ?? '';
+  const channels = useBoardChannelsQuery(boardId).data ?? [];
+  const channel = channels[0] ?? '';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
@@ -42,9 +45,12 @@ export function Composer({
         </DialogHeader>
         {create.error ? <FaultAlert error={create.error} /> : null}
         <DraftForm
+          // The first board channel is the default, so start over once the channels arrive.
+          key={channel}
           boardId={boardId}
           steps={steps}
-          initial={emptyDraft(first)}
+          channels={channels}
+          initial={emptyDraft(first, channel)}
           submitLabel="Create issue"
           pending={create.isPending}
           onCancel={() => onOpenChange(false)}

@@ -29,6 +29,7 @@ export const issueKeys = {
   access: (boardId: string, channel: string) => sliceKey(boardId, 'access', channel),
   suggestions: (boardId: string, issueId: string) => sliceKey(boardId, 'suggestions', issueId),
   forms: (boardId: string) => sliceKey(boardId, 'forms'),
+  channels: (boardId: string) => sliceKey(boardId, 'channels'),
   dashboard: () => boardKeys.dashboard(),
 };
 
@@ -164,4 +165,13 @@ export function useFormsQuery(boardId: string, enabled: boolean) {
 
 export function emptyFilter(): board.IssueFilter {
   return create(board.IssueFilterSchema, {});
+}
+
+/** The board's channels, for the issue composer's default and suggestions. */
+export function useBoardChannelsQuery(boardId: string) {
+  const client = useBoardClient();
+  return useQuery({
+    queryKey: issueKeys.channels(boardId),
+    queryFn: async ({ signal }) => [...(await client.getBoard({ boardId }, { signal })).channels],
+  });
 }
