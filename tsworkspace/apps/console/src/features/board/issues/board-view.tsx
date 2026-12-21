@@ -143,13 +143,14 @@ export function IssuesBoard({
       options.swimlane.kind === 'tenantField'
         ? tenant.fields.find((field) => field.id === (options.swimlane as { id: string }).id)?.options.map((o) => o.id)
         : undefined,
+    // The names projected for this reader win over the definitions, as the Board page showed them.
     tenantOptionNames: new Map([
+      ...tenant.fields.flatMap((field) => field.options.map((option) => [option.id, option.name] as const)),
       ...shown.flatMap((issue) =>
         Object.values(issue.tenantSelectedOptions).flatMap((selected) =>
           selected.options.map((option) => [option.id, option.name] as const),
         ),
       ),
-      ...tenant.fields.flatMap((field) => field.options.map((option) => [option.id, option.name] as const)),
     ]),
   };
 

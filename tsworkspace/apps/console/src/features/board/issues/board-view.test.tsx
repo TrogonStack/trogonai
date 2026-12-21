@@ -518,3 +518,81 @@ it('creates a typed issue with pinned dates, choice hints and multiple shared op
     },
   });
 });
+
+describe('saved field swimlanes', () => {
+  const savedView = (field: board.MultiSelectSwimlane['field']) =>
+    create(board.IssueViewSchema, {
+      viewId: 'lanes',
+      scope: 'shared',
+      name: 'Grouped',
+      layout: 'board',
+      revision: 1n,
+      presentation: { multiSelectSwimlane: { field } },
+    });
+  const regions = (name: string) =>
+    create(board.IssueMetadataListSchema, {
+      entries: [
+        { id: 'regions', name, definition: { case: 'multiSelectField', value: { options: ['East', 'West'] } } },
+      ],
+    });
+  const lane = (name: string) => within(screen.getByRole('group', { name }));
+
+  it('groups a renamed board field by its current metadata name', async () => {
+    const rows = [
+      issue(1n, 'Rview first', {
+        fields: { Territories: { value: { case: 'multiSelect', value: { values: ['West', 'East'] } } } },
+      }),
+      issue(2n, 'Rview second'),
+    ];
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client(
+        {
+          listIssueViews: async () =>
+            create(board.IssueViewsSchema, { views: [savedView({ case: 'boardFieldId', value: 'regions' })] }),
+          listIssueMetadata: async () => regions('Territories'),
+        },
+        rows,
+      ),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Grouped' }));
+    expect(await screen.findByRole('group', { name: 'East' })).toBeVisible();
+    expect(lane('West').getByText('Rview first')).toBeVisible();
+    expect(lane('No selection').getByText('Rview second')).toBeVisible();
+    expect(screen.queryByText('Saved swimlane field is unavailable.')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'View options' }));
+    expect(screen.getByLabelText('Swimlanes')).toHaveDisplayValue('Territories');
+  });
+
+  it('names shared lanes with the options projected for the reader', async () => {
+    const rows = [
+      issue(1n, 'Rview first', {
+        tenantSelectedOptions: {
+          'release-targets': {
+            options: [
+              { id: 'web', name: 'Browser' },
+              { id: 'ios', name: 'Mobile' },
+            ],
+          },
+        },
+      }),
+      issue(2n, 'Rview second'),
+    ];
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client(
+        {
+          listIssueViews: async () =>
+            create(board.IssueViewsSchema, { views: [savedView({ case: 'tenantFieldId', value: 'release-targets' })] }),
+        },
+        rows,
+      ),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Grouped' }));
+    expect(await screen.findByRole('group', { name: 'Browser' })).toBeVisible();
+    expect(lane('Mobile').getByText('Rview first')).toBeVisible();
+    expect(lane('No selection').getByText('Rview second')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Private platform' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Saved swimlane field is unavailable.')).not.toBeInTheDocument();
+  });
+});
