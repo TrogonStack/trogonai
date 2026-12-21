@@ -15,7 +15,7 @@ const taskThread = (
   access: MessageInitShape<typeof board.TaskLeaseAccessSchema> = {},
 ) =>
   thread('t-1', [message('m-1', 'Do it')], {
-    task: create(board.TaskSchema, { state: 'ready', ...(task as object) }),
+    task: create(board.TaskSchema, { id: 'k-1', threadId: 't-1', state: 'ready', ...(task as object) }),
     taskAccess: create(board.TaskLeaseAccessSchema, access),
   });
 
@@ -41,6 +41,7 @@ describe('task panel', () => {
     renderInspector(client, open);
     const panel = await screen.findByRole('region', { name: /task/i });
     expect(within(panel).getByText('bob')).toBeInTheDocument();
+    expect(within(panel).getByText('k-1')).toBeInTheDocument();
     expect(within(panel).getByText(/t-0/)).toBeInTheDocument();
   });
 
@@ -54,7 +55,7 @@ describe('task panel', () => {
     await waitFor(() => expect(client.changeTask).toHaveBeenCalledTimes(1));
     expect(client.changeTask.mock.calls[0]![0]).toMatchObject({
       boardId: 'brd-1',
-      threadId: 't-1',
+      taskId: 'k-1',
       action: { case: 'claim', value: { leaseMs: 30_000n } },
     });
     expect(await screen.findByText('Task claimed.')).toBeInTheDocument();

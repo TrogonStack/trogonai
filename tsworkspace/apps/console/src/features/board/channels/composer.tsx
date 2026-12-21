@@ -76,7 +76,6 @@ export function PostComposer({
         } else if (value.asTask) {
           const receipt = await changeTask.mutateAsync({
             boardId,
-            threadId: '',
             idempotencyKey: idempotency.take(JSON.stringify(['task', value])),
             action: {
               case: 'create',

@@ -54,11 +54,9 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
     try {
       await change.mutateAsync({
         boardId,
-        threadId: thread.threadId,
+        taskId: task.id,
         idempotencyKey: idempotency.take(
-          JSON.stringify([thread.threadId, action.case, action.value], (_k, v) =>
-            typeof v === 'bigint' ? v.toString() : v,
-          ),
+          JSON.stringify([task.id, action.case, action.value], (_k, v) => (typeof v === 'bigint' ? v.toString() : v)),
         ),
         action,
       });
@@ -182,6 +180,7 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
         Task details
       </h3>
       <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1">
+        <Detail name="Task ID">{task.id}</Detail>
         <Detail name="State">
           <Badge variant="outline">{task.state}</Badge>
         </Detail>
