@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use trogon_identity_types::SubjectPrincipal;
 
 use crate::subjects::SessionKey;
 
@@ -46,18 +47,26 @@ impl std::fmt::Display for SnapshotId {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotRequest {
+    /// Every page belongs to the principal admitted from the NATS subject.
+    pub principal: SubjectPrincipal,
     pub session: Option<SessionKey>,
     pub snapshot_id: Option<SnapshotId>,
     pub part: u32,
 }
 
 impl SnapshotRequest {
-    pub const fn first_page() -> Self {
+    pub const fn first_page(principal: SubjectPrincipal) -> Self {
         Self {
+            principal,
             session: None,
             snapshot_id: None,
             part: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_page() -> Self {
+        Self::first_page(SubjectPrincipal::from_tokens("agent", "build-agent").expect("principal"))
     }
 }
 

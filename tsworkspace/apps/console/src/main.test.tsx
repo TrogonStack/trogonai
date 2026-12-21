@@ -2,17 +2,42 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const { createFakeBackend } = vi.hoisted(() => ({
-  createFakeBackend: vi.fn(() => {
-    throw new Error('The credential directory and local dashboard cannot start a demo backend');
-  }),
+const { loadBackend, createFakeBackend } = vi.hoisted(() => ({
+  loadBackend: vi.fn(),
+  createFakeBackend: vi.fn(),
 }));
-vi.mock('./fake-backend', () => ({ createFakeBackend }));
+vi.mock(import('./fake-backend'), async (importOriginal) => {
+  loadBackend();
+  const backend = await importOriginal();
+  return { ...backend, createFakeBackend: createFakeBackend.mockImplementation(backend.createFakeBackend) };
+});
+
+const local = ['trogonai-local-oauth', 'openrouter'];
+const signIn = ['trogonai-console-sign-in', 'required'];
+const proxy = ['trogonai-console-sign-in', 'trusted-proxy'];
+const relay = ['trogonai-provider-backend', 'relay'];
+const signedIn = () => new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': '3600' } });
+
+function configure(...markers: string[][]) {
+  for (const [name, content] of markers) {
+    document.head.append(Object.assign(document.createElement('meta'), { name, content }));
+  }
+}
+
+function compose() {
+  configure(local, signIn);
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', request);
+  return request;
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
-  vi.doUnmock('./lib/local-console');
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  document.head.querySelectorAll('meta[name^="trogonai-"]').forEach((marker) => marker.remove());
+  sessionStorage.clear();
   vi.resetModules();
   window.history.replaceState(null, '', '/');
 });
@@ -31,7 +56,6 @@ async function openConsole(path: string, verify: () => Promise<void>) {
       await vi.dynamicImportSettled();
     });
     await verify();
-    expect(createFakeBackend).not.toHaveBeenCalled();
   } finally {
     const root = mount.mock.results[0];
     if (root?.type === 'return') act(() => root.value.unmount());
@@ -40,65 +64,218 @@ async function openConsole(path: string, verify: () => Promise<void>) {
   }
 }
 
-it('opens the live directory independently of the demo and all query parameters', async () => {
-  const { stubProviderFetch } = await import('./features/provider-settings/test-support');
-  stubProviderFetch(vi.fn());
-  vi.doMock('./lib/local-console', () => ({ localConsole: false }));
-  await openConsole('/provider-settings?project=other&demo=true&return_to=https://other.test', async () => {
-    expect(await screen.findByRole('heading', { name: 'Provider settings' })).toBeInTheDocument();
-    expect(await screen.findByRole('textbox', { name: 'Project ID' })).toHaveValue('');
-    const signIn = screen.getByRole('button', { name: 'Sign in' });
-    expect(signIn).toBeEnabled();
-    expect(signIn.closest('form')).toHaveAttribute('action', '/auth/login');
-    expect(signIn.closest('form')).toHaveAttribute('method', 'post');
-    expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument();
+it('only loads the hosted settings directory during a verified relay session', async () => {
+  configure(relay, signIn);
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal('fetch', request);
+  await openConsole('/provider-settings?view=personal', async () => {
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Project ID' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/auth/session']);
+    expect(loadBackend).not.toHaveBeenCalled();
   });
 });
 
-it('opens the local dashboard with a direct link to Provider Settings', async () => {
+it('opens the live directory independently of the demo and all query parameters', async () => {
+  configure(relay, signIn);
+  const { stubProviderFetch } = await import('./features/provider-settings/test-support');
+  stubProviderFetch(vi.fn().mockResolvedValueOnce(signedIn()));
+  await openConsole('/provider-settings?project=other&demo=true&return_to=https://other.test', async () => {
+    expect(await screen.findByRole('heading', { name: 'Provider settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'Project ID' })).toHaveValue('');
+    const switchAccount = screen.getByRole('button', { name: 'Switch account' });
+    expect(switchAccount).toBeEnabled();
+    expect(switchAccount.closest('form')).toHaveAttribute('action', '/auth/login');
+    expect(switchAccount.closest('form')).toHaveAttribute('method', 'post');
+    expect(screen.queryByRole('link', { name: /Dashboard/ })).not.toBeInTheDocument();
+    expect(createFakeBackend).not.toHaveBeenCalled();
+  });
+});
+
+it('checks the ingress session without starting a direct login in trusted proxy mode', async () => {
+  configure(relay, proxy);
+  const { proxyAuthConfig, proxyIdentity } = await import('./features/provider-settings/test-support');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(proxyAuthConfig))
+    .mockResolvedValueOnce(Response.json(proxyIdentity()));
+  vi.stubGlobal('fetch', request);
+  await openConsole('/provider-settings', async () => {
+    expect(await screen.findByText('Console Viewer')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Project ID' })).toBeEnabled();
+    expect(document.querySelector('form[action="/auth/login"]')).toBeNull();
+    expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET'])).toEqual([
+      ['/.well-known/trogonai-authentication', 'GET'],
+      ['/auth/session', 'GET'],
+    ]);
+    expect(loadBackend).not.toHaveBeenCalled();
+  });
+});
+
+it('rejects a direct login configuration on a trusted proxy page', async () => {
+  configure(relay, proxy);
+  const { stubProviderFetch } = await import('./features/provider-settings/test-support');
+  const request = vi.fn();
+  stubProviderFetch(request);
+  await openConsole('/provider-settings?view=personal', async () => {
+    expect(await screen.findByRole('alert')).toHaveTextContent(/authentication configuration is unavailable/i);
+    expect(document.querySelector('form[action="/auth/login"]')).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+it.each([
+  ['/provider-settings', []],
+  ['/provider-settings', [local, proxy]],
+  ['/provider-settings', [relay, proxy, signIn]],
+  ['/provider-settings', [relay, proxy, ['trogonai-worker-access', 'enabled']]],
+  ['/projects', [relay, proxy]],
+  ['/provider-settings', [local]],
+  ['/provider-settings', [signIn]],
+  ['/provider-settings', [relay]],
+  ['/provider-settings', [local, signIn, relay]],
+  ['/provider-settings', [local, signIn, ['trogonai-console-sign-in', 'disabled']]],
+  ['/projects', []],
+  ['/projects', [relay]],
+  ['/gateway', [local]],
+  ['/setup', [signIn]],
+  ['/unknown', [local, signIn]],
+] as const)('rejects an unconfigured or conflicting entry %s %#', async (path, markers) => {
+  configure(...markers.map((entry) => [...entry]));
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  await openConsole(path, async () => {
+    expect(screen.getByRole('alert')).toHaveTextContent(/not configured/);
+    expect(request).not.toHaveBeenCalled();
+    expect(loadBackend).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+it.each(['/projects', '/providers', '/teams', '/keys/backends/new', '/gateway', '/setup', '/provider-settings/'])(
+  'shows only the sign-in screen at %s without a Console session',
+  async (path) => {
+    const request = compose().mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await openConsole(path, async () => {
+      expect(await screen.findByRole('button', { name: 'Continue with Keycloak' })).toBeVisible();
+      expect(screen.queryByRole('navigation')).toBeNull();
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(loadBackend).not.toHaveBeenCalled();
+      expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
+    });
+  },
+);
+
+it('waits for a valid session before loading the dashboard, then discards its state on session loss', async () => {
+  let resolve!: (response: Response) => void;
+  const request = compose().mockReturnValueOnce(
+    new Promise<Response>((done) => {
+      resolve = done;
+    }),
+  );
+  await openConsole('/projects', async () => {
+    expect(screen.getByRole('status')).toHaveTextContent(/checking your Console session/i);
+    expect(loadBackend).not.toHaveBeenCalled();
+    await act(async () => resolve(signedIn()));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(await screen.findByText('Sample data')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Provider settings' })).toHaveAttribute(
+      'href',
+      '/provider-settings?view=personal',
+    );
+    expect(screen.getByRole('link', { name: 'Gateway dashboard' })).toHaveAttribute('href', '/gateway');
+    expect(createFakeBackend).toHaveBeenCalledTimes(1);
+    const { QueryClient } = await import('@tanstack/react-query');
+    const clear = vi.spyOn(QueryClient.prototype, 'clear');
+    request.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    fireEvent.focus(window);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not verify/i);
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryByText('Sample data')).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(1);
+    request.mockResolvedValueOnce(signedIn());
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Sample data')).toBeVisible();
+    expect(createFakeBackend).toHaveBeenCalledTimes(2);
+    expect(createFakeBackend.mock.results[0].value).not.toBe(createFakeBackend.mock.results[1].value);
+    request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Continue with Keycloak' })).toBeVisible();
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(clear.mock.instances[0]).not.toBe(clear.mock.instances[1]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/auth/session',
+      '/auth/session',
+      '/auth/session',
+      '/auth/logout',
+    ]);
+  });
+});
+
+it('opens local provider settings with a link back to the authenticated dashboard', async () => {
+  const request = compose()
+    .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await openConsole('/provider-settings?view=personal', async () => {
+    expect(await screen.findByRole('link', { name: 'Dashboard (sample data)' })).toHaveAttribute('href', '/projects');
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Gateway dashboard' })).toHaveAttribute('href', '/gateway');
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/auth/chatgpt/status']);
+    expect(createFakeBackend).not.toHaveBeenCalled();
+  });
+});
+
+it('opens the local dashboard with direct links to the Keycloak-backed Compose Console', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ port: 8319, status: 'unreachable' })));
-  await openConsole('/?demo=true&port=9999', async () => {
+  compose()
+    .mockResolvedValueOnce(signedIn())
+    .mockResolvedValueOnce(Response.json({ port: 8319, status: 'unreachable' }));
+  await openConsole('/gateway?demo=true&port=9999', async () => {
     expect(await screen.findByRole('heading', { name: 'LLM Gateway' })).toBeVisible();
     expect(await screen.findByText('http://127.0.0.1:8319')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Provider settings' })).toHaveAttribute('href', '/provider-settings');
+    expect(screen.getByRole('link', { name: 'Console setup and other deployments' })).toHaveAttribute('href', '/setup');
     expect(screen.getByRole('link', { name: 'Connect account' })).toHaveAttribute(
       'href',
       '/provider-settings?view=personal',
     );
     expect(screen.getByRole('link', { name: /sample data/ })).toHaveAttribute('href', '/providers');
+    expect(createFakeBackend).not.toHaveBeenCalled();
   });
 });
 
 it('opens personal OAuth at the configured Console without forwarding local query parameters', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', 'https://localhost:8443');
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ port: 8319, status: 'unreachable' })));
-  await openConsole('/?origin=https://other.test&view=personal', async () => {
+  compose().mockResolvedValueOnce(signedIn());
+  await openConsole('/setup?origin=https://other.test&view=personal', async () => {
     const connect = await screen.findByRole('link', { name: 'Connect account' });
     expect(connect).toHaveAttribute('href', 'https://localhost:8443/provider-settings?view=personal');
     expect(connect).toHaveAttribute('referrerpolicy', 'no-referrer');
-    expect(screen.getByRole('link', { name: 'Provider settings' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Project credentials' })).toHaveAttribute(
       'href',
       'https://localhost:8443/provider-settings',
     );
+    expect(createFakeBackend).not.toHaveBeenCalled();
   });
 });
 
-it('explains missing setup without trusting a query-supplied Console address', async () => {
+it('links to local settings without trusting a query-supplied Console address', async () => {
   vi.stubEnv('VITE_PROVIDER_CONSOLE_ORIGIN', '');
-  const fetch = vi.fn();
-  vi.stubGlobal('fetch', fetch);
-  await openConsole('/provider-settings/?origin=https://other.test', async () => {
+  const request = compose().mockResolvedValueOnce(signedIn());
+  await openConsole('/setup?origin=https://other.test', async () => {
     expect(await screen.findByRole('heading', { name: 'Connect a provider account' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/');
-    expect(screen.getByRole('status')).toHaveTextContent('Start the local demo with Docker Compose');
-    fireEvent.click(screen.getByText('Set up local sign-in'));
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/gateway');
     expect(screen.getByRole('link', { name: 'local Provider Settings' })).toHaveAttribute(
       'href',
-      'https://localhost:8444/provider-settings?view=personal',
+      '/provider-settings?view=personal',
     );
     expect(document.querySelector('a[href^="https://other.test"]')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Connect account' })).not.toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
+    expect(createFakeBackend).not.toHaveBeenCalled();
   });
 });
