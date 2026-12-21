@@ -394,6 +394,7 @@ fn a_session_method_that_does_not_answer_is_left_out_of_what_is_advertised() {
         SessionMethods {
             load: true,
             list: true,
+            status: false,
             resume: false,
             close: false,
         },

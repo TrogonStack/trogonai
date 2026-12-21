@@ -448,6 +448,11 @@ impl Store {
     }
 
     /// Detailed run references remain in the event stream after a claim ends.
+    /// The NATS connection the store runs on, for requests outside JetStream.
+    pub fn nats_client(&self) -> async_nats::Client {
+        self.shared.js.client()
+    }
+
     pub fn with_live_run_details(mut self, enabled: bool) -> Self {
         self.live_run_details = enabled;
         self
