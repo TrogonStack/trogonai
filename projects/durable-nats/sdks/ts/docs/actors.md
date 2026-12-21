@@ -1,5 +1,9 @@
 # Actors
 
+To see an agent recover a tool call after its worker dies, try
+[the support agent](support-recovery.md). It saves an explicit checkpoint
+and reads the last committed conversation while another turn runs.
+
 This example rebuilds a conversation by replaying a workflow. To persist
 state under a key independently of a workflow, use [durable objects](../../../docs/durable-objects.md).
 For handlers that wait for the previous turn on the same key, see the

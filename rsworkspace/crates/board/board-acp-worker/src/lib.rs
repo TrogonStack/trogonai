@@ -18,6 +18,7 @@ mod agent_client;
 pub mod board_permission;
 mod constants;
 pub mod lease_agent;
+mod live_probe;
 mod live_run;
 pub mod permission;
 mod prompt;
