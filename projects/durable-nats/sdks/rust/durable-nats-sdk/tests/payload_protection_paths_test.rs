@@ -868,3 +868,27 @@ async fn recorded_and_version_markers_are_protected() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn protected_journal_validates_every_entry_before_caching_a_batch() {
+    use durable_nats_sdk::durable::{DurableEngine, EffectsCache};
+    use durable_nats_sdk::promises::PromiseClient;
+    let network = Arc::new(LocalNetwork::new());
+    let client = PromiseClient::new(Arc::new(Transport::new(network.clone(), ORIGIN)));
+    client
+        .create(CreateOptions::new("run/0", i64::MAX))
+        .await
+        .unwrap();
+    client
+        .create(CreateOptions::new("run/1", i64::MAX).tag("unapproved", "value"))
+        .await
+        .unwrap();
+    let engine = DurableEngine::new(Arc::new(Transport::with_codec(
+        network,
+        ORIGIN,
+        PayloadCodec::Protected(protected_codec()),
+    )));
+    let cache = EffectsCache::new();
+    assert!(engine.load_cache("run", &cache).await.is_err());
+    assert!(cache.get("run/0").await.is_none());
+}
