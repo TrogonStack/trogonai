@@ -26,6 +26,7 @@ struct Terminal {
     /// Next output `seq`. Held across the publish so frames leave in order
     /// even when requests are handled on separate tasks.
     seq: tokio::sync::Mutex<u64>,
+    replay: Mutex<trogon_sandbox_protocol::TerminalReplayRing>,
 }
 
 /// The echo terminals of every lease a worker holds.
@@ -53,6 +54,28 @@ impl TerminalHub {
         let id = &request.terminal_id;
         match &request.op {
             TerminalOp::Open { .. } => self.open(sink, lease_id, id).await,
+            TerminalOp::Attach { resume_from } => match self.owned(&request.lease_id, &request.terminal_id) {
+                Err(error) => TerminalResponse::Failed(error),
+                Ok(terminal) => {
+                    let _seq = terminal.seq.lock().await;
+                    let frames = terminal
+                        .replay
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .recovery_frames(*resume_from);
+                    match frames {
+                        Err(error) => TerminalResponse::Failed(error),
+                        Ok(frames) => {
+                            for frame in frames {
+                                publish(sink, id, &frame).await;
+                            }
+                            TerminalResponse::Opened {
+                                terminal_id: request.terminal_id.clone(),
+                            }
+                        }
+                    }
+                }
+            },
             TerminalOp::Input { data } => match self.owned(lease_id, id) {
                 Err(error) => TerminalResponse::Failed(error),
                 Ok(terminal) => {
@@ -111,6 +134,7 @@ impl TerminalHub {
             let terminal = Arc::new(Terminal {
                 lease_id: lease_id.clone(),
                 seq: tokio::sync::Mutex::new(0),
+                replay: Mutex::new(trogon_sandbox_protocol::TerminalReplayRing::with_default_capacity()),
             });
             map.insert(id.clone(), Arc::clone(&terminal));
             terminal
@@ -163,6 +187,7 @@ async fn emit(sink: &dyn FrameSink, id: &TerminalId, terminal: &Terminal, bytes:
     for chunk in bytes.chunks(MAX_TERMINAL_OUTPUT_CHUNK_BYTES) {
         let mut seq = terminal.seq.lock().await;
         for frame in terminal_data_frame(*seq, chunk).into_iter() {
+            terminal.replay.lock_clean().push(*seq, chunk);
             *seq += 1;
             publish(sink, id, &frame).await;
         }

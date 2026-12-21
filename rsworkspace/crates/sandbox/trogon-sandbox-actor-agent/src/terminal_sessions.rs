@@ -120,6 +120,7 @@ impl TerminalSessions {
         let id = &request.terminal_id;
         let outcome = match &request.op {
             TerminalOp::Open { .. } => Err(invalid_request("open is served by the terminal stream")),
+            TerminalOp::Attach { .. } => Err(invalid_request("the worker handles replay")),
             TerminalOp::Input { data } => self.input(id, data).await,
             TerminalOp::Resize { cols, rows } => self.resize(id, cols.get(), rows.get()),
             // Closing an unknown id is `Done`, so a retried close is safe.
