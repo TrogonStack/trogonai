@@ -16,9 +16,17 @@ modules:
   - path: .
     name: buf.build/trogonstack/trogonai
 
+plugins:
+  - plugin:
+      - sh
+      - -c
+      - 'if [ -d proto ]; then cd proto || exit 1; fi; exec ./buf-plugin-http-version "$@"'
+      - buf-plugin-http-version
+
 lint:
   use:
     - STANDARD
+    - HTTP_PATH_PACKAGE_VERSION
   except:
     - FIELD_NOT_REQUIRED
   # `status.proto`, `code.proto`, and `error_details.proto` carry what travels
@@ -30,9 +38,9 @@ lint:
   ignore_only:
     # The Rex wire contract publishes enum spellings such as PLACED, TEXT and PRESS.
     ENUM_VALUE_PREFIX:
-      - trogonai/rex/v1alpha1/common.proto
-      - trogonai/rex/v1alpha1/events.proto
-      - trogonai/rex/v1alpha1/requests.proto
+      - trogonai/rex/v1/common.proto
+      - trogonai/rex/v1/events.proto
+      - trogonai/rex/v1/requests.proto
     # Preserve the public Board RPC message names and shared resource responses.
     RPC_REQUEST_STANDARD_NAME:
       - trogonai/board/v1alpha1/board.proto
@@ -44,15 +52,15 @@ lint:
     SERVICE_SUFFIX:
       - trogonai/files/downloads/v1alpha1/downloads.proto
       # The RexAdapter service name is part of the NATS subject contract.
-      - trogonai/rex/v1alpha1/rex_adapter_service.proto
+      - trogonai/rex/v1/rex_adapter_service.proto
     # Stored artifact events already encode ARTIFACT_KIND_GENERIC as 0, so
     # renaming or renumbering the zero value would change what they decode to.
     ENUM_ZERO_VALUE_SUFFIX:
-      - trogonai/board/artifacts/v1alpha1/values.proto
+      - trogonai/board/artifacts/v1/values.proto
     IMPORT_USED:
-      - trogonai/decider/v1alpha1/decider_service.proto
+      - trogonai/decider/v1/decider_service.proto
       # The audit import root retains the existing Rust policy-feature types.
-      - trogonai/platform/audit/v1alpha1/policy_bindings.proto
+      - trogonai/platform/audit/v1/policy_bindings.proto
 
 breaking:
   use:

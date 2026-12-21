@@ -6,7 +6,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 filegroup(
     name = "sources",
     srcs = glob(["**/*.proto"]) + [
-        "//proto/trogonai/scheduler/schedules/v1alpha1:sources",
+        "//proto/trogonai/scheduler/schedules/v1:sources",
     ],
     visibility = [
         "//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__",
@@ -104,6 +104,7 @@ exports_files(
             "$(rootpath //.config/bazel:buf)",
             "$(rootpath :buf_cache)",
             check,
+        ] + (["$(rootpath //goworkspace/cmd/buf-plugin-http-version)"] if check == "lint" else []) + [
             "--",
             "$(rootpaths :buf.lock)",
             "$(rootpaths :buf.yaml)",
@@ -112,7 +113,7 @@ exports_files(
         data = _WORKSPACE + [
             ":buf_cache",
             "//.config/bazel:buf",
-        ],
+        ] + (["//goworkspace/cmd/buf-plugin-http-version"] if check == "lint" else []),
     )
     for check in [
         "build",

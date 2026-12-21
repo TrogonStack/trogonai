@@ -49,6 +49,7 @@ format)
   exec "$buf" format --diff --exit-code proto
   ;;
 lint)
+  ln -s "$PWD/${check_args[0]}" "$ws/proto/buf-plugin-http-version"
   cd "$ws"
   exec "$buf" lint proto
   ;;

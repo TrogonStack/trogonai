@@ -8,6 +8,9 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'proto/**'
+      - 'goworkspace/cmd/buf-plugin-http-version/**'
+      - 'goworkspace/go.mod'
+      - 'goworkspace/go.sum'
       - '.config/buf/**'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
@@ -38,10 +41,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install buf via mise
+      - name: Install Buf and Go for the workspace plugin
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: buf
+          install_args: buf go
           cache_save: false
 
       - name: Read pinned buf version
