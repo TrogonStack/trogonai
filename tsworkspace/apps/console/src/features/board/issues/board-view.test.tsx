@@ -133,6 +133,43 @@ describe('IssuesBoard', () => {
     });
   });
 
+  it('fetches again when a saved view with the same query has a different filter', async () => {
+    const view = (viewId: string, name: string, label: string) =>
+      create(board.IssueViewSchema, {
+        viewId,
+        scope: 'personal',
+        name,
+        query: 'is:open',
+        layout: 'list',
+        filter: { labels: [label] },
+        revision: 1n,
+      });
+    const searchIssues = vi.fn(async () => create(board.IssuePageSchema, { issues: [] }));
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client({
+        listIssueViews: vi.fn(async () =>
+          create(board.IssueViewsSchema, { views: [view('v1', 'Bugs', 'bug'), view('v2', 'Docs', 'docs')] }),
+        ),
+        searchIssues,
+      }),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Bugs' }));
+    await waitFor(() =>
+      expect(searchIssues).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: expect.objectContaining({ labels: ['bug'] }) }),
+        expect.anything(),
+      ),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Docs' }));
+    await waitFor(() =>
+      expect(searchIssues).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: expect.objectContaining({ labels: ['docs'] }) }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it('creates an issue on the chosen workflow step', async () => {
     const createIssue = vi.fn(async () => issue(9n, 'New thing'));
     const onOpen = vi.fn();

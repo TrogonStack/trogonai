@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf';
+import { create, toJsonString } from '@bufbuild/protobuf';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 
@@ -8,11 +8,16 @@ import { PAGE_SIZE } from './model';
 
 const sliceKey = (boardId: string, ...rest: readonly unknown[]) => [...boardKeys.slice(boardId, 'issues'), ...rest];
 
+// A saved view's filter changes the result, so it is part of the cache key in its canonical JSON form.
+const filterKey = (filter?: board.IssueFilter) => (filter ? toJsonString(board.IssueFilterSchema, filter) : null);
+
 export const issueKeys = {
   all: (boardId: string) => sliceKey(boardId),
   list: (boardId: string) => sliceKey(boardId, 'list'),
-  board: (boardId: string, query: string, filter?: unknown) => sliceKey(boardId, 'board', query, filter ?? null),
-  search: (boardId: string, query: string, filter?: unknown) => sliceKey(boardId, 'search', query, filter ?? null),
+  board: (boardId: string, query: string, filter?: board.IssueFilter) =>
+    sliceKey(boardId, 'board', query, filterKey(filter)),
+  search: (boardId: string, query: string, filter?: board.IssueFilter) =>
+    sliceKey(boardId, 'search', query, filterKey(filter)),
   workflow: (boardId: string) => sliceKey(boardId, 'workflow'),
   views: (boardId: string) => sliceKey(boardId, 'views'),
   definitions: (boardId: string, channel: string) => sliceKey(boardId, 'definitions', channel),
@@ -41,7 +46,7 @@ export interface RepositoryBoardPages {
 export function useRepositoryBoardQuery(boardId: string, query: string, filter?: board.IssueFilter) {
   const client = useBoardClient();
   return useInfiniteQuery({
-    queryKey: issueKeys.board(boardId, query),
+    queryKey: issueKeys.board(boardId, query, filter),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ signal, pageParam }) =>
       client.getRepositoryBoard(
@@ -55,7 +60,7 @@ export function useRepositoryBoardQuery(boardId: string, query: string, filter?:
 export function useSearchIssuesQuery(boardId: string, query: string, enabled: boolean, filter?: board.IssueFilter) {
   const client = useBoardClient();
   return useInfiniteQuery({
-    queryKey: issueKeys.search(boardId, query),
+    queryKey: issueKeys.search(boardId, query, filter),
     enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ signal, pageParam }) =>
