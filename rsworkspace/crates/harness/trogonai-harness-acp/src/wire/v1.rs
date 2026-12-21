@@ -41,6 +41,7 @@ pub(crate) const fn defines(method: AcpMethod) -> bool {
         | AcpMethod::SessionResume
         | AcpMethod::SessionClose
         | AcpMethod::SessionList
+        | AcpMethod::SessionStatus
         | AcpMethod::SessionRemove
         | AcpMethod::SessionPrompt
         | AcpMethod::SessionSetConfigOption
@@ -297,6 +298,7 @@ pub fn initialize_response(app_version: &str, image_prompts: bool, methods: Sess
     // An absent member is how the protocol says a session method is not
     // offered, so an unoffered one is left out rather than written as null.
     let offered: Vec<&str> = [
+        (methods.status, "\"status\":{}"),
         (methods.list, "\"list\":{}"),
         (methods.resume, "\"resume\":{}"),
         (methods.close, "\"close\":{}"),
