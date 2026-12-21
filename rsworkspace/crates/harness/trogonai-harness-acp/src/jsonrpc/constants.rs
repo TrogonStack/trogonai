@@ -18,6 +18,8 @@ pub const INVALID_REQUEST: i64 = -32600;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 /// A request named a method but carried the wrong parameters for it.
 pub const INVALID_PARAMS: i64 = -32602;
+/// The agent has no resource with the requested identifier.
+pub const RESOURCE_NOT_FOUND: i64 = -32002;
 /// The server failed at something that was not the caller's doing.
 pub const INTERNAL_ERROR: i64 = -32603;
 /// `initialize` offered a protocol revision below every one the agent

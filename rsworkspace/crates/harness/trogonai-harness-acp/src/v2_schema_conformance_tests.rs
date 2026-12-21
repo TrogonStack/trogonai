@@ -451,6 +451,7 @@ fn upstream_v2_carries_the_initialize_answer_whole_and_reads_what_it_offers() {
         assert_eq!(read.info.version, "0.1.2");
         assert!(read.auth_methods.is_empty());
         let session = read.capabilities.session.expect("session capabilities");
+        assert!(session.status.is_some());
         let prompt = session.prompt.expect("prompt capabilities");
         assert_eq!(prompt.image.is_some(), image_prompts);
         assert!(prompt.audio.is_none());

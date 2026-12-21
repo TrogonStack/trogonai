@@ -90,6 +90,8 @@ pub enum ErrorData {
     Capability(CapabilityRejection),
     /// The session store could not take the session.
     SessionStore(SessionStoreFailure),
+    /// The ID the client asked about.
+    SessionNotFound(String),
     /// No revision the agent can settle on is at or below the client's offer.
     UnsupportedProtocolVersion(UnsupportedProtocolVersionError),
     /// The model provider failed the turn, which the model did not refuse.
@@ -104,6 +106,9 @@ impl ErrorData {
         match self {
             Self::Capability(rejection) => rejection.render(out),
             Self::SessionStore(failure) => failure.render(out),
+            Self::SessionNotFound(id) => {
+                let _ = write!(out, "{{\"sessionId\":{}}}", render_json_string(id));
+            }
             Self::ProviderFailure(failure) => failure.render(out),
             Self::Replayed(value) => out.push_str(&value.to_string()),
             Self::UnsupportedProtocolVersion(refusal) => {
