@@ -107,7 +107,12 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
             clearTenantFields: shared.clear,
           },
         },
-        { onSuccess: () => setSaved(true) },
+        {
+          onSuccess: (updated) => {
+            form.reset(valuesOf(updated));
+            setSaved(true);
+          },
+        },
       );
     },
   });
@@ -453,7 +458,8 @@ export function IssueDetail({
           ) : (
             <p className="text-muted-foreground text-sm">No description.</p>
           )}
-          <EditForm key={`${data.id}:${data.revision}`} boardId={boardId} issue={data} />
+          {/* Keyed by issue only, so a status change elsewhere on the page keeps unsaved edits. */}
+          <EditForm key={data.id} boardId={boardId} issue={data} />
           <Comments boardId={boardId} issue={data} commentId={commentId} />
         </div>
         <aside className="flex min-w-0 flex-col gap-6">

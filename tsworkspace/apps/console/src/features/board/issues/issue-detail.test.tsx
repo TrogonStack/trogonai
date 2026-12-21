@@ -88,6 +88,32 @@ describe('IssueDetail', () => {
     expect(request.patch?.labels?.values).toEqual(['bug', 'ui']);
   });
 
+  it('keeps unsaved edits across a status change and saves them on the new revision', async () => {
+    let current = issue(7n, 'Seven', { body: 'Old body' });
+    const getIssue = vi.fn(async () => current);
+    const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
+      current = issue(7n, request.patch?.title || current.title, {
+        body: request.patch?.body ?? current.body,
+        revision: current.revision + 1n,
+        workflowStepId: request.patch?.workflowStepId || current.workflowStepId,
+      });
+      return current;
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssue, updateIssue }));
+    const title = await screen.findByLabelText('Title');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Draft title');
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'In progress');
+    await waitFor(() => expect(getIssue.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.getByLabelText('Status')).toHaveValue('s-progress'));
+    expect(screen.getByLabelText('Title')).toHaveValue('Draft title');
+    await userEvent.click(screen.getByRole('button', { name: 'Save issue' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    const save = (updateIssue.mock.calls[1] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(save.ifRevision).toBe(4n);
+    expect(save.patch?.title).toBe('Draft title');
+  });
+
   it('reads and writes board field values under the field name, as the server keys them', async () => {
     const updateIssue = vi.fn(async () => issue(7n, 'Seven'));
     const size = create(board.IssueMetadataSchema, {
