@@ -66,9 +66,16 @@ describe('boards index', () => {
       expect.objectContaining({ query: '', inbox: board.IssueInboxScope.ALL }),
       expect.anything(),
     );
-    const before = discoverIssues.mock.calls.length;
+    // The search is already everything, so only the reset itself can load the results again.
+    await waitFor(() => expect(discoverIssues).toHaveBeenCalledTimes(1));
+    discoverIssues.mockClear();
     await userEvent.click(within(dialog).getByRole('button', { name: 'New view' }));
-    await waitFor(() => expect(discoverIssues.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() =>
+      expect(discoverIssues).toHaveBeenCalledWith(
+        expect.objectContaining({ query: '', inbox: board.IssueInboxScope.ALL }),
+        expect.anything(),
+      ),
+    );
     await userEvent.click(result);
     await waitFor(() => expect(router.state.location.pathname).toBe('/boards/ops/issues/iss-1'));
   });

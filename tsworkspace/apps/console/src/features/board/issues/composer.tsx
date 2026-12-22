@@ -45,30 +45,43 @@ export function Composer({
           <DialogDescription>Describe the work and choose where it starts.</DialogDescription>
         </DialogHeader>
         {create.error ? <FaultAlert error={create.error} /> : null}
-        {channelsQuery.isLoadingError ? (
-          <>
-            <FaultAlert error={channelsQuery.error} title="Could not load channels" />
-            <Button type="button" variant="outline" onClick={() => void channelsQuery.refetch()}>
-              Retry
-            </Button>
-          </>
-        ) : channelsQuery.isPending ? (
+        {channelsQuery.isPending ? (
           // The first board channel is the default, so the form waits for the channels instead of
           // starting over when they arrive and dropping what was already typed.
-          <p className="text-muted-foreground text-sm">Loading channels…</p>
+          <p role="status" className="text-muted-foreground text-sm">
+            Loading channels…
+          </p>
+        ) : channelsQuery.isError && channelsQuery.data === undefined ? (
+          // Without the board channels the form would offer none and default to an empty channel.
+          <div className="flex flex-col items-start gap-3">
+            <FaultAlert error={channelsQuery.error} title="The board channels could not be loaded" />
+            <Button type="button" variant="outline" size="sm" onClick={() => void channelsQuery.refetch()}>
+              Retry
+            </Button>
+          </div>
         ) : (
-          <DraftForm
-            boardId={boardId}
-            steps={steps}
-            channels={channels}
-            initial={emptyDraft(first, channels[0] ?? '')}
-            submitLabel="Create issue"
-            pending={create.isPending}
-            onCancel={() => onOpenChange(false)}
-            onSubmit={(draft) =>
-              create.mutate(requestOf(boardId, { ...draft, stepId: draft.stepId || first }, newId('create-web')))
-            }
-          />
+          <>
+            {channelsQuery.isRefetchError ? (
+              <div className="flex flex-col items-start gap-3">
+                <FaultAlert error={channelsQuery.error} title="The board channels could not be refreshed" />
+                <Button type="button" variant="outline" size="sm" onClick={() => void channelsQuery.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+            <DraftForm
+              boardId={boardId}
+              steps={steps}
+              channels={channels}
+              initial={emptyDraft(first, channels[0] ?? '')}
+              submitLabel="Create issue"
+              pending={create.isPending}
+              onCancel={() => onOpenChange(false)}
+              onSubmit={(draft) =>
+                create.mutate(requestOf(boardId, { ...draft, stepId: draft.stepId || first }, newId('create-web')))
+              }
+            />
+          </>
         )}
       </DialogContent>
     </Dialog>

@@ -87,9 +87,8 @@ def newest(store):
             if budget < 0:
                 return {}, True
             raw = ev.artifact(path)
-            # A short output can be complete, even when empty. A partial receipt
-            # is named for the full packet, so its bytes won't match the digest.
-            if RECEIPT_PREFIX.startswith(raw) and ev.digest(raw) != path.name:
+            # An overwritten receipt can look like arbitrary producer output.
+            if ev.digest(raw) != path.name:
                 return {}, True
             if not raw.lstrip().startswith(b"{"):
                 continue

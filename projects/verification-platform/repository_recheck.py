@@ -8,6 +8,18 @@ from tempfile import TemporaryDirectory
 from repository_project import HEX, Project, digest, encode, read, require, unique
 
 
+def _support_identity(project, claim):
+    return {
+        "project": project,
+        "id": f"repo-support-{claim}",
+        "kind": "check",
+        "key": f"{claim}-check",
+        "expected_version": 1,
+        "correlation": claim,
+        "cause": "support",
+    }
+
+
 def _request(repo, raw):
     request = json.loads(raw, object_pairs_hook=unique)
     require(
@@ -26,13 +38,13 @@ def _request(repo, raw):
         "Expected an independent verifier request",
     )
     command = request["command"]
+    require(isinstance(command, dict), "Expected a support command")
+    claim = command.get("correlation")
+    identity = {key: value for key, value in command.items() if key not in ("pins", "action")}
     require(
-        isinstance(command, dict)
-        and command.get("project") == repo.project
-        and command.get("cause") == "support"
-        and command.get("kind") == "check"
-        and isinstance(command.get("correlation"), str)
-        and command["correlation"] in repo.graph.checks,
+        isinstance(claim, str)
+        and claim in repo.graph.checks
+        and encode(identity) == encode(_support_identity(repo.project, claim)),
         "Expected a support decision for this Git revision",
     )
     pins = command.get("pins")
@@ -74,13 +86,7 @@ def recheck(repo: Project, path: Path, expected: str) -> dict:
     }
     pin = {"generation": command["pins"][0]["generation"], "digest": digest(packet), "length": len(packet)}
     reproduced = {
-        "project": repo.project,
-        "id": f"repo-support-{claim}",
-        "kind": "check",
-        "key": f"{claim}-check",
-        "expected_version": 1,
-        "correlation": claim,
-        "cause": "support",
+        **_support_identity(repo.project, claim),
         "pins": [pin],
         "action": {"proof": {"revision": 1, "action": {"record_support": support}}},
     }
