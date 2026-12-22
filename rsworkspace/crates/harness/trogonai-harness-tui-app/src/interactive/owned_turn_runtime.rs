@@ -791,7 +791,7 @@ impl NativeTurnRuntime {
         drop(persistence);
         if let (Some(session), Some(turn)) = (session_id, finished.queued_turn_id) {
             self.finish_confirmed_history(&session, turn)
-                .map_err(|error| SettleFailure::Failed(error))?;
+                .map_err(SettleFailure::Failed)?;
         }
         Ok(())
     }
