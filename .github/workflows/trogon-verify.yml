@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: TrogonStack/trogonai
-          ref: "c02a6291934a5f93707d08edd367ebfafd303040"
+          ref: "bcbbd2539bc63639d55a786b152843797278ce7b"
           path: tools
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
