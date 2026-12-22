@@ -6,6 +6,38 @@ For a read-only snapshot of a Wasm run, use [offline capture and replay](how-to/
 
 The journal layout they read is defined in [`replay-semantics.md`](./replay-semantics.md).
 
+## Inspect an actor queue
+
+For a durable actor, use the [inspection command](../sdks/ts/docs/samples/inspect-actor.ts)
+from `projects/durable-nats/sdks/ts` after installing dependencies. Supply
+the origin, actor name and key. The optional trailing arguments are the last
+sequence you saw and a page size from 1 to 100 (default 50).
+
+```sh
+pnpm run inspect:actor default assistant alice 0 20
+```
+
+Set `DURABLE_NATS_URL` and `DURABLE_NATS_HTTP_URL` for a remote broker and
+Connect endpoint. Defaults are local ports 4222 and 8080. The command prints
+JSON. Pass `nextSequence` as the next cursor if present. Each page reflects
+the state when requested. Refresh from zero to see changes to older entries.
+
+- Read unfinished entries in sequence order. A suspended head keeps later
+  messages queued. A `waitId` identifies an external decision. A `child`
+  identifies the actor invocation whose settlement will wake the parent.
+- `attempt` is zero before the first claim. `checkpointIndex` counts
+  committed checkpoints. `leaseExpirations` counts observed worker lease
+  losses. A matching resume or a child wake continues the same attempt.
+- `pendingInstructions` counts unacknowledged ordered instructions. The
+  response omits their contents, application input, state, progress, results
+  and lease tokens. Treat keys and IDs as visible metadata.
+
+Inspection can apply lease expiry. It never claims work. Stopping a worker
+can lead to recovery after expiry. To end an invocation use `actor.cancel(id)`.
+To pause queued work use `actor.suspend(id, waitId)` and resume the named wait
+with `actor.resume(id, { waitId })`. A running handler must suspend itself.
+See [the refund walkthrough](../sdks/ts/examples/pi/refund.md).
+
 ## Explain the wait
 
 `promises inspect` turns the same retained records into an actionable reason. It

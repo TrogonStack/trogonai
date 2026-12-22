@@ -70,21 +70,34 @@ async fn a_page_acting_for_a_replaced_session_is_refused() -> anyhow::Result<()>
     Ok(())
 }
 
-/// `web/session.js` reads a 404 from `/auth/session` as "this deployment has no browser sign-in" and offers
-/// the local development token field only when the gateway says so. Any other status there is treated as sign-in
-/// being unavailable, so the answer must be exact.
 #[tokio::test]
-async fn a_deployment_without_sign_in_answers_not_found_on_the_session_route() -> anyhow::Result<()> {
+async fn service_only_gateway_keeps_health_and_authenticated_apis_without_dashboard_routes() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let origin = native_origin(&fixture)?;
+    let http = Client::new();
+    for path in ["/-/liveness", "/-/readiness"] {
+        let response = http.get(format!("{origin}{path}")).send().await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.bytes().await?.is_empty());
+    }
+    let board = format!("{origin}/v1alpha1/boards/{}", fixture.board);
+    assert_eq!(http.get(&board).send().await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        http.get(&board).bearer_auth(&fixture.auth.owner).send().await?.status(),
+        StatusCode::OK
+    );
     for (method, path) in [
+        (reqwest::Method::GET, "/healthz"),
+        (reqwest::Method::GET, "/-/startup"),
+        (reqwest::Method::GET, "/board"),
+        (reqwest::Method::GET, "/board/inspect"),
+        (reqwest::Method::GET, "/board.js"),
+        (reqwest::Method::POST, "/board/markdown"),
+        (reqwest::Method::GET, "/api/capabilities"),
         (reqwest::Method::GET, "/auth/session"),
         (reqwest::Method::GET, "/auth/login"),
     ] {
-        let response = Client::new()
-            .request(method.clone(), format!("{origin}{path}"))
-            .send()
-            .await?;
+        let response = http.request(method.clone(), format!("{origin}{path}")).send().await?;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
     }
     Ok(())

@@ -9,12 +9,15 @@ use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
-    auth::{SpiceDbRoots, TenantAuthority},
+    auth::{SpiceDbRoots, TenantAuthority, accepted_audiences},
     nats_connection::BoardNatsConnection,
     sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
 };
+use clap::Parser;
 use serde::Deserialize;
+use trogon_dashboard_auth::features::DashboardFeatures;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
+use trogon_std::http::RpcListener;
 
 fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
     env.var(name).with_context(|| format!("missing {name}"))
@@ -22,6 +25,7 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
 
 mod claim_retention;
 mod constants;
+mod dashboard_config;
 mod store_routes;
 mod transfer_worker;
 use constants::{SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
@@ -93,13 +97,13 @@ impl WakeConfig {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let features = dashboard_config::Args::parse().features().await?;
     let env = SystemEnv;
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
     let nats = BoardNatsConnection::from_env(&env)?;
-    let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
     let supervision_writes = non_blank_var(&env, constants::SUPERVISION_WRITES)
         .map(|value| value.parse::<bool>())
         .transpose()
@@ -110,23 +114,44 @@ async fn main() -> Result<()> {
         .transpose()
         .context("BOARD_LIVE_RUN_DETAILS must be true or false")?
         .unwrap_or(false);
-    let store = Store::open(async_nats::jetstream::new(nc.clone()))
-        .await?
-        .with_supervision_writes(supervision_writes)
-        .with_live_run_details(live_run_details);
+    let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let socket = tokio::net::TcpListener::bind(addr).await?;
+    let listener = RpcListener::default();
+    let server = listener.clone().serve(socket, trogon_std::signal::shutdown_signal());
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
-    let result = Box::pin(serve(store, nc, env)).await;
+    let mut local_worker = None;
+    let application = async {
+        let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
+        let store = Store::open(async_nats::jetstream::new(nc.clone()))
+            .await?
+            .with_supervision_writes(supervision_writes)
+            .with_live_run_details(live_run_details);
+        local_worker = Some(tokio::spawn(transfer_worker::run(store.clone(), stopped)));
+        Box::pin(serve(store, nc, env, features, listener)).await
+    };
+    let result = tokio::select! {
+        biased;
+        result = server => result.map_err(anyhow::Error::from),
+        result = Box::pin(application) => result,
+    };
     let _ = stop.send(());
-    local_worker.await?;
+    if let Some(worker) = local_worker {
+        worker.await?;
+    }
     if let Some(metrics) = metrics {
         metrics.shutdown()?;
     }
     result
 }
 
-async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
-    let browser_access = BrowserAccess::from_env(&env)?;
+async fn serve(
+    store: Store,
+    nc: async_nats::Client,
+    env: SystemEnv,
+    features: DashboardFeatures,
+    listener: RpcListener,
+) -> Result<()> {
+    let browser_access = BrowserAccess::deployment(&env, &features)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
     let public_authentication = match &browser_access {
@@ -140,9 +165,14 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         BrowserAccess::WithoutSignIn(_) => None,
     };
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
-    let authority = TenantAuthority::discover(
-        &issuer,
+    let accepted_audiences = accepted_audiences(
         &audience,
+        non_blank_var(&env, constants::OIDC_ACCEPTED_AUDIENCES).as_deref(),
+    )
+    .context("BOARD_OIDC_AUDIENCE and BOARD_OIDC_ACCEPTED_AUDIENCES")?;
+    let authority = TenantAuthority::discover_accepting(
+        &issuer,
+        accepted_audiences,
         &required(&env, "BOARD_TENANT")?,
         &required(&env, "BOARD_SPICEDB_ENDPOINT")?,
         required(&env, "BOARD_SPICEDB_TOKEN")?,
@@ -293,9 +323,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = browser_routes.mount_with_public_authentication(router, public_authentication);
-    let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    listener.publish(browser_routes.mount(router, public_authentication, &features));
     let worker = async {
         let mut clock = tokio::time::interval(Duration::from_secs(1));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -344,7 +372,6 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         std::future::pending::<()>().await
     };
     tokio::select! {
-        result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=transfer_worker=>{},
         ()=claim_retention_worker=>{},

@@ -26,6 +26,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, jwk::JwkSet};
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use trogon_dashboard_auth::features::{CAPABILITIES_PATH, DashboardFeatures};
 use trogon_dashboard_auth::{
     AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
 };
@@ -55,6 +56,15 @@ const SECRET: &str = "client secret: with reserved & characters";
 const BEARER_AUDIENCE: &str = "board";
 
 // ---------------------------------------------------------------- configuration
+
+fn features() -> DashboardFeatures {
+    DashboardFeatures::from_toml("kind = 'DashboardFeatures'\n[spec]\nenabled = ['board', 'provider-settings']")
+        .unwrap()
+}
+
+fn board_capabilities() -> Value {
+    json!({"kind":"DashboardFeatures","spec":{"enabled":["board"]}})
+}
 
 fn env(vars: &[(&str, &str)]) -> InMemoryEnv {
     let env = InMemoryEnv::new();
@@ -759,11 +769,12 @@ impl Harness {
         let board = format!("http://{}", listener.local_addr().unwrap());
         let readiness = SignInReadiness::pending(PublicUrl::parse(&board).unwrap());
         let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
-        let app = BrowserRoutes::SignIn(readiness.clone()).mount_with_public_authentication(
+        let app = BrowserRoutes::SignIn(readiness.clone()).mount(
             Router::new()
                 .route("/write", post(async || "written"))
                 .route("/read", get(async || "read")),
             Some(public_authentication(&board)),
+            &features(),
         );
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
@@ -917,6 +928,15 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
     assert!(set_cookie(response.headers(), &spent).unwrap().ends_with("Max-Age=0"));
     let cookie = cookie_pair(session_cookie);
 
+    let capabilities = || harness.http.get(format!("{}{CAPABILITIES_PATH}", harness.board));
+    let denied = capabilities().send().await.unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.headers()[header::CACHE_CONTROL], "no-store");
+    let enabled = capabilities().header(header::COOKIE, &cookie).send().await.unwrap();
+    assert_eq!(enabled.status(), StatusCode::OK);
+    assert_eq!(enabled.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(enabled.json::<Value>().await.unwrap(), board_capabilities());
+
     let session = harness.session(&cookie).await;
     assert_eq!(session.status(), StatusCode::OK);
     let view: Value = session.json().await.unwrap();
@@ -958,6 +978,8 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert_eq!(harness.session(&cookie).await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(harness.sessions.resolve(&id).await.unwrap(), None);
+    let revoked = capabilities().header(header::COOKIE, &cookie).send().await.unwrap();
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -1596,6 +1618,7 @@ async fn sign_in_answers_unavailable_until_ready_while_the_rest_of_board_serves(
         (reqwest::Method::GET, "/auth/callback?code=c&state=s"),
         (reqwest::Method::HEAD, "/auth/callback"),
         (reqwest::Method::GET, "/auth/session"),
+        (reqwest::Method::GET, CAPABILITIES_PATH),
         (reqwest::Method::POST, "/auth/logout"),
     ] {
         let response = harness
@@ -1647,9 +1670,9 @@ async fn a_session_cookie_is_refused_while_sign_in_is_pending() {
     let bearers =
         JwksOidcVerifier::with_static_jwks(issuer(), vec![BEARER_AUDIENCE.into()], harness.idp.keys.jwks.clone());
     // Nothing listens on the discard port, so a cookie that resolves stops at the membership check.
-    let auth = TenantAuthority::with_verifier(Arc::new(bearers), TENANT, "http://127.0.0.1:9", "graph".into())
-        .unwrap()
-        .with_browser_sign_in(harness.readiness.clone());
+    let service =
+        TenantAuthority::with_verifier(Arc::new(bearers), TENANT, "http://127.0.0.1:9", "graph".into()).unwrap();
+    let auth = service.clone().with_browser_sign_in(harness.readiness.clone());
     let live = harness
         .sessions
         .create(&SessionIdentity {
@@ -1662,6 +1685,8 @@ async fn a_session_cookie_is_refused_while_sign_in_is_pending() {
         .await
         .unwrap();
 
+    let disabled = service.session_caller(&store, "", &live, None).await.unwrap_err();
+    assert_eq!(disabled.code, ErrorCode::Unauthenticated);
     let refused = auth.session_caller(&store, "", &live, None).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::Unavailable);
     assert!(format!("{refused:?}").contains("browser sign-in unavailable"));
@@ -1925,7 +1950,7 @@ async fn an_unreachable_idp_neither_stops_startup_nor_makes_sign_in_ready() {
 async fn serve_without_sign_in(token_entry: TokenEntry) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let app = BrowserRoutes::WithoutSignIn(token_entry).mount_with_public_authentication(Router::new(), None);
+    let app = BrowserRoutes::WithoutSignIn(token_entry).mount(Router::new(), None, &features());
     tokio::spawn(async move { axum::serve(listener, app).await });
     origin
 }
@@ -1935,6 +1960,8 @@ async fn without_sign_in_the_session_route_offers_token_entry_only_when_it_is_on
     for (token_entry, offered) in [(TokenEntry::Off, false), (TokenEntry::LocalDevelopment, true)] {
         let origin = serve_without_sign_in(token_entry).await;
         let http = reqwest::Client::new();
+        let capabilities = http.get(format!("{origin}{CAPABILITIES_PATH}")).send().await.unwrap();
+        assert_eq!(capabilities.status(), StatusCode::UNAUTHORIZED);
         let session = http.get(format!("{origin}/auth/session")).send().await.unwrap();
         assert_eq!(session.status(), StatusCode::NOT_FOUND, "{token_entry:?}");
         assert_eq!(session.headers()[header::CACHE_CONTROL], "no-store");
@@ -1964,4 +1991,5 @@ async fn with_sign_in_the_session_route_never_offers_token_entry() {
     assert!(!session.text().await.unwrap().contains("tokenEntry"));
 }
 
+mod dashboard_tests;
 mod proxy_tests;

@@ -64,6 +64,26 @@
         ]
       }
     },
+    "dashboardFeatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "spec"],
+      "properties": {
+        "kind": { "const": "DashboardFeatures" },
+        "spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "const": "board" }
+            }
+          }
+        }
+      }
+    },
     "board": {
       "type": "object",
       "additionalProperties": false,
@@ -120,6 +140,15 @@
               "type": "string",
               "minLength": 1,
               "pattern": "\\S"
+            },
+            "acceptedAudiences": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\s,]+$"
+              }
             }
           },
           "required": [
@@ -289,6 +318,7 @@
         },
         "mountPath": {
           "type": "string",
+          "not": { "const": "/etc/trogonai/dashboard.toml" },
           "pattern": "^/[^\\s]*[^/\\s]$"
         }
       },
@@ -333,13 +363,20 @@
     "extraVolumes": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "name": { "not": { "const": "dashboard-config" } }
+        }
       }
     },
     "extraVolumeMounts": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "name": { "not": { "const": "dashboard-config" } },
+          "mountPath": { "not": { "const": "/etc/trogonai/dashboard.toml" } }
+        }
       }
     },
     "extraContainers": {
@@ -352,6 +389,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "audience": {
+          "type": "string",
+          "enum": ["", "private", "public"]
+        },
         "port": {
           "type": "integer",
           "minimum": 1,
@@ -359,6 +400,7 @@
         }
       },
       "required": [
+        "audience",
         "port"
       ]
     },
@@ -415,6 +457,23 @@
           "type": "string",
           "maxLength": 253,
           "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "notFoundBackend": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^$|^[a-z]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": ["name", "port"]
         },
         "annotations": {
           "type": "object",
@@ -485,6 +544,7 @@
     "natsTLS",
     "podAnnotations",
     "podLabels",
+    "dashboardFeatures",
     "extraEnv",
     "extraEnvFrom",
     "extraVolumes",
@@ -540,6 +600,11 @@
       },
       "then": {
         "properties": {
+          "service": {
+            "properties": {
+              "audience": { "enum": ["", "public"] }
+            }
+          },
           "ingress": {
             "properties": {
               "className": {
@@ -550,8 +615,14 @@
               },
               "tlsSecretName": {
                 "minLength": 1
+              },
+              "notFoundBackend": {
+                "properties": {
+                  "name": { "minLength": 1 }
+                }
               }
-            }
+            },
+            "required": ["notFoundBackend"]
           }
         }
       }

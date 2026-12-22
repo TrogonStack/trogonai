@@ -6,8 +6,8 @@ import { Textarea } from '@/components/ui/textarea';
 
 import { promptAuthErrors, type PlanAnswer } from './chatgpt-plan';
 import { promptByteLimit } from './directory';
+import { RequestTraces } from './optional-panels';
 import { validGatewayPrompt } from './personal-account';
-import { RequestTraces } from './request-traces';
 
 const failures = {
   ...promptAuthErrors,

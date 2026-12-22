@@ -344,6 +344,7 @@ thiserror = "=2.0.21"
 # SpiceDB / authzed gRPC (feature-gated SpiceDB-backed import gate)
 authzed = { package = "spicedb-grpc-tonic", version = "=1.0.0" }
 tonic = { version = "=0.14.9", default-features = false, features = ["transport", "codegen", "router"] }
+tonic-health = "=0.14.9"
 tonic-prost = "=0.14.9"
 moka = { version = "=0.12.16", features = ["future"] }
 

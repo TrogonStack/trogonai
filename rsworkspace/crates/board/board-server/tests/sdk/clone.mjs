@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { signIn } from "./session.mjs";
 
-export default async function clone(page) {
+export default async function clone(page, ids) {
   const {BOARD_ENDPOINT:endpoint, BOARD_TOKEN:token, BOARD_ID:board} = process.env;
   const headers = {Authorization:"Bearer " + token,"Content-Type":"application/json"};
   const response = await fetch(endpoint + "/v1alpha1/boards/" + board + "/issues", {method:"POST",headers,
     body:JSON.stringify({title:"Clone source",body:"Review with @observer",channel:"engineering",
-      tenantTypeId:"defect",tenantFields:{platforms:{multiSelect:{values:["linux","mac"]}}}})});
+      tenantTypeId:ids.defect,tenantFields:{[ids.platforms]:{multiSelect:{values:[ids.linux,ids.mac]}}}})});
   assert.equal(response.ok,true);
   const source = await response.json();
   const url = new URL("/board",endpoint);
@@ -42,7 +42,7 @@ export default async function clone(page) {
   assert.equal(await page.getByLabel("Clone description").inputValue(),"Review with @observer");
   const platforms = page.getByRole("listbox",{name:"Shared field: Platforms"});
   assert.deepEqual(await platforms.locator("option:checked").allTextContents(),["Linux","macOS"]);
-  await platforms.selectOption(["mac"]);
+  await platforms.selectOption([ids.mac]);
   await title.fill("Edited clone");
   await page.getByRole("button",{name:"Create clone",exact:true}).click();
   await page.waitForURL(url => url.searchParams.get("issue") !== source.id && url.searchParams.get("board") === board);

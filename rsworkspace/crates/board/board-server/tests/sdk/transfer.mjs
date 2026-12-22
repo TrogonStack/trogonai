@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { signIn } from "./session.mjs";
 
-export default async function transfer(page) {
+export default async function transfer(page, ids) {
   const source = await page.locator("#credentials input[name=board]").inputValue();
   const destination = process.env.BOARD_ID;
   const heading = page.locator("#issueHeading");
   const title = await page.locator("#issueForm input[name=title]").inputValue();
-  await page.getByLabel("Shared issue type").selectOption("defect");
-  await page.getByLabel(/^Urgency/).selectOption("urgent");
-  await page.getByRole("listbox",{name:"Platforms",exact:true}).selectOption(["linux","mac"]);
+  await page.getByLabel("Shared issue type").selectOption(ids.defect);
+  await page.getByLabel(/^Urgency/).selectOption(ids.urgent);
+  await page.getByRole("listbox",{name:"Platforms",exact:true}).selectOption([ids.linux,ids.mac]);
   const schemaRead = board => page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.pathname === "/v1alpha1/issue-definitions" && url.searchParams.get("boardId") === board && response.ok();
@@ -29,8 +29,8 @@ export default async function transfer(page) {
   await Promise.all([schemaRead(destination), page.getByRole("button",{name:"Transfer to board",exact:true}).click()]);
   await page.waitForURL(url => url.searchParams.get("board") === destination);
   await heading.waitFor();
-  assert.equal(await page.getByLabel("Shared issue type").inputValue(),"defect");
-  assert.equal(await page.getByLabel(/^Urgency/).inputValue(),"urgent");
+  assert.equal(await page.getByLabel("Shared issue type").inputValue(),ids.defect);
+  assert.equal(await page.getByLabel(/^Urgency/).inputValue(),ids.urgent);
   assert.deepEqual(await page.getByRole("listbox",{name:"Platforms",exact:true}).locator("option:checked").allTextContents(),["Linux","macOS"]);
   assert.equal(await page.locator("#issueForm input[name=title]").inputValue(),title);
   await signIn(page, process.env.BOARD_TOKEN);

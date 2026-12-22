@@ -24,7 +24,6 @@ use trogonai_harness_agent::runtime_deps::SessionWriterLostError;
 use trogonai_harness_host::{CancelToken, trace_log};
 use trogonai_harness_session::adopted_transcript::{load_adopted_transcript, store_adopted_transcript};
 use trogonai_harness_session::event_log::Event;
-use trogonai_harness_session::log::FailedTailDisposition;
 use trogonai_harness_session::native_writable::NativeWritableSession;
 use trogonai_harness_types::{Message, UnixMillis};
 
@@ -78,13 +77,7 @@ impl SessionTranscripts {
         let mut session_host = self.host.session_host();
         session_host.cancel = &cancel;
         writable
-            .append_event(
-                Event::TranscriptAdopted(Box::new(record)),
-                now,
-                FailedTailDisposition::RetryExpectedTail,
-                &self.host.log_options,
-                &session_host,
-            )
+            .append_event(Event::TranscriptAdopted(Box::new(record)), now, &session_host)
             .await
             .map_err(|error| unsaved(&error))?;
         Ok(())

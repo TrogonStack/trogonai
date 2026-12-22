@@ -13,6 +13,9 @@ struct ProbeEngine {
 
 #[async_trait::async_trait]
 impl DockerEngine for ProbeEngine {
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
+        Ok(Some(image.to_owned()))
+    }
     async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
         locked(&self.starts).push(format!("pull {image}"));
         if self.holding_pull.load(Ordering::SeqCst) {

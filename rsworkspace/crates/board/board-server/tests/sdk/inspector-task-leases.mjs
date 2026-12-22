@@ -124,6 +124,8 @@ export default async function inspectorTaskLeases(browser) {
     await controls(observer).getByRole("button", {name: "Release task", exact: true}).click();
     await controls(owner).getByRole("button", {name: "Claim task", exact: true}).waitFor();
     await idle(owner);
+    // The invalid renewal left one second in this tab. Keep the lease alive until the explicit replacement.
+    await controls(owner).getByLabel("Lease duration (seconds)").fill("60");
     await controls(owner).getByRole("button", {name: "Claim task", exact: true}).click();
     await controls(owner).getByText("Claimed in this tab.", {exact: true}).waitFor();
     await idle(owner);

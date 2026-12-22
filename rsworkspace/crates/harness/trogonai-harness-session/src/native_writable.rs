@@ -12,9 +12,8 @@ use trogonai_harness_types::time::UnixMillis;
 
 use crate::child_store::SessionChildCapability;
 use crate::durable_state::DurableSessionState;
-use crate::event_log::{Event, HistoryTurnCommitted, ReplacementReason};
+use crate::event_log::{Event, HistoryTurnCommitted};
 use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
-use crate::log::{FailedTailDisposition, Options};
 use crate::replay::CommitPosition;
 use crate::resume_view::{Capture, WriteViewError};
 use crate::writable::commit::CommitError;
@@ -149,11 +148,7 @@ impl NativeWritableSession {
     /// # Errors
     ///
     /// Returns the refusal that stopped the tail; the turns it did not reach stay owed.
-    pub async fn flush_refused_history_turns(
-        &mut self,
-        _options: &Options,
-        host: &SessionHost<'_>,
-    ) -> Result<(), CommitError> {
+    pub async fn flush_refused_history_turns(&mut self, host: &SessionHost<'_>) -> Result<(), CommitError> {
         self.0
             .flush_refused_history_turns(host.tracer)
             .await
@@ -165,8 +160,6 @@ impl NativeWritableSession {
         &mut self,
         event: Event,
         timestamp: UnixMillis,
-        _failed_tail: FailedTailDisposition,
-        _options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<CommitPosition, CommitError> {
         let update = event_to_session_update(event)?;
@@ -180,9 +173,6 @@ impl NativeWritableSession {
     pub async fn commit_state_replacement(
         &mut self,
         state: DurableSessionState,
-        _reason: ReplacementReason,
-        _failed_tail: FailedTailDisposition,
-        _options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<CommitPosition, CommitError> {
         let timestamp_ms = UnixMillis::from_system_time(host.clock.now())

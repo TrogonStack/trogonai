@@ -1,7 +1,9 @@
-//! A snapshot layer is downloaded once per lease, and not at all for a digest the cache already holds.
+//! A snapshot layer is downloaded once per digest while its imported image stays on the
+//! daemon, and again when a cache hit finds that image gone.
 
+use std::collections::HashSet;
 use std::error::Error;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_nats::jetstream;
@@ -16,7 +18,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_oci::RegistryHost;
 use trogon_sandbox_providers::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
-    InspectStatus, LocalDockerProvider,
+    InspectStatus, LocalDockerProvider, is_content_identity,
 };
 
 use super::super::deadline_tests::refused;
@@ -119,14 +121,85 @@ async fn serve(mut stream: tokio::net::TcpStream, served: Arc<(Vec<u8>, Vec<u8>)
     }
 }
 
-/// An engine that only imports root filesystems, and records how many it imported.
+/// An engine that imports root filesystems and models the daemon's image store: an
+/// imported tag resolves to a deterministic immutable identity, and `ensure_image` pulls
+/// a missing named reference but refuses a missing content identity without any pull.
 #[derive(Default)]
 struct ImportingEngine {
     imported: Mutex<Vec<String>>,
+    present: Mutex<HashSet<String>>,
+    pull_attempts: AtomicUsize,
+    presence_error: AtomicBool,
+    vanish_after_identity_check: AtomicBool,
+}
+
+impl ImportingEngine {
+    fn locked_imported(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.imported.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn locked_present(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.present.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The immutable identity the daemon reports for an imported tag.
+    fn identity_of(tag: &str) -> String {
+        sha256(tag.as_bytes())
+    }
+
+    /// Simulates a host-side prune that removes the imported image while the digest cache lives.
+    fn remove_image(&self, image: &str) {
+        let mut present = self.locked_present();
+        present.remove(image);
+        present.remove(&Self::identity_of(image));
+    }
+
+    fn fail_presence_check(&self) {
+        self.presence_error.store(true, Ordering::SeqCst);
+    }
+
+    /// Simulates a prune landing after an identity check passed but before the launch
+    /// asks the engine to ensure the image.
+    fn vanish_after_next_identity_check(&self) {
+        self.vanish_after_identity_check.store(true, Ordering::SeqCst);
+    }
 }
 
 #[async_trait::async_trait]
 impl DockerEngine for ImportingEngine {
+    async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
+        if self.image_identity(image).await?.is_some() {
+            return Ok(());
+        }
+        if is_content_identity(image) {
+            return Err(DockerError::LocalImageAbsent {
+                image: image.to_owned(),
+            });
+        }
+        self.pull_attempts.fetch_add(1, Ordering::SeqCst);
+        // What the daemon answers for a local-only tag no registry serves.
+        Err(refused("create_image pull"))
+    }
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
+        if self.presence_error.load(Ordering::SeqCst) {
+            return Err(refused("inspect_image"));
+        }
+        let identity = {
+            let present = self.locked_present();
+            if !present.contains(image) {
+                return Ok(None);
+            }
+            if is_content_identity(image) {
+                image.to_owned()
+            } else {
+                Self::identity_of(image)
+            }
+        };
+        if self.vanish_after_identity_check.swap(false, Ordering::SeqCst) {
+            self.locked_present().clear();
+        }
+        Ok(Some(identity))
+    }
     async fn create_and_start(&self, _: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         Err(refused("allocation"))
     }
@@ -144,10 +217,10 @@ impl DockerEngine for ImportingEngine {
     }
     async fn import_rootfs(&self, _: &[u8], repo: &str, tag: &str) -> Result<String, DockerError> {
         let image = format!("{repo}:{tag}");
-        self.imported
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(image.clone());
+        self.locked_imported().push(image.clone());
+        let mut present = self.locked_present();
+        present.insert(Self::identity_of(&image));
+        present.insert(image.clone());
         Ok(image)
     }
     async fn create_checkpoint_leave_running(&self, _: &str, _: &CheckpointCreateSpec) -> Result<(), DockerError> {
@@ -228,11 +301,11 @@ impl Rig {
     }
 
     /// What `lease_locked_with_assignment` does with a snapshot image before it starts a container.
-    async fn lease_image(&self) -> Result<String, Box<dyn Error>> {
-        let request = self.request()?;
+    async fn lease_image(&self) -> anyhow::Result<String> {
+        let request = self.request().map_err(|error| anyhow::anyhow!("{error}"))?;
         let lease = LeaseId::new("snapshot-restore");
         let SandboxImage::Snapshot { reference, parent } = request.spec.image() else {
-            return Err("the request names no snapshot".into());
+            anyhow::bail!("the request names no snapshot");
         };
         let live = self
             .provider
@@ -240,10 +313,14 @@ impl Rig {
             .await?;
         assert!(live.is_none(), "a rootfs snapshot is not a live checkpoint");
         let (prepared, _) = self.provider.prepare_lease_request(&request, &lease).await?;
-        match prepared.spec.image() {
-            SandboxImage::Registry { reference, .. } => Ok(reference.to_string()),
-            other => Err(format!("the prepared lease still names {other:?}").into()),
-        }
+        let image = match prepared.spec.image() {
+            SandboxImage::Registry { reference, .. } => reference.to_string(),
+            other => anyhow::bail!("the prepared lease still names {other:?}"),
+        };
+        // What `LocalDockerProvider::launch` does before creating a container: the image is
+        // pinned by its immutable identity, which a missing image fails instead of pulling.
+        self.provider.inner.engine().ensure_image(&image).await?;
+        Ok(image)
     }
 
     fn layer_pulls(&self) -> usize {
@@ -251,11 +328,15 @@ impl Rig {
     }
 
     fn imports(&self) -> usize {
-        self.engine
-            .imported
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.engine.locked_imported().len()
+    }
+
+    fn pull_attempts(&self) -> usize {
+        self.engine.pull_attempts.load(Ordering::SeqCst)
+    }
+
+    fn identity(&self) -> String {
+        ImportingEngine::identity_of(&restored_image_tag(&self.reference.digest))
     }
 }
 
@@ -267,10 +348,12 @@ async fn a_lease_for_a_new_snapshot_pulls_its_layer_once() -> TestResult {
 
     assert_eq!(rig.layer_pulls(), 1, "the lease downloaded the layer more than once");
     assert_eq!(rig.imports(), 1);
-    assert!(
-        image.ends_with(&restored_image_tag(&rig.reference.digest)),
-        "the lease starts from {image}"
+    assert_eq!(
+        image,
+        rig.identity(),
+        "the lease starts from the daemon's immutable identity"
     );
+    assert_eq!(rig.pull_attempts(), 0, "a restored snapshot must never be pulled");
     Ok(())
 }
 
@@ -288,9 +371,143 @@ async fn a_lease_for_a_cached_digest_downloads_no_layer() -> TestResult {
         rig.registry.requests.manifests.load(Ordering::SeqCst) > 0,
         "the manifest is still read to tell a checkpoint from a rootfs"
     );
-    assert!(
-        image.ends_with(&restored_image_tag(&rig.reference.digest)),
-        "the lease starts from {image}"
+    assert_eq!(
+        image,
+        rig.identity(),
+        "the lease starts from the daemon's immutable identity"
     );
+    assert_eq!(rig.pull_attempts(), 0, "a restored snapshot must never be pulled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cached_digest_whose_image_was_removed_is_imported_again() -> TestResult {
+    let rig = Rig::start().await?;
+    let first = rig.lease_image().await?;
+    let tag = restored_image_tag(&rig.reference.digest);
+    assert_eq!(rig.layer_pulls(), 1);
+    assert_eq!(rig.imports(), 1);
+
+    // A host-side image prune removes the tag while this worker's digest cache still holds the digest.
+    rig.engine.remove_image(&tag);
+    assert!(
+        rig.engine.image_identity(&tag).await?.is_none(),
+        "the fixture removed the image"
+    );
+
+    let second = rig.lease_image().await?;
+
+    assert_eq!(
+        rig.layer_pulls(),
+        2,
+        "a cached digest whose image is gone was not downloaded again"
+    );
+    assert_eq!(
+        rig.imports(),
+        2,
+        "a cached digest whose image is gone was not imported again"
+    );
+    assert_eq!(second, first, "the lease must start from the restored image's identity");
+    assert_eq!(rig.pull_attempts(), 0, "a restored snapshot must never be pulled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cached_digest_whose_image_check_fails_is_not_reimported() -> TestResult {
+    let rig = Rig::start().await?;
+    rig.lease_image().await?;
+    let pulls = rig.layer_pulls();
+
+    rig.engine.fail_presence_check();
+    let error = rig
+        .lease_image()
+        .await
+        .err()
+        .ok_or("a failed image check must fail the lease")?;
+    let rendered = format!("{error:#}");
+
+    assert!(
+        rendered.contains("inspect_image failed"),
+        "the engine failure must surface instead of a reimport: {rendered}"
+    );
+    assert_eq!(
+        rig.layer_pulls(),
+        pulls,
+        "an engine error must not trigger a layer download"
+    );
+    assert_eq!(rig.imports(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_leases_that_find_a_cached_image_gone_both_succeed() -> TestResult {
+    let rig = Rig::start().await?;
+    let tag = restored_image_tag(&rig.reference.digest);
+    rig.lease_image().await?;
+    rig.engine.remove_image(&tag);
+
+    let (first, second) = tokio::join!(rig.lease_image(), rig.lease_image());
+
+    // Either lease may win the reimport: both may import the missing image, or the
+    // faster one may import it before the other's identity check, which then reuses
+    // it. The tag is content-addressed, so both interleavings yield the same identity;
+    // the contract is that both leases end up with a usable image.
+    let identity = rig.identity();
+    assert_eq!(
+        first?, identity,
+        "the first lease must start from the restored image's identity"
+    );
+    assert_eq!(
+        second?, identity,
+        "the second lease must start from the restored image's identity"
+    );
+    assert!(
+        (2..=3).contains(&rig.imports()),
+        "at least one lease must reimport the missing image and at most both: {}",
+        rig.imports()
+    );
+    assert!(
+        rig.engine.image_identity(&tag).await?.is_some(),
+        "the tag must be present after the race"
+    );
+    assert_eq!(rig.pull_attempts(), 0, "a restored snapshot must never be pulled");
+    Ok(())
+}
+
+/// A prune that lands after the restore's identity check and before the launch's final
+/// pull decision must fail safely without any registry pull attempt; the kept digest cache
+/// entry then recovers on the next lease.
+#[tokio::test]
+async fn an_image_removed_between_the_restore_check_and_launch_fails_without_a_pull() -> TestResult {
+    let rig = Rig::start().await?;
+    rig.lease_image().await?;
+    assert_eq!(rig.pull_attempts(), 0);
+
+    rig.engine.vanish_after_next_identity_check();
+    let error = rig
+        .lease_image()
+        .await
+        .err()
+        .ok_or("a missing image at launch must fail the lease")?;
+    let rendered = format!("{error:#}");
+
+    assert!(
+        rendered.contains("no registry can serve it"),
+        "the launch must refuse a missing content identity instead of pulling: {rendered}"
+    );
+    assert_eq!(
+        rig.pull_attempts(),
+        0,
+        "a local content identity must never be sent to a registry pull"
+    );
+
+    let pulls = rig.layer_pulls();
+    let imports = rig.imports();
+    let identity = rig.lease_image().await?;
+
+    assert_eq!(rig.layer_pulls(), pulls + 1, "the next lease must reimport the layer");
+    assert_eq!(rig.imports(), imports + 1, "the next lease must import the image again");
+    assert_eq!(identity, rig.identity());
+    assert_eq!(rig.pull_attempts(), 0);
     Ok(())
 }

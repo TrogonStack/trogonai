@@ -57,7 +57,7 @@ pub(crate) fn run(family_limit: usize) -> i32 {
             .ok()
             .and_then(|()| crate::capabilities::current());
         #[cfg(not(target_os = "linux"))]
-        let capabilities = None;
+        let capabilities: Option<crate::capabilities::ProcessCapabilities> = None;
         let Some(capabilities) = capabilities else {
             return 78;
         };

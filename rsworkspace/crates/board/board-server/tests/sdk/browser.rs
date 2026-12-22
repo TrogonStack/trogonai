@@ -4,6 +4,13 @@ use connectrpc::Protocol;
 use std::sync::Arc;
 use ulid::Ulid;
 
+const DEFECT_ID: &str = "def_00000000000000000000000001";
+const PLATFORMS_ID: &str = "def_00000000000000000000000002";
+const URGENCY_ID: &str = "def_00000000000000000000000003";
+const LINUX_ID: &str = "opt_00000000000000000000000001";
+const MAC_ID: &str = "opt_00000000000000000000000002";
+const URGENT_ID: &str = "opt_00000000000000000000000003";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires Node, Playwright and Chromium"]
 async fn repository_board_in_chromium() -> anyhow::Result<()> {
@@ -20,7 +27,7 @@ async fn repository_board_in_chromium() -> anyhow::Result<()> {
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
-    let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
+    let server = tokio::spawn(async move { axum::serve(listener, super::with_dashboard(gateway.router())).await });
     let client = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     client
@@ -32,18 +39,18 @@ async fn repository_board_in_chromium() -> anyhow::Result<()> {
         .await?;
     for (id, definition) in [
         (
-            "defect",
+            DEFECT_ID,
             serde_json::json!({"name":"Defect","issueType":{"color":"e00000"}}),
         ),
         (
-            "platforms",
-            serde_json::json!({"name":"Platforms","field":{"pinnedTypeIds":["defect"],"multiSelect":{"options":[
-            {"id":"linux","name":"Linux","color":"112233"},{"id":"mac","name":"macOS","color":"223344"}]}}}),
+            PLATFORMS_ID,
+            serde_json::json!({"name":"Platforms","field":{"pinnedTypeIds":[DEFECT_ID],"multiSelect":{"options":[
+            {"id":LINUX_ID,"name":"Linux","color":"112233"},{"id":MAC_ID,"name":"macOS","color":"223344"}]}}}),
         ),
         (
-            "urgency",
-            serde_json::json!({"name":"Urgency","field":{"pinnedTypeIds":["defect"],
-            "singleSelect":{"options":[{"id":"urgent","name":"High","description":"Act today","color":"aa0000"}]}}}),
+            URGENCY_ID,
+            serde_json::json!({"name":"Urgency","field":{"pinnedTypeIds":[DEFECT_ID],
+            "singleSelect":{"options":[{"id":URGENT_ID,"name":"High","description":"Act today","color":"aa0000"}]}}}),
         ),
     ] {
         client
@@ -70,7 +77,7 @@ async fn repository_board_in_chromium() -> anyhow::Result<()> {
         .into_owned();
     assert_eq!(issue.status.as_known(), Some(api::IssueStatus::InReview));
     assert_eq!(issue.tenant_type_name.as_deref(), Some("Defect"));
-    assert_eq!(issue.tenant_option_names["urgency"], "High");
+    assert_eq!(issue.tenant_option_names[URGENCY_ID], "High");
     let enqueue = api::EnqueueIssueRequest {
         board_id: board.clone(),
         issue_id: "1".into(),

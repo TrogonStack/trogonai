@@ -436,6 +436,18 @@ pub fn worker_with_own_pid_namespaces(
     configured_worker(nats, state, owner, signer, None, None, WorkerShape::OWN_PID_NAMESPACES)
 }
 
+/// A supervised worker whose containers have PID namespaces of their own, as in production. The trusted observer
+/// reads the workload root through its PID 1, which is only the workload init in its own PID namespace.
+pub fn worker_with_supervisor_and_own_pid_namespaces(
+    nats: &Nats,
+    state: &Path,
+    owner: &str,
+    signer: &DispatchSigner,
+    supervisor: Option<&Path>,
+) -> anyhow::Result<Process> {
+    configured_worker(nats, state, owner, signer, supervisor, None, LifelineTie::LabelOnly)
+}
+
 pub fn worker_with_registry(
     nats: &Nats,
     state: &Path,
@@ -608,7 +620,7 @@ impl Native {
         match inspected {
             Err(error) if is_missing_container(&error, id) => Ok(true),
             Ok(_) => Ok(false),
-            Err(error) if in_unknown_state(&error) => Ok(false),
+            Err(error) if in_unknown_state(&error) || is_removal_in_progress(&error) => Ok(false),
             Err(error) => {
                 Err(anyhow::Error::new(error).context("native absence inspection failed without an exact 404"))
             }

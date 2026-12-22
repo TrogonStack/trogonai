@@ -156,8 +156,15 @@ async fn marks_server_failures_and_uses_seconds_histogram_buckets() {
 async fn excludes_every_operational_path_from_spans_and_metrics() {
     let telemetry = TestTelemetry::new();
     let router = trogon_provider_gateway::router(trogon_provider_gateway::Health::default());
-    for path in ["/-/liveness", "/-/readiness", "/-/unknown"] {
+    for (method, path) in [
+        ("GET", "/-/liveness"),
+        ("GET", "/-/readiness?verbose"),
+        ("GET", "/-/unknown"),
+        ("POST", "/grpc.health.v1.Health/Check"),
+        ("POST", "/grpc.health.v1.Health/Watch"),
+    ] {
         let request = Request::builder()
+            .method(method)
             .uri(path)
             .header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
             .body(Body::empty())

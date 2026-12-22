@@ -8,6 +8,7 @@ use trogon_sandbox_protocol::{
     LaunchFailure, MAX_CUSTODY_ATTEMPTS, VerifiedVerbScope, failed_launch_retry, settle_failed_launch, subjects,
 };
 
+use super::abandoned_launch::AbandonedPreparing;
 use super::command_owner::CommandOwner;
 use super::command_phase::CommandPhase;
 use super::command_record::CommandRecord;
@@ -26,6 +27,12 @@ use crate::snapshots::CapturedExecution;
 fn pending(message: &str) -> CancelCommandLaunchResponse {
     CancelCommandLaunchResponse::Pending {
         message: message.into(),
+    }
+}
+
+fn pending_bootstrap() -> LeaseError {
+    LeaseError::Backend {
+        message: "command launch outcome is pending its original native bootstrap".into(),
     }
 }
 
@@ -64,7 +71,7 @@ impl E2bExec {
             LaunchFingerprint::of(request).map_err(|_| invalid_spec("the command launch cannot be fingerprinted"))?;
         // A launcher that picks up a reservation, including one another launcher made, takes the execution identity of
         // the bootstrap it starts. A `Preparing` record this launcher finds is its own exactly when it carries this
-        // identity; any other record belongs to another launcher and is left alone.
+        // identity; any other `Preparing` record is settled only once the guest proves its launcher left nothing.
         let preparing_id = Execution::fresh_id();
         let mut stored = None;
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
@@ -85,11 +92,28 @@ impl E2bExec {
                 // again.
                 return self.end_lost_preparing(candidate).await;
             }
-            if candidate.record.phase == CommandPhase::Canceled || candidate.record.cancel_requested {
+            if candidate.record.phase == CommandPhase::Canceled
+                || (candidate.record.phase != CommandPhase::Preparing && candidate.record.cancel_requested)
+            {
                 return Err(invalid_spec("the command launch was canceled"));
             }
             if candidate.record.fingerprint.as_ref() != Some(&fingerprint) {
                 return Err(invalid_spec("launch_key was already used for a different command"));
+            }
+            if candidate.record.phase == CommandPhase::Preparing {
+                // A preparing record this launcher did not write may have been left by a launcher that is gone, or by
+                // one whose write landed after its last custody read. Only the guest can prove it started nothing.
+                return match self.settle_abandoned_preparing(sandbox, candidate, false).await {
+                    Ok(AbandonedPreparing::Settled(CommandPhase::Canceled)) => {
+                        Err(invalid_spec("the command launch was canceled"))
+                    }
+                    Ok(AbandonedPreparing::Settled(_)) => Err(failed_launch_retry()),
+                    Ok(AbandonedPreparing::Unproven) => Err(pending_bootstrap()),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not settle an abandoned preparing command launch");
+                        Err(pending_bootstrap())
+                    }
+                };
             }
             if candidate.record.phase == CommandPhase::Running {
                 let execution = candidate.record.execution.as_ref().ok_or_else(custody_unavailable)?;
@@ -100,9 +124,7 @@ impl E2bExec {
                 return Err(failed_launch_retry());
             }
             if candidate.record.phase != CommandPhase::Reserved {
-                return Err(LeaseError::Backend {
-                    message: "command launch outcome is pending its original native bootstrap".into(),
-                });
+                return Err(pending_bootstrap());
             }
             self.check_fresh_worker_launch()?;
             let mut preparing = candidate.record.clone();
@@ -357,7 +379,41 @@ impl E2bExec {
                 return canceled(&stored.record);
             }
             if stored.record.execution.is_none() {
-                return pending("the original native bootstrap has not established exact process custody");
+                if stored.record.phase != CommandPhase::Preparing {
+                    return pending("the original native bootstrap has not established exact process custody");
+                }
+                // A launch that still holds the lease gate is live, so its preparing record is not abandoned yet.
+                let gate = self.execution_gate(&request.lease_id).await;
+                let Ok(_gate) = gate.try_lock_owned() else {
+                    return pending("the original native bootstrap has not established exact process custody");
+                };
+                let stored = match self.command_custody.load(&owner, &request.launch_key).await {
+                    Ok(Some(stored)) => stored,
+                    Ok(None) => return pending("durable command custody became unavailable"),
+                    Err(_) => return pending("command ownership or durable custody could not be established"),
+                };
+                if stored.record.phase == CommandPhase::Canceled {
+                    return canceled(&stored.record);
+                }
+                if stored.record.execution.is_some() {
+                    return self.cancel_controlled_record(sandbox, stored).await;
+                }
+                if stored.record.phase != CommandPhase::Preparing {
+                    return pending("the original native bootstrap has not established exact process custody");
+                }
+                return match self.settle_abandoned_preparing(sandbox, stored, true).await {
+                    Ok(AbandonedPreparing::Settled(CommandPhase::Canceled)) => {
+                        CancelCommandLaunchResponse::Canceled { execution_id: None }
+                    }
+                    Ok(AbandonedPreparing::Unproven) => {
+                        pending("the original native bootstrap has not established exact process custody")
+                    }
+                    Ok(AbandonedPreparing::Settled(_)) => pending("native completion could not be durably settled"),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not settle an abandoned preparing command cancellation");
+                        pending("native completion could not be durably settled")
+                    }
+                };
             }
             let _gate = self.freeze_executions(request.lease_id.as_str()).await;
             return self.cancel_controlled_record(sandbox, stored).await;

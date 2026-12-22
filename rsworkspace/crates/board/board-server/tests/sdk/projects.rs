@@ -26,7 +26,7 @@ async fn serve(
     let endpoint = format!("http://{}", listener.local_addr()?);
     Ok((
         endpoint,
-        tokio::spawn(async move { axum::serve(listener, gateway.router()).await }),
+        tokio::spawn(async move { axum::serve(listener, super::with_dashboard(gateway.router())).await }),
     ))
 }
 

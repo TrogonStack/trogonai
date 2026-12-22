@@ -583,3 +583,23 @@ describe('Projects', () => {
     expect(await screen.findByRole('form', { name: 'Create project' })).toBeInTheDocument();
   });
 });
+
+it('links to the member board and uses the reader’s visible progress', async () => {
+  await renderScreen(
+    fakes([
+      project({
+        canEdit: false,
+        members: [member(3n, 'Shared task', { boardId: 'remote', status: board.IssueStatus.DONE })],
+        progress: {
+          calculationScope: 'visible',
+          visibleMembers: 1,
+          eligibleMembers: 1,
+          completedMembers: 1,
+          percentCompleted: 100,
+        },
+      }),
+    ]),
+  );
+  expect(await screen.findByText('1 of 1 eligible issues complete (100%)')).toBeVisible();
+  expect(screen.getByRole('link', { name: '#3 Shared task' })).toHaveAttribute('href', '/boards/remote/issues/iss-3');
+});

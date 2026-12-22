@@ -384,13 +384,9 @@ impl NativeTurnRuntime {
             cancel: &self.cancel,
             tracer: &self.tracer,
         };
-        if let Err(error) = block_on(writable.append_event(
-            trogonai_harness_session::Event::PreferencesChanged(change),
-            now,
-            trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-            &SessionLogOptions::default(),
-            &host,
-        )) {
+        if let Err(error) =
+            block_on(writable.append_event(trogonai_harness_session::Event::PreferencesChanged(change), now, &host))
+        {
             trace_log!(self.tracer, "session", "turn preferences not recorded err={error}");
         }
     }
@@ -779,7 +775,6 @@ impl NativeTurnRuntime {
             None,
             timestamp,
             HistoryAppendMode::FinishedPrompt,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map_err(|error| SettleFailure::Failed(error.to_string()))?

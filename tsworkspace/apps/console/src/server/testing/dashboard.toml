@@ -1,0 +1,4 @@
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["provider-settings", "gateway", "worker-access", "request-history", "setup", "sample-dashboard"]

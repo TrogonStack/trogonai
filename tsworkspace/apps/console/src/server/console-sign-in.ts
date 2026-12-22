@@ -1,5 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-
+import { headerValues, type ConsoleRequest, type ConsoleResponse } from './console-http.ts';
 import type { ManagedLocal } from './managed-local.ts';
 
 const settings = '/provider-settings?view=personal';
@@ -85,11 +84,11 @@ const lifetimeHeader = 'x-trogonai-session-seconds';
 // The Rust backend owns session expiry, revocation and tenant membership.
 // A syntactically valid cookie alone never authorizes a page or operation.
 export async function checkSession(
-  req: IncomingMessage,
+  req: ConsoleRequest,
   lookup: (cookie: string, signal: AbortSignal) => Promise<Response>,
 ) {
   const cookie = sessionCookie(req.headers.cookie);
-  if (req.headersDistinct.cookie?.length !== 1 || !cookie) return { status: 401 } as const;
+  if (headerValues(req, 'cookie')?.length !== 1 || !cookie) return { status: 401 } as const;
   try {
     const reply = await lookup(cookie, AbortSignal.timeout(10_000));
     await reply.body?.cancel();
@@ -111,18 +110,18 @@ export async function checkSession(
   }
 }
 
-export function localSession(req: IncomingMessage, backend: ManagedLocal) {
+export function localSession(req: ConsoleRequest, backend: ManagedLocal) {
   return checkSession(req, (cookie, signal) => backend.request('/auth/session', '', cookie, signal));
 }
 
-export function reportSession(res: ServerResponse, session: Awaited<ReturnType<typeof checkSession>>) {
+export function reportSession(res: ConsoleResponse, session: Awaited<ReturnType<typeof checkSession>>) {
   if (session.status === 204) res.setHeader(lifetimeHeader, session.seconds);
   res.writeHead(session.status).end();
 }
 
 export async function consoleSignIn(
-  req: IncomingMessage,
-  res: ServerResponse,
+  req: ConsoleRequest,
+  res: ConsoleResponse,
   path: string,
   body: string,
   origin: string,
@@ -134,7 +133,7 @@ export async function consoleSignIn(
   const switchAccount =
     path === login &&
     body === 'prompt=login' &&
-    req.headersDistinct['content-type']?.length === 1 &&
+    headerValues(req, 'content-type')?.length === 1 &&
     req.headers['content-type']?.split(';', 1)[0] === 'application/x-www-form-urlencoded';
   if (path === callback) {
     const fields = callbackBody(req.url ?? '', issuer);

@@ -1,14 +1,18 @@
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type OutgoingHttpHeaders, type RequestListener } from 'node:http';
+import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
+import { withConsoleHealth, type ConsoleResponse } from './console-http';
+import { dashboardRedirect } from './dashboard-redirect';
 import { matchesProviderPage, providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
+const features = new Set(['provider-settings'] as const);
 const servers = new Set<ReturnType<typeof createServer>>();
 let dist: string;
 
@@ -19,12 +23,14 @@ beforeEach(() => {
   writeFileSync(join(dist, 'assets', 'index-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'demo-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'settings-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'board-console-test.js'), 'export {}');
   mkdirSync(join(dist, '.vite'));
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
     JSON.stringify({
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/board-console.tsx': { file: 'assets/board-console-test.js' },
     }),
   );
 });
@@ -52,7 +58,7 @@ async function fixture(relay: RequestListener) {
 }
 
 async function consoleClient(relayPort: number, authMode: 'oidc' | 'trusted-proxy' = 'oidc', publicOrigin = origin) {
-  const port = await listen(providerConsole({ dist, origin: publicOrigin, relayPort, authMode }));
+  const port = await listen(providerConsole({ features, dist, origin: publicOrigin, relayPort, authMode }));
   return client(port, publicOrigin);
 }
 
@@ -72,6 +78,90 @@ function client(port: number, publicOrigin: string) {
     return { status: reply.statusCode, headers: reply.headers, text };
   };
 }
+
+it.each(['oidc', 'trusted-proxy'] as const)('answers health probes before host and %s checks', async (mode) => {
+  const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+  const call = await consoleClient(await listen(relay), mode);
+  for (const path of ['/-/liveness', '/-/readiness']) {
+    for (const method of ['GET', 'HEAD']) {
+      const reply = await call(method, path, { host: 'probe.invalid' });
+      expect(reply).toMatchObject({ status: 200, text: '', headers: { 'cache-control': 'no-store' } });
+      expect(reply.headers.location).toBeUndefined();
+      expect(reply.headers['set-cookie']).toBeUndefined();
+    }
+    expect(await call('POST', path)).toMatchObject({ status: 405, text: '' });
+  }
+  expect((await call('GET', '/healthz')).status).toBe(404);
+  for (const path of ['/-/startup', '/-/liveness/details', '/-/metrics', '/grpc.health.v1.Health/Check']) {
+    expect((await call('GET', path, { host: 'probe.invalid' })).status).toBe(404);
+  }
+  expect(relay).not.toHaveBeenCalled();
+});
+
+it('withdraws readiness before in-flight responses close and keeps liveness available until then', async () => {
+  let started: (response: ConsoleResponse) => void;
+  const active = new Promise<ConsoleResponse>((resolve) => {
+    started = resolve;
+  });
+  const handler = withConsoleHealth((_, res) => started(res));
+  const call = client(await listen(handler), origin);
+  const pending = call('GET', '/app');
+  const response = await active;
+  const close = vi.fn();
+  handler.drain(close);
+  handler.drain(close);
+  expect(await call('GET', '/-/readiness')).toMatchObject({ status: 503, text: '' });
+  expect(await call('GET', '/-/liveness')).toMatchObject({ status: 200, text: '' });
+  expect(await call('GET', '/app')).toMatchObject({ status: 503, text: '' });
+  expect(close).not.toHaveBeenCalled();
+  response.writeHead(200).end('finished');
+  expect(await pending).toMatchObject({ status: 200, text: 'finished' });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('keeps host, origin and session checks on HTTP/2 while probes bypass the relay', async () => {
+  const seen = vi.fn();
+  const relayPort = await listen((req, res) => {
+    seen(req.headers.cookie);
+    res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
+  });
+  const server = createHttp2Server(providerConsole({ features, dist, origin, relayPort })).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected loopback');
+  const peer = connect('http://127.0.0.1:' + address.port);
+  onTestFinished(() => {
+    peer.destroy();
+    server.close();
+  });
+  const call = async (path: string, headers: Record<string, string | string[] | undefined> = {}, body?: string) => {
+    const req = peer.request({ ':scheme': 'https', ':authority': 'localhost:8443', ':path': path, ...headers });
+    if (body) req.write(body);
+    req.end();
+    const [reply] = await once(req, 'response');
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    return { status: reply[':status'], text };
+  };
+  for (const path of ['/-/liveness', '/-/readiness']) {
+    expect(await call(path, { ':authority': 'probe.invalid' })).toEqual({ status: 200, text: '' });
+  }
+  const path = '/auth/session';
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  const post = { ':method': 'POST', origin, cookie };
+  for (const changed of [
+    { ':scheme': 'http' },
+    { ':authority': 'other.test' },
+    { host: 'other.test' },
+    { origin: [origin, origin] },
+  ])
+    expect((await call(path, { ...post, ...changed })).status).toBe(403);
+  expect((await call(path, post, 'unexpected')).status).toBe(400);
+  expect((await call(path, { ...post, cookie: [cookie, cookie] })).status).toBe(401);
+  expect(seen).not.toHaveBeenCalled();
+  expect((await call(path, { ...post, cookie: ['other=1', cookie] })).status).toBe(204);
+  expect(seen).toHaveBeenCalledExactlyOnceWith(cookie);
+});
 
 it('requires a live relay session for settings code, forwarding only the Console cookie', async () => {
   const session = '__Host-trogon_console=' + 's'.repeat(43);
@@ -121,10 +211,86 @@ it('serves only Provider Settings and production assets on the configured host',
     '/assets/demo-test.js',
     '/assets/../index.html',
     '/@vite/client',
+    '/boards',
+    '/boards/brd-1/issues',
   ]) {
     expect((await call('GET', path)).status).toBe(404);
   }
   expect(relay).not.toHaveBeenCalled();
+});
+
+it('serves Board pages from a relay with a Board upstream and keeps their code behind the session', async () => {
+  writeFileSync(join(dist, 'assets', 'board-entry-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'board-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'providers-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'board-shared-test.js'), 'export {}');
+  writeFileSync(
+    join(dist, '.vite', 'manifest.json'),
+    JSON.stringify({
+      'index.html': { file: 'assets/index-test.js' },
+      'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/demo.tsx': { file: 'assets/demo-test.js' },
+      'src/board-console.tsx': {
+        file: 'assets/board-entry-test.js',
+        dynamicImports: ['src/routes/boards.$boardId.tsx?tsr-split=component', 'src/routes/providers.index.tsx'],
+      },
+      'src/routes/boards.$boardId.tsx?tsr-split=component': {
+        file: 'assets/board-test.js',
+        imports: ['_board-shared-test.js'],
+      },
+      '_board-shared-test.js': { file: 'assets/board-shared-test.js' },
+      'src/routes/providers.index.tsx': { file: 'assets/providers-test.js' },
+    }),
+  );
+  let active = false;
+  const relayPort = await listen((_req, res) => {
+    if (!active) return res.writeHead(401).end();
+    res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
+  });
+  const port = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'board']),
+      dist,
+      origin,
+      relayPort,
+      authMode: 'oidc',
+      boardUpstream: new URL('http://127.0.0.1:1'),
+    }),
+  );
+  const call = client(port, origin);
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  for (const path of [
+    '/boards',
+    '/boards/',
+    '/boards/brd-1',
+    '/boards/brd-1/inbox',
+    '/boards/brd-1/issues/ISS-1?x=1',
+    '/board?board=brd-1&issue=ISS-1',
+  ]) {
+    for (const method of ['GET', 'HEAD']) {
+      const result = await call(method, path);
+      expect(result.status).toBe(200);
+      expect(result.headers['content-type']).toBe('text/html; charset=utf-8');
+      expect(result.headers['cache-control']).toBe('no-store');
+      if (method === 'GET') expect(matchesProviderPage(result.text, 'relay')).toBe(true);
+    }
+  }
+  for (const path of ['/boards/brd-1/unknown', '/boards/brd-1/inbox/1', '/boards/brd-1/issues/1/2', '/providers']) {
+    expect((await call('GET', path)).status).toBe(404);
+  }
+  expect((await call('POST', '/boards/brd-1', { origin })).status).toBe(404);
+  expect((await call('GET', '/boards', { host: 'other.example' })).status).toBe(403);
+  // A chunk a Board route imports statically is served with it.
+  const boardScripts = ['/assets/board-entry-test.js', '/assets/board-test.js', '/assets/board-shared-test.js'];
+  for (const script of boardScripts) {
+    expect((await call('GET', script, { cookie })).status).toBe(401);
+  }
+  active = true;
+  for (const script of boardScripts) {
+    expect((await call('GET', script, { cookie })).status).toBe(200);
+  }
+  expect((await call('GET', '/assets/demo-test.js', { cookie })).status).toBe(404);
+  expect((await call('GET', '/assets/providers-test.js', { cookie })).status).toBe(404);
 });
 
 it('preserves callback queries and separate cookies without following login or provider redirects', async () => {
@@ -242,16 +408,16 @@ it('returns a neutral error without retrying when the relay drops a mutation', a
 
 it('requires a canonical HTTPS loopback origin and a distinct relay port', () => {
   for (const url of ['http://localhost:8443', 'https://other.test', origin + '/path', origin + '/']) {
-    expect(() => providerConsole({ dist, origin: url, relayPort: 8081 })).toThrow();
+    expect(() => providerConsole({ features, dist, origin: url, relayPort: 8081 })).toThrow();
   }
   for (const relayPort of [0, 8443, 65536, 2.5]) {
-    expect(() => providerConsole({ dist, origin, relayPort })).toThrow();
+    expect(() => providerConsole({ features, dist, origin, relayPort })).toThrow();
   }
 });
 
 it('requires a single explicit backend for the server, page and Chrome launcher', () => {
   const localOAuth = { handle: vi.fn(), session: vi.fn() };
-  expect(() => providerConsole({ dist, origin, relayPort: 8316, localOAuth })).toThrow();
+  expect(() => providerConsole({ features, dist, origin, relayPort: 8316, localOAuth })).toThrow();
   const relay = '<meta name="trogonai-provider-backend" content="relay">';
   const local = '<meta name="trogonai-local-oauth" content="openrouter">';
   expect(matchesProviderPage(local, 'local')).toBe(true);
@@ -262,7 +428,7 @@ it('requires a single explicit backend for the server, page and Chrome launcher'
   }
   for (const page of ['<main>Settings</main>', '<head>' + local + '</head>']) {
     writeFileSync(join(dist, 'index.html'), page);
-    expect(() => providerConsole({ dist, origin, relayPort: 8316 })).toThrow();
+    expect(() => providerConsole({ features, dist, origin, relayPort: 8316 })).toThrow();
   }
 });
 
@@ -309,9 +475,15 @@ it('publishes Compose sign-in metadata only for a configured issuer and never ca
   const localOAuth = { handle: vi.fn<RequestListener>((_, res) => res.writeHead(500).end()), session: vi.fn() };
   const gateway = '172.16.0.1';
   const composeIssuer = 'https://login.localhost:18447/realms/trogonai';
-  const call = client(await listen(providerConsole({ dist, origin, localOAuth, gateway, composeIssuer })), origin);
-  const withoutIssuer = client(await listen(providerConsole({ dist, origin, localOAuth, gateway })), origin);
-  const standalone = client(await listen(providerConsole({ dist, origin, localOAuth, composeIssuer })), origin);
+  const call = client(
+    await listen(providerConsole({ features, dist, origin, localOAuth, gateway, composeIssuer })),
+    origin,
+  );
+  const withoutIssuer = client(await listen(providerConsole({ features, dist, origin, localOAuth, gateway })), origin);
+  const standalone = client(
+    await listen(providerConsole({ features, dist, origin, localOAuth, composeIssuer })),
+    origin,
+  );
   for (const path of ['/.well-known/trogonai-authentication', '/auth/config']) {
     const reply = await call('GET', path + '?source=dashboard', { cookie: 'lang=en', authorization: 'unused' });
     expect(reply.status).toBe(200);
@@ -336,7 +508,7 @@ it('only trusts the configured Docker gateway as an added local peer and still v
   const handle: RequestListener = (_, res) => res.writeHead(204).end();
   const localOAuth = { handle, session: vi.fn() };
   const submit = async (peer: string, bridge?: string, change?: OutgoingHttpHeaders) => {
-    const handler = providerConsole({ dist, origin, localOAuth, gateway: bridge });
+    const handler = providerConsole({ features, dist, origin, localOAuth, gateway: bridge });
     const port = await listen((req, res) => {
       Object.defineProperty(req.socket, 'remoteAddress', { value: peer });
       handler(req, res);
@@ -365,6 +537,41 @@ const proxyOrigin = 'https://console.example';
 const authorization = 'Bearer header.payload.signature';
 const callbackCookie = '__Host-trogon_connector_oauth=callback';
 const rpc = '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
+
+it('redirects the trusted proxy root only when Board is enabled', async () => {
+  const relay = vi.fn();
+  const relayPort = await listen(relay);
+  const settingsOnly = await consoleClient(relayPort, 'trusted-proxy', proxyOrigin);
+  writeFileSync(
+    join(dist, '.vite', 'manifest.json'),
+    JSON.stringify({
+      'index.html': { file: 'assets/index-test.js' },
+      'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/board-console.tsx': { file: 'assets/board-console-test.js' },
+      'src/demo.tsx': { file: 'assets/demo-test.js' },
+    }),
+  );
+  const port = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'board']),
+      dist,
+      origin: proxyOrigin,
+      relayPort,
+      authMode: 'trusted-proxy',
+      boardUpstream: new URL('http://127.0.0.1:1'),
+    }),
+  );
+  const call = client(port, proxyOrigin);
+  for (const method of ['GET', 'HEAD']) {
+    expect((await settingsOnly(method, '/')).status).toBe(404);
+    expect(await call(method, '/')).toMatchObject({ status: 303, headers: { location: '/boards' }, text: '' });
+    expect((await call(method, '/boards')).status).toBe(200);
+  }
+  expect((await call('GET', '/?return_to=https://other.example')).headers.location).toBe('/boards');
+  expect((await call('GET', '/', { host: 'other.example' })).status).toBe(403);
+  expect((await call('POST', '/')).status).toBe(404);
+  expect(relay).not.toHaveBeenCalled();
+});
 
 it('checks proxy sessions at the Rust relay before serving private settings code', async () => {
   const seen = vi.fn();
@@ -489,7 +696,7 @@ it('keeps bearer credentials and the proxy session endpoint out of direct OIDC',
 });
 
 it('requires HTTPS and a loopback peer even behind a trusted proxy', async () => {
-  const options = { dist, relayPort: 8316, authMode: 'trusted-proxy' } as const;
+  const options = { features, dist, relayPort: 8316, authMode: 'trusted-proxy' } as const;
   for (const value of ['http://console.example', proxyOrigin + '/', proxyOrigin + '/path', proxyOrigin + '?test']) {
     expect(() => providerConsole({ ...options, origin: value })).toThrow();
   }
@@ -535,4 +742,102 @@ it('passes one session tag only on proxy POSTs and returns only the fixed mismat
   expect(seen).toHaveBeenLastCalledWith(undefined, undefined);
   expect((await direct('POST', rpc, headers)).headers['trogonai-session']).toBeUndefined();
   expect(seen).toHaveBeenLastCalledWith(undefined, undefined);
+});
+
+it.each(['oidc', 'trusted-proxy'] as const)(
+  'defaults to no pages, discovery or APIs even with %s configured',
+  async (authMode) => {
+    const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+    const relayPort = await listen(relay);
+    const call = client(await listen(providerConsole({ dist, origin, relayPort, authMode })), origin);
+    for (const path of [
+      '/provider-settings',
+      '/assets/index-test.js',
+      '/assets/settings-test.js',
+      '/auth/config',
+      '/api/capabilities',
+      '/auth/session',
+      '/auth/callback',
+    ]) {
+      expect((await call('GET', path, { authorization })).status).toBe(404);
+    }
+    for (const path of ['/auth/login', '/auth/provider/connect', '/auth/provider/disconnect', rpc]) {
+      expect((await call('POST', path, { origin, authorization })).status).toBe(404);
+    }
+    expect(relay).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['oidc', 'trusted-proxy'] as const)(
+  'restricts %s capabilities to the authenticated relay feature set',
+  async (authMode) => {
+    let active = true;
+    const relayPort = await listen((req, res) => {
+      if (!active || req.url !== '/auth/session') return res.writeHead(401).end();
+      if (authMode === 'oidc') return res.writeHead(204, { 'x-trogonai-session-seconds': '300' }).end();
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+    const call = client(
+      await listen(
+        providerConsole({
+          dist,
+          origin,
+          relayPort,
+          authMode,
+          features: new Set([
+            'board',
+            'provider-settings',
+            'gateway',
+            'request-history',
+            'worker-access',
+            'setup',
+            'sample-dashboard',
+          ]),
+        }),
+      ),
+      origin,
+    );
+    const headers = authMode === 'oidc' ? { cookie: '__Host-trogon_console=' + 's'.repeat(43) } : { authorization };
+    const path = '/api/capabilities';
+    expect((await call('GET', path)).status).toBe(401);
+    const reply = await call('GET', path, headers);
+    expect(reply.headers['cache-control']).toBe('no-store');
+    expect(JSON.parse(reply.text)).toEqual({ kind: 'DashboardFeatures', spec: { enabled: ['provider-settings'] } });
+    expect((await call('GET', '/gateway', headers)).status).toBe(404);
+    expect((await call('POST', '/auth/chatgpt/workers', { ...headers, origin })).status).toBe(404);
+    active = false;
+    expect((await call('GET', path, headers)).status).toBe(401);
+  },
+);
+
+it('redirects Vite visitors only to opted-in pages and discards untrusted return destinations', async () => {
+  const off = client(await listen(dashboardRedirect('8444', undefined, new Set(['board']))), origin);
+  const settings = client(await listen(dashboardRedirect('8444', undefined, features)), origin);
+  const gateway = client(
+    await listen(dashboardRedirect('8444', undefined, new Set(['provider-settings', 'gateway']))),
+    origin,
+  );
+  for (const path of [
+    '/',
+    '/index.html',
+    '/dashboard.toml',
+    '/provider-settings',
+    '/gateway',
+    '/projects/123',
+    '/setup',
+  ]) {
+    expect((await off('GET', path)).status).toBe(404);
+  }
+  expect(await settings('HEAD', '/')).toMatchObject({
+    status: 303,
+    headers: { location: 'https://localhost:8444/provider-settings' },
+  });
+  expect((await settings('GET', '/gateway?enabled=true')).status).toBe(404);
+  expect(await gateway('GET', '/gateway?return_to=https://other.example')).toMatchObject({
+    status: 303,
+    headers: { location: 'https://localhost:8444/gateway' },
+  });
+  expect((await gateway('GET', '/projects/123')).status).toBe(404);
+  expect((await gateway('GET', '/assets/settings.js')).status).toBe(404);
+  expect((await gateway('GET', '/dashboard.toml')).status).toBe(404);
 });

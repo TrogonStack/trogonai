@@ -20,6 +20,7 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { ConsoleSignOut } from '@/components/console-session';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { OnboardingDialog } from '@/components/onboarding-dialog';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
@@ -58,7 +59,7 @@ const themeOptions: readonly SegmentedOption<ThemePreference>[] = [
 const nextTheme: Record<ThemePreference, ThemePreference> = { light: 'dark', dark: 'system', system: 'light' };
 const themeIcons: Record<ThemePreference, LucideIcon> = { light: SunIcon, dark: MoonIcon, system: MonitorIcon };
 
-function ThemeToggle({ collapsed }: { collapsed: boolean }) {
+export function ThemeToggle({ collapsed }: { collapsed: boolean }) {
   const { preference, setPreference } = useTheme();
   const CurrentIcon = themeIcons[preference];
   return (
@@ -573,6 +574,7 @@ function RouteBreadcrumbs() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const features = useDashboardCapabilities();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
   useEffect(() => {
@@ -612,9 +614,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
               Sample data
             </span>
-            <a href="/gateway" className="text-xs underline underline-offset-4">
-              Gateway dashboard
-            </a>
+            {features.has('gateway') && (
+              <a href="/gateway" className="text-xs underline underline-offset-4">
+                Gateway dashboard
+              </a>
+            )}
             <a href="/provider-settings?view=personal" className="text-xs underline underline-offset-4">
               Provider settings
             </a>

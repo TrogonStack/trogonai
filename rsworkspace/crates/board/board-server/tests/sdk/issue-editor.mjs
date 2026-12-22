@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import { signIn } from "./session.mjs";
 
-export default async function issueEditor(page) {
+export default async function issueEditor(page, ids) {
   const editor = page.locator("#editor");
   await page.getByRole("button",{name:"New issue",exact:true}).click();
   await editor.getByLabel("Title",{exact:true}).fill("Composer field acceptance");
   await editor.getByLabel("Channel",{exact:true}).fill("engineering");
   const type = editor.getByLabel("Shared issue type");
-  await type.selectOption("feature");
+  await type.selectOption(ids.feature);
   const names = await type.locator("option").allTextContents();
   for (const name of ["Bug","Task","Feature"]) assert.ok(names.includes(name));
-  await editor.getByLabel("Priority",{exact:true}).selectOption("p1");
-  await editor.getByLabel("Effort",{exact:true}).selectOption("medium");
+  await editor.getByLabel("Priority",{exact:true}).selectOption(ids.highPriority);
+  await editor.getByLabel("Effort",{exact:true}).selectOption(ids.mediumEffort);
   await editor.getByLabel("Start date",{exact:true}).fill("2026-12-01");
   await editor.getByLabel("Target date",{exact:true}).fill("2026-12-11");
-  await type.selectOption("defect");
-  await editor.getByLabel("Urgency",{exact:true}).selectOption("urgent");
-  await editor.getByLabel("Platforms",{exact:true}).selectOption(["linux","mac"]);
+  await type.selectOption(ids.defect);
+  await editor.getByLabel("Urgency",{exact:true}).selectOption(ids.urgent);
+  await editor.getByLabel("Platforms",{exact:true}).selectOption([ids.linux,ids.mac]);
   await editor.getByText("Choose or create labels and milestones").click();
   await editor.getByLabel("New label name").fill("needs signoff");
   await editor.getByRole("button",{name:"Create label",exact:true}).click();
@@ -38,26 +38,26 @@ export default async function issueEditor(page) {
   ]);
   assert.equal(concurrentCreates,1);
   const issue = await created.json();
-  assert.equal(issue.tenantTypeId,"defect");
-  assert.equal(issue.tenantFields.priority.singleSelect,"p1");
-  assert.equal(issue.tenantFields.effort.singleSelect,"medium");
-  assert.equal(issue.tenantFields["start-date"].date,"2026-12-01");
-  assert.equal(issue.tenantFields["target-date"].date,"2026-12-11");
-  assert.deepEqual(issue.tenantFields.platforms.multiSelect.values.sort(),["linux","mac"]);
+  assert.equal(issue.tenantTypeId,ids.defect);
+  assert.equal(issue.tenantFields[ids.priority].singleSelect,ids.highPriority);
+  assert.equal(issue.tenantFields[ids.effort].singleSelect,ids.mediumEffort);
+  assert.equal(issue.tenantFields[ids.startDate].date,"2026-12-01");
+  assert.equal(issue.tenantFields[ids.targetDate].date,"2026-12-11");
+  assert.deepEqual(issue.tenantFields[ids.platforms].multiSelect.values.sort(),[ids.linux,ids.mac].sort());
   assert.deepEqual(issue.labels,["needs signoff"]);
   assert.equal(issue.milestone,"Winter release");
   await page.getByRole("checkbox",{name:"Select issue "+issue.number,exact:true}).check();
   const bulk = page.locator("#bulk");
   await bulk.getByLabel("Bulk action").selectOption("sharedFields");
-  await bulk.getByLabel("Shared issue type").selectOption("defect");
-  await bulk.getByLabel("Platforms",{exact:true}).selectOption(["mac"]);
+  await bulk.getByLabel("Shared issue type").selectOption(ids.defect);
+  await bulk.getByLabel("Platforms",{exact:true}).selectOption([ids.mac]);
   const [updated] = await Promise.all([
     page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/issues/"+issue.id)),
     bulk.getByRole("button",{name:"Apply",exact:true}).click()
   ]);
   const result = await updated.json();
-  assert.deepEqual(result.tenantFields.platforms.multiSelect.values,["mac"]);
-  assert.equal(result.tenantFields.urgency.singleSelect,"urgent");
+  assert.deepEqual(result.tenantFields[ids.platforms].multiSelect.values,[ids.mac]);
+  assert.equal(result.tenantFields[ids.urgency].singleSelect,ids.urgent);
   await page.getByRole("button",{name:"Composer field acceptance",exact:true}).click();
   const detail = page.locator("#detail");
   await detail.getByText("Choose or create labels and milestones").click();

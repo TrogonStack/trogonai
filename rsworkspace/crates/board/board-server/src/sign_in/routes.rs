@@ -19,6 +19,7 @@ use http::{
     },
 };
 use serde::{Deserialize, Serialize};
+use trogon_dashboard_auth::features::{CAPABILITIES_PATH, DashboardFeature, DashboardFeatures};
 use trogon_dashboard_auth::proxy::TrustedProxy;
 use trogon_dashboard_auth::{
     AUTHENTICATION_CONFIG_PATH, OidcScopeSource, PublicAuthenticationMechanism, PublicDashboardAuthentication,
@@ -113,11 +114,17 @@ impl SignInReadiness {
 
     /// Adds the sign-in routes and guards every route of `router` against cross-origin cookie writes. The guard
     /// needs only the configured origin, so it holds while sign-in is still pending.
-    pub fn mount(self, router: Router) -> Router {
+    fn mount(self, router: Router, features: DashboardFeatures) -> Router {
         let routes = Router::new()
             .route(LOGIN_PATH, get(login).head(head_refused))
             .route(CALLBACK_PATH, get(callback).head(head_refused))
             .route(SESSION_PATH, get(session))
+            .route(
+                CAPABILITIES_PATH,
+                get(move |ready: Ready, headers: HeaderMap| async move {
+                    session_response(resolve_session(ready, headers).await.map(|_| features))
+                }),
+            )
             .route(LOGOUT_PATH, post(logout))
             .with_state(self.clone());
         router
@@ -134,47 +141,76 @@ pub enum BrowserRoutes {
 }
 
 impl BrowserRoutes {
-    /// Serve configuration even while sign-in is pending, using the same readiness as the login route.
-    pub fn mount_with_public_authentication(
+    /// Opt into the whole browser surface at once, independently of native and compatibility APIs.
+    pub fn mount(
         self,
         router: Router,
         authentication: Option<PublicDashboardAuthentication>,
+        features: &DashboardFeatures,
     ) -> Router {
-        let readiness = match &self {
-            Self::SignIn(readiness) => Some(readiness.clone()),
-            Self::TrustedProxy(..) => None,
-            Self::WithoutSignIn(_) => return self.mount(router),
-        };
-        let router = if let Some(authentication) = authentication {
-            let routes = Router::new()
-                .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
-                .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
-                .with_state(AuthenticationDiscovery {
-                    authentication,
-                    readiness,
-                });
-            router.merge(routes)
-        } else {
-            router
-        };
-        self.mount(router)
-    }
-
-    pub fn mount(self, router: Router) -> Router {
+        if !features.enabled(DashboardFeature::Board) {
+            return match self {
+                // The ingress can still inject credentials on service requests.
+                Self::TrustedProxy(_, public_url) => {
+                    router.route_layer(middleware::from_fn_with_state(public_url, proxy_origin_guard))
+                }
+                _ => router,
+            };
+        }
+        let pages =
+            crate::Gateway::dashboard().layer(middleware::map_response(async |reply: Response| no_store(reply)));
+        let router = router.merge(pages);
+        let capabilities = features.board_capabilities();
         match self {
-            Self::SignIn(sign_in) => sign_in.mount(router),
-            Self::TrustedProxy(proxy, public_url) => router
-                .merge(
-                    Router::new()
-                        .route(SESSION_PATH, get(external_session))
-                        .with_state(proxy),
-                )
-                .layer(middleware::from_fn_with_state(public_url, proxy_origin_guard)),
-            Self::WithoutSignIn(token_entry) => {
-                router.route(SESSION_PATH, get(move || async move { without_sign_in(token_entry) }))
+            Self::SignIn(sign_in) => {
+                let router = with_discovery(router, authentication, Some(sign_in.clone()));
+                sign_in.mount(router, capabilities)
             }
+            Self::TrustedProxy(proxy, public_url) => {
+                let capability_view = move |State(proxy): State<TrustedProxy>, headers: HeaderMap| async move {
+                    session_response(
+                        proxy
+                            .authenticate(&headers)
+                            .await
+                            .map(|_| capabilities)
+                            .map_err(|_| StatusCode::UNAUTHORIZED),
+                    )
+                };
+                let routes = Router::new()
+                    .route(SESSION_PATH, get(external_session))
+                    .route(CAPABILITIES_PATH, get(capability_view))
+                    .with_state(proxy);
+                with_discovery(router, authentication, None)
+                    .merge(routes)
+                    .layer(middleware::from_fn_with_state(public_url, proxy_origin_guard))
+            }
+            Self::WithoutSignIn(token_entry) => router
+                .route(SESSION_PATH, get(move || async move { without_sign_in(token_entry) }))
+                .route(
+                    CAPABILITIES_PATH,
+                    get(async || no_store(StatusCode::UNAUTHORIZED.into_response())),
+                ),
         }
     }
+}
+
+fn with_discovery(
+    router: Router,
+    authentication: Option<PublicDashboardAuthentication>,
+    readiness: Option<SignInReadiness>,
+) -> Router {
+    let Some(authentication) = authentication else {
+        return router;
+    };
+    router.merge(
+        Router::new()
+            .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
+            .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
+            .with_state(AuthenticationDiscovery {
+                authentication,
+                readiness,
+            }),
+    )
 }
 
 #[derive(Serialize)]
@@ -447,25 +483,31 @@ async fn callback(Ready(sign_in): Ready, headers: HeaderMap, Query(query): Query
     response
 }
 
-async fn session(Ready(sign_in): Ready, headers: HeaderMap) -> Response {
-    let Some(id) = cookies::session_id(&headers) else {
-        return no_store(StatusCode::UNAUTHORIZED.into_response());
-    };
+fn session_response<T: Serialize>(result: Result<T, StatusCode>) -> Response {
+    no_store(match result {
+        Ok(view) => Json(view).into_response(),
+        Err(status) => status.into_response(),
+    })
+}
+
+async fn session(ready: Ready, headers: HeaderMap) -> Response {
+    session_response(resolve_session(ready, headers).await)
+}
+
+async fn resolve_session(Ready(sign_in): Ready, headers: HeaderMap) -> Result<SessionView, StatusCode> {
+    let id = cookies::session_id(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
     match sign_in.sessions.resolve(&id).await {
-        Ok(Some(identity)) => no_store(
-            Json(SessionView {
-                session_tag: id.tag(),
-                issuer: identity.issuer,
-                subject: identity.subject,
-                display_name: identity.display_name,
-                expires_at_ms: identity.expires_at_ms,
-            })
-            .into_response(),
-        ),
-        Ok(None) => no_store(StatusCode::UNAUTHORIZED.into_response()),
+        Ok(Some(identity)) => Ok(SessionView {
+            session_tag: id.tag(),
+            issuer: identity.issuer,
+            subject: identity.subject,
+            display_name: identity.display_name,
+            expires_at_ms: identity.expires_at_ms,
+        }),
+        Ok(None) => Err(StatusCode::UNAUTHORIZED),
         Err(error) => {
             tracing::warn!(error = %error, "browser session lookup failed");
-            no_store(StatusCode::SERVICE_UNAVAILABLE.into_response())
+            Err(StatusCode::SERVICE_UNAVAILABLE)
         }
     }
 }

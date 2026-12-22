@@ -28,7 +28,11 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":board-server_bs",
-    compile_data = ["web/**"],
+    compile_data = [
+        "web/**",
+        # Read by the Markdown preview tests: the Console proves its rendering against these fixtures.
+        "//tsworkspace/apps/console:src/features/board/markdown/server-parity.json",
+    ],
     data = ["//rsworkspace/crates/board/board-client:board"],
     env = {
         "BOARD_TEST_CLI": "$(rootpath //rsworkspace/crates/board/board-client:board)",

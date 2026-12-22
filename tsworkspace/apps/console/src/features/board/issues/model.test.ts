@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { multiField } from './model';
 import { groupLanes, optionsOf, presentationOf, searchText, sortOf, withSort } from './model';
-import { issue } from './test-support';
+import { defId, optId, issue } from './test-support';
 
 describe('sort token', () => {
   it('is replaced, not duplicated, and stripped from the search text', () => {
@@ -26,16 +26,16 @@ describe('groupLanes', () => {
   });
 
   it('shows a multi-select issue in each lane in option order', () => {
-    const multi = issue(4n, 'm', { tenantFields: { f: multiField(['o2', 'o1']) } });
+    const multi = issue(4n, 'm', { tenantFields: { [defId.platforms]: multiField([optId.mac, optId.linux]) } });
     const none = issue(5n, 'n');
     const lanes = groupLanes(
       [multi, none],
-      { kind: 'tenantField', id: 'f' },
+      { kind: 'tenantField', id: defId.platforms },
       {
-        tenantFieldOrder: ['o1', 'o2'],
+        tenantFieldOrder: [optId.linux, optId.mac],
         tenantOptionNames: new Map([
-          ['o1', 'First'],
-          ['o2', 'Second'],
+          [optId.linux, 'First'],
+          [optId.mac, 'Second'],
         ]),
       },
     );
@@ -43,6 +43,27 @@ describe('groupLanes', () => {
       ['First', 1],
       ['Second', 1],
       ['No selection', 1],
+    ]);
+  });
+});
+
+describe('board field swimlanes', () => {
+  it('reads the lane values under the field name, not the field id', () => {
+    const tagged = issue(1n, 'a', {
+      fields: { Areas: { value: { case: 'multiSelect', value: { values: ['ui', 'api'] } } } },
+    });
+    const keyedById = issue(2n, 'b', {
+      fields: { 'field-1': { value: { case: 'multiSelect', value: { values: ['ui'] } } } },
+    });
+    const lanes = groupLanes(
+      [tagged, keyedById],
+      { kind: 'boardField', id: 'field-1' },
+      { boardFieldName: 'Areas', boardFieldOrder: ['api', 'ui'] },
+    );
+    expect(lanes.map((lane) => [lane.title, lane.issues.map((item) => item.title)])).toEqual([
+      ['api', ['a']],
+      ['ui', ['a']],
+      ['No selection', ['b']],
     ]);
   });
 });
@@ -61,4 +82,9 @@ describe('presentation', () => {
     expect(optionsOf(presentationOf(options))).toEqual(options);
     expect(optionsOf(undefined).showLabels).toBe(true);
   });
+});
+
+it('groups issues by type with untyped issues last', () => {
+  const lanes = groupLanes([issue(1n, 'Unsorted'), issue(2n, 'Crash', { issueType: 'Bug' })], { kind: 'issueType' });
+  expect(lanes.map((lane) => lane.issues.map((item) => item.title))).toEqual([['Crash'], ['Unsorted']]);
 });

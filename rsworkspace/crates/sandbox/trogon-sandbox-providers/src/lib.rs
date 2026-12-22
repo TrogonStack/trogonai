@@ -135,7 +135,7 @@ pub use git_provider::GitProvider;
 pub use git_step::GitStep;
 pub use host_mount::HostMount;
 pub use idle_deadline::next_within_idle;
-pub use image_ref::ImageRef;
+pub use image_ref::{ImageRef, is_content_identity};
 pub use k8s_error::K8sError;
 pub use k8s_microvm_config::K8sMicroVmConfig;
 pub use k8s_microvm_provider::K8sMicroVmProvider;

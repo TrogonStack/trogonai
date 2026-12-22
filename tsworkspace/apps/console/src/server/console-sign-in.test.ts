@@ -65,7 +65,7 @@ it('routes the Compose dashboard to the protected Console with a fixed destinati
   expect((await demo.send('/')).status).toBe(404);
   const page = await demo.send(settings, { method: 'GET' });
   expect(page.text).toContain(marker);
-  expect(page.text).toContain('trogonai-worker-access');
+  expect(page.text).not.toContain('trogonai-worker-access');
   expect(demo.calls).toHaveLength(0);
 });
 

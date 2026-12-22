@@ -1,5 +1,9 @@
 # Actors
 
+To send instructions to a running actor and wait for a child while keeping
+later chats queued, try the [Pi refund walkthrough](../examples/pi/refund.md).
+For checkpoint and redelivery rules see [ordered steering](../../../docs/durable-actors.md#apply-instructions-during-a-turn).
+
 To see an agent recover a tool call after its worker dies, try
 [the support agent](support-recovery.md). It saves an explicit checkpoint
 and reads the last committed conversation while another turn runs.
@@ -248,16 +252,33 @@ production. Cache the cursor per sender for new ids and treat a mismatch as
 "advance", but keep the full scan (or a receipt promise per `msgId`) for the
 retry path, because a retry has to find its earlier slot.
 
-## Known gap: a message that lands mid-turn
+## A message that lands mid-turn
 
-When the receive suspends against an already-settled promise, the server
-answers `300` (resume immediately, preload attached) instead of suspending. The
-Rust SDK handles this by re-reading the child and continuing in-process
-(`sdks/rust/durable-nats-sdk/src/context.rs:265`). The TypeScript worker does
-not: `runAndDispatch` sees `shouldResume` and returns
-(`sdks/ts/src/worker.ts:330`), so the wake-up waits for the lease to expire,
-which is `ttl` (30s by default) of dead air on the busiest path an actor has.
-Worth fixing before an actor workload runs on the TS SDK.
+When the workflow tries to suspend against an already-settled promise, the
+server can return `300` with the settled children. The [TypeScript worker](../src/worker.ts)
+decodes that preload and continues immediately on the same lease.
+
+For a workflow mailbox that needs multiple messages, use the
+[signal inbox](../../../docs/signal-inbox.md). For example, a client can
+send an approval before the workflow starts.
+
+```ts
+await client.signals.send({
+  inbox, signal: "approval", messageId: "review-1", payload: { decision: "approved" },
+});
+worker.register("review", function* (ctx) {
+  yield* ctx.signalBind(inbox, 1);
+  const delivery = yield* ctx.signalReceive<{ decision: string }>(
+    inbox, "approval", { generation: 1, cursor: 0 },
+  );
+  return delivery.message?.payload;
+});
+```
+
+The [live workflow test](../test/signalInboxE2E.test.ts) starts a worker
+and checks delivery of the buffered message. Signal order is per inbox and
+signal name. Actor steering is scoped to one invocation, and the handler
+chooses when to read and checkpoint its instructions.
 
 ## Naming the rest of the actor surface
 

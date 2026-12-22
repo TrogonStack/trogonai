@@ -105,6 +105,14 @@ Both transports require `OBJECT_INVOKE_CAPABILITY`. See the
   input or output. The default attempt limit is three, including the first.
 - `await actor.get(id)` reads status and any progress or result.
   `await actor.cancel(id)` stops future commits and preserves checkpoints.
+- `await ctx.suspend(waitId)` releases the worker lease and keeps the invocation
+  at the front of its queue. Use a distinct ID for each wait. A caller can also
+  suspend queued work with `await actor.suspend(id, waitId)`.
+- `await actor.resume(id, { waitId, value })` resumes the named wait on the
+  same attempt. The optional value reaches the next worker as `ctx.resumeValue`.
+  If its lease expires before a checkpoint, the replacement receives that value again.
+  Use the ID from the original approval request. A stale or repeated ID
+  returns a 409 conflict and leaves the current wait unchanged.
 - `worker.register(method, handler)` installs a synchronous or async handler.
   It receives `(ctx, input)`. Update `ctx.state`, await `ctx.checkpoint(progress)`
   to publish it during the turn and return the final result. Each attempt
@@ -118,7 +126,29 @@ Both transports require `OBJECT_INVOKE_CAPABILITY`. See the
   and `leaseMs` is 30,000. Stopping a worker lets its lease expire.
   Use multiple workers for parallel keys.
 
-After building, run `pnpm exec tsx docs/samples/durable-actor.ts`.
+Child waits, ordered steering and inspection additionally require
+`OBJECT_COORDINATION_CAPABILITY` on every engine writer. See the
+[Pi refund example](../examples/pi/refund.md) for a complete turn.
+
+- `await ctx.callActor({ targetName, targetKey, childInvocationId, method, input })`
+  submits or recovers a child. `await ctx.waitForChild(child)` returns its
+  terminal record, including failure or cancellation. A pending child
+  suspends the current invocation. Repeat the same calls on re-entry.
+  A waiting record exposes `child` with `name`, `key` and `invocationId`.
+- `await actor.steer(id, instruction, { instructionId })` enqueues a durable
+  instruction once per ID. `ctx.steer(instruction, { instructionId })`
+  requires the current lease. Without the options argument, both use the
+  replaceable `ctx.steering` slot consumed at the next claim.
+- `await ctx.readSteering()` returns new `{ sequence, instructionId, instruction }`
+  items for this lease. The next checkpoint or successful completion commits
+  their acknowledgement. A lost lease can redeliver uncommitted items.
+  If an instruction races completion, `runOnce` returns `queued` and the
+  next claim continues the same attempt from its last checkpoint.
+- `await actor.inspect({ afterSequence, limit })` returns `name`, `key`,
+  `entries` and an optional `nextSequence`. Both options are optional.
+  See [inspect an actor queue](../../../docs/inspect-a-run.md#inspect-an-actor-queue).
+
+After building, run `node docs/samples/durable-actor.ts`.
 The [example](samples/durable-actor.ts) retries after publishing a checkpoint
 and applies the addition once.
 

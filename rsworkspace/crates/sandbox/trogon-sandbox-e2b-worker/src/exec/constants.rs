@@ -3,6 +3,10 @@ use std::time::Duration;
 /// The unprivileged user E2B sandboxes run commands as unless a request names another.
 pub(crate) const DEFAULT_USER: &str = "user";
 
+/// The user that checks an unbound `Preparing` launch's execution path and processes. It must be able to read every
+/// process and any user's execution directory.
+pub(crate) const ABANDONED_PREPARING_USER: &str = "root";
+
 /// Header E2B's edge reads the traffic token from on ports that are not public.
 pub(crate) const TRAFFIC_TOKEN_HEADER: &str = "e2b-traffic-access-token";
 
@@ -179,6 +183,83 @@ if [ "$identity" != lost ]; then
   fi
 fi
 mv -- "$d" "$d.gone.$$" && rm -rf -- "$d.gone.$$"
+"#;
+
+/// Proves an unbound `Preparing` launch left nothing in the guest and fences any late bootstrap. Exits 0 when no
+/// launcher or runner process still names the execution directory and its path is free or already fenced by a
+/// trusted empty marker file; exits 1 while any of them remains or the guest cannot be inspected completely.
+/// Creating the empty marker makes a later launcher's `mkdir` fail.
+///
+/// The fence relies on the supported guest model: the proof runs as root, `/tmp` is a sticky root-owned directory, and
+/// a root-owned marker cannot be removed or replaced by an unprivileged guest user. A guest root identity is trusted
+/// because the worker itself uses root and `run_as_user: root` is an explicit privileged guest identity.
+pub(crate) const SETTLE_ABANDONED_PREPARING_SCRIPT: &str = r#"d=$1; proc=${2:-/proc}
+umask 077
+[ -d /tmp ] && [ ! -L /tmp ] && [ -k /tmp ] || exit 1
+if [ "$EUID" = 0 ]; then
+  [ "$(stat -c '%u' /tmp 2>/dev/null)" = 0 ] || exit 1
+fi
+[ -r "$proc/self/stat" ] || exit 1
+gone() {
+  local n=0 line state
+  while [ -e "$1" ] && [ "$n" -lt 20 ]; do
+    if IFS= read -r line 2>/dev/null <"$1/stat"; then
+      case "$line" in *') '*)
+        state=${line##*) }; state=${state%% *}
+        case "$state" in Z|X|x) return 0 ;; esac
+      ;; esac
+    fi
+    sleep 0.01; n=$((n+1))
+  done
+  [ ! -e "$1" ]
+}
+seen=0
+for dir in "$proc"/[0-9]*; do
+  case "$dir" in *'[0-9]*') exit 1 ;; esac
+  seen=1
+  [ -d "$dir" ] || continue
+  p=${dir##*/}
+  [ "$p" = "$$" ] && continue
+  if ! IFS= read -r line 2>/dev/null <"$dir/stat"; then
+    gone "$dir" && continue
+    exit 1
+  fi
+  case "$line" in *') '*) ;; *)
+    gone "$dir" && continue
+    exit 1
+  esac
+  state=${line##*) }; state=${state%% *}
+  case "$state" in Z|X|x) continue ;; esac
+  if [ ! -f "$dir/cmdline" ] || [ -L "$dir/cmdline" ]; then
+    gone "$dir" && continue
+    exit 1
+  fi
+  args=()
+  if ! mapfile -d '' -t args 2>/dev/null <"$dir/cmdline"; then
+    gone "$dir" && continue
+    exit 1
+  fi
+  for arg in "${args[@]}"; do
+    if [ "$arg" = "$d" ]; then exit 1; fi
+  done
+done
+[ "$seen" = 1 ] || exit 1
+if [ -e "$d" ] || [ -L "$d" ]; then
+  [ -f "$d" ] && [ ! -L "$d" ] && [ ! -s "$d" ] && [ -O "$d" ] || exit 1
+  info=$(stat -c '%u %a' -- "$d" 2>/dev/null) || exit 1
+  set -- $info
+  if [ "$#" != 2 ] || [ "$1" != "$EUID" ] || [ "$2" != 600 ]; then
+    exit 1
+  fi
+  exit 0
+fi
+(set -C; : >"$d") 2>/dev/null || exit 1
+[ -f "$d" ] && [ ! -L "$d" ] && [ ! -s "$d" ] && [ -O "$d" ] || exit 1
+info=$(stat -c '%u %a' -- "$d" 2>/dev/null) || exit 1
+set -- $info
+if [ "$#" != 2 ] || [ "$1" != "$EUID" ] || [ "$2" != 600 ]; then
+  exit 1
+fi
 "#;
 
 pub(crate) const WATCHDOG_SCRIPT: &str = r#"d=$1; expiry=$2; s=$3; p=$4; expected=$5; delay=${6:-0}

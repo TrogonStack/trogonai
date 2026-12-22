@@ -452,3 +452,27 @@ async fn concurrent_starts_append_one_lock_receipt() {
     let last = store.stream().get_last_raw_message_by_subject(&subject).await.unwrap();
     assert_eq!(first.sequence, last.sequence);
 }
+
+#[test]
+fn tenant_catalog_ids_are_required_on_replayed_assignments() {
+    use board_domain::tenant_definitions::constants::{BUG_ID, PRIORITY_ID, URGENT_ID};
+    let decode = |issue_type: &str, field: &str, value: FieldValue| {
+        assignments_from_proto(&assignments_to_proto(&Assignments {
+            issue_type: Some(issue_type.into()),
+            fields: [(field.into(), value)].into(),
+            ..Default::default()
+        }))
+    };
+    assert!(decode(BUG_ID, PRIORITY_ID, FieldValue::SingleSelect(URGENT_ID.into())).is_ok());
+    assert!(decode("bug", PRIORITY_ID, FieldValue::Text("ok".into())).is_err());
+    assert!(decode(BUG_ID, "priority", FieldValue::Text("ok".into())).is_err());
+    assert!(decode(BUG_ID, PRIORITY_ID, FieldValue::SingleSelect("p0".into())).is_err());
+    assert!(
+        decode(
+            BUG_ID,
+            PRIORITY_ID,
+            FieldValue::MultiSelect([URGENT_ID.into(), "p1".into()].into())
+        )
+        .is_err()
+    );
+}

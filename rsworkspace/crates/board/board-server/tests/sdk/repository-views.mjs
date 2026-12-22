@@ -7,10 +7,14 @@ export default async function repositoryViews(page) {
     return page.request.fetch(base+path,{method,headers:{Authorization:"Bearer "+token},data});
   }
   const headers={Authorization:"Bearer "+process.env.BOARD_TOKEN};
+  const {releaseTargets, web, ios, privatePlatform} = await page.evaluate(async () => {
+    const {ulid} = await import("/resource-id.js");
+    return {releaseTargets:"def_" + ulid(), web:"opt_" + ulid(), ios:"opt_" + ulid(), privatePlatform:"opt_" + ulid()};
+  });
   const field = name => ({name:"Release targets",field:{visibility:"public",multiSelect:{options:[
-    {id:"web",name,color:"004400"},{id:"ios",name:"Mobile",color:"001188"},{id:"private",name:"Private platform",color:"660000"},
+    {id:web,name,color:"004400"},{id:ios,name:"Mobile",color:"001188"},{id:privatePlatform,name:"Private platform",color:"660000"},
   ]}}});
-  const sharedDef = process.env.BOARD_ENDPOINT + "/v1alpha1/issue-definitions/release-targets";
+  const sharedDef = process.env.BOARD_ENDPOINT + "/v1alpha1/issue-definitions/" + releaseTargets;
   assert.equal((await page.request.put(sharedDef,{headers,data:{definition:field("Web")}})).status(),200);
   const localDef = name => ({name,multiSelectField:{options:["East","West"]}});
   const local = await request("/metadata/regions","PUT",{entry:localDef("Regions")});
@@ -21,8 +25,8 @@ export default async function repositoryViews(page) {
     ["private", "private", "ISSUE_STATUS_TODO"],
   ]) {
     const fields = suffix === "first" ? {Regions:{multiSelect:{values:["West","East"]}}} : {};
-    const ids = suffix === "first" ? ["ios","web"] : suffix === "private" ? ["private"] : [];
-    const tenantFields = ids.length ? {"release-targets":{multiSelect:{values:ids}}} : {};
+    const ids = suffix === "first" ? [ios,web] : suffix === "private" ? [privatePlatform] : [];
+    const tenantFields = ids.length ? {[releaseTargets]:{multiSelect:{values:ids}}} : {};
     const response = await request("/issues","POST",{title:"Rview "+suffix,channel,status,labels:["triage"],fields,tenantFields});
     assert.equal(response.ok(), true);
   }
@@ -63,7 +67,7 @@ export default async function repositoryViews(page) {
   assert.equal(invalid.status(),400);
   assert.deepEqual((await withoutPresentation.json()).presentation,saved.presentation);
   const grouped = await request("/views/shared/grouped","PUT",{name:"Release targets",layout:"board",query:"Rview",
-    presentation:{multiSelectSwimlane:{tenantFieldId:"release-targets"}}});
+    presentation:{multiSelectSwimlane:{tenantFieldId:releaseTargets}}});
   assert.equal(grouped.status(),200);
   assert.equal((await request("/views/shared/bad","PUT",{name:"Bad",layout:"board",
     presentation:{swimlane:"REPOSITORY_SWIMLANE_CHANNEL",multiSelectSwimlane:{boardFieldId:"regions"}}})).status(),400);

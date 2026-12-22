@@ -8127,7 +8127,6 @@ impl NativeAppRuntimeComposition<'_> {
                 None,
                 timestamp,
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &host,
             ))
             .map_err(|error| PromptAppendFailure::Failed(error.to_string()))?
@@ -9511,7 +9510,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *self.handoff.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                block_on(persistence.close_native_session(&SessionLogOptions::default(), &host));
+                block_on(persistence.close_native_session(&host));
         }
         let handoff = if capture_resume_handoff {
             let handoff = self

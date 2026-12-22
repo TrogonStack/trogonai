@@ -67,6 +67,7 @@ contract that other systems consume.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).
+- [Deploy the Console with Board](./how-to/board/deploy-the-console.md) so people reach Board from one Console hostname.
 
 ## Scheduler
 

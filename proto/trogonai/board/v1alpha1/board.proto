@@ -1523,15 +1523,15 @@ message Issue {
   uint64 created_at_ms = 17;
   uint64 updated_at_ms = 18;
   bool pinned = 19;
-  optional string tenant_type_id = 20;
-  map<string, IssueField> tenant_fields = 21;
+  optional string tenant_type_id = 20 [(buf.validate.field).string.prefix = "def_"];
+  map<string, IssueField> tenant_fields = 21 [(buf.validate.field).map.keys.string.prefix = "def_"];
   optional string tenant_type_name = 22;
-  map<string, string> tenant_field_names = 23;
+  map<string, string> tenant_field_names = 23 [(buf.validate.field).map.keys.string.prefix = "def_"];
   repeated IssueAttachment attachments = 24;
-  repeated string pinned_tenant_field_ids = 25;
-  map<string, string> tenant_option_names = 26;
+  repeated string pinned_tenant_field_ids = 25 [(buf.validate.field).repeated.items.string.prefix = "def_"];
+  map<string, string> tenant_option_names = 26 [(buf.validate.field).map.keys.string.prefix = "def_"];
   // Selected options in catalog display order, including retained retired options.
-  map<string, TenantSelectOptions> tenant_selected_options = 27;
+  map<string, TenantSelectOptions> tenant_selected_options = 27 [(buf.validate.field).map.keys.string.prefix = "def_"];
   // Present on the response to an intake form submission.
   IssueTriageEntry triage_entry = 28;
   // Stable workflow step identity. The base status remains in status for
@@ -1553,8 +1553,8 @@ message CreateIssueRequest {
   optional string issue_type = 9;
   map<string, IssueField> fields = 10;
   optional string idempotency_key = 11;
-  optional string tenant_type_id = 12;
-  map<string, IssueField> tenant_fields = 13;
+  optional string tenant_type_id = 12 [(buf.validate.field).string.prefix = "def_"];
+  map<string, IssueField> tenant_fields = 13 [(buf.validate.field).map.keys.string.prefix = "def_"];
   optional string workflow_step_id = 14 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message GetIssueRequest {
@@ -1583,11 +1583,11 @@ message IssuePatch {
   repeated string clear_fields = 11;
   optional bool pinned = 12;
   oneof tenant_type_change {
-    string tenant_type_id = 13;
+    string tenant_type_id = 13 [(buf.validate.field).string.prefix = "def_"];
     google.protobuf.Empty clear_tenant_type = 14;
   }
-  map<string, IssueField> tenant_fields = 15;
-  repeated string clear_tenant_fields = 16;
+  map<string, IssueField> tenant_fields = 15 [(buf.validate.field).map.keys.string.prefix = "def_"];
+  repeated string clear_tenant_fields = 16 [(buf.validate.field).repeated.items.string.prefix = "def_"];
   optional string workflow_step_id = 17 [(buf.validate.field).string.prefix = "wfs_"];
 }
 message UpdateIssueRequest {
@@ -1675,8 +1675,8 @@ message IssueFilter {
   optional string issue_type = 7;
   optional string channel = 8;
   map<string, IssueField> fields = 9;
-  optional string tenant_type_id = 10;
-  map<string, IssueField> tenant_fields = 11;
+  optional string tenant_type_id = 10 [(buf.validate.field).string.prefix = "def_"];
+  map<string, IssueField> tenant_fields = 11 [(buf.validate.field).map.keys.string.prefix = "def_"];
   // Stable workflow step IDs. Retirement redirects may resolve an old ID to
   // its replacement so saved filters keep their meaning.
   repeated string workflow_step_ids = 12 [(buf.validate.field).repeated.items.string.prefix = "wfs_"];
@@ -2114,7 +2114,7 @@ enum RepositorySwimlane {
 message MultiSelectSwimlane {
   oneof field {
     string board_field_id = 1;
-    string tenant_field_id = 2;
+    string tenant_field_id = 2 [(buf.validate.field).string.prefix = "def_"];
   }
 }
 message RepositoryPresentation {
@@ -2609,7 +2609,7 @@ message ReviewIssueSuggestionRequest {
 }
 
 message TenantSelectOption {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "opt_"];
   string name = 2;
   string description = 3;
   string color = 4;
@@ -2621,7 +2621,7 @@ message TenantSelectOptions {
 message TenantIssueFieldDefinition {
   // restricted by default; public is available to anyone authorized to read the issue.
   string visibility = 1;
-  repeated string pinned_type_ids = 2;
+  repeated string pinned_type_ids = 2 [(buf.validate.field).repeated.items.string.prefix = "def_"];
   bool pin_untyped = 3;
   oneof kind {
     google.protobuf.Empty text = 4;
@@ -2632,7 +2632,10 @@ message TenantIssueFieldDefinition {
   }
 }
 message TenantIssueDefinition {
-  string id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.prefix = "def_"
+  ];
   string name = 2;
   string description = 3;
   uint64 revision = 4;
@@ -2756,12 +2759,12 @@ message ReplayedGatewayPoisonRecord {
 }
 message InitializeTenantIssueDefinitionsRequest {}
 message SaveTenantIssueDefinitionRequest {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "def_"];
   uint64 if_revision = 2;
   TenantIssueDefinition definition = 3;
 }
 message DeleteTenantIssueDefinitionRequest {
-  string id = 1;
+  string id = 1 [(buf.validate.field).string.prefix = "def_"];
   uint64 if_revision = 2;
 }
 

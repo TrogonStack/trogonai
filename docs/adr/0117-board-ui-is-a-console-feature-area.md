@@ -311,10 +311,58 @@ session tag and the Console server forwards the one validated bearer the proxy
 supplied. In direct-OIDC mode the Console server holds no Board-audience token
 (the relay keeps the OIDC session cookie to itself), so the Board area shows
 "no Board credential" until the Board-audience credential in section 3 exists.
-Forwarding `/v1/ws` is left to the terminal slice, because it needs an
-upgrade handler on the Console server. The production Console server does not
-yet serve the routed app (it serves `/provider-settings`), so the Board area is
-reachable through the Vite dev server until that serving gap closes.
+The Console server forwards `/v1/ws` as a WebSocket upgrade. The sandbox
+WebSocket gateway serves that path, not the Board server, so
+`TROGONAI_BOARD_TERMINAL_UPSTREAM_URL` names its upstream and defaults to the
+Board upstream. It follows the same parsing rules as
+`TROGONAI_BOARD_UPSTREAM_URL`.
+
+### Status
+
+Steps 1 and 2 are done. All nine slices (issues, inbox, triage, insights,
+projects, workflow, automation, artifacts, channels) are built and linked: the
+shared layout shows the inbox badge, issue detail links to the related slices
+and highlights a `comment` search parameter, and one client Markdown renderer
+serves the issues, artifacts and channels slices. The Console is deployed next
+to the old page, which stays in service.
+
+Step 3 is in progress. The checklist lives in
+`tsworkspace/apps/console/src/features/board/PARITY.md`, one row per behavior
+of the old modules and browser tests. It now covers the issue list and board,
+issue detail and editing, bulk actions, the My issues dashboard, typed issue
+forms including artifact-reference questions, and the `ResolveIssueLocation`
+wrong-board redirect.
+
+Open work, by pull request:
+
+- [Pull request 3954](https://github.com/TrogonStack/trogonai/pull/3954):
+  channel attachment upload and download
+  (`POST /v1alpha1/boards/{board}/attachments`,
+  `GET /v1alpha1/boards/{board}/attachments/{id}`), the Slack external delivery
+  panel (`GET /v1alpha1/boards/{board}/threads/{thread}/external`) and the
+  reaction emoji catalog. The Console gateway forwards only Board RPC paths, so
+  these REST routes get their own allowlist.
+- [Pull request 3955](https://github.com/TrogonStack/trogonai/pull/3955):
+  channel inspector state across visits and tabs, and task lease ownership per
+  tab.
+- [Pull request 3956](https://github.com/TrogonStack/trogonai/pull/3956):
+  sign-in recovery for expired sessions, local token entry and direct terminal
+  access. The sandbox gateway does not accept the forwarded Board bearer, so
+  terminal access stays off unless the operator configures a server-side
+  sandbox key, and then every signed-in Console user reaches the terminal under
+  the operator account.
+
+Still open without a pull request:
+
+- Server-rendered Markdown (`POST /board/markdown`) is replaced by the client
+  renderer, which does not yet match it everywhere; for example, mailto links
+  are not rendered.
+- The channel inspector rows the checklist marks as missing: restoring the
+  initial channel, unread state across tabs, page hide and history restoration,
+  label validation, snapshot-bound edits, task creation in Tasks, and lease
+  deadline and retry handling.
+
+Steps 4 and 5 wait on the checklist.
 
 ## Consequences
 

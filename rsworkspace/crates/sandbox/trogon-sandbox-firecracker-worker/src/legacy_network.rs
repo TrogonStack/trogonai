@@ -22,6 +22,7 @@ use tracing::warn;
 use trogon_sandbox_contract::{LeaseId, NetworkPolicy};
 use trogon_sandbox_egress_proxy::ingress::{ListenAddress, Listener};
 use trogon_sandbox_egress_proxy::server::{ProxyServer, permitted_domains_for};
+use trogon_sandbox_egress_proxy::start_budget::{self, CpuUse};
 use trogon_sandbox_egress_proxy::tls_ca::{SandboxCa, install_default_crypto_provider};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -244,6 +245,7 @@ struct LeaseProxy {
     child: Child,
     token: ProxyToken,
     policy_file: PathBuf,
+    cpu_use: fn(u32) -> CpuUse,
 }
 
 impl LeaseProxy {
@@ -295,13 +297,17 @@ impl LeaseProxy {
             child,
             token,
             policy_file,
+            cpu_use: CpuUse::of,
         };
-        proxy.wait_until_serving(&socket).await?;
+        if let Err(error) = proxy.wait_until_serving(&socket).await {
+            proxy.stop().await;
+            return Err(error);
+        }
         Ok(proxy)
     }
 
     async fn wait_until_serving(&mut self, socket: &std::path::Path) -> Result<(), ProviderError> {
-        let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+        let started = tokio::time::Instant::now();
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
                 return Err(ProviderError::Network(format!(
@@ -311,18 +317,20 @@ impl LeaseProxy {
             if std::fs::symlink_metadata(socket).is_ok_and(|m| m.file_type().is_socket()) {
                 return Ok(());
             }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(ProviderError::Network(format!(
-                    "the egress proxy did not start serving within {READY_TIMEOUT:?}"
-                )));
-            }
+            start_budget::check(started.elapsed(), || {
+                self.child.id().map(self.cpu_use).unwrap_or_default()
+            })
+            .map_err(|error| ProviderError::Network(error.to_string()))?;
             tokio::time::sleep(READY_POLL).await;
         }
     }
 
     async fn stop(&mut self) {
-        if let Err(e) = self.child.kill().await {
+        if let Err(e) = self.child.start_kill() {
             warn!(error = %e, "stopping the egress proxy failed");
+        }
+        if let Err(e) = self.child.wait().await {
+            warn!(error = %e, "waiting for the egress proxy to exit failed");
         }
     }
 }
@@ -532,6 +540,4 @@ mod tests;
 
 mod constants;
 pub use constants::ANTI_SPOOF_REPLY;
-use constants::{
-    MAX_NETNS_NAME, NO_PROXY, POLICY_FILE, PROXY_LOG, PROXY_SOCKET, PROXY_USER, READY_POLL, READY_TIMEOUT, TOKEN_BYTES,
-};
+use constants::{MAX_NETNS_NAME, NO_PROXY, POLICY_FILE, PROXY_LOG, PROXY_SOCKET, PROXY_USER, READY_POLL, TOKEN_BYTES};

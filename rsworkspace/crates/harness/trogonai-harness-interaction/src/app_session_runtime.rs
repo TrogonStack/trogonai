@@ -13,7 +13,6 @@ use trogonai_harness_config::{
 };
 use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::child_store::SessionChildCapability;
-use trogonai_harness_session::log::{FailedTailDisposition, Options as SessionLogOptions};
 use trogonai_harness_session::resume::WritableResumeError;
 use trogonai_harness_session::runtime::{InvalidContextHistoryStart, RestoredSession, SessionRuntime};
 use trogonai_harness_session::writable::commit::CommitError;
@@ -21,8 +20,8 @@ use trogonai_harness_session::writable::{SessionHost, SessionStartError};
 use trogonai_harness_session::{
     DisplayMetadata, DurableHistory, DurableSessionPreferences, DurableSessionState, Event, HistoryTurnCommitted,
     InvalidSessionListLimit, InvalidSessionListLimitError, LoadState, RecoveryCheckpoint, RecoveryCheckpointSet,
-    ReplacementReason, ResumableSessionContinuation, ResumableSessionPage, ResumeFailure, SESSION_LIST_MAX_LIMIT,
-    SessionListScope, SessionStore, SessionSummary, list_resumable_search_page, set_indexed_title,
+    ResumableSessionContinuation, ResumableSessionPage, ResumeFailure, SESSION_LIST_MAX_LIMIT, SessionListScope,
+    SessionStore, SessionSummary, list_resumable_search_page, set_indexed_title,
 };
 use trogonai_harness_tooling::command_replay::Capture;
 use trogonai_harness_types::ProviderId;
@@ -598,14 +597,10 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     /// order. A tail that cannot be written is recorded as a shutdown failure and
     /// leaves no handoff, so a relaunch does not promise a session whose log is
     /// missing turns.
-    pub async fn close_native_session(
-        &mut self,
-        options: &SessionLogOptions,
-        host: &SessionHost<'_>,
-    ) -> Option<ResumeHandoff> {
+    pub async fn close_native_session(&mut self, host: &SessionHost<'_>) -> Option<ResumeHandoff> {
         let intent = self.take_resume_handoff_intent();
         let mut writable = self.writable.take()?;
-        if let Err(error) = writable.flush_refused_history_turns(options, host).await {
+        if let Err(error) = writable.flush_refused_history_turns(host).await {
             self.record_shutdown_failure(error.to_string());
             return None;
         }
@@ -792,7 +787,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         work_id: Option<WorkId>,
         timestamp: UnixMillis,
         mode: HistoryAppendMode,
-        options: &SessionLogOptions,
         host: &SessionHost<'_>,
     ) -> Result<HistoryAppendOutcome, HistoryCommitError> {
         let prepared = session.prepare_history_entry(self.cancelled_commands.enrich_interrupted_turn(turn).await);
@@ -844,14 +838,10 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 turn: prepared.clone(),
                 ..refused.clone()
             });
-            let disposition = FailedTailDisposition::RetryExpectedTail;
-            match writable
-                .append_event(event, timestamp, disposition, options, host)
-                .await
-            {
+            match writable.append_event(event, timestamp, host).await {
                 Ok(_) => Ok(()),
                 Err(CommitError::Format(trogonai_harness_session::EventLogError::FrameTooLarge)) => writable
-                    .commit_state_replacement(current, ReplacementReason::Compaction, disposition, options, host)
+                    .commit_state_replacement(current, host)
                     .await
                     .map(|_| ())
                     .map_err(HistoryCommitError::from),
@@ -891,7 +881,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         work_id: Option<WorkId>,
         timestamp: UnixMillis,
         mode: HistoryAppendMode,
-        options: &SessionLogOptions,
         host: &SessionHost<'_>,
     ) -> Result<HistoryAppendOutcome, HistoryCommitError> {
         let outcome = self
@@ -903,7 +892,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 work_id,
                 timestamp,
                 mode,
-                options,
                 host,
             )
             .await;
@@ -922,7 +910,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         checkpoint: RecoveryCheckpoint,
         timestamp: UnixMillis,
         mut current_state: DurableSessionState,
-        options: &SessionLogOptions,
         host: &SessionHost<'_>,
     ) -> Result<(), NativeSessionError> {
         let Some(writable) = self.writable.as_mut() else {
@@ -931,16 +918,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         let event = Event::RecoveryCheckpointSet(Box::new(RecoveryCheckpointSet {
             checkpoint: checkpoint.clone(),
         }));
-        match writable
-            .append_event(
-                event,
-                timestamp,
-                FailedTailDisposition::RetryExpectedTail,
-                options,
-                host,
-            )
-            .await
-        {
+        match writable.append_event(event, timestamp, host).await {
             Ok(_) => {
                 // The append wrote every owed turn ahead of the checkpoint.
                 self.recover_refused_save_failure();
@@ -948,15 +926,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             }
             Err(CommitError::Format(trogonai_harness_session::EventLogError::FrameTooLarge)) => {
                 current_state.recovery_checkpoint = Some(checkpoint);
-                writable
-                    .commit_state_replacement(
-                        current_state,
-                        ReplacementReason::Compaction,
-                        FailedTailDisposition::RetryExpectedTail,
-                        options,
-                        host,
-                    )
-                    .await?;
+                writable.commit_state_replacement(current_state, host).await?;
                 // The replacement state carries every owed turn.
                 self.recover_refused_save_failure();
                 Ok(())
@@ -982,7 +952,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         total_input_tokens: u64,
         total_output_tokens: u64,
         timestamp: UnixMillis,
-        options: &SessionLogOptions,
         host: &SessionHost<'_>,
     ) -> Result<bool, NativeSessionError> {
         let previous = session.context_history_start();
@@ -994,15 +963,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             .snapshot_current_state(session, total_input_tokens, total_output_tokens, timestamp)
             .map_err(|_| NativeSessionError::StoreUnavailable)?;
         let writable = self.writable.as_mut().expect("the writable was checked above");
-        writable
-            .commit_state_replacement(
-                current,
-                ReplacementReason::Compaction,
-                FailedTailDisposition::RetryExpectedTail,
-                options,
-                host,
-            )
-            .await?;
+        writable.commit_state_replacement(current, host).await?;
         // The replacement state carries every owed turn.
         self.recover_refused_save_failure();
         Ok(true)

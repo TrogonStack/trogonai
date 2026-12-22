@@ -53,9 +53,9 @@ fn issue() -> v1::Issue {
         reopened_at_ms: Some(15),
         data: v1::IssueData {
             tenant: v1::Assignments {
-                issue_type: Some("tenant-type".to_owned()),
+                issue_type: Some("def_00000000000000000000000007".to_owned()),
                 fields: vec![field_entry(
-                    "tenant-field",
+                    "def_00000000000000000000000008",
                     field_value::Value::Text("tenant value".to_owned()),
                 )],
             }

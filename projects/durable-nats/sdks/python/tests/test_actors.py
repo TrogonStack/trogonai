@@ -466,9 +466,10 @@ async def test_run_polls_registered_handlers_and_stops_on_cancellation() -> None
 
 
 async def test_p1_suspend_resume_steering_child_call_and_outbox_intent() -> None:
-    network = LocalNetwork()
+    clock = ManualClock()
+    network = LocalNetwork(clock=clock)
     actor = ActorClient(network, "counter")
-    await actor.submit("a", "wait", 3, invocation_id="parent")
+    await actor.submit("a", "wait", 3, invocation_id="parent", max_attempts=1)
     await actor.submit("a", "add", 4, invocation_id="child")
     worker = ActorWorker(network, "counter", 0)
 
@@ -484,10 +485,14 @@ async def test_p1_suspend_resume_steering_child_call_and_outbox_intent() -> None
     worker.register("add", _add)
     suspended = await worker.run_once()
     assert suspended.status == "suspended"
+    clock.advance_by_ms(86_400_000)
+    assert await worker.run_once() is None
     assert (await actor.get("a", "parent")).wait_id == "approval"
     await actor.steer("a", "parent", {"approved": True})
-    assert (await actor.resume("a", "parent", value={"approved": True})).status == "queued"
-    assert (await worker.run_once()).result == 3
+    resumed = await actor.resume("a", "parent", wait_id="approval", value={"approved": True})
+    assert resumed.status == "queued"
+    completed = await worker.run_once()
+    assert (completed.attempt, completed.result) == (1, 3)
     assert (await worker.run_once()).result == 4
     await actor.submit("a", "add", 1, invocation_id="send-parent")
     sent = await actor.send(
@@ -514,6 +519,12 @@ async def test_local_actor_actions_match_server_status_and_wait_fences() -> None
 
     suspended = await _send(network, "suspend", key="a", invocationId="one", waitId="approval")
     assert suspended["status"] == "suspended"
+    with pytest.raises(TypeError, match="wait_id"):
+        await actor.resume("a", "one", value=True)
+    with pytest.raises(ValueError, match="wait ID"):
+        await actor.resume("a", "one", wait_id="")
+    with pytest.raises(ServerError, match="not_suspended"):
+        await _send(network, "resume", key="a", invocationId="one")
     with pytest.raises(ServerError) as wrong_wait:
         await _send(
             network,
@@ -533,6 +544,13 @@ async def test_local_actor_actions_match_server_status_and_wait_fences() -> None
         value={"data": "eA"},
     )
     assert resumed["status"] == "queued" and "waitId" not in resumed
+    with pytest.raises(ServerError, match="not_suspended"):
+        await actor.resume("a", "one", wait_id="approval")
+    await actor.suspend("a", "one", "review")
+    with pytest.raises(ServerError, match="not_suspended"):
+        await actor.resume("a", "one", wait_id="approval")
+    assert (await actor.get("a", "one")).wait_id == "review"
+    await actor.resume("a", "one", wait_id="review")
 
     claimed = await _send(network, "claim", method="wait", leaseMs=1000)
     owner = {"key": "a", "invocationId": "one", "turnToken": claimed["turnToken"]}
@@ -551,6 +569,48 @@ async def test_local_actor_actions_match_server_status_and_wait_fences() -> None
         "a", "one", message_id="terminal-send", target_name="counter", target_key="b", payload={"ok": True}
     )
     assert sent.status == "cancelled"
+
+    await actor.submit("a", "wait", None, invocation_id="two")
+    await actor.suspend("a", "two", "review")
+    cancelled = await actor.cancel("a", "two")
+    assert (cancelled.status, cancelled.wait_id) == ("cancelled", None)
+    with pytest.raises(ServerError, match="not_suspended"):
+        await actor.resume("a", "two", wait_id="review")
+
+
+async def test_resume_value_survives_repark_and_lease_loss_until_checkpoint() -> None:
+    clock = ManualClock()
+    network = LocalNetwork(clock=clock)
+    actor = ActorClient(network, "counter")
+    await actor.submit("a", "add", None, invocation_id="one")
+    await actor.suspend("a", "one", "approval")
+    await actor.resume("a", "one", wait_id="approval", value=None)
+    await actor.suspend("a", "one", "maintenance")
+    with pytest.raises(ServerError, match="resume_pending"):
+        await actor.resume("a", "one", wait_id="maintenance", value=False)
+    await actor.resume("a", "one", wait_id="maintenance")
+    assert "resumeValue" not in await _send(network, "get", key="a", invocationId="one")
+
+    first = await _send(network, "claim", method="add", leaseMs=1000)
+    assert first["resumeValue"]["data"] == "bnVsbA"
+    clock.advance_by_ms(1000)
+    next_claim = await _send(network, "claim", method="add", leaseMs=1000)
+    assert next_claim["attempt"] == 2
+    assert next_claim["resumeValue"] == first["resumeValue"]
+    await _send(
+        network,
+        "checkpoint",
+        key="a",
+        invocationId="one",
+        turnToken=next_claim["turnToken"],
+        checkpointIndex=0,
+        state=first["input"],
+        progress=first["input"],
+    )
+    clock.advance_by_ms(1000)
+    after_checkpoint = await _send(network, "claim", method="add", leaseMs=1000)
+    assert (after_checkpoint["attempt"], after_checkpoint["checkpointIndex"]) == (3, 1)
+    assert "resumeValue" not in after_checkpoint
 
 
 async def test_actor_to_workflow_start_uses_stable_root_id() -> None:
