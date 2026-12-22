@@ -8,6 +8,7 @@ publish = false
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 prost.workspace = true
 anyhow.workspace = true
 async-nats = { workspace = true, features = ["jetstream", "object-store", "server_2_10", "server_2_11", "server_2_12"] }
@@ -23,6 +24,7 @@ trogon-nats.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 trogon-nats = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(unix)'.dev-dependencies]

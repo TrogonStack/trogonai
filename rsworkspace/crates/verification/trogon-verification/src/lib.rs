@@ -27,3 +27,4 @@ mod service;
 pub use authority::{Principal, owner};
 pub use project::Project;
 pub use service::{Repository, Service, now};
+pub mod report;
