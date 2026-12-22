@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-hydro-starter https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-dependencies https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -103,6 +103,35 @@ Use the full SHA of an ancestor with a successful full check or submission in th
 The comparison includes check definitions, source and control files, adjacent TLA+ modules and tool pins. Hydro build scripts and Lean metaprogramming can read other inputs. The CLI flags those checks for a fresh run when it detects them. An unchanged result only describes the recorded inputs.
 
 An empty focused result means no checks ran. Focused runs cannot become a baseline or publish a guarantee. Run `check` without flags to force every producer. The first `submit` always runs all checks again and starts an independent review for that commit.
+
+### Trace shared dependencies
+
+In a checks project, add an optional `dependencies` object beside `checks` in the committed configuration. Use your existing check IDs. For example, a replay check could rely on complete history, an independently checked argument and either supported reader.
+
+```json
+{
+  "dependencies": {
+    "replay": {
+      "required": ["complete-history"],
+      "alternatives": ["full-reader", "snapshot-reader"],
+      "implication": "recovery-law",
+      "background": ["protocol-example"]
+    }
+  }
+}
+```
+
+```sh
+"$TROGON" verify graph --only replay
+"$TROGON" verify check --only replay
+"$TROGON" verify impact --since "$BASE" --json
+```
+
+`graph` lists the execution order and reverse dependencies without running any producers. `check --only` runs the selected check and each distinct prerequisite once, including every declared alternative for inspection. Background citations never supply a premise. Unknown IDs, repeated references and cycles fail before execution. A cycle diagnostic shows its path.
+
+A change to a required check or the implication reaches its consumers. If one alternative still matches the baseline, changes to other alternatives alone do not invalidate that route. Changes to a consumer leave its providers alone. Declare the implication's own dependencies if changes to those inputs should cause that check to rerun.
+
+Without a separate implication check, the graph lists the missing argument and impact keeps the consumer open. A link between checks cannot prove that their conclusions compose. Each submitted check still needs its own successful controls, independent review and publication. The receipt covers only those individual claims.
 
 ### Run checks on GitHub
 

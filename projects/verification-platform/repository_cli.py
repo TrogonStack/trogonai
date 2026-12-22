@@ -66,7 +66,13 @@ def parse():
     )
     preflight.add_argument("--only", metavar="ID", help="Inspect tools for one configured check")
     check = command("check", "Run the committed checks without starting a journal or requesting approvals")
-    check.add_argument("--affected-since", metavar="SHA", help="Run only affected checks for local feedback")
+    graph = command("graph", "List dependencies, consumer checks and missing implications")
+    graph.add_argument("--only", metavar="ID", help="Start from one configured check")
+    selection = check.add_mutually_exclusive_group()
+    selection.add_argument("--only", metavar="ID", help="Run a check and its dependencies for local feedback")
+    selection.add_argument(
+        "--affected-since", metavar="SHA", help="Run only affected checks for local feedback"
+    )
     impact = command(
         "impact", "Explain changes since a local full check or submission without running proofs"
     )
@@ -238,6 +244,10 @@ def dispatch(args):
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
         return initialize(root, args.project or default, args.profile, args.example, args.github)
+    if args.action == "graph":
+        repo = Project.load(root, state)
+        require(repo.profile == "checks", "The dependency graph requires the checks profile")
+        return {"stage": "graph", "commit": repo.commit, "advisory": True, **repo.graph.describe(args.only)}
     if args.action == "preflight":
         return repository_preflight.inspect(Project.load(root, state), args.only)
     private(state)
@@ -257,7 +267,7 @@ def dispatch(args):
             require(repo.profile == "checks", "For the Scheduler use verification:prepare-dashboard --signed")
             if args.action == "impact":
                 return repository_impact.impact(repo, args.since)
-            return repository_impact.check(repo, args.affected_since)
+            return repository_impact.check(repo, args.affected_since, args.only)
         if args.action == "submit":
             require(args.port is None or 1024 <= args.port <= 65535, "Use an unprivileged port")
             service.check_service(repo, args.port)
@@ -335,7 +345,19 @@ def show(result, machine):
         )
         if tool["advice"]:
             print(" ", tool["advice"])
-    if result.get("advisory"):
+    if "order" in result:
+        print("Advisory execution order")
+        for name in result["order"]:
+            print(name)
+            for kind, group in result["bindings"].get(name, {}).items():
+                if group:
+                    print(" ", kind, group if isinstance(group, str) else ", ".join(group))
+            if result["consumers"][name]:
+                print("  consumers", ", ".join(result["consumers"][name]))
+        for name in result["open_implications"]:
+            print("Missing implication check for", name)
+        print("Dependency declarations do not establish a combined guarantee")
+    elif result.get("advisory"):
         print("Advisory comparison with", result["base"])
         for name in result["affected"]:
             print("Affected", name, ", ".join(result["reasons"][name]))

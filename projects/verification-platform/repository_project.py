@@ -10,6 +10,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from repository_dependencies import Graph
 
 HERE = Path(__file__).resolve().parent
 TOOL = HERE.parents[1]
@@ -169,6 +173,7 @@ class Project:
     name: str
     profile: str
     checks: list
+    graph: "Graph"
 
     @property
     def project(self):
@@ -201,6 +206,8 @@ class Project:
         expected = {"version", "project", "profile"}
         if profile == "checks":
             expected.add("checks")
+            if "dependencies" in inputs:
+                expected.add("dependencies")
         require(inputs.keys() == expected, "Invalid verification configuration fields")
         validate_project(inputs["project"])
         if profile == "scheduler":
@@ -213,8 +220,12 @@ class Project:
                 "Define 1 to 32 checks in the repository configuration",
             )
             repository_checks.validate(inputs["checks"])
+        from repository_dependencies import Graph
+
+        checks = inputs.get("checks", [])
+        graph = Graph(checks, inputs.get("dependencies", {}))
         tree = git(root, "rev-parse", head + "^{tree}").decode().strip()
-        return cls(root, state, head, tree, digest(raw), inputs["project"], profile, inputs.get("checks", []))
+        return cls(root, state, head, tree, digest(raw), inputs["project"], profile, checks, graph)
 
     def clean(self):
         require(
@@ -283,7 +294,10 @@ class Project:
         with TemporaryDirectory(dir=self.state) as temp:
             root = Path(temp)
             self.snapshot(root)
-            rows = repository_checks.run(root, self.checks, private(directory / "evidence"))
+            ordered = [self.graph.checks[name] for name in self.graph.order]
+            rows = repository_checks.run(root, ordered, private(directory / "evidence"))
+            by_id = {row["id"]: row for row in rows}
+            rows = [by_id[spec["id"]] for spec in self.checks]
         self.clean()
         report = {
             "schema": 1,
