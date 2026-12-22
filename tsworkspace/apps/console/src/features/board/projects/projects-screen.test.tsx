@@ -382,6 +382,116 @@ describe('Projects', () => {
     expect(ids[2]).not.toBe(ids[1]);
   });
 
+  it('keeps a draft in one section when another section saves', async () => {
+    const client = fakes([project()], { changeBoardProject: vi.fn(async () => project({ revision: 4n })) });
+    await renderScreen(client);
+    const plan = await screen.findByRole('form', { name: 'Save plan' });
+    await userEvent.clear(within(plan).getByLabelText('Project name'));
+    await userEvent.type(within(plan).getByLabelText('Project name'), 'Billing draft');
+    const health = screen.getByRole('form', { name: 'Post update' });
+    await userEvent.type(within(health).getByLabelText('Explanation'), 'Half written');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Unlink' })[0]!);
+    await vi.waitFor(() => expect(client.changeBoardProject).toHaveBeenCalledTimes(1));
+    await screen.findAllByRole('button', { name: 'Unlink' });
+    expect(within(screen.getByRole('form', { name: 'Save plan' })).getByLabelText('Project name')).toHaveValue(
+      'Billing draft',
+    );
+    expect(within(screen.getByRole('form', { name: 'Post update' })).getByLabelText('Explanation')).toHaveValue(
+      'Half written',
+    );
+  });
+
+  it('resets a saved form to the saved project', async () => {
+    const client = fakes([project()], {
+      changeBoardProject: vi.fn(async () => project({ revision: 4n, name: 'Billing' })),
+    });
+    await renderScreen(client);
+    const form = await screen.findByRole('form', { name: 'Save plan' });
+    await userEvent.clear(within(form).getByLabelText('Project name'));
+    await userEvent.type(within(form).getByLabelText('Project name'), 'Billing');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save plan' }));
+    expect(await screen.findByText('Billing', { selector: 'h2' })).toBeInTheDocument();
+    expect(within(screen.getByRole('form', { name: 'Save plan' })).getByLabelText('Project name')).toHaveValue(
+      'Billing',
+    );
+  });
+
+  it('gives each new milestone its own id', async () => {
+    const client = fakes([project()], {
+      changeBoardProject: vi
+        .fn()
+        .mockResolvedValueOnce(project({ revision: 4n }))
+        .mockResolvedValueOnce(project({ revision: 5n })),
+    });
+    await renderScreen(client);
+    const add = async (name: string, date: string) => {
+      const form = await screen.findByRole('form', { name: 'Add milestone' });
+      await userEvent.type(within(form).getByLabelText('Milestone name'), name);
+      await userEvent.type(within(form).getByLabelText('Milestone date'), date);
+      await userEvent.click(within(form).getByRole('button', { name: 'Add milestone' }));
+    };
+    await add('Launch', '2026-03-20');
+    await vi.waitFor(() => expect(client.changeBoardProject).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(within(screen.getByRole('form', { name: 'Add milestone' })).getByLabelText('Milestone name')).toHaveValue(
+        '',
+      ),
+    );
+    await add('Beta', '2026-03-10');
+    await vi.waitFor(() => expect(client.changeBoardProject).toHaveBeenCalledTimes(2));
+    const [first, second] = client.changeBoardProject.mock.calls.map(
+      (call) => ((call[0] as board.ChangeBoardProjectRequest).action.value as board.ProjectMilestone).id,
+    );
+    expect(second).not.toBe(first);
+  });
+
+  it('keeps the entered issue when a link is refused', async () => {
+    const change = vi.fn().mockRejectedValue(new ConnectError('issue not found', Code.NotFound));
+    await renderScreen(fakes([project()], { changeBoardProject: change }));
+    const form = await screen.findByRole('form', { name: 'Link issue' });
+    await userEvent.type(within(form).getByLabelText('Issue number or ID'), '7');
+    await userEvent.click(within(form).getByRole('button', { name: 'Link issue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('issue not found');
+    expect(within(screen.getByRole('form', { name: 'Link issue' })).getByLabelText('Issue number or ID')).toHaveValue(
+      '7',
+    );
+  });
+
+  it('posts a new health update with a new id once Board shows the earlier one was recorded', async () => {
+    let recorded: board.ProjectHealthUpdate | undefined;
+    const change = vi.fn(async (request: board.ChangeBoardProjectRequest) => {
+      if (!recorded) {
+        const value = request.action.value as board.PostProjectHealth;
+        recorded = create(board.ProjectHealthUpdateSchema, { ...value, author: 'owner', createdAtMs: 2n });
+        throw new ConnectError('network down', Code.Unavailable);
+      }
+      return project({ revision: 5n });
+    });
+    const current = () => (recorded ? project({ revision: 4n, healthUpdates: [recorded], latestHealthUpdateId: recorded.id }) : project());
+    const client = fakes([project()], {
+      changeBoardProject: change,
+      listBoardProjects: vi.fn(async () => create(board.BoardProjectsSchema, { projects: [current()] })),
+      getBoardProject: vi.fn(async () => current()),
+    });
+    await renderScreen(client);
+    const post = async (explanation: string) => {
+      const form = await screen.findByRole('form', { name: 'Post update' });
+      await userEvent.clear(within(form).getByLabelText('Explanation'));
+      await userEvent.type(within(form).getByLabelText('Explanation'), explanation);
+      await userEvent.click(within(form).getByRole('button', { name: 'Post update' }));
+    };
+    await post('Slipping');
+    expect(await screen.findByRole('alert')).toHaveTextContent('network down');
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await within(screen.getByRole('region', { name: 'Project summary' })).findByText(/Slipping/)).toBeTruthy();
+    await post('Recovered');
+    await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(2));
+    const [first, second] = change.mock.calls.map(
+      (call) => ((call[0] as board.ChangeBoardProjectRequest).action.value as board.PostProjectHealth).id,
+    );
+    expect(second).not.toBe(first);
+  });
+
   it('tells the operator to refresh when the project changed underneath them', async () => {
     const change = vi.fn().mockRejectedValue(new ConnectError('revision', Code.Aborted));
     await renderScreen(fakes([project()], { changeBoardProject: change }));

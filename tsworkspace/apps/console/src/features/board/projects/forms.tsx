@@ -54,7 +54,7 @@ export function PlanForm({
 }: {
   initial?: Partial<PlanValues>;
   label: string;
-  onSubmit: (values: PlanValues) => void;
+  onSubmit: (values: PlanValues, saved: () => void) => void;
 }) {
   const id = useId();
   const form = useForm({
@@ -66,7 +66,7 @@ export function PlanForm({
       targetDate: initial?.targetDate ?? '',
     } satisfies PlanValues,
     validators: { onSubmit: planSchema },
-    onSubmit: ({ value }) => onSubmit(value),
+    onSubmit: ({ value, formApi }) => onSubmit(value, () => formApi.reset()),
   });
   return (
     <form aria-label={label} {...formProps(() => void form.handleSubmit())}>
@@ -137,14 +137,19 @@ export function MilestoneForm({
 }: {
   initial?: MilestoneValues & { id: string };
   label: string;
-  onSubmit: (values: MilestoneValues, milestoneId: string) => void;
+  onSubmit: (values: MilestoneValues, milestoneId: string, saved: () => void) => void;
 }) {
   const id = useId();
-  const [milestoneId] = useState(() => initial?.id ?? newIdentifier());
+  const [milestoneId, setMilestoneId] = useState(() => initial?.id ?? newIdentifier());
   const form = useForm({
     defaultValues: { name: initial?.name ?? '', date: initial?.date ?? '' } satisfies MilestoneValues,
     validators: { onSubmit: milestoneSchema },
-    onSubmit: ({ value }) => onSubmit(value, milestoneId),
+    onSubmit: ({ value, formApi }) =>
+      onSubmit(value, milestoneId, () => {
+        formApi.reset();
+        // A saved new milestone frees the form for the next one, which needs its own id.
+        if (!initial) setMilestoneId(newIdentifier());
+      }),
   });
   return (
     <form aria-label={label} {...formProps(() => void form.handleSubmit())}>
@@ -189,15 +194,20 @@ const linkSchema = z.object({
   plannedTargetDate: z.string(),
 });
 
-export function LinkIssueForm({ boardId, onSubmit }: { boardId: string; onSubmit: (values: LinkValues) => void }) {
+export function LinkIssueForm({
+  boardId,
+  onSubmit,
+}: {
+  boardId: string;
+  onSubmit: (values: LinkValues, saved: () => void) => void;
+}) {
   const id = useId();
   const form = useForm({
     defaultValues: { boardId, issueId: '', plannedStartDate: '', plannedTargetDate: '' } satisfies LinkValues,
     validators: { onSubmit: linkSchema },
-    onSubmit: ({ value, formApi }) => {
-      onSubmit(value);
-      formApi.reset({ ...value, issueId: '', plannedStartDate: '', plannedTargetDate: '' });
-    },
+    // The entered issue stays until Board links it, so a refused link can be corrected and retried.
+    onSubmit: ({ value, formApi }) =>
+      onSubmit(value, () => formApi.reset({ ...value, issueId: '', plannedStartDate: '', plannedTargetDate: '' })),
   });
   return (
     <form aria-label="Link issue" {...formProps(() => void form.handleSubmit())}>
@@ -262,7 +272,8 @@ const healthSchema = z.object({
   explanation: required('Explanation is required'),
 });
 
-// The caller owns the update id so it outlives a remount and a retry after a lost reply stays idempotent.
+// The caller owns the update id so a retry after a lost reply stays idempotent, and remounts the form with a new
+// id once Board records the update.
 export function HealthForm({
   today,
   updateId,
@@ -318,11 +329,17 @@ export function HealthForm({
   );
 }
 
-export function LifecycleForm({ initial, onSubmit }: { initial: Lifecycle; onSubmit: (value: Lifecycle) => void }) {
+export function LifecycleForm({
+  initial,
+  onSubmit,
+}: {
+  initial: Lifecycle;
+  onSubmit: (value: Lifecycle, saved: () => void) => void;
+}) {
   const id = useId();
   const form = useForm({
     defaultValues: { lifecycle: initial as Lifecycle },
-    onSubmit: ({ value }) => onSubmit(value.lifecycle),
+    onSubmit: ({ value, formApi }) => onSubmit(value.lifecycle, () => formApi.reset()),
   });
   return (
     <form aria-label="Change lifecycle" {...formProps(() => void form.handleSubmit())}>

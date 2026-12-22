@@ -44,14 +44,14 @@ export function ProjectPanel({
 }) {
   const change = useChangeProject(boardId);
   const run = (action: ProjectAction, onSuccess?: () => void) => change.mutate({ project, action }, { onSuccess });
-  // Any saved change remounts the forms, so the health update id lives here and only a posted update
-  // replaces it. Retrying after a lost reply then reuses the id Board may already have recorded.
+  // Retrying after a lost reply reuses the health update id, so Board records the update once. Once the
+  // project shows that id, Board already holds the update and the next one needs a new id.
   const [healthUpdateId, setHealthUpdateId] = useState(newIdentifier);
+  if (project.healthUpdates.some((update) => update.id === healthUpdateId)) setHealthUpdateId(newIdentifier());
   const latest = project.healthUpdates.find((update) => update.id === project.latestHealthUpdateId);
   const progress = progressText(project.progress);
   const timeline = timelineItems(project);
-  // A saved change moves the revision, which remounts the forms with fresh defaults.
-  const revision = String(project.revision);
+  // Each form resets only after its own change is saved, so a draft in one section survives saves in another.
   return (
     <div className="flex flex-col gap-5" inert={change.isPending}>
       {change.error ? <FaultAlert error={new Error(projectErrorMessage(change.error))} title="Could not save" /> : null}
@@ -81,7 +81,6 @@ export function ProjectPanel({
         <div className="flex flex-col gap-3">
           <Disclosure summary="Edit project">
             <PlanForm
-              key={revision}
               label="Save plan"
               initial={{
                 name: project.name,
@@ -90,28 +89,30 @@ export function ProjectPanel({
                 startDate: project.startDate ?? '',
                 targetDate: project.targetDate ?? '',
               }}
-              onSubmit={(values: PlanValues) =>
-                run({
-                  case: 'details',
-                  value: {
-                    name: values.name,
-                    leadId: values.leadId,
-                    outcome: values.outcome,
-                    startDate: values.startDate,
-                    targetDate: values.targetDate,
+              onSubmit={(values: PlanValues, saved) =>
+                run(
+                  {
+                    case: 'details',
+                    value: {
+                      name: values.name,
+                      leadId: values.leadId,
+                      outcome: values.outcome,
+                      startDate: values.startDate,
+                      targetDate: values.targetDate,
+                    },
                   },
-                })
+                  saved,
+                )
               }
             />
             <LifecycleForm
-              key={revision}
               initial={project.lifecycle as Lifecycle}
-              onSubmit={(lifecycle) => run({ case: 'lifecycle', value: lifecycle })}
+              onSubmit={(lifecycle, saved) => run({ case: 'lifecycle', value: lifecycle }, saved)}
             />
           </Disclosure>
           <Disclosure summary="New health update">
             <HealthForm
-              key={revision}
+              key={healthUpdateId}
               today={today()}
               updateId={healthUpdateId}
               onSubmit={(values: HealthValues, id) =>
@@ -145,14 +146,16 @@ export function ProjectPanel({
                 {item.milestone && project.canEdit ? (
                   <Disclosure summary="Edit milestone">
                     <MilestoneForm
-                      key={revision}
                       label="Save milestone"
                       initial={{ id: item.milestone.id, name: item.milestone.name, date: item.milestone.date }}
-                      onSubmit={(values: MilestoneValues, id) =>
-                        run({
-                          case: 'saveMilestone',
-                          value: { id, position: item.milestone!.position, ...values },
-                        })
+                      onSubmit={(values: MilestoneValues, id, saved) =>
+                        run(
+                          {
+                            case: 'saveMilestone',
+                            value: { id, position: item.milestone!.position, ...values },
+                          },
+                          saved,
+                        )
                       }
                     />
                     <Button
@@ -172,10 +175,9 @@ export function ProjectPanel({
         {project.canEdit ? (
           <Disclosure summary="New milestone">
             <MilestoneForm
-              key={revision}
               label="Add milestone"
-              onSubmit={(values, id) =>
-                run({ case: 'saveMilestone', value: { id, position: project.milestones.length, ...values } })
+              onSubmit={(values, id, saved) =>
+                run({ case: 'saveMilestone', value: { id, position: project.milestones.length, ...values } }, saved)
               }
             />
           </Disclosure>
@@ -214,22 +216,24 @@ export function ProjectPanel({
         )}
         {project.canEdit ? (
           <LinkIssueForm
-            key={revision}
             boardId={boardId}
-            onSubmit={(values: LinkValues) =>
-              run({
-                case: 'link',
-                value: {
-                  issues: [
-                    {
-                      boardId: values.boardId,
-                      issueId: values.issueId,
-                      plannedStartDate: optional(values.plannedStartDate),
-                      plannedTargetDate: optional(values.plannedTargetDate),
-                    },
-                  ],
+            onSubmit={(values: LinkValues, saved) =>
+              run(
+                {
+                  case: 'link',
+                  value: {
+                    issues: [
+                      {
+                        boardId: values.boardId,
+                        issueId: values.issueId,
+                        plannedStartDate: optional(values.plannedStartDate),
+                        plannedTargetDate: optional(values.plannedTargetDate),
+                      },
+                    ],
+                  },
                 },
-              })
+                saved,
+              )
             }
           />
         ) : null}
