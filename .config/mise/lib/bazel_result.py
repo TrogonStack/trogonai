@@ -24,9 +24,11 @@ WORKFLOW = '.github/workflows/ci-bazel.yml'
 CHECK_NAME = 'Bazel result'
 FAST_TITLE = 'Bazel PR validation'
 FULL_TITLE = 'Full Bazel verification'
-# The title the workflow sets on a labeled event for a label it ignores. Such a
-# run skips every job and must not replace the result of a run that did work.
-IGNORED_TITLE = 'Bazel label ignored'
+# The title the workflow sets on a no-op event: a labeled event for a label it
+# ignores, or an opened event whose pull request already carries ci:full (the
+# labeled event that follows runs full verification). Such a run skips every
+# job and must not replace the result of a run that did work.
+IGNORED_TITLE = 'Bazel event ignored'
 TITLES = (FAST_TITLE, FULL_TITLE)
 EVENTS = ('push', 'pull_request', 'merge_group')
 CONCLUSIONS = ('success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out',
@@ -95,6 +97,15 @@ def parse_report_id(value):
     return run_number, attempt, run_id
 
 
+class ApiError(ValueError):
+    """`gh api` exited non-zero; keeps its stderr to tell a missing resource
+    from a transient API or network failure."""
+
+    def __init__(self, detail):
+        super().__init__('GitHub API request failed')
+        self.detail = detail
+
+
 class GitHub:
     def __init__(self):
         self.repo = os.environ['GITHUB_REPOSITORY'].lower()
@@ -110,7 +121,9 @@ class GitHub:
         environment = {key: os.environ[key] for key in ('PATH', 'HOME', 'SYSTEMROOT', 'GH_TOKEN') if key in os.environ}
         result = subprocess.run(command, input=None if body is None else json.dumps(body).encode(),
                                 env=environment, capture_output=True, timeout=120)
-        require(result.returncode == 0 and len(result.stdout) <= limit)
+        if result.returncode != 0:
+            raise ApiError(result.stderr.decode('utf-8', 'replace'))
+        require(len(result.stdout) <= limit)
         return unique_json(result.stdout)
 
     def pages(self, endpoint, field):
@@ -297,7 +310,7 @@ def bind(github):
     title = run.get('display_title')
     require(isinstance(title, str))
     if title == IGNORED_TITLE:
-        return None, f'run {run_id} skipped every job for a label it ignores'
+        return None, f'run {run_id} was a no-op event and skipped every job'
     require(title in TITLES)
     require(run['event'] == 'pull_request' or title == FULL_TITLE)
     fork = head_repository != (github.repo_id, github.repo)
@@ -352,6 +365,30 @@ def reports(github, binding):
         found.append({'run_number': parsed[0], 'attempt': parsed[1], 'run_id': parsed[2],
                       'id': integer(row['id']), 'status': row['status']})
     return found
+
+
+def scoped_reports(github, binding, found):
+    """Keep reports whose run is in this binding's event and branch scope. Two
+    branches can point at the same commit, and a report from the other branch
+    must not shadow or refuse this one's reconciliation."""
+    kept = []
+    for report in found:
+        try:
+            run = github.request(f'/actions/runs/{report["run_id"]}/attempts/{report["attempt"]}')
+        except ApiError as error:
+            # Only a report whose run no longer exists is out of scope; any
+            # other API or network failure must refuse instead of dropping it.
+            if re.search(r'HTTP 404|Not Found', error.detail):
+                continue
+            raise
+        require(run['id'] == report['run_id'] and run['run_attempt'] == report['attempt']
+                and run['workflow_id'] == binding['workflow_id'])
+        require(run['path'] == WORKFLOW and repository(run['repository']) == (github.repo_id, github.repo))
+        if (run['event'] == binding['event'] and sha(run['head_sha']) == binding['head_sha']
+                and run['head_branch'] == binding['head_branch']
+                and repository(run['head_repository']) == binding['head_repository']):
+            kept.append(report)
+    return kept
 
 
 def target_state(github, binding, found):
@@ -421,7 +458,7 @@ def matches(report, target):
 def step(github, binding):
     """Reconcile the commit's check with the newest run for it. Returns True when
     the check is left in the state the newest run calls for."""
-    found = reports(github, binding)
+    found = scoped_reports(github, binding, reports(github, binding))
     target = target_state(github, binding, found)
     latest = max(found, key=lambda report: report['id'], default=None)
     completed = target['status'] == 'completed'
@@ -435,7 +472,7 @@ def step(github, binding):
         post(github, binding, target)
     # A newer run or report may have appeared while this one was being posted;
     # reconcile again so the newest state is the one left as the check.
-    found = reports(github, binding)
+    found = scoped_reports(github, binding, reports(github, binding))
     target = target_state(github, binding, found)
     latest = max(found, key=lambda report: report['id'], default=None)
     completed = target['status'] == 'completed'

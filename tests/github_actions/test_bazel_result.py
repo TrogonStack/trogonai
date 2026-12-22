@@ -92,6 +92,8 @@ if '--method' in args and args[args.index('--method') + 1] in ('POST', 'PATCH'):
     with (p / 'requests.jsonl').open('a') as log:
         log.write(body.strip() + '\\n')
 if isinstance(route, dict) and '$error' in route:
+    message = route['$error']
+    sys.stderr.write(message if isinstance(message, str) else 'error')
     sys.exit(1)
 if isinstance(route, dict) and '$sequence' in route:
     index = sum(call[-1] == endpoint for call in calls) - 1
@@ -134,6 +136,18 @@ sys.stdout.write(json.dumps(route))
         self.routes[PREFIX + f'/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page=1'] = {
             'total_count': len(jobs or []), 'jobs': jobs or []}
         self.rows.append(latest)
+        return run
+
+    def add_attempt(self, run_id, attempt, run_number, *, event='pull_request',
+                    title='Bazel PR validation', conclusion='success',
+                    head_branch='change', head_repository=None):
+        head_repository = head_repository or REPO
+        run = {'id': run_id, 'run_attempt': attempt, 'run_number': run_number, 'workflow_id': 3,
+               'path': WORKFLOW, 'name': 'CI Bazel', 'event': event, 'status': 'completed',
+               'conclusion': conclusion, 'head_sha': HEAD, 'head_branch': head_branch,
+               'display_title': title, 'repository': REPO, 'head_repository': head_repository,
+               'pull_requests': []}
+        self.routes[PREFIX + f'/actions/runs/{run_id}/attempts/{attempt}'] = run
         return run
 
     def scenario(self, *, action='completed', event='pull_request', title='Bazel PR validation',
@@ -397,6 +411,7 @@ sys.stdout.write(json.dumps(route))
         # run for the same commit, which must make the check pending.
         self.scenario(action='requested', run_id=101, run_number=11, title='Full Bazel verification',
                       status='in_progress', conclusion=None, jobs=[])
+        self.add_attempt(100, 1, 10)
         self.set_reports([[self.report_row(100, 1, 10, conclusion='success')]])
         self.assert_pending(run_id=101, attempt=1, run_number=11)
 
@@ -482,19 +497,19 @@ sys.stdout.write(json.dumps(route))
     def test_ignored_label_run_does_not_replace_the_result(self):
         # An ignored-label run skips every job; it must not report or mark the
         # check pending, and its presence must not make the real run stale.
-        self.scenario(jobs=fast_jobs(), title='Bazel label ignored')
+        self.scenario(jobs=fast_jobs(), title='Bazel event ignored')
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests(), [])
         self.assertIn('Not reporting Bazel result', result.stdout)
         self.setUp()
-        self.scenario(action='requested', status='queued', conclusion=None, jobs=[], title='Bazel label ignored')
+        self.scenario(action='requested', status='queued', conclusion=None, jobs=[], title='Bazel event ignored')
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests(), [])
         self.setUp()
         self.scenario(jobs=fast_jobs())
-        self.add_run(101, 1, title='Bazel label ignored', jobs=[], run_number=11)
+        self.add_run(101, 1, title='Bazel event ignored', jobs=[], run_number=11)
         self.set_rows()
         self.assert_check('success', 'validate=success')
 
@@ -535,6 +550,7 @@ sys.stdout.write(json.dumps(route))
         # the new attempt starts.
         self.scenario(action='in_progress', attempt=2, run_number=10, latest_attempt=2,
                       status='in_progress', conclusion=None, jobs=[])
+        self.add_attempt(100, 1, 10)
         self.set_reports([[self.report_row(100, 1, 10, conclusion='success')]])
         self.assert_pending(run_id=100, attempt=2, run_number=10)
 
@@ -561,6 +577,30 @@ sys.stdout.write(json.dumps(route))
         ]])
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests(), [])
+
+    def test_report_from_another_branch_on_the_same_commit_is_ignored(self):
+        # Two branches can point at the same commit; a newer report from the
+        # other branch must not refuse this branch's own reconciliation.
+        self.scenario(jobs=fast_jobs())
+        self.add_run(101, 1, title='Full Bazel verification', jobs=full_jobs(), run_number=11,
+                     conclusion='failure', head_branch='other')
+        self.set_rows()
+        self.set_reports([[self.report_row(101, 1, 11, conclusion='failure')]])
+        self.assert_check('success', 'validate=success', run_id=100, attempt=1)
+
+    def test_a_report_whose_run_is_missing_is_ignored(self):
+        self.scenario(jobs=fast_jobs())
+        self.set_reports([[self.report_row(101, 1, 11, conclusion='failure')]])
+        self.routes[PREFIX + '/actions/runs/101/attempts/1'] = {'$error': 'gh: Not Found (HTTP 404)'}
+        self.assert_check('success', 'validate=success')
+
+    def test_a_transient_api_error_on_a_report_refuses_instead_of_dropping_it(self):
+        self.scenario(jobs=fast_jobs())
+        self.set_reports([[self.report_row(101, 1, 11, conclusion='failure')]])
+        self.routes[PREFIX + '/actions/runs/101/attempts/1'] = {'$error': 'gh: Service Unavailable (HTTP 503)'}
+        result = self.run_task()
+        self.assertEqual(result.returncode, 1)
         self.assertEqual(self.requests(), [])
 
     def test_malformed_inputs_refuse_without_reporting(self):
