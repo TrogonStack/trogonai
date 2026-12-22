@@ -3,6 +3,7 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 
 import { isDashboardPath } from '../lib/dashboard-path.ts';
+import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
 import { composeAuthentication } from './compose-authentication.ts';
 import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
@@ -226,12 +227,14 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
 }
 
 type Backend =
-  | { relayPort: number; authMode?: ConsoleAuthMode }
+  | { relayPort: number; authMode?: ConsoleAuthMode; boardUpstream?: URL }
   | {
       localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
       gateway?: string;
       composeIssuer?: unknown;
       probe?: ReturnType<typeof gatewayProbe>;
+      // Only the Compose Console renders the Board routes, so only it forwards Board calls.
+      board?: ReturnType<typeof boardGateway>;
     };
 
 export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
@@ -267,6 +270,15 @@ export function providerConsole(options: { dist: string; origin: string } & Back
             redirect: 'manual',
           }),
         );
+  const board = local
+    ? compose
+      ? options.board
+      : undefined
+    : boardGateway({
+        upstream: options.boardUpstream,
+        credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
+        sameOrigin: consolePageRequest(origin),
+      });
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -281,6 +293,15 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
+    if (board && isBoardRequest(target)) {
+      // The local Board token belongs to the server, so only a signed-in Console session may spend it.
+      if (local) {
+        const status = (await session(req)).status;
+        if (status !== 204) return res.writeHead(status).end();
+      }
+      board.handle(req, res);
+      return;
+    }
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
