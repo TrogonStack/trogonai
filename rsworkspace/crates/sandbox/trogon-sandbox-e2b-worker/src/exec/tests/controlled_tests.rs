@@ -1,6 +1,6 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use futures::FutureExt;
 use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, CommandDeadline, CommandExecution, ExecutionId,
     LaunchCancellation, LaunchKey, LeaseError, LeaseId, ProviderKind, RunCommandRequest, SandboxUserName, StdinMode,
@@ -15,7 +15,10 @@ use crate::LeaseSandbox;
 use crate::exec::command_owner::CommandOwner;
 use crate::exec::command_phase::CommandPhase;
 use crate::exec::command_record::CommandRecord;
-use crate::exec::constants::{KILL_SCRIPT, LAUNCH_SCRIPT, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_LOST_LAUNCH_SCRIPT};
+use crate::exec::constants::{
+    KILL_SCRIPT, LAUNCH_SCRIPT, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_ABANDONED_PREPARING_SCRIPT,
+    SETTLE_LOST_LAUNCH_SCRIPT,
+};
 use crate::exec::e2b_exec::E2bExec;
 use crate::exec::execution::Execution;
 use crate::exec::launch_fingerprint::LaunchFingerprint;
@@ -556,29 +559,39 @@ async fn a_launch_that_may_have_left_something_stays_pending() -> TestResult {
 async fn a_cancel_during_the_settlement_of_a_failed_launch_is_kept() -> TestResult {
     let c = controlled().await?;
     mount_script(&c.server, LAUNCH_SCRIPT, exited(1)?).await;
-    let (mut canceler, sandbox) = fixture(&c.server)?;
+    let cancel_server = MockServer::start().await;
+    mount_script(&cancel_server, SETTLE_ABANDONED_PREPARING_SCRIPT, exited(1)?).await;
+    let (mut canceler, sandbox) = fixture(&cancel_server)?;
     canceler.command_custody = Box::new(c.store.clone());
     let (request, owner, reply) = (c.cancel_request(FAILED_KEY)?, c.owner.clone(), exited(0)?);
-    let answers = Arc::new(Mutex::new(Vec::new()));
-    let answered = answers.clone();
+    let (reached, reached_rx) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let reached = Mutex::new(Some(reached));
+    let released = Mutex::new(released);
     Mock::given(method("POST"))
         .and(Script(SETTLE_LOST_LAUNCH_SCRIPT))
         .respond_with(move |_: &Request| {
-            // The scripted store never waits, so this cancellation completes before the settling script replies.
-            let answer = canceler
-                .cancel_controlled(&sandbox, &request, owner.clone())
-                .now_or_never();
-            answered.lock().unwrap_or_else(PoisonError::into_inner).push(answer);
+            if let Some(reached) = reached.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                let _ = reached.send(());
+            }
+            let _ = released
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv_timeout(Duration::from_secs(20));
             ResponseTemplate::new(200).set_body_bytes(reply.clone())
         })
         .mount(&c.server)
         .await;
-    c.launch_failed().await?;
-    let during = std::mem::take(&mut *answers.lock().unwrap_or_else(PoisonError::into_inner));
-    assert!(
-        matches!(during.as_slice(), [Some(answer)] if pending(answer, "bootstrap")),
-        "{during:?}"
-    );
+    let launch = c.launch_failed();
+    let cancel = async move {
+        reached_rx.await.ok();
+        let answer = canceler.cancel_controlled(&sandbox, &request, owner.clone()).await;
+        drop(release);
+        answer
+    };
+    let (launch_result, during) = tokio::join!(launch, cancel);
+    launch_result?;
+    assert!(pending(&during, "bootstrap"), "{during:?}");
     assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
     assert_eq!(
         c.cancel_failed().await?,
