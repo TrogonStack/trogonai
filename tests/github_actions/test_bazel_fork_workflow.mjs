@@ -13,6 +13,8 @@ const workflows = fs.readdirSync(path.join(root, '.github/workflows'))
   .map((file) => yaml.load(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8')));
 const bazel = workflows.find((workflow) => workflow.name === 'CI Bazel');
 const continuations = workflows.filter((workflow) => workflow.on.workflow_run?.workflows?.includes(bazel.name));
+const forkCoverage = workflows.find((workflow) => workflow.name === 'CI Bazel Fork Coverage');
+const bazelResult = workflows.find((workflow) => workflow.name === 'CI Bazel Result');
 
 function evaluate(value, context) {
   if (typeof value !== 'string' || !value.startsWith('${{')) return value;
@@ -257,8 +259,8 @@ test('a fork above 95% still reaches a baseline comparison and trusted publicati
 });
 
 test('the fork continuation separates read-only comparison from comment authority', () => {
-  assert.equal(continuations.length, 1, 'expected an unambiguous CI Bazel continuation');
-  const workflow = continuations[0];
+  assert.equal(forkCoverage.on.workflow_run.workflows.length, 1);
+  const workflow = forkCoverage;
   assert.deepEqual(workflow.on.workflow_run.types, ['completed']);
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(workflow.jobs.compare.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'read' });
@@ -271,6 +273,30 @@ test('the fork continuation separates read-only comparison from comment authorit
     assert.ok(!job.steps.some((step) => step.uses?.startsWith('actions/download-artifact@')));
     assert.ok(!Object.values(job.permissions).includes('write') || !job.steps.some((step) => step.name === 'Checkout coverage tools'));
   }
+});
+
+test('Bazel result is reported by a continuation outside the CI Bazel concurrency group', () => {
+  assert.ok(bazelResult, 'CI Bazel Result workflow is missing');
+  assert.deepEqual(bazelResult.on.workflow_run, { workflows: ['CI Bazel'], types: ['completed'] });
+  assert.deepEqual(bazelResult.permissions, {});
+  // One report per completed attempt; it is never cancelled, and it is not in
+  // the CI Bazel group, so a report waiting for a hosted runner cannot hold
+  // the next CI Bazel run (#3856).
+  assert.equal(bazelResult.concurrency.group,
+    'ci-bazel-result-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}');
+  assert.equal(bazelResult.concurrency['cancel-in-progress'], false);
+  const job = bazelResult.jobs.report;
+  assert.equal(job.name, 'Report Bazel result');
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.equal(job['timeout-minutes'], 10);
+  assert.deepEqual(job.permissions, { actions: 'read', checks: 'write', contents: 'read' });
+  const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkout.with.ref, '${{ github.workflow_sha }}');
+  assert.equal(checkout.with['persist-credentials'], false);
+  assert.equal(checkout.with['sparse-checkout'], '.config/mise');
+  const report = job.steps.find((step) => step.run);
+  assert.equal(report.run, 'mise run --skip-tools github:workflows:ci-bazel-result:report');
+  assert.equal(report.env.GH_TOKEN, '${{ github.token }}');
 });
 
 test('the original fork check gates Bazel result with read-only comparison', () => {
@@ -330,7 +356,7 @@ test('coverage producers, consumers and helper dependencies remain aligned', () 
   }
   const action = bazel.jobs.coverage.steps.find((step) => step.uses?.startsWith('TrogonStack/github-actions/actions/coverage-report@'));
   const pin = action.uses.split('@')[1];
-  const jobs = [bazel.jobs.coverage, bazel.jobs['fork-coverage'], continuations[0].jobs.compare,
+  const jobs = [bazel.jobs.coverage, bazel.jobs['fork-coverage'], forkCoverage.jobs.compare,
     workflows.find((workflow) => workflow.name === 'CI Automation').jobs.verify];
   for (const job of jobs) {
     const checkout = job.steps.find((step) => step.with?.repository === 'TrogonStack/github-actions');

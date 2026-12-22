@@ -1,0 +1,356 @@
+"""Report the required Bazel result check from a completed CI Bazel run.
+
+The check lives in its own workflow_run continuation instead of an always() job
+in CI Bazel itself. A cancelled run that keeps an always() job waits for a
+runner before it completes, and the concurrency group holds every later run
+while it waits (#3596, #3856). Without that job a cancelled run completes
+without a runner, so the group is released even when the hosted queue is full;
+the report below may wait for a runner, but it is not in that group.
+
+Only the newest run (and attempt) for a commit reports its result. A report for
+an older run skips when a newer one exists, adopts a newer completed run, and
+re-checks after posting so a report racing a newer run cannot leave a stale
+success on the commit.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+WORKFLOW = '.github/workflows/ci-bazel.yml'
+CHECK_NAME = 'Bazel result'
+FAST_TITLE = 'Bazel PR validation'
+FULL_TITLE = 'Full Bazel verification'
+# The title the workflow sets on a labeled event for a label it ignores. Such a
+# run skips every job and must not replace the result of a run that did work.
+IGNORED_TITLE = 'Bazel label ignored'
+TITLES = (FAST_TITLE, FULL_TITLE)
+EVENTS = ('push', 'pull_request', 'merge_group')
+CONCLUSIONS = ('success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out',
+               'action_required', 'stale', 'startup_failure')
+PASSING_CHILD = ('success', 'skipped')
+# Jobs whose result `Bazel result` aggregates, and the name each reports in the
+# Actions jobs API. A called workflow prefixes its jobs with the caller's job
+# id (`cargo / ...`); a call whose `if` skipped it appears as one skipped job
+# named after the caller.
+PLAIN_JOBS = {
+    'verify': 'verify',
+    'validate': 'Bazel PR validation',
+    'coverage': 'coverage',
+    'fork-coverage': 'fork-coverage',
+}
+CALLED_JOBS = ('journal-source-proof', 'cargo', 'dylint', 'sandbox-conformance',
+               'sandbox-windows', 'sandbox-ratchets')
+FAILURE_ORDER = ('failure', 'timed_out', 'startup_failure', 'action_required', 'stale',
+                 'cancelled', 'skipped', 'neutral', 'incomplete')
+
+
+def require(condition):
+    if not condition:
+        raise ValueError('Invalid or stale Bazel result input')
+
+
+def integer(value):
+    require(type(value) is int and 0 < value < 2**53)
+    return value
+
+
+def sha(value):
+    require(isinstance(value, str) and re.fullmatch('[0-9a-f]{40}', value) and value != '0' * 40)
+    return value
+
+
+def repository(value):
+    require(isinstance(value, dict))
+    integer(value['id'])
+    require(isinstance(value['full_name'], str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*', value['full_name']))
+    return value['id'], value['full_name'].lower()
+
+
+def unique_json(data):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            require(key not in result)
+            result[key] = value
+        return result
+    return json.loads(data, object_pairs_hook=pairs)
+
+
+def report_id(run_id, attempt, run_number):
+    return f'bazel-result-{run_id}-{attempt}-{run_number}'
+
+
+def parse_report_id(value):
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r'bazel-result-(\d+)-(\d+)-(\d+)', value)
+    if not match:
+        return None
+    run_id, attempt, run_number = (int(group) for group in match.groups())
+    return run_number, attempt, run_id
+
+
+class GitHub:
+    def __init__(self):
+        self.repo = os.environ['GITHUB_REPOSITORY'].lower()
+        self.repo_id = integer(int(os.environ['GITHUB_REPOSITORY_ID']))
+        require(repository({'id': self.repo_id, 'full_name': self.repo}) == (self.repo_id, self.repo))
+
+    def request(self, endpoint, *, method='GET', body=None, limit=8 * 1024 * 1024):
+        require(endpoint.startswith('/') and not endpoint.startswith('//'))
+        command = ['gh', 'api', '--hostname', 'github.com', '--method', method]
+        if body is not None:
+            command += ['--input', '-']
+        command += [f'repos/{self.repo}{endpoint}']
+        environment = {key: os.environ[key] for key in ('PATH', 'HOME', 'SYSTEMROOT', 'GH_TOKEN') if key in os.environ}
+        result = subprocess.run(command, input=None if body is None else json.dumps(body).encode(),
+                                env=environment, capture_output=True, timeout=120)
+        require(result.returncode == 0 and len(result.stdout) <= limit)
+        return unique_json(result.stdout)
+
+    def pages(self, endpoint, field):
+        rows = []
+        total = None
+        for page in range(1, 12):
+            separator = '&' if '?' in endpoint else '?'
+            response = self.request(f'{endpoint}{separator}per_page=100&page={page}')
+            require(type(response['total_count']) is int and 0 <= response['total_count'] <= 1000)
+            if total is None:
+                total = response['total_count']
+            require(total == response['total_count'])
+            values = response[field]
+            require(isinstance(values, list) and len(values) <= 100)
+            rows.extend(values)
+            require(len(rows) <= 1000)
+            if len(values) < 100:
+                require(len(rows) == total)
+                return rows
+        raise ValueError('Incomplete GitHub pagination')
+
+
+def needed(event, fast, fork):
+    """The jobs `Bazel result` requires for this run, as the in-run result job
+    listed them: the fast path gates validation, Dylint, the journal proof and
+    the ratchets; a full run also gates verify and the coverage job selected
+    for the event, and on a pull request or merge queue entry the full suites."""
+    if fast:
+        return ('validate', 'dylint', 'journal-source-proof', 'sandbox-ratchets')
+    jobs = ['verify', 'journal-source-proof']
+    if event != 'merge_group':
+        jobs.append('fork-coverage' if event == 'pull_request' and fork else 'coverage')
+    if event in ('pull_request', 'merge_group'):
+        jobs.extend(['cargo', 'dylint', 'sandbox-conformance', 'sandbox-windows', 'sandbox-ratchets'])
+    return tuple(jobs)
+
+
+def worst(conclusions):
+    for conclusion in FAILURE_ORDER:
+        if conclusion in conclusions:
+            return conclusion
+    return 'success'
+
+
+def summarize(name, jobs):
+    """Return (passed, detail) for one needed job id from the API job list."""
+    if name in PLAIN_JOBS:
+        matches = [job for job in jobs if job['name'] == PLAIN_JOBS[name]]
+        if len(matches) != 1:
+            return False, 'missing' if not matches else 'duplicate'
+        conclusion = matches[0]['conclusion']
+        return conclusion == 'success', conclusion or 'incomplete'
+    require(name in CALLED_JOBS)
+    children = [job for job in jobs if job['name'].startswith(name + ' / ')]
+    if children:
+        conclusions = [job['conclusion'] or 'incomplete' for job in children]
+        # A called workflow that did nothing proves nothing: at least one of its
+        # jobs must have succeeded, and none may fail, cancel, time out or skip
+        # a needed step's caller.
+        passed = all(conclusion in PASSING_CHILD for conclusion in conclusions) and 'success' in conclusions
+        return passed, 'success' if passed else worst(conclusions)
+    calls = [job for job in jobs if job['name'] == name]
+    if len(calls) == 1:
+        conclusion = calls[0]['conclusion']
+        return conclusion == 'success', conclusion or 'incomplete'
+    return False, 'missing' if not calls else 'duplicate'
+
+
+def bind(github):
+    """Validate the triggering workflow_run and return its binding, or None
+    with the reason when the run is one this workflow does not report."""
+    require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_run')
+    event = unique_json(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
+    require(event['action'] == 'completed' and repository(event['repository']) == (github.repo_id, github.repo))
+    event_run = event['workflow_run']
+    run_id, attempt = integer(event_run['id']), integer(event_run['run_attempt'])
+    workflow = github.request('/actions/workflows/ci-bazel.yml')
+    require(workflow['path'] == WORKFLOW and workflow['name'] == 'CI Bazel')
+    workflow_id = integer(workflow['id'])
+    run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
+    latest = github.request(f'/actions/runs/{run_id}')
+    fields = ('id', 'run_attempt', 'run_number', 'workflow_id', 'path', 'event', 'status',
+              'conclusion', 'head_sha', 'head_branch')
+    require(all(run[key] == event_run[key] for key in fields))
+    require(run['id'] == run_id and run['run_attempt'] == attempt and run['workflow_id'] == workflow_id)
+    require(run['path'] == WORKFLOW and run['status'] == 'completed' and run['event'] in EVENTS)
+    require(repository(run['repository']) == (github.repo_id, github.repo))
+    require(run['conclusion'] is None or isinstance(run['conclusion'], str))
+    require(latest['id'] == run_id and integer(latest['run_attempt']) >= attempt)
+    head_repository = repository(run['head_repository'])
+    require(repository(latest['head_repository']) == head_repository)
+    require(repository(event_run['head_repository']) == head_repository)
+    head_sha = sha(run['head_sha'])
+    require(isinstance(run['head_branch'], str) and 0 < len(run['head_branch']) <= 1024)
+    title = run.get('display_title')
+    require(isinstance(title, str))
+    if title == IGNORED_TITLE:
+        return None, f'run {run_id} skipped every job for a label it ignores'
+    require(title in TITLES)
+    require(run['event'] == 'pull_request' or title == FULL_TITLE)
+    fork = head_repository != (github.repo_id, github.repo)
+    require(run['event'] == 'pull_request' or not fork)
+    binding = {'workflow_id': workflow_id, 'run_id': run_id, 'attempt': attempt,
+               'run_number': integer(run['run_number']), 'run_attempt': attempt,
+               'event': run['event'], 'title': title, 'fast': title == FAST_TITLE, 'fork': fork,
+               'conclusion': run['conclusion'], 'head_sha': head_sha, 'head_branch': run['head_branch'],
+               'head_repository': head_repository}
+    return {**binding, 'jobs': jobs_of(github, run_id, attempt)}, None
+
+
+def jobs_of(github, run_id, attempt):
+    jobs = github.pages(f'/actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
+    normalized = []
+    for job in jobs:
+        require(isinstance(job['name'], str) and isinstance(job['status'], str))
+        conclusion = job.get('conclusion') if job['status'] == 'completed' else None
+        if conclusion not in CONCLUSIONS:
+            conclusion = None
+        normalized.append({'name': job['name'], 'conclusion': conclusion})
+    return normalized
+
+
+def load(github, binding, run_id, attempt, run_number):
+    """Load a completed attempt of a newer run for the same commit."""
+    run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
+    require(run['id'] == run_id and run['run_attempt'] == attempt and run['workflow_id'] == binding['workflow_id'])
+    require(run['path'] == WORKFLOW and run['event'] == binding['event'] and run['status'] == 'completed')
+    require(repository(run['repository']) == (github.repo_id, github.repo))
+    require(sha(run['head_sha']) == binding['head_sha'] and run['head_branch'] == binding['head_branch'])
+    require(repository(run['head_repository']) == binding['head_repository'])
+    require(integer(run['run_number']) == run_number)
+    require(run['conclusion'] is None or isinstance(run['conclusion'], str))
+    title = run.get('display_title')
+    require(title in TITLES)
+    require(run['event'] == 'pull_request' or title == FULL_TITLE)
+    return {**binding, 'run_id': run_id, 'attempt': attempt, 'run_attempt': attempt,
+            'run_number': run_number, 'title': title, 'fast': title == FAST_TITLE,
+            'conclusion': run['conclusion'], 'jobs': jobs_of(github, run_id, attempt)}
+
+
+def newest_run(github, binding):
+    runs = github.pages(f'/actions/workflows/{binding["workflow_id"]}/runs?event={binding["event"]}&head_sha={binding["head_sha"]}', 'workflow_runs')
+    applicable = [row for row in runs
+                  if row.get('display_title') in TITLES
+                  and repository(row['head_repository']) == binding['head_repository']
+                  and row['head_branch'] == binding['head_branch']
+                  and row['event'] == binding['event'] and row['head_sha'] == binding['head_sha']]
+    if not applicable:
+        return None
+    return max(applicable, key=lambda row: (integer(row['run_number']), integer(row['run_attempt'])))
+
+
+def newest_report(github, binding):
+    runs = github.pages(f'/commits/{binding["head_sha"]}/check-runs?check_name=Bazel%20result&filter=all', 'check_runs')
+    parsed = [parse_report_id(row.get('external_id')) for row in runs]
+    reports = [entry for entry in parsed if entry is not None]
+    if not reports:
+        return None
+    return max(reports, key=lambda entry: (entry[0], entry[1]))
+
+
+def is_newer(pair, binding):
+    return pair > (binding['run_number'], binding['attempt'])
+
+
+def evaluate(binding):
+    names = needed(binding['event'], binding['fast'], binding['fork'])
+    details = [(name, *summarize(name, binding['jobs'])) for name in names]
+    run_ok = binding['conclusion'] == 'success'
+    passed = run_ok and all(ok for _, ok, _ in details)
+    summary = 'Bazel jobs: ' + ', '.join(f'{name}={detail}' for name, _, detail in details)
+    if not run_ok:
+        summary = f'Run conclusion: {binding["conclusion"] or "incomplete"}; ' + summary
+    return passed, summary
+
+
+def publish(github, binding):
+    """Report `binding` unless a newer run or attempt for the commit supersedes
+    it. Returns a newer completed binding to report instead, or None when this
+    report is done (posted, or a newer run is still running)."""
+    row = newest_run(github, binding)
+    if row is not None:
+        newer = (integer(row['run_number']), integer(row['run_attempt']))
+        if is_newer(newer, binding):
+            if row['status'] != 'completed':
+                print(f'Not reporting Bazel result: run {row["id"]} attempt {row["run_attempt"]} is still {row["status"]}')
+                return None
+            return load(github, binding, integer(row['id']), integer(row['run_attempt']), newer[0])
+    existing = newest_report(github, binding)
+    if existing is not None and is_newer((existing[0], existing[1]), binding):
+        print(f'Not reporting Bazel result: run {existing[2]} attempt {existing[1]} already reported')
+        return None
+    passed, summary = evaluate(binding)
+    conclusion = 'success' if passed else 'failure'
+    url = f'https://github.com/{github.repo}/actions/runs/{binding["run_id"]}/attempts/{binding["attempt"]}'
+    body = {
+        'name': CHECK_NAME,
+        'head_sha': binding['head_sha'],
+        'status': 'completed',
+        'conclusion': conclusion,
+        'external_id': report_id(binding['run_id'], binding['attempt'], binding['run_number']),
+        'details_url': url,
+        'output': {'title': f'Bazel result: {conclusion}', 'summary': summary},
+    }
+    require(len(json.dumps(body).encode()) <= 64000)
+    created = github.request('/check-runs', method='POST', body=body)
+    require(created['name'] == CHECK_NAME and created['head_sha'] == binding['head_sha']
+            and created['conclusion'] == conclusion and created['external_id'] == body['external_id'])
+    integer(created['id'])
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as step_summary:
+            step_summary.write(f'## {CHECK_NAME}: {conclusion}\n\n{summary}\n\n{url}\n')
+    # A newer run or report may have landed between the checks above and the
+    # POST. If so, report it now so the newest result is the one left behind.
+    row = newest_run(github, binding)
+    if row is not None:
+        newer = (integer(row['run_number']), integer(row['run_attempt']))
+        if is_newer(newer, binding) and row['status'] == 'completed':
+            return load(github, binding, integer(row['id']), integer(row['run_attempt']), newer[0])
+    existing = newest_report(github, binding)
+    if existing is not None and is_newer((existing[0], existing[1]), binding):
+        return load(github, binding, existing[2], existing[1], existing[0])
+    return None
+
+
+def report(github):
+    binding, skipped = bind(github)
+    if binding is None:
+        print(f'Not reporting Bazel result: {skipped}')
+        return 0
+    for _ in range(4):
+        binding = publish(github, binding)
+        if binding is None:
+            return 0
+    print('Not reporting Bazel result: newer runs kept appearing')
+    return 0
+
+
+def main(command):
+    try:
+        return {'report': report}[command](GitHub())
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, UnicodeError, subprocess.SubprocessError, RuntimeError):
+        print('Bazel result refused malformed, unavailable, or stale input.', file=sys.stderr)
+        return 1

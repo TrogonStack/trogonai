@@ -1,0 +1,49 @@
+name: CI Bazel Result
+
+# Reports the required Bazel result check for every completed CI Bazel run from
+# its own workflow. A cancelled CI Bazel run must release its concurrency group
+# without waiting for a runner, so none of its jobs may survive cancellation to
+# report the check; that report runs here instead (#3856). This workflow is not
+# in the CI Bazel concurrency group: a report that waits for a busy hosted
+# runner delays only the check, never the next CI Bazel run.
+on:
+  workflow_run:
+    workflows: [CI Bazel]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  # One report per completed attempt, so a report is never cancelled by another.
+  group: ci-bazel-result-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report Bazel result
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+    steps:
+      # The workflow file comes from the default branch, which owns the token
+      # that writes the check; never run code from the measured pull request.
+      - name: Checkout trusted workflow code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .config/mise
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install: false
+          cache: false
+
+      - name: Report Bazel result
+        run: mise run --skip-tools github:workflows:ci-bazel-result:report
+        env:
+          GH_TOKEN: ${{ github.token }}
