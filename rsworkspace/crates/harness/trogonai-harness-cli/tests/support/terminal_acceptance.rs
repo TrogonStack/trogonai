@@ -24,6 +24,8 @@ pub mod private_modes;
 
 pub const ARGS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_ARGS";
 const WAIT: Duration = Duration::from_secs(8);
+/// How long the fixture waits for a connection that has not started a request before treating it as idle.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Ends a hung fixture test instead of leaving it to run forever. It proves nothing about speed, so it is far
 /// longer than any delay a loaded machine adds; what a test claims must come from its own assertions.
 const HANG_GUARD: Duration = Duration::from_secs(120);
@@ -918,15 +920,16 @@ impl Drop for Provider {
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Value> {
+    read_request_with_deadlines(stream, IDLE_TIMEOUT, HANG_GUARD)
+}
+
+fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guard: Duration) -> Option<Value> {
     stream
         .set_nonblocking(false)
         .expect("accepted fixture streams use bounded blocking I/O");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .expect("bounded reads");
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .expect("bounded writes");
+    let mut read_timeout = idle;
+    stream.set_read_timeout(Some(read_timeout)).expect("bounded idle reads");
+    stream.set_write_timeout(Some(hang_guard)).expect("bounded writes");
     let mut header = Vec::new();
     let mut byte = [0_u8; 1];
     while !header.ends_with(b"\r\n\r\n") {
@@ -941,8 +944,15 @@ fn read_request(stream: &mut TcpStream) -> Option<Value> {
             {
                 return None;
             }
-            Ok(1) => {}
-            other => panic!("fixture request headers: {other:?}"),
+            Ok(1) => {
+                if header.is_empty() {
+                    read_timeout = hang_guard;
+                    stream
+                        .set_read_timeout(Some(read_timeout))
+                        .expect("a started request gets the hang guard");
+                }
+            }
+            other => panic!("fixture request headers after {read_timeout:?}: {other:?}"),
         }
         header.push(byte[0]);
         assert!(header.len() < 64 * 1024, "bounded request headers");
@@ -975,6 +985,71 @@ fn send_chat_request(stream: &mut TcpStream, body: &str) {
         body.len()
     );
     stream.write_all(request.as_bytes()).expect("the request is written");
+}
+
+#[test]
+fn a_request_that_started_may_pause_longer_than_the_idle_timeout() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback fixture binds");
+    let mut client = TcpStream::connect(listener.local_addr().expect("fixture address")).expect("client connects");
+    let (mut accepted, _) = listener.accept().expect("fixture accepts the client");
+    let request = json!({"model":"pty/model","stream":true,"messages":[{"role":"user","content":"paused request"}]});
+    let body = request.to_string();
+    let header = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let (first, remaining) = body.as_bytes().split_at(body.len() / 2);
+    let mut prefix = header.into_bytes();
+    prefix.extend_from_slice(first);
+    client.write_all(&prefix).expect("the first fragment is sent");
+    let remaining = remaining.to_vec();
+    let delay = Duration::from_millis(200);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        client.write_all(&remaining).expect("the remaining fragment is sent");
+    });
+    let received = read_request_with_deadlines(&mut accepted, Duration::from_millis(50), Duration::from_secs(5))
+        .expect("a started request is not idle");
+    writer.join().expect("the fragment writer finishes");
+    assert_eq!(received, request);
+}
+
+#[test]
+fn a_request_that_started_that_never_finishes_ends_at_the_hang_guard() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback fixture binds");
+    let mut client = TcpStream::connect(listener.local_addr().expect("fixture address")).expect("client connects");
+    let (mut accepted, _) = listener.accept().expect("fixture accepts the client");
+    client
+        .write_all(b"POST /v1/chat/completions HTTP/1.1\r\n")
+        .expect("the request starts without finishing its headers");
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || {
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        drop(client);
+    });
+    let idle = Duration::from_millis(50);
+    let hang_guard = Duration::from_millis(300);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        read_request_with_deadlines(&mut accepted, idle, hang_guard)
+    }));
+    let _ = release_tx.send(());
+    client.join().expect("the client holder finishes");
+    let panic = outcome.expect_err("a started request that never finishes must fail at the hang guard");
+    let panic = if let Some(message) = panic.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = panic.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else {
+        "a non-string panic payload".to_owned()
+    };
+    assert!(
+        panic.contains("WouldBlock") || panic.contains("TimedOut"),
+        "the started request must fail on a read timeout, not EOF or another error: {panic}"
+    );
+    assert!(
+        panic.contains(&format!("after {hang_guard:?}")),
+        "the started request used the idle timeout instead of the hang guard: {panic}"
+    );
 }
 
 #[test]
@@ -1063,9 +1138,9 @@ fn a_fragmented_request_is_read_from_an_inherited_nonblocking_socket() {
     let mut client =
         TcpStream::connect(listener.local_addr().expect("fixture address")).expect("actual loopback client connects");
     client
-        .set_write_timeout(Some(Duration::from_secs(2)))
+        .set_write_timeout(Some(HANG_GUARD))
         .expect("bounded client writes");
-    let accept_deadline = Instant::now() + Duration::from_secs(2);
+    let accept_deadline = Instant::now() + HANG_GUARD;
     let mut accepted = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
@@ -1090,7 +1165,7 @@ fn a_fragmented_request_is_read_from_an_inherited_nonblocking_socket() {
     client
         .write_all(&prefix)
         .expect("the first actual request fragment is sent");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + HANG_GUARD;
     let mut available = vec![0; prefix.len()];
     loop {
         match accepted.peek(&mut available) {
@@ -1105,9 +1180,7 @@ fn a_fragmented_request_is_read_from_an_inherited_nonblocking_socket() {
     let remaining = remaining.to_vec();
     let (start, started) = std::sync::mpsc::sync_channel(0);
     let writer = std::thread::spawn(move || {
-        started
-            .recv_timeout(Duration::from_secs(2))
-            .expect("the bounded parser starts");
+        started.recv_timeout(HANG_GUARD).expect("the bounded parser starts");
         std::thread::sleep(Duration::from_millis(100));
         client
             .write_all(&remaining)
