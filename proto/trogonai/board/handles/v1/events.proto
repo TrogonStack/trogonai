@@ -22,9 +22,9 @@ message HandleReleased {
   HandleOwner owner = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
-// HandleOwner is the tenant, board and principal a handle is bound to.
+// HandleOwner is the parent, board and principal a handle is bound to.
 message HandleOwner {
-  string tenant_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string parent = 1 [features.field_presence = LEGACY_REQUIRED];
   string board = 2 [features.field_presence = LEGACY_REQUIRED];
   trogonai.board.board.v1.Owner owner = 3 [features.field_presence = LEGACY_REQUIRED];
 }

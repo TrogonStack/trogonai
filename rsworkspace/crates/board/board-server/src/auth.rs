@@ -487,7 +487,7 @@ impl TenantAuthority {
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError> {
         let account = self.account.as_str();
-        if store.tenant_id() != account {
+        if store.parent() != account {
             return Err(ConnectError::new(
                 ErrorCode::PermissionDenied,
                 "tenant parent does not match the Board store",

@@ -32,7 +32,7 @@ fn owner(id: &str) -> Owner {
 
 fn holder(id: &str) -> HandleOwner {
     HandleOwner {
-        tenant_id: TENANT.into(),
+        parent: TENANT.into(),
         board: BOARD.into(),
         owner: owner(id),
     }

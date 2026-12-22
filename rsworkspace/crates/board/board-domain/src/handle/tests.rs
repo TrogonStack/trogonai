@@ -4,7 +4,7 @@ use trogon_decider::testing::TestCase;
 
 fn holder(principal: &str) -> HandleOwner {
     HandleOwner {
-        tenant_id: "tenant-a".into(),
+        parent: "tenant-a".into(),
         board: "ops".into(),
         owner: Owner {
             principal: Principal::Person(PrincipalId::try_from(principal.to_owned()).unwrap()),
