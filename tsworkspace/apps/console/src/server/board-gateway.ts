@@ -368,9 +368,9 @@ export function boardTokenStore(): BoardTokenStore {
       return id === undefined ? undefined : tokens.get(id);
     },
     save: (req, token) => {
+      if (!jwtShape.test(token) || token.length > 8192) return undefined;
       const previous = cookieValue(req, tokenCookie);
       if (previous !== undefined) tokens.delete(previous);
-      if (!jwtShape.test(token) || token.length > 8192) return undefined;
       // The oldest pasted token goes first; this only bounds memory on a developer's machine.
       if (tokens.size >= maxStoredTokens) tokens.delete(tokens.keys().next().value!);
       const id = randomBytes(32).toString('base64url');

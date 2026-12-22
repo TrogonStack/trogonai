@@ -178,7 +178,10 @@ function ClientScope({
       }),
     [sessionTag, refreshOnRefusal, queryClient],
   );
-  const rest = useMemo(() => createBoardRest({ sessionTag }), [sessionTag]);
+  const rest = useMemo(
+    () => createBoardRest({ sessionTag, onCredentialRefused: refreshOnRefusal ? () => void refreshStatus(queryClient) : undefined }),
+    [sessionTag, refreshOnRefusal, queryClient],
+  );
   return (
     <BoardClientProvider client={client}>
       <BoardRestProvider rest={rest}>{children}</BoardRestProvider>

@@ -87,6 +87,7 @@ function connect(
 ) {
   if (socket.destroyed) return;
   if (grant === undefined) return refuse(socket, 401, 'Unauthorized');
+  if (grant.untilMs !== undefined && grant.untilMs <= Date.now()) return refuse(socket, 401, 'Unauthorized');
   // Cookies, forwarding headers and extensions never cross. Only the handshake headers and the credential do.
   const headers: Record<string, string> = {
     connection: 'Upgrade',
@@ -110,17 +111,27 @@ function connect(
     headers,
     agent: false,
   });
+  const pendingDeadline =
+    grant.untilMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          call.destroy();
+          refuse(socket, 401, 'Unauthorized');
+        }, Math.min(grant.untilMs - Date.now(), 2 ** 31 - 1));
   const fail = () => {
+    if (pendingDeadline) clearTimeout(pendingDeadline);
     call.destroy();
     refuse(socket, 502, 'Bad Gateway');
   };
   call.once('error', fail);
   call.once('response', (reply) => {
+    if (pendingDeadline) clearTimeout(pendingDeadline);
     // The upstream declined the upgrade. Relay only the status, never its headers or body.
     reply.resume();
     refuse(socket, reply.statusCode && reply.statusCode >= 400 ? reply.statusCode : 502, 'Upgrade Refused');
   });
   call.once('upgrade', (reply, upstreamSocket, upstreamHead) => {
+    if (pendingDeadline) clearTimeout(pendingDeadline);
     call.off('error', fail);
     const close = () => {
       clearTimeout(deadline);
