@@ -83,6 +83,9 @@ export async function readAnswer(
         : undefined;
     }
     case 'select':
+      if (draft.choice && !input.value.values.includes(draft.choice)) {
+        throw new Error(`Choose a valid option for ${question.label}`);
+      }
       result = draft.choice ? answer({ case: 'choice', value: draft.choice }) : undefined;
       break;
     case 'upload': {

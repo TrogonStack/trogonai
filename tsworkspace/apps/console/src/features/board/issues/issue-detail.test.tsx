@@ -124,6 +124,34 @@ describe('IssueDetail', () => {
     expect(save.patch?.title).toBe('Draft title');
   });
 
+  it('keeps edits made while saving and submits them against the saved revision', async () => {
+    let current = issue(7n, 'Seven');
+    let finishSave!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
+      await pending;
+      current = issue(7n, request.patch?.title || current.title, { revision: current.revision + 1n });
+      return current;
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssue: async () => current, updateIssue }));
+    const title = await screen.findByLabelText('Title');
+    const save = screen.getByRole('button', { name: 'Save issue' });
+    await userEvent.type(title, ' saved');
+    await userEvent.click(save);
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.type(title, ' draft');
+    finishSave();
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(title).toHaveValue('Seven saved draft');
+    expect(screen.queryByText('Issue saved.')).not.toBeInTheDocument();
+    await userEvent.click(save);
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    expect(updateIssue.mock.calls[1][0]).toMatchObject({ ifRevision: 4n, patch: { title: 'Seven saved draft' } });
+    expect(await screen.findByText('Issue saved.')).toBeInTheDocument();
+  });
+
   it('reads and writes board field values under the field name, as the server keys them', async () => {
     const updateIssue = vi.fn(async () => issue(7n, 'Seven'));
     const size = create(board.IssueMetadataSchema, {
