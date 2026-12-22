@@ -5,17 +5,40 @@ fn same_inventory(given: &[String], expected: &[String]) -> bool {
 }
 
 impl Proofs {
+    // A dispatcher may stop after authorization but before requesting a check.
+    fn expired_dispatch(&self, ctx: &Context<'_>, revision: u64) -> Result<&ProofCheckGrant, String> {
+        let grant = self.requests.get(ctx.key).ok_or("unknown check")?;
+        let a = grant.authorization.as_ref().ok_or("missing check authority")?;
+        let task = self.tasks.get(&grant.task).ok_or("unknown task")?;
+        require(
+            ctx.role == "coordinator"
+                && a.check == ctx.key
+                && ctx.now >= a.deadline
+                && task.revision == revision
+                && task.generation == grant.generation
+                && task.checks.get(&a.slot) == Some(a)
+                && task.submitted()? == grant.artifact,
+            "unexpired or obsolete dispatch",
+        )?;
+        Ok(grant)
+    }
+
     pub(super) fn decide_check(&self, ctx: &Context<'_>, revision: u64, action: &Action) -> Result<Fact, String> {
         let grant = self.requests.get(ctx.key).ok_or("unknown check")?;
         let a = grant.authorization.as_ref().ok_or("missing check authority")?;
         let t = self.tasks.get(&grant.task).ok_or("unknown task")?;
         require(t.revision == revision, "wrong revision")?;
         if let Action::ReportInterruption(i) = action {
-            let x = self.checks.get(ctx.key).ok_or("check was not requested")?;
-            require(
-                x.outcome.is_none() && present(&i.diagnostic) && (!i.timed_out || ctx.now >= a.deadline),
-                "early timeout, missing diagnostic or terminal check",
-            )?;
+            require(present(&i.diagnostic), "missing interruption diagnostic")?;
+            if let Some(x) = self.checks.get(ctx.key) {
+                require(
+                    x.outcome.is_none() && (!i.timed_out || ctx.now >= a.deadline),
+                    "early timeout or terminal check",
+                )?;
+            } else {
+                require(i.timed_out, "check was not requested")?;
+                self.expired_dispatch(ctx, revision)?;
+            }
             return Ok(Fact::CheckInterrupted(i.clone()));
         }
         let c = self.work_live(ctx, revision, &t.claim, &t.requirement)?;
@@ -99,6 +122,24 @@ impl Proofs {
                     revision,
                     grant: g.clone(),
                     outcome: None,
+                },
+            );
+            return Ok(());
+        }
+        if let Fact::CheckInterrupted(interruption) = fact
+            && !self.checks.contains_key(ctx.key)
+        {
+            require(
+                interruption.timed_out && present(&interruption.diagnostic),
+                "invalid dispatch timeout",
+            )?;
+            let grant = self.expired_dispatch(ctx, revision)?.clone();
+            self.checks.insert(
+                ctx.key.into(),
+                Check {
+                    revision,
+                    grant,
+                    outcome: Some(fact.clone()),
                 },
             );
             return Ok(());

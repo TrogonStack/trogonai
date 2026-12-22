@@ -84,6 +84,18 @@ impl JetStreamJournal {
         self.stream.cached_info().created.to_string()
     }
 
+    /// A change detector for projections. Only a complete replay authorizes commands.
+    pub async fn project_head(&self, project: &str) -> Result<u64> {
+        ensure!(valid_token(project), "invalid verification project");
+        self.verify().await?;
+        let filter = format!("{PREFIX}.{project}.*.*");
+        match self.stream.get_last_raw_message_by_subject(&filter).await {
+            Ok(message) => Ok(message.sequence),
+            Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => Ok(0),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn verify(&self) -> Result<()> {
         let previous = self.observed.load(Ordering::Relaxed);
         let raw: serde_json::Value = self.js.request(format!("STREAM.INFO.{STREAM}"), &()).await?;
