@@ -268,7 +268,13 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
 }
 
 type Backend =
-  | { relayPort: number; authMode?: ConsoleAuthMode; boardUpstream?: URL; boardTerminalUpstream?: URL }
+  | {
+      relayPort: number;
+      authMode?: ConsoleAuthMode;
+      boardUpstream?: URL;
+      boardTerminalUpstream?: URL;
+      sandboxApiKey?: string;
+    }
   | {
       localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
       gateway?: string;
@@ -329,13 +335,16 @@ export function providerConsole(
             redirect: 'manual',
           }),
         );
-  const board = boardPages
-    ? local
+  const board = local
+    ? compose
       ? options.board
-      : boardGateway({
+      : undefined
+    : boardPages
+      ? boardGateway({
           upstream: options.boardUpstream,
           terminalUpstream: options.boardTerminalUpstream,
           credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
+          sandboxApiKey: proxy ? undefined : options.sandboxApiKey,
           sessionToken: proxy
             ? undefined
             : async (req) => {
@@ -362,7 +371,7 @@ export function providerConsole(
               },
           sameOrigin: consolePageRequest(origin),
         })
-    : undefined;
+      : undefined;
   const listener: ConsoleHandler = async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -373,7 +382,6 @@ export function providerConsole(
     ) {
       return res.writeHead(403).end();
     }
-    if (!files) return res.writeHead(404).end();
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
     if (board && isBoardRequest(target)) {
@@ -384,6 +392,7 @@ export function providerConsole(
       board.handle(req as IncomingMessage, res as ServerResponse);
       return;
     }
+    if (!files) return res.writeHead(404).end();
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }

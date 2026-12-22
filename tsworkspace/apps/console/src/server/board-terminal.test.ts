@@ -90,8 +90,13 @@ async function upstreamServer(refuse?: number) {
   return { seen, upstream: new URL(`http://127.0.0.1:${port}`) };
 }
 
-async function consoleServer(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, terminal?: URL) {
-  const relayPort = 65000;
+async function consoleServer(
+  mode: 'oidc' | 'trusted-proxy',
+  upstream: URL | undefined,
+  terminal?: URL,
+  direct: { relayPort?: number; sandboxApiKey?: string } = {},
+) {
+  const relayPort = direct.relayPort ?? 65000;
   const handler = providerConsole({
     features: new Set(['provider-settings', 'board'] as const),
     dist,
@@ -100,6 +105,7 @@ async function consoleServer(mode: 'oidc' | 'trusted-proxy', upstream: URL | und
     authMode: mode,
     boardUpstream: upstream,
     boardTerminalUpstream: terminal,
+    sandboxApiKey: direct.sandboxApiKey,
   });
   const server = createServer(handler);
   server.on('upgrade', handler.upgrade);
@@ -337,6 +343,144 @@ describe('Board terminal WebSocket forwarding', () => {
     expect((await upgrade(port, handshake)).status).toBe(101);
     expect(terminal.seen[0].headers.authorization).toBe('Bearer dev-0123456789abcdef');
     expect(board.seen).toHaveLength(0);
+  });
+});
+
+const consoleCookie = '__Host-trogon_console=' + 'A'.repeat(43);
+const sandboxKey = 'sandbox-key-0123456789';
+
+function personToken(expiresInSeconds: number) {
+  const claims = { iss: 'https://idp.example', sub: 'person-1', exp: Math.floor(Date.now() / 1000) + expiresInSeconds };
+  return `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.c2ln`;
+}
+
+// The relay releases the signed-in person's token to the Console server only, as in direct sign-in.
+async function relayFor(token: string | undefined) {
+  const server = createServer((_req, res) => {
+    if (token === undefined) return res.writeHead(401).end();
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ token }));
+  });
+  return listen(server);
+}
+
+// A sandbox gateway that mints sessions for the operator key and accepts the WebSocket with the session token.
+async function sandboxGateway(mint: { status?: number; expiresInSeconds?: number } = {}) {
+  const minted: IncomingHttpHeaders[] = [];
+  const seen: { url?: string; headers: IncomingHttpHeaders }[] = [];
+  const server = createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/sessions') return res.writeHead(404).end();
+    minted.push(req.headers);
+    if (mint.status !== undefined) return res.writeHead(mint.status).end();
+    const expiresAt = Date.now() / 1000 + (mint.expiresInSeconds ?? 600);
+    res
+      .writeHead(201, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ token: 'f'.repeat(64), expires_at: expiresAt }));
+  });
+  server.on('upgrade', (req, socket) => {
+    seen.push({ url: req.url, headers: req.headers });
+    sockets.add(socket);
+    const accept = createHash('sha1')
+      .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+  });
+  const port = await listen(server);
+  return { minted, seen, upstream: new URL(`http://127.0.0.1:${port}`) };
+}
+
+describe('Board terminal in direct sign-in mode', () => {
+  it('attaches a sandbox session minted server side for a signed-in person, never a page credential', async () => {
+    const gateway = await sandboxGateway();
+    const relayPort = await relayFor(personToken(3600));
+    const port = await consoleServer('oidc', undefined, gateway.upstream, { relayPort, sandboxApiKey: sandboxKey });
+    const result = await upgrade(port, {
+      ...handshake,
+      cookie: consoleCookie,
+      authorization: 'Bearer page.minted.token',
+      'sec-websocket-protocol': 'bearer.page-token',
+    });
+    expect(result.status).toBe(101);
+    expect(gateway.minted).toHaveLength(1);
+    expect(gateway.minted[0]['x-sandbox-api-key']).toBe(sandboxKey);
+    expect(gateway.minted[0].cookie).toBeUndefined();
+    expect(gateway.seen).toHaveLength(1);
+    expect(gateway.seen[0].headers.authorization).toBe(`Bearer ${'f'.repeat(64)}`);
+    expect(gateway.seen[0].headers['x-sandbox-api-key']).toBeUndefined();
+    expect(gateway.seen[0].headers['sec-websocket-protocol']).toBeUndefined();
+    expect(gateway.seen[0].headers.cookie).toBeUndefined();
+  });
+
+  it('asks to sign in without minting a session when there is no live or unexpired sign-in', async () => {
+    const gateway = await sandboxGateway();
+    for (const [token, cookie] of [
+      [personToken(3600), undefined],
+      [undefined, consoleCookie],
+      [personToken(-60), consoleCookie],
+    ] as const) {
+      const relayPort = await relayFor(token);
+      const port = await consoleServer('oidc', undefined, gateway.upstream, { relayPort, sandboxApiKey: sandboxKey });
+      const headers = cookie === undefined ? handshake : { ...handshake, cookie };
+      expect((await upgrade(port, headers)).status).toBe(401);
+    }
+    expect(gateway.minted).toHaveLength(0);
+    expect(gateway.seen).toHaveLength(0);
+  });
+
+  it('answers 502 when the sandbox gateway will not mint a session', async () => {
+    const gateway = await sandboxGateway({ status: 401 });
+    const relayPort = await relayFor(personToken(3600));
+    const port = await consoleServer('oidc', undefined, gateway.upstream, { relayPort, sandboxApiKey: sandboxKey });
+    expect((await upgrade(port, { ...handshake, cookie: consoleCookie })).status).toBe(502);
+    expect(gateway.seen).toHaveLength(0);
+  });
+
+  it('closes the socket when the shorter of the sign-in and the sandbox session ends', async () => {
+    const gateway = await sandboxGateway({ expiresInSeconds: 0.3 });
+    const relayPort = await relayFor(personToken(3600));
+    const port = await consoleServer('oidc', undefined, gateway.upstream, { relayPort, sandboxApiKey: sandboxKey });
+    const result = await upgrade(port, { ...handshake, cookie: consoleCookie });
+    expect(result.status).toBe(101);
+    await once(result.socket as Duplex, 'close');
+  });
+});
+
+describe('Board terminal with local token entry', () => {
+  it('attaches the pasted token held by the server', async () => {
+    const terminal = await upstreamServer();
+    const localOAuth = {
+      handle: vi.fn<RequestListener>((_, res) => res.writeHead(500).end()),
+      session: vi.fn(async () => ({ status: 204, seconds: '3600' }) as const),
+    };
+    const board = localBoardGateway(
+      {
+        TROGONAI_BOARD_UPSTREAM_URL: terminal.upstream.origin,
+        TROGONAI_BOARD_TERMINAL_UPSTREAM_URL: terminal.upstream.origin,
+        TROGONAI_BOARD_TOKEN_ENTRY: 'local-development',
+      },
+      origin,
+    );
+    const handler = providerConsole({ dist, origin, localOAuth, gateway: '172.16.0.1', board });
+    const server = createServer(handler);
+    server.on('upgrade', handler.upgrade);
+    const port = await listen(server);
+    expect((await upgrade(port, handshake)).status).toBe(401);
+    const save = request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/board/token',
+      headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
+    });
+    save.end(JSON.stringify({ token: 'aaa.bbb.ccc' }));
+    const [saved] = await once(save, 'response');
+    saved.resume();
+    expect(saved.statusCode).toBe(204);
+    const cookie = String(saved.headers['set-cookie']?.[0]).split(';')[0];
+    expect((await upgrade(port, { ...handshake, cookie })).status).toBe(101);
+    expect(terminal.seen[0].headers.authorization).toBe('Bearer aaa.bbb.ccc');
+    expect(terminal.seen[0].headers.cookie).toBeUndefined();
   });
 });
 
