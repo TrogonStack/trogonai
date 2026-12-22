@@ -20,6 +20,24 @@ describe('renderMarkdown', () => {
     expect(screen.getByText('quoted').closest('blockquote')).not.toBeNull();
   });
 
+  it('matches whole backtick runs of equal length only', () => {
+    const { container } = show('Use ``a ` b`` and `plain` but keep ``unmatched` literal');
+    expect([...container.querySelectorAll('code')].map((node) => node.textContent)).toEqual(['a ` b', 'plain']);
+    expect(container.textContent).toContain('``unmatched` literal');
+  });
+
+  it('keeps a long unmatched backtick run literal', () => {
+    const source = 'a' + '`'.repeat(1000) + 'z';
+    expect(show(source).container.textContent).toBe(source);
+  });
+
+  it('preserves underscores inside identifiers alongside standalone emphasis', () => {
+    const { container } = show('some_variable_name and some__other__name with _care_ and __strength__');
+    expect(container.textContent).toBe('some_variable_name and some__other__name with care and strength');
+    expect(screen.getByText('care').tagName).toBe('EM');
+    expect(screen.getByText('strength').tagName).toBe('STRONG');
+  });
+
   it('renders task lists as disabled checkboxes named by their text', () => {
     show('- [x] Review the runbook\n- [ ] Notify the team\n- plain item');
     expect(screen.getByRole('checkbox', { name: 'Review the runbook' })).toBeChecked();
