@@ -333,12 +333,23 @@ fn finish(code: i32, survivors: &[Token]) -> i32 {
 
 /// The family the marker and the pinned tokens name, including every descendant of those processes.
 fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<BTreeSet<Token>, ()> {
+    find_family_with(read_stat, known, marker, self_pid)
+}
+
+/// [`find_family`] with the stat reader injectable, so the census's fail-closed handling of an
+/// unreadable stat is provable without arranging an unreadable `/proc` entry.
+fn find_family_with(
+    read: impl Fn(u32) -> Result<Stat, StatError>,
+    known: &BTreeSet<Token>,
+    marker: &[u8],
+    self_pid: u32,
+) -> Result<BTreeSet<Token>, ()> {
     let mut family: BTreeSet<Token> = BTreeSet::new();
     for token in known {
         if token.pid == self_pid {
             continue;
         }
-        match read_stat(token.pid) {
+        match read(token.pid) {
             // A pinned member whose identity cannot be read is not absent: the census cannot prove
             // anything about it, so it fails closed instead of certifying the family gone.
             Err(StatError::Unproven) => return Err(()),
@@ -362,7 +373,7 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
         if !environ.split(|byte| *byte == 0).any(|entry| entry == marker) {
             continue;
         }
-        match read_stat(pid) {
+        match read(pid) {
             Ok(stat) if live(&stat) && stat.start_time > 0 => {
                 family.insert(Token {
                     pid,
@@ -385,7 +396,7 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
             if pid <= 1 || pid == self_pid {
                 continue;
             }
-            let stat = match read_stat(pid) {
+            let stat = match read(pid) {
                 Ok(stat) => stat,
                 Err(StatError::Absent) => continue,
                 // A process whose stat cannot be read could be a live descendant of the family: the
@@ -407,7 +418,7 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
             let Some(member) = family.iter().find(|member| member.pid == stat.parent) else {
                 continue;
             };
-            match read_stat(stat.parent) {
+            match read(stat.parent) {
                 Ok(parent) if parent.start_time == member.start_time => {}
                 Err(StatError::Unproven) => return Err(()),
                 _ => continue,
