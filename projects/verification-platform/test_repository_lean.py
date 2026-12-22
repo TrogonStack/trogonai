@@ -1,10 +1,14 @@
 """Pin Lean's rendered statements, including every required hypothesis."""
 
+import json
 import os
+import subprocess
 import unittest
 from unittest.mock import patch
 
 import repository_checks as checks
+import repository_project as project
+from repository_starter import requirements
 from test_repository_project import RepositoryCase
 
 
@@ -50,6 +54,36 @@ class LeanStarterTests(RepositoryCase):
         ]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 checks.run(self.root_for(key, changed), [spec], self.home / "output")
+
+    @unittest.skipUnless(
+        os.environ.get("VERIFY_REPOSITORY_LEAN") == "1", "requires the pinned Lean toolchain"
+    )
+    def test_changed_implementation_needs_review_even_when_the_lean_model_is_unchanged(self):
+        def run(*args):
+            return subprocess.run(
+                [project.HERE / "bin/trogon", "verify", *args],
+                cwd=self.root, capture_output=True, text=True, check=True, timeout=90,
+            ).stdout
+
+        source = self.root / "schedule.rs"
+        source.write_text("fn can_resume(deleted: bool) -> bool { !deleted }\n")
+        rules = requirements(self.spec)
+        rules["requirements"][0]["implementation"] = [{"path": source.name, "symbol": "can_resume"}]
+        self.config.with_name("requirements.json").write_bytes(project.encode(rules))
+        self.commit()
+        base = self.load().commit
+        run("check")
+        source.write_text("fn can_resume(_deleted: bool) -> bool { true }\n")
+        self.commit()
+        impact = json.loads(run("impact", "--since", base, "--json"))
+        self.assertEqual(impact["unchanged"], ["removal"])
+        self.assertEqual(impact["requirement_impact"]["affected"], ["deletion-forbids-resume"])
+        self.assertEqual(impact["requirement_impact"]["unchanged"], ["paused-permits-resume"])
+        self.assertIn("Requirement needs review deletion-forbids-resume", run("impact", "--since", base))
+        focused = json.loads(run("check", "--affected-since", base, "--json"))
+        self.assertEqual(focused["checks"], [])
+        self.assertEqual(focused["requirement_impact"], impact["requirement_impact"])
+        self.assertFalse(self.load().session.exists())
 
     def root_for(self, key, changed):
         for name, data in self.files.items():

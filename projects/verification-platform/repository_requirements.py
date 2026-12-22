@@ -139,12 +139,25 @@ def _obligations(repo, name, row):
     return result
 
 
+def _committed_manifest(repo: Project) -> bytes | None:
+    entry = git(repo.root, "ls-tree", "-z", repo.commit, "--", str(MANIFEST))
+    return _blob(repo, str(MANIFEST), 128 << 10) if entry else None
+
+
+def committed_rules(repo: Project) -> tuple[str | None, dict]:
+    """Resolve declarations and implementation files from the same Git tree."""
+    raw = _committed_manifest(repo)
+    if raw is None:
+        return None, {}
+    _, facts, _ = _requirements(repo, raw)
+    return digest(raw), {fact["id"]: fact for fact in facts}
+
+
 def enforce_bindings(repo: Project):
     """Validate committed contracts without reading prior evidence or changing state."""
     if repo.profile != "checks":
         return
-    entry = git(repo.root, "ls-tree", "-z", repo.commit, "--", str(MANIFEST))
-    committed = _blob(repo, str(MANIFEST), 128 << 10) if entry else None
+    committed = _committed_manifest(repo)
     path = repo.root / MANIFEST
     current = None
     if path.exists() or path.is_symlink():

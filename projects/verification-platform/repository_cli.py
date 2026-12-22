@@ -542,6 +542,14 @@ def show(result, machine):
         for key in ("unchanged", "removed"):
             for name in result[key]:
                 print(key.capitalize(), name)
+        if rules := result.get("requirement_impact"):
+            for name in rules["affected"]:
+                print("Requirement needs review", name, ", ".join(rules["reasons"][name]))
+            for name in rules["removed"]:
+                print("Requirement removed", name)
+            for name in rules["unchanged"]:
+                print("Requirement inputs unchanged", name)
+            print("Implementation correspondence remains unproved")
         print("Submission still requires a full check")
     for path in result.get("files", []):
         print("Created", path)
