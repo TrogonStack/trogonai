@@ -59,6 +59,14 @@ refused because the launch failed. A launch that fails before its command was
 released ends this way too. While the worker has not proven it, a launch without
 a recorded process stays pending for both.
 
+A launcher in the E2B worker may pick up the `Reserved` record of a launch
+another launcher left, so it takes the execution identity of the bootstrap it
+starts when it moves that record to `Preparing`. A preparing write that was
+stored without its reply is therefore this launcher's own exactly when the
+record carries its identity: it ends that record as failed, or as canceled when
+a cancellation reached it first, and no launcher ends a launch another launcher
+prepared.
+
 Once the release may have reached the sandbox, the E2B worker first makes sure
 that it can no longer take effect. When the command was already released, it
 keeps running: a retry with the same key adopts it, and a cancellation kills it.

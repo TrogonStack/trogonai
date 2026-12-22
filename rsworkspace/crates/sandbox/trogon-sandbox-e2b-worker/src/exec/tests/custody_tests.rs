@@ -3,6 +3,7 @@ use trogon_sandbox_contract::SandboxUserName;
 
 use super::{TestResult, record};
 use crate::exec::command_custody::CommandCustody;
+use crate::exec::command_custody_error::CommandCustodyError;
 use crate::exec::command_phase::CommandPhase;
 use crate::exec::command_record::CommandRecord;
 use crate::exec::command_record_error::CommandRecordError;
@@ -82,5 +83,46 @@ async fn custody_reports_storage_failures_that_are_not_conflicts() -> TestResult
             .await
             .is_err()
     );
+    Ok(())
+}
+
+/// The launcher that moves a reservation to preparing takes the identity of its bootstrap; no later write may change it.
+#[tokio::test]
+async fn only_preparing_a_reservation_replaces_its_execution_identity() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let custody = CommandCustody::default();
+    custody.configure(server.jetstream().await)?;
+    let reserved = record()?;
+    let stored = custody
+        .create(reserved.clone())
+        .await?
+        .ok_or("the record must be created")?;
+    // A preparing write must name the identity of the bootstrap it starts, not drop the reservation's one.
+    let mut identityless = reserved.clone();
+    identityless.phase = CommandPhase::Preparing;
+    identityless.execution_id = None;
+    assert!(matches!(
+        custody.replace(&stored, identityless).await,
+        Err(CommandCustodyError::Immutable)
+    ));
+    let mut preparing = reserved;
+    preparing.phase = CommandPhase::Preparing;
+    preparing.execution_id = Some(Execution::fresh_id());
+    let stored = custody
+        .replace(&stored, preparing)
+        .await?
+        .ok_or("the preparing record must be stored")?;
+
+    let bound = bound(
+        ProcessIdentity { pid: 123, started: 456 },
+        Some(CapturedDeadline::Lease),
+        true,
+    )?;
+    let mut changed = bound;
+    changed.execution_id = Some(Execution::fresh_id());
+    assert!(matches!(
+        custody.replace(&stored, changed).await,
+        Err(CommandCustodyError::Immutable)
+    ));
     Ok(())
 }

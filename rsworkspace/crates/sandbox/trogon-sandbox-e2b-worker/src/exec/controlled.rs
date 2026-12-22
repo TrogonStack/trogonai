@@ -62,6 +62,10 @@ impl E2bExec {
             .ok_or_else(|| invalid_spec("launch cancellation requires a launch_key"))?;
         let fingerprint =
             LaunchFingerprint::of(request).map_err(|_| invalid_spec("the command launch cannot be fingerprinted"))?;
+        // A launcher that picks up a reservation, including one another launcher made, takes the execution identity of
+        // the bootstrap it starts. A `Preparing` record this launcher finds is its own exactly when it carries this
+        // identity; any other record belongs to another launcher and is left alone.
+        let preparing_id = Execution::fresh_id();
         let mut stored = None;
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
             let candidate = match self.command_custody.load(&owner, key).await? {
@@ -74,6 +78,13 @@ impl E2bExec {
                     stored
                 }
             };
+            if candidate.record.phase == CommandPhase::Preparing
+                && candidate.record.execution_id.as_ref() == Some(&preparing_id)
+            {
+                // The preparing write was stored without its reply, or landed after this launcher read the record
+                // again.
+                return self.end_lost_preparing(candidate).await;
+            }
             if candidate.record.phase == CommandPhase::Canceled || candidate.record.cancel_requested {
                 return Err(invalid_spec("the command launch was canceled"));
             }
@@ -96,12 +107,25 @@ impl E2bExec {
             self.check_fresh_worker_launch()?;
             let mut preparing = candidate.record.clone();
             preparing.phase = CommandPhase::Preparing;
-            if let Some(owned) = self.command_custody.replace(&candidate, preparing).await? {
+            preparing.execution_id = Some(preparing_id.clone());
+            // Another writer may replace the record first, or the write may be stored without its reply or fail with
+            // its outcome unknown: the next iteration reads the record again and ends it when it is this launcher's
+            // own preparing record.
+            if let Ok(Some(owned)) = self.command_custody.replace(&candidate, preparing).await {
                 stored = Some(owned);
                 break;
             }
         }
-        let stored = stored.ok_or_else(custody_unavailable)?;
+        let Some(stored) = stored else {
+            // The last attempt's write may have been stored without its reply, so no later iteration read it back.
+            if let Some(candidate) = self.command_custody.load(&owner, key).await?
+                && candidate.record.phase == CommandPhase::Preparing
+                && candidate.record.execution_id.as_ref() == Some(&preparing_id)
+            {
+                return self.end_lost_preparing(candidate).await;
+            }
+            return Err(custody_unavailable());
+        };
         let execution_id = stored.record.execution_id.clone().ok_or_else(custody_unavailable)?;
         let prepared = match self.check_fresh_worker_launch() {
             Ok(()) => {
@@ -145,6 +169,21 @@ impl E2bExec {
         self.remember_execution(sandbox, &request.lease_id, &execution_id, execution)
             .await;
         Ok(execution_id)
+    }
+
+    /// Ends the record of a launch whose preparing write was stored without its reply. This launcher alone moved the
+    /// record to `Preparing` and started nothing, so only it ends the record; a cancellation that came first still
+    /// settles it as canceled.
+    async fn end_lost_preparing(&self, current: StoredCommand) -> Result<ExecutionId, LeaseError> {
+        match settle_failed_launch(&*self.command_custody, current).await {
+            Ok(()) => Err(LeaseError::Backend {
+                message: "the command launch was ended after its preparing write lost its reply".into(),
+            }),
+            Err(error) => {
+                tracing::warn!(%error, "could not record that a command launch failed before it started");
+                Err(custody_unavailable())
+            }
+        }
     }
 
     /// Records that a bound launch runs, and then lets its command start. A failure withdraws the launch.
