@@ -21,12 +21,13 @@ async function start() {
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
   const { authMode, relayPort, port } = consoleListener(origin, process.env);
   if (development) await checkProviderRelay(relayPort, origin);
+  const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
   const handler = providerConsole({
     dist: resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort,
     authMode,
-    boardUpstream: boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL),
+    boardUpstream: board,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
   });
   const tls = development
@@ -35,11 +36,12 @@ async function start() {
   const server = createServer(tls, handler);
   server.on('upgrade', handler.upgrade);
   server.on('error', () => {
-    console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
+    console.error('Could not serve the Console. Check the HTTPS port and certificate.');
     process.exitCode = 1;
   });
   server.listen(port, '127.0.0.1', () => {
     console.log('Open Provider Settings at %s/provider-settings?view=personal', origin);
+    if (board) console.log('Open Board at %s/boards', origin);
   });
 }
 

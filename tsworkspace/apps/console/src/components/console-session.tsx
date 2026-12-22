@@ -7,7 +7,7 @@ import { ThemeProvider } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { sessionEvents, sessionFetch, signOut } from '@/lib/console-session';
-import { rememberDashboardPath, rememberSettingsView, takeDashboardPath } from '@/lib/dashboard-return';
+import { rememberDashboardPath, rememberSettingsView, takeDashboardUrl } from '@/lib/dashboard-return';
 
 type Session =
   | 'checking'
@@ -72,14 +72,11 @@ function useConsoleSession(hosted: boolean) {
           return setSession('unavailable');
         const remaining = Number(ttl) * 1000 - (performance.now() - started);
         if (remaining <= 0) return setSession('expired');
-        if (!hosted && expiry === undefined) {
-          const destination = takeDashboardPath();
+        if (expiry === undefined) {
+          const destination = takeDashboardUrl(hosted);
           if (destination) {
             setSession('suspended');
-            // The saved value can supply a route, never the scheme or host.
-            const target = new URL(window.location.origin);
-            target.pathname = destination;
-            window.location.replace(target.href);
+            window.location.replace(destination);
             return;
           }
         }
@@ -200,8 +197,11 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                     action="/auth/login"
                     onSubmit={
                       hosted
-                        ? () => rememberSettingsView(window.location.search === '?view=personal')
-                        : rememberDashboardPath
+                        ? () => {
+                            rememberSettingsView(window.location.search === '?view=personal');
+                            rememberDashboardPath(true);
+                          }
+                        : () => rememberDashboardPath()
                     }
                   >
                     <Button type="submit">

@@ -3,7 +3,7 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { isDashboardPath } from '../lib/dashboard-path.ts';
+import { isBoardPath, isDashboardPath } from '../lib/dashboard-path.ts';
 import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
 import { boardTerminalPath } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
@@ -68,7 +68,7 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
 
 // Only the static import graph of the login entry may load before sign-in.
 // Route chunks are lazy, including settings, setup and the sample backend.
-function consoleScripts(dist: string, relay: boolean) {
+function consoleScripts(dist: string, relay: boolean, board: boolean) {
   const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
     readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'),
   );
@@ -83,12 +83,17 @@ function consoleScripts(dist: string, relay: boolean) {
   const bootstrap = new Set(scripts);
   // The standalone relay exposes only Provider Settings after sign-in.
   if (relay) visit('src/features/provider-settings/provider-settings.tsx');
+  // A relay with a Board upstream also exposes the routed app and its Board route chunks after sign-in.
+  if (relay && board) {
+    visit('src/demo.tsx');
+    for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) visit(key);
+  }
   return { bootstrap, scripts };
 }
 
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean) {
-  const { bootstrap, scripts } = consoleScripts(dist, !local);
+function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean, board: boolean) {
+  const { bootstrap, scripts } = consoleScripts(dist, !local, board);
   const files = new Map<string, { type: string; data: Buffer; protected: boolean }>();
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   if (
@@ -266,7 +271,9 @@ export function providerConsole(
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const compose = local && !!options.gateway;
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
-  const files = settingsFiles(dist, local, compose, proxy);
+  // The relay serves Board pages only when it can forward Board calls.
+  const boardPages = !local && options.boardUpstream !== undefined;
+  const files = settingsFiles(dist, local, compose, proxy, boardPages);
   const session = local
     ? options.localOAuth.session
     : (req: IncomingMessage) =>
@@ -320,7 +327,9 @@ export function providerConsole(
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
     const dashboard = compose && read && isDashboardPath(path);
-    const file = read ? files.get(dashboard ? '/provider-settings' : path) : undefined;
+    // Like Provider Settings, a relay Board page signs in in place; its route chunks stay protected.
+    const boardPage = boardPages && read && isBoardPath(path);
+    const file = read ? files.get(dashboard || boardPage ? '/provider-settings' : path) : undefined;
     const listener = compose && path === gatewayPath;
     if (listener) {
       if (req.method !== 'GET') return res.writeHead(405, { Allow: 'GET' }).end();
