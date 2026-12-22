@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::Context;
 use bollard::models::HostConfig;
 
-pub(super) fn capability_set(values: &[String]) -> BTreeSet<String> {
+pub fn capability_set(values: &[String]) -> BTreeSet<String> {
     values
         .iter()
         .map(|value| value.trim().to_ascii_uppercase().trim_start_matches("CAP_").to_owned())
@@ -54,7 +54,7 @@ pub(super) fn probe_capability_masks_hold(probe: u64, observer_init: u64, cap_la
 /// Accepts both the Docker representation (`CapDrop: [ALL]`, `CapAdd: retained`) and Podman's normalization of it
 /// (`CapDrop: default - effective`, `CapAdd: effective - default`). The normalized form must derive exactly
 /// `retained`: a missing retained add or an extra default capability is rejected.
-pub(super) fn capability_profile_holds(host: &HostConfig, retained: &BTreeSet<String>) -> bool {
+pub fn capability_profile_holds(host: &HostConfig, retained: &BTreeSet<String>) -> bool {
     let dropped = capability_set(host.cap_drop.as_deref().unwrap_or_default());
     let added = capability_set(host.cap_add.as_deref().unwrap_or_default());
     if dropped.contains("ALL") {

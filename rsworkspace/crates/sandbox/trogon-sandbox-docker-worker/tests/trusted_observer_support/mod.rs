@@ -22,7 +22,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_providers::{is_missing_container, is_removal_in_progress};
 
 mod capabilities;
-use capabilities::{capability_mask, capability_profile_holds, capability_set, probe_capability_masks_hold};
+use capabilities::{capability_mask, probe_capability_masks_hold};
+pub use capabilities::{capability_profile_holds, capability_set};
 
 /// Reads the bound family records and the kernel census from inside the
 /// workload PID namespace, and proves the reader identity and privilege.
