@@ -22,6 +22,8 @@ enum Tail {
     OutOfBand,
     /// The stream ends cleanly on a frame boundary after a family report, without the terminal absence.
     EndsWithoutAbsence,
+    /// A single family report names more members than the worker can pin.
+    OversizedFamily,
 }
 
 struct Api {
@@ -212,6 +214,38 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
         ],
     )
     .await?;
+    if matches!(tail, Tail::OversizedFamily) {
+        // A full report at the pinning bound, then a growth report naming new members: the pins must stop
+        // at the bound so the sealed census's argument list stays within its limit, and the family is
+        // marked unprovable.
+        let full = (2..(MAX_FAMILY_MEMBERS as u32 + 2))
+            .map(|pid| Identity {
+                pid,
+                start_time: u64::from(pid) + 1000,
+            })
+            .collect();
+        let growth = (5000..5033)
+            .map(|pid| Identity {
+                pid,
+                start_time: u64::from(pid) + 1000,
+            })
+            .collect();
+        events(
+            stream,
+            &[
+                EventWire::Family {
+                    execution_id: id.clone(),
+                    members: full,
+                },
+                EventWire::Family {
+                    execution_id: id.clone(),
+                    members: growth,
+                },
+            ],
+        )
+        .await?;
+        return Ok(());
+    }
     if matches!(tail, Tail::EndsWithoutAbsence) {
         // A family report, then the stream ends on a frame boundary with no terminal absence — what a
         // collector sees when the guest destroys the supervisor before it reports absence.
@@ -448,6 +482,21 @@ async fn a_clean_stream_end_without_terminal_absence_still_proves_the_family_rep
     ensure!(
         controller.stream_ended_cleanly(),
         "a clean frame-aligned stream end did not record a final family report"
+    );
+    Ok(())
+}
+
+/// A family report larger than the pinning bound stops at the bound: the extra members are not pinned,
+/// the family is marked unprovable, and the pins fit the sealed census's argument limit.
+#[tokio::test]
+async fn an_oversized_family_report_pins_only_up_to_the_bound() -> anyhow::Result<()> {
+    let (_, _, controller) = case(Tail::OversizedFamily).await?;
+    let (family, capped) = controller.family_report();
+    ensure!(capped, "an oversized family report was not marked unprovable");
+    ensure!(
+        family.len() == MAX_FAMILY_MEMBERS,
+        "the pins ({}) must stop at the bound {MAX_FAMILY_MEMBERS}",
+        family.len()
     );
     Ok(())
 }

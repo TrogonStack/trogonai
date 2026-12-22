@@ -595,18 +595,22 @@ async fn collect_owned(
                 EventWire::Family { members, .. } => {
                     // The supervisor reports a member exactly when the kernel reparented it to the supervisor
                     // as the family's subreaper; pin every member by identity. Beyond the pinning bound the
-                    // family can no longer be proven absent, which the retirement treats as unproven.
+                    // family can no longer be proven absent, which the retirement treats as unproven — and
+                    // the pins stop at the bound, so the sealed census's argument list stays within its own
+                    // limit and still retires every member the worker pinned.
                     controller.state.send_modify(|state| {
                         if state.family_capped {
                             return;
                         }
                         for member in &members {
-                            if !state.family.contains(member) {
-                                state.family.push(*member);
+                            if state.family.contains(member) {
+                                continue;
                             }
-                        }
-                        if state.family.len() > MAX_FAMILY_MEMBERS {
-                            state.family_capped = true;
+                            if state.family.len() >= MAX_FAMILY_MEMBERS {
+                                state.family_capped = true;
+                                return;
+                            }
+                            state.family.push(*member);
                         }
                     });
                 }
