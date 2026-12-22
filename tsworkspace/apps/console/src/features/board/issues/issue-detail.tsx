@@ -118,6 +118,7 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
         },
         {
           onSuccess: () => {
+            if (form.state.values !== value) return;
             // The saved values become the new baseline, so the refetched issue replaces them.
             base.current = value;
             form.reset(value);
