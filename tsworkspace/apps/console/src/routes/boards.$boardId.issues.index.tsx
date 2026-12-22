@@ -1,10 +1,18 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
-import { IssueList } from '@/features/board/issues/issue-list';
+import { IssuesBoard } from '@/features/board/issues/board-view';
 
 export const Route = createFileRoute('/boards/$boardId/issues/')({ component: IssuesRoute });
 
 function IssuesRoute() {
   const { boardId } = Route.useParams();
-  return <IssueList boardId={boardId} />;
+  const navigate = useNavigate();
+  return (
+    <IssuesBoard
+      boardId={boardId}
+      onOpenIssue={(board, issueId) =>
+        void navigate({ to: '/boards/$boardId/issues/$issueId', params: { boardId: board, issueId } })
+      }
+    />
+  );
 }
