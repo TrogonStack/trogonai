@@ -62,6 +62,9 @@ const LIVE_RETRY_TTL_MS: &str = "3600000";
 const NATS_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 const HTTP_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 const NATS_RECONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// After a flush error, give the async event callback time to record the server
+/// error or disconnect before calling the failure indeterminate.
+const NATS_FLUSH_FAILURE_GRACE: Duration = Duration::from_secs(5);
 
 static NEXT_PROBE: AtomicUsize = AtomicUsize::new(1);
 static FIXTURE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -752,22 +755,11 @@ async fn nats_request_once(
         kind: "broker_refusal".to_owned(),
         message: format!("no engine reply for {encoded_bytes} encoded request bytes"),
     };
-    if let Err(error) = nc.flush().await {
-        let (events, _) = nc.events.snapshot_since(mark);
-        match nats_probe_disposition(&events, observed_hpub_bytes, max_payload, false) {
-            NatsProbeDisposition::BrokerRefused => {
-                wait_after_broker_refusal(nc, mark, encoded_bytes, origin).await;
-                return broker_refusal;
-            }
-            NatsProbeDisposition::TransportLost => panic!(
-                "indeterminate NATS transport loss for {encoded_bytes} encoded request bytes (origin {origin}, HPUB body {observed_hpub_bytes} bytes, broker limit {max_payload}): {error}"
-            ),
-            NatsProbeDisposition::Pending | NatsProbeDisposition::ReplyReady => {
-                panic!("NATS flush failed for {encoded_bytes} encoded request bytes (origin {origin}): {error}")
-            }
-        }
-    }
+    let flush_error = nc.flush().await.err().map(|error| error.to_string());
     let deadline = tokio::time::Instant::now() + reply_timeout;
+    let flush_deadline = flush_error
+        .as_ref()
+        .map(|_| tokio::time::Instant::now() + NATS_FLUSH_FAILURE_GRACE);
     loop {
         match replies.next().now_or_never() {
             Some(Some(message)) => return nats_reply_observed(&message),
@@ -784,16 +776,30 @@ async fn nats_request_once(
                 wait_after_broker_refusal(nc, mark, encoded_bytes, origin).await;
                 return broker_refusal;
             }
-            NatsProbeDisposition::TransportLost => panic!(
-                "indeterminate NATS transport loss for {encoded_bytes} encoded request bytes (origin {origin}, HPUB body {observed_hpub_bytes} bytes, broker limit {max_payload})"
-            ),
+            NatsProbeDisposition::TransportLost => {
+                let flush = flush_error
+                    .as_deref()
+                    .map(|error| format!("; flush error: {error}"))
+                    .unwrap_or_default();
+                panic!(
+                    "indeterminate NATS transport loss for {encoded_bytes} encoded request bytes (origin {origin}, HPUB body {observed_hpub_bytes} bytes, broker limit {max_payload}){flush}"
+                );
+            }
         }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             panic!(
                 "NATS engine reply timed out after {reply_timeout:?} for {encoded_bytes} encoded request bytes (origin {origin})"
             );
         }
+        if let (Some(flush_deadline), Some(error)) = (flush_deadline, &flush_error) {
+            if now >= flush_deadline {
+                panic!("NATS flush failed for {encoded_bytes} encoded request bytes (origin {origin}): {error}");
+            }
+        }
+        let wake_at =
+            flush_deadline.map_or(deadline, |flush_deadline| flush_deadline.min(deadline));
+        let remaining = wake_at.saturating_duration_since(now);
         tokio::select! {
             biased;
             message = replies.next() => {
@@ -806,11 +812,7 @@ async fn nats_request_once(
                 return nats_reply_observed(&message);
             }
             _ = nc.events.wait_past(seen) => {}
-            _ = tokio::time::sleep(remaining) => {
-                panic!(
-                    "NATS engine reply timed out after {reply_timeout:?} for {encoded_bytes} encoded request bytes (origin {origin})"
-                );
-            }
+            _ = tokio::time::sleep(remaining) => {}
         }
     }
 }
@@ -2537,6 +2539,14 @@ mod transport_signal_tests {
         assert_eq!(
             nats_probe_disposition(&events, 101, 100, true),
             NatsProbeDisposition::ReplyReady
+        );
+    }
+
+    #[test]
+    fn no_events_is_pending_not_a_refusal() {
+        assert_eq!(
+            nats_probe_disposition(&[], 50, 100, false),
+            NatsProbeDisposition::Pending
         );
     }
 
