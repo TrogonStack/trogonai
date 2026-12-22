@@ -44,7 +44,6 @@ import tomllib
 MARKER_NAME = ".dylints-hash"
 FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 active_child = None
-pending_signal = None
 
 
 def metadata():
@@ -164,28 +163,20 @@ def invalidate_local_libraries(workspace_root, directory, lock):
 
 
 def forward_signal(signum, _frame):
-    global pending_signal
     child = active_child
-    if child is None:
-        pending_signal = signum
+    if child is None or child.poll() is not None:
+        terminate_with_signal(signum)
         return
     try:
         child.send_signal(signum)
     except ProcessLookupError:
-        pass
+        terminate_with_signal(signum)
 
 
 def run_forwarding(command, **kwargs):
-    global active_child, pending_signal
+    global active_child
     child = subprocess.Popen(command, **kwargs)
     active_child = child
-    if pending_signal is not None:
-        signum = pending_signal
-        pending_signal = None
-        try:
-            child.send_signal(signum)
-        except ProcessLookupError:
-            pass
     try:
         return child.wait()
     finally:

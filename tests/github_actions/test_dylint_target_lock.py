@@ -320,6 +320,23 @@ class DylintTargetLockTest(unittest.TestCase):
         self.assertEqual(stdout, "second ran\n")
         self.assertEqual(second.returncode, 0, stderr)
 
+    def test_sigterm_with_no_active_child_terminates_the_wrapper(self):
+        script = (
+            "import importlib.util, os, signal\n"
+            f"spec = importlib.util.spec_from_file_location('dylint_target_lock', {str(LOCK)!r})\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(module)\n"
+            "signal.signal(signal.SIGTERM, module.forward_signal)\n"
+            "os.kill(os.getpid(), signal.SIGTERM)\n"
+            "print('still alive', flush=True)\n"
+        )
+        process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.__exit__, None, None, None)
+        self.addCleanup(process.kill)
+        stdout, _ = process.communicate(timeout=5)
+        self.assertEqual(process.returncode, -signal.SIGTERM)
+        self.assertEqual(stdout, "")
+
     def test_the_digest_covers_rule_sources_and_ignores_build_output(self):
         module = load_lock_module()
         workspace = self.workspace("checkout", "rule-a\n")
