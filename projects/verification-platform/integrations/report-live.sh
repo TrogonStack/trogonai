@@ -19,6 +19,10 @@ if [[ "$mode" != wasmcloud ]]; then
 fi
 [[ "$(docker context show)" == default && "${DOCKER_HOST:-unix:///var/run/docker.sock}" == unix://* ]]
 [[ "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix://* ]]
+provider_images="$root/projects/verification-platform/integrations/provider-images.json"
+registry_image="$(jq -er '.registry' "$provider_images")"
+kind_node_image="$(jq -er '.kind_node' "$provider_images")"
+alpine_image="$(jq -er '.alpine' "$provider_images")"
 bin="$root/rsworkspace/target/debug"
 components="$root/rsworkspace/target/components/sandbox-wasmcloud"
 app="report$(openssl rand -hex 6)"
@@ -109,7 +113,7 @@ run_report() {
 }
 if [[ "$mode" != kubernetes ]]; then
   echo 'Starting local wasmCloud report' >&2
-  registry_container="$(docker run -d --rm --pull never -p "127.0.0.1:$registry_port:5000" -e REGISTRY_STORAGE_DELETE_ENABLED=true registry:2)"
+  registry_container="$(docker run -d --rm --pull never -p "127.0.0.1:$registry_port:5000" -e REGISTRY_STORAGE_DELETE_ENABLED=true "$registry_image")"
   for attempt in {1..20}; do
     if curl -fsS --max-time 2 "http://$registry/v2/" >/dev/null 2>&1; then break; fi
     if [[ "$attempt" -eq 20 ]]; then exit 1; fi
@@ -133,11 +137,11 @@ if [[ "$mode" != kubernetes ]]; then
 fi
 if [[ "$mode" != wasmcloud ]]; then
   echo 'Starting local kind container report' >&2
-  docker image inspect kindest/node:v1.37.0 alpine:3.22 >/dev/null
+  docker image inspect "$kind_node_image" "$alpine_image" >/dev/null
   clusters="$(kind get clusters)"
   if grep -Fxq "$app" <<<"$clusters"; then exit 1; fi
   cluster="$app"
-  kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --image kindest/node:v1.37.0 --wait 90s
+  kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --image "$kind_node_image" --wait 90s
   [[ "$(kubectl config current-context)" == "kind-$cluster" ]]
   [[ "$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')" == https://127.0.0.1:* ]]
   kubectl create namespace "$app" >/dev/null
@@ -150,7 +154,7 @@ metadata:
 handler: runc
 YAML
   image="$registry/trogon-sandbox/report:$app"
-  docker tag alpine:3.22 "$image"
+  docker tag "$alpine_image" "$image"
   kind load docker-image --name "$cluster" "$image"
   node="$cluster-control-plane"
   container_digest="$(docker exec "$node" ctr -n k8s.io images ls "name==$image" | awk 'NR==2 {sub(/^sha256:/, "", $3);print $3}')"

@@ -239,6 +239,12 @@ class RepositoryPreflightTest(unittest.TestCase):
         self.assertEqual(rows["registry-image"]["actual"], "uncached")
         self.assertFalse(rows["registry-image"]["ready"])
 
+    def test_provider_images_are_loaded_from_the_integration_manifest(self):
+        self.assertEqual(
+            preflight.PROVIDER_IMAGES,
+            {"registry": "registry:2", "kind_node": "kindest/node:v1.37.0", "alpine": "alpine:3.22"},
+        )
+
     def test_provider_preflight_never_probes_a_remote_engine(self):
         self.scheduler_inputs()
         (self.cache / "bin/docker").symlink_to("git")

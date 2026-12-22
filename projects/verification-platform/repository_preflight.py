@@ -1,5 +1,6 @@
 """Inspect the tools for selected repository checks without launching a producer."""
 
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,10 @@ import diagnostics
 import evidence as ev
 import release
 from repository_inputs import HYDRO, TLC
+
+PROVIDER_IMAGES = json.loads(
+    (ev.ROOT / "projects/verification-platform/integrations/provider-images.json").read_text()
+)
 
 
 def _query(*command):
@@ -91,9 +96,9 @@ def _provider_images():
     if not local:
         return
     for name, image in (
-        ("registry-image", "registry:2"),
-        ("kind-image", "kindest/node:v1.37.0"),
-        ("alpine-image", "alpine:3.22"),
+        ("registry-image", PROVIDER_IMAGES["registry"]),
+        ("kind-image", PROVIDER_IMAGES["kind_node"]),
+        ("alpine-image", PROVIDER_IMAGES["alpine"]),
     ):
         found = _cached_image(("docker", "--host", host or endpoint), image)
         yield _row(name, image, image if found else "uncached", found, f"Check the local Docker engine and cache {image}.")
