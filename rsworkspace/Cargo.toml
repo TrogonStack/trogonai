@@ -449,6 +449,7 @@ deno_core = "=0.414.0"
 walkdir = "=3.1.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
 prost = "=0.14.6"
+prost-build = "=0.14.3"
 prost-reflect = { version = "=0.16.5", features = ["serde"] }
 virtax-client = "=0.1.12"
 prost-types = "=0.14.6"
