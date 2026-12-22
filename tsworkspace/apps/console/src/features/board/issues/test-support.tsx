@@ -64,3 +64,50 @@ export function repositoryBoard(issues: readonly board.Issue[], next?: string) {
     nextPageToken: next,
   });
 }
+
+export const definitions = () =>
+  create(board.TenantIssueDefinitionsSchema, {
+    entries: [
+      { id: 'defect', name: 'Bug', definition: { case: 'issueType', value: {} } },
+      { id: 'feature', name: 'Feature', definition: { case: 'issueType', value: {} } },
+      {
+        id: 'urgency',
+        name: 'Urgency',
+        definition: {
+          case: 'field',
+          value: {
+            pinnedTypeIds: ['defect'],
+            kind: {
+              case: 'singleSelect',
+              value: { options: [{ id: 'urgent', name: 'High', description: 'Act today' }] },
+            },
+          },
+        },
+      },
+      {
+        id: 'platforms',
+        name: 'Platforms',
+        definition: {
+          case: 'field',
+          value: {
+            pinnedTypeIds: ['defect'],
+            kind: {
+              case: 'multiSelect',
+              value: {
+                options: [
+                  { id: 'linux', name: 'Linux' },
+                  { id: 'mac', name: 'macOS' },
+                  { id: 'unused', name: 'Private platform' },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        id: 'target',
+        name: 'Target date',
+        definition: { case: 'field', value: { pinnedTypeIds: ['feature'], kind: { case: 'date', value: {} } } },
+      },
+    ],
+  });

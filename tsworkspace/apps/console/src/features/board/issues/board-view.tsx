@@ -1,5 +1,5 @@
 import { board } from '@trogonai/proto';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
 import { NativeSelect } from '@/components/field';
@@ -14,7 +14,7 @@ import { DashboardDialog } from './dashboard';
 import { DuplicateDialog } from './duplicate-dialog';
 import { boardFieldDefinitions, tenantDefinitions } from './fields';
 import { FormsDialog } from './forms';
-import { BoardColumns, IssueRows } from './issue-board';
+import { BoardColumns, IssueRows, visibleColumns } from './issue-board';
 import {
   activeSteps,
   columnsOf,
@@ -40,7 +40,7 @@ import {
   useViewsQuery,
   useWorkflowQuery,
 } from './queries';
-import { SaveViewDialog, ViewOptionsDialog, ViewsSidebar } from './views';
+import { SaveViewDialog, sameView, usePinView, ViewOptionsDialog, ViewsSidebar } from './views';
 
 type Issue = board.Issue;
 
@@ -55,10 +55,17 @@ const SORTS: Record<SortToken | '', string> = {
 export function IssuesBoard({
   boardId,
   onOpenIssue,
+  deleted,
 }: {
   boardId: string;
   onOpenIssue: (boardId: string, issueId: string) => void;
+  /** The number of an issue just deleted from its detail page, announced on return. */
+  deleted?: string;
 }) {
+  const newIssue = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (deleted) newIssue.current?.focus();
+  }, [deleted]);
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState('');
   const [layout, setLayout] = useState<'board' | 'list'>('board');
@@ -74,7 +81,10 @@ export function IssuesBoard({
 
   const workflow = useWorkflowQuery(boardId);
   const views = useViewsQuery(boardId);
-  const filter = activeView?.filter;
+  // The listed copy carries the latest revision and pin state of the active view.
+  const currentView = activeView && (views.data?.find((view) => sameView(view, activeView)) ?? activeView);
+  const pinView = usePinView(boardId);
+  const filter = currentView?.filter;
   const board_ = useRepositoryBoardQuery(boardId, query, filter);
   const search = useSearchIssuesQuery(boardId, query, layout === 'list', filter);
   const definitions = useDefinitionsQuery(boardId, '');
@@ -88,6 +98,11 @@ export function IssuesBoard({
   const byId = new Map(shown.map((issue) => [issue.id, issue]));
   const selectedIssues = [...selected].map((id) => byId.get(id)).filter((issue): issue is Issue => Boolean(issue));
   const active = layout === 'board' ? board_ : search;
+  const total =
+    layout === 'board'
+      ? visibleColumns(columns, options).reduce((sum, column) => sum + column.total, 0)
+      : new Set(listIssues.map((issue) => issue.id)).size;
+  const summary = `${total} ${total === 1 ? 'issue' : 'issues'}${layout === 'list' && search.hasNextPage ? ' loaded' : ''}`;
   const tenant = tenantDefinitions(definitions.data ?? []);
   const boardFields = boardFieldDefinitions(metadata.data ?? []);
   const multi = (list: typeof tenant.fields) => list.filter((field) => field.kind === 'multiSelect');
@@ -195,12 +210,17 @@ export function IssuesBoard({
             <Button type="button" variant="outline" onClick={() => setForms(true)}>
               Issue forms
             </Button>
-            <Button type="button" onClick={() => setComposer(true)}>
+            <Button ref={newIssue} type="button" onClick={() => setComposer(true)}>
               New issue
             </Button>
           </>
         }
       />
+      {deleted ? (
+        <p role="status" className="text-[13px]">
+          Deleted issue #{deleted}.
+        </p>
+      ) : null}
       <form
         role="search"
         className="flex flex-wrap items-center gap-2"
@@ -244,18 +264,30 @@ export function IssuesBoard({
         <Button type="button" variant="outline" onClick={() => setSaving(true)}>
           Save view
         </Button>
+        {currentView ? (
+          <Button
+            type="button"
+            variant="outline"
+            aria-pressed={currentView.pinned}
+            disabled={pinView.isPending}
+            onClick={() => pinView.mutate(currentView, { onSuccess: setActiveView })}
+          >
+            {currentView.pinned ? 'Unpin view' : 'Pin view'}
+          </Button>
+        ) : null}
       </form>
       <div className="flex gap-4">
-        <ViewsSidebar
-          boardId={boardId}
-          views={views.data ?? []}
-          activeId={activeView?.viewId ?? ''}
-          onSelect={applyView}
-        />
+        <ViewsSidebar boardId={boardId} views={views.data ?? []} active={currentView} onSelect={applyView} />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <BulkBar boardId={boardId} selected={selectedIssues} steps={steps} onDone={() => setSelected(new Set())} />
           {changeStep.error ? <FaultAlert error={changeStep.error} /> : null}
+          {pinView.error ? <FaultAlert error={pinView.error} /> : null}
           {active.error ? <FaultAlert error={active.error} /> : null}
+          {active.isPending ? null : (
+            <p role="status" aria-label="Issue count" className="text-muted-foreground text-xs">
+              {summary}
+            </p>
+          )}
           {active.isPending ? (
             <div role="status" aria-busy="true">
               <span className="sr-only">Loading issues</span>
@@ -297,6 +329,7 @@ export function IssuesBoard({
         boardId={boardId}
         open={saving}
         onOpenChange={setSaving}
+        view={currentView}
         query={query}
         layout={layout}
         options={options}

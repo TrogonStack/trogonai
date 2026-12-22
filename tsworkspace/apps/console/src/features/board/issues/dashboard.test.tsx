@@ -133,3 +133,110 @@ describe('DashboardDialog', () => {
     await waitFor(() => expect(within(dialog).getByLabelText('View name')).toHaveValue(''));
   });
 });
+
+const button = (name: string) => screen.findByRole('button', { name });
+
+it('searches a personal scope across boards, appends the next page and opens the matching board', async () => {
+  const onOpenIssue = vi.fn();
+  const discoverIssues = vi.fn(async ({ pageToken }: board.DiscoverIssuesRequest) =>
+    create(
+      board.DiscoveredIssuePageSchema,
+      pageToken
+        ? {
+            issues: [{ boardId: 'ops', boardName: 'Operations', issue: issue(1n, 'Trace retry') }],
+          }
+        : {
+            issues: [{ boardId: 'eng', boardName: 'Engineering', issue: issue(1n, 'Retry queue') }],
+            nextPageToken: 'more',
+          },
+    ),
+  );
+  renderWithClient(<DashboardDialog open onOpenChange={vi.fn()} onOpenIssue={onOpenIssue} />, {
+    listIssueViews: async () => ({ views: [] }),
+    discoverIssues,
+  });
+  await userEvent.selectOptions(await screen.findByLabelText('Inbox scope'), 'Created');
+  await userEvent.type(screen.getByLabelText('Search all boards'), 'retry');
+  await userEvent.click(await button('Find issues'));
+  await userEvent.click(await button('More issues'));
+  const result = await button('Operations #1 · Trace retry');
+  expect(screen.getByText(/Engineering #1/)).toBeInTheDocument();
+  expect(discoverIssues).toHaveBeenCalledWith(
+    expect.objectContaining({ query: 'retry', inbox: board.IssueInboxScope.CREATED, pageToken: 'more' }),
+    expect.anything(),
+  );
+  await userEvent.click(result);
+  expect(onOpenIssue).toHaveBeenCalledWith('ops', 'iss-1');
+});
+
+it('saves, restores, copies, renames and deletes a personal view independently of its source', async () => {
+  const views = new Map<string, board.IssueView>();
+  const saveIssueView = vi.fn(async (request: board.SaveIssueViewRequest) => {
+    const view = create(board.IssueViewSchema, {
+      viewId: request.viewId,
+      scope: request.scope,
+      name: request.name,
+      query: request.query,
+      layout: request.layout,
+      presentation: request.presentation,
+      inbox: request.inbox,
+      revision: request.ifRevision + 1n,
+    });
+    views.set(view.viewId, view);
+    return view;
+  });
+  const duplicateDashboardView = vi.fn(async ({ sourceViewId, newViewId }: board.DuplicateDashboardViewRequest) => {
+    const source = views.get(sourceViewId)!;
+    const copy = create(board.IssueViewSchema, {
+      ...source,
+      viewId: newViewId,
+      name: `Copy of ${source.name}`,
+      revision: 4n,
+    });
+    views.set(newViewId, copy);
+    return copy;
+  });
+  const deleteIssueView = vi.fn(async ({ viewId }: board.DeleteIssueViewRequest) => views.delete(viewId));
+  renderWithClient(<DashboardDialog open onOpenChange={vi.fn()} onOpenIssue={vi.fn()} />, {
+    listIssueViews: async () => ({ views: [...views.values()] }),
+    discoverIssues: async () => ({ issues: [] }),
+    saveIssueView,
+    duplicateDashboardView,
+    deleteIssueView,
+  });
+  await userEvent.selectOptions(await screen.findByLabelText('Inbox scope'), 'Subscribed');
+  await userEvent.type(screen.getByLabelText('Search all boards'), 'retry');
+  await userEvent.type(screen.getByLabelText('View name'), 'Retries');
+  await userEvent.click(await button('Save personal view'));
+  await screen.findByText('Retries');
+  const source = saveIssueView.mock.calls[0]![0];
+  expect(source).toMatchObject({
+    boardId: '',
+    scope: '',
+    query: 'retry',
+    inbox: board.IssueInboxScope.SUBSCRIBED,
+    ifRevision: 0n,
+  });
+  await userEvent.click(await button('New view'));
+  expect(screen.getByLabelText('Search all boards')).toHaveValue('');
+  await userEvent.click(screen.getByText('Retries'));
+  expect(screen.getByLabelText('Search all boards')).toHaveValue('retry');
+  expect(screen.getByLabelText('Inbox scope')).toHaveDisplayValue('Subscribed');
+  expect(await screen.findByText('No issues found.')).toBeVisible();
+  await userEvent.click(await button('Duplicate view'));
+  expect(await screen.findByRole('button', { name: 'Copy of Retries' })).toBeVisible();
+  const copy = duplicateDashboardView.mock.calls[0]![0];
+  expect(copy).toMatchObject({ sourceViewId: source.viewId, ifRevision: 1n });
+  expect(copy.newViewId).not.toBe(source.viewId);
+  await userEvent.clear(screen.getByLabelText('View name'));
+  await userEvent.type(screen.getByLabelText('View name'), 'Investigate');
+  await userEvent.click(await button('Save personal view'));
+  await screen.findByText('Investigate');
+  expect(saveIssueView.mock.calls[1]![0]).toMatchObject({ viewId: copy.newViewId, ifRevision: 4n });
+  await userEvent.click(await button('Delete personal view'));
+  expect(deleteIssueView).not.toHaveBeenCalled();
+  await userEvent.click(await button('Delete view'));
+  await waitFor(() => expect(screen.queryByText('Investigate')).not.toBeInTheDocument());
+  expect(deleteIssueView).toHaveBeenCalledWith(expect.objectContaining({ viewId: copy.newViewId, ifRevision: 5n }));
+  expect(screen.getByText('Retries')).toBeVisible();
+});

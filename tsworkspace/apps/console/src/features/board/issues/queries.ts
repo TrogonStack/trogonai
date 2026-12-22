@@ -29,6 +29,7 @@ export const issueKeys = {
   access: (boardId: string, channel: string) => sliceKey(boardId, 'access', channel),
   suggestions: (boardId: string, issueId: string) => sliceKey(boardId, 'suggestions', issueId),
   forms: (boardId: string) => sliceKey(boardId, 'forms'),
+  channels: (boardId: string) => sliceKey(boardId, 'channels'),
   dashboard: () => boardKeys.dashboard(),
 };
 
@@ -122,15 +123,28 @@ export function useRelationshipsQuery(boardId: string, issueId: string) {
   });
 }
 
-/** The discussion is the issue's thread (`Issue.threadId`, not the issue ID); its first message is the issue body,
- * the rest are comments. */
-export function useCommentsQuery(boardId: string, threadId: string) {
+function useThreadQuery<T>(boardId: string, threadId: string, select: (thread: board.Thread) => T) {
   const client = useBoardClient();
   return useQuery({
     queryKey: issueKeys.thread(boardId, threadId),
-    queryFn: async ({ signal }) => (await client.getThread({ boardId, threadId }, { signal })).messages.slice(1),
+    queryFn: ({ signal }) => client.getThread({ boardId, threadId }, { signal }),
+    select,
     enabled: threadId !== '',
   });
+}
+
+const commentsOf = (thread: board.Thread) => thread.messages.slice(1);
+const taskOf = (thread: board.Thread) => thread.task ?? null;
+
+/** The discussion is the issue's thread (`Issue.threadId`, not the issue ID); its first message is the issue body,
+ * the rest are comments. */
+export function useCommentsQuery(boardId: string, threadId: string) {
+  return useThreadQuery(boardId, threadId, commentsOf);
+}
+
+/** The worker task linked to the issue's thread, or null when the issue is not queued. */
+export function useWorkerTaskQuery(boardId: string, threadId: string) {
+  return useThreadQuery(boardId, threadId, taskOf);
 }
 
 export function useCanManageQuery(boardId: string, channel: string) {
@@ -164,4 +178,13 @@ export function useFormsQuery(boardId: string, enabled: boolean) {
 
 export function emptyFilter(): board.IssueFilter {
   return create(board.IssueFilterSchema, {});
+}
+
+/** The board's channels, for the issue composer's default and suggestions. */
+export function useBoardChannelsQuery(boardId: string) {
+  const client = useBoardClient();
+  return useQuery({
+    queryKey: issueKeys.channels(boardId),
+    queryFn: async ({ signal }) => [...(await client.getBoard({ boardId }, { signal })).channels],
+  });
 }

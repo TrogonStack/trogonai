@@ -131,6 +131,26 @@ describe('TerminalSession', () => {
     expect(session.getSnapshot().gap).toBe(false);
   });
 
+  it('resumes the last displayed sequence after detach and clears output when the binding disappears', async () => {
+    await attach(true);
+    socket.reply(opened(true));
+    socket.reply(data(2, 'first'));
+    session.detach();
+    expect(socket.sent.at(-1)?.tool).toBe('sandbox_terminal_detach');
+    socket = new FakeSocket();
+    await attach(false);
+    expect(socket.sent[0]).toMatchObject({
+      tool: 'sandbox_terminal_attach',
+      payload: { read_only: false, resume_from: 2 },
+    });
+    socket.reply(opened(false));
+    socket.reply(data(3, ' second'));
+    expect(session.getSnapshot().log).toBe('first second');
+    session.update(undefined);
+    expect(session.getSnapshot().log).toBe('');
+    expect(socket.sent.map((request) => request.tool)).not.toContain('sandbox_terminal_close');
+  });
+
   it('rejects an attach that does not match', async () => {
     await attach(true);
     socket.reply({
