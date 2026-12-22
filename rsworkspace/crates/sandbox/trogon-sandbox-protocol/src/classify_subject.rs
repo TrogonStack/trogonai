@@ -40,6 +40,10 @@ pub fn classify_subject(subject: &str) -> Option<SignedSubject> {
             let (worker, lease) = worker_lease(provider, worker, lease)?;
             Some(SignedSubject::WorkerCheckpoint { worker, lease })
         }
+        [_, _, provider, "worker", worker, "device", lease @ ..] => {
+            let (worker, lease) = worker_lease(provider, worker, lease)?;
+            Some(SignedSubject::WorkerDevice { worker, lease })
+        }
         [_, _, _, "purge_named"] => Some(SignedSubject::PurgeNamed),
         [_, _, "darwin_vm", "worker", worker, "terminal_status"] => Some(SignedSubject::TerminalStatus {
             worker: WorkerId::new(*worker).ok()?,

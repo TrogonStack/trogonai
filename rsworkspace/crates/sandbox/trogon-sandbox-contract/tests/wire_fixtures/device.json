@@ -1,0 +1,164 @@
+{
+  "describe": {
+    "lease_id": "lease-1",
+    "op": "describe"
+  },
+  "install_app": {
+    "lease_id": "lease-1",
+    "op": "install_app",
+    "sequence": 1,
+    "source": "artifact://app"
+  },
+  "launch_app": {
+    "app_id": "com.example.app",
+    "lease_id": "lease-1",
+    "op": "launch_app",
+    "sequence": 1
+  },
+  "open_url": {
+    "lease_id": "lease-1",
+    "op": "open_url",
+    "sequence": 1,
+    "url": "https://example.com"
+  },
+  "press_button": {
+    "button": "home",
+    "lease_id": "lease-1",
+    "op": "press_button",
+    "sequence": 1
+  },
+  "release_control": {
+    "lease_id": "lease-1",
+    "op": "release_control"
+  },
+  "response_denied": {
+    "kind": "no_provider_available",
+    "outcome": "denied"
+  },
+  "response_describe": {
+    "model": "iPhone",
+    "outcome": "describe",
+    "platform": "ios",
+    "runtime": "17.0",
+    "screen_size": {
+      "height": 2532,
+      "width": 1170
+    },
+    "state": "ready"
+  },
+  "response_done": {
+    "outcome": "done"
+  },
+  "response_failed_app_not_found": {
+    "kind": "app_not_found",
+    "outcome": "failed"
+  },
+  "response_failed_control_held": {
+    "kind": "control_held",
+    "outcome": "failed"
+  },
+  "response_failed_invalid_operation": {
+    "kind": "invalid_operation",
+    "outcome": "failed"
+  },
+  "response_failed_out_of_order": {
+    "kind": "out_of_order",
+    "outcome": "failed"
+  },
+  "response_failed_unavailable": {
+    "kind": "unavailable",
+    "outcome": "failed"
+  },
+  "response_failed_unknown_element": {
+    "kind": "unknown_element",
+    "outcome": "failed"
+  },
+  "response_screenshot": {
+    "format": "png",
+    "image": "aGVsbG8=",
+    "outcome": "screenshot"
+  },
+  "response_snapshot": {
+    "nodes": [
+      {
+        "reference": "button",
+        "text": "Continue"
+      }
+    ],
+    "outcome": "snapshot"
+  },
+  "response_unsupported": {
+    "outcome": "unsupported"
+  },
+  "screenshot": {
+    "lease_id": "lease-1",
+    "op": "screenshot"
+  },
+  "snapshot": {
+    "lease_id": "lease-1",
+    "op": "snapshot"
+  },
+  "start_recording": {
+    "lease_id": "lease-1",
+    "op": "start_recording",
+    "sequence": 1
+  },
+  "stop_recording": {
+    "lease_id": "lease-1",
+    "op": "stop_recording",
+    "sequence": 1
+  },
+  "swipe": {
+    "duration": 250,
+    "lease_id": "lease-1",
+    "op": "swipe",
+    "path": [
+      {
+        "x": 1,
+        "y": 2
+      },
+      {
+        "x": 3,
+        "y": 4
+      }
+    ],
+    "sequence": 1
+  },
+  "take_control": {
+    "lease_id": "lease-1",
+    "op": "take_control"
+  },
+  "tap_element": {
+    "lease_id": "lease-1",
+    "op": "tap",
+    "sequence": 1,
+    "target": {
+      "element": "button",
+      "kind": "element"
+    }
+  },
+  "tap_point": {
+    "lease_id": "lease-1",
+    "op": "tap",
+    "sequence": 1,
+    "target": {
+      "kind": "point",
+      "point": {
+        "x": 10,
+        "y": 20
+      }
+    }
+  },
+  "terminate_app": {
+    "app_id": "com.example.app",
+    "lease_id": "lease-1",
+    "op": "terminate_app",
+    "sequence": 1
+  },
+  "type_text": {
+    "lease_id": "lease-1",
+    "op": "type_text",
+    "sequence": 1,
+    "text": "hello"
+  }
+}

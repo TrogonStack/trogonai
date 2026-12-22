@@ -88,7 +88,9 @@ impl SigningBus {
     /// (`Err`) when the subject needs no lookup or its body names no lease.
     fn lease_to_look_up(&self, kind: &SignedSubject, payload: &[u8]) -> Result<LeaseId, Option<VerbScope>> {
         match kind {
-            SignedSubject::LeaseVerb { lease } | SignedSubject::WorkerCheckpoint { lease, .. } => Ok(lease.clone()),
+            SignedSubject::LeaseVerb { lease }
+            | SignedSubject::WorkerCheckpoint { lease, .. }
+            | SignedSubject::WorkerDevice { lease, .. } => Ok(lease.clone()),
             SignedSubject::Cleanup | SignedSubject::TerminalStatus { .. } => {
                 serde_json::from_slice::<serde_json::Value>(payload)
                     .ok()
