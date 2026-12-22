@@ -27,6 +27,10 @@ pub(super) enum Fault {
     Fail,
     /// The write lands, but its caller only sees an error.
     LoseReply,
+    /// The write does not land yet; it arrives when a later read lets it in. Only a replace can carry it.
+    Delay,
+    /// A delayed write arrives now, when its record has not changed. Only a load can let it in.
+    Arrive,
     /// Another writer changes the record first.
     Rewrite(fn(&mut CommandRecord)),
 }
@@ -34,6 +38,7 @@ pub(super) enum Fault {
 #[derive(Default)]
 struct State {
     entries: HashMap<String, (CommandRecord, u64)>,
+    delayed: Option<(String, CommandRecord, u64)>,
     load: VecDeque<Fault>,
     create: VecDeque<Fault>,
     replace: VecDeque<Fault>,
@@ -110,7 +115,16 @@ impl CommandStore for ScriptedStore {
                     rewrite(record);
                 }
             }
-            Some(Fault::Pass | Fault::Conflict | Fault::LoseReply) | None => {}
+            Some(Fault::Arrive) => {
+                if let Some((key, next, expected)) = state.delayed.take()
+                    && state.entries.get(&key).map(|(_, revision)| *revision) == Some(expected)
+                {
+                    state.revision += 1;
+                    let revision = state.revision;
+                    state.entries.insert(key, (next, revision));
+                }
+            }
+            Some(Fault::Pass | Fault::Conflict | Fault::LoseReply | Fault::Delay) | None => {}
         }
         Ok(state.entries.get(&key).map(|(record, revision)| StoredCommand {
             record: record.clone(),
@@ -125,7 +139,7 @@ impl CommandStore for ScriptedStore {
             Some(Fault::Fail) => return Err(CommandCustodyError::Changed),
             Some(Fault::Conflict) => return Ok(None),
             Some(Fault::LoseReply) => lose_reply = true,
-            Some(Fault::Pass | Fault::Rewrite(_)) | None => {}
+            Some(Fault::Pass | Fault::Rewrite(_) | Fault::Delay | Fault::Arrive) | None => {}
         }
         let key = key_of(&record.owner, &record.launch_key);
         if state.entries.contains_key(&key) {
@@ -156,6 +170,10 @@ impl CommandStore for ScriptedStore {
             Some(Fault::Fail) => return Err(CommandCustodyError::Changed),
             Some(Fault::Conflict) => return Ok(None),
             Some(Fault::LoseReply) => lose_reply = true,
+            Some(Fault::Delay) => {
+                state.delayed = Some((key, next, expected.revision));
+                return Err(CommandCustodyError::Changed);
+            }
             Some(Fault::Rewrite(rewrite)) => {
                 state.revision += 1;
                 let changed = state.revision;
@@ -164,7 +182,7 @@ impl CommandStore for ScriptedStore {
                     *revision = changed;
                 }
             }
-            Some(Fault::Pass) | None => {}
+            Some(Fault::Pass | Fault::Arrive) | None => {}
         }
         if state.entries.get(&key).map(|(_, revision)| *revision) != Some(expected.revision) {
             return if lose_reply {

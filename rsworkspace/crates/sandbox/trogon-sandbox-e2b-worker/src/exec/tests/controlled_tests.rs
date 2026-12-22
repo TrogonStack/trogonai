@@ -870,6 +870,27 @@ async fn a_launcher_never_settles_a_preparing_record_it_did_not_write() -> TestR
     Ok(())
 }
 
+/// A preparing write that was in flight while the launcher read the record again, and landed only then, still carries
+/// this launcher's identity and is ended by it.
+#[tokio::test]
+async fn a_preparing_write_that_lands_after_its_error_is_still_ended() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.seed(FAILED_KEY, CommandPhase::Reserved, false, false)?;
+    c.store.script(Op::Replace, [Fault::Delay, Fault::Fail]);
+    c.store.script(Op::Load, [Fault::Pass, Fault::Pass, Fault::Arrive]);
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "lost its reply"), "{failed:?}");
+    assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+    assert!(says(&c.launch_failed().await?, "failed before its command started"));
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
 /// A second launcher that finds the preparing record of a launcher whose lost reply could not be ended leaves it alone.
 #[tokio::test]
 async fn a_second_launcher_leaves_a_preparing_record_it_found_alone() -> TestResult {
