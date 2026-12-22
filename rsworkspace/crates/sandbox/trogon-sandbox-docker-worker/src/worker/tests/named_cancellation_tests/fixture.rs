@@ -365,8 +365,17 @@ impl Fixture {
         tokio::time::timeout_at(deadline, async {
             let mut anchors = self.anchors.lock().await;
             let mut candidates = self.observer_anchors().await?;
-            let mut denied_identities = Vec::new();
-            for attempt in 0..ATTEMPTS {
+            let mut denied_identities: Vec<DeniedIdentity> = Vec::new();
+            let mut attempt = 0;
+            let mut last_denial = None;
+            loop {
+                if attempt >= ATTEMPTS {
+                    let error = anyhow::anyhow!("native family census could not admit an unreadable process");
+                    return Err(match last_denial {
+                        Some(diagnostic) => error.context(diagnostic),
+                        None => error,
+                    });
+                }
                 let output = self
                     .provider
                     .run_command_for_lease(
@@ -449,17 +458,16 @@ impl Fixture {
                         return Err(anyhow::anyhow!("native family census could not admit an unreadable process").context(diagnostic));
                     }
                     CensusRetry::FreshAnchor | CensusRetry::Transient => {
-                        if let Some(start) = &diagnostic.start {
-                            denied_identities.push(Identity {
-                                pid: diagnostic.pid,
-                                start: start.clone(),
-                            });
-                        }
+                        denied_identities.push(DeniedIdentity {
+                            pid: diagnostic.pid,
+                            start: diagnostic.start.clone(),
+                        });
                         candidates = fresh;
+                        last_denial = Some(diagnostic);
+                        attempt += 1;
                     }
                 }
             }
-            anyhow::bail!("native observer retry bound exceeded")
         })
         .await
         .context("native observation exceeded its original total budget")?
@@ -540,35 +548,39 @@ enum CensusRetry {
     Refuse,
 }
 
+/// A denial identity retained across the bounded attempt sequence, including an unknown start time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DeniedIdentity {
+    pid: u32,
+    start: Option<String>,
+}
+
 /// Decides whether a census permission denial can be retried with the fresh observer snapshot.
 ///
 /// Only an exact helper anchor match or an unknown process with no reused pid may be retried. Any fresh anchor
-/// or earlier denial with the same pid but another start time is PID reuse and is checked before an exact
-/// match is accepted. When the retry budget is exhausted every denial stays refused, so a persistent unknown
-/// non-dumpable process can never be admitted.
+/// or earlier denial with the same pid but another start time, or with an unknown start time, is a conflict
+/// and is checked before an exact match is accepted. When the retry budget is exhausted every denial stays
+/// refused, so a persistent unknown non-dumpable process can never be admitted.
 fn census_retry(
     diagnostic: &CensusPermissionDiagnostic,
     fresh_anchors: &[Identity],
-    denied_identities: &[Identity],
+    denied_identities: &[DeniedIdentity],
     retries_left: usize,
 ) -> CensusRetry {
     if retries_left == 0 {
         return CensusRetry::Refuse;
     }
     let mut conflict = false;
-    if let Some(start) = diagnostic.start.as_deref() {
-        if fresh_anchors
-            .iter()
-            .any(|anchor| anchor.pid == diagnostic.pid && anchor.start != start)
-        {
-            conflict = true;
-        }
-        if denied_identities
-            .iter()
-            .any(|prior| prior.pid == diagnostic.pid && prior.start != start)
-        {
-            conflict = true;
-        }
+    if fresh_anchors.iter().any(|anchor| {
+        anchor.pid == diagnostic.pid && diagnostic.start.as_deref().is_none_or(|start| anchor.start != start)
+    }) {
+        conflict = true;
+    }
+    if denied_identities.iter().any(|prior| {
+        prior.pid == diagnostic.pid
+            && (diagnostic.start.is_none() || prior.start.as_deref() != diagnostic.start.as_deref())
+    }) {
+        conflict = true;
     }
     if conflict {
         return CensusRetry::Refuse;
