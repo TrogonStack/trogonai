@@ -207,10 +207,7 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
     let (auth, routes) = authority(&keys, &graph);
     let nats = Server::start().await;
     let gateway = Gateway {
-        store: Store::open(nats.jetstream().await)
-            .await
-            .unwrap()
-            .with_tenant_id(TENANT),
+        store: Store::open(nats.jetstream().await).await.unwrap().with_parent(TENANT),
         auth: Arc::new(auth),
     };
     let router = gateway

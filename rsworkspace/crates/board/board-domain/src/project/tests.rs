@@ -15,7 +15,7 @@ fn create_intent() -> ProjectIntent {
 
 fn command(intent: ProjectIntent) -> ProjectCommand {
     ProjectCommand {
-        tenant_id: "tenant-a".into(),
+        parent: "tenant-a".into(),
         project_id: "bpr_00000000000000000000000001".into(),
         expected_revision: 0,
         actor: "lead".into(),
@@ -29,7 +29,7 @@ fn created_event() -> ProjectEvent {
     ProjectEvent {
         operation: "created".into(),
         project: Project {
-            tenant_id: "tenant-a".into(),
+            parent: "tenant-a".into(),
             home_board_id: "brd_00000000000000000000000001".into(),
             id: "bpr_00000000000000000000000001".into(),
             revision: 1,

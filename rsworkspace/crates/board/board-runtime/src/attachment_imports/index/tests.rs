@@ -29,7 +29,7 @@ async fn live_entries_are_puts_and_delete_markers_are_absent() {
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let index = AttachmentIndex::open(&store.tenant_store().js).await.unwrap();
     let key = key_fixture();
 
@@ -54,7 +54,7 @@ async fn concurrent_readds_keep_the_highest_floor() {
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let index = AttachmentIndex::open(&store.tenant_store().js).await.unwrap();
     let key = key_fixture();
     index.write_floor(&key, 4).await.unwrap();

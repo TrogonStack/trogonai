@@ -13,6 +13,7 @@ use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 
 const BOARD: &str = "brd_01jd0000000000000000000000";
+const TENANT: &str = "tenant-a";
 
 /// A fixed expiry far in the future (2100-01-01 UTC). Deriving it from the clock on each call
 /// made two owners built a second apart compare unequal, so a repeated reservation or a
@@ -31,6 +32,7 @@ fn owner(id: &str) -> Owner {
 
 fn holder(id: &str) -> HandleOwner {
     HandleOwner {
+        parent: TENANT.into(),
         board: BOARD.into(),
         owner: owner(id),
     }
@@ -93,16 +95,17 @@ async fn only_the_holder_releases_an_issued_handle() {
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
-    let token = store.handles.issue(BOARD, owner("alice")).await.unwrap();
+    let token = store.handles.issue(TENANT, BOARD, owner("alice")).await.unwrap();
     assert_eq!(
-        store.handles.resolve(&token, BOARD).await.unwrap(),
+        store.handles.resolve(TENANT, &token, BOARD).await.unwrap(),
         Some(owner("alice"))
     );
-    assert_eq!(store.handles.resolve(&token, "brd_other").await.unwrap(), None);
+    assert_eq!(store.handles.resolve(TENANT, &token, "brd_other").await.unwrap(), None);
+    assert_eq!(store.handles.resolve("tenant-b", &token, BOARD).await.unwrap(), None);
     let denied = store.handles.release(&token, holder("bruno")).await.unwrap_err();
     assert_eq!(denied.downcast_ref::<HandleError>(), Some(&HandleError::NotOwner));
     store.handles.release(&token, holder("alice")).await.unwrap();
-    assert_eq!(store.handles.resolve(&token, BOARD).await.unwrap(), None);
+    assert_eq!(store.handles.resolve(TENANT, &token, BOARD).await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -114,6 +117,6 @@ async fn an_expired_delegation_does_not_resolve() {
         delegated_until: Some(1),
         ..owner("alice")
     };
-    let token = store.handles.issue(BOARD, expired).await.unwrap();
-    assert_eq!(store.handles.resolve(&token, BOARD).await.unwrap(), None);
+    let token = store.handles.issue(TENANT, BOARD, expired).await.unwrap();
+    assert_eq!(store.handles.resolve(TENANT, &token, BOARD).await.unwrap(), None);
 }

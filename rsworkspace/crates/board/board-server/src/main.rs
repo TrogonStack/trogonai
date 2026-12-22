@@ -164,7 +164,7 @@ async fn serve(
         BrowserAccess::TrustedProxy(config) => Some(config.public_view()),
         BrowserAccess::WithoutSignIn(_) => None,
     };
-    let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
+    let store = store.with_parent(required(&env, "BOARD_TENANT")?);
     let accepted_audiences = accepted_audiences(
         &audience,
         non_blank_var(&env, constants::OIDC_ACCEPTED_AUDIENCES).as_deref(),

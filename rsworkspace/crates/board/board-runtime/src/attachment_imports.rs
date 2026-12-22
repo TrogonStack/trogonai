@@ -85,7 +85,7 @@ impl AttachmentImports {
         if !enabled {
             return Ok(None);
         }
-        let tenant = TenantAccount::new(store.tenant_id())?;
+        let tenant = TenantAccount::new(store.parent())?;
         let connections = Arc::new(ConfiguredConnectionResolver::from_env(env)?);
         if !connections.is_configured() {
             anyhow::bail!(

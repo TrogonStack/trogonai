@@ -369,7 +369,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     }
     let authority = TenantAuthority::with_verifier(primary, ACCOUNT, &graph.endpoint, graph.token.clone())?
         .with_github_verifier(github);
-    let store = Store::open(broker.jetstream().await).await?;
+    let store = Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT);
     let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
 
     let person_caller = authority.caller(&store, &board, person, None).await?;
@@ -398,11 +398,11 @@ async fn exercise_signed_github_workload() -> Result<()> {
     let mut owner = workflow.owner();
     owner.delegated_cap = normalized.delegated_cap;
     owner.delegated_until = workflow.credential_until;
-    let handle = store.handles.issue(&board, owner.clone()).await?;
-    let reopened = Store::open(broker.jetstream().await).await?;
+    let handle = store.handles.issue(store.parent(), &board, owner.clone()).await?;
+    let reopened = Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT);
     let stored = reopened
         .handles
-        .resolve(&handle, &board)
+        .resolve(reopened.parent(), &handle, &board)
         .await?
         .context("stored GitHub handle owner")?;
     assert_eq!(stored, owner);
@@ -718,7 +718,9 @@ async fn exercise_signed_github_workload() -> Result<()> {
             .is_empty()
     );
 
-    let reopened = Box::pin(Store::open(broker.jetstream().await)).await?;
+    let reopened = Box::pin(Store::open(broker.jetstream().await))
+        .await?
+        .with_parent(ACCOUNT);
     let restarted = Gateway {
         store: reopened,
         auth: authority.clone(),
@@ -783,7 +785,7 @@ async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() 
         )
         .await?;
     let gateway = Gateway {
-        store: Store::open(broker.jetstream().await).await?,
+        store: Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT),
         auth: Arc::new(TenantAuthority::with_verifier(
             verifier,
             ACCOUNT,
@@ -1229,7 +1231,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let graph = SpiceDb::start().await?;
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
-    let store = Store::open(js.clone()).await?;
+    let store = Store::open(js.clone()).await?.with_parent(ACCOUNT);
     let (verifier, token) = signed_identity()?;
     let verified = verifier
         .verify(&BearerToken::new(&token), &AudienceAccount::new(ACCOUNT))
@@ -1460,7 +1462,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let owner = gateway
         .store
         .handles
-        .resolve(&expiring.access_token, &board)
+        .resolve(gateway.store.parent(), &expiring.access_token, &board)
         .await?
         .context("newly minted owner available")?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
@@ -1541,7 +1543,7 @@ async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bea
     let graph = SpiceDb::start().await?;
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
-    let store = Store::open(js.clone()).await?;
+    let store = Store::open(js.clone()).await?.with_parent(ACCOUNT);
     let (verifier, token) = signed_identity()?;
     let verified = verifier
         .verify(&BearerToken::new(&token), &AudienceAccount::new(ACCOUNT))
@@ -1602,5 +1604,20 @@ async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bea
     let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
     assert_eq!(bearer.code, ErrorCode::PermissionDenied);
     assert_eq!(cookie.code, bearer.code);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tenant_authority_rejects_a_store_with_a_different_parent() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?.with_parent("tenant-a");
+    let (verifier, token) = signed_identity()?;
+    let authority = TenantAuthority::with_verifier(verifier, "tenant-b", "http://127.0.0.1:1", "unused".into())?;
+
+    let error = authority
+        .caller(&store, "brd_parentcheck", &token, None)
+        .await
+        .expect_err("a store outside the authority parent must be denied");
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
     Ok(())
 }
