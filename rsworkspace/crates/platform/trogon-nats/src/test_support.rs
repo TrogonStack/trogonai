@@ -12,6 +12,7 @@ mod container_removal;
 mod container_start_error;
 mod failed_start;
 mod lifeline;
+mod network;
 mod published_port;
 #[cfg(test)]
 mod stalled_engine;
@@ -31,6 +32,7 @@ pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream;
@@ -41,7 +43,8 @@ use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError,
-    core::{IntoContainerPort, error::WaitContainerError},
+    bollard::errors::Error as BollardError,
+    core::{IntoContainerPort, client::ClientError, error::WaitContainerError},
     runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
@@ -85,6 +88,7 @@ fn image(command: impl IntoIterator<Item = impl Into<String>>) -> ContainerReque
 /// image tag, the published port, and the connect timeout are decided once.
 struct TestServer {
     container: ContainerAsync<Nats>,
+    _network: Option<Arc<network::TestNetwork>>,
     address: String,
     diagnostics: Option<FixtureDiagnostics>,
     admin_auth: NatsAuth,
@@ -126,22 +130,33 @@ impl TestServer {
         remove_on_exit: bool,
         build: impl Fn() -> ContainerRequest<Nats>,
     ) -> Self {
+        let mut network = None;
         loop {
             let request = build();
             let diagnostics = FixtureDiagnostics::for_request(&request);
-            // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
-            // must not remove that one on its own.
-            let request = lifeline::tie(request, remove_on_exit && diagnostics.is_none()).await;
-            let evidence = diagnostics.as_ref();
-            let started = failed_start::start_or_remove(request, |request| async move {
-                match evidence {
-                    Some(evidence) => evidence.try_start(request).await,
-                    None => request.start().await,
+            let ensured = match request.network() {
+                Some(name) => network::ensure(name).await,
+                None => Ok(None),
+            };
+            let started = match ensured {
+                Ok(attempt_network) => {
+                    network = attempt_network;
+                    // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
+                    // must not remove that one on its own.
+                    let request = lifeline::tie(request, remove_on_exit && diagnostics.is_none()).await;
+                    let evidence = diagnostics.as_ref();
+                    failed_start::start_or_remove(request, |request| async move {
+                        match evidence {
+                            Some(evidence) => evidence.try_start(request).await,
+                            None => request.start().await,
+                        }
+                    })
+                    .await
                 }
-            })
-            .await;
+                Err(error) => Err(error),
+            };
             let error = match started {
-                Ok(container) => return Self::reachable(container, diagnostics).await,
+                Ok(container) => return Self::reachable(container, diagnostics, network).await,
                 Err(error) => error,
             };
             let attempts = retries.attempts();
@@ -158,12 +173,17 @@ impl TestServer {
         }
     }
 
-    async fn reachable(container: ContainerAsync<Nats>, diagnostics: Option<FixtureDiagnostics>) -> Self {
+    async fn reachable(
+        container: ContainerAsync<Nats>,
+        diagnostics: Option<FixtureDiagnostics>,
+        network: Option<Arc<network::TestNetwork>>,
+    ) -> Self {
         let address = published_address(&container, NATS_CLIENT_PORT).await;
         wait_until_greeted(&address).await;
 
         Self {
             container,
+            _network: network,
             address,
             diagnostics,
             admin_auth: NatsAuth::None,
@@ -193,8 +213,31 @@ fn start_failure(what: &str, attempts: u32, error: &TestcontainersError) -> Stri
              product failure",
             START_TIMEOUT.as_secs()
         ),
+        error if out_of_networks(error) => format!(
+            "{what}: container engine out of networks: {error}; remove unused networks on the host or wait for \
+             other runs to finish"
+        ),
         error => format!("{what}: {error}"),
     }
+}
+
+/// Docker reports this when every address in its default pools is assigned, usually to leftover test networks on a
+/// shared host.
+fn out_of_networks(error: &TestcontainersError) -> bool {
+    let TestcontainersError::Client(client) = error else {
+        return false;
+    };
+    let source = match client {
+        ClientError::CreateNetwork(source)
+        | ClientError::CreateContainer(source)
+        | ClientError::StartContainer(source) => source,
+        _ => return false,
+    };
+    matches!(
+        source,
+        BollardError::DockerResponseServerError { message, .. }
+            if message.contains("all predefined address pools have been fully subnetted")
+    )
 }
 
 /// testcontainers registers every started container with a process-wide `conquer_once::Lazy` watchdog.

@@ -5,20 +5,15 @@
 //! while that container is still on it, which Podman refuses. Each start therefore labels its container, which
 //! is how the failed one is found again, named or not.
 
-use std::collections::HashMap;
-
 use testcontainers_modules::testcontainers::{
     ContainerRequest, Image, ImageExt,
-    bollard::{
-        Docker,
-        errors::Error as BollardError,
-        query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder},
-    },
+    bollard::{Docker, errors::Error as BollardError, query_parameters::RemoveContainerOptionsBuilder},
     core::client::docker_client_instance,
 };
 use uuid::Uuid;
 
 use super::first_start_gate;
+use super::network::{containers_where, remove_if_unused};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -72,22 +67,9 @@ async fn remove(attempt: &str, network: Option<&str>) {
         eprintln!("failed testcontainer start left its container behind: {error}");
     }
     if let Some(network) = network
-        && let Err(error) = remove_unused_network(&docker, network).await
+        && let Err(error) = remove_if_unused(&docker, network).await
     {
         eprintln!("failed testcontainer start left network {network} behind: {error}");
-    }
-}
-
-/// Removes `network` unless a container is still on it. Another start may have joined it since this one saw
-/// it missing, and Docker removes a network from under a container that has not started yet.
-async fn remove_unused_network(docker: &Docker, network: &str) -> Result<(), BollardError> {
-    if !containers_where(docker, "network", network).await?.is_empty() {
-        return Ok(());
-    }
-    match docker.remove_network(network).await {
-        // testcontainers may have removed it already.
-        Err(BollardError::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
-        removed => removed,
     }
 }
 
@@ -103,12 +85,4 @@ async fn remove_containers(docker: &Docker, attempt: &str) -> Result<(), Bollard
         }
     }
     Ok(())
-}
-
-/// The ids of every container matching one list filter, running or not.
-async fn containers_where(docker: &Docker, filter: &str, value: &str) -> Result<Vec<String>, BollardError> {
-    let filters = HashMap::from([(filter, vec![value.to_owned()])]);
-    let list = ListContainersOptionsBuilder::new().all(true).filters(&filters).build();
-    let containers = docker.list_containers(Some(list)).await?;
-    Ok(containers.into_iter().filter_map(|container| container.id).collect())
 }
