@@ -38,6 +38,7 @@ pub(super) async fn begin(
         {
             return Ok(conflict("busy"));
         }
+        session.slots[index].removal_ledger = None;
     }
     let (flow, location, seconds) = if plan {
         form.only(&["slot", "intent", "deployment"])?;

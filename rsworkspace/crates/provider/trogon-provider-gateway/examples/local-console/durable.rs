@@ -67,6 +67,12 @@ impl Link {
     }
 }
 
+#[cfg(test)]
+pub async fn expire_slot(storage: &Storage, slot: usize) -> Result<(), ()> {
+    let (mut link, _) = read(storage, slot).await?.ok_or(())?;
+    link.expire(storage).await
+}
+
 fn scope(host: &Host, slot: usize, registration: Option<&Registration>) -> Result<Binding, ()> {
     let i = &host.installation;
     let bytes = serde_json::to_vec(&(

@@ -405,3 +405,41 @@ async fn openrouter_cleanup_at_expiry_finishes_on_connect_and_survives_restart()
     }
     Box::pin(demo.stop()).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn openrouter_expired_connect_clears_the_removal_ledger() {
+    let demo = Box::pin(Demo::start()).await;
+    let binding = demo.router_binding().await;
+    let cookie = format!("{}; {binding}", demo.operator);
+    let id = demo.connect_openrouter(&cookie).await;
+    let active = demo.status("provider", &cookie, "default").await;
+    let revision = active["revision"].as_str().unwrap();
+    demo.break_vault(true);
+    let form = format!("slot=default&connectionId={id}&revision={revision}");
+    let failed = demo.post("provider/disconnect", &cookie, &form).await;
+    assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
+    let status = demo.status("provider", &cookie, "default").await;
+    assert_eq!(status["state"], "reconnect");
+    let ledger = demo
+        .post("provider/ledger", &cookie, &format!("slot=default&connectionId={id}"))
+        .await;
+    assert_eq!(ledger.status(), Code::OK);
+    let mut populated = false;
+    for (_, entry) in demo.host.entries().await {
+        let session = entry.lock().await;
+        populated |= session.slots.iter().any(|slot| slot.removal_ledger.is_some());
+    }
+    assert!(populated);
+    let storage = demo.host.storage.as_ref().unwrap();
+    durable::expire_slot(storage, 2).await.unwrap();
+    demo.break_vault(false);
+    let next = demo.connect_openrouter(&cookie).await;
+    assert_ne!(next, id);
+    assert_eq!(demo.destroyed(), 1);
+    for (_, entry) in demo.host.entries().await {
+        let session = entry.lock().await;
+        assert!(session.slots.iter().all(|slot| slot.removal_ledger.is_none()));
+    }
+    Box::pin(demo.stop()).await;
+}
