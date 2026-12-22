@@ -36,9 +36,11 @@ use trogon_sandbox_egress_proxy::start_budget::{self, CpuUse};
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+#[cfg(unix)]
+use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
 #[cfg(target_os = "linux")]
 use crate::constants::SOCKET_NAME;
-use crate::constants::{CA_FILE_NAME, HANDOFF_CLEANUP_TIMEOUT, POLICY_FILE_NAME, READY_POLL};
+use crate::constants::{CA_FILE_NAME, POLICY_FILE_NAME, READY_POLL};
 #[cfg(target_os = "linux")]
 use crate::isolation::relay::RelayEgress;
 use crate::network_policy_needs::NetworkPolicyNeeds;
