@@ -267,3 +267,141 @@ describe('terminal controls', () => {
     });
   }
 });
+
+describe('task changes across refreshes', () => {
+  const click = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }));
+
+  it.each(['Renew lease', 'Release task', 'Fail task', 'Allow once'])(
+    'retries %s without duplicating an unacknowledged change',
+    async (name) => {
+      const task = held({
+        permission: create(board.TaskPermissionSchema, {
+          requestId: 'req',
+          epoch: 7n,
+          session: 's-1',
+          toolCall: 'edit',
+          expiresAtMs: future(),
+          options: [{ optionId: 'allow', kind: 'allow_once', label: 'Allow' }],
+        }),
+      });
+      const changeTask = vi.fn().mockRejectedValueOnce(new Error('Lost acknowledgement')).mockResolvedValue(ok());
+      renderInspector(
+        withThread(taskThread(task, { canManageLease: true, canAnswerPermission: true }), { changeTask }),
+        open,
+      );
+      if (name === 'Allow once') await userEvent.click(await screen.findByLabelText(/independently verified/));
+      if (name === 'Fail task') {
+        await click(name);
+        await userEvent.type(screen.getByLabelText('Failure reason'), 'Build failed');
+      }
+      const action = name === 'Fail task' ? 'Confirm failure' : new RegExp(name);
+      await click(action);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Lost acknowledgement');
+      if (name === 'Fail task') expect(screen.getByLabelText('Failure reason')).toHaveValue('Build failed');
+      await click(action);
+      await waitFor(() => expect(changeTask).toHaveBeenCalledTimes(2));
+      const request = changeTask.mock.calls[0]![0];
+      expect(request.idempotencyKey).toBeTruthy();
+      expect(request.action.value.epoch).toBe(7n);
+      expect(changeTask.mock.calls[1]![0]).toEqual(request);
+      if (name === 'Allow once')
+        await waitFor(() => expect(screen.getByLabelText(/independently verified/)).not.toBeChecked());
+    },
+  );
+
+  it('reloads a replaced lease after stale release and removes the previous holder controls', async () => {
+    const client = withThread(taskThread(held(), { canManageLease: true }));
+    client.changeTask.mockImplementationOnce(async () => {
+      client.getThread.mockResolvedValue(
+        taskThread(held({ lease: create(board.LeaseSchema, { epoch: 8n, holder: 'bob', expiresAtMs: future() }) })),
+      );
+      throw new Error('Current lease required');
+    });
+    renderInspector(client, open);
+    await click('Release task');
+    expect(await screen.findByText(/bob until/)).toHaveTextContent('epoch 8');
+    expect(client.changeTask.mock.calls[0]![0].action.value.epoch).toBe(7n);
+    expect(screen.queryByText('Release task')).not.toBeInTheDocument();
+    expect(screen.queryByText('Renew lease')).not.toBeInTheDocument();
+  });
+
+  const needed = 'tsk_01arz3ndektsv4rrffq69g5fav';
+  const another = 'tsk_01arz3ndektsv4rrffq69g5fa1';
+  it.each([
+    ['Change assignment', 'Assignee actor ID', 'assignment', 'new'],
+    ['Edit dependencies', 'Dependency task IDs', 'dependencies', another],
+  ])('skips unchanged %s, keeps rejected input and lets the editor cancel', async (button, label, kind, next) => {
+    const client = withThread(
+      taskThread({ assignee: 'bob', needs: [needed] }, { canAssign: true, canEditNeeds: true }),
+    );
+    client.changeTask.mockRejectedValueOnce(new Error('Change denied'));
+    renderInspector(client, open);
+    await click(button!);
+    await click('Save ' + kind);
+    expect(client.changeTask).not.toHaveBeenCalled();
+    await click(button!);
+    const input = screen.getByLabelText(label!);
+    await userEvent.clear(input);
+    await userEvent.type(input, next!);
+    await click('Save ' + kind);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Change denied');
+    expect(input).toHaveValue(next);
+    await click('Cancel ' + kind);
+    expect(screen.queryByLabelText(label!)).not.toBeInTheDocument();
+    expect(client.changeTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a blocking reason and confirms cancellation separately', async () => {
+    const client = withThread(taskThread({}, { canBlock: true, canCancel: true }));
+    renderInspector(client, open);
+    await click('Block task');
+    await click('Confirm block');
+    expect(client.changeTask).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByLabelText('Blocking reason'), 'Review');
+    await click('Confirm block');
+    expect(await screen.findByText('Task blocked.')).toBeVisible();
+    expect(client.changeTask.mock.calls[0]![0].action).toEqual({ case: 'block', value: { reason: 'Review' } });
+    await click('Cancel task');
+    expect(client.changeTask).toHaveBeenCalledTimes(1);
+    await click('Confirm cancellation');
+    expect(await screen.findByText('Task canceled.')).toBeVisible();
+    expect(client.changeTask.mock.calls[1]![0].action.case).toBe('cancel');
+  });
+
+  it('shows live run details only while the lease is active and displays the recorded decision', async () => {
+    const task = taskThread(held());
+    task.task!.liveRun = create(board.TaskLiveRunSchema, {
+      checkout: 'branch',
+      machine: 'builder',
+      agent: 'worker',
+      liveness: 'running',
+      diff: 'diff-ref',
+      result: 'result-ref',
+    });
+    task.task!.permission = create(board.TaskPermissionSchema, { responseCancelled: true, toolCall: 'edit' });
+    const { unmount } = renderInspector(withThread(task), open);
+    await screen.findByText('running');
+    for (const value of ['branch', 'builder', 'worker', 'diff-ref', 'result-ref', 'Canceled for edit'])
+      expect(screen.getByText(value)).toBeVisible();
+    unmount();
+    task.task!.lease!.expiresAtMs = 1n;
+    renderInspector(withThread(task), open);
+    expect(await screen.findByText('Recorded session only')).toBeVisible();
+    expect(screen.queryByText('diff-ref')).not.toBeInTheDocument();
+  });
+});
+
+it('retries a lost claim at the same duration and key and refreshes the lease', async () => {
+  const client = withThread(taskThread({}, { canClaim: true }));
+  client.changeTask.mockRejectedValueOnce(new Error('No receipt')).mockImplementationOnce(async () => {
+    client.getThread.mockResolvedValue(taskThread(held(), { canManageLease: true }));
+    return ok();
+  });
+  renderInspector(client, open);
+  await userEvent.click(await screen.findByText('Claim task'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No receipt');
+  await userEvent.click(screen.getByText('Claim task'));
+  expect(await screen.findByText('Release task')).toBeVisible();
+  expect(client.changeTask.mock.calls[0]![0].idempotencyKey).toBeTruthy();
+  expect(client.changeTask.mock.calls[1]![0]).toEqual(client.changeTask.mock.calls[0]![0]);
+});

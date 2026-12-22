@@ -52,6 +52,9 @@ function IssueRoute() {
           }
         }}
         onBack={() => void navigate({ to: '/boards/$boardId/issues', params: { boardId } })}
+        onDeleted={(number) =>
+          void navigate({ to: '/boards/$boardId/issues', params: { boardId }, search: { deleted: Number(number) } })
+        }
       />
     </IssueLocationGate>
   );

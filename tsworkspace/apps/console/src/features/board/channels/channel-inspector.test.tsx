@@ -12,6 +12,21 @@ const summary = (threadId: string, text: string, channel = 'general') =>
 beforeEach(() => localStorage.clear());
 
 describe('channel list', () => {
+  it('asks for notification permission only after opt-in and hides the offer after a decision', async () => {
+    const requestPermission = vi.fn().mockResolvedValue('granted');
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission });
+    try {
+      renderInspector(fakeClient());
+      const offer = await screen.findByRole('button', { name: 'Enable mention notifications' });
+      expect(requestPermission).not.toHaveBeenCalled();
+      await userEvent.click(offer);
+      expect(requestPermission).toHaveBeenCalledOnce();
+      await waitFor(() => expect(offer).not.toBeInTheDocument());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('lists channels and marks unread activity until the channel is read', async () => {
     const client = fakeClient();
     renderInspector(client);
@@ -214,6 +229,53 @@ describe('tasks', () => {
     expect(await screen.findByText('No tasks match.')).toBeInTheDocument();
   });
 
+  it('restores task filters and keeps the blocked task open when it leaves the ready list', async () => {
+    let publish!: () => void;
+    const update = new Promise<void>((resolve) => {
+      publish = resolve;
+    });
+    let blocked = false;
+    const client = fakeClient({
+      listTasks: vi.fn(async () => ({ tasks: blocked ? [] : [entry('t-1', 'Ship it', 'ready')] })),
+      getThread: async () =>
+        thread('t-1', [message('m', 'Ship it')], {
+          task: blocked ? { state: 'blocked', reason: 'Deployment hold' } : { state: 'ready' },
+        }),
+      tail: async function* () {
+        await update;
+        blocked = true;
+        yield create(board.EventSchema, { kind: 'task.blocked', threadId: 't-1' });
+      },
+    });
+    renderInspector(client, {
+      view: 'tasks',
+      thread: 't-1',
+      taskState: 'ready',
+      taskLabel: ['priority=high'],
+      taskChannel: 'general',
+      taskAssignee: 'bob',
+      taskOwner: 'alice',
+    });
+    const details = within(await screen.findByRole('region', { name: 'Task details' }));
+    expect(details.getByText('ready')).toBeVisible();
+    expect(screen.getByLabelText('Task labels')).toHaveValue('priority=high');
+    await waitFor(() => expect(screen.getAllByText('Ship it')).toHaveLength(2));
+    publish();
+    expect(await screen.findByText('No tasks match.')).toBeVisible();
+    expect(await details.findByText('Deployment hold')).toBeVisible();
+    expect(details.getByText('blocked')).toBeVisible();
+    expect(client.listTasks).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        state: 'ready',
+        channel: 'general',
+        label: ['priority=high'],
+        assignee: 'bob',
+        owner: 'alice',
+      }),
+      expect.anything(),
+    );
+  });
+
   it('opens a task thread', async () => {
     const client = fakeClient({
       listTasks: vi.fn(async (..._args: any[]) =>
@@ -227,6 +289,26 @@ describe('tasks', () => {
 });
 
 describe('posting', () => {
+  it('retains a refused task draft without opening a thread or posting a message', async () => {
+    const client = fakeClient({
+      writeMessage: vi.fn(),
+      changeTask: vi.fn().mockRejectedValue(new Error('Permission denied')),
+    });
+    const { changes } = renderInspector(client, { channel: 'general' });
+    const form = within(await screen.findByRole('form', { name: 'New message' }));
+    await userEvent.click(form.getByLabelText('Create as task'));
+    await userEvent.type(form.getByLabelText('Message'), 'Deploy');
+    await userEvent.type(form.getByLabelText('Task dependencies'), 'tsk_01arz3ndektsv4rrffq69g5fav');
+    await userEvent.click(form.getByText('Post message'));
+    expect(await form.findByRole('alert')).toHaveTextContent('Permission denied');
+    expect(form.getByLabelText('Create as task')).toBeChecked();
+    expect(form.getByLabelText('Message')).toHaveValue('Deploy');
+    expect(form.getByLabelText('Task dependencies')).toHaveValue('tsk_01arz3ndektsv4rrffq69g5fav');
+    expect(form.getByLabelText('Channel')).toHaveValue('general');
+    expect(changes).toHaveLength(0);
+    expect(client.writeMessage).not.toHaveBeenCalled();
+  });
+
   it('posts a message with labels and opens the new thread', async () => {
     const writeMessage = vi.fn(async (..._args: any[]) =>
       create(board.WriteResponseSchema, { threadId: 't-new', messageId: 'm-new' }),
@@ -372,6 +454,21 @@ describe('schedules', () => {
     expect(await screen.findByText('Schedule canceled.')).toBeInTheDocument();
   });
 
+  it('refreshes schedule status and delivery details and withdraws cancellation after revocation', async () => {
+    const listSchedules = vi
+      .fn()
+      .mockResolvedValueOnce({ schedules: [schedule('s-1', board.Schedule_State.PENDING, 'Stand-up')] })
+      .mockResolvedValue({ schedules: [schedule('s-1', board.Schedule_State.ACCESS_REVOKED, 'Stand-up')] });
+    renderInspector(fakeClient({ listSchedules }));
+    const panel = within(await screen.findByRole('region', { name: 'Scheduled messages' }));
+    expect(await panel.findByText('Pending')).toBeVisible();
+    expect(panel.getByText(/#general.*every 60 min.*1 of 4 delivered/)).toBeVisible();
+    expect(panel.getByRole('button', { name: 'Cancel schedule Stand-up' })).toBeEnabled();
+    await userEvent.click(panel.getByText('Refresh schedules'));
+    expect(await panel.findByText('Access revoked')).toBeVisible();
+    expect(panel.queryByRole('button', { name: /Cancel schedule/ })).toBeNull();
+  });
+
   it('shows the empty state', async () => {
     renderInspector(fakeClient());
     expect(await screen.findByText('No scheduled messages.')).toBeInTheDocument();
@@ -395,4 +492,115 @@ describe('live updates', () => {
     await waitFor(() => expect(tail).toHaveBeenCalledTimes(2), { timeout: 4000 });
     expect(tail.mock.calls[0]![0]).toMatchObject({ boardId: 'brd-1', filter: { includeBookkeeping: true } });
   });
+});
+
+it('retries task creation with the original draft and separates a saved task from a failed thread refresh', async () => {
+  const changeTask = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('No acknowledgement'))
+    .mockResolvedValue({ threadId: 'created' });
+  const client = fakeClient({ changeTask, getThread: vi.fn().mockRejectedValue(new Error('Refresh failed')) });
+  const { changes } = renderInspector(client, { channel: 'general' });
+  const form = within(await screen.findByRole('form', { name: 'New message' }));
+  await userEvent.click(form.getByLabelText('Create as task'));
+  expect(form.queryByLabelText('Post delivery')).not.toBeInTheDocument();
+  await userEvent.type(form.getByLabelText('Message'), 'Deploy');
+  await userEvent.type(form.getByLabelText('Assign task to'), 'bob');
+  await userEvent.type(form.getByLabelText('Post labels'), 'priority=high');
+  await userEvent.click(form.getByText('Post message'));
+  expect(await form.findByRole('alert')).toHaveTextContent('No acknowledgement');
+  expect(form.getByLabelText('Assign task to')).toHaveValue('bob');
+  expect(form.getByLabelText('Message')).toHaveValue('Deploy');
+  await userEvent.click(form.getByText('Post message'));
+  expect(await screen.findByText('Could not load the thread')).toBeVisible();
+  expect(screen.getByText('Task created.')).toBeVisible();
+  expect(changes.at(-1)).toMatchObject({ thread: 'created' });
+  const first = changeTask.mock.calls[0]![0];
+  expect(first.idempotencyKey).toBeTruthy();
+  expect(first.action.value.post.labels).toEqual({ priority: 'high' });
+  expect(changeTask.mock.calls[1]![0]).toEqual(first);
+  expect(form.getByLabelText('Message')).toHaveValue('');
+  expect(form.getByLabelText('Post labels')).toHaveValue('');
+});
+
+it('schedules a single channel post with labels instead of writing immediately', async () => {
+  const createSchedule = vi.fn().mockResolvedValue({});
+  const writeMessage = vi.fn();
+  renderInspector(fakeClient({ createSchedule, writeMessage }), { channel: 'general' });
+  await userEvent.type(await screen.findByLabelText('Message'), 'Deploy');
+  await userEvent.type(screen.getByLabelText('Post labels'), 'kind=release');
+  await userEvent.selectOptions(screen.getByLabelText('Post delivery'), 'once');
+  const local = '2099-02-03T12:00';
+  await userEvent.type(screen.getByLabelText('Send at'), local);
+  await userEvent.click(screen.getByText('Post message'));
+  expect(await screen.findByText('Message scheduled.')).toBeVisible();
+  const spec = createSchedule.mock.calls[0]![0].spec;
+  expect(spec).toMatchObject({
+    target: { case: 'channel', value: 'general' },
+    firstAtMs: BigInt(new Date(local).getTime()),
+    labels: { kind: 'release' },
+  });
+  expect(spec.everyMs).toBeUndefined();
+  expect(writeMessage).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Post labels')).toHaveValue('');
+});
+
+it('restores a scoped activity search, refreshes matching history and leaves the focused reply intact', async () => {
+  let publish!: () => void;
+  const change = new Promise<void>((resolve) => {
+    publish = resolve;
+  });
+  let current = message('m', 'Rollout');
+  const client = fakeClient({
+    getThread: async () => thread('t', [current]),
+    readEvents: vi.fn(async () => ({
+      events: current.labels.stage
+        ? []
+        : [create(board.EventSchema, { kind: 'message.posted', channel: 'general', threadId: 't', message: current })],
+    })),
+    tail: async function* () {
+      await change;
+      current = message('m', 'Updated', {
+        labels: { stage: 'done' },
+        reactions: [{ emoji: 'heart', count: 2, viewerReacted: false }],
+      });
+      yield create(board.EventSchema, { kind: 'reaction.added', threadId: 't' });
+    },
+  });
+  renderInspector(client, {
+    view: 'activity',
+    channel: 'general',
+    channelOnly: true,
+    text: 'rollout',
+    label: ['state=ready|shipping', 'kind'],
+    thread: 't',
+  });
+  expect(await screen.findByLabelText('Filter by labels')).toHaveValue('state=ready|shipping\nkind');
+  await waitFor(() => expect(screen.getAllByText('Rollout')).toHaveLength(2));
+  expect(client.readEvents.mock.calls[0]![0]).toMatchObject({
+    filter: { channel: 'general' },
+    messageFilter: { text: 'rollout', label: ['state=ready|shipping', 'kind'] },
+  });
+  const reply = within(await screen.findByRole('form', { name: 'Reply' })).getByLabelText('Reply');
+  await userEvent.type(reply, 'Draft');
+  publish();
+  expect(await screen.findByText('Updated')).toBeVisible();
+  expect(await screen.findByText('No matching activity.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'heart 2' })).toHaveAttribute('aria-pressed', 'false');
+  expect(reply).toHaveFocus();
+  expect(reply).toHaveValue('Draft');
+});
+
+it('remembers a read channel on return while a different viewer still sees unread activity', async () => {
+  const client = fakeClient();
+  const first = renderInspector(client, { channel: 'general' });
+  await screen.findByText('Ops board');
+  await waitFor(() => expect(screen.getByText('general')).not.toHaveAttribute('aria-description'));
+  first.unmount();
+  const next = renderInspector(client);
+  await screen.findByText('Ops board');
+  await waitFor(() => expect(screen.getByText('general')).not.toHaveAttribute('aria-description'));
+  next.unmount();
+  renderInspector(fakeClient({ getBoard: async () => boardInfo({ viewerActor: 'bob' }) }));
+  expect(await screen.findByText('general')).toHaveAttribute('aria-description', 'Unread activity');
 });

@@ -38,6 +38,7 @@ import {
   useDefinitionsQuery,
   useIssueQuery,
   useMetadataQuery,
+  useWorkerTaskQuery,
   useWorkflowQuery,
 } from './queries';
 
@@ -73,8 +74,15 @@ function changedFields(before: FieldValues, after: FieldValues) {
 
 const sameField = (a: board.IssueField, b: board.IssueField) => JSON.stringify(a.value) === JSON.stringify(b.value);
 
+const sameValues = (a: EditValues, b: EditValues) =>
+  JSON.stringify(a, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value)) ===
+  JSON.stringify(b, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value));
+
 function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   const update = useUpdateIssue(boardId);
+  // The values the form last started from, and the newest issue revision to save against.
+  const base = useRef(valuesOf(issue));
+  const latest = useRef(issue);
   const definitions = useDefinitionsQuery(boardId, issue.channel);
   const metadata = useMetadataQuery(boardId);
   const tenant = tenantDefinitions(definitions.data ?? []);
@@ -83,9 +91,10 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   const form = useForm({
     defaultValues: valuesOf(issue),
     onSubmit: ({ value }) => {
-      const base = valuesOf(issue);
-      const board_ = changedFields(base.fields, value.fields);
-      const shared = changedFields(base.tenantFields, value.tenantFields);
+      const issue = latest.current;
+      const before = valuesOf(issue);
+      const board_ = changedFields(before.fields, value.fields);
+      const shared = changedFields(before.tenantFields, value.tenantFields);
       setSaved(false);
       update.mutate(
         {
@@ -108,15 +117,24 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
           },
         },
         {
-          onSuccess: (updated) => {
+          onSuccess: () => {
             if (form.state.values !== value) return;
-            form.reset(valuesOf(updated));
+            // The saved values become the new baseline, so the refetched issue replaces them.
+            base.current = value;
+            form.reset(value);
             setSaved(true);
           },
         },
       );
     },
   });
+  // A newer revision, such as a status change, refreshes an untouched form but keeps unsaved edits.
+  useEffect(() => {
+    latest.current = issue;
+    const next = valuesOf(issue);
+    if (sameValues(form.state.values, base.current)) form.reset(next);
+    base.current = next;
+  }, [form, issue]);
   return (
     <form
       aria-label="Edit issue"
@@ -344,6 +362,7 @@ function Attachments({ boardId, issue }: { boardId: string; issue: board.Issue }
 function Worker({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   const client = useBoardClient();
   const invalidate = useInvalidateIssues(boardId);
+  const task = useWorkerTaskQuery(boardId, issue.threadId);
   const enqueue = useMutation({
     mutationFn: () => client.enqueueIssue({ boardId, issueId: issue.id, idempotencyKey: `enqueue-web-${issue.id}` }),
     onSuccess: () => invalidate(),
@@ -351,15 +370,24 @@ function Worker({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   return (
     <section aria-label="Worker task" className="flex flex-col gap-1.5">
       <h2 className="text-sm font-semibold">Worker task</h2>
-      <Button
-        type="button"
-        variant="outline"
-        className="w-fit"
-        disabled={enqueue.isPending || enqueue.isSuccess}
-        onClick={() => enqueue.mutate()}
-      >
-        Add to worker queue
-      </Button>
+      {task.error ? <FaultAlert error={task.error} /> : null}
+      {task.isSuccess ? (
+        <p aria-label="Worker state" className="text-[13px]">
+          {task.data?.state || 'Available for manual planning'}
+        </p>
+      ) : null}
+      {/* An issue already linked to a task cannot be queued again. */}
+      {task.isSuccess && !task.data ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="w-fit"
+          disabled={enqueue.isPending || enqueue.isSuccess}
+          onClick={() => enqueue.mutate()}
+        >
+          Add to worker queue
+        </Button>
+      ) : null}
       {enqueue.isSuccess ? (
         <p role="status" className="text-[13px]">
           Queued for a worker.
@@ -415,6 +443,7 @@ export function IssueDetail({
   onOpenIssue,
   onOpenSlice,
   onBack,
+  onDeleted = onBack,
 }: {
   boardId: string;
   issueId: string;
@@ -422,6 +451,8 @@ export function IssueDetail({
   onOpenIssue: (boardId: string, issueId: string) => void;
   onOpenSlice?: (slice: RelatedSlice, issueId: string) => void;
   onBack: () => void;
+  /** Leaves the deleted issue; it receives the issue number to announce. */
+  onDeleted?: (number: bigint) => void;
 }) {
   const issue = useIssueQuery(boardId, issueId);
   const workflow = useWorkflowQuery(boardId);
@@ -490,7 +521,7 @@ export function IssueDetail({
             <CloneSection boardId={boardId} issue={data} steps={steps} onOpenIssue={onOpenIssue} />
           ) : null}
           {isOpen(data) ? <TransferSection boardId={boardId} issue={data} onOpenIssue={onOpenIssue} /> : null}
-          <DeleteSection boardId={boardId} issue={data} onDeleted={onBack} />
+          <DeleteSection boardId={boardId} issue={data} onDeleted={() => onDeleted(data.number)} />
         </aside>
       </div>
       <DuplicateDialog

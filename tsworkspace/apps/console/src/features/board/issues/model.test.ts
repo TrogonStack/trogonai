@@ -1,7 +1,7 @@
 import { board } from '@trogonai/proto';
 import { describe, expect, it } from 'vitest';
 
-import { multiField } from './model';
+import { multiField, validDate } from './model';
 import { groupLanes, optionsOf, presentationOf, searchText, sortOf, withSort } from './model';
 import { issue } from './test-support';
 
@@ -82,4 +82,22 @@ describe('presentation', () => {
     expect(optionsOf(presentationOf(options))).toEqual(options);
     expect(optionsOf(undefined).showLabels).toBe(true);
   });
+});
+
+it('groups issues by type with untyped issues last', () => {
+  const lanes = groupLanes([issue(1n, 'Unsorted'), issue(2n, 'Crash', { issueType: 'Bug' })], { kind: 'issueType' });
+  expect(lanes.map((lane) => lane.issues.map((item) => item.title))).toEqual([['Crash'], ['Unsorted']]);
+});
+
+describe('validDate', () => {
+  it.each(['2026-12-31', '2024-02-29', '0001-01-01'])('accepts the calendar day %s', (text) => {
+    expect(validDate(text)).toBe(true);
+  });
+
+  it.each(['2026-13-40', '2026-02-29', '2026-04-31', '2026-00-10', '2026-1-01', '2026-12-31T00:00', 'next week'])(
+    'rejects %s',
+    (text) => {
+      expect(validDate(text)).toBe(false);
+    },
+  );
 });
