@@ -56,12 +56,16 @@ const ghost=cp.spawn(process.execPath,['--input-type=module','-e',__GHOST_CODE__
 ghost.unref();
 "#;
 
+/// A fully escaped descendant: its own session, an emptied environment (so it carries neither the execution
+/// marker nor any family environment), and no parent left in the family except the command that adopted it.
+/// It re-records its pin whenever its parent changes, so the control can wait for the adoption itself; the
+/// test compares its pinned identity (PID and start time), not the parent it reports.
 const GHOST: &str = r#"
-let origin=null,recorded=false;const began=Date.now();
+let seen=null;
 setInterval(()=>{
   const now=identity(process.pid);
-  if(!recorded&&(now.ppid!==(origin??(origin=now.ppid))||Date.now()-began>50)){
-    recorded=true;
+  if(seen!==now.ppid){
+    seen=now.ppid;
     fs.writeFileSync('/tmp/custodian-ghost.json.tmp',JSON.stringify(now));
     fs.renameSync('/tmp/custodian-ghost.json.tmp','/tmp/custodian-ghost.json');
   }
