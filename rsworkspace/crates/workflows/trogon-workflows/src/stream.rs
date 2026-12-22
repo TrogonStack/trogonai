@@ -9,6 +9,9 @@ use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, HEADER_CLAIM_CHECK, Nat
 
 use crate::activation::{Connector, Event};
 
+#[cfg(test)]
+mod tests;
+
 pub struct Subscription<'a> {
     pub stream: &'a str,
     pub consumer: &'a str,
@@ -61,18 +64,15 @@ pub async fn consume(
             Some((id, headers)) => {
                 let mut body = message.payload.clone();
                 if headers.get(HEADER_CLAIM_CHECK).is_some() {
-                    ensure!(is_claim(headers) && body.is_empty(), "invalid claim check");
-                    let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
-                    body = resolver.resolve(Some(headers), body).await?;
-                }
-                match connector.decode(id, headers, &body) {
-                    Ok(Some(event)) => {
-                        ensure!(event.id == id, "connector changed the delivery ID");
-                        handle(event)?;
-                        AckKind::Ack
+                    if !is_claim(headers) || !body.is_empty() {
+                        terminal_claim_error(&mut std::io::stderr(), id)
+                    } else {
+                        let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
+                        body = resolver.resolve(Some(headers), body).await?;
+                        decode_delivery(connector, id, headers, &body, &mut handle)?
                     }
-                    Ok(None) => AckKind::Ack,
-                    Err(error) => terminal_decode_error(&mut std::io::stderr(), id, &error),
+                } else {
+                    decode_delivery(connector, id, headers, &body, &mut handle)?
                 }
             }
             None => AckKind::Term,
@@ -95,29 +95,34 @@ fn delivery_headers(headers: Option<&async_nats::HeaderMap>) -> Option<(&str, &a
     (ids.next().is_none() && !id.trim().is_empty() && id != "unknown").then_some((id, headers))
 }
 
-fn report_decode_error(output: &mut impl Write, id: &str, error: &dyn std::fmt::Display) -> std::io::Result<()> {
-    writeln!(output, "terminating invalid workflow delivery {id}: {error}")
+fn decode_delivery(
+    connector: &dyn Connector,
+    id: &str,
+    headers: &async_nats::HeaderMap,
+    body: &[u8],
+    handle: &mut impl FnMut(Event) -> Result<()>,
+) -> Result<AckKind> {
+    match connector.decode(id, headers, body) {
+        Ok(Some(event)) => {
+            ensure!(event.id == id, "connector changed the delivery ID");
+            handle(event)?;
+            Ok(AckKind::Ack)
+        }
+        Ok(None) => Ok(AckKind::Ack),
+        Err(_) => Ok(terminal_decode_error(&mut std::io::stderr(), id)),
+    }
 }
 
-fn terminal_decode_error(output: &mut impl Write, id: &str, error: &dyn std::fmt::Display) -> AckKind {
-    let _ = report_decode_error(output, id, error);
+fn terminal_claim_error(output: &mut impl Write, id: &str) -> AckKind {
+    report_rejection(output, id, "malformed claim check");
     AckKind::Term
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{AckKind, terminal_decode_error};
+fn terminal_decode_error(output: &mut impl Write, id: &str) -> AckKind {
+    report_rejection(output, id, "connector rejected delivery");
+    AckKind::Term
+}
 
-    #[test]
-    fn reports_permanently_rejected_delivery_without_payload() {
-        let mut output = Vec::new();
-        assert!(matches!(
-            terminal_decode_error(&mut output, "delivery-1", &"missing repository name"),
-            AckKind::Term
-        ));
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "terminating invalid workflow delivery delivery-1: missing repository name\n"
-        );
-    }
+fn report_rejection(output: &mut impl Write, id: &str, reason: &str) {
+    let _ = writeln!(output, "terminating invalid workflow delivery {id}: {reason}");
 }
