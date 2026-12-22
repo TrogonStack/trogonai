@@ -113,7 +113,7 @@ describe('IssuesBoard', () => {
     expect(updateIssue).not.toHaveBeenCalled();
   });
 
-  it('shows plain columns when the saved swimlane field is gone', async () => {
+  it('shows plain columns when a deleted field leaves only name-keyed values', async () => {
     const view = create(board.IssueViewSchema, {
       viewId: 'v1',
       name: 'Grouped by gone field',
@@ -121,9 +121,12 @@ describe('IssuesBoard', () => {
       layout: 'board',
       presentation: { multiSelectSwimlane: { field: { case: 'boardFieldId', value: 'field-gone' } } },
     });
+    const stored = issue(1n, 'Fix login', {
+      fields: { Areas: { value: { case: 'multiSelect', value: { values: ['ui'] } } } },
+    });
     renderWithClient(
       <IssuesBoard boardId="brd" onOpenIssue={open} />,
-      client({ listIssueViews: vi.fn(async () => create(board.IssueViewsSchema, { views: [view] })) }),
+      client({ listIssueViews: vi.fn(async () => create(board.IssueViewsSchema, { views: [view] })) }, [stored]),
     );
     await screen.findByText('Fix login');
     await userEvent.click(screen.getByRole('button', { name: 'Grouped by gone field' }));
