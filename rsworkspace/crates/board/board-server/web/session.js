@@ -27,6 +27,9 @@ function controls() {
     signIn: document.querySelector("#signIn"),
     signOut: document.querySelector("#signOut"),
     tokenField: document.querySelector("#tokenField"),
+    connect: document.querySelector("#connect"),
+    workspace: document.querySelector("#workspace"),
+    unavailable: document.querySelector("#browserUnavailable"),
   };
 }
 
@@ -41,7 +44,16 @@ function enableTokenMode() {
 
 function disableBrowserAccess() {
   signInEnabled = false;
+  showBrowserAccessOff();
+}
+
+/** Replaces every control that needs a session with one message, since none of them could work. */
+function showBrowserAccessOff() {
   showUnavailable(signInRequired);
+  const {connect, workspace, unavailable} = controls();
+  if (connect) connect.hidden = true;
+  if (workspace) workspace.hidden = true;
+  if (unavailable) unavailable.hidden = false;
 }
 
 /** Moves a pasted token out of the form into memory. False when token mode needs one and none was given. */
@@ -156,7 +168,7 @@ export async function sessionFetch(path, init = {}) {
   // Token mode with the token still sitting in the form because the lookup had not answered when it was submitted.
   if (tokenEntry && !token && controls().tokenField?.querySelector("input")?.value) adoptToken();
   // No sign-in and no token field: nothing could authenticate this request, so it never leaves the page.
-  if (!signInEnabled && !tokenEntry) { showUnavailable(signInRequired); return signedOutResponse(signInRequired + "."); }
+  if (!signInEnabled && !tokenEntry) { showBrowserAccessOff(); return signedOutResponse(signInRequired + "."); }
   const headers = {...init.headers};
   if (token) headers.Authorization = "Bearer " + token;
   else if (sessionTag) headers["Board-Session"] = sessionTag;
