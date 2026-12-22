@@ -123,19 +123,24 @@ pub(crate) fn pinned_identity(pid: u32, start_time: u64) -> i32 {
     }
 }
 
-/// `--retire-family <signal> <marker> [pid:start ...]`: retires the exact family — the pinned tokens, every
-/// process carrying the exact `<marker>` environment entry, and every descendant of those — with SIGSTOP
-/// freeze rounds and SIGKILL passes until none remains. Prints each survivor as `PID START` on stdout, and
-/// exits 0 when the census converged over a pinned family or signaled at least one process (so a family the
-/// guest already killed still proves absence), 1 only when nothing was pinned and nothing matched, and 3
-/// when a live member could not be signaled or the census did not converge.
-pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32 {
+/// `--retire-family <signal> <marker> <root-start> [pid:start ...]`: retires the exact family — the pinned
+/// tokens, every process carrying the exact `<marker>` environment entry, and every descendant of those —
+/// with SIGSTOP freeze rounds and SIGKILL passes until none remains. `root-start` is the root command's
+/// start time: a process that predates it can never be a family member, so a hidden environment on such a
+/// process is a pre-launch sidecar rather than a member the census must prove. Prints each survivor as
+/// `PID START` on stdout, and exits 0 when the census converged over a pinned family or signaled at least
+/// one process (so a family the guest already killed still proves absence), 1 only when nothing was pinned
+/// and nothing matched, 5 when the visible family was retired but a process the launch could have created
+/// hides its environment so absence cannot be proven, and 3 when a live member could not be signaled or the
+/// census did not converge.
+pub(crate) fn retire_family(signal: i32, marker: &str, root_start: u64, tokens: &[String]) -> i32 {
     if hide_report().is_err() || signal != libc::SIGKILL {
         return 64;
     }
     if marker.is_empty()
         || marker.len() > RETIRE_MAX_MARKER_BYTES
         || marker.contains('\0')
+        || root_start == 0
         || tokens.len() > RETIRE_MAX_TOKENS
     {
         return 64;
@@ -159,9 +164,13 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
 
     // SIGSTOP the family until the census stops growing, so no member can fork between the walk and the kill.
     let mut converged = false;
+    let mut unprovable = false;
     for _ in 0..RETIRE_MAX_ROUNDS {
-        let family = match find_family(&known, marker.as_bytes(), self_pid) {
-            Ok(family) => family,
+        let family = match find_family(&known, marker.as_bytes(), self_pid, root_start) {
+            Ok((family, hidden)) => {
+                unprovable |= hidden;
+                family
+            }
             Err(()) => {
                 resume(&stopped);
                 return finish(3, &[]);
@@ -180,8 +189,11 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
                 }
             }
         }
-        let next = match find_family(&known, marker.as_bytes(), self_pid) {
-            Ok(family) => family,
+        let next = match find_family(&known, marker.as_bytes(), self_pid, root_start) {
+            Ok((family, hidden)) => {
+                unprovable |= hidden;
+                family
+            }
             Err(()) => {
                 resume(&stopped);
                 return finish(3, &[]);
@@ -204,8 +216,11 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
     let mut alive: Vec<Token> = Vec::new();
     let mut converged = false;
     for _ in 0..RETIRE_MAX_PASSES {
-        let family = match find_family(&known, marker.as_bytes(), self_pid) {
-            Ok(family) => family,
+        let family = match find_family(&known, marker.as_bytes(), self_pid, root_start) {
+            Ok((family, hidden)) => {
+                unprovable |= hidden;
+                family
+            }
             Err(()) => {
                 failed = true;
                 break;
@@ -264,8 +279,18 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
     }
     // A converged census that covered a pinned family proves absence even when the guest, not this scan,
     // killed every member: only a census with nothing pinned and nothing matched reports `1` (nothing
-    // matched).
-    finish(if found || !tokens.is_empty() { 0 } else { 1 }, &[])
+    // matched). A hidden environment on a process the launch could have created leaves the family
+    // unprovable: the visible family is retired, and `5` keeps the holder from settling on it.
+    finish(
+        if unprovable {
+            5
+        } else if found || !tokens.is_empty() {
+            0
+        } else {
+            1
+        },
+        &[],
+    )
 }
 
 fn resume(stopped: &[Token]) {
@@ -331,20 +356,44 @@ fn finish(code: i32, survivors: &[Token]) -> i32 {
     code
 }
 
-/// The family the marker and the pinned tokens name, including every descendant of those processes.
-fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<BTreeSet<Token>, ()> {
-    find_family_with(read_stat, known, marker, self_pid)
+/// Reads one process's environment, absent when the process ended and unproven when it cannot be
+/// read — a non-dumpable process hides its environment from a reader without the ptrace privilege.
+fn read_environ(pid: u32) -> Result<Vec<u8>, StatError> {
+    match std::fs::read(format!("/proc/{pid}/environ")) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(StatError::Absent),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Err(StatError::Absent),
+        Err(_) => Err(StatError::Unproven),
+    }
 }
 
-/// [`find_family`] with the stat reader injectable, so the census's fail-closed handling of an
-/// unreadable stat is provable without arranging an unreadable `/proc` entry.
-fn find_family_with(
-    read: impl Fn(u32) -> Result<Stat, StatError>,
+/// The family the marker and the pinned tokens name, including every descendant of those processes.
+/// `root_start` is the root command's start time: a process that predates it can never be a family
+/// member, so hidden environments on such processes are sidecars, not members.
+fn find_family(
     known: &BTreeSet<Token>,
     marker: &[u8],
     self_pid: u32,
-) -> Result<BTreeSet<Token>, ()> {
+    root_start: u64,
+) -> Result<(BTreeSet<Token>, bool), ()> {
+    find_family_with(read_stat, read_environ, known, marker, self_pid, root_start)
+}
+
+/// [`find_family`] with the stat and environment readers injectable, so the census's fail-closed
+/// handling of an unreadable stat or environment, and its marker-to-identity binding, are provable
+/// without arranging an unreadable `/proc` entry or a PID reuse.
+fn find_family_with(
+    read: impl Fn(u32) -> Result<Stat, StatError>,
+    environ: impl Fn(u32) -> Result<Vec<u8>, StatError>,
+    known: &BTreeSet<Token>,
+    marker: &[u8],
+    self_pid: u32,
+    root_start: u64,
+) -> Result<(BTreeSet<Token>, bool), ()> {
     let mut family: BTreeSet<Token> = BTreeSet::new();
+    // Whether a process the launch could have created hid its environment: the family cannot be
+    // proven absent over a view that hides it, though everything visible is still retired.
+    let mut unprovable = false;
     for token in known {
         if token.pid == self_pid {
             continue;
@@ -367,23 +416,45 @@ fn find_family_with(
         if pid <= 1 || pid == self_pid {
             continue;
         }
-        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
-            continue;
+        let identity = match read(pid) {
+            Ok(stat) => stat,
+            Err(StatError::Absent) => continue,
+            Err(StatError::Unproven) => return Err(()),
         };
-        if !environ.split(|byte| *byte == 0).any(|entry| entry == marker) {
+        // A kernel thread or an ended process holds no marker environment.
+        if identity.start_time == 0 || !live(&identity) {
+            continue;
+        }
+        let environment = match environ(pid) {
+            Ok(environment) => environment,
+            Err(StatError::Absent) => continue,
+            // A hidden environment on a process that predates the root command belongs to a sidecar
+            // the launch cannot have created: it can never be a family member, so it is skipped.
+            Err(StatError::Unproven) if identity.start_time < root_start => continue,
+            // A hidden environment on a process the launch could have created could belong to a
+            // marked family member: the family cannot be proven absent over a view that hides it.
+            // Everything visible is still retired; the census reports the family unprovable.
+            Err(StatError::Unproven) => {
+                unprovable = true;
+                continue;
+            }
+        };
+        if !environment.split(|byte| *byte == 0).any(|entry| entry == marker) {
             continue;
         }
         match read(pid) {
-            Ok(stat) if live(&stat) && stat.start_time > 0 => {
+            Ok(stat) if stat.start_time == identity.start_time && live(&stat) => {
                 family.insert(Token {
                     pid,
                     start_time: stat.start_time,
                 });
             }
-            // A marked process whose stat cannot be read is not absent: the census cannot prove
-            // anything about it, so it fails closed instead of omitting the member.
-            Err(StatError::Unproven) => return Err(()),
-            _ => {}
+            Ok(stat) if stat.start_time == identity.start_time => {}
+            Err(StatError::Absent) => {}
+            // The identity changed between the marker read and the pin — the PID was reused inside
+            // the discovery window — or the stat cannot be read: the census cannot bind the marker
+            // to a process and certifies nothing here.
+            _ => return Err(()),
         }
     }
     for _ in 0..RETIRE_MAX_ROUNDS {
@@ -431,7 +502,7 @@ fn find_family_with(
             break;
         }
     }
-    Ok(family)
+    Ok((family, unprovable))
 }
 
 #[cfg(test)]

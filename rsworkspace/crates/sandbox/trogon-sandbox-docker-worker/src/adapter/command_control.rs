@@ -671,6 +671,14 @@ impl DockerWorkerProvider {
                         }
                         None
                     }
+                    SignalScan::RetiredUnprovable => {
+                        // The shell scan never produces this — only the sealed retirement census
+                        // does — so reaching it here is an anomaly the caller must treat as
+                        // uncertainty rather than a delivered signal.
+                        return SignalOutcome::Uncertain(
+                            "the sealed retirement census reported an unprovable family".into(),
+                        );
+                    }
                     SignalScan::Unconfirmed { message, survivors } => {
                         // A failed parse proves nothing about the tracked family; keep
                         // it as is. A scan that named survivors still updates them.

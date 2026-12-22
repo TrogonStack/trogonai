@@ -51,7 +51,17 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
             read_stat(pid)
         }
     };
-    assert!(find_family_with(unreadable_pin, &known, b"NEVER=matched", std::process::id()).is_err());
+    assert!(
+        find_family_with(
+            unreadable_pin,
+            read_environ,
+            &known,
+            b"NEVER=matched",
+            std::process::id(),
+            1
+        )
+        .is_err()
+    );
 
     // A marked process whose stat is unreadable is not absent: this process's own exec environment
     // carries the marker, and the injected reader refuses its stat.
@@ -64,7 +74,17 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
             read_stat(pid)
         }
     };
-    assert!(find_family_with(unreadable_marked, &BTreeSet::new(), marker.as_bytes(), 1).is_err());
+    assert!(
+        find_family_with(
+            unreadable_marked,
+            read_environ,
+            &BTreeSet::new(),
+            marker.as_bytes(),
+            1,
+            1
+        )
+        .is_err()
+    );
 
     // A process in the descendant discovery whose stat is unreadable could be a live descendant:
     // the census cannot prove anything about it.
@@ -80,7 +100,123 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
             read_stat(pid)
         }
     };
-    assert!(find_family_with(unreadable_child, &BTreeSet::new(), b"NEVER=matched", std::process::id()).is_err());
+    assert!(
+        find_family_with(
+            unreadable_child,
+            read_environ,
+            &BTreeSet::new(),
+            b"NEVER=matched",
+            std::process::id(),
+            1
+        )
+        .is_err()
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A marker match binds to the process whose identity the census read: a PID reused inside the
+/// discovery window can never stand in for the marked process, and a hidden environment on a process
+/// that predates the root command is a pre-launch sidecar rather than a member.
+#[test]
+#[expect(
+    clippy::expect_used,
+    reason = "A failed native fixture or contract assertion must terminate the test immediately"
+)]
+fn a_marker_match_binds_to_the_identity_the_census_read() {
+    let marker = b"UNIT=marked";
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .env("UNIT", "marked")
+        .spawn()
+        .expect("sleep fixture");
+    let child_pid = child.id();
+    let child_start = read_stat(child_pid).expect("child stat").start_time;
+    // A consistent marker match pins the marked process's exact identity.
+    let consistent = move |pid: u32| {
+        if pid == child_pid {
+            Ok(Stat {
+                state: b'S',
+                parent: 1,
+                start_time: child_start,
+            })
+        } else {
+            read_stat(pid)
+        }
+    };
+    let marked_environment = move |pid: u32| {
+        if pid == child_pid {
+            Ok(b"PATH=/bin\0UNIT=marked\0".to_vec())
+        } else {
+            read_environ(pid)
+        }
+    };
+    let (family, hidden) = find_family_with(consistent, marked_environment, &BTreeSet::new(), marker, 1, u64::MAX)
+        .expect("a consistent marker match is a family member");
+    assert!(!hidden, "a readable environment proves nothing hidden");
+    assert!(family.contains(&Token::parse(&format!("{child_pid}:{child_start}")).expect("token")));
+
+    // The identity changed between the marker read and the pin — the PID was reused inside the
+    // discovery window — so the census certifies nothing.
+    let reads = std::cell::Cell::new(0);
+    let reused = move |pid: u32| {
+        if pid == child_pid {
+            reads.set(reads.get() + 1);
+            Ok(Stat {
+                state: b'S',
+                parent: 1,
+                start_time: if reads.get() == 1 { child_start } else { child_start + 1 },
+            })
+        } else {
+            read_stat(pid)
+        }
+    };
+    assert!(find_family_with(reused, marked_environment, &BTreeSet::new(), marker, 1, u64::MAX).is_err());
+
+    // A hidden environment on a process that predates the root command is a pre-launch sidecar:
+    // the census skips it. The same hidden environment on a process the launch could have created
+    // fails closed.
+    // Every other environment is empty and readable, so only the child's hidden environment can
+    // make the family unprovable and concurrent test processes cannot interfere.
+    let hidden_environment = move |pid: u32| {
+        if pid == child_pid {
+            Err(StatError::Unproven)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let early_sidecar = move |pid: u32| {
+        if pid == child_pid {
+            Ok(Stat {
+                state: b'S',
+                parent: 1,
+                start_time: 50,
+            })
+        } else {
+            read_stat(pid)
+        }
+    };
+    let late_process = move |pid: u32| {
+        if pid == child_pid {
+            Ok(Stat {
+                state: b'S',
+                parent: 1,
+                start_time: 500,
+            })
+        } else {
+            read_stat(pid)
+        }
+    };
+    // The root command started at 100: a hidden process from before it is a sidecar, and the family
+    // stays provable.
+    let (family, hidden) = find_family_with(early_sidecar, hidden_environment, &BTreeSet::new(), marker, 1, 100)
+        .expect("a pre-root sidecar never makes the family unprovable");
+    assert!(!hidden && family.is_empty());
+    // The same hidden environment on a process the launch could have created leaves the family
+    // unprovable: the census retires what it can see but reports it cannot prove absence.
+    let (family, hidden) = find_family_with(late_process, hidden_environment, &BTreeSet::new(), marker, 1, 100)
+        .expect("a hidden environment is retired around, not a census failure");
+    assert!(hidden && family.is_empty());
     let _ = child.kill();
     let _ = child.wait();
 }

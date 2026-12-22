@@ -22,15 +22,16 @@ pub(crate) fn run(family_limit: usize) -> i32 {
             return 78;
         }
     }
-    if let [flag, signal, marker, tokens @ ..] = arguments.as_slice()
+    if let [flag, signal, marker, root_start, tokens @ ..] = arguments.as_slice()
         && flag == "--retire-family"
         && let Ok(signal) = signal.parse::<i32>()
+        && let Ok(root_start) = root_start.parse::<u64>()
     {
         #[cfg(target_os = "linux")]
-        return crate::retirement::retire_family(signal, marker, tokens);
+        return crate::retirement::retire_family(signal, marker, root_start, tokens);
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (signal, marker, tokens);
+            let _ = (signal, marker, root_start, tokens);
             return 78;
         }
     }

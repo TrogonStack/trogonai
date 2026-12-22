@@ -21,6 +21,10 @@ pub(super) enum SignalScan {
         survivors: Vec<FamilyMember>,
     },
     Nothing,
+    /// The sealed census retired every visible family member, but a process the launch could have
+    /// created hides its environment: absence cannot be proven, so a destroyed-custody takeover must
+    /// not settle on it. Only the sealed retirement census produces this; the shell scan never does.
+    RetiredUnprovable,
     Unconfirmed {
         message: String,
         survivors: Vec<FamilyMember>,
@@ -71,6 +75,7 @@ pub(super) fn classify_signal_scan(signal: UnixSignal, exit_code: i32, stdout: &
             survivors,
         },
         0 => SignalScan::Signaled { survivors },
+        5 if survivors.is_empty() => SignalScan::RetiredUnprovable,
         1 if survivors.is_empty() => SignalScan::Nothing,
         1 => SignalScan::Unconfirmed {
             message: format!(

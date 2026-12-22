@@ -522,10 +522,12 @@ fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows
         .spawn()
         .unwrap();
     let mut sentinel = Process::new("/bin/sleep").arg("30").spawn().unwrap();
-    let retired = run(&["--retire-family", "9", "TROGON_RETIRE_TEST=marked-1"]);
-    assert_eq!(
-        retired.status.code(),
-        Some(0),
+    let retired = run(&["--retire-family", "9", "TROGON_RETIRE_TEST=marked-1", "1"]);
+    // The other tests of this binary run the supervisor concurrently, and a running supervisor is
+    // non-dumpable, so the census may legitimately report the family unprovable (exit 5) even as it
+    // retired the marked process; only a failure to retire (3) or nothing-matched (1) breaks this.
+    assert!(
+        matches!(retired.status.code(), Some(0 | 5)),
         "retirement: {:?}",
         String::from_utf8_lossy(&retired.stderr)
     );
@@ -552,11 +554,11 @@ fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows
         "--retire-family",
         "9",
         "TROGON_RETIRE_TEST=never-present",
+        "1",
         &format!("{gone_pid}:{gone_start}"),
     ]);
-    assert_eq!(
-        retired_gone.status.code(),
-        Some(0),
+    assert!(
+        matches!(retired_gone.status.code(), Some(0 | 5)),
         "already-killed family: {:?}",
         String::from_utf8_lossy(&retired_gone.stderr)
     );
