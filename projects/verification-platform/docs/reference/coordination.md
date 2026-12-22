@@ -16,6 +16,7 @@ A project partition owns one tenant and project pair. Derive the authorized pair
 | `task/{task}` | `TaskOffered` | Contributor attempt, submission and check grants |
 | `check/{check}` | `CheckRequested` | One terminal verdict or interruption per verifier round |
 | `release/{release_id}` | `BuildRequested` or `RollbackRequested` | One candidate for one target and one decision to ship |
+| `route/{target}` | `RouteAuthorized` | [Signed permission and overlapping renewals](event-model/delivery.md#signed-scheduler-route) for one qualified Scheduler release and destination |
 | `deployment/{target_id}` | `DeploymentStarted` | Successive attempts to change the same host, routing and writer boundary |
 | `finding/{finding_id}` | `FindingRecorded` | Evidence, disposition, remediation scope and closure of one investigation |
 | `delivery/{operation}` | `DeliveryStarted` | One outstanding external attempt and its reconciliation |

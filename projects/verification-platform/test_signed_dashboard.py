@@ -10,6 +10,19 @@ import release
 
 
 class SignedDashboardTests(unittest.TestCase):
+    def test_shared_account_requires_tls_and_separate_file_inputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            both = {"NATS_URL": "tls://broker:4222,tls://peer:4222"}
+            for name in ("NATS_CREDS", "NATS_CA"):
+                (directory / name).touch()
+                both[name] = str(directory / name)
+            self.assertEqual(release.shared_account(dict(both, EXTRA="unused")), both)
+            for override in ({"NATS_TLS_DISABLED": "true"}, {"NATS_URL": "tls://user@broker:4222"},
+                             {"NATS_CREDS": ""}, {"NATS_CA": "relative"}, {"NATS_URL": ""}):
+                with self.assertRaises(SystemExit):
+                    release.shared_account({**both, **override})
+
     def test_operators_cannot_continue_from_a_replaced_project_or_refusal(self):
         view = {
             "mode": "operator", "project": "scheduler", "incarnation": "one",

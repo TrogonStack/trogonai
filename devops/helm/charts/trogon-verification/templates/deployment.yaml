@@ -1,0 +1,178 @@
+{{- $verification := .Values.verification -}}
+{{- $scheduler := .Values.scheduler -}}
+{{- $dashboard := .Values.dashboard -}}
+{{- $credentials := dict "verification" $verification.credentialsSecret "scheduler" $scheduler.credentialsSecret -}}
+{{- if $dashboard.enabled -}}
+{{- $_ := set $credentials "dashboard" $dashboard.credentialsSecret -}}
+{{- end -}}
+{{- $secrets := append (values $credentials) $verification.trustSecret -}}
+{{- if ne (len $secrets) (len (uniq $secrets)) -}}
+{{- fail "each NATS identity and the public trust bundle require distinct Secrets" -}}
+{{- end -}}
+{{- if or (hasPrefix "rehearsal-" $verification.project) (eq $verification.project "signed-test") -}}
+{{- fail "a test project cannot authorize the Scheduler" -}}
+{{- end -}}
+{{- $trust := list "issuer.sha256" "reviewer.pub" "verifier.pub" "builder.pub" "publisher.pub" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "trogon-verification.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: trogonai
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "trogon-verification.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "trogon-verification.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- if $dashboard.enabled }}
+        - name: dashboard
+          restartPolicy: Always
+          {{- include "trogon-verification.container" .Values | nindent 10 }}
+          command: ["/usr/local/bin/trogon-verification"]
+          args:
+            {{- include "trogon-verification.project" $verification | nindent 12 }}
+            - dashboard
+            - --port
+            - "9154"
+            - --runtime-directory
+            - /run/verified
+            - --scheduler-ready
+            - /run/scheduler/ready
+          env:
+            {{- include "trogon-verification.nats" $verification.natsUrl | nindent 12 }}
+          volumeMounts:
+            - name: dashboard-nats
+              mountPath: /etc/nats
+              readOnly: true
+            - name: verified
+              mountPath: /run/verified
+              readOnly: true
+            - name: scheduler-status
+              mountPath: /run/scheduler
+              readOnly: true
+          resources:
+            {{- toYaml $dashboard.resources | nindent 12 }}
+        {{- end }}
+        - name: verification
+          restartPolicy: Always
+          {{- include "trogon-verification.container" .Values | nindent 10 }}
+          # A restarted sidecar must write a fresh pin before passing its startup probe.
+          command: ["/bin/sh", "-ec", 'rm -f /run/verified/route.json && exec /usr/local/bin/trogon-verification "$@"', "--"]
+          args:
+            {{- include "trogon-verification.project" $verification | nindent 12 }}
+            - serve-route
+            - --port
+            - "9153"
+            - --directory
+            - /run/verified
+            - --trust
+            - /etc/verification/trust
+            - --target
+            - {{ $verification.target | quote }}
+          env:
+            {{- include "trogon-verification.nats" $verification.natsUrl | nindent 12 }}
+          startupProbe:
+            exec:
+              command: ["/usr/bin/test", "-s", "/run/verified/route.json"]
+            periodSeconds: 2
+            failureThreshold: 150
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/test", "-s", "/run/verified/route.json"]
+            periodSeconds: 2
+            failureThreshold: 1
+          volumeMounts:
+            - name: verification-nats
+              mountPath: /etc/nats
+              readOnly: true
+            - name: verified
+              mountPath: /run/verified
+            # Bind each file so the verifier sees regular files instead of Secret symlinks.
+            {{- range $trust }}
+            - name: trust
+              mountPath: /etc/verification/trust/{{ . }}
+              subPath: {{ . }}
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml $verification.resources | nindent 12 }}
+      containers:
+        - name: scheduler
+          {{- include "trogon-verification.container" .Values | nindent 10 }}
+          command: ["/usr/local/bin/t3code-scheduler"]
+          args: ["--verified-route", "/run/verified/route.json"]
+          env:
+            {{- include "trogon-verification.nats" $scheduler.natsUrl | nindent 12 }}
+            - name: TROGON_SCHEDULER_REQUIRE_VERIFIED_ROUTE
+              value: "true"
+            - name: TROGON_SCHEDULER_READY_FILE
+              value: /run/scheduler/ready
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/test", "-s", "/run/scheduler/ready"]
+            initialDelaySeconds: 1
+            periodSeconds: 2
+            failureThreshold: 1
+          volumeMounts:
+            - name: scheduler-nats
+              mountPath: /etc/nats
+              readOnly: true
+            - name: verified
+              mountPath: /run/verified
+              readOnly: true
+            - name: scheduler-status
+              mountPath: /run/scheduler
+          resources:
+            {{- toYaml $scheduler.resources | nindent 12 }}
+      volumes:
+        - name: verified
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scheduler-status
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: trust
+          secret:
+            secretName: {{ $verification.trustSecret | quote }}
+            defaultMode: 0440
+            items:
+              {{- range $trust }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
+        {{- range $name, $secret := $credentials }}
+        - name: {{ $name }}-nats
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+            items:
+              - key: credentials.creds
+                path: credentials.creds
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}

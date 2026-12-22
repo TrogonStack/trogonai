@@ -1,3 +1,5 @@
+mod route;
+
 use crate::{
     Context, Principal, Stored,
     delivery::{self, Delivery},
@@ -16,6 +18,8 @@ pub struct Project {
     pub head: u64,
     pub position: u64,
     pub policy: String,
+    pub route: Option<AuthorizeRoute>,
+    completion: Option<(u64, CompleteDeployment)>,
     pub withdrawn: BTreeSet<String>,
     pub proofs: Proofs,
     pub lifecycle: Lifecycle,
@@ -53,6 +57,7 @@ fn describe(value: &Value) -> Result<(&'static str, Vec<Work>)> {
         Value::DeliveryUncertain(_) => "DeliveryUncertain",
         Value::RedeliveryAuthorized(_) => "RedeliveryAuthorized",
         Value::DeliverySettled(_) => "DeliverySettled",
+        Value::RouteAuthorized(_) => "RouteAuthorized",
         Value::ObjectRetired(_) => "ObjectRetired",
     };
     Ok((name, vec![]))
@@ -178,6 +183,10 @@ impl Project {
                 }
                 self.lifecycle.decide(ctx, p, &published).map(Value::Lifecycle)
             }
+            Action::AuthorizeRoute(p) => {
+                self.validate_route(ctx, p, &cmd.pins)?;
+                Ok(Value::RouteAuthorized(p.clone()))
+            }
             Action::RetireObject(p)
                 if p.object
                     .as_ref()
@@ -293,7 +302,17 @@ impl Project {
                 self.withdrawn.insert(p.target.clone());
             }
             Value::Proof(p) => self.proofs.apply(&ctx, p).map_err(anyhow::Error::msg)?,
+            Value::RouteAuthorized(p) => {
+                self.validate_route(&ctx, p, &d.pins).map_err(anyhow::Error::msg)?;
+                self.route = Some(p.clone());
+            }
             Value::Lifecycle(p) => {
+                if d.id == "wf-complete"
+                    && d.key == "scheduler"
+                    && let Some(lifecycle_event::Fact::DeploymentCompleted(c)) = &p.fact
+                {
+                    self.completion = Some((d.position, c.clone()));
+                }
                 self.lifecycle.apply(&ctx, p).map_err(anyhow::Error::msg)?;
                 for w in work {
                     let key = w.operation.clone();

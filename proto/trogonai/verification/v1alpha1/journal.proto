@@ -26,7 +26,23 @@ message Command {
     AuthorizeRedelivery authorize_redelivery = 17;
     SettleDelivery settle_delivery = 18;
     RetireObject retire_object = 19;
+    AuthorizeRoute authorize_route = 20;
   }
+}
+
+// A publisher signs one destination and one qualified release at a specific journal head.
+message AuthorizeRoute {
+  string target = 1;
+  uint64 release_position = 2;
+  string release_digest = 3;
+  uint64 generation = 4;
+  string deployment = 5;
+  string artifact = 6;
+  string base = 7;
+  string merged = 8;
+  string candidate = 9;
+  string report = 10;
+  uint64 expires_at = 11;
 }
 
 message RegisterProject {
@@ -98,6 +114,7 @@ message Fact {
     AuthorizeRedelivery redelivery_authorized = 8;
     SettleDelivery delivery_settled = 9;
     RetireObject object_retired = 10;
+    AuthorizeRoute route_authorized = 11;
   }
 }
 

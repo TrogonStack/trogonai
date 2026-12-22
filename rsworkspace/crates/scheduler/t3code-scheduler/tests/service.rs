@@ -5,21 +5,33 @@ use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 use trogon_nats::test_support::JetStreamTestServer;
 
+#[path = "service/verified_tests.rs"]
+mod verified_tests;
+
 const LIST: &str = "t3code.scheduler.v1.agent.alice.ScheduleQueryService.ListSchedules";
 const DECIDE: &str = "t3code.scheduler.v1.agent.alice.DeciderService.Decide";
 
-fn launch(server: &JetStreamTestServer) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_t3code-scheduler"))
+fn command(server: &JetStreamTestServer) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_t3code-scheduler"));
+    command
         .env_clear()
         .env("NATS_URL", server.address())
         .env("NATS_TLS_DISABLED", "true")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap()
+        .kill_on_drop(true);
+    command
+}
+
+fn launch(server: &JetStreamTestServer) -> Child {
+    command(server).spawn().unwrap()
 }
 
 async fn ready(server: &JetStreamTestServer) -> Child {
     let mut service = launch(server);
+    wait_ready(server, &mut service).await;
+    service
+}
+
+async fn wait_ready(server: &JetStreamTestServer, service: &mut Child) {
     let client = server.client().await;
     timeout(Duration::from_secs(20), async {
         loop {
@@ -39,7 +51,6 @@ async fn ready(server: &JetStreamTestServer) -> Child {
     })
     .await
     .expect("scheduler did not serve owner queries");
-    service
 }
 
 #[tokio::test]
@@ -106,6 +117,10 @@ async fn incompatible_target_stream_stops_startup_and_releases_the_lease() {
 async fn node_client_receives_an_identifiable_delivery() {
     let server = JetStreamTestServer::start().await;
     let _service = ready(&server).await;
+    assert_delivery(&server).await;
+}
+
+async fn assert_delivery(server: &JetStreamTestServer) -> trogon_scheduler::commands::domain::ScheduleId {
     let status = timeout(
         Duration::from_secs(45),
         Command::new("node")
@@ -136,6 +151,13 @@ async fn node_client_receives_an_identifiable_delivery() {
             .as_str(),
         "1"
     );
+    message
+        .headers
+        .get("Trogon-Schedule-Id")
+        .unwrap()
+        .as_str()
+        .parse()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -143,12 +165,8 @@ async fn missing_verified_route_never_starts_the_native_service() {
     let server = JetStreamTestServer::start().await;
     let status = timeout(
         Duration::from_secs(10),
-        Command::new(env!("CARGO_BIN_EXE_t3code-scheduler"))
-            .env_clear()
-            .env("NATS_URL", server.address())
-            .env("NATS_TLS_DISABLED", "true")
+        command(&server)
             .args(["--verified-route", "missing-verified-route.json"])
-            .kill_on_drop(true)
             .status(),
     )
     .await

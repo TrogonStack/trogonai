@@ -39,7 +39,7 @@ pub async fn serve<J: Repository>(
     grant: &str,
 ) -> Result<()> {
     ensure!(
-        valid_token(principal.actor) && valid_token(principal.role),
+        valid_token(principal.actor) && valid_token(principal.role) && principal.role != "publisher",
         "invalid grant binding"
     );
     let address = subject(principal.project, grant)?;

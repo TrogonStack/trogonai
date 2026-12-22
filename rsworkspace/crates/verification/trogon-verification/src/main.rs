@@ -80,6 +80,12 @@ enum Operation {
         sequence: u64,
     },
     #[cfg(feature = "scheduler-target")]
+    /// Check the merged checkout and write an unsigned request for the route publisher.
+    PrepareRoute(trogon_verification::workflow::route::Prepare),
+    #[cfg(feature = "scheduler-target")]
+    /// Serve only the approved Scheduler component on a local pod interface.
+    ServeRoute(trogon_verification::workflow::route::Serve),
+    #[cfg(feature = "scheduler-target")]
     /// Advance the Scheduler release to the next review.
     Workflow(trogon_verification::workflow::Options),
     #[cfg(feature = "scheduler-target")]
@@ -139,7 +145,26 @@ async fn main() -> Result<()> {
     let options = Options::parse();
     let project = &options.project;
     ensure!(valid_token(project), "invalid project");
-    let client = trogon_nats::connect(&NatsConfig::from_env(&SystemEnv), Duration::from_secs(10)).await?;
+    let config = NatsConfig::from_env(&SystemEnv);
+    #[cfg(feature = "scheduler-target")]
+    if matches!(options.operation, Operation::PrepareRoute(_) | Operation::ServeRoute(_)) {
+        let local_test = cfg!(debug_assertions)
+            && options.replicas == 1
+            && project == "signed-test"
+            && config.servers.len() == 1
+            && config.servers[0]
+                .strip_prefix("nats://127.0.0.1:")
+                .is_some_and(|port| port.parse::<u16>().is_ok());
+        ensure!(
+            local_test
+                || (options.replicas == 3
+                    && project != "signed-test"
+                    && matches!(config.tls, Ok(trogon_nats::tls::NatsTls::Enabled { .. }))
+                    && matches!(config.auth, trogon_nats::auth::NatsAuth::Credentials(_))),
+            "routes require a replicated, authenticated TLS account"
+        );
+    }
+    let client = trogon_nats::connect(&config, Duration::from_secs(10)).await?;
     match &options.operation {
         Operation::Init => {
             let journal = JetStreamJournal::open(client, options.replicas).await?;
@@ -233,6 +258,10 @@ async fn main() -> Result<()> {
             let state = service.load(project).await?;
             print(inspect(project, &state)?)
         }
+        #[cfg(feature = "scheduler-target")]
+        Operation::PrepareRoute(args) => trogon_verification::workflow::route::prepare(&store, project, args).await,
+        #[cfg(feature = "scheduler-target")]
+        Operation::ServeRoute(args) => trogon_verification::workflow::route::serve(store, project, args).await,
         #[cfg(feature = "scheduler-target")]
         Operation::Workflow(args) => print(trogon_verification::workflow::run(&store, project, &args).await?),
         #[cfg(feature = "scheduler-target")]

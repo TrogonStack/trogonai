@@ -23,6 +23,12 @@ pub(super) struct Options {
     /// Dashboard port on 127.0.0.1.
     #[arg(long, default_value_t = 9148)]
     port: u16,
+    /// Observe the verifier sidecar's mounted route.
+    #[arg(long, requires = "scheduler_ready", conflicts_with = "test_archive")]
+    runtime_directory: Option<PathBuf>,
+    /// Observe the Scheduler readiness marker in the same pod.
+    #[arg(long, requires = "runtime_directory")]
+    scheduler_ready: Option<PathBuf>,
     /// Read a previously saved report-live result and verify its occurrence in the report journal.
     #[arg(long)]
     report_receipt: Vec<PathBuf>,
@@ -96,7 +102,9 @@ pub(super) async fn serve(
     options: Options,
 ) -> Result<()> {
     ensure!(
-        options.port > 0 && options.report_receipt.len() + options.report_archive.len() <= 32,
+        (options.runtime_directory.is_none() || options.mode.is_none())
+            && options.port > 0
+            && options.report_receipt.len() + options.report_archive.len() <= 32,
         "invalid dashboard options"
     );
     if let Some(path) = &options.test_archive {
