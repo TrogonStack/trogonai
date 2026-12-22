@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-preflight https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-tlc-starter https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -41,6 +41,19 @@ git commit -s -m "test: check that a removed schedule stays removed"
 The example proves that a deleted schedule cannot resume in a small model. The broken version allows it to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
 
 `check` runs the committed inputs without starting a service. It returns a nonzero exit code on a failed proof, missing control or dirty checkout. Use `check --json` to compare the commit, tree, configuration digest and check digests on a second machine. The CLI reads regular Git blobs from the current SHA-1 commit. Symlinks, submodule contents and ignored files cannot supply inputs.
+
+### Start with a bounded TLA+ model
+
+For a new checks project, choose the TLA+ example during initialization. Start Docker first.
+
+```sh
+"$TROGON" verify init --project orders --example tlc
+git add .config/trogon/verify.json verification/tlc
+git commit -s -m "test: guard retries against duplicate appends"
+"$TROGON" verify check
+```
+
+The [retry model](../../examples/repository/tlc/RetryGuard.tla) starts with an empty journal, one delayed command and up to two retries. Weak fairness prevents an enabled step from stalling forever. The guarded version uses the original journal position. The control refreshes that position and must violate `AtMostOnce`. A different violation or a failed TLC process fails the check. Review the bound, fairness and invariants before applying the example to your own protocol.
 
 ### Check prerequisites
 
