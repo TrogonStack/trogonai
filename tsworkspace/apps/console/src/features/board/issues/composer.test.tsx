@@ -48,6 +48,7 @@ describe('Composer', () => {
     );
     const dialog = within(await screen.findByRole('dialog'));
     await waitFor(() => expect(getBoard).toHaveBeenCalled());
+    expect(dialog.getByRole('status')).toHaveTextContent('Loading channels…');
     expect(dialog.queryByLabelText('Title')).toBeNull();
     resolve(create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] }));
     await userEvent.type(await dialog.findByLabelText('Title'), 'Release');

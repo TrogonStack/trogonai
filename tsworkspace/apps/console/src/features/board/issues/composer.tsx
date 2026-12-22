@@ -55,7 +55,9 @@ export function Composer({
         ) : channelsQuery.isPending ? (
           // The first board channel is the default, so the form waits for the channels instead of
           // starting over when they arrive and dropping what was already typed.
-          <p className="text-muted-foreground text-sm">Loading channels…</p>
+          <p role="status" className="text-muted-foreground text-sm">
+            Loading channels…
+          </p>
         ) : (
           <DraftForm
             boardId={boardId}
