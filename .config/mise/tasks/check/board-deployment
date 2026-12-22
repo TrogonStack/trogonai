@@ -239,6 +239,7 @@ assert_manifest '
   .BOARD_AUTH_MODE == "trusted-proxy" and
   .BOARD_PUBLIC_URL == "https://board.example.invalid" and
   .BOARD_OIDC_ISSUER == "https://id.example.invalid" and .BOARD_OIDC_AUDIENCE == "board-render" and
+  .BOARD_OIDC_ACCEPTED_AUDIENCES == "console-render" and
   (has("BOARD_OIDC_CLIENT_ID") or has("BOARD_OIDC_CLIENT_SECRET_FILE") or
    has("BOARD_SESSION_LIFETIME_SECS") or has("BOARD_OIDC_TOKEN_AUTH_METHOD")) == false)
 ' "${work}/trusted-proxy.yaml"

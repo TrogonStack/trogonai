@@ -64,6 +64,16 @@ broker deduplication expires. Run `mise run verification:decider-store` to check
 [store contract](../projects/decider-store-contract/README.md) against
 the in-memory and JetStream adapters and replay the JetStream trace.
 
+### Verification project journal
+
+[VerificationJournal.tla](verification-journal/VerificationJournal.tla) models a release approval competing with evidence withdrawal on a different logical subject. A conditional project append stores the command result, event and authorized work together. Run the guarded configuration and the controls from the repository root.
+
+```sh
+mise run --skip-tools tla:check tlaworkspace/verification-journal/*.cfg
+```
+
+The [expected results](../projects/verification-platform/docs/reference/event-model/validation.md#jetstream-transaction-checks) distinguish stale approval, duplicate decisions, missing work and a reachable recovery after a lost reply. The model assumes an atomic comparison against a complete retained project prefix. Check the broker separately.
+
 ### Scheduler wakeup journal
 
 The [journal model](decider-journal/JournalRecovery.tla) checks first-create

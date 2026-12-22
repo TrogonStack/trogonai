@@ -49,9 +49,9 @@ impl IndexKey {
         };
         if parts.next().is_some()
             || parsed.file_import_id.is_empty()
-            || parsed.board.is_empty()
-            || parsed.message.is_empty()
-            || parsed.attachment.is_empty()
+            || !board_domain::board::valid_board_id(&parsed.board)
+            || !crate::valid_message_id(&parsed.message)
+            || !crate::attachments::valid_attachment_id(&parsed.attachment)
         {
             return None;
         }

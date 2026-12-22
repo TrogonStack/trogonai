@@ -83,6 +83,7 @@ fn issue_out(issue: Issue) -> api::Issue {
         api::IssueState::Closed
     };
     let reason = issue.state_reason().map(str::to_owned);
+
     let data = issue.data;
     let status = status_out(&data.status);
     let duplicate_of = match data.status {
@@ -101,6 +102,7 @@ fn issue_out(issue: Issue) -> api::Issue {
             })
             .collect(),
         id: issue.id,
+        thread_id: issue.thread_id,
         number: issue.number,
         pinned: issue.pinned,
         revision: issue.revision,

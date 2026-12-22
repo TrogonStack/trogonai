@@ -15,8 +15,8 @@ use board_runtime::issue_relationships::BoardCallers;
 #[cfg(feature = "test-support")]
 use board_runtime::issues::transfers::test_hook::{CrashAfter, INTERRUPT};
 
-const A: &str = "brd-01jd0000000000000000000100";
-const B: &str = "brd-01jd0000000000000000000101";
+const A: &str = "brd_01jd0000000000000000000100";
+const B: &str = "brd_01jd0000000000000000000101";
 
 struct Credentials(Caller, Option<&'static str>);
 
@@ -109,15 +109,15 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
     let workflow = store.board_workflow(A, &who).await?;
     assert_eq!(workflow.revision, 0);
     assert_eq!(workflow.active_steps().len(), 7);
-    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
-    let workflow = add_step(&store, &who, A, 1, "wfs-implementing", "Implementing", 4).await?;
+    add_step(&store, &who, A, 0, "wfs_investigating", "Investigating", 3).await?;
+    let workflow = add_step(&store, &who, A, 1, "wfs_implementing", "Implementing", 4).await?;
     assert_eq!(workflow.revision, 2);
 
     let issue = store
         .create_issue(A, &who, data("Started", IssueStatus::InProgress), Some("create"))
         .await?;
     assert_eq!(issue.data.status, IssueStatus::InProgress);
-    assert_eq!(issue.workflow_step_id, Some(step("wfs-in-progress")));
+    assert_eq!(issue.workflow_step_id, Some(step("wfs_in-progress")));
     let started_at = issue.started_at_ms;
     assert!(started_at.is_some());
 
@@ -127,12 +127,12 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
             &who,
             &issue.id,
             Some(issue.revision),
-            vec![IssueChange::WorkflowStep(step("wfs-investigating"))],
+            vec![IssueChange::WorkflowStep(step("wfs_investigating"))],
             None,
         )
         .await?;
     assert_eq!(investigating.data.status, IssueStatus::InProgress);
-    assert_eq!(investigating.workflow_step_id, Some(step("wfs-investigating")));
+    assert_eq!(investigating.workflow_step_id, Some(step("wfs_investigating")));
     assert_eq!(investigating.started_at_ms, started_at);
 
     let implementing = store
@@ -141,7 +141,7 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
             &who,
             &investigating.id,
             Some(investigating.revision),
-            vec![IssueChange::WorkflowStep(step("wfs-implementing"))],
+            vec![IssueChange::WorkflowStep(step("wfs_implementing"))],
             None,
         )
         .await?;
@@ -175,7 +175,7 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
             &who,
             2,
             WorkflowIntent::UpdateStep {
-                step_id: step("wfs-investigating"),
+                step_id: step("wfs_investigating"),
                 name: Some("Research".into()),
                 position: None,
                 make_default: false,
@@ -192,7 +192,7 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
             } if change
                 .from_step
                 .as_ref()
-                .is_some_and(|step| step.id == "wfs-investigating") =>
+                .is_some_and(|step| step.id == "wfs_investigating") =>
             {
                 Some(change.from_step.as_ref().unwrap().name.clone())
             }
@@ -211,7 +211,7 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
             None,
         )
         .await?;
-    assert_eq!(review.workflow_step_id, Some(step("wfs-in-review")));
+    assert_eq!(review.workflow_step_id, Some(step("wfs_in-review")));
     assert_eq!(review.started_at_ms, started_at);
 
     let back = store
@@ -224,7 +224,7 @@ async fn workflow_steps_keep_status_history_and_started_time() -> Result<()> {
             None,
         )
         .await?;
-    assert_eq!(back.workflow_step_id, Some(step("wfs-in-progress")));
+    assert_eq!(back.workflow_step_id, Some(step("wfs_in-progress")));
     assert_eq!(back.started_at_ms, started_at);
     Ok(())
 }
@@ -235,8 +235,8 @@ async fn retirement_reassigns_issues_and_rejects_stale_counts() -> Result<()> {
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
     boards(&store, &who).await?;
-    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
-    add_step(&store, &who, A, 1, "wfs-implementing", "Implementing", 4).await?;
+    add_step(&store, &who, A, 0, "wfs_investigating", "Investigating", 3).await?;
+    add_step(&store, &who, A, 1, "wfs_implementing", "Implementing", 4).await?;
     let issue = store
         .create_issue(A, &who, data("Custom", IssueStatus::InProgress), Some("create"))
         .await?;
@@ -246,7 +246,7 @@ async fn retirement_reassigns_issues_and_rejects_stale_counts() -> Result<()> {
             &who,
             &issue.id,
             Some(issue.revision),
-            vec![IssueChange::WorkflowStep(step("wfs-investigating"))],
+            vec![IssueChange::WorkflowStep(step("wfs_investigating"))],
             None,
         )
         .await?;
@@ -259,7 +259,7 @@ async fn retirement_reassigns_issues_and_rejects_stale_counts() -> Result<()> {
             WorkflowIntent::SetReference {
                 reference_id: "github-rule-1".into(),
                 kind: "rule".into(),
-                step_id: step("wfs-investigating"),
+                step_id: step("wfs_investigating"),
             },
         )
         .await?;
@@ -270,8 +270,8 @@ async fn retirement_reassigns_issues_and_rejects_stale_counts() -> Result<()> {
             &who,
             2,
             WorkflowIntent::RetireStep {
-                step_id: step("wfs-investigating"),
-                replacement_id: Some(step("wfs-implementing")),
+                step_id: step("wfs_investigating"),
+                replacement_id: Some(step("wfs_implementing")),
                 confirmed_issue_count: 1,
                 confirmed_rule_count: 1,
             },
@@ -292,17 +292,17 @@ async fn retirement_reassigns_issues_and_rejects_stale_counts() -> Result<()> {
             &who,
             3,
             WorkflowIntent::RetireStep {
-                step_id: step("wfs-investigating"),
-                replacement_id: Some(step("wfs-implementing")),
+                step_id: step("wfs_investigating"),
+                replacement_id: Some(step("wfs_implementing")),
                 confirmed_issue_count: 1,
                 confirmed_rule_count: 1,
             },
         )
         .await?;
-    assert_eq!(workflow.references["github-rule-1"].step_id, step("wfs-implementing"));
-    assert!(workflow.step(&step("wfs-investigating")).unwrap().retired);
+    assert_eq!(workflow.references["github-rule-1"].step_id, step("wfs_implementing"));
+    assert!(workflow.step(&step("wfs_investigating")).unwrap().retired);
     let moved = store.get_issue(A, &who, &issue.id).await?;
-    assert_eq!(moved.workflow_step_id, Some(step("wfs-implementing")));
+    assert_eq!(moved.workflow_step_id, Some(step("wfs_implementing")));
     assert_eq!(moved.data.status, IssueStatus::InProgress);
     assert_eq!(moved.started_at_ms, started_at);
 
@@ -310,9 +310,9 @@ async fn retirement_reassigns_issues_and_rejects_stale_counts() -> Result<()> {
     let store = Store::open(broker.jetstream().await).await?;
     let rebuilt = store.board_workflow(A, &who).await?;
     assert_eq!(rebuilt.revision, 4);
-    assert!(rebuilt.step(&step("wfs-investigating")).unwrap().retired);
+    assert!(rebuilt.step(&step("wfs_investigating")).unwrap().retired);
     let moved = store.get_issue(A, &who, &issue.id).await?;
-    assert_eq!(moved.workflow_step_id, Some(step("wfs-implementing")));
+    assert_eq!(moved.workflow_step_id, Some(step("wfs_implementing")));
     Ok(())
 }
 
@@ -322,8 +322,8 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
     boards(&store, &who).await?;
-    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
-    add_step(&store, &who, B, 0, "wfs-investigating", "Investigating", 3).await?;
+    add_step(&store, &who, A, 0, "wfs_investigating", "Investigating", 3).await?;
+    add_step(&store, &who, B, 0, "wfs_investigating", "Investigating", 3).await?;
     let issue = store
         .create_issue(A, &who, data("Transfer", IssueStatus::InProgress), Some("create"))
         .await?;
@@ -333,7 +333,7 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
             &who,
             &issue.id,
             Some(issue.revision),
-            vec![IssueChange::WorkflowStep(step("wfs-investigating"))],
+            vec![IssueChange::WorkflowStep(step("wfs_investigating"))],
             None,
         )
         .await?;
@@ -344,7 +344,7 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
         .await?;
     assert_eq!(receipt.destination.board, B);
     let moved = store.get_issue(B, &who, &receipt.destination.id).await?;
-    assert_eq!(moved.workflow_step_id, Some(step("wfs-investigating")));
+    assert_eq!(moved.workflow_step_id, Some(step("wfs_investigating")));
     assert_eq!(moved.started_at_ms, started_at);
 
     store
@@ -353,7 +353,7 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
             &who,
             1,
             WorkflowIntent::CreateStep {
-                step_id: step("wfs-conflict"),
+                step_id: step("wfs_conflict"),
                 name: "Conflict".into(),
                 base_status: WorkflowBaseStatus::InReview,
                 position: Some(4),
@@ -367,7 +367,7 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
             &who,
             1,
             WorkflowIntent::CreateStep {
-                step_id: step("wfs-conflict"),
+                step_id: step("wfs_conflict"),
                 name: "Conflict".into(),
                 base_status: WorkflowBaseStatus::InProgress,
                 position: Some(4),
@@ -384,7 +384,7 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
             &who,
             &source.id,
             Some(source.revision),
-            vec![IssueChange::WorkflowStep(step("wfs-conflict"))],
+            vec![IssueChange::WorkflowStep(step("wfs_conflict"))],
             None,
         )
         .await?;
@@ -405,13 +405,13 @@ async fn transfer_maps_stable_steps_and_requires_explicit_resolution() -> Result
             A,
             &callers,
             &source.id,
-            board_runtime::issues::transfers::TransferDestination::with_step(B, Some("wfs-in-progress")),
+            board_runtime::issues::transfers::TransferDestination::with_step(B, Some("wfs_in-progress")),
             Some(source.revision),
             "resolved",
         )
         .await?;
     let moved = store.get_issue(B, &who, &resolved.destination.id).await?;
-    assert_eq!(moved.workflow_step_id, Some(step("wfs-in-progress")));
+    assert_eq!(moved.workflow_step_id, Some(step("wfs_in-progress")));
     Ok(())
 }
 
@@ -442,7 +442,7 @@ async fn workflow_writes_require_board_management() -> Result<()> {
             &reader,
             0,
             WorkflowIntent::CreateStep {
-                step_id: step("wfs-nope"),
+                step_id: step("wfs_nope"),
                 name: "Nope".into(),
                 base_status: WorkflowBaseStatus::Todo,
                 position: Some(1),
@@ -473,7 +473,7 @@ async fn custom_duplicate_steps_require_a_visible_target() -> Result<()> {
             &who,
             0,
             WorkflowIntent::CreateStep {
-                step_id: step("wfs-duplicate-review"),
+                step_id: step("wfs_duplicate-review"),
                 name: "Duplicate review".into(),
                 base_status: WorkflowBaseStatus::Duplicate,
                 position: Some(7),
@@ -494,7 +494,7 @@ async fn custom_duplicate_steps_require_a_visible_target() -> Result<()> {
             &who,
             &issue.id,
             Some(issue.revision),
-            vec![IssueChange::WorkflowStep(step("wfs-duplicate-review"))],
+            vec![IssueChange::WorkflowStep(step("wfs_duplicate-review"))],
             None,
         )
         .await
@@ -519,7 +519,7 @@ async fn custom_duplicate_steps_require_a_visible_target() -> Result<()> {
                 IssueChange::Status(IssueStatus::Duplicate {
                     canonical: canonical.id.clone(),
                 }),
-                IssueChange::WorkflowStep(step("wfs-duplicate-review")),
+                IssueChange::WorkflowStep(step("wfs_duplicate-review")),
             ],
             None,
         )
@@ -530,7 +530,7 @@ async fn custom_duplicate_steps_require_a_visible_target() -> Result<()> {
             canonical: canonical.id.clone()
         }
     );
-    assert_eq!(duplicate.workflow_step_id, Some(step("wfs-duplicate-review")));
+    assert_eq!(duplicate.workflow_step_id, Some(step("wfs_duplicate-review")));
 
     let legacy = store
         .create_issue(
@@ -552,14 +552,14 @@ async fn custom_duplicate_steps_require_a_visible_target() -> Result<()> {
             None,
         )
         .await?;
-    assert_eq!(legacy.workflow_step_id, Some(step("wfs-duplicate-review")));
+    assert_eq!(legacy.workflow_step_id, Some(step("wfs_duplicate-review")));
     Ok(())
 }
 
 fn retire_investigating(confirmed_issue_count: u64) -> WorkflowIntent {
     WorkflowIntent::RetireStep {
-        step_id: step("wfs-investigating"),
-        replacement_id: Some(step("wfs-in-progress")),
+        step_id: step("wfs_investigating"),
+        replacement_id: Some(step("wfs_in-progress")),
         confirmed_issue_count,
         confirmed_rule_count: 0,
     }
@@ -571,7 +571,7 @@ async fn retirement_guard_requires_visibility_of_every_affected_issue() -> Resul
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
     boards(&store, &who).await?;
-    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
+    add_step(&store, &who, A, 0, "wfs_investigating", "Investigating", 3).await?;
     let editor = caller("editor", [Permission::Manage, Permission::Read]);
     for (id, pattern, grantee) in [("editor-all", "*", &editor), ("owner-eng", "eng", &who)] {
         store
@@ -592,13 +592,13 @@ async fn retirement_guard_requires_visibility_of_every_affected_issue() -> Resul
             A,
             &who,
             data("Private", IssueStatus::InProgress),
-            step("wfs-investigating"),
+            step("wfs_investigating"),
             None,
         )
         .await?;
     assert!(store.can_edit_board_workflow(A, &editor).await?);
     let (_, visible) = store.board_workflow_with_usage(A, &editor).await?;
-    assert_eq!(visible["wfs-investigating"], 0);
+    assert_eq!(visible["wfs_investigating"], 0);
     for count in [0, 1] {
         let error = store
             .change_workflow(A, &editor, 1, retire_investigating(count))
@@ -614,7 +614,7 @@ async fn retirement_guard_requires_visibility_of_every_affected_issue() -> Resul
     }
     assert_eq!(store.board_workflow(A, &who).await?.revision, 1);
     let unchanged = store.get_issue(A, &who, &issue.id).await?;
-    assert_eq!(unchanged.workflow_step_id, Some(step("wfs-investigating")));
+    assert_eq!(unchanged.workflow_step_id, Some(step("wfs_investigating")));
     store.change_workflow(A, &who, 1, retire_investigating(1)).await?;
     Ok(())
 }
@@ -626,13 +626,13 @@ async fn retirement_guard_preserves_a_transfer_locked_issue_until_recovery() -> 
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
     boards(&store, &who).await?;
-    add_step(&store, &who, A, 0, "wfs-investigating", "Investigating", 3).await?;
+    add_step(&store, &who, A, 0, "wfs_investigating", "Investigating", 3).await?;
     let issue = store
         .create_issue_at_step(
             A,
             &who,
             data("Transfer", IssueStatus::InProgress),
-            step("wfs-investigating"),
+            step("wfs_investigating"),
             None,
         )
         .await?;

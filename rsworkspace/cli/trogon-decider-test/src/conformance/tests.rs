@@ -104,7 +104,7 @@ fn failed_scenarios_accumulate_in_human_and_tap_runs() {
     suite.scenarios[0].then = Some(Then::Rejected { rejected: true });
     suite.scenarios[1].then = Some(Then::Rejected { rejected: false });
 
-    for format in [OutputFormat::Human, OutputFormat::Tap] {
+    for format in [OutputFormat::Human, OutputFormat::Tap, OutputFormat::Quiet] {
         let error = run_suite(&wasm, &suite, format, Strictness::Strict).unwrap_err();
         assert_eq!(error.to_string(), "2 scenario(s) failed");
     }

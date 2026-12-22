@@ -42,10 +42,19 @@ export function dashboardOptions(args: string[], { allowMkcert = false } = {}) {
 }
 
 // Deployment configuration can narrow what the selected backend supports.
-export function consoleFeatures(configured: ReadonlySet<DashboardFeature>, backend: 'compose' | 'relay' | 'local') {
+export function consoleFeatures(
+  configured: ReadonlySet<DashboardFeature>,
+  backend: 'compose' | 'relay' | 'local',
+  boardAvailable = false,
+): ReadonlySet<DashboardFeature> {
   const supported: DashboardFeature[] = ['provider-settings'];
+  if (backend === 'relay' || (backend === 'compose' && boardAvailable)) supported.push('board');
   if (backend !== 'relay') supported.push('request-history');
   if (backend === 'compose') supported.push('gateway', 'worker-access', 'setup', 'sample-dashboard');
-  const enabled = configured.has('provider-settings') ? supported.filter((name) => configured.has(name)) : [];
+  const enabled: DashboardFeature[] = configured.has('provider-settings')
+    ? supported.filter((name) => configured.has(name))
+    : backend === 'relay' && configured.has('board')
+      ? ['board']
+      : [];
   return new Set(enabled);
 }

@@ -25,6 +25,24 @@ pub(crate) fn run(family_limit: usize) -> i32 {
         }
         return if supported { 0 } else { 78 };
     }
+    if arguments.as_slice() == ["--capabilities"] {
+        #[cfg(target_os = "linux")]
+        let capabilities = crate::linux::hide_capability_report()
+            .ok()
+            .and_then(|()| crate::capabilities::current());
+        #[cfg(not(target_os = "linux"))]
+        let capabilities: Option<crate::capabilities::ProcessCapabilities> = None;
+        let Some(capabilities) = capabilities else {
+            return 78;
+        };
+        let delivered = serde_json::to_vec(&capabilities)
+            .map_err(crate::ProtocolError::InvalidJson)
+            .and_then(|frame| write_capability_frame(&frame).map_err(crate::ProtocolError::Io));
+        if delivered.is_err() {
+            return 74;
+        }
+        return 0;
+    }
     let execution = match arguments.as_slice() {
         [flag, value] if flag == "--execution-id" => ExecutionId::new(value.clone()).ok(),
         _ => None,
@@ -55,9 +73,25 @@ fn write_probe_frame(frame: &[u8]) -> std::io::Result<()> {
     std::fs::File::from(descriptor).write_all(frame)
 }
 
+#[cfg(unix)]
+fn write_capability_frame(frame: &[u8]) -> std::io::Result<()> {
+    let descriptor = unsafe { std::os::fd::BorrowedFd::borrow_raw(1) }.try_clone_to_owned()?;
+    let mut file = std::fs::File::from(descriptor);
+    file.write_all(frame)?;
+    file.write_all(b"\n")
+}
+
 #[cfg(not(unix))]
 fn write_probe_frame(frame: &[u8]) -> std::io::Result<()> {
     let mut output = std::io::stdout().lock();
     output.write_all(frame)?;
+    output.flush()
+}
+
+#[cfg(not(unix))]
+fn write_capability_frame(frame: &[u8]) -> std::io::Result<()> {
+    let mut output = std::io::stdout().lock();
+    output.write_all(frame)?;
+    output.write_all(b"\n")?;
     output.flush()
 }

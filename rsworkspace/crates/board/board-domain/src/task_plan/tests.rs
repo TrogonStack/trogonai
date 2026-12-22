@@ -37,27 +37,27 @@ fn the_plan_id_is_deterministic_and_separates_actor_from_key() {
 
 #[test]
 fn the_first_plan_records_its_receipt() {
-    let (state, events) = evaluate_decision(TaskPlanState::default(), &record(FIRST, &["thr-a", "thr-b"])).unwrap();
+    let (state, events) = evaluate_decision(TaskPlanState::default(), &record(FIRST, &["thr_a", "thr_b"])).unwrap();
 
-    assert_eq!(events.into_vec(), vec![recorded(FIRST, &["thr-a", "thr-b"])]);
-    assert_eq!(state.recorded(), Some(&receipt(FIRST, &["thr-a", "thr-b"])));
+    assert_eq!(events.into_vec(), vec![recorded(FIRST, &["thr_a", "thr_b"])]);
+    assert_eq!(state.recorded(), Some(&receipt(FIRST, &["thr_a", "thr_b"])));
 }
 
 #[test]
 fn the_same_fingerprint_returns_the_recorded_threads() {
     TestCase::<RecordTaskPlan>::new()
-        .given([recorded(FIRST, &["thr-a", "thr-b"])])
-        .when(record(FIRST, &["thr-c", "thr-d"]))
+        .given([recorded(FIRST, &["thr_a", "thr_b"])])
+        .when(record(FIRST, &["thr_c", "thr_d"]))
         .then_error(PlanError::AlreadyRecorded {
-            threads: vec!["thr-a".to_owned(), "thr-b".to_owned()],
+            threads: vec!["thr_a".to_owned(), "thr_b".to_owned()],
         });
 }
 
 #[test]
 fn a_different_fingerprint_is_a_key_conflict() {
     TestCase::<RecordTaskPlan>::new()
-        .given([recorded(FIRST, &["thr-a"])])
-        .when(record(SECOND, &["thr-a"]))
+        .given([recorded(FIRST, &["thr_a"])])
+        .when(record(SECOND, &["thr_a"]))
         .then_error(PlanError::KeyConflict);
 }
 
@@ -69,13 +69,13 @@ fn a_receipt_without_threads_or_with_duplicates_is_refused() {
         .then_error(PlanError::Invalid);
     TestCase::<RecordTaskPlan>::new()
         .given(Vec::<TaskPlanEvent>::new())
-        .when(record(FIRST, &["thr-a", "thr-a"]))
+        .when(record(FIRST, &["thr_a", "thr_a"]))
         .then_error(PlanError::Invalid);
     TestCase::<RecordTaskPlan>::new()
         .given(Vec::<TaskPlanEvent>::new())
         .when(RecordTaskPlan::new(TaskPlanRecorded {
             fingerprint: vec![1; 16],
-            ..receipt(FIRST, &["thr-a"])
+            ..receipt(FIRST, &["thr_a"])
         }))
         .then_error(PlanError::Invalid);
 }
@@ -86,7 +86,7 @@ fn a_command_addressed_to_another_stream_is_refused() {
         .given(Vec::<TaskPlanEvent>::new())
         .when(RecordTaskPlan {
             plan_id: plan_id("planner", "other"),
-            ..record(FIRST, &["thr-a"])
+            ..record(FIRST, &["thr_a"])
         })
         .then_error(PlanError::Invalid);
 }
@@ -95,9 +95,9 @@ fn a_command_addressed_to_another_stream_is_refused() {
 fn a_second_recorded_event_is_not_a_valid_history() {
     assert_eq!(
         TaskPlanState::default()
-            .evolve(&recorded(FIRST, &["thr-a"]))
+            .evolve(&recorded(FIRST, &["thr_a"]))
             .unwrap()
-            .evolve(&recorded(FIRST, &["thr-a"]))
+            .evolve(&recorded(FIRST, &["thr_a"]))
             .unwrap_err(),
         PlanError::Invalid
     );

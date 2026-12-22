@@ -1602,6 +1602,11 @@ impl AppRuntimeComposition for Providers {
         self.push_runtime_event("loop-facts")
     }
 
+    fn request_footer_frame(&self) {
+        self.push_runtime_event("request-footer-frame")
+            .expect("the footer request is recorded");
+    }
+
     fn settle_terminal_paste_delivery_epoch(&self) -> Result<(), String> {
         self.push_runtime_event("paste-settle")
     }
@@ -2118,6 +2123,165 @@ fn flush_requested_frame_carries_a_real_armed_ctrl_c_gesture_across_the_provider
             .expect("last flush gesture state"),
         (true, false, false)
     );
+
+    app.release_terminal();
+}
+
+fn gesture_app<'host>(
+    provider: &'host Providers,
+    input: &'host ScriptedTerminalInput,
+    output: &'host CapturingTerminalOutput,
+    title: &'host Title,
+    window: &'host FixedTerminalWindow,
+    tracer: &'host Tracer,
+    context: &'host ContextRegistry,
+) -> App<'host> {
+    App::init(
+        &AlwaysRawTerminalMode,
+        input,
+        output,
+        window,
+        title,
+        tracer,
+        providers(provider, context),
+        "1.2.3",
+    )
+    .expect("the application initializes")
+}
+
+fn footer_requested(provider: &Providers) -> bool {
+    provider
+        .runtime_events
+        .lock()
+        .expect("runtime events")
+        .iter()
+        .any(|event| event == "request-footer-frame")
+}
+
+/// A hint that lapses on a timer has no input event to carry its repaint, so
+/// the loop's own facts pass has to take it down and ask for the footer. The
+/// press after the lapsed window then arms a fresh window instead of exiting.
+#[test]
+fn a_lapsed_exit_hint_comes_down_without_input_and_the_next_press_arms_again() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    provider.credentials_ready.store(true, Ordering::SeqCst);
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = gesture_app(&provider, &input, &output, &title, &window, &tracer, &context);
+
+    feed(&mut app, b"\x03");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    assert!(!app.exit_requested);
+    provider.runtime_events.lock().unwrap().clear();
+
+    // One millisecond short of the window, the hint is still live and the
+    // loop pass has nothing to repaint.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(2_999);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    assert!(
+        !footer_requested(&provider),
+        "a live hint needs no repaint from the facts pass"
+    );
+
+    // On the edge of the window the hint comes down with no input at all,
+    // and the footer is asked to paint without it.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(3_000);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(!app.gestures.is_ctrl_c_exit_armed());
+    assert!(
+        footer_requested(&provider),
+        "taking the hint down asks the footer to repaint"
+    );
+    assert!(!app.exit_requested, "expiring the hint does not exit");
+
+    // The next press starts a fresh window instead of exiting, and the press
+    // after it, inside that new window, exits.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(3_500);
+    feed(&mut app, b"\x03");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    assert!(!app.exit_requested, "a press after the lapsed window only arms again");
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(6_000);
+    feed(&mut app, b"\x03");
+    assert!(app.exit_requested, "a confirming press inside the new window exits");
+
+    app.release_terminal();
+}
+
+/// The cooperative loop has no poll timeout to wake it, so its pump takes the
+/// same lapsed hints down as the native loop's facts pass.
+#[test]
+fn the_cooperative_pump_takes_a_lapsed_exit_hint_down_without_input() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    provider.credentials_ready.store(true, Ordering::SeqCst);
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = gesture_app(&provider, &input, &output, &title, &window, &tracer, &context);
+
+    feed(&mut app, b"\x03");
+    assert!(app.gestures.is_ctrl_c_exit_armed());
+    provider.runtime_events.lock().unwrap().clear();
+
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(3_000);
+    assert!(app.pump_cooperative().expect("one cooperative pump").is_none());
+    assert!(!app.gestures.is_ctrl_c_exit_armed());
+    assert!(footer_requested(&provider));
+
+    app.release_terminal();
+}
+
+/// Both Escape hints lapse by the same rule, each at the edge of its own
+/// window, even though the current native surface arms neither of them.
+#[test]
+fn lapsed_escape_hints_come_down_at_their_own_windows() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    provider.credentials_ready.store(true, Ordering::SeqCst);
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = gesture_app(&provider, &input, &output, &title, &window, &tracer, &context);
+
+    app.gestures.press_escape_clear(UnixMillis::new(0));
+    app.gestures.press_escape_interrupt(UnixMillis::new(0));
+    assert!(app.gestures.is_escape_clear_armed());
+    assert!(app.gestures.is_escape_interrupt_armed());
+    provider.runtime_events.lock().unwrap().clear();
+
+    // The clear hint is inclusive through 500 ms and the interrupt hint
+    // through 1000 ms.
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(500);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(app.gestures.is_escape_clear_armed());
+    assert!(app.gestures.is_escape_interrupt_armed());
+    assert!(!footer_requested(&provider));
+
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(501);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(!app.gestures.is_escape_clear_armed());
+    assert!(app.gestures.is_escape_interrupt_armed());
+    assert!(footer_requested(&provider));
+
+    provider.runtime_events.lock().unwrap().clear();
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(1_000);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(app.gestures.is_escape_interrupt_armed());
+    assert!(!footer_requested(&provider));
+
+    *provider.elapsed.lock().unwrap() = Duration::from_millis(1_001);
+    app.loop_collect_facts().expect("loop facts collect");
+    assert!(!app.gestures.is_escape_interrupt_armed());
+    assert!(footer_requested(&provider));
 
     app.release_terminal();
 }

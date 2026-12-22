@@ -191,6 +191,69 @@ async fn kill_command_also_kills_child_processes() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn kill_command_kills_a_child_that_cleared_its_environment() -> TestResult {
+    let provider = build_provider("kill_command").await?;
+
+    let req = bare_lease_request()?;
+    let lease_id = fresh_lease_id();
+    provider.lease(&req, &lease_id).await?;
+
+    let execution_id = start_and_wait_started(&provider, &lease_id, "env -i sleep 3603 & echo started; wait").await?;
+    // The sleep appears in the process list only after env -i has cleared its environment.
+    wait_for_process_count(&provider, &lease_id, "^sleep 3603 *$", 1).await?;
+
+    let kill_response = provider
+        .kill_command_for_lease(&lease_id, &execution_id, UnixSignal::Kill)
+        .await;
+    assert!(
+        matches!(kill_response, KillCommandResponse::Signaled),
+        "expected Signaled, got {kill_response:?}"
+    );
+    wait_completed(&provider, &lease_id, &execution_id, LOADED_EXEC_LIMIT).await?;
+    wait_for_process_count(&provider, &lease_id, "^sleep 3603 *$", 0)
+        .await
+        .map_err(|error| format!("the env -i child must be killed too: {error}"))?;
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn synchronous_timeout_kills_a_child_that_cleared_its_environment() -> TestResult {
+    let provider = build_provider("kill_command").await?;
+
+    let req = bare_lease_request()?;
+    let lease_id = fresh_lease_id();
+    provider.lease(&req, &lease_id).await?;
+
+    let output = provider
+        .run_command_for_lease(
+            &lease_id,
+            vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "env -i sleep 3604; true".to_string(),
+            ],
+            None,
+            &CommandEnv::default(),
+            1,
+            None,
+            StreamedOutput::Disabled,
+            usize::MAX,
+        )
+        .await?;
+    assert_eq!(output.exit_code, -1);
+    assert!(output.timed_out.is_timed_out(), "got {output:?}");
+
+    wait_for_process_count(&provider, &lease_id, "^sleep 3604 *$", 0)
+        .await
+        .map_err(|error| format!("the timed-out env -i child must be killed too: {error}"))?;
+
+    provider.cancel(&lease_id).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lease_deadline_command_outlives_timeout_seconds_until_killed() -> TestResult {
     let provider = build_provider("kill_command").await?;
 

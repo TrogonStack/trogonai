@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Provision the pinned official Rex API revision 31 binary into the user cache and print its path"
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+# shellcheck source=../../lib/rex-release.sh
+source "$root/.config/mise/lib/rex-release.sh"
+
+rex_binary_path

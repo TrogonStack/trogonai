@@ -25,6 +25,8 @@ mod schedule_occurrence;
 mod subject_journal;
 pub use issues::artifacts;
 pub mod attachments;
+#[cfg(test)]
+mod board_id_tests;
 pub mod board_schemas;
 mod board_stores;
 pub mod collaboration;
@@ -70,7 +72,7 @@ pub mod watchers;
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
-use board_domain::board::{Board, BoardCommand, BoardEvent};
+use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id};
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
@@ -84,15 +86,6 @@ use trogon_decider_runtime::{
     SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
-fn valid_id(value: &str, prefix: &str) -> bool {
-    let Some(id) = value.strip_prefix(prefix) else {
-        return false;
-    };
-    id.len() == 26
-        && matches!(id.as_bytes()[0], b'0'..=b'7')
-        && id.bytes().all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct InvalidRequestError(pub &'static str);
@@ -103,12 +96,29 @@ pub use InvalidRequestError as InvalidRequest;
 pub struct SupervisionWritesDisabledError;
 
 pub fn board_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "brd-"), InvalidRequest(constants::INVALID_BOARD_ID));
+    ensure!(valid_board_id(value), InvalidRequest(constants::INVALID_BOARD_ID));
     Ok(())
 }
 
+pub fn valid_thread_id(id: &str) -> bool {
+    valid_id(id, "thr_")
+}
+
+pub fn valid_reply_id(id: &str) -> bool {
+    valid_id(id, "msg_")
+}
+
+/// A thread's first message shares its thread ID.
+pub fn valid_message_id(id: &str) -> bool {
+    valid_thread_id(id) || valid_reply_id(id)
+}
+
+pub fn valid_schedule_id(id: &str) -> bool {
+    valid_id(id, "sch_")
+}
+
 pub(crate) fn thread_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "thr-"), InvalidRequest(constants::INVALID_THREAD_ID));
+    ensure!(valid_thread_id(value), InvalidRequest(constants::INVALID_THREAD_ID));
     Ok(())
 }
 
@@ -177,17 +187,14 @@ impl StreamSubjectResolver<str> for Resolver {
         id: &str,
     ) -> Result<SubjectState, ResolveError> {
         let valid = match self.family {
-            Family::Artifacts | Family::TransferArtifacts => {
-                id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-"))
-            }
+            Family::Artifacts | Family::TransferArtifacts => id
+                .strip_prefix("artifacts-")
+                .is_some_and(board_domain::board::valid_issue_id),
             Family::Board => id == self.board,
-            Family::TransferContent
-            | Family::Thread
-            | Family::TransferThread
-            | Family::IssueHome
-            | Family::IssueOwner => valid_id(id, "thr-"),
+            Family::Thread | Family::TransferThread => valid_thread_id(id),
+            Family::TransferContent | Family::IssueHome | Family::IssueOwner => board_domain::board::valid_issue_id(id),
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-            Family::Schedule => valid_id(id, "sch-"),
+            Family::Schedule => valid_schedule_id(id),
             Family::Issues => id == "issues",
             Family::TaskClaim | Family::TaskPlan => {
                 id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -202,19 +209,24 @@ impl StreamSubjectResolver<str> for Resolver {
             return Err(ResolveError::InvalidId);
         }
         let physical = match self.family {
-            Family::Thread => Some((id, "thread")),
-            Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
+            Family::Thread => Some((
+                board_domain::board::thread_issue_id(id).ok_or(ResolveError::InvalidId)?,
+                "thread",
+            )),
+            Family::Artifacts => id
+                .strip_prefix("artifacts-")
+                .map(|issue| (issue.to_owned(), "artifacts")),
             _ => None,
         };
-        let subject = if let Some((_, family)) = physical {
+        let subject = if let Some((_, family)) = &physical {
             StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
         // An in-flight writer must carry its pre-fence position through the availability check.
         let current_position = subject_current_position(stream, &subject).await?;
-        if let Some((thread, _)) = physical {
-            let content = issues::transfers::content::content_state(stream, &self.board, thread).await?;
+        if let Some((issue, _)) = &physical {
+            let content = issues::transfers::content::content_state(stream, &self.board, issue).await?;
             if let Some(state) = &content
                 && matches!(
                     state.phase,
@@ -229,7 +241,7 @@ impl StreamSubjectResolver<str> for Resolver {
             let active = content
                 .as_ref()
                 .is_some_and(|state| state.phase == issues::transfers::content::ContentPhase::Active);
-            let home = match issues::transfers::binding(stream, &self.board, thread).await {
+            let home = match issues::transfers::binding(stream, &self.board, issue).await {
                 Ok(Some(t)) => {
                     if t.receipt.destination.board != self.board {
                         return Err(ResolveError::Displaced);
@@ -240,8 +252,8 @@ impl StreamSubjectResolver<str> for Resolver {
                 Err(_) if active => self.board.clone(),
                 Err(error) => return Err(error.into()),
             };
-            if Box::pin(self.deletions.deleted(&home, thread)).await?
-                || (home != self.board && Box::pin(self.deletions.deleted(&self.board, thread)).await?)
+            if Box::pin(self.deletions.deleted(&home, issue)).await?
+                || (home != self.board && Box::pin(self.deletions.deleted(&self.board, issue)).await?)
             {
                 return Err(ResolveError::Deleted);
             }

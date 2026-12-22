@@ -138,8 +138,20 @@ impl DockerWorkerProvider {
         };
         match output {
             Ok(output) => {
+                let (exec_id, container_id, family) = match state {
+                    ExecutionState::Running {
+                        exec_id,
+                        container_id,
+                        family,
+                        ..
+                    } => (exec_id.clone(), container_id.clone(), family.clone()),
+                    ExecutionState::Completed { .. } => return,
+                };
                 *state = ExecutionState::Completed {
                     lease_id: lease_id.clone(),
+                    exec_id,
+                    container_id,
+                    family,
                     output: output.clone(),
                 };
             }

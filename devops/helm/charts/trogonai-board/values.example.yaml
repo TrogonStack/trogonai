@@ -11,6 +11,9 @@ board:
   oidc:
     issuer: https://identity.example.invalid
     audience: board
+    # Add the Console's OIDC client id so the Console can call Board with the person's own sign-in.
+    # acceptedAudiences:
+    #   - console
   # Browser sign-in: register <publicUrl>/auth/callback as the client's redirect URI.
   signIn:
     publicUrl: https://board.example.invalid

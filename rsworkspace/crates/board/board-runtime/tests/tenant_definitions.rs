@@ -12,8 +12,8 @@ use std::time::Duration;
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{EventData, EventDecode};
 use trogonai_proto::tenants::{state_v1, v1};
-const FIRST: &str = "brd-01jd0000000000000000000001";
-const SECOND: &str = "brd-01jd0000000000000000000002";
+const FIRST: &str = "brd_01jd0000000000000000000001";
+const SECOND: &str = "brd_01jd0000000000000000000002";
 const DEFINITIONS_SUBJECT: &str = "trogonai.board.v1.events.tenant.issue_definitions.catalog";
 const STARTER_INITIALIZED_EVENT: &str = "trogonai.board.tenants.v1.StarterInitialized";
 

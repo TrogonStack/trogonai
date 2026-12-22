@@ -191,6 +191,7 @@ const pythonTasks = new Set([
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-fork',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/compare',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/publish',
+  '.config/mise/tasks/github/workflows/ci-bazel-result/report',
   '.config/mise/tasks/github/workflows/ci-cargo/bazel-manual-tests',
   '.config/mise/tasks/github/workflows/ci-cargo/find-component-cache',
   '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/file-sizes',

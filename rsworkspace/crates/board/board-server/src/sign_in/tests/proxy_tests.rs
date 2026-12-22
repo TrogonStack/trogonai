@@ -215,7 +215,7 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
     };
     let router = gateway
         .router_with_vercel_reads(
-            &format!("brd-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+            &format!("brd_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
             format!("{ORIGIN}/compat/vercel").parse().unwrap(),
             BEARER_AUDIENCE,
         )
@@ -253,21 +253,21 @@ async fn proxy_api_rechecks_tenant_membership_and_refuses_stale_sessions_and_han
             .unwrap();
         assert_eq!(result.status(), StatusCode::NOT_FOUND, "{path}");
     }
-    let list_disabled = || http.get(format!("{offline}/v1/boards"));
+    let list_disabled = || http.get(format!("{offline}/v1alpha1/boards"));
     assert_eq!(list_disabled().send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         list_disabled().bearer_auth(&jwt).send().await.unwrap().status(),
         StatusCode::OK
     );
     let cross_origin = http
-        .post(format!("{offline}/v1/boards"))
+        .post(format!("{offline}/v1alpha1/boards"))
         .bearer_auth(&jwt)
         .header(header::ORIGIN, "https://other.example.com")
         .send()
         .await
         .unwrap();
     assert_eq!(cross_origin.status(), StatusCode::FORBIDDEN);
-    let boards = || http.get(format!("{board}/v1/boards"));
+    let boards = || http.get(format!("{board}/v1alpha1/boards"));
     let list = || boards().bearer_auth(&jwt).header("Board-Session", tag);
     assert_eq!(
         http.get(format!("{board}/board")).send().await.unwrap().status(),

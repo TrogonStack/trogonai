@@ -3,6 +3,51 @@ defmodule DurableNats.ActorE2ETest do
 
   alias DurableNats.{ActorClient, ActorWorker, Client, Object}
 
+  test "Connect and NATS can resume only the current wait on the same attempt",
+       %{nats_url: nats, http_url: http} do
+    group = "approval-#{System.unique_integer([:positive])}"
+    {:ok, client} = Client.connect(nats, http, group: group)
+
+    review = fn ctx, _ ->
+      case ctx.progress do
+        nil ->
+          :ok = ActorWorker.checkpoint(ctx, ctx.state, "submitted")
+          {:suspend, "approval"}
+
+        "submitted" ->
+          :ok = ActorWorker.checkpoint(ctx, ctx.state, ctx.resume_value)
+          {:suspend, "release"}
+
+        approved ->
+          {ctx.state, [approved, ctx.resume_value]}
+      end
+    end
+
+    try do
+      actor = Client.actor(client, "orders", "a")
+      native = Client.actor(client, "orders", "a", transport: :nats)
+
+      worker =
+        ActorWorker.new(client, name: "orders", initial_state: 0, handlers: %{"review" => review})
+
+      assert {:ok, _} =
+               ActorClient.submit(actor, "review", nil, invocation_id: "one", max_attempts: 1)
+
+      assert {:ok, %{wait_id: "approval"}} = ActorWorker.run_once(worker)
+      assert {:error, {409, _, _}} = ActorClient.resume(native, "one", wait_id: "release")
+      assert {:ok, _} = ActorClient.resume(actor, "one", "approved", wait_id: "approval")
+      assert {:ok, %{wait_id: "release"}} = ActorWorker.run_once(worker)
+      assert {:error, {409, _, _}} = ActorClient.resume(actor, "one", wait_id: "approval")
+      assert {:ok, _} = ActorClient.resume(native, "one", false, wait_id: "release")
+      assert {:error, {409, _, _}} = ActorClient.resume(native, "one", wait_id: "release")
+
+      assert {:ok, %{status: :succeeded, attempt: 1, result: ["approved", false]}} =
+               ActorWorker.run_once(worker)
+    after
+      Client.stop(client)
+    end
+  end
+
   test "a disconnected caller and a killed NATS worker leave recoverable work for Connect",
        %{nats_url: nats, http_url: http} do
     group = "actor-#{System.unique_integer([:positive])}"

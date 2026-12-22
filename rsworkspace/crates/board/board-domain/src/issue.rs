@@ -84,6 +84,7 @@ pub struct Issue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_origin: Option<String>,
     pub id: String,
+    pub thread_id: String,
     pub number: u64,
     pub revision: u64,
     #[serde(default)]

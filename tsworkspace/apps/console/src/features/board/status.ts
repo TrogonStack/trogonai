@@ -1,0 +1,29 @@
+import { useQuery } from '@tanstack/react-query';
+import { z } from 'zod';
+
+import { boardKeys } from './query-keys';
+
+const statusSchema = z.strictObject({
+  state: z.enum(['ready', 'not-configured', 'credential-unavailable']),
+  credentials: z.enum(['proxy', 'server', 'none']),
+  // A server that does not report the terminal capability does not offer it.
+  terminal: z.boolean().default(false),
+});
+
+export type BoardStatus = z.infer<typeof statusSchema>;
+
+export async function loadBoardStatus(signal?: AbortSignal): Promise<BoardStatus> {
+  const response = await fetch('/board/status', {
+    credentials: 'same-origin',
+    mode: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) throw new Error(`Board status request failed with ${response.status}`);
+  return statusSchema.parse(await response.json());
+}
+
+export function useBoardStatus() {
+  return useQuery({ queryKey: boardKeys.status(), queryFn: ({ signal }) => loadBoardStatus(signal), retry: false });
+}

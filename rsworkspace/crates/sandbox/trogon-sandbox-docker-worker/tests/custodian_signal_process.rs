@@ -463,12 +463,12 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         let image=docker.inspect_image(IMAGE).await?.id.context("cached control image has no identity")?;
         ensure!(inspected.image.as_deref()==Some(image.as_str()),"actual native control changed image");
         let host=inspected.host_config.context("actual HostConfig absent")?;
-        ensure!(host.privileged!=Some(true)&&host.cap_drop.as_ref().is_some_and(|caps|caps.iter().any(|cap|command_readiness_support::normalize(cap)=="ALL"))
-            &&host.cap_add.as_ref().is_some_and(|caps| {
-                let mut actual=caps.iter().map(|cap|command_readiness_support::normalize(cap)).collect::<Vec<_>>();
-                actual.sort();
-                actual==["CHOWN","DAC_OVERRIDE","FOWNER","FSETID","KILL","SETGID","SETUID"]
-            }),"actual native control lost its documented secure retained-capability profile");
+        // Engines spell a drop of every capability differently, so the drop is checked by its
+        // effect below: the root of the strong family reports the exact retained set (0xfb).
+        ensure!(host.privileged!=Some(true)&&host.cap_drop.as_ref().is_some_and(|caps|!caps.is_empty()
+            &&caps.iter().map(|cap|command_readiness_support::normalize(cap)).all(|cap|
+                !["CHOWN","DAC_OVERRIDE","FOWNER","FSETID","KILL","SETGID","SETUID"].contains(&cap.as_str()))),
+            "actual native control lost its documented drop-all hardening");
         let control=start(&nats,&signer,lease,&command(lease,"process.stdout.write('healthy')".into(),true,"positive-strong-control")?).await?;
         tokio::time::timeout(WAIT,async {
             loop {

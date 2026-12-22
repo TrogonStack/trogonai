@@ -41,6 +41,22 @@ describe("ConnectNetwork", () => {
   });
 
   describe("endpoint mapping", () => {
+    it("restores empty actor pages and steering batches from protobuf JSON", async () => {
+      const network = makeNetwork();
+      const actor = { name: "assistant", key: "alice" };
+      mockFetchOk({ ...actor, status: "inspected" });
+      expect((await network.send(env("object.invoke", { ...actor, action: "inspect" }))).data)
+        .toEqual({ ...actor, status: "inspected", entries: [] });
+      const address = { ...actor, invocationId: "first" };
+      mockFetchOk({
+        ...address, method: "chat", input: { data: "bnVsbA" }, status: "running",
+        sequence: 1, attempt: 1, maxAttempts: 3, checkpointIndex: 0,
+      });
+      expect((await network.send(env("object.invoke", {
+        ...address, action: "readsteering", turnToken: "lease",
+      }))).data).toMatchObject({ instructions: [] });
+    });
+
     it("submits an actor invocation through InvokeObject", async () => {
       const invocation = {
         name: "counter", key: "a", method: "add",
@@ -501,7 +517,7 @@ describe("ConnectNetwork", () => {
   });
 
   it("aborts a stalled HTTP request at the configured deadline", async () => {
-    let requestSignal: AbortSignal | undefined;
+    let requestSignal: RequestInit["signal"];
     vi.stubGlobal(
       "fetch",
       vi.fn((_url: string, init: RequestInit) => {
@@ -527,7 +543,7 @@ describe("ConnectNetwork", () => {
   });
 
   it("aborts a response body read at the configured deadline", async () => {
-    let requestSignal: AbortSignal | undefined;
+    let requestSignal: RequestInit["signal"];
     vi.stubGlobal(
       "fetch",
       vi.fn((_url: string, init: RequestInit) => {

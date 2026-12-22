@@ -155,7 +155,8 @@ impl Family {
     }
 
     async fn ready(&self, starts: usize) -> anyhow::Result<Native> {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        let mut last = String::new();
+        match tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let (native, root_child_linked) = self.observation(&[]).await?;
                 if native.ready
@@ -169,11 +170,27 @@ impl Family {
                 {
                     return Ok::<_, anyhow::Error>(native);
                 }
+                last = format!(
+                    "ready={} records={} members={} starts={} expected_starts={starts} linked={root_child_linked} native={}",
+                    native.ready,
+                    native.records.len(),
+                    native.members.len(),
+                    native.starts.len(),
+                    serde_json::to_string(&native)?,
+                );
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
-        .context("actual command family did not establish its positive native control")?
+        {
+            Ok(result) => result,
+            Err(_) => {
+                eprintln!("family ready timeout diagnostics: {last}");
+                anyhow::bail!(
+                    "actual command family did not establish its positive native control: {last}"
+                )
+            }
+        }
     }
 
     fn pins(native: &Native) -> Vec<Identity> {
@@ -332,8 +349,13 @@ async fn replaced_fence_refuses_fresh_assigned_commands_and_restart_but_preserve
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
     trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
-    let mut worker =
-        targeted_process_support::worker_with_supervisor(&nats, &state, &owner, &signer, Some(Path::new(&supervisor)))?;
+    let mut worker = targeted_process_support::worker_with_supervisor_and_own_pid_namespaces(
+        &nats,
+        &state,
+        &owner,
+        &signer,
+        Some(Path::new(&supervisor)),
+    )?;
     let mut assignment = None;
     let mut grant: Option<ProviderLease> = None;
     let mut swap: Option<FenceSwap> = None;

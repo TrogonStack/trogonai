@@ -17,8 +17,8 @@ use trogon_decider_runtime::{
 use trogon_std::{NowV7, UuidV7Generator};
 use trogonai_proto::board::relationships::state_v1;
 
-const FIRST: &str = "brd-01jd0000000000000000000040";
-const SECOND: &str = "brd-01jd0000000000000000000041";
+const FIRST: &str = "brd_01jd0000000000000000000040";
+const SECOND: &str = "brd_01jd0000000000000000000041";
 const SNAPSHOT: &str = "tenant.issue_relationships.v1";
 
 struct Credentials {

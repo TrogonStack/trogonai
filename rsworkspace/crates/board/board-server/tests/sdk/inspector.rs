@@ -65,7 +65,7 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let mount = format!("{endpoint}/compat/vercel");
     let router = if script == "inspector-external.mjs" {
         gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?
@@ -83,7 +83,7 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
         .await?;
 
     reqwest::Client::new()
-        .post(format!("{endpoint}/v1/boards/{board}:mutate"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}:mutate"))
         .bearer_auth(&auth.owner)
         .json(&serde_json::json!({"grant": {
             "id": "inspector-reactor",

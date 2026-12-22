@@ -2,14 +2,21 @@ import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 
 import { ConsoleSession } from './components/console-session';
+import { sampleData } from './lib/console-mode';
 import { dashboardFeature } from './lib/dashboard-features';
 
 import './styles.css';
 
 const ProviderSettings = lazy(() => import('./features/provider-settings/provider-settings'));
 const Demo = lazy(() => import('./demo'));
+const BoardConsole = lazy(() => import('./board-console'));
 const GatewayDashboard = lazy(() => import('./features/gateway-dashboard/gateway-dashboard'));
 const AccountLauncher = lazy(() => import('./features/gateway-dashboard/account-launcher'));
+
+// Sample data stays in the local demo; a deployed build serves only the Board.
+function Console() {
+  return sampleData ? <Demo /> : <BoardConsole />;
+}
 
 function marker(name: string) {
   const entries = document.head.querySelectorAll<HTMLMetaElement>(`meta[name="${name}"]`);
@@ -23,12 +30,19 @@ function App() {
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
   const legacyWorkers = marker('trogonai-worker-access');
-  if (page === 'provider-settings' && backend === 'relay' && local === undefined && legacyWorkers === undefined) {
-    if (signIn === 'trusted-proxy') return <ProviderSettings expectedSession="external" />;
+  // The relay serves Provider Settings and Board pages when their configured upstreams are present.
+  if (
+    (page === 'provider-settings' || page === 'board') &&
+    backend === 'relay' &&
+    local === undefined &&
+    legacyWorkers === undefined
+  ) {
+    if (signIn === 'trusted-proxy')
+      return page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> : <Console />;
     if (signIn === 'required') {
       return (
         <ConsoleSession hosted>
-          <ProviderSettings expectedSession="gateway" />
+          {page === 'provider-settings' ? <ProviderSettings expectedSession="gateway" /> : <Console />}
         </ConsoleSession>
       );
     }
@@ -38,7 +52,8 @@ function App() {
     local !== 'openrouter' ||
     signIn !== 'required' ||
     legacyWorkers !== undefined ||
-    !page
+    !page ||
+    page === 'board'
   ) {
     return (
       <p className="p-6 text-sm" role="alert">

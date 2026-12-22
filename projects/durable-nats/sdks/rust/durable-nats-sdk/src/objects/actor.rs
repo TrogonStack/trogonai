@@ -119,13 +119,14 @@ impl ActorInvocation {
         .any(|s| s.is_empty() || s.contains('\0'))
             || record.sequence == 0
             || !(1..=100).contains(&record.max_attempts)
+            // A resumed invocation queues again within its current attempt,
+            // which may already be the last allowed attempt.
             || record.attempt > record.max_attempts
             || (record.attempt == 0
                 && !matches!(
                     record.status,
                     ActorStatus::Queued | ActorStatus::Suspended | ActorStatus::Cancelled
                 ))
-            || (record.status == ActorStatus::Queued && record.attempt == record.max_attempts)
             || (record.status == ActorStatus::Succeeded) != record.result.is_some()
             || (record.checkpoint_index > 0) != record.progress.is_some()
         {
@@ -207,17 +208,16 @@ impl ActorClient {
         Ok(record)
     }
 
-    /// Release the worker lease while retaining this invocation's place.
-    /// A worker should return `ClientError::ActorSuspended` from its handler
-    /// after this call. The invocation can be resumed by a later client.
+    /// Park a queued invocation until a matching resume or cancellation.
+    /// A running handler must use [`ActorContext::suspend`] to release its lease.
     pub async fn suspend(&self, invocation_id: &str, wait_id: &str) -> Result<ActorInvocation> {
         identifier(wait_id, "waitId")?;
         self.request(invocation_id, json!({"action":"suspend", "waitId":wait_id}))
             .await
     }
 
-    /// Make a suspended invocation eligible again, optionally carrying the
-    /// settled value that woke it.
+    /// Resume the matching wait. The next claim receives the value, including
+    /// after a lease loss before the worker checkpoints it.
     pub async fn resume<T: Serialize>(
         &self,
         invocation_id: &str,
@@ -405,6 +405,7 @@ impl<S: Serialize + DeserializeOwned> ActorContext<S> {
     /// Suspend the invocation and release its lease. The returned error is a
     /// control signal for the worker and must be propagated by the handler.
     pub async fn suspend(&mut self, wait_id: &str) -> Result<()> {
+        identifier(wait_id, "waitId")?;
         let record = self
             .lease
             .send(json!({"action":"suspend", "waitId":wait_id}))

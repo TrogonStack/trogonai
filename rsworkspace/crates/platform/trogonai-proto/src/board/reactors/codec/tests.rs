@@ -79,7 +79,7 @@ fn event_decode_skips_unknown_type() {
 fn state_snapshot_round_trips_and_names_its_type() {
     let state = state_v1::ReactorStateSnapshot {
         lanes: vec![state_v1::LaneState {
-            lane: "sch-1".into(),
+            lane: "sch_1".into(),
             settled: buffa::MessageField::some(state_v1::SettledStep {
                 step: "5".into(),
                 outcome: v1::StepOutcome::STEP_OUTCOME_DELIVERED.into(),

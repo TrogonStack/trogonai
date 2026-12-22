@@ -1,0 +1,240 @@
+import { create, fromJson, type JsonValue } from '@bufbuild/protobuf';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { board } from '@trogonai/proto';
+import { describe, expect, it, vi } from 'vitest';
+
+import { initialDraft, parseArtifactRefs, readAnswer, uploadProblem } from './form-answers';
+import { FormsDialog } from './forms';
+import { issue, renderWithClient, type FakeClient } from './test-support';
+
+// The definition the Board page's forms browser test publishes, plus an artifact-reference question.
+const definition = {
+  id: 'browser-report',
+  revision: '4',
+  name: 'Browser report',
+  channel: 'eng',
+  description: 'Report a browser problem.',
+  defaultTitle: 'Filed from browser form',
+  elements: [
+    { instructions: 'Tell us what you saw.' },
+    { question: { id: 'details', label: 'Report details', required: true, textarea: {} } },
+    {
+      question: {
+        id: 'audience',
+        label: 'Audience',
+        select: { values: ['engineering', 'support'] },
+        defaultAnswer: { choice: 'engineering' },
+      },
+    },
+    { question: { id: 'files', label: 'Supporting files', required: true, upload: {} } },
+    {
+      question: {
+        id: 'checks',
+        label: 'Checks',
+        multiSelect: { options: ['reproduced', 'verified'], requiredOptions: ['verified'] },
+      },
+    },
+    { question: { id: 'evidence', label: 'Evidence', description: 'Related artifacts.', artifacts: {} } },
+  ],
+};
+
+const form = (value: object = definition) => fromJson(board.IssueFormDefinitionSchema, value as JsonValue);
+
+function setup(overrides: FakeClient = {}, forms = [form()]) {
+  const onCreated = vi.fn();
+  const onOpenChange = vi.fn();
+  const client: FakeClient = {
+    listIssueForms: vi.fn(async () => create(board.IssueFormsSchema, { forms })),
+    submitIssueForm: vi.fn(async () => issue(9n, 'Filed from browser form')),
+    saveIssueForm: vi.fn(async (request: board.SaveIssueFormRequest) => request.form),
+    deleteIssueForm: vi.fn(async () => create(board.DeletedIssueFormSchema, {})),
+    ...overrides,
+  };
+  renderWithClient(<FormsDialog boardId="brd" open onOpenChange={onOpenChange} onCreated={onCreated} />, client);
+  return { client, onCreated, onOpenChange };
+}
+
+const submitted = (client: FakeClient) =>
+  (vi.mocked(client.submitIssueForm!).mock.calls[0] as unknown[])[0] as board.SubmitIssueFormRequest;
+
+async function openForm() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Use Browser report' }));
+  return screen.getByRole('form', { name: 'Submit Browser report' });
+}
+
+describe('FormsDialog', () => {
+  it('fills a form with its defaults and submits every answer type', async () => {
+    const { client, onCreated } = setup();
+    expect(await screen.findByText('Report a browser problem.')).toBeInTheDocument();
+    const filled = await openForm();
+    expect(within(filled).getByText('Tell us what you saw.')).toBeInTheDocument();
+    expect(within(filled).getByLabelText('Issue title (required)')).toHaveValue('Filed from browser form');
+    expect(within(filled).getByLabelText('Audience')).toHaveValue('engineering');
+    expect(within(filled).getByText(/Up to eight files per issue/)).toBeInTheDocument();
+    await userEvent.type(within(filled).getByLabelText('Report details (required)'), 'The integration completed.');
+    await userEvent.click(within(filled).getByRole('checkbox', { name: /verified/ }));
+    const payload = new Uint8Array([0, 255, 129, 60, 33, 127]);
+    await userEvent.upload(
+      within(filled).getByLabelText('Supporting files (required)'),
+      new File([payload], 'résumé Ω.html', { type: 'text/html' }),
+    );
+    const evidence = within(filled).getByLabelText('Evidence');
+    expect(evidence).toHaveAttribute('placeholder', 'One issue ID and artifact number per line, separated by a space');
+    await userEvent.type(evidence, 'iss-1 2{enter}  iss-4   7  ');
+    await userEvent.click(within(filled).getByRole('button', { name: 'Create issue' }));
+    await waitFor(() => expect(client.submitIssueForm).toHaveBeenCalledTimes(1));
+    const request = submitted(client);
+    expect(request).toMatchObject({ boardId: 'brd', id: 'browser-report', formRevision: 4n });
+    expect(request.title).toBe('Filed from browser form');
+    expect(request.idempotencyKey).toMatch(/^form-/);
+    const { answers } = request;
+    expect(answers.details?.value).toEqual({ case: 'text', value: 'The integration completed.' });
+    expect(answers.audience?.value).toEqual({ case: 'choice', value: 'engineering' });
+    expect(answers.checks?.value.case).toBe('choices');
+    expect(answers.checks?.value.value).toMatchObject({ values: ['verified'] });
+    const uploads = answers.files?.value;
+    expect(uploads?.case).toBe('uploads');
+    if (uploads?.case !== 'uploads') throw new Error('no uploads');
+    expect(uploads.value.values[0]?.name).toBe('résumé Ω.html');
+    expect([...uploads.value.values[0]!.content]).toEqual([...payload]);
+    const artifacts = answers.evidence?.value;
+    if (artifacts?.case !== 'artifacts') throw new Error('no artifacts');
+    expect(artifacts.value.values.map((ref) => [ref.issueId, ref.number])).toEqual([
+      ['iss-1', 2n],
+      ['iss-4', 7n],
+    ]);
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+  });
+
+  it('blocks a submission with a malformed artifact reference', async () => {
+    const { client } = setup();
+    const filled = await openForm();
+    await userEvent.type(within(filled).getByLabelText('Report details (required)'), 'x');
+    await userEvent.click(within(filled).getByRole('checkbox', { name: /verified/ }));
+    await userEvent.upload(within(filled).getByLabelText('Supporting files (required)'), new File(['a'], 'a.txt'));
+    await userEvent.type(within(filled).getByLabelText('Evidence'), 'iss-1 zero');
+    await userEvent.click(within(filled).getByRole('button', { name: 'Create issue' }));
+    expect(await within(filled).findByText('Enter an issue ID and artifact number for Evidence')).toBeInTheDocument();
+    expect(client.submitIssueForm).not.toHaveBeenCalled();
+  });
+
+  it('requires required questions and options before submitting', async () => {
+    const { client } = setup();
+    const filled = await openForm();
+    await userEvent.click(within(filled).getByRole('button', { name: 'Create issue' }));
+    expect(await within(filled).findByText('Answer Report details')).toBeInTheDocument();
+    await userEvent.type(within(filled).getByLabelText('Report details (required)'), 'x');
+    await userEvent.click(within(filled).getByRole('button', { name: 'Create issue' }));
+    expect(await within(filled).findByText('Answer Supporting files')).toBeInTheDocument();
+    await userEvent.upload(within(filled).getByLabelText('Supporting files (required)'), new File(['a'], 'a.txt'));
+    await userEvent.click(within(filled).getByRole('button', { name: 'Create issue' }));
+    expect(await within(filled).findByText('Check verified for Checks')).toBeInTheDocument();
+    expect(client.submitIssueForm).not.toHaveBeenCalled();
+  });
+
+  it('limits the files of every upload question together', async () => {
+    const { client } = setup();
+    const filled = await openForm();
+    await userEvent.upload(
+      within(filled).getByLabelText('Supporting files (required)'),
+      new File([new Uint8Array(256 * 1024 + 1)], 'big.bin'),
+    );
+    await userEvent.click(within(filled).getByRole('button', { name: 'Create issue' }));
+    expect(await within(filled).findByText('Each file must be 256 KiB or smaller.')).toBeInTheDocument();
+    expect(client.submitIssueForm).not.toHaveBeenCalled();
+  });
+
+  it('publishes a form under the ID entered beside its definition', async () => {
+    const { client } = setup({}, []);
+    expect(await screen.findByText('No issue forms are available on this board.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Publish new form' }));
+    await userEvent.type(screen.getByLabelText('Form ID'), 'bad id');
+    await userEvent.click(screen.getByRole('button', { name: 'Publish form' }));
+    expect(await screen.findByText(/Enter a form ID/)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText('Form ID'));
+    await userEvent.type(screen.getByLabelText('Form ID'), 'browser-report');
+    const source = screen.getByLabelText('Form definition (JSON)');
+    fireEvent.change(source, { target: { value: JSON.stringify({ ...definition, id: 'ignored', revision: '0' }) } });
+    await userEvent.click(screen.getByRole('button', { name: 'Publish form' }));
+    await waitFor(() => expect(client.saveIssueForm).toHaveBeenCalled());
+    const request = (vi.mocked(client.saveIssueForm!).mock.calls[0] as unknown[])[0] as board.SaveIssueFormRequest;
+    expect(request.id).toBe('browser-report');
+    expect(request.form?.id).toBe('browser-report');
+    expect(request.ifRevision).toBe(0n);
+    const question = request.form?.elements[5]?.element;
+    expect(question?.case === 'question' && question.value.input.case).toBe('artifacts');
+  });
+
+  it('edits a form at its revision with a fixed ID, and deletes it after confirmation', async () => {
+    const { client } = setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Browser report' }));
+    expect(screen.getByLabelText('Form ID')).toBeDisabled();
+    const source = screen.getByLabelText('Form definition (JSON)') as HTMLTextAreaElement;
+    const current = JSON.parse(source.value) as Record<string, unknown>;
+    expect(current.id).toBeUndefined();
+    fireEvent.change(source, { target: { value: JSON.stringify({ ...current, name: 'Revised browser report' }) } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(client.saveIssueForm).toHaveBeenCalled());
+    const request = (vi.mocked(client.saveIssueForm!).mock.calls[0] as unknown[])[0] as board.SaveIssueFormRequest;
+    expect(request).toMatchObject({ id: 'browser-report', ifRevision: 4n });
+    expect(request.form?.name).toBe('Revised browser report');
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Browser report' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm deletion' }));
+    await waitFor(() =>
+      expect(client.deleteIssueForm).toHaveBeenCalledWith(
+        expect.objectContaining({ boardId: 'brd', id: 'browser-report', ifRevision: 4n }),
+      ),
+    );
+  });
+});
+
+describe('form answers', () => {
+  const question = (value: object) => fromJson(board.IssueFormQuestionSchema, value as JsonValue);
+
+  it('rejects a stale select default until it is cleared or replaced with a current option', async () => {
+    const audience = question({
+      id: 'audience',
+      label: 'Audience',
+      select: { values: ['support'] },
+      defaultAnswer: { choice: 'engineering' },
+    });
+    const draft = initialDraft(audience);
+    await expect(readAnswer(audience, draft)).rejects.toThrow('Choose a valid option for Audience');
+    await expect(readAnswer(audience, { ...draft, choice: '' })).resolves.toBeUndefined();
+    await expect(readAnswer(audience, { ...draft, choice: 'support' })).resolves.toMatchObject({
+      value: { case: 'choice', value: 'support' },
+    });
+  });
+
+  it('parses artifact references like the Board page', () => {
+    expect(parseArtifactRefs('E', '  ')).toBeUndefined();
+    expect(parseArtifactRefs('E', 'a 1\r\nb 20')?.map((ref) => [ref.issueId, ref.number])).toEqual([
+      ['a', 1n],
+      ['b', 20n],
+    ]);
+    for (const bad of ['a', 'a 0', 'a 01', 'a -1', 'a 1 extra', 'a 1.5'])
+      expect(() => parseArtifactRefs('E', bad)).toThrow('Enter an issue ID and artifact number for E');
+  });
+
+  it('prefills artifact defaults and omits empty optional answers', async () => {
+    const refs = question({
+      id: 'e',
+      label: 'E',
+      artifacts: {},
+      defaultAnswer: { artifacts: { values: [{ issueId: 'iss-1', number: '3' }] } },
+    });
+    expect(initialDraft(refs).artifacts).toBe('iss-1 3');
+    expect(await readAnswer(refs, { ...initialDraft(refs), artifacts: '' })).toBeUndefined();
+    await expect(readAnswer({ ...refs, required: true }, { ...initialDraft(refs), artifacts: '' })).rejects.toThrow(
+      'Answer E',
+    );
+  });
+
+  it('checks upload limits across files', () => {
+    expect(uploadProblem(Array.from({ length: 9 }, () => ({ size: 1 })))).toMatch(/up to eight files/);
+    expect(uploadProblem([{ size: 300 * 1024 }, { size: 1 }])).toMatch(/256 KiB/);
+    expect(uploadProblem([{ size: 200 * 1024 }, { size: 200 * 1024 }, { size: 200 * 1024 }])).toMatch(/512 KiB/);
+    expect(uploadProblem([{ size: 1 }])).toBeUndefined();
+  });
+});

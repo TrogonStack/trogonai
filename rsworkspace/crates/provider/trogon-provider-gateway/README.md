@@ -1055,6 +1055,15 @@ Console relay. Sign-in still requires a configured issuer, tenant and
    Keep the development server on `127.0.0.1` so the sign-in host is separate.
    Stop the HTTPS server before stopping the relay.
 
+Set `TROGONAI_BOARD_UPSTREAM_URL` to the Board gateway origin to enable the
+Board area. The Console server then also serves the Board pages under
+`/boards` from the same origin, and loads their code only after sign-in, like
+Provider Settings. Set `TROGONAI_BOARD_TERMINAL_UPSTREAM_URL` to the sandbox
+WebSocket gateway origin if the terminal is served elsewhere. Both are
+optional, take an origin with no path, and allow plain `http` only for loopback
+and in-cluster service names. Without a Board upstream, the Console server
+serves only Provider Settings.
+
 ## Route Claude CLI through Model Access
 
 For TrogonAI to manage sign-in and refresh, use

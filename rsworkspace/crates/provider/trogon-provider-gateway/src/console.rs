@@ -137,6 +137,26 @@ async fn session(State(app): State<Arc<Console>>, headers: HeaderMap) -> Respons
         .into_response()
 }
 
+#[derive(serde::Serialize)]
+struct BoardCredential<'a> {
+    token: &'a str,
+}
+
+/// Hands the Console server the signed-in person's ID token so it can call Board for them. The browser never reaches
+/// this path: the Console server does not forward it, and the same-origin check refuses a browser page that tries.
+async fn board_credential(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers, &app.origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match app.sessions.credential(&headers) {
+        Some(credential) => Json(BoardCredential {
+            token: credential.expose(),
+        })
+        .into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
 async fn logout(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
     if !same_origin(&headers, &app.origin) {
         return StatusCode::FORBIDDEN.into_response();
@@ -179,6 +199,7 @@ fn router(mut app: Console, relay: Relay) -> Router {
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/auth/session", post(session))
+        .route("/internal/board-credential", post(board_credential))
         .with_state(Arc::new(app));
     provider_router(routes, config, providers, relay)
 }

@@ -16,7 +16,7 @@ panic = "deny"
 unwrap_used = "deny"
 
 [features]
-command-host = ["dep:hex", "dep:trogon-decider-nats-server", "trogonai-proto/decider"]
+command-host = ["dep:hex", "dep:trogon-decider-nats-server", "dep:trogon-decider-wasm-runtime", "trogonai-proto/decider"]
 test-support = ["trogon-decider-runtime/test-support", "trogon-nats/test-support"]
 # Adds the Postgres schedules projector alongside the default NATS KV one. Pulls
 # in sqlx and url.
@@ -49,6 +49,7 @@ trogon-nats = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-nats-server = { workspace = true, optional = true }
 trogon-decider-runtime = { workspace = true }
+trogon-decider-wasm-runtime = { workspace = true, optional = true }
 trogon-scheduler-domain = { path = "../trogon-scheduler-domain", features = ["runtime-snapshot"] }
 trogonai-proto = { workspace = true, features = ["schedules", "runtime-host"] }
 trogon-std = { workspace = true, features = ["uuid"] }

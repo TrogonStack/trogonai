@@ -38,6 +38,18 @@ Then [kill a real worker](sdks/ts/docs/support-recovery.md) with a disposable
 JetStream broker. Watch Bob's chat finish while Alice's follow-up stays queued.
 The replacement uses the saved intent to find Alice's receipt.
 
+## Try a durable agent on JetStream
+
+Each example starts a disposable broker and a local engine. Follow the linked
+setup from `sdks/ts` with Docker running.
+
+| Run | What to watch |
+| --- | --- |
+| [`pnpm run demo:refund`](sdks/ts/examples/pi/refund.md) | Steer Pi while it works. Bob gets an answer while Alice waits for approval. Authorize the refund offline, kill the payment worker and watch the receipt wake Alice. Requires a model gateway. |
+| [`pnpm run demo:approval`](sdks/ts/docs/offline-approval.md) | Approve or deny a refund after the worker exits. A replacement finishes the review before the next message. |
+| [`pnpm run demo:pi`](sdks/ts/examples/pi/README.md) | Ask a model for a tracking code. Kill Pi after a tool call and recover the answer without repeating the lookup. Requires a model gateway and the example dependencies. |
+| [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Replace an isolated container with an empty workspace, then repeat with a private Docker volume. Check which results came from JetStream and which files survived. |
+
 ## Recover an order on a replacement worker
 
 An order reserves inventory in an independent local ledger and waits for

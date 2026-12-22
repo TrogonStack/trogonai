@@ -98,6 +98,7 @@ pub mod sigv4_resign;
 #[cfg(test)]
 mod sigv4_resign_tests;
 pub mod sni;
+pub mod start_budget;
 mod status_code;
 mod stream_use;
 #[cfg(test)]

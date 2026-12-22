@@ -96,7 +96,7 @@ test('trogonBoard mounts stock handlers with caller scope and authorized JetStre
           return Response.json({ error: { code: 'forbidden', message: 'cannot post' } }, { status: 403 });
         writes += 1;
         const { text } = requestBody.parse(await forwarded.json());
-        return Response.json({ message: { id: 'msg-fixture', text, author: { principal } } }, { status: 201 });
+        return Response.json({ message: { id: 'msg_fixture', text, author: { principal } } }, { status: 201 });
       },
     },
     url: mountUrl,

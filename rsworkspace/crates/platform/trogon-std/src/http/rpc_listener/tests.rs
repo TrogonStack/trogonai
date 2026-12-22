@@ -8,7 +8,10 @@ use tokio::{
     time::timeout,
 };
 use tonic::transport::Endpoint;
-use tonic_health::pb::health_client::HealthClient;
+use tonic_health::pb::{
+    health_check_response::ServingStatus::{NotServing, ServiceUnknown, Serving},
+    health_client::HealthClient,
+};
 
 use super::*;
 
@@ -44,7 +47,6 @@ async fn http_and_grpc_report_one_lifecycle_on_the_same_port() {
 }
 
 async fn exercise_listener() {
-    use ServingStatus::{NotServing, ServiceUnknown, Serving};
     let listener = RpcListener::default();
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();

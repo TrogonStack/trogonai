@@ -23,8 +23,8 @@ use trogonai_proto::board::gateway_ingress::state_v1::GatewayPoisonResolution;
 use crate::access::Caller;
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000001";
-const OTHER_BOARD: &str = "brd-01jd0000000000000000000002";
+const BOARD: &str = "brd_01jd0000000000000000000001";
+const OTHER_BOARD: &str = "brd_01jd0000000000000000000002";
 
 fn manager() -> Caller {
     Caller {

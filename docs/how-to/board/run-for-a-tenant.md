@@ -43,6 +43,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_LIVE_RUN_DETAILS` | Stores checkout paths, machine names, terminal IDs, diff paths and result references in run events. Defaults to `false`. |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
+| `BOARD_OIDC_ACCEPTED_AUDIENCES` | Optional comma separated further audiences, such as the Console OIDC client id. In Helm, `board.oidc.acceptedAudiences` |
 | `BOARD_AUTH_MODE` | Set `trusted-proxy` for ingress login or `oidc` for Board login. Unset keeps automatic detection of Board login from its client settings. |
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`. Sign-in also requires the `board` dashboard opt-in. |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
@@ -158,7 +159,7 @@ request.
    `spec.session.kind` to be `external` and the method to be `trusted-proxy`.
    After login, `GET /auth/session` should return `200` with `external: true`.
    A missing or invalid token returns `401`. A signed-in person without a
-   membership receives `403` from `GET /v1/boards`.
+   membership receives `403` from `GET /v1alpha1/boards`.
 
 Board verifies the signature, issuer, audience, subject and expiry. It
 ignores forwarded usernames and local session cookies in this mode. Writes
@@ -422,7 +423,7 @@ across replicas. Each board has one authoritative store.
 ```json
 [
   {
-    "boards": ["brd-01jd0000000000000000000051"],
+    "boards": ["brd_01jd0000000000000000000051"],
     "natsUrl": "tls://board-peer:4222",
     "credentialsFile": "/run/secrets/board-peer.creds"
   }

@@ -6,13 +6,13 @@ use base64::engine::general_purpose::STANDARD;
 use futures::StreamExt;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{Peer, RoleServer, tool, tool_router};
-use trogon_sandbox_contract::{LeaseReleased, ListLeasesRequest, ReapLeasesRequest, ReapMode};
+use trogon_sandbox_contract::{LeaseReleased, ListLeasesRequest, ProviderKind, ReapLeasesRequest, ReapMode};
 use trogon_sandbox_protocol::subjects;
 
 use super::SandboxMcpServer;
 use super::evidence::notify_evidence;
 use crate::ack::Ack;
-use crate::constants::{DARWIN_LEASE_REQUEST_TIMEOUT, LEASE_REQUEST_TIMEOUT};
+use crate::constants::{COLD_BOOT_LEASE_REQUEST_TIMEOUT, LEASE_REQUEST_TIMEOUT};
 use crate::inputs::lease_inputs::{
     EvidenceNotification, ExtendTimeoutInput, ExtendTimeoutOutput, LeaseIdInput, LeaseInput, LimitsInput,
     ListCapabilitiesInput, ListLeasesInput, ReapLeasesInput, SubscribeEvidenceOutput, WaitReleasedInput,
@@ -24,7 +24,7 @@ use crate::{lease_plan, parse};
 #[tool_router(router = lease_router, vis = "pub(super)")]
 impl SandboxMcpServer {
     #[tool(
-        description = "Request a sandbox lease from the NATS broker. `{\"image\": \"python:3-slim\"}` is a complete request: the tenant comes from the server --tenant flag, the provider is any one with a live worker, the workspace is empty, and ttl_seconds, cpu_seconds, memory_mib and the idempotency key have defaults. Every field is in the input schema. If the call may be retried (a timeout, a dropped connection), set idempotency_key: the default is a fresh key per call, so an unkeyed retry creates a second lease. Returns the lease id; run commands with sandbox_run_command."
+        description = "Request a sandbox lease from the NATS broker. `{\"image\": \"python:3-slim\"}` is a complete request: the tenant comes from the server --tenant flag, the provider is one of the eligible defaults, the workspace is empty, and ttl_seconds, cpu_seconds, memory_mib and the idempotency key have defaults. Every field is in the input schema. If the call may be retried (a timeout, a dropped connection), set idempotency_key: the default is a fresh key per call, so an unkeyed retry creates a second lease. Returns the lease id; run commands with sandbox_run_command."
     )]
     async fn sandbox_lease(&self, params: Parameters<LeaseInput>) -> JsonReply {
         self.state.require_auth()?;
@@ -37,13 +37,14 @@ impl SandboxMcpServer {
             Some(providers) => providers,
             None => self.live_providers().await?,
         };
-        let timeout = if request
-            .spec
-            .platform()
-            .guest
-            .is_some_and(|guest| guest.os == trogon_sandbox_contract::GuestOs::Darwin)
+        let timeout = if request.provider_pref.as_slice() == [ProviderKind::Virtax]
+            || request
+                .spec
+                .platform()
+                .guest
+                .is_some_and(|guest| guest.os == trogon_sandbox_contract::GuestOs::Darwin)
         {
-            DARWIN_LEASE_REQUEST_TIMEOUT
+            COLD_BOOT_LEASE_REQUEST_TIMEOUT
         } else {
             LEASE_REQUEST_TIMEOUT
         };

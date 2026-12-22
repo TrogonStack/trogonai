@@ -38,9 +38,9 @@ fn rule() -> api::GitHubAutomationRule {
         repository_id: 42,
         allowed_base_branch: "main".into(),
         required_approvals: 1,
-        draft_target: buffa::MessageField::some(target(api::IssueStatus::InProgress, "draft-step")),
-        review_target: buffa::MessageField::some(target(api::IssueStatus::InReview, "review-step")),
-        merge_target: buffa::MessageField::some(target(api::IssueStatus::Done, "done-step")),
+        draft_target: buffa::MessageField::some(target(api::IssueStatus::InProgress, "wfs_draft-step")),
+        review_target: buffa::MessageField::some(target(api::IssueStatus::InReview, "wfs_review-step")),
+        merge_target: buffa::MessageField::some(target(api::IssueStatus::Done, "wfs_done-step")),
         ..Default::default()
     }
 }
@@ -85,7 +85,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             serde_json::json!({"boardId":board,"createName":"Automation"}),
@@ -94,9 +94,9 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
     owner.bind_gateway_location(github_binding(&board)).await?;
     let mut workflow_revision = 0;
     for (step_id, name, base_status, position) in [
-        ("draft-step", "Draft", api::IssueStatus::InProgress, 3),
-        ("review-step", "Review", api::IssueStatus::InReview, 4),
-        ("done-step", "Done custom", api::IssueStatus::Done, 5),
+        ("wfs_draft-step", "Draft", api::IssueStatus::InProgress, 3),
+        ("wfs_review-step", "Review", api::IssueStatus::InReview, 4),
+        ("wfs_done-step", "Done custom", api::IssueStatus::Done, 5),
     ] {
         let workflow = create_step(&owner, &board, step_id, name, base_status, position, workflow_revision).await?;
         workflow_revision = workflow.revision;
@@ -134,7 +134,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
         workflow
             .steps
             .iter()
-            .find(|step| step.id == "review-step")
+            .find(|step| step.id == "wfs_review-step")
             .unwrap()
             .rule_count,
         1
@@ -143,7 +143,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
     let mut invalid_rule = rule();
     invalid_rule.review_target = buffa::MessageField::some(api::GitHubWorkflowTarget {
         base_status: api::IssueStatus::InReview.into(),
-        step_id: Some("missing-step".into()),
+        step_id: Some("wfs_missing-step".into()),
         ..Default::default()
     });
     let invalid = owner
@@ -173,7 +173,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
             if_revision: workflow.revision,
             reference_id: "github-automation:github-default:manual".into(),
             kind: "github_automation".into(),
-            step_id: "draft-step".into(),
+            step_id: "wfs_draft-step".into(),
             ..Default::default()
         })
         .await
@@ -184,7 +184,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
         .retire_board_workflow_step(api::RetireBoardWorkflowStepRequest {
             board_id: board.clone(),
             if_revision: workflow.revision,
-            step_id: "review-step".into(),
+            step_id: "wfs_review-step".into(),
             replacement_step_id: None,
             confirmed_issue_count: 0,
             confirmed_rule_count: 0,
@@ -197,7 +197,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
         .retire_board_workflow_step(api::RetireBoardWorkflowStepRequest {
             board_id: board.clone(),
             if_revision: workflow.revision,
-            step_id: "review-step".into(),
+            step_id: "wfs_review-step".into(),
             replacement_step_id: None,
             confirmed_issue_count: 0,
             confirmed_rule_count: 1,
@@ -209,7 +209,7 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
     let workflow = create_step(
         &owner,
         &board,
-        "review-step-2",
+        "wfs_review-step-2",
         "Review replacement",
         api::IssueStatus::InReview,
         6,
@@ -220,8 +220,8 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
         .retire_board_workflow_step(api::RetireBoardWorkflowStepRequest {
             board_id: board.clone(),
             if_revision: workflow.revision,
-            step_id: "review-step".into(),
-            replacement_step_id: Some("review-step-2".into()),
+            step_id: "wfs_review-step".into(),
+            replacement_step_id: Some("wfs_review-step-2".into()),
             confirmed_issue_count: 0,
             confirmed_rule_count: 1,
             ..Default::default()
@@ -232,13 +232,13 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
         retired
             .steps
             .iter()
-            .any(|step| step.id == "review-step" && step.retired)
+            .any(|step| step.id == "wfs_review-step" && step.retired)
     );
     assert_eq!(
         retired
             .steps
             .iter()
-            .find(|step| step.id == "review-step-2")
+            .find(|step| step.id == "wfs_review-step-2")
             .unwrap()
             .rule_count,
         1
@@ -271,9 +271,9 @@ async fn github_automation_api_requires_maintainers_and_round_trips_rule_links_a
     assert_eq!(snapshot.links[0].pull_number, 7);
     assert_eq!(snapshot.target_references.len(), 3);
     let expected = [
-        ("draft", "draft-step"),
-        ("ready_for_review", "review-step"),
-        ("merged", "done-step"),
+        ("draft", "wfs_draft-step"),
+        ("ready_for_review", "wfs_review-step"),
+        ("merged", "wfs_done-step"),
     ];
     for (transition, step_id) in expected {
         assert!(
@@ -345,7 +345,7 @@ async fn github_automation_in_chromium() -> Result<()> {
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, super::with_dashboard(gateway.router())).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             serde_json::json!({"boardId":board,"createName":"Automation"}),
@@ -363,9 +363,9 @@ async fn github_automation_in_chromium() -> Result<()> {
         .into_owned();
     let mut workflow_revision = 0;
     for (step_id, name, base_status, position) in [
-        ("implementing-step", "Implementing", api::IssueStatus::InProgress, 3),
-        ("review-step", "Review", api::IssueStatus::InReview, 4),
-        ("done-step", "Done custom", api::IssueStatus::Done, 5),
+        ("wfs_implementing-step", "Implementing", api::IssueStatus::InProgress, 3),
+        ("wfs_review-step", "Review", api::IssueStatus::InReview, 4),
+        ("wfs_done-step", "Done custom", api::IssueStatus::Done, 5),
     ] {
         let workflow = create_step(&owner, &board, step_id, name, base_status, position, workflow_revision).await?;
         workflow_revision = workflow.revision;
@@ -420,7 +420,7 @@ async fn github_automation_in_chromium() -> Result<()> {
     assert_eq!(rule.required_approvals, 1);
     assert_eq!(
         rule.review_target.as_option().unwrap().step_id.as_deref(),
-        Some("review-step")
+        Some("wfs_review-step")
     );
     assert_eq!(snapshot.links.len(), 1);
     assert!(snapshot.links[0].confirmed);

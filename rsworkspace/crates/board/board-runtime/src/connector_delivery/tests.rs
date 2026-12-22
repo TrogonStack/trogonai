@@ -18,7 +18,7 @@ use crate::{
     pull_watchers::SyncRegistration, test_support::Server,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "delivery";
 const TARGET: &str = "delivery:destination";
 
@@ -233,8 +233,8 @@ fn refused_copy(result: Result<()>) -> bool {
 #[tokio::test]
 async fn a_receipt_refused_after_a_revision_conflict_gives_back_the_locations_it_reserved() -> Result<()> {
     let fixture = Fixture::start().await?;
-    let root = "thr-01jd0000000000000000000010";
-    let other = "thr-01jd0000000000000000000011";
+    let root = "thr_01jd0000000000000000000010";
+    let other = "thr_01jd0000000000000000000011";
     fixture.attached_root(root).await?;
     fixture.attached_root(other).await?;
     let refused_thread = "delivery:destination:refused";
@@ -266,8 +266,8 @@ async fn a_receipt_refused_after_a_revision_conflict_gives_back_the_locations_it
 #[tokio::test]
 async fn a_receipt_refused_after_a_landed_copy_keeps_the_locations_that_copy_relies_on() -> Result<()> {
     let fixture = Fixture::start().await?;
-    let root = "thr-01jd0000000000000000000012";
-    let other = "thr-01jd0000000000000000000013";
+    let root = "thr_01jd0000000000000000000012";
+    let other = "thr_01jd0000000000000000000013";
     fixture.attached_root(root).await?;
     fixture.attached_root(other).await?;
     let shared_thread = "delivery:destination:shared";
@@ -297,10 +297,10 @@ async fn a_receipt_refused_after_a_landed_copy_keeps_the_locations_that_copy_rel
 #[tokio::test]
 async fn deleting_a_message_releases_its_unlanded_receipt_locations() -> Result<()> {
     let fixture = Fixture::start().await?;
-    let root = "thr-01jd0000000000000000000022";
+    let root = "thr_01jd0000000000000000000022";
     let external = "delivery:destination:deleted";
     fixture.attached_root(root).await?;
-    let native = "msg-01jd0000000000000000000022";
+    let native = "msg_01jd0000000000000000000022";
     fixture.reply(root, native).await?;
     let pause = commit_pause_test_hook::arm(root);
     let (receipt, deleted) = tokio::join!(fixture.deliver(native, external, "copy"), async {
@@ -335,12 +335,12 @@ async fn deleting_a_message_releases_its_unlanded_receipt_locations() -> Result<
 #[tokio::test]
 async fn another_pending_receipt_keeps_its_shared_reservation() -> Result<()> {
     let fixture = Fixture::start().await?;
-    let root = "thr-01jd0000000000000000000023";
+    let root = "thr_01jd0000000000000000000023";
     let external = "delivery:destination:pending";
     fixture.attached_root(root).await?;
     let other_target = "delivery:secondary";
     fixture.attach_target(root, other_target).await?;
-    let native = "msg-01jd0000000000000000000023";
+    let native = "msg_01jd0000000000000000000023";
     fixture.reply(root, native).await?;
     let first = commit_pause_test_hook::arm(root);
     let mut a = Box::pin(fixture.deliver(root, external, "copy"));
@@ -360,7 +360,7 @@ async fn another_pending_receipt_keeps_its_shared_reservation() -> Result<()> {
 #[tokio::test]
 async fn a_slack_copy_with_a_malformed_timestamp_is_refused_without_blocking_the_corrected_one() -> Result<()> {
     let fixture = Fixture::start_on("slack").await?;
-    let root = "thr-01jd0000000000000000000014";
+    let root = "thr_01jd0000000000000000000014";
     fixture.attached_root(root).await?;
     let thread = "delivery:destination:1730000000.000001";
 

@@ -8,7 +8,9 @@ use board_domain::thread::ThreadError;
 impl Store {
     pub(crate) async fn reserve_native_root(&self, board: &str, thread: &str, fingerprint: [u8; 32]) -> Result<()> {
         let identity = thread_identity(thread)?;
-        let home = self.issue_storage_home(board, thread).await?;
+        let home = self
+            .issue_storage_home(board, &crate::issues::issue_for_thread(thread)?)
+            .await?;
         let owner = format!("{home}/{thread}");
         ensure!(
             self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint))

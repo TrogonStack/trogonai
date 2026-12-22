@@ -92,15 +92,16 @@ impl Store {
     pub(super) async fn transfer_thread_fence(
         &self,
         board: &str,
-        thread: &str,
+        issue_id: &str,
         owner: &TransferId,
         action: FenceAction,
     ) -> Result<()> {
         if matches!(action, FenceAction::Release) {
-            self.transfer_artifact_fence(board, thread, owner.as_str(), true)
+            self.transfer_artifact_fence(board, issue_id, owner.as_str(), true)
                 .await?;
         }
         let aggregate = self.aggregate(board, Family::TransferThread)?;
+        let thread = &crate::issues::discussion_id(issue_id)?;
         let command = Fence { action, thread, owner };
         match CommandExecution::new(&aggregate, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)

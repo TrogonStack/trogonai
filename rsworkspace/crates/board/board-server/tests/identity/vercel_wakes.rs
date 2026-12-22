@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{Principal, vercel_projects_group};
 use board_runtime::Store;
 use board_server::{
@@ -155,7 +155,7 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let delivery = Arc::new(TestDelivery {
         store,
         board: board.clone(),

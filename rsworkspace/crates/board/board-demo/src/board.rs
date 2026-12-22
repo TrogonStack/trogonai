@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use board_client::BoardClient;
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::Store;
 use board_runtime::access::Caller;
@@ -120,7 +120,7 @@ impl LocalBoard {
         Ok(())
     }
 
-    /// Queue one ready task on [`CHANNEL`]. Returns its thread id.
+    /// Queue one ready task on [`CHANNEL`]. Returns its task ID.
     pub async fn queue_task(&self, board: &str, text: &str) -> Result<String> {
         let plan = serde_json::to_vec(&[PlanStep { text }])?;
         board_client::tasks::create_plan(&self.client, board, CHANNEL, "demo", &plan)
@@ -136,7 +136,7 @@ impl LocalBoard {
             .client
             .get_thread(api::GetThreadRequest {
                 board_id: board.to_owned(),
-                thread_id: id.to_owned(),
+                thread_id: board_domain::board::task_thread_id(id).context("invalid task ID")?,
                 ..Default::default()
             })
             .await?

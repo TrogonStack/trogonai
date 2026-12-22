@@ -35,7 +35,7 @@
         "previous_status": "in_progress",
         "resulting_status": null,
         "step_id": null,
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "delivery-1",
         "observed_at_ms": 1796202000000,

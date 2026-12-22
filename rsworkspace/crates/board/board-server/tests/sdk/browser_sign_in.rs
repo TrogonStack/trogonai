@@ -384,7 +384,7 @@ async fn oidc_sign_in_in_chromium() -> anyhow::Result<()> {
     setup.await?;
 
     let client = board_client::connect(&endpoint, Protocol::Connect, Some(&bearer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),

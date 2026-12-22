@@ -7,9 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
 use std::collections::{HashMap, VecDeque};
 
+mod children;
+mod inspection;
+mod steering;
+
+use children::Address;
+use steering::Steering;
+
 const KIND: &str = "object.invoke";
-/// An actor wait that is never resumed must not block the keyed inbox forever.
-const SUSPENDED_INVOCATION_TTL_MS: i64 = 5 * 60 * 1_000;
 /// Messages committed by an actor are delivered as ordinary durable calls to
 /// this handler. Keeping one well-known method makes a message addressable by
 /// actor name and key while retaining the sender's opaque payload unchanged.
@@ -39,6 +44,24 @@ enum Action {
         max_attempts: Option<u32>,
     },
     Get {},
+    Inspect {
+        after_sequence: Option<u32>,
+        limit: Option<u32>,
+    },
+    WaitChild {
+        turn_token: String,
+        target_name: String,
+        target_key: String,
+        child_invocation_id: String,
+    },
+    EnqueueInstruction {
+        turn_token: Option<String>,
+        instruction_id: String,
+        instruction: Value,
+    },
+    ReadSteering {
+        turn_token: String,
+    },
     Cancel {},
     Suspend {
         #[serde(default)]
@@ -75,6 +98,7 @@ enum Action {
     Checkpoint {
         turn_token: String,
         checkpoint_index: u32,
+        ack_steering_through: Option<u32>,
         state: Value,
         progress: Value,
         #[serde(default)]
@@ -83,6 +107,7 @@ enum Action {
     Complete {
         turn_token: String,
         checkpoint_index: u32,
+        ack_steering_through: Option<u32>,
         state: Value,
         result: Value,
         #[serde(default)]
@@ -159,6 +184,11 @@ impl Request {
                 && identifier(method)
                 && (1000..=300_000).contains(lease_ms);
         }
+        if let Action::Inspect { limit, .. } = &self.action {
+            return self.key.as_deref().is_some_and(identifier)
+                && self.invocation_id.is_none()
+                && (1..=100).contains(&limit.unwrap_or(50));
+        }
         if !self.key.as_deref().is_some_and(identifier)
             || !self.invocation_id.as_deref().is_some_and(identifier)
         {
@@ -175,6 +205,27 @@ impl Request {
                     && (1..=100).contains(&max_attempts.unwrap_or(3))
             }
             Action::Get {} | Action::Cancel {} => true,
+            Action::WaitChild {
+                turn_token,
+                target_name,
+                target_key,
+                child_invocation_id,
+            } => {
+                identifier(turn_token)
+                    && identifier(target_name)
+                    && identifier(target_key)
+                    && identifier(child_invocation_id)
+            }
+            Action::ReadSteering { turn_token } => identifier(turn_token),
+            Action::EnqueueInstruction {
+                turn_token,
+                instruction_id,
+                instruction,
+            } => {
+                turn_token.as_deref().is_none_or(identifier)
+                    && identifier(instruction_id)
+                    && payload(instruction)
+            }
             Action::Suspend {
                 turn_token,
                 wait_id,
@@ -216,7 +267,7 @@ impl Request {
                 ..
             } => identifier(turn_token) && payload(state) && payload(result),
             Action::Fail { turn_token, .. } => identifier(turn_token),
-            Action::Claim { .. } => unreachable!(),
+            Action::Claim { .. } | Action::Inspect { .. } => unreachable!(),
         }
     }
 }
@@ -245,11 +296,28 @@ struct Invocation {
     steering: Option<Value>,
     #[serde(default)]
     resume_value: Option<Value>,
-    #[serde(default)]
-    wait_timeout_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    child: Option<Address>,
+    #[serde(default, skip_serializing_if = "Steering::unused")]
+    instructions: Steering,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    lease_expirations: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl Invocation {
+    // Unlike mark_pending, releasing a lease for a wait or continuation does
+    // not end the current attempt.
+    fn release(&mut self, state: &str) {
+        self.task.state = state.to_owned();
+        self.task.timeout_at = None;
+        self.task.ttl = None;
+        self.task.pid = None;
+    }
+
     fn end_attempt(&mut self, retry: bool) {
         self.task.timeout_at = None;
         mark_pending(&mut self.task);
@@ -270,6 +338,23 @@ impl Invocation {
         self.task.state == "acquired" && self.task.pid.as_deref() == Some(token)
     }
 
+    fn record(&self, name: &str, key: &str) -> serde_json::Value {
+        let mut record = self.metadata();
+        record["name"] = json!(name);
+        record["key"] = json!(key);
+        record["input"] = json!(self.input);
+        if let Some(progress) = &self.progress {
+            record["progress"] = json!(progress);
+        }
+        if let Some(result) = &self.result {
+            record["result"] = json!(result);
+        }
+        if let Some(steering) = &self.steering {
+            record["steering"] = json!(steering);
+        }
+        record
+    }
+
     fn reply(
         &self,
         corr_id: &str,
@@ -278,38 +363,11 @@ impl Invocation {
         grant: bool,
         state: Option<&Value>,
     ) -> Vec<u8> {
-        let status = match self.task.state.as_str() {
-            "pending" => "queued",
-            "acquired" => "running",
-            other => other,
-        };
-        let mut record = json!({
-            "name": name, "key": key, "invocationId": self.task.id,
-            "sequence": self.sequence, "method": self.method, "input": self.input,
-            "status": status, "attempt": self.task.attempt.unwrap_or(0),
-            "maxAttempts": self.max_attempts, "checkpointIndex": self.checkpoint_index,
-        });
-        if let Some(progress) = &self.progress {
-            record["progress"] = json!(progress);
-        }
-        if let Some(result) = &self.result {
-            record["result"] = json!(result);
-        }
-        if let Some(wait_id) = &self.wait_id {
-            record["waitId"] = json!(wait_id);
-        }
-        if !grant {
-            if let Some(steering) = &self.steering {
-                record["steering"] = json!(steering);
-            }
-        }
+        let mut record = self.record(name, key);
         if grant {
             record["turnToken"] = json!(self.task.pid);
             if let Some(state) = state {
                 record["state"] = json!(state);
-            }
-            if let Some(steering) = &self.steering {
-                record["steering"] = json!(steering);
             }
             if let Some(value) = &self.resume_value {
                 record["resumeValue"] = json!(value);
@@ -331,20 +389,12 @@ impl Inbox {
             return;
         };
         let head = self.records.get_mut(id).expect("retained head");
-        if head.task.state == "suspended"
-            && head.wait_timeout_at.is_some_and(|deadline| deadline <= now)
+        // A suspended invocation holds its FIFO position without a worker
+        // lease until its child settles, a matching resume or cancellation.
+        if head.task.state == "acquired"
+            && head.task.timeout_at.is_some_and(|deadline| deadline <= now)
         {
-            head.task.state = "failed".into();
-            head.task.timeout_at = None;
-            head.task.ttl = None;
-            head.task.pid = None;
-            head.wait_id = None;
-            head.wait_timeout_at = None;
-            head.resume_value = None;
-            self.pending.pop_front();
-            return;
-        }
-        if head.task.timeout_at.is_some_and(|deadline| deadline <= now) {
+            head.lease_expirations += 1;
             head.end_attempt(true);
             if head.terminal() {
                 self.pending.pop_front();
@@ -419,7 +469,9 @@ pub(crate) fn dispatch_messages(origin: &mut OriginState, now: i64) -> usize {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
-                wait_timeout_at: None,
+                child: None,
+                instructions: Steering::default(),
+                lease_expirations: 0,
             },
         );
         if let Some(stored) = origin.actor_messages.get_mut(&intent.message_id) {
@@ -489,6 +541,7 @@ fn claim(
         .get_mut(inbox.pending.front().expect("head id"))
         .expect("retained head");
     acquire_task(&mut head.task, new_corr_id(), lease_ms.into());
+    head.instructions.begin_lease();
     head.task.timeout_at = Some(now.saturating_add(lease_ms.into()));
     let state = origin
         .objects
@@ -515,11 +568,51 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         invocation_id,
         action,
     } = request;
+    children::refresh(origin, &name, key.as_deref(), now);
     if let Action::Claim { method, lease_ms } = action {
         return claim(origin, corr_id, &name, &method, lease_ms, now);
     }
     let key = key.expect("validated key");
+    if let Action::Inspect {
+        after_sequence,
+        limit,
+    } = action
+    {
+        return inspection::inspect(
+            origin,
+            corr_id,
+            &name,
+            &key,
+            after_sequence.unwrap_or(0),
+            limit.unwrap_or(50) as usize,
+            now,
+        );
+    }
     let id = invocation_id.expect("validated invocation id");
+    if let Action::WaitChild {
+        turn_token,
+        target_name,
+        target_key,
+        child_invocation_id,
+    } = action
+    {
+        return children::wait(
+            origin,
+            corr_id,
+            now,
+            Address {
+                name,
+                key,
+                invocation_id: id,
+            },
+            &turn_token,
+            Address {
+                name: target_name,
+                key: target_key,
+                invocation_id: child_invocation_id,
+            },
+        );
+    }
     let missing = || response(KIND, corr_id, 404, "invocation not found");
     if let Action::Submit {
         method,
@@ -573,7 +666,9 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             wait_id: None,
             steering: None,
             resume_value: None,
-            wait_timeout_at: None,
+            child: None,
+            instructions: Steering::default(),
+            lease_expirations: 0,
         });
         return entry.reply(corr_id, &name, &key, false, None);
     }
@@ -638,6 +733,8 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         Action::Cancel {} => {
             if !entry.terminal() {
                 entry.task.state = "cancelled".into();
+                entry.child = None;
+                entry.wait_id = None;
                 entry.resume_value = None;
             }
         }
@@ -653,34 +750,51 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             {
                 return conflict(corr_id, "turn_lost");
             }
-            entry.task.state = "suspended".into();
-            entry.task.timeout_at = None;
-            entry.task.ttl = None;
-            entry.task.pid = None;
+            entry.release("suspended");
             entry.wait_id = Some(wait_id);
-            entry.wait_timeout_at = Some(now.saturating_add(SUSPENDED_INVOCATION_TTL_MS));
             if owned {
                 entry.resume_value = None;
             }
         }
         Action::Resume { wait_id, value } => {
-            if entry.task.state != "suspended" || entry.wait_id.as_ref() != wait_id.as_ref() {
+            if entry.task.state != "suspended" || wait_id.is_none() || entry.wait_id != wait_id {
                 return conflict(corr_id, "not_suspended");
             }
             if entry.resume_value.is_some() && value.is_some() {
                 return conflict(corr_id, "resume_pending");
             }
-            // A resumed suspension continues the same attempt. `mark_pending`
-            // intentionally ends an attempt and would turn this into a retry.
-            entry.task.state = "pending".into();
-            entry.task.timeout_at = None;
-            entry.task.ttl = None;
-            entry.task.pid = None;
+            entry.release("pending");
             entry.wait_id = None;
-            entry.wait_timeout_at = None;
             if value.is_some() {
                 entry.resume_value = value;
             }
+        }
+        Action::EnqueueInstruction {
+            turn_token,
+            instruction_id,
+            instruction,
+        } => {
+            if turn_token
+                .as_deref()
+                .is_some_and(|token| !entry.owns(token))
+            {
+                return conflict(corr_id, "turn_lost");
+            }
+            if let Err(code) =
+                entry
+                    .instructions
+                    .enqueue(instruction_id, instruction, entry.terminal())
+            {
+                return conflict(corr_id, code);
+            }
+        }
+        Action::ReadSteering { turn_token } => {
+            if !entry.owns(&turn_token) {
+                return conflict(corr_id, "turn_lost");
+            }
+            let mut record = entry.record(&name, &key);
+            record["instructions"] = json!(entry.instructions.read());
+            return response(KIND, corr_id, 200, record);
         }
         Action::Steer {
             turn_token,
@@ -750,6 +864,7 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         Action::Checkpoint {
             ref turn_token,
             checkpoint_index,
+            ack_steering_through,
             ref state,
             ref messages,
             ..
@@ -757,12 +872,25 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         | Action::Complete {
             ref turn_token,
             checkpoint_index,
+            ack_steering_through,
             ref state,
             ref messages,
             ..
         } => {
             if !entry.owns(turn_token) || checkpoint_index != entry.checkpoint_index {
                 return conflict(corr_id, "turn_lost");
+            }
+            let Some(prefix) = entry.instructions.prefix(ack_steering_through) else {
+                return conflict(corr_id, "invalid_ack");
+            };
+            if matches!(action, Action::Complete { .. }) && prefix < entry.instructions.pending() {
+                if ack_steering_through.is_none() {
+                    return conflict(corr_id, "steering_pending");
+                }
+                // A new instruction raced the final read. Retry from the last
+                // checkpoint with the entire uncommitted prefix still intact.
+                entry.release("pending");
+                return entry.reply(corr_id, &name, &key, false, None);
             }
             // Validate and preflight every message before creating an object or
             // changing sender state. This keeps invalid batches and recipient
@@ -817,6 +945,7 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
                 return conflict(corr_id, "version_exhausted");
             }
             entry.resume_value = None;
+            entry.instructions.acknowledge(prefix);
             // Insert only after every validation and collision check succeeds.
             for intent in intents {
                 origin
@@ -838,15 +967,23 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             object.version += 1;
             object.state = state.clone();
         }
-        Action::Submit { .. } | Action::Claim { .. } => unreachable!(),
+        Action::Submit { .. }
+        | Action::Claim { .. }
+        | Action::Inspect { .. }
+        | Action::WaitChild { .. } => unreachable!(),
     }
-    if !was_terminal && entry.terminal() {
+    let settled = !was_terminal && entry.terminal();
+    if settled {
         entry.task.timeout_at = None;
         entry.task.pid = None;
         entry.task.ttl = None;
         inbox.pending.retain(|pending| pending != &id);
     }
-    entry.reply(corr_id, &name, &key, false, None)
+    let reply = entry.reply(corr_id, &name, &key, false, None);
+    if settled {
+        children::settled(origin, &name, &key, &id);
+    }
+    reply
 }
 
 #[cfg(test)]
@@ -918,7 +1055,9 @@ mod tests {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
-                wait_timeout_at: None,
+                child: None,
+                instructions: Steering::default(),
+                lease_expirations: 0,
             },
         );
 
@@ -1008,17 +1147,24 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_suspension_is_failed_and_does_not_block_fifo() {
+    fn cancellation_releases_a_suspended_head_and_invalidates_its_wait() {
         let mut origin = OriginState::new("origin");
         invoke(&mut origin, submit("a"), 0);
         invoke(&mut origin, submit("b"), 1);
         let mut suspend = action("a", "suspend");
         suspend["waitId"] = json!("approval-1");
         assert_eq!(invoke(&mut origin, suspend, 2)["status"], "suspended");
-        let next = invoke(&mut origin, claim(), 300_003);
-        assert_eq!(next["invocationId"], "b");
-        let get = action("a", "get");
-        assert_eq!(invoke(&mut origin, get, 300_004)["status"], "failed");
+        assert_eq!(invoke(&mut origin, claim(), 300_003)["status"], "idle");
+        let cancelled = invoke(&mut origin, action("a", "cancel"), 300_004);
+        assert_eq!(cancelled["status"], "cancelled");
+        assert!(cancelled.get("waitId").is_none());
+        let mut resume = action("a", "resume");
+        resume["waitId"] = json!("approval-1");
+        assert_eq!(
+            invoke(&mut origin, resume, 300_005)["code"],
+            "not_suspended"
+        );
+        assert_eq!(invoke(&mut origin, claim(), 300_006)["invocationId"], "b");
     }
 
     #[test]
@@ -1120,7 +1266,9 @@ mod tests {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
-                wait_timeout_at: None,
+                child: None,
+                instructions: Steering::default(),
+                lease_expirations: 0,
             },
         );
         let mut complete = action("a", "complete");

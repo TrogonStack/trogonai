@@ -24,6 +24,8 @@ board:
   oidc:
     issuer: ""
     audience: ""
+    # Further audiences a bearer token may carry, such as the Console's OIDC client id.
+    acceptedAudiences: []
   signIn:
     # Empty preserves automatic direct OIDC when all client settings are present.
     # Use trusted-proxy with publicUrl and the issuer and audience above.

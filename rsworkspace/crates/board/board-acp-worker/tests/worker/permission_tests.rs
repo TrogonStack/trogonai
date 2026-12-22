@@ -6,7 +6,7 @@ use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use axum::{extract::Request, middleware::Next, response::IntoResponse};
 use board_acp_worker::{BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionResponder};
 use board_client::tasks::{self, RunTarget};
-use board_client::trogonai::board::v1::{ChangeTaskRequest, change_task_request::Action};
+use board_client::trogonai::board::v1alpha1::{ChangeTaskRequest, change_task_request::Action};
 use buffa::Message;
 use tokio::sync::Notify;
 
@@ -118,7 +118,7 @@ async fn fixture(fault: Fault) -> (BoardFixture, String, u64, Arc<Gate>) {
     let task = tasks::claim_task(
         &board.client,
         &board.board,
-        RunTarget::Thread(id.clone()),
+        RunTarget::Task(id.clone()),
         60_000,
         "worker-claim",
     )
@@ -134,7 +134,7 @@ async fn fixture(fault: Fault) -> (BoardFixture, String, u64, Arc<Gate>) {
 
 fn responder(board: &BoardFixture, id: &str) -> BoardPermissionResponder {
     let responder = BoardPermissionResponder::new(board.client.clone(), board.board.clone(), WAIT);
-    responder.bind_task(id);
+    responder.bind_task(id, &board_domain::board::task_thread_id(id).unwrap());
     responder
 }
 
@@ -247,7 +247,7 @@ async fn permission_worker_preserves_an_approval_when_cleanup_crosses_the_deadli
     let (board, id, epoch, gate) = fixture(Fault::HoldClear).await;
     let timeout = Duration::from_secs(2);
     let worker = BoardPermissionResponder::new(board.client.clone(), board.board.clone(), timeout);
-    worker.bind_task(&id);
+    worker.bind_task(&id, &board_domain::board::task_thread_id(&id).unwrap());
     let first = worker.request(identity(epoch, "first"), options("Allow"));
     let deadline = tokio::time::Instant::now() + timeout;
     let review_then_release = async {

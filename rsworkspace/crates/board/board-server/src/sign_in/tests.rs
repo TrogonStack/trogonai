@@ -262,7 +262,7 @@ fn return_to_never_lands_on_a_sign_in_route_through_dot_segments() {
     }
     // Dot segments that stay inside Board, and a query that merely mentions /auth/, are fine.
     for fine in [
-        "/board/../board/inspect?board=brd-1",
+        "/board/../board/inspect?board=brd_1",
         "/board/./inspect?next=/auth/session",
         "/board/%2e/inspect",
         "/authors",
@@ -278,7 +278,7 @@ fn return_to_never_lands_on_a_sign_in_route_through_dot_segments() {
 
 #[test]
 fn return_to_only_accepts_same_origin_paths() {
-    for valid in ["/board", "/board/inspect?board=brd-1", "/"] {
+    for valid in ["/board", "/board/inspect?board=brd_1", "/"] {
         assert_eq!(
             ReturnTo::parse(valid).map(|r| r.as_str().to_owned()),
             Some(valid.to_owned())
@@ -907,7 +907,7 @@ impl Harness {
 #[tokio::test]
 async fn sign_in_establishes_a_session_that_logout_ends() {
     let harness = Harness::start().await;
-    let authorization = harness.authorize("/board/inspect?board=brd-1").await;
+    let authorization = harness.authorize("/board/inspect?board=brd_1").await;
     let response = harness
         .callback(
             Some(&authorization.binding_cookie),
@@ -916,7 +916,7 @@ async fn sign_in_establishes_a_session_that_logout_ends() {
         )
         .await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(response.headers()[header::LOCATION], "/board/inspect?board=brd-1");
+    assert_eq!(response.headers()[header::LOCATION], "/board/inspect?board=brd_1");
     assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
     let session_cookie = set_cookie(response.headers(), SESSION_COOKIE).unwrap();
     assert_eq!(

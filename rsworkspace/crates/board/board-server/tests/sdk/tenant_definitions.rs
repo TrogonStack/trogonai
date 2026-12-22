@@ -29,7 +29,7 @@ async fn personal_tenant_administrator_can_onboard_before_creating_a_board() -> 
             .code,
         ErrorCode::Unauthenticated
     );
-    let url = format!("{endpoint}/v1/issue-definitions:initialize");
+    let url = format!("{endpoint}/v1alpha1/issue-definitions:initialize");
     let all = reqwest::Client::new()
         .post(url)
         .bearer_auth(&auth.owner)
@@ -74,7 +74,7 @@ async fn personal_tenant_administrator_can_onboard_before_creating_a_board() -> 
         assert!(catalog[id]["field"]["date"].is_object());
         assert_eq!(catalog[id]["field"]["pinnedTypeIds"], json!(["feature"]));
     }
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(serde_json::from_value(
             json!({"boardId":board,"createName":"Personal"}),
@@ -115,7 +115,7 @@ async fn shared_fields_and_type_filters_use_current_tenant_and_board_permissions
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reader = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
     let http = reqwest::Client::new();
-    let url = format!("{endpoint}/v1/issue-definitions");
+    let url = format!("{endpoint}/v1alpha1/issue-definitions");
     for (id, payload) in [
         ("defect", json!({"name":"Defect","issueType":{"color":"aa0000"}})),
         (
@@ -154,7 +154,7 @@ async fn shared_fields_and_type_filters_use_current_tenant_and_board_permissions
     assert_eq!(all.entries.len(), 4);
     let mut boards = Vec::new();
     for name in ["Visible", "Private"] {
-        let b = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+        let b = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
         owner
             .mutate_board(serde_json::from_value(json!({"boardId":b,"createName":name}))?)
             .await?;

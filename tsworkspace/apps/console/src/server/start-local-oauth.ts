@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 
+import { boardTerminalUpstream, boardUpstream, localBoardGateway } from './board-gateway.ts';
 import { composeGateway, composeTLS } from './compose-demo.ts';
 import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
@@ -16,6 +17,11 @@ import { providerConsole } from './provider-console.ts';
 async function start() {
   const { features } = dashboardOptions(process.argv.slice(2));
   const compose = process.env.TROGONAI_COMPOSE_DEMO === '1';
+  const boardConfigured =
+    compose &&
+    (boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL) !== undefined ||
+      boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL) !== undefined);
+
   const port = Number(process.env.TROGONAI_LOCAL_CONSOLE_PORT ?? '8443');
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     throw new Error('TROGONAI_LOCAL_CONSOLE_PORT must be a port from 1024 to 65535');
@@ -53,8 +59,11 @@ async function start() {
         : undefined,
     gateway: compose ? composeGateway() : undefined,
     composeIssuer: compose ? config.issuer : undefined,
+    board: compose ? localBoardGateway(process.env, origin) : undefined,
+    boardConfigured,
   });
   const { server } = createConsoleServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  server.on('upgrade', handler.upgrade);
   server.once('close', backend.close);
   server.on('error', () => {
     backend.close();

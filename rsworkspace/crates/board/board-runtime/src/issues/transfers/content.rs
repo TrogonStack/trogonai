@@ -120,8 +120,8 @@ fn state_subject(board: &str, issue: &str) -> String {
     format!("trogonai.board.v1.events.{board}.transfer_content.{issue}")
 }
 
-fn thread_subject(board: &str, issue: &str) -> String {
-    format!("trogonai.board.v1.events.{board}.thread.{issue}")
+fn thread_subject(board: &str, thread: &str) -> String {
+    format!("trogonai.board.v1.events.{board}.thread.{thread}")
 }
 
 fn artifact_subject(board: &str, issue: &str) -> String {
@@ -423,10 +423,10 @@ impl Store {
         transfer_id: &str,
     ) -> Result<()> {
         crate::board_id(source_board)?;
-        crate::thread_id(issue_id)?;
+        let thread_id = crate::issues::discussion_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         let source = self.for_board(source_board).await?;
-        super::stage::append_fence(source, &thread_subject(source_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(source, &thread_subject(source_board, &thread_id), transfer_id).await?;
         source
             .transfer_artifact_fence(source_board, issue_id, transfer_id, false)
             .await?;
@@ -445,7 +445,7 @@ impl Store {
     ) -> Result<PreparedTransferContent> {
         crate::board_id(source_board)?;
         crate::board_id(destination_board)?;
-        crate::thread_id(issue_id)?;
+        let thread_id = crate::issues::discussion_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         ensure!(source_board != destination_board, "transfer content boards match");
         let source = source.for_board(source_board).await?;
@@ -483,7 +483,7 @@ impl Store {
 
         // The source fence is the consistency point for the copy. Once it is
         // durable, stale source writers fail their subject-sequence check.
-        super::stage::append_fence(source, &thread_subject(source_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(source, &thread_subject(source_board, &thread_id), transfer_id).await?;
         source
             .transfer_artifact_fence(source_board, issue_id, transfer_id, false)
             .await?;
@@ -495,13 +495,13 @@ impl Store {
         };
         lifecycle::change_phase(destination, destination_board, issue_id, &staging).await?;
         // Destination writers are fenced before live content is inspected.
-        super::stage::append_fence(destination, &thread_subject(destination_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(destination, &thread_subject(destination_board, &thread_id), transfer_id).await?;
         super::stage::append_fence(destination, &artifact_subject(destination_board, issue_id), transfer_id).await?;
 
-        let thread = content_events(read_subject(source, &thread_subject(source_board, issue_id)).await?);
+        let thread = content_events(read_subject(source, &thread_subject(source_board, &thread_id)).await?);
         let artifacts = content_events(read_subject(source, &artifact_subject(source_board, issue_id)).await?);
         let live_thread =
-            content_events(read_subject(destination, &thread_subject(destination_board, issue_id)).await?);
+            content_events(read_subject(destination, &thread_subject(destination_board, &thread_id)).await?);
         let live_artifacts =
             content_events(read_subject(destination, &artifact_subject(destination_board, issue_id)).await?);
         ensure_prefix(&live_thread, &thread).context("prepare thread content")?;
@@ -576,7 +576,7 @@ impl Store {
         revision: u64,
     ) -> Result<()> {
         crate::board_id(destination_board)?;
-        crate::thread_id(issue_id)?;
+        let thread_id = crate::issues::discussion_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         let destination = self.for_board(destination_board).await?;
         let state = content_state(destination.stream(), destination_board, issue_id)
@@ -607,7 +607,7 @@ impl Store {
         );
         super::stage::append_prefix(
             destination,
-            &thread_subject(destination_board, issue_id),
+            &thread_subject(destination_board, &thread_id),
             &thread,
             destination_board,
             None,
@@ -667,7 +667,7 @@ impl Store {
         transfer_id: &str,
     ) -> Result<()> {
         crate::board_id(destination_board)?;
-        crate::thread_id(issue_id)?;
+        crate::issues::issue_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         let destination = self.for_board(destination_board).await?;
         lifecycle::cancel(destination, destination_board, issue_id, transfer_id).await
@@ -682,7 +682,7 @@ impl Store {
         revision: u64,
     ) -> Result<()> {
         crate::board_id(source_board)?;
-        crate::thread_id(issue_id)?;
+        crate::issues::issue_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         let source = self.for_board(source_board).await?;
         let current = content_state(source.stream(), source_board, issue_id).await?;

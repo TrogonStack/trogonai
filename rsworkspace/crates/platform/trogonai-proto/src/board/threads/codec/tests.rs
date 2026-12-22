@@ -29,7 +29,7 @@ fn string_set(values: &[&str]) -> v1::StringSet {
 
 fn message() -> v1::Message {
     v1::Message {
-        id: "thr-1".to_owned(),
+        id: "thr_1".to_owned(),
         author: "ada".to_owned(),
         no_sync: None,
         slack_origin: Default::default(),
@@ -51,7 +51,7 @@ fn message() -> v1::Message {
 
 fn event(change: ThreadChangeCase) -> v1::ThreadEvent {
     v1::ThreadEvent {
-        thread_id: "thr-1".to_owned(),
+        thread_id: "thr_1".to_owned(),
         channel: "dev".to_owned(),
         actor: "ada".to_owned(),
         actor_is_workload: Some(false),
@@ -185,20 +185,20 @@ fn collaboration_cases_round_trip_with_their_public_kinds() {
     );
     assert_case(
         conversation_change(ConversationActionCase::Pin(Box::new(v1::ConversationPin {
-            message: "thr-2".to_owned(),
+            message: "thr_2".to_owned(),
         }))),
         "comment.pinned",
     );
     assert_case(
         conversation_change(ConversationActionCase::Unpin(Box::new(v1::ConversationUnpin {
-            message: "thr-2".to_owned(),
+            message: "thr_2".to_owned(),
         }))),
         "comment.unpinned",
     );
     assert_case(
         conversation_change(ConversationActionCase::AddReaction(Box::new(
             v1::ConversationAddReaction {
-                message: "thr-2".to_owned(),
+                message: "thr_2".to_owned(),
                 content: "+1".to_owned(),
             },
         ))),
@@ -207,7 +207,7 @@ fn collaboration_cases_round_trip_with_their_public_kinds() {
     assert_case(
         conversation_change(ConversationActionCase::RemoveReaction(Box::new(
             v1::ConversationRemoveReaction {
-                message: "thr-2".to_owned(),
+                message: "thr_2".to_owned(),
                 content: "+1".to_owned(),
             },
         ))),
@@ -266,8 +266,8 @@ fn every_task_event_case_round_trips_with_its_public_kind() {
     );
     assert_case(
         task_change(TaskEventCase::NeedsChanged(Box::new(v1::TaskNeedsChangedEvent {
-            needs: string_set(&["thr-2"]).into(),
-            completed: string_set(&["thr-2"]).into(),
+            needs: string_set(&["thr_2"]).into(),
+            completed: string_set(&["thr_2"]).into(),
         }))),
         "task.needs_changed",
     );
@@ -364,9 +364,9 @@ fn task() -> v1::Task {
         attempts: 2,
         workload_only: true,
         assignee: Some("worker".to_owned()),
-        needs: string_set(&["thr-2"]).into(),
-        completed_needs: string_set(&["thr-2"]).into(),
-        observed_positions: [("thr-2".to_owned(), 42)].into_iter().collect(),
+        needs: string_set(&["thr_2"]).into(),
+        completed_needs: string_set(&["thr_2"]).into(),
+        observed_positions: [("thr_2".to_owned(), 42)].into_iter().collect(),
     }
 }
 
@@ -403,7 +403,7 @@ fn full_state() -> state_v1::ThreadStateSnapshot {
                     .into(),
                 }],
                 messages: vec![v1::ConnectorMessageCopies {
-                    message_id: "thr-1".to_owned(),
+                    message_id: "thr_1".to_owned(),
                     copies: vec![v1::ConnectorCopyStateEntry {
                         target: v1::ConnectorTarget {
                             value: "delivery:destination".to_owned(),
@@ -430,9 +430,9 @@ fn full_state() -> state_v1::ThreadStateSnapshot {
         conversation: v1::Conversation {
             locked: true,
             lock_reason: Some("spam".to_owned()),
-            pinned: vec!["thr-2".to_owned()],
+            pinned: vec!["thr_2".to_owned()],
             reactions: vec![v1::MessageReactions {
-                message_id: "thr-1".to_owned(),
+                message_id: "thr_1".to_owned(),
                 reactions: vec![v1::ReactionEntry {
                     content: "+1".to_owned(),
                     actors: string_set(&["ada", "grace"]).into(),
@@ -440,13 +440,13 @@ fn full_state() -> state_v1::ThreadStateSnapshot {
             }],
         }
         .into(),
-        thread_id: Some("thr-1".to_owned()),
+        thread_id: Some("thr_1".to_owned()),
         channel: Some("dev".to_owned()),
         messages: vec![state_v1::MessageEntry {
-            id: "thr-1".to_owned(),
+            id: "thr_1".to_owned(),
             message: message().into(),
         }],
-        message_order: vec!["thr-1".to_owned()],
+        message_order: vec!["thr_1".to_owned()],
         task: task().into(),
         receipts: vec![state_v1::ActorReceipts {
             actor: "ada".to_owned(),
@@ -456,7 +456,7 @@ fn full_state() -> state_v1::ThreadStateSnapshot {
                     key: "request-1".to_owned(),
                     actor_is_workload: Some(false),
                     fingerprint: vec![3; 32],
-                    message_id: "thr-1".to_owned(),
+                    message_id: "thr_1".to_owned(),
                     revision: 1,
                 }
                 .into(),
@@ -471,7 +471,7 @@ fn state_snapshot_round_trips_all_thread_values() {
     let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
     let decoded =
         <state_v1::ThreadStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
-    assert_eq!(decoded.task.observed_positions.get("thr-2"), Some(&42));
+    assert_eq!(decoded.task.observed_positions.get("thr_2"), Some(&42));
     assert_eq!(decoded, state);
 }
 

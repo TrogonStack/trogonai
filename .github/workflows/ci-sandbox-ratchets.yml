@@ -16,7 +16,7 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-sandbox-ratchets-${{ github.ref }}
+  group: ci-sandbox-ratchets-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   cancel-in-progress: true
 
 env:

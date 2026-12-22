@@ -1,0 +1,33 @@
+[package]
+name = "trogonai-hydro-verification"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+hydro_lang = { git = "https://github.com/hydro-project/hydro", rev = "59e91711089790dc04954ea7b5da008bd306672e", features = ["sim"] }
+stageleft = "=0.16.0"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+trogon-decider = { git = "https://github.com/TrogonStack/trogonai", rev = "9e1b5e54e4b30935b6ff569b737227fca2054606" }
+trogon-scheduler-domain = { git = "https://github.com/TrogonStack/trogonai", rev = "9e1b5e54e4b30935b6ff569b737227fca2054606", default-features = false }
+trogonai-proto = { git = "https://github.com/TrogonStack/trogonai", rev = "9e1b5e54e4b30935b6ff569b737227fca2054606", features = ["schedules"] }
+uuid = { version = "=1.24.0", default-features = false }
+
+[build-dependencies]
+stageleft_tool = "=0.16.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(stageleft_runtime)'] }
+
+[lints.clippy]
+all = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

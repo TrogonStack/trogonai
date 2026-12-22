@@ -13,7 +13,7 @@ or board, [run Board for a tenant](../../how-to/board/run-for-a-tenant.md).
 
 In your terminal, put the `board` CLI on your path and make `BOARD_ENDPOINT`,
 `BOARD_ID`, and `BOARD_TOKEN` available to it. You'll also use `jq` to read
-the issue's thread ID. If you're running from source, this shell function
+the worker task ID. If you're running from source, this shell function
 runs the CLI from the repository root.
 
 ```sh
@@ -48,13 +48,14 @@ Restore the previous release and verify that the service starts.
 EOF
 ```
 
-Set `issue_number` to the number on your card. The CLI resolves that
-board-local number to the thread ID so the worker claims this exact task.
+Set `issue_number` to the number on your card. Read its discussion thread
+to find the queued task ID so the worker claims this exact task.
 
 ```sh
 issue_number=42
-thread_id=$(board --json issues get "$issue_number" | jq -er '.id')
-board tasks run "$thread_id" \
+thread_id=$(board --json issues get "$issue_number" | jq -er '.threadId')
+task_id=$(board --json thread "$thread_id" | jq -er '.task.id')
+board tasks run "$task_id" \
   --result 'The upgrade guide includes a rollback section.' \
   -- grep -q '^## Rollback$' "$guide_dir/upgrade-guide.md"
 ```

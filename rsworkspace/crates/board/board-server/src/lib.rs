@@ -5,7 +5,7 @@
 // nests deeper than the default limit.
 #![recursion_limit = "256"]
 use axum::response::IntoResponse;
-use board_client::trogonai::board::v1::{BOARD_SERVICE_SERVICE_NAME, BoardServiceExt};
+use board_client::trogonai::board::v1alpha1::{BOARD_SERVICE_SERVICE_NAME, BoardServiceExt};
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
@@ -215,18 +215,18 @@ impl Gateway {
         axum::Router::new()
             .merge(crate::vercel_reads::native_attachment_routes())
             .route(
-                "/v1/boards/{board}/threads/{thread}/external",
+                "/v1alpha1/boards/{board}/threads/{thread}/external",
                 axum::routing::get(crate::inspector_sync::read),
             )
             .route(
-                "/v1/boards/{board}/threads/{thread}/live-run",
+                "/v1alpha1/boards/{board}/threads/{thread}/live-run",
                 axum::routing::get(crate::live_run_probe::read),
             )
             .route(
-                "/v1/boards/{board}/issues/{issue}/attachments/{number}/download",
+                "/v1alpha1/boards/{board}/issues/{issue}/attachments/{number}/download",
                 axum::routing::get(transport::download_attachment),
             )
-            .route("/v1/{*rest}", axum::routing::any(transport::rest))
+            .route("/v1alpha1/{*rest}", axum::routing::any(transport::rest))
             .with_state(gateway)
             // Keep disabled dashboard requests out of Connect's protocol and content-type negotiation.
             .route_service(
@@ -291,6 +291,15 @@ impl Gateway {
             .route(
                 "/board.js",
                 axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
+            )
+            .route(
+                "/resource-id.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/resource-id.js"),
+                    )
+                }),
             )
             .route(
                 "/projects.js",

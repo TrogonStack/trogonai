@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { signIn } from "./session.mjs";
 
 export default async function repositoryViews(page) {
-  const base = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID;
+  const base = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID;
   async function request(path, method, data, token = process.env.BOARD_TOKEN) {
     return page.request.fetch(base+path,{method,headers:{Authorization:"Bearer "+token},data});
   }
@@ -10,7 +10,7 @@ export default async function repositoryViews(page) {
   const field = name => ({name:"Release targets",field:{visibility:"public",multiSelect:{options:[
     {id:"web",name,color:"004400"},{id:"ios",name:"Mobile",color:"001188"},{id:"private",name:"Private platform",color:"660000"},
   ]}}});
-  const sharedDef = process.env.BOARD_ENDPOINT + "/v1/issue-definitions/release-targets";
+  const sharedDef = process.env.BOARD_ENDPOINT + "/v1alpha1/issue-definitions/release-targets";
   assert.equal((await page.request.put(sharedDef,{headers,data:{definition:field("Web")}})).status(),200);
   const localDef = name => ({name,multiSelectField:{options:["East","West"]}});
   const local = await request("/metadata/regions","PUT",{entry:localDef("Regions")});

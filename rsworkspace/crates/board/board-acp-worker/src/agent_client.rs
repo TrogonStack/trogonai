@@ -118,7 +118,7 @@ impl TaskClient {
         &self,
         session: &str,
         cwd: &std::path::Path,
-    ) -> tokio::sync::watch::Receiver<board_client::trogonai::board::v1::TaskLiveRun> {
+    ) -> tokio::sync::watch::Receiver<board_client::trogonai::board::v1alpha1::TaskLiveRun> {
         let name = self.agent_name.get().map_or("ACP agent", String::as_str);
         let (run, updates) = LiveRun::start(session, cwd, name, self.sandbox_lease.clone());
         *self.live_run.lock().unwrap_or_else(PoisonError::into_inner) = Some(run);
@@ -133,9 +133,9 @@ impl TaskClient {
         *self.permission_epoch.lock().unwrap_or_else(PoisonError::into_inner) = Some(epoch);
     }
 
-    pub fn bind_permission_task(&self, task_id: &str) {
+    pub fn bind_permission_task(&self, task_id: &str, thread_id: &str) {
         if let Some(broker) = &self.broker {
-            broker.bind_task(task_id);
+            broker.bind_task(task_id, thread_id);
         }
     }
 

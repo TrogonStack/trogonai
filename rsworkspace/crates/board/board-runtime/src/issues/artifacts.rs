@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use board_domain::artifact::{
     Artifact, ArtifactCommand, ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactOutcomeCase, ArtifactReceipt,
-    ArtifactRequest, Artifacts,
+    ArtifactRequest, Artifacts, validate_artifact_ids,
 };
 use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
@@ -74,7 +74,7 @@ impl Store {
             .state::<Artifacts, ArtifactEvent>(board, Family::Artifacts, &format!("artifacts-{}", issue.id))
             .await?;
         let mut items = state
-            .list()
+            .list()?
             .into_iter()
             .filter(|a| a.number > after)
             .take(limit + 1)
@@ -162,6 +162,7 @@ impl Store {
                     continue;
                 };
                 if artifact.number == number && artifact.revision > after && artifact.revision <= current.revision {
+                    validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
                     versions.push(*artifact);
                     if versions.len() == limit {
                         break;
@@ -227,7 +228,7 @@ impl Store {
         let command = ArtifactCommand {
             stream_id,
             issue_id: issue.id,
-            new_id: format!("art-{}", ulid::Ulid::generate().to_string().to_lowercase()),
+            new_id: format!("art_{}", ulid::Ulid::generate().to_string().to_lowercase()),
             actor: caller.actor(),
             now_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
@@ -289,6 +290,9 @@ impl Store {
                     && event.actor == command.actor
                     && event.receipt.as_option().is_some_and(|r| Some(r.key.as_str()) == key)
                 {
+                    if let Some(ArtifactOutcomeCase::Saved(artifact)) = &event.outcome.outcome {
+                        validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
+                    }
                     return event
                         .outcome
                         .into_option()

@@ -14,7 +14,7 @@ use futures_util::future::join_all;
 
 #[tokio::test]
 async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let owner = Principal::Workload("owner".to_owned().try_into()?);
     let mut access = AccessContext {
         principal: owner.clone(),
@@ -110,7 +110,7 @@ async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> an
 
 #[tokio::test]
 async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatchers() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let owner = Principal::Workload("deployment".to_owned().try_into()?);
     let access = AccessContext {
         principal: owner.clone(),
@@ -147,7 +147,7 @@ async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatch
     let source = MatchSource {
         position: 11,
         watcher: "review".into(),
-        thread: "thr-fixture".into(),
+        thread: "thr_fixture".into(),
     };
     assert!(queue.advance(&snapshot, 11, vec![source]).await?);
     let snapshot = queue.snapshot(board, &owner).await?;
@@ -217,7 +217,7 @@ fn source(position: u64, thread: &str) -> MatchSource {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_claims_lease_each_match_exactly_once() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let (owner, access) = workload("claimer")?;
     let broker = common::Server::start().await;
     let store = Arc::new(Store::open(broker.jetstream().await).await?);
@@ -272,7 +272,7 @@ async fn concurrent_claims_lease_each_match_exactly_once() -> anyhow::Result<()>
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_wake_reservations_admit_one_dispatcher() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let (owner, access) = workload("waker")?;
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
@@ -309,7 +309,7 @@ async fn concurrent_wake_reservations_admit_one_dispatcher() -> anyhow::Result<(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_identical_registrations_record_one_registration() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let (owner, access) = workload("registrar")?;
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;

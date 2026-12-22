@@ -23,6 +23,8 @@ const NODE_IMAGE: &str = "docker.io/library/node:22-bookworm-slim";
 
 #[derive(Clone, Copy)]
 enum Isolation {
+    /// The engine's own default capability set: nothing dropped, nothing added.
+    Defaults,
     Default,
     Ptrace,
     All,
@@ -65,13 +67,16 @@ fn lease_request(lease: &LeaseId, isolation: Isolation) -> anyhow::Result<LeaseR
     lease_request_with(lease.as_str(), spec).map_err(|error| anyhow::anyhow!("{error}"))
 }
 
-/// A privileged container the product never creates, registered as the lease so the refusal path sees it.
-async fn privileged_grant(
+/// A container the product never creates, registered as the lease so the refusal path sees it.
+/// `privileged` gives every capability through the privileged flag; otherwise `cap_add` names them.
+async fn control_grant(
     provider: &DockerWorkerProvider,
     docker: &Docker,
     worker: &str,
     lease: &LeaseId,
     request: &LeaseRequest,
+    privileged: bool,
+    cap_add: Option<Vec<String>>,
 ) -> anyhow::Result<ProviderLease> {
     let mount = provider
         .prepare_runtime_mount(NODE_IMAGE)
@@ -96,7 +101,8 @@ async fn privileged_grant(
                 host_config: Some(bollard::models::HostConfig {
                     init: Some(true),
                     auto_remove: Some(true),
-                    privileged: Some(true),
+                    privileged: privileged.then_some(true),
+                    cap_add,
                     network_mode: Some("none".into()),
                     binds: Some(vec![mount.binding()]),
                     ..Default::default()
@@ -161,16 +167,9 @@ impl Fixture {
         let mut inner = LocalDockerProvider::with_default_engine(NODE_IMAGE.into())?
             .with_owner(worker.clone())
             .with_hardening(ContainerHardening::secure());
-        if matches!(isolation, Isolation::All | Isolation::Admin) {
+        if matches!(isolation, Isolation::Admin) {
             let mut hardening = inner.hardening().clone();
-            hardening.retained_capabilities.push(
-                if matches!(isolation, Isolation::All) {
-                    "ALL"
-                } else {
-                    "SYS_ADMIN"
-                }
-                .into(),
-            );
+            hardening.retained_capabilities.push("SYS_ADMIN".into());
             inner = inner.with_hardening(hardening);
         }
         let runtime = command_runtime::CommandRuntime::load(Path::new(&artifact), worker.clone())?;
@@ -206,10 +205,30 @@ impl Fixture {
         let verifier =
             DispatchVerifier::new(EnforcementMode::Require).with_key(signer.key_id(), &signer.public_key_b64())?;
         let allocation: anyhow::Result<ProviderLease> = async {
-            let grant = if matches!(isolation, Isolation::Privileged) {
-                privileged_grant(&provider, &docker, &worker, &lease, &request).await?
-            } else {
-                provider.lease(&request, &lease).await?
+            let grant = match isolation {
+                Isolation::Privileged => {
+                    control_grant(&provider, &docker, &worker, &lease, &request, true, None).await?
+                }
+                // Podman refuses a container that both adds and drops all capabilities, so the
+                // all-capabilities control adds `ALL` without the product's drop.
+                Isolation::All => {
+                    control_grant(
+                        &provider,
+                        &docker,
+                        &worker,
+                        &lease,
+                        &request,
+                        false,
+                        Some(vec!["ALL".into()]),
+                    )
+                    .await?
+                }
+                // The engine's own defaults: no drop and no add, as a container the product's
+                // hardening never shaped would be.
+                Isolation::Defaults => {
+                    control_grant(&provider, &docker, &worker, &lease, &request, false, None).await?
+                }
+                _ => provider.lease(&request, &lease).await?,
             };
             eprintln!("native boundary allocation: owned_container_id={}", grant.sandbox_id);
             provider
@@ -251,6 +270,15 @@ impl Fixture {
     }
 
     async fn probe(&self, script: &str, arguments: Vec<String>) -> anyhow::Result<CommandOutput> {
+        self.probe_as(&self.root, script, arguments).await
+    }
+
+    async fn probe_as(
+        &self,
+        user: &SandboxUserName,
+        script: &str,
+        arguments: Vec<String>,
+    ) -> anyhow::Result<CommandOutput> {
         let mut command = vec!["node".into(), "--input-type=module".into(), "-e".into(), script.into()];
         command.extend(arguments);
         tokio::time::timeout(
@@ -261,7 +289,7 @@ impl Fixture {
                 Some("/tmp".into()),
                 &CommandEnv::default(),
                 5,
-                Some(&self.root),
+                Some(user),
                 StreamedOutput::Disabled,
                 65536,
             ),
@@ -423,6 +451,7 @@ async fn refuse_effective_isolation(mode: Isolation) -> anyhow::Result<()> {
                 Isolation::Privileged =>
                     ptrace && admin && inspected.host_config.as_ref().and_then(|host| host.privileged) == Some(true),
                 Isolation::Default => false,
+                Isolation::Defaults => false,
             },
             "fixture did not establish actual incompatible effective isolation"
         );
@@ -466,6 +495,107 @@ async fn refuse_effective_isolation(mode: Isolation) -> anyhow::Result<()> {
         ensure!(
             matches!(response, RunCommandResponse::Denied(_)) && !released,
             "actual incompatible isolation admitted strong work or released a user effect"
+        );
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    fixture.finish(observed).await
+}
+
+/// A container the engine shaped with its own defaults — nothing dropped, nothing added — refuses a
+/// strong launch for every launch user: the capability evidence the worker reads does not weaken
+/// with the user, and a non-root observer of the same container still exposes the unsafe ceiling.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires SANDBOX_DOCKER_COMMAND_SUPERVISOR, Docker, cached node:22-bookworm-slim and NATS; run with --ignored"]
+async fn engine_defaults_refuse_strong_work_for_every_launch_user() -> anyhow::Result<()> {
+    let fixture = Fixture::new(Isolation::Defaults).await?;
+    let observed = async {
+        let root = SandboxUserName::new("root")?;
+        let node = SandboxUserName::new("node")?;
+        let beyond_retained = |mask: u64| mask & !constants::STRONG_LAUNCH_CAPABILITIES != 0;
+        let hexadecimal = |mask: &str| u64::from_str_radix(mask, 16);
+        let root_caps = fixture.probe(CAPABILITIES, vec![]).await?;
+        ensure!(root_caps.exit_code == 0, "engine default capability control failed");
+        let root_caps: serde_json::Value = serde_json::from_slice(&root_caps.stdout)?;
+        ensure!(root_caps["uid"] == 0, "engine default control did not run as root");
+        ensure!(
+            root_caps["effective"]
+                .as_str()
+                .and_then(|mask| hexadecimal(mask).ok())
+                .is_some_and(beyond_retained),
+            "engine default control kept only the worker's retained set"
+        );
+        // A non-root exec of the same container holds no effective capabilities, but the ceilings the
+        // worker judges — the bounding and inheritable sets the engine gave it — are the same ones,
+        // so a launch user that runs no privileged process cannot weaken the evidence.
+        let node_caps = fixture.probe_as(&node, CAPABILITIES, vec![]).await?;
+        ensure!(
+            node_caps.exit_code == 0,
+            "engine default non-root capability control failed"
+        );
+        let node_caps: serde_json::Value = serde_json::from_slice(&node_caps.stdout)?;
+        ensure!(
+            node_caps["uid"] == 1000,
+            "engine default non-root control did not run as the image user"
+        );
+        ensure!(
+            node_caps["effective"].as_str().and_then(|mask| hexadecimal(mask).ok()) == Some(0),
+            "non-root engine default control held effective capabilities"
+        );
+        ensure!(
+            node_caps["probe"]["CapBnd"]
+                .as_str()
+                .and_then(|mask| hexadecimal(mask).ok())
+                .is_some_and(beyond_retained),
+            "non-root engine default control weakened the container's capability ceiling"
+        );
+        for user in [&root, &node] {
+            let path = format!("/tmp/default-refusal-{}-{}", user.as_str(), fresh_id());
+            let mut request = fixture.request(
+                "default-refusal",
+                vec![
+                    "node".into(),
+                    "--input-type=module".into(),
+                    "-e".into(),
+                    "import fs from 'node:fs';fs.writeFileSync(process.argv[1],'released')".into(),
+                    path.clone(),
+                ],
+            )?;
+            request.run_as_user = Some(user.clone());
+            let response = fixture.run(&request).await?;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            let released = loop {
+                let output = fixture
+                    .probe(
+                        "import fs from 'node:fs';process.stdout.write(String(fs.existsSync(process.argv[1])))",
+                        vec![path.clone()],
+                    )
+                    .await?;
+                ensure!(output.exit_code == 0, "engine default user-effect observer failed");
+                if output.stdout == b"true" {
+                    break true;
+                }
+                ensure!(
+                    output.stdout == b"false",
+                    "engine default user-effect observer output changed"
+                );
+                if matches!(response, RunCommandResponse::Denied(_)) || tokio::time::Instant::now() >= deadline {
+                    break false;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
+            ensure!(
+                matches!(response, RunCommandResponse::Denied(_)) && !released,
+                "engine defaults admitted strong work for launch user {}",
+                user.as_str()
+            );
+        }
+        let ordinary = fixture
+            .probe("process.stdout.write('ordinary-control')", vec![])
+            .await?;
+        ensure!(
+            ordinary.exit_code == 0 && ordinary.stdout == b"ordinary-control",
+            "ordinary allowed-capability execution changed"
         );
         Ok::<_, anyhow::Error>(())
     }

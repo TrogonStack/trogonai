@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 export default async function exerciseBulk(page) {
-  const base = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID + "/issues";
+  const base = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID + "/issues";
   async function issue(method, path, data) {
     const response = await fetch(base + path, {
       method, headers: {authorization: "Bearer " + process.env.BOARD_TOKEN, "content-type": "application/json"},
@@ -55,7 +55,7 @@ export default async function exerciseBulk(page) {
     assert.equal(row.milestone,undefined);
   }
   await selectBoth();
-  const permissionChange = await fetch(process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID + ":mutate", {
+  const permissionChange = await fetch(process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID + ":mutate", {
     method:"POST",
     headers:{authorization:"Bearer " + process.env.BOARD_TOKEN, "content-type":"application/json"},
     body:JSON.stringify({grant:{id:"quality-read-only",pattern:"quality",grantee:{person:"owner"},permissions:["PERMISSION_READ"]}})

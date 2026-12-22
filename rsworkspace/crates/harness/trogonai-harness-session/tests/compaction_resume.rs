@@ -21,7 +21,7 @@ use trogonai_harness_session::durable_state::{
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted, RecoveryCheckpointSet};
 use trogonai_harness_session::history_messages::append_history_messages;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::{EVENTS_FILE, OpenMode};
 use trogonai_harness_session::native_writable::NativeWritableSession;
 use trogonai_harness_session::root::SessionsRoot;
@@ -139,8 +139,6 @@ impl Conversation {
                 turn,
             }),
             UnixMillis::new(120),
-            FailedTailDisposition::RollbackBeforeAdapterContinue,
-            &Options::default(),
             &harness.host(),
         ))
         .expect("turn committed");
@@ -303,8 +301,6 @@ fn prepared_turn_resume(case: PreparedResume) {
             checkpoint: checkpoint.clone(),
         })),
         UnixMillis::new(125),
-        FailedTailDisposition::RollbackBeforeAdapterContinue,
-        &Options::default(),
         &harness.host(),
     ))
     .expect("prepared source checkpoint");

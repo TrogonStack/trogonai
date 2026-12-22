@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 use trogon_sandbox_contract::{LeaseId, LeaseRequest, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
 use trogon_sandbox_oci::OciClient;
-use trogon_sandbox_providers::{K8sMicroVmProvider, K8sResourceReceipt};
+use trogon_sandbox_providers::{K8sMicroVmProvider, K8sResourceReceipt, ProcessIdentity};
 
 use self::pending_cleanup::PendingCleanup;
 
@@ -31,6 +31,12 @@ mod targeted;
 mod terminal_backend;
 pub(crate) use targeted::K8sTargetedHost;
 
+/// The live family an execution's last marker scan saw, with its owning lease.
+pub(crate) struct TrackedFamily {
+    pub lease_id: LeaseId,
+    pub members: Vec<ProcessIdentity>,
+}
+
 pub struct K8sWorkerProvider {
     pub(crate) dispatch_store: Option<Arc<crate::k8s_dispatch_store::K8sDispatchStore>>,
     pub inner: Arc<K8sMicroVmProvider>,
@@ -51,6 +57,10 @@ pub struct K8sWorkerProvider {
     pub(crate) executions: ExecutionTracker,
     /// What each detached command was started with, for `restart_command`.
     pub(crate) launches: Arc<Mutex<HashMap<String, StoredLaunch>>>,
+    /// Live processes each execution's last marker scan saw, keyed by execution
+    /// id with the owning lease, so a later kill or stop reaches survivors an
+    /// earlier scan found even after the exec finished.
+    pub(crate) tracked_families: Arc<Mutex<HashMap<String, TrackedFamily>>>,
     /// Whether each lease's request is also kept in a Secret, so rollback
     /// survives a worker restart. Off by default: the request can carry env
     /// values.
@@ -82,6 +92,7 @@ impl K8sWorkerProvider {
             ssh_sessions: Arc::new(Mutex::new(HashMap::new())),
             executions: ExecutionTracker::default(),
             launches: Arc::new(Mutex::new(HashMap::new())),
+            tracked_families: Arc::new(Mutex::new(HashMap::new())),
             persist_rollback_state: false,
             grants: Default::default(),
             cleanup: Default::default(),

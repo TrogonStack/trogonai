@@ -128,19 +128,26 @@ class JournalScopeTests(unittest.TestCase):
 
 
 class RequiredProofResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        loader = importlib.machinery.SourceFileLoader(
+            "bazel_result", str(ROOT / ".config/mise/lib/bazel_result.py"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        cls.result = importlib.util.module_from_spec(spec)
+        loader.exec_module(cls.result)
+
     def test_required_result_depends_on_proof_workflow(self):
         workflow = (ROOT / ".github/workflows/ci-bazel.yml").read_text()
         self.assertIn("uses: ./.github/workflows/ci-journal-source-proof.yml", workflow)
-        result = workflow.split("\n  result:\n", 1)[1]
-        self.assertRegex(result, r"needs: \[[^\]]*journal-source-proof[^\]]*\]")
+        self.assertNotIn("\n  result:\n", workflow)
+        continuation = (ROOT / ".github/workflows/ci-bazel-result.yml").read_text()
+        self.assertIn("workflows: [CI Bazel]", continuation)
 
     def test_full_and_fast_results_include_proof_result(self):
-        workflow = (ROOT / ".github/workflows/ci-bazel.yml").read_text()
-        result = workflow.split("\n  result:\n", 1)[1]
-        full = result.split("- name: Check Bazel jobs", 1)[1].split("- name: Check Dylint", 1)[0]
-        fast = result.split("- name: Check Dylint", 1)[1]
-        self.assertIn("needs['journal-source-proof'].result", full)
-        self.assertIn("needs['journal-source-proof'].result", fast)
+        self.assertIn("journal-source-proof", self.result.needed("pull_request", True, False))
+        self.assertIn("journal-source-proof", self.result.needed("pull_request", False, False))
+        self.assertIn("journal-source-proof", self.result.needed("push", False, False))
+        self.assertIn("journal-source-proof", self.result.needed("merge_group", False, False))
 
     def test_proof_workflow_runs_verification_only_after_selection(self):
         path = ROOT / ".github/workflows/ci-journal-source-proof.yml"
@@ -163,23 +170,25 @@ class RequiredProofResultTests(unittest.TestCase):
         self.assertNotIn("continue-on-error: true", workflow)
         self.assertNotIn("factory.json", workflow)
 
+    def fast_jobs(self, proof):
+        return [
+            {"name": "Bazel PR validation", "conclusion": "success"},
+            {"name": "dylint", "conclusion": "success"},
+            {"name": "journal-source-proof / Journal source proof", "conclusion": proof},
+            {"name": "sandbox-ratchets", "conclusion": "success"},
+        ]
+
     def test_result_rejects_a_failed_cancelled_or_skipped_proof(self):
-        result = ROOT / ".config/mise/tasks/github/workflows/ci-bazel/result"
+        binding = {"event": "pull_request", "fast": True, "fork": False, "conclusion": "success"}
         for status in ("failure", "cancelled", "skipped"):
             with self.subTest(status=status):
-                environment = dict(os.environ, MISE_PROJECT_ROOT=str(ROOT), SELECTION_RESULT="success",
-                                   SELECTED="true", JOB_RESULTS="success " + status)
-                process = subprocess.run(["bash", str(result)], env=environment,
-                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-                self.assertNotEqual(process.returncode, 0)
+                passed, _ = self.result.evaluate(binding, self.fast_jobs(status), set())
+                self.assertFalse(passed)
 
     def test_result_accepts_successful_proof(self):
-        result = ROOT / ".config/mise/tasks/github/workflows/ci-bazel/result"
-        environment = dict(os.environ, MISE_PROJECT_ROOT=str(ROOT), SELECTION_RESULT="success",
-                           SELECTED="true", JOB_RESULTS="success success")
-        process = subprocess.run(["bash", str(result)], env=environment,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-        self.assertEqual(process.returncode, 0)
+        binding = {"event": "pull_request", "fast": True, "fork": False, "conclusion": "success"}
+        passed, _ = self.result.evaluate(binding, self.fast_jobs("success"), set())
+        self.assertTrue(passed)
 
 
 if __name__ == "__main__":

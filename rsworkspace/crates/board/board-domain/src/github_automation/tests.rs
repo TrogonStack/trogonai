@@ -22,9 +22,9 @@ fn rule() -> AutomationRule {
         repository_id: RepositoryId::new(42).unwrap(),
         allowed_base_branch: "main".into(),
         required_approvals: 0,
-        draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("implementing".into())),
-        review_target: WorkflowTarget::new(IssueStatus::InReview, Some("review".into())),
-        merge_target: WorkflowTarget::new(IssueStatus::Done, Some("done".into())),
+        draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("wfs_implementing".into())),
+        review_target: WorkflowTarget::new(IssueStatus::InReview, Some("wfs_review".into())),
+        merge_target: WorkflowTarget::new(IssueStatus::Done, Some("wfs_custom-done".into())),
         revision: 1,
     }
 }
@@ -70,9 +70,9 @@ fn context(access: AutomationAccess) -> EvaluationContext {
     let link = link();
     let mut workflow = Workflow::default();
     for (id, name, base_status, position) in [
-        ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
-        ("review", "Review", WorkflowBaseStatus::InReview, 4),
-        ("done", "Done custom", WorkflowBaseStatus::Done, 5),
+        ("wfs_implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
+        ("wfs_review", "Review", WorkflowBaseStatus::InReview, 4),
+        ("wfs_custom-done", "Done custom", WorkflowBaseStatus::Done, 5),
     ] {
         workflow = workflow
             .decide(
@@ -96,7 +96,7 @@ fn context(access: AutomationAccess) -> EvaluationContext {
                 issue_id: link.issue_id.clone(),
                 revision: 3,
                 status: IssueStatus::InProgress,
-                workflow_step_id: Some(WorkflowStepId::parse("wfs-in-progress").unwrap()),
+                workflow_step_id: Some(WorkflowStepId::parse("wfs_in-progress").unwrap()),
                 assignees: BTreeSet::new(),
                 channel: "eng".into(),
             },
@@ -190,7 +190,7 @@ fn ready_for_review_plans_the_configured_target() {
         .unwrap();
     assert_eq!(operation.expected_issue_revision, 3);
     assert_eq!(operation.target.base_status, IssueStatus::InReview);
-    assert_eq!(operation.target.step_id.as_deref(), Some("review"));
+    assert_eq!(operation.target.step_id.as_deref(), Some("wfs_review"));
     assert_eq!(state.operations.len(), 1);
 }
 
@@ -203,7 +203,7 @@ fn configured_target_already_at_the_current_step_is_a_noop() {
     let mut context = context(write_access());
     let issue = context.issues.get_mut("issue-1").unwrap();
     issue.status = IssueStatus::InReview;
-    issue.workflow_step_id = Some(WorkflowStepId::parse("review").unwrap());
+    issue.workflow_step_id = Some(WorkflowStepId::parse("wfs_review").unwrap());
     let (state, events) = run(
         &state,
         AutomationIntent::ObservePullRequest {
@@ -500,8 +500,8 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
             operation_id,
             outcome: Settlement::Applied {
                 issue_revision: 4,
-                previous_step_id: Some("wfs-in-progress".into()),
-                resulting_step_id: Some("done".into()),
+                previous_step_id: Some("wfs_in-progress".into()),
+                resulting_step_id: Some("wfs_custom-done".into()),
             },
             actor: facts.actor.clone(),
             now_ms: 11,

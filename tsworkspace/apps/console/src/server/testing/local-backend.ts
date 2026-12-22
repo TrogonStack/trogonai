@@ -66,6 +66,7 @@ export async function fixture(
       'src/features/provider-settings/event-ledger.tsx': { file: 'assets/ledger.js' },
       'src/features/provider-settings/request-traces.tsx': { file: 'assets/traces.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings.js' },
+      'src/board-console.tsx': { file: 'assets/board-console.js' },
     }),
   );
   for (const name of [
@@ -80,6 +81,7 @@ export async function fixture(
     'workers',
     'ledger',
     'traces',
+    'board-console',
   ])
     writeFileSync(join(dist, 'assets', name + '.js'), 'export {}');
   const calls: Call[] = [];

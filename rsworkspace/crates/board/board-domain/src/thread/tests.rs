@@ -13,7 +13,7 @@ fn command(action: ThreadAction) -> ThreadCommand {
         actor_profile: None,
         actor_is_workload: false,
         can_write_locked: false,
-        thread_id: "thr-1".into(),
+        thread_id: "thr_1".into(),
         actor: "ada".into(),
         idempotency_key: None,
         action,
@@ -91,7 +91,7 @@ fn connector_change(source_context: Option<String>) -> ThreadCommand {
     let mut command = command(ThreadAction::ImportConnectorChange {
         channel: "dev/tools".parse().unwrap(),
         action: Box::new(ThreadAction::Edit {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             if_revision: None,
             content: content("edited externally"),
         }),
@@ -186,14 +186,14 @@ fn mentions_are_distinct_and_email_addresses_are_excluded() {
 fn reply_guards_use_the_latest_message_and_replies_inherit_root_labels() {
     let mut state = ThreadState::default();
     execute(&mut state, &post()).unwrap();
-    let posted = execute(&mut state, &reply("msg-2", "thr-1")).unwrap();
+    let posted = execute(&mut state, &reply("msg_2", "thr_1")).unwrap();
     assert_eq!(
         posted[0].effective_labels().get("team").map(String::as_str),
         Some("core")
     );
-    assert_eq!(state.decide(&reply("msg-3", "thr-1")), Err(ThreadError::ReplyConflict));
-    execute(&mut state, &reply("msg-3", "msg-2")).unwrap();
-    assert_eq!(state.message_order, ["thr-1", "msg-2", "msg-3"]);
+    assert_eq!(state.decide(&reply("msg_3", "thr_1")), Err(ThreadError::ReplyConflict));
+    execute(&mut state, &reply("msg_3", "msg_2")).unwrap();
+    assert_eq!(state.message_order, ["thr_1", "msg_2", "msg_3"]);
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
     let mut state = ThreadState::default();
     execute(&mut state, &post()).unwrap();
     let edit = command(ThreadAction::Edit {
-        id: "thr-1".into(),
+        id: "thr_1".into(),
         if_revision: Some(1),
         content: content("ping @bill"),
     });
@@ -228,7 +228,7 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
     ];
     assert_eq!(
         state.decide(&command(ThreadAction::Labels {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             changes
         })),
         Err(ThreadError::LabelConflict("team".into()))
@@ -241,7 +241,7 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
     };
     assert_eq!(
         state.decide(&command(ThreadAction::Labels {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             changes: vec![system_label]
         })),
         Err(ThreadError::Invalid("label key"))
@@ -265,7 +265,7 @@ fn dependency_reaction_reports_deleted_when_the_task_root_was_tombstoned() {
     execute(
         &mut state,
         &command(ThreadAction::Delete {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             if_revision: None,
         }),
     )
@@ -287,11 +287,11 @@ fn retry_receipt_survives_replay_and_delete_without_retaining_the_content() {
     let mut create = post();
     create.idempotency_key = Some("request-1".into());
     let original = execute(&mut state, &create).unwrap().remove(0);
-    let old_reply = execute(&mut state, &reply("msg-2", "thr-1")).unwrap().remove(0);
+    let old_reply = execute(&mut state, &reply("msg_2", "thr_1")).unwrap().remove(0);
     execute(
         &mut state,
         &command(ThreadAction::Delete {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             if_revision: Some(1),
         }),
     )
@@ -316,12 +316,12 @@ fn retry_receipt_survives_replay_and_delete_without_retaining_the_content() {
     assert_eq!(
         restored.decide(&create),
         Err(ThreadError::AlreadyApplied {
-            message_id: "thr-1".into(),
+            message_id: "thr_1".into(),
             revision: 1
         })
     );
     create.action = ThreadAction::Delete {
-        id: "msg-2".into(),
+        id: "msg_2".into(),
         if_revision: None,
     };
     assert_eq!(restored.decide(&create), Err(ThreadError::KeyConflict));
@@ -374,7 +374,7 @@ fn task_transitions_update_root_revision_labels_and_keep_actor_scoped_receipts()
     assert_eq!(
         state.decide(&cmd),
         Err(ThreadError::AlreadyApplied {
-            message_id: "thr-1".into(),
+            message_id: "thr_1".into(),
             revision: 2
         })
     );
@@ -394,7 +394,7 @@ fn needs_retry_ignores_server_derived_completion_set() {
         }),
     )
     .unwrap();
-    let needs = BTreeSet::from(["thr-prerequisite".to_owned()]);
+    let needs = BTreeSet::from(["thr_prerequisite".to_owned()]);
     let mut update = command(ThreadAction::Task {
         command: TaskCommand::SetNeeds {
             needs: needs.clone(),
@@ -414,7 +414,7 @@ fn needs_retry_ignores_server_derived_completion_set() {
     assert_eq!(
         state.decide(&update),
         Err(ThreadError::AlreadyApplied {
-            message_id: "thr-1".into(),
+            message_id: "thr_1".into(),
             revision: persisted.last().unwrap().message.revision
         })
     );
@@ -439,7 +439,7 @@ fn codec_distinguishes_foreign_events_from_corrupt_thread_events() {
     state = state.evolve(&posted).unwrap();
     let deleted = state
         .decide(&command(ThreadAction::Delete {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             if_revision: None,
         }))
         .unwrap()
@@ -453,7 +453,7 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
     let mut state = ThreadState::default();
     execute(&mut state, &post()).unwrap();
     let mut cmd = command(ThreadAction::RecordConnectorDelivery {
-        message: "thr-1".into(),
+        message: "thr_1".into(),
         delivery: ConnectorDelivery {
             owner: trogonai_proto::board::v1::PrincipalId {
                 value: "connector".into(),
@@ -499,7 +499,7 @@ fn delivered_copy_reads_a_recorded_slack_copy_from_any_connector_owner() {
     execute(&mut state, &post()).unwrap();
     let target = "slack-support:C0123ABC:1730000000.000001";
     let mut cmd = command(ThreadAction::RecordConnectorDelivery {
-        message: "thr-1".into(),
+        message: "thr_1".into(),
         delivery: ConnectorDelivery {
             owner: trogonai_proto::board::v1::PrincipalId {
                 value: "connector".into(),
@@ -524,21 +524,21 @@ fn delivered_copy_reads_a_recorded_slack_copy_from_any_connector_owner() {
     });
     cmd.actor = "connector".into();
     cmd.actor_is_workload = true;
-    assert_eq!(state.connector_delivery().delivered_copy("thr-1", target), None);
+    assert_eq!(state.connector_delivery().delivered_copy("thr_1", target), None);
     execute(&mut state, &cmd).unwrap();
     let copy = state
         .connector_delivery()
-        .delivered_copy("thr-1", target)
+        .delivered_copy("thr_1", target)
         .expect("the receipt is decider state");
     assert_eq!(copy.thread().value, target);
     assert_eq!(copy.message(), "1730000000.000002");
     assert_eq!(
         state
             .connector_delivery()
-            .delivered_copy("thr-1", "slack-support:C0123ABC:1730000000.000009"),
+            .delivered_copy("thr_1", "slack-support:C0123ABC:1730000000.000009"),
         None
     );
-    assert_eq!(state.connector_delivery().delivered_copy("msg-other", target), None);
+    assert_eq!(state.connector_delivery().delivered_copy("msg_other", target), None);
 }
 
 #[test]
@@ -620,11 +620,11 @@ fn fence_preserves_an_applied_receipt() {
     assert_eq!(
         state.decide(&create),
         Err(ThreadError::AlreadyApplied {
-            message_id: "thr-1".into(),
+            message_id: "thr_1".into(),
             revision: 1
         })
     );
-    assert_eq!(state.decide(&reply("msg-2", "thr-1")), Err(ThreadError::TransferFenced));
+    assert_eq!(state.decide(&reply("msg_2", "thr_1")), Err(ThreadError::TransferFenced));
 }
 
 fn connector_link(url: &str) -> ConnectorLink {
@@ -640,7 +640,7 @@ fn connector_links_change(links: Vec<ConnectorLink>, source_context: Option<Stri
     let mut command = command(ThreadAction::ImportConnectorChange {
         channel: "dev/tools".parse().unwrap(),
         action: Box::new(ThreadAction::ConnectorLinks {
-            id: "thr-1".into(),
+            id: "thr_1".into(),
             links,
         }),
         from: Some(ConnectorKey {

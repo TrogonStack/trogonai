@@ -25,7 +25,7 @@ use a2a_auth_callout::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_runtime::Store;
 use board_server::{
     Gateway,
@@ -370,7 +370,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     let authority = TenantAuthority::with_verifier(primary, ACCOUNT, &graph.endpoint, graph.token.clone())?
         .with_github_verifier(github);
     let store = Store::open(broker.jetstream().await).await?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
 
     let person_caller = authority.caller(&store, &board, person, None).await?;
     assert!(matches!(
@@ -794,7 +794,7 @@ async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let team = "team_identityfixture";
     let router = gateway.router_with_vercel_config(
         &board,
@@ -1248,7 +1248,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let router = gateway.clone().router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let sdk = board_client::connect(&endpoint, Protocol::Connect, Some(&token), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let create = api::MutateBoardRequest {
         board_id: board.clone(),
         action: Some(api::mutate_board_request::Action::CreateName("Access".into())),
@@ -1287,7 +1287,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     assert_eq!(sdk.get_board(get.clone()).await?.into_owned().name, "Access");
     let rest = graph
         .client
-        .get(format!("{endpoint}/v1/boards/{board}"))
+        .get(format!("{endpoint}/v1alpha1/boards/{board}"))
         .bearer_auth(&token)
         .send()
         .await?;
@@ -1298,7 +1298,11 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     headers.insert("Authorization", format!("Bearer {token}").as_str());
     headers.insert("Content-Type", "application/json");
     let micro = nats
-        .request_with_headers("trogonai.board.v1.GetBoard", headers, serde_json::to_vec(&get)?.into())
+        .request_with_headers(
+            "trogonai.board.v1alpha1.GetBoard",
+            headers,
+            serde_json::to_vec(&get)?.into(),
+        )
         .await?;
     let doc: Value = serde_json::from_slice(&micro.payload).context("NATS get board returned JSON")?;
     assert_eq!(doc["name"], "Access");
@@ -1353,7 +1357,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         ErrorCode::PermissionDenied
     );
     let other = api::GetBoardRequest {
-        board_id: format!("brd-{}", Ulid::generate().to_string().to_lowercase()),
+        board_id: format!("brd_{}", Ulid::generate().to_string().to_lowercase()),
         ..Default::default()
     };
     assert_eq!(
@@ -1555,7 +1559,7 @@ async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bea
         .await?;
     let auth = TenantAuthority::with_verifier(verifier, ACCOUNT, &graph.endpoint, graph.token.clone())?
         .with_browser_sessions(sessions);
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
 
     let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
     let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();

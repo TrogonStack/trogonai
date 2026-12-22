@@ -7,7 +7,7 @@ export default async function verifyInbox(page) {
   const board = suiteBoard.slice(0, -1) + (suiteBoard.endsWith("a") ? "b" : "a");
   const owner = {authorization:"Bearer " + process.env.BOARD_TOKEN, "content-type":"application/json"};
   const reader = {authorization:"Bearer " + process.env.BOARD_TEST_READER, "content-type":"application/json"};
-  const base = endpoint + "/v1/boards/" + board;
+  const base = endpoint + "/v1alpha1/boards/" + board;
   const send = async (path, method, body, headers = owner) => {
     const response = await page.request.fetch(base + path, {method, headers, data:body});
     assert.ok(response.ok(), path + " returned " + response.status());
@@ -17,7 +17,7 @@ export default async function verifyInbox(page) {
   await send(":mutate", "POST", {grant:{id:"inbox-browser-observer",pattern:"*",grantee:{person:"observer"},permissions:["PERMISSION_READ","PERMISSION_POST"]}});
   const issue = await send("/issues", "POST", {channel:"engineering", title:"Private inbox scenario"});
   await send("/issues/" + issue.id + "/subscription", "PUT", {subscribed:true}, reader);
-  await send("/threads/" + issue.id + "/messages:write", "POST", {reply:{content:{markdown:"@observer please review"}}});
+  await send("/threads/" + issue.threadId + "/messages:write", "POST", {reply:{content:{markdown:"@observer please review"}}});
 
   const first = await page.context().browser().newPage();
   const second = await page.context().browser().newPage();
@@ -50,11 +50,11 @@ export default async function verifyInbox(page) {
   await reread.getByText("No unread attention.", {exact:true}).waitFor();
   await reread.getByRole("button", {name:"Close", exact:true}).click();
 
-  await send("/threads/" + issue.id + "/messages:write", "POST", {reply:{content:{markdown:"@observer after acknowledgement"}}});
+  await send("/threads/" + issue.threadId + "/messages:write", "POST", {reply:{content:{markdown:"@observer after acknowledgement"}}});
   const fresh = await openInbox(second);
   await fresh.getByRole("button", {name:/Private inbox scenario/}).waitFor();
   await send(":mutate", "POST", {revokeGrantId:"inbox-browser-observer"});
-  await second.route("**/v1/boards/" + board + "/inbox", route =>
+  await second.route("**/v1alpha1/boards/" + board + "/inbox", route =>
     route.fulfill({status:503, json:{message:"Inbox unavailable"}}), {times:1});
   await fresh.getByRole("button", {name:"Refresh", exact:true}).click();
   await fresh.getByText("Inbox unavailable", {exact:true}).waitFor();

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Check the native Atlas inspector and real binary contract"
+set -euo pipefail
+
+exec mise run --skip-tools check:native-atlas-inspection

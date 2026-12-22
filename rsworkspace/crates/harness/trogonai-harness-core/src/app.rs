@@ -1632,6 +1632,12 @@ pub trait AppRuntimeComposition {
     }
     /// Asks for the open full transcript to be painted again.
     fn request_full_transcript_frame(&self) {}
+    /// Asks for the footer to be painted again.
+    ///
+    /// A confirm-twice hint the application takes down because its window has
+    /// passed has no input event to carry its repaint, so the runtime that
+    /// owns footer painting hears about it here.
+    fn request_footer_frame(&self) {}
     /// Whether a question prompt owns the surface.
     fn question_prompt_active(&self) -> bool {
         false
@@ -5147,6 +5153,7 @@ impl<'host> App<'host> {
             .collect_worker_events(self.providers.notifications)
             .map_err(AppError::Runtime)?;
         self.providers.runtime.collect_loop_facts().map_err(AppError::Runtime)?;
+        self.expire_lapsed_gestures()?;
         self.poll_session_menu_choice()?;
         if self.terminal_input_runtime.native_clear_probe.active()
             || self.terminal_input_runtime.native_clear_probe.awaiting_late_response()
@@ -5159,11 +5166,31 @@ impl<'host> App<'host> {
 
     fn flush_terminal_input_action(&mut self) -> Result<(), AppError> {
         let ingress = self.terminal_input_runtime.flush_terminal_action(
-            UnixMillis::new(i64::try_from(self.monotonic_elapsed().as_millis()).unwrap_or(i64::MAX)),
+            self.monotonic_now(),
             i64::try_from(INPUT_ESCAPE_TIMEOUT.as_millis()).unwrap_or(i64::MAX),
             self.terminal_paste_active(),
         );
         self.route_terminal_input_ingress(ingress)
+    }
+
+    fn monotonic_now(&self) -> UnixMillis {
+        UnixMillis::new(i64::try_from(self.monotonic_elapsed().as_millis()).unwrap_or(i64::MAX))
+    }
+
+    /// Takes down every confirm-twice hint whose window has passed, and asks
+    /// for the footer that still shows it to be repainted.
+    ///
+    /// The second press only confirms inside its window, so a footer that kept
+    /// promising "press ctrl+c again to exit" past that window would be
+    /// promising a press that only arms a new window. Nothing else takes the
+    /// hint down on time: the loop passes here on its poll timeout, without
+    /// waiting for a key.
+    fn expire_lapsed_gestures(&mut self) -> Result<(), AppError> {
+        if !self.gestures.expire(self.monotonic_now()).any() {
+            return Ok(());
+        }
+        self.providers.runtime.request_footer_frame();
+        Ok(())
     }
 
     /// Commits one application-loop frame.
@@ -5442,6 +5469,7 @@ impl<'host> App<'host> {
     pub fn pump_cooperative(&mut self) -> Result<Option<ExitCause>, AppError> {
         self.repaint_after_cooperative_resize()?;
         self.flush_terminal_input_action()?;
+        self.expire_lapsed_gestures()?;
         let input = self.input;
         let tracer = self.tracer;
         EventLoop::new(input, tracer).pump_ready_input(self)

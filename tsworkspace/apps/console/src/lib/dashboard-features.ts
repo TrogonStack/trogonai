@@ -1,4 +1,4 @@
-import { isDashboardPath } from './dashboard-path.ts';
+import { isBoardPath, isDashboardPath } from './dashboard-path.ts';
 
 const modules = [
   'board',
@@ -42,6 +42,7 @@ export function parseDashboardFeatures(value: unknown): ReadonlySet<DashboardFea
 
 export function dashboardFeature(path: string): DashboardFeature | undefined {
   if (path === '/provider-settings' || path === '/provider-settings/') return 'provider-settings';
+  if (isBoardPath(path)) return 'board';
   if (!isDashboardPath(path)) return;
   if (path === '/gateway' || path === '/gateway/') return 'gateway';
   if (path === '/setup' || path === '/setup/') return 'setup';

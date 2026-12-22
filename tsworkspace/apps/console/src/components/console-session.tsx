@@ -9,7 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { sessionEvents, sessionFetch, signOut } from '@/lib/console-session';
 import { dashboardFeature, type DashboardFeature } from '@/lib/dashboard-features';
-import { rememberDashboardPath, rememberSettingsView, takeDashboardPath } from '@/lib/dashboard-return';
+import {
+  rememberDashboardPath,
+  rememberSettingsView,
+  takeDashboardPath,
+  takeDashboardUrl,
+} from '@/lib/dashboard-return';
 
 type Session =
   | 'checking'
@@ -86,6 +91,14 @@ function useConsoleSession(hosted: boolean) {
             const target = new URL(window.location.origin);
             target.pathname = destination;
             window.location.replace(target.href);
+            return;
+          }
+        }
+        if (hosted && expiry === undefined) {
+          const destination = takeDashboardUrl(true);
+          if (destination) {
+            setSession('suspended');
+            window.location.replace(destination);
             return;
           }
         }
@@ -226,8 +239,11 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                     action="/auth/login"
                     onSubmit={
                       hosted
-                        ? () => rememberSettingsView(window.location.search === '?view=personal')
-                        : rememberDashboardPath
+                        ? () => {
+                            rememberSettingsView(window.location.search === '?view=personal');
+                            rememberDashboardPath(true);
+                          }
+                        : () => rememberDashboardPath()
                     }
                   >
                     <Button type="submit">

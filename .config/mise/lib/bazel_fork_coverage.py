@@ -18,6 +18,8 @@ import zipfile
 import coverage_changed_lines
 
 WORKFLOW = '.github/workflows/ci-bazel.yml'
+FULL_TITLE = 'Full Bazel verification'
+IGNORED_TITLE = 'Bazel event ignored'
 STORAGE = '_xml_coverage_reports_bazel'
 MARKER = '<!-- bazel-fork-coverage -->'
 MAX_REPORT = 128 * 1024 * 1024
@@ -161,6 +163,7 @@ def bind(github):
     require(all(run[key] == latest[key] == event_run[key] for key in fields))
     require(run['id'] == run_id and run['run_attempt'] == attempt and run['workflow_id'] == workflow_id)
     require(run['path'] == WORKFLOW and run['event'] == 'pull_request' and run['status'] == 'completed' and run['conclusion'] in ('success', 'failure'))
+    require(run.get('display_title') == FULL_TITLE)
     jobs = github.pages(f'/actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
     verify = [job for job in jobs if job['name'] == 'verify']
     require(len(verify) == 1 and verify[0]['status'] == 'completed' and verify[0]['conclusion'] == 'success')
@@ -196,7 +199,8 @@ def bind(github):
     commit = github.request(f'/git/commits/{measured_sha}')
     require(commit['sha'] == measured_sha and [row['sha'] for row in commit['parents']] == [base_sha, head_sha])
     runs = github.pages(f'/actions/workflows/{workflow_id}/runs?event=pull_request&head_sha={head_sha}', 'workflow_runs')
-    applicable = [row for row in runs if repository(row['head_repository']) == (head_id, head_repo) and row['head_branch'] == run['head_branch']]
+    applicable = [row for row in runs if repository(row['head_repository']) == (head_id, head_repo)
+                  and row['head_branch'] == run['head_branch'] and row.get('display_title') != IGNORED_TITLE]
     require(applicable and all(row['workflow_id'] == workflow_id and row['head_sha'] == head_sha and row['event'] == 'pull_request' for row in applicable))
     newest = max(applicable, key=lambda row: (integer(row['run_number']), integer(row['run_attempt'])))
     require(newest['id'] == run_id and newest['run_attempt'] == attempt)

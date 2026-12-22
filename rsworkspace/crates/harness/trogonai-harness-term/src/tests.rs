@@ -701,3 +701,21 @@ fn workspace_errors_keep_retry_relevant_categories() {
         WorkspaceExecuteError::HostFailure
     ));
 }
+
+#[test]
+fn a_requested_footer_frame_is_one_the_component_painter_owes() {
+    let mut rendering = rendering::Rendering::default();
+    assert!(
+        !rendering
+            .transcript
+            .render_requests
+            .has_reason(trogonai_harness_render::render_request::Reason::Footer)
+    );
+    rendering.request_footer();
+    assert!(
+        rendering
+            .transcript
+            .render_requests
+            .has_reason(trogonai_harness_render::render_request::Reason::Footer)
+    );
+}

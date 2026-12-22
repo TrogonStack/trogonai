@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#MISE description="Check the verification Helm package or the native linux/amd64 release image locally"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+work="$(mktemp -d)"
+image=""
+cleanup() {
+  if [[ -n "$image" ]]; then
+    docker image rm "$image" >/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+service=trogon-verification
+case "${VERIFY_PACKAGE:-}" in
+  chart)
+    # shellcheck source=.config/mise/lib/verification/package-chart.sh
+    source ./.config/mise/lib/verification/package-chart.sh
+    package_verification_chart "devops/helm/charts/$service" "$work"
+    ;;
+  image)
+    if [[ "$(uname -sm)" != "Linux x86_64" ||
+          "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" != linux/amd64 ]]; then
+      echo "The image check needs a native Linux amd64 runner and Docker engine" >&2
+      exit 1
+    fi
+    recipe="devops/docker/images/$service"
+    docker buildx build --check --platform linux/amd64 --target runtime --file "$recipe/Dockerfile" .
+
+    # Resolve the same package:binary pairs as the release workflow, without
+    # writing the full publishing matrix to this step's GitHub outputs.
+    pairs="$(env -u GITHUB_OUTPUT mise run --skip-tools github:workflows:container-artifacts:image-matrices |
+      jq -er --arg service "$service" '.binary.include[] | select(.service == $service and .arch == "amd64") | .binaries')"
+    SERVICE="$service" IMAGE_ARCH=amd64 IMAGE_BINARIES="$pairs" OUTPUT_DIR="$work/binaries" \
+      mise run --skip-tools github:workflows:container-artifacts:image-binary
+
+    tag="$service:ci-${work##*/}"
+    docker buildx build --platform linux/amd64 --target prebuilt --build-context "binaries=$work/binaries" \
+      --file "$recipe/Dockerfile" --tag "$tag" --load .
+    image="$tag"
+    [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == linux/amd64 ]]
+    bash "$recipe/ci/check" "$image"
+    ;;
+  *)
+    echo "Choose chart or image" >&2
+    exit 2
+    ;;
+esac

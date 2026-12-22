@@ -16,8 +16,9 @@ use board_runtime::{
     tasks::TaskQueue,
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
-const TASK: &str = "thr-01jd0000000000000000000001";
+const BOARD: &str = "brd_01jd0000000000000000000000";
+const TASK: &str = "tsk_01jd0000000000000000000001";
+const THREAD: &str = "thr_01jd0000000000000000000001";
 
 fn caller(workload: bool) -> Caller {
     let id = "holder".to_owned().try_into().unwrap();
@@ -68,7 +69,7 @@ async fn setup(store: &Store, owner: &Caller) -> Result<Issue> {
             None,
         )
         .await?;
-    create_task(store, owner, TASK).await?;
+    create_task(store, owner, THREAD).await?;
     Ok(issue)
 }
 
@@ -95,6 +96,32 @@ async fn create_task(store: &Store, owner: &Caller, id: &str) -> Result<()> {
 }
 fn task(cmd: TaskCommand, now_ms: u64) -> ThreadAction {
     ThreadAction::Task { command: cmd, now_ms }
+}
+
+#[tokio::test]
+async fn issue_work_rejects_the_task_discussion_id() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller(false);
+    let issue = setup(&store, &owner).await?;
+    let error = store
+        .link_issue_work(
+            BOARD,
+            &owner,
+            LinkRequest {
+                issue_id: &issue.id,
+                task_id: THREAD,
+                kind: WorkKind::Execution,
+                closes_issue: true,
+                if_revision: issue.revision,
+            },
+            async |_, _, _| Ok(caller(false)),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is::<board_runtime::InvalidRequestError>());
+    assert!(store.list_issue_work(BOARD, &owner, &issue.id).await?.is_empty());
+    Ok(())
 }
 
 #[tokio::test]
@@ -135,7 +162,7 @@ async fn manual_close_supersedes_the_link_and_a_late_task_can_still_complete() -
     );
     assert!(
         store
-            .read_thread(BOARD, &owner, TASK)
+            .read_thread(BOARD, &owner, THREAD)
             .await?
             .task()
             .is_some_and(|task| task.status().is_completed())
@@ -148,7 +175,7 @@ async fn manual_close_supersedes_the_link_and_a_late_task_can_still_complete() -
 }
 async fn write(store: &Store, owner: &Caller, cmd: TaskCommand, key: &str) -> Result<()> {
     store
-        .write_message(BOARD, owner, TASK, Some(key.into()), task(cmd, 0))
+        .write_message(BOARD, owner, THREAD, Some(key.into()), task(cmd, 0))
         .await?;
     Ok(())
 }
@@ -299,7 +326,7 @@ async fn review_close_and_execution_success_require_the_right_fenced_actor_and_o
                 None,
                 &board_runtime::feed::EventFilter {
                     kinds: ["issue.status_changed".into()].into(),
-                    thread: Some(issue.id.clone()),
+                    thread: Some(issue.thread_id.clone()),
                     ..Default::default()
                 },
                 20,
@@ -356,7 +383,7 @@ async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_ap
         )
         .await?;
     let command = |cmd, at| ThreadCommand {
-        thread_id: TASK.into(),
+        thread_id: THREAD.into(),
         actor: "holder".into(),
         actor_profile: None,
         actor_is_workload: false,
@@ -400,7 +427,7 @@ async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_ap
     queue.tick_tenant().await?;
     let done = store.get_issue(BOARD, &owner, "1").await?;
     assert_eq!(done.data.status, IssueStatus::Done);
-    assert_eq!(done.workflow_step_id.as_ref().map(|id| id.as_str()), Some("wfs-done"));
+    assert_eq!(done.workflow_step_id.as_ref().map(|id| id.as_str()), Some("wfs_done"));
     assert_eq!(done.revision, linked.issue_revision + 1);
     assert_eq!(
         store.list_issue_work(BOARD, &owner, "1").await?[0].completed_epoch,

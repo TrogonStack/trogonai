@@ -1,5 +1,5 @@
 // @vitest-environment-options { "url": "https://localhost:8444/provider-settings" }
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
@@ -293,7 +293,6 @@ it.each(['//other.test/projects', 'https://other.test', '/\\other.test', 'javasc
     expect(request).toHaveBeenCalledTimes(2);
   },
 );
-
 it('discards a saved destination after the deployment disables that page', async () => {
   window.history.replaceState(null, '', '/provider-settings?view=personal');
   sessionStorage.setItem('trogonai.console.return-path', '/gateway');
@@ -324,4 +323,65 @@ it('does not extend the session while waiting for capabilities', async () => {
   expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
   expect(screen.getByRole('status')).toHaveTextContent(/session expired/i);
   expectHidden();
+});
+
+function openHosted(session: Response) {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(Promise.resolve(session))
+    .mockResolvedValueOnce(capabilities('board'));
+  vi.stubGlobal('fetch', request);
+  render(
+    <ConsoleSession hosted>
+      <p>Hosted page</p>
+    </ConsoleSession>,
+  );
+  return request;
+}
+
+it.each([
+  '/boards/brd-1/issues/ISS-1',
+  '/boards/brd-1/channels?view=tasks&thread=thr-2&message=m-2#comment',
+  '/boards/brd-1/issues/ISS-1#comment?detail',
+])('restores the hosted Board destination %s once after sign-in', async (path) => {
+  window.history.replaceState(null, '', path);
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(path);
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`https://localhost:8444${path}`));
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it.each([
+  '/keys/backends/new',
+  '//other.test/boards?view=tasks',
+  '/boards/../boards#comment',
+  '/boards/%2e%2e/boards?view=tasks',
+])('discards invalid hosted destinations such as %s', async (path) => {
+  window.history.replaceState(null, '', '/provider-settings');
+  sessionStorage.setItem('trogonai.console.return-path', path);
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  expect(await screen.findByText('Hosted page')).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it.each([
+  ['/provider-settings?view=personal', 'personal'],
+  ['/provider-settings', null],
+] as const)('keeps the settings view on hosted sign-in from %s', async (path, view) => {
+  window.history.replaceState(null, '', path);
+  sessionStorage.setItem('trogonai.console.return-path', '/boards/brd-1');
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.provider-settings.return-view')).toBe(view);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });

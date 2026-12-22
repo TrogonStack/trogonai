@@ -22,9 +22,9 @@ use board_runtime::{
 };
 use std::collections::BTreeSet;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
-const WORK: &str = "thr-01jd0000000000000000000001";
-const REVIEW: &str = "thr-01jd0000000000000000000002";
+const BOARD: &str = "brd_01jd0000000000000000000000";
+const WORK: &str = "thr_01jd0000000000000000000001";
+const REVIEW: &str = "thr_01jd0000000000000000000002";
 
 #[tokio::test]
 async fn dependencies_wake_a_review_and_claim_redelivery_does_not_consume_it() {
@@ -128,7 +128,7 @@ async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversiz
     let large = "v".repeat(100_000);
     let mut ids = Vec::new();
     for i in 0..12 {
-        let id = format!("thr-01jd{:022}", i);
+        let id = format!("thr_01jd{:022}", i);
         let mut cmd = create(&id);
         if let ThreadAction::CreateTask {
             channel: path, labels, ..
@@ -1042,7 +1042,7 @@ async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()
     store.thread(BOARD, &create(WORK)).await?;
     let mut dependents = BTreeSet::new();
     for n in 0..65 {
-        let id = format!("thr-{:026}", n + 20);
+        let id = format!("thr_{:026}", n + 20);
         let mut cmd = create(&id);
         if let ThreadAction::CreateTask { needs, .. } = &mut cmd.action {
             needs.insert(WORK.into());

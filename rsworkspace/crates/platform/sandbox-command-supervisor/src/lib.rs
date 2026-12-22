@@ -1,5 +1,6 @@
 mod arguments;
 mod cancellation;
+pub mod capabilities;
 mod certainty;
 mod command;
 mod command_timeout;
@@ -34,6 +35,7 @@ pub mod test_support;
 
 pub use arguments::Arguments;
 pub use cancellation::Cancellation;
+pub use capabilities::ProcessCapabilities;
 pub use certainty::Certainty;
 pub use command::Command;
 pub use command_timeout::CommandTimeout;

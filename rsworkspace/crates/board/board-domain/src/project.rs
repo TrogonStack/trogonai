@@ -1,5 +1,6 @@
 //! Board projects: a tenant-scoped outcome, timeline, membership set, and health history.
 
+use crate::board::{valid_board_id, valid_issue_id, valid_prefixed_ulid};
 use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,7 +212,7 @@ impl Project {
         let mut membership_ids = BTreeSet::new();
         for membership in self.memberships.values() {
             if !valid_board_id(&membership.board_id)
-                || !valid_id(&membership.issue_id)
+                || !valid_issue_id(&membership.issue_id)
                 || !membership_ids.insert(membership.coordinate())
                 || !valid_optional_date(membership.planned_start_date.as_deref())
                 || !valid_optional_date(membership.planned_target_date.as_deref())
@@ -597,15 +598,7 @@ pub enum ProjectError {
 }
 
 pub fn valid_project_id(value: &str) -> bool {
-    value
-        .strip_prefix("bpr-")
-        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
-fn valid_board_id(value: &str) -> bool {
-    value
-        .strip_prefix("brd-")
-        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    valid_prefixed_ulid(value, "bpr_")
 }
 
 fn valid_id(value: &str) -> bool {

@@ -92,6 +92,9 @@ struct CommandEngine(Arc<RemoteExecution>);
 
 #[async_trait::async_trait]
 impl DockerEngine for CommandEngine {
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
+        Ok(Some(image.to_owned()))
+    }
     async fn create_and_start(&self, _: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         Err(refused("allocation"))
     }
