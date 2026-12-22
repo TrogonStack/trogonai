@@ -26,6 +26,18 @@ Follow the [release test](../../../../rsworkspace/crates/verification/trogon-ver
 
 The broker, Object Store, Wasmtime checks and local routing are real. The test supplies identities, proof observations, Atlas input, Board and Harness responses and external provider observations. It does not launch a hosted Scheduler or send production traffic. [Run the owner checks separately](evidence.md) to obtain real producer evidence. Their local receipts are advisory.
 
+## Check recovery of proof submissions
+
+Start Docker and run the focused test from the repository root.
+
+```sh
+(cd rsworkspace && mise exec -- cargo test --locked -p trogon-verification --features scheduler-target --test proof_recovery)
+```
+
+The [writer tests](../../../../rsworkspace/crates/verification/trogon-verification/tests/proof_recovery/submissions_tests.rs) drop a reply after submitting an evidence reference. After the writer restarts, retrying the original command must recover the original receipt. A changed reference or invalid generation cannot take its place. The tests also exercise a renewed lease, late timer, preserved handoff notes, an expired verifier grant, replacement work and contradictory independent verdicts.
+
+Each test uses bound writer grants on local JetStream. The broker stays up while writers restart. These cases do not establish broker failover, independent account permissions or recovery of a partially transmitted object.
+
 ## Register a project over NATS
 
 Use a **disposable, isolated JetStream account** with support for a wildcard expected-last-subject-sequence check. Configure each terminal through [the NATS client settings](../../../../rsworkspace/crates/platform/trogon-nats/src/settings.rs), including `NATS_URL`, `NATS_CREDS` and the appropriate TLS trust settings. Keep credentials outside the repository. Run the following examples from `rsworkspace`. Define this helper in each terminal.
