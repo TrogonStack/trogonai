@@ -1,12 +1,15 @@
 use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_nats::jetstream::stream::Config;
+use futures_util::StreamExt;
 use tokio::time::timeout;
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::test_support::{JetStreamTestServer, confirm_subscribed};
 use trogon_sandbox_client::SandboxClient;
 use trogon_sandbox_contract::{
-    LeaseCreation, LeaseGranted, LeaseId, LifecycleEvent, OutputStream, ProviderKind, SandboxId,
+    DeleteLeaseRequest, DeleteLeaseResponse, GetOperationRequest, GetOperationResponse, LeaseCreation, LeaseGranted,
+    LeaseId, LifecycleEvent, OperationId, OperationRecord, OperationResult, OperationState, OutputStream, ProviderKind,
+    SandboxId,
 };
 
 use super::{Instant, LiveRequest, Run, ScheduleOccurrenceRecorded};
@@ -125,6 +128,126 @@ fn a_live_occurrence_pins_provider_image_command_and_output() -> Result<()> {
             view.decide("example", &completion(provider.live_output(&view.input_digest)), 10)
                 .is_ok()
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cleanup_reconciles_the_original_delete_and_surfaces_terminal_failure() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let js = server.jetstream().await;
+    let request = LiveRequest {
+        provider: Provider::Kubernetes,
+        schedule_id: "close".into(),
+        source_sequence: 3,
+        due_at: "2027-01-15T08:00:00Z".into(),
+        registry_port: 5000,
+        image_digest: digest(b"report"),
+    };
+    let run = Run {
+        store: ReportStore::open(server.client().await, "example", 1).await?,
+        client: SandboxClient::from_client(server.client().await),
+        request: &request,
+        evidence: js
+            .create_stream(Config {
+                name: EVIDENCE.into(),
+                subjects: vec![LIFECYCLE.into()],
+                ..Default::default()
+            })
+            .await?,
+        js,
+    };
+    let spec = request.provider.live_spec(&request.image_digest, 120)?;
+    let view = ReportView {
+        state: State::Completed,
+        operation_id: operation_id("example", "close", 1, &spec),
+        spec: Some(spec),
+        lease_id: digest(b"original"),
+        ..ReportView::default()
+    };
+    let grant = LeaseGranted {
+        lease_id: LeaseId::new("original"),
+        provider: request.provider.kind(),
+        sandbox_id: "report".into(),
+        evidence_subject: "sandbox.evidence.original.>".into(),
+        deadline: SystemTime::now(),
+        created: LeaseCreation::Created,
+        capabilities: vec![],
+        entity_id: None,
+        operation_id: None,
+    };
+    let id = OperationId::new(digest(format!("delete/{}", view.operation_id).as_bytes()))?;
+    let mut requests = client.subscribe("sandbox.>").await?;
+    confirm_subscribed(&client).await?;
+    let mut record: OperationRecord = serde_json::from_value(serde_json::json!({
+        "id": id, "tenant": "example", "target": grant.lease_id, "kind": "delete",
+        "state": "failed", "request_fingerprint": "delete", "requested_at": SystemTime::UNIX_EPOCH
+    }))?;
+    for (missing, state, result) in [
+        (true, OperationState::Failed, None),
+        (false, OperationState::Failed, None),
+        (false, OperationState::Canceled, None),
+        (false, OperationState::Expired, None),
+        (false, OperationState::Succeeded, Some(OperationResult::Unsupported)),
+        (false, OperationState::Queued, None),
+        (false, OperationState::Running, None),
+        (false, OperationState::Succeeded, Some(OperationResult::Deleted)),
+    ] {
+        record.state = state;
+        record.result = result;
+        let broker = async {
+            if missing {
+                let lookup = requests.next().await.context("missing initial lookup")?;
+                assert_eq!(lookup.subject.as_str(), "sandbox.operation.get");
+                let reply = serde_json::to_vec(&GetOperationResponse::NotFound)?;
+                client
+                    .publish(lookup.reply.context("lookup inbox")?, reply.into())
+                    .await?;
+                let delete = requests.next().await.context("missing delete")?;
+                let request: DeleteLeaseRequest = serde_json::from_slice(&delete.payload)?;
+                assert_eq!(request.operation_id.as_ref(), Some(&id));
+                assert_eq!(request.lease_id, grant.lease_id);
+                assert_eq!(request.tenant, record.tenant);
+                let reply = DeleteLeaseResponse::Deleted {
+                    operation_id: Some(id.clone()),
+                };
+                client
+                    .publish(
+                        delete.reply.context("delete inbox")?,
+                        serde_json::to_vec(&reply)?.into(),
+                    )
+                    .await?;
+            }
+            let lookup = requests.next().await.context("missing retained lookup")?;
+            assert_eq!(lookup.subject.as_str(), "sandbox.operation.get");
+            let request: GetOperationRequest = serde_json::from_slice(&lookup.payload)?;
+            assert_eq!(request.operation_id, id);
+            assert_eq!(request.tenant, record.tenant);
+            let reply = GetOperationResponse::Found {
+                operation: Box::new(record.clone()),
+            };
+            client
+                .publish(
+                    lookup.reply.context("operation inbox")?,
+                    serde_json::to_vec(&reply)?.into(),
+                )
+                .await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (outcome, served) = timeout(Duration::from_secs(10), async {
+            tokio::join!(run.cleanup(&view, &grant), broker)
+        })
+        .await?;
+        served?;
+        if record.result == Some(OperationResult::Deleted) {
+            assert_eq!(outcome?, Some(digest(&serde_json::to_vec(&record)?)));
+        } else if state.is_terminal() {
+            let failure = outcome.err().context("terminal delete must surface a cleanup error")?;
+            assert!(failure.to_string().contains("report cleanup unresolved"));
+        } else {
+            assert_eq!(outcome?, None);
+        }
     }
     Ok(())
 }

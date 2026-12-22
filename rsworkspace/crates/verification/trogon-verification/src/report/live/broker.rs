@@ -3,7 +3,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use prost::Message;
 use tokio::time::timeout;
-use trogon_sandbox_contract::{LeaseGranted, OperationId, OperationKind, OperationResult, OperationState};
+use trogon_sandbox_client::ClientError;
+use trogon_sandbox_contract::{LeaseError, LeaseGranted, OperationId, OperationKind, OperationResult, OperationState};
 
 use super::Run;
 use crate::{
@@ -105,22 +106,34 @@ impl Run<'_> {
         }
         let id = OperationId::new(digest(format!("delete/{}", view.operation_id).as_bytes()))?;
         let tenant = self.lease_request(view)?.tenant;
-        let _response = self
-            .client
-            .delete_lease_with_operation(tenant.clone(), &grant.lease_id, Some(id.clone()))
-            .await;
-        let Ok(record) = self.client.get_operation(tenant.clone(), &id).await else {
-            return Ok(None);
+        let record = match self.client.get_operation(tenant.clone(), &id).await {
+            Ok(record) => record,
+            Err(ClientError::Denied(LeaseError::OperationNotFound { operation_id })) if operation_id == id => {
+                let _response = self
+                    .client
+                    .delete_lease_with_operation(tenant.clone(), &grant.lease_id, Some(id.clone()))
+                    .await;
+                let Ok(record) = self.client.get_operation(tenant.clone(), &id).await else {
+                    return Ok(None);
+                };
+                record
+            }
+            Err(_) => return Ok(None),
         };
-        if record.id != id
-            || record.tenant != tenant
-            || record.target.as_ref() != Some(&grant.lease_id)
-            || record.kind != OperationKind::Delete
-            || record.state != OperationState::Succeeded
-            || !matches!(record.result, Some(OperationResult::Deleted))
-        {
+        ensure!(
+            record.id == id
+                && record.tenant == tenant
+                && record.target.as_ref() == Some(&grant.lease_id)
+                && record.kind == OperationKind::Delete,
+            "broker cleanup identity mismatch"
+        );
+        if !record.state.is_terminal() {
             return Ok(None);
         }
+        ensure!(
+            record.state == OperationState::Succeeded && matches!(record.result, Some(OperationResult::Deleted)),
+            "report cleanup unresolved: broker delete ended without a deletion receipt"
+        );
         Ok(Some(digest(&serde_json::to_vec(&record)?)))
     }
 }
