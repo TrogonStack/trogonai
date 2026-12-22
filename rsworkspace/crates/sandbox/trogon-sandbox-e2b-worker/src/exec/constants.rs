@@ -3,6 +3,10 @@ use std::time::Duration;
 /// The unprivileged user E2B sandboxes run commands as unless a request names another.
 pub(crate) const DEFAULT_USER: &str = "user";
 
+/// The user that checks an unbound `Preparing` launch's execution path and processes. It must be able to read every
+/// process and any user's execution directory.
+pub(crate) const ABANDONED_PREPARING_USER: &str = "root";
+
 /// Header E2B's edge reads the traffic token from on ports that are not public.
 pub(crate) const TRAFFIC_TOKEN_HEADER: &str = "e2b-traffic-access-token";
 
@@ -179,6 +183,25 @@ if [ "$identity" != lost ]; then
   fi
 fi
 mv -- "$d" "$d.gone.$$" && rm -rf -- "$d.gone.$$"
+"#;
+
+/// Proves an unbound `Preparing` launch left nothing in the guest and fences any late bootstrap. Exits 0 when no
+/// launcher or runner process still names the execution directory and its path is free or already fenced by an empty
+/// marker file; exits 1 while any of them remains. Creating the empty marker makes a later launcher's `mkdir` fail.
+pub(crate) const SETTLE_ABANDONED_PREPARING_SCRIPT: &str = r#"d=$1
+umask 077
+for path in /proc/[0-9]*/cmdline; do
+  p=${path#/proc/}; p=${p%/cmdline}
+  [ "$p" = "$$" ] && continue
+  { while IFS= read -r -d '' arg; do
+    if [ "$arg" = "$d" ]; then exit 1; fi
+  done; } 2>/dev/null <"$path"
+done
+if [ -e "$d" ] || [ -L "$d" ]; then
+  [ -f "$d" ] && [ ! -L "$d" ] && [ ! -s "$d" ] && exit 0
+  exit 1
+fi
+(set -C; : >"$d") 2>/dev/null || exit 1
 "#;
 
 pub(crate) const WATCHDOG_SCRIPT: &str = r#"d=$1; expiry=$2; s=$3; p=$4; expected=$5; delay=${6:-0}

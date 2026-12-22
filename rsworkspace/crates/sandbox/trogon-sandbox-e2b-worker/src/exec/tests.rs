@@ -1,3 +1,4 @@
+mod abandoned_preparing_tests;
 mod command_scope_tests;
 mod control_tests;
 mod controlled_tests;

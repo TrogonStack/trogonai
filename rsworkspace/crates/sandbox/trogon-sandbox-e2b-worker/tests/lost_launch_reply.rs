@@ -603,17 +603,16 @@ async fn a_launch_that_fails_before_it_is_bound_leaves_nothing_and_ends_its_reco
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_unbound_launch_whose_end_cannot_be_recorded_leaves_nothing_but_stays_pending() -> TestResult {
+async fn an_unbound_launch_whose_end_cannot_be_recorded_settles_once_custody_recovers() -> TestResult {
     let unbound = launch_unbound(false).await?;
     assert!(
-        failed_with(&unbound.retried, "pending its original native bootstrap"),
+        failed_with(&unbound.retried, "failed before its command started"),
         "{:?}",
         unbound.retried
     );
-    assert!(
-        matches!(unbound.canceled, CancelCommandLaunchResponse::Pending { .. }),
-        "{:?}",
-        unbound.canceled
+    assert_eq!(
+        unbound.canceled,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
     );
     Ok(())
 }

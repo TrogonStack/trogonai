@@ -1,5 +1,6 @@
 //! Per-lease operations (run, poll, kill, files, domains) over envd.
 
+mod abandoned_launch;
 mod clock;
 mod command_control;
 mod command_custody;
