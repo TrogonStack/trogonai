@@ -45,7 +45,7 @@ beforeEach(() => {
     JSON.stringify({
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
-      'src/demo.tsx': { file: 'assets/demo-test.js' },
+      'src/board-console.tsx': { file: 'assets/board-entry-test.js' },
     }),
   );
 });

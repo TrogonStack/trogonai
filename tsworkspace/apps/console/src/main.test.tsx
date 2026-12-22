@@ -1,6 +1,6 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import ReactDOM from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { loadBackend, createFakeBackend } = vi.hoisted(() => ({
   loadBackend: vi.fn(),
@@ -38,6 +38,7 @@ afterEach(() => {
   vi.clearAllMocks();
   document.head.querySelectorAll('meta[name^="trogonai-"]').forEach((marker) => marker.remove());
   sessionStorage.clear();
+  vi.doUnmock('./lib/console-mode');
   vi.resetModules();
   window.history.replaceState(null, '', '/');
 });
@@ -277,5 +278,44 @@ it('links to local settings without trusting a query-supplied Console address', 
     expect(screen.queryByRole('link', { name: 'Connect account' })).not.toBeInTheDocument();
     expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
     expect(createFakeBackend).not.toHaveBeenCalled();
+  });
+});
+
+describe('a deployed Console', () => {
+  function serveBoard() {
+    configure(relay, signIn);
+    const fetch = vi.fn(async (path: RequestInfo | URL) =>
+      String(path) === '/auth/session'
+        ? signedIn()
+        : new Response(JSON.stringify({ state: 'not-configured', credentials: 'none' }), {
+            headers: { 'Content-Type': 'application/json' },
+          }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    vi.doMock('./lib/console-mode', () => ({ sampleData: false }));
+    return fetch;
+  }
+
+  it('serves the Board instead of sample data', async () => {
+    const fetch = serveBoard();
+    await openConsole('/boards', async () => {
+      expect(await screen.findByRole('alert')).toHaveTextContent('Board is not configured for this Console');
+      expect(fetch).toHaveBeenCalledWith('/board/status', expect.anything());
+      expect(createFakeBackend).not.toHaveBeenCalled();
+    });
+  });
+
+  it('offers only the areas a real service backs', async () => {
+    serveBoard();
+    await openConsole('/boards', async () => {
+      const nav = await screen.findByRole('navigation', { name: 'Primary' });
+      expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('href', '/boards');
+      expect(within(nav).getByRole('link', { name: 'Provider settings' })).toHaveAttribute(
+        'href',
+        '/provider-settings',
+      );
+      expect(within(nav).getAllByRole('link')).toHaveLength(2);
+      expect(screen.queryByText('In-memory fake')).not.toBeInTheDocument();
+    });
   });
 });

@@ -2,14 +2,21 @@ import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 
 import { ConsoleSession } from './components/console-session';
+import { sampleData } from './lib/console-mode';
 import { isBoardPath, isDashboardPath } from './lib/dashboard-path';
 
 import './styles.css';
 
 const ProviderSettings = lazy(() => import('./features/provider-settings/provider-settings'));
 const Demo = lazy(() => import('./demo'));
+const BoardConsole = lazy(() => import('./board-console'));
 const GatewayDashboard = lazy(() => import('./features/gateway-dashboard/gateway-dashboard'));
 const AccountLauncher = lazy(() => import('./features/gateway-dashboard/account-launcher'));
+
+// Sample data stays in the local demo; a deployed build serves only the Board.
+function Console() {
+  return sampleData ? <Demo /> : <BoardConsole />;
+}
 
 function marker(name: string) {
   const entries = document.head.querySelectorAll<HTMLMetaElement>(`meta[name="${name}"]`);
@@ -25,10 +32,12 @@ function App() {
   const workers = marker('trogonai-worker-access');
   // The relay serves Board pages only when it forwards Board calls.
   if ((settings || isBoardPath(pathname)) && backend === 'relay' && local === undefined && workers === undefined) {
-    if (signIn === 'trusted-proxy') return settings ? <ProviderSettings expectedSession="external" /> : <Demo />;
+    if (signIn === 'trusted-proxy') return settings ? <ProviderSettings expectedSession="external" /> : <Console />;
     if (signIn === 'required') {
       return (
-        <ConsoleSession hosted>{settings ? <ProviderSettings expectedSession="gateway" /> : <Demo />}</ConsoleSession>
+        <ConsoleSession hosted>
+          {settings ? <ProviderSettings expectedSession="gateway" /> : <Console />}
+        </ConsoleSession>
       );
     }
   }
