@@ -22,7 +22,9 @@ no hash recorded, so the next run rebuilds instead of trusting a stale or
 partial library.
 
 This process holds the lock until the command and every process it started have
-exited. The lock descriptor is inherited by the command's process tree.
+exited. The lock descriptor is inherited by the command's process tree and by
+the cleanup subprocess, so a killed wrapper does not release the lock while
+Cargo is still cleaning the shared library directory.
 """
 
 import fcntl
@@ -91,7 +93,7 @@ def local_dylint_packages(workspace_root):
     return packages
 
 
-def invalidate_local_libraries(workspace_root, directory):
+def invalidate_local_libraries(workspace_root, directory, lock):
     libraries = directory / "libraries"
     if not libraries.is_dir():
         return
@@ -114,6 +116,7 @@ def invalidate_local_libraries(workspace_root, directory):
                 ],
                 cwd=manifest.parent,
                 check=True,
+                pass_fds=(lock,),
             )
 
 
@@ -138,6 +141,7 @@ def main():
     except BlockingIOError:
         print(f"Waiting for another Dylint run in {directory}", file=sys.stderr, flush=True)
         fcntl.flock(lock, fcntl.LOCK_EX)
+    os.set_inheritable(lock, True)
 
     expected_hash = dylints_digest(workspace_root) if workspace_root else None
     marker = directory / MARKER_NAME
@@ -149,11 +153,10 @@ def main():
         if recorded_hash != expected_hash:
             marker.unlink(missing_ok=True)
             try:
-                invalidate_local_libraries(workspace_root, directory)
+                invalidate_local_libraries(workspace_root, directory, lock)
             except (OSError, subprocess.CalledProcessError) as error:
                 sys.exit(f"could not invalidate stale Dylint libraries: {error}")
 
-    os.set_inheritable(lock, True)
     process = subprocess.Popen(command, pass_fds=(lock,))
     returncode = process.wait()
     if returncode == 0:
@@ -163,8 +166,13 @@ def main():
             os.replace(temporary, marker)
         return 0
     if returncode < 0:
-        signal.signal(-returncode, signal.SIG_DFL)
-        os.kill(os.getpid(), -returncode)
+        signum = -returncode
+        try:
+            signal.signal(signum, signal.SIG_DFL)
+        except (OSError, ValueError):
+            pass
+        os.kill(os.getpid(), signum)
+        return 128 + signum
     return returncode
 
 

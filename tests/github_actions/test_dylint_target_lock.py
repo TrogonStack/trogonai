@@ -3,9 +3,11 @@
 import importlib.util
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -40,6 +42,14 @@ class DylintTargetLockTest(unittest.TestCase):
             "    log = os.environ.get('CLEAN_LOG')\n"
             "    if log:\n"
             "        with open(log, 'a') as output: output.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "    started = os.environ.get('CLEAN_STARTED')\n"
+            "    release = os.environ.get('CLEAN_RELEASE')\n"
+            "    if started and release:\n"
+            "        import time\n"
+            "        with open(started, 'a') as output: output.write('started\\n')\n"
+            "        deadline = time.time() + 10\n"
+            "        while not os.path.exists(release) and time.time() < deadline:\n"
+            "            time.sleep(0.02)\n"
             "    sys.exit(0)\n"
             "assert sys.argv[1] == 'metadata', sys.argv\n"
             "if os.environ.get('METADATA_FAILS'): sys.exit(101)\n"
@@ -97,6 +107,42 @@ class DylintTargetLockTest(unittest.TestCase):
 
     def test_the_command_exit_status_is_kept(self):
         self.assertEqual(self.start("shared", "raise SystemExit(7)").wait(), 7)
+
+    def test_a_sigkill_command_keeps_its_signal_status(self):
+        process = self.start("shared", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")
+        self.assertEqual(process.wait(), -signal.SIGKILL)
+
+    def test_a_sigterm_command_keeps_its_signal_status(self):
+        process = self.start("shared", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)")
+        self.assertEqual(process.wait(), -signal.SIGTERM)
+
+    def test_a_killed_wrapper_leaves_the_lock_held_by_cleanup(self):
+        workspace = self.workspace("checkout", "rule-a\n")
+        target = self.temp / "shared"
+        toolchain = target / "dylint/libraries/nightly-2026-04-16"
+        toolchain.mkdir(parents=True)
+        started = self.temp / "clean-started"
+        release = self.temp / "clean-release"
+        self.addCleanup(release.write_text, "")
+        env = {
+            "WORKSPACE_ROOT": str(workspace),
+            "CLEAN_STARTED": str(started),
+            "CLEAN_RELEASE": str(release),
+        }
+        first = self.start("shared", "print('first ran')", **env)
+        deadline = time.time() + 5
+        while not started.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(started.exists())
+        first.kill()
+        self.assertEqual(first.wait(), -signal.SIGKILL)
+        second = self.start("shared", "print('second ran')", **env)
+        self.assertIn("Waiting for another Dylint run", second.stderr.readline())
+        self.assertIsNone(second.poll())
+        release.write_text("")
+        stdout, stderr = second.communicate(timeout=10)
+        self.assertEqual(stdout, "second ran\n")
+        self.assertEqual(second.returncode, 0, stderr)
 
     def test_a_metadata_failure_stops_before_the_command(self):
         process = self.start("shared", "print('ran')", METADATA_FAILS="1")
