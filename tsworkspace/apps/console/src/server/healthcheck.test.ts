@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { healthProbe, probe } from './healthcheck.ts';
+import { providerConsole } from './provider-console.ts';
 
 const deployed = {
   VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example.com',
@@ -25,7 +26,7 @@ describe('healthProbe', () => {
       certFile: deployed.TROGONAI_PROVIDER_TLS_CERT_FILE,
       servername: 'console.example.com',
       port: 8443,
-      path: '/',
+      path: '/provider-settings',
       host: 'console.example.com',
     });
     expect(healthProbe(undefined, deployed)).toEqual(healthProbe('console', deployed));
@@ -66,7 +67,7 @@ describe('probe', () => {
     return { port: (server.address() as AddressInfo).port, seen };
   }
 
-  it('accepts only the configured certificate for the public hostname over loopback', async () => {
+  it.each([false, true])('checks the trusted proxy certificate and hostname with Board enabled: %s', async (board) => {
     const dir = mkdtempSync(join(tmpdir(), 'console-probe-'));
     function issue(name: string) {
       const certFile = join(dir, name);
@@ -96,7 +97,26 @@ describe('probe', () => {
 
     try {
       const { key, certFile } = issue('served.crt');
-      server = createHttpsServer({ key, cert: readFileSync(certFile) }, (_, res) => res.end());
+      mkdirSync(join(dir, 'assets'));
+      mkdirSync(join(dir, '.vite'));
+      writeFileSync(join(dir, 'index.html'), '<head></head>');
+      writeFileSync(
+        join(dir, '.vite', 'manifest.json'),
+        JSON.stringify({
+          'index.html': { file: 'assets/index.js' },
+          'src/board-console.tsx': { file: 'assets/board-console.js' },
+          'src/demo.tsx': { file: 'assets/demo.js' },
+          'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings.js' },
+        }),
+      );
+      const handler = providerConsole({
+        dist: dir,
+        origin: deployed.VITE_PROVIDER_CONSOLE_ORIGIN,
+        relayPort: Number(deployed.TROGONAI_PROVIDER_RELAY_PORT),
+        authMode: 'trusted-proxy',
+        boardUpstream: board ? new URL('http://127.0.0.1:1') : undefined,
+      });
+      server = createHttpsServer({ key, cert: readFileSync(certFile) }, handler);
       await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
       const env = {
         ...deployed,
@@ -106,7 +126,9 @@ describe('probe', () => {
       const check = (settings: NodeJS.ProcessEnv) => probe(healthProbe('console', settings));
       expect(await check(env)).toBe(true);
       expect(await check({ ...env, TROGONAI_PROVIDER_TLS_CERT_FILE: issue('other.crt').certFile })).toBe(false);
-      expect(await check({ ...env, VITE_PROVIDER_CONSOLE_ORIGIN: 'https://wrong.example.com' })).toBe(false);
+      const target = healthProbe('console', env);
+      if (!target.tls) throw new Error('Expected an HTTPS Console probe');
+      expect(await probe({ ...target, servername: 'wrong.example.com' })).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

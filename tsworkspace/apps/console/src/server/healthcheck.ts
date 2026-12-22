@@ -46,7 +46,7 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
     certFile,
     servername: origin.hostname,
     port: consoleListener(origin.origin, env).port,
-    path: '/',
+    path: '/provider-settings',
     host: origin.host,
   };
 }
