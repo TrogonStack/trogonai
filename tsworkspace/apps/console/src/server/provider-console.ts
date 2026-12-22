@@ -1,13 +1,22 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
+import { request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { isBoardPath, isDashboardPath } from '../lib/dashboard-path.ts';
+import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../lib/dashboard-features.ts';
+import { isBoardPath } from '../lib/dashboard-path.ts';
 import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
 import { boardTerminalPath } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
+import {
+  headerValues,
+  matchesHost,
+  withConsoleHealth,
+  type ConsoleRequest,
+  type ConsoleResponse,
+} from './console-http.ts';
 import { checkSession, reportSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
+import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
@@ -15,9 +24,8 @@ import type { ConsoleAuthMode } from './provider-relay.ts';
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
 const workerPosts = new Set(['/auth/chatgpt/workers', '/auth/chatgpt/worker-access']);
 const gets = new Set(['/.well-known/trogonai-authentication', '/auth/config']);
+const historyPosts = new Set(['/auth/chatgpt/ledger', '/auth/provider/ledger']);
 const localPosts = new Set([
-  '/auth/chatgpt/ledger',
-  '/auth/provider/ledger',
   '/auth/provider/cancel',
   '/auth/chatgpt/status',
   '/auth/chatgpt/connect',
@@ -68,32 +76,58 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
 
 // Only the static import graph of the login entry may load before sign-in.
 // Route chunks are lazy, including settings, setup and the sample backend.
-function consoleScripts(dist: string, relay: boolean, board: boolean) {
-  const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
+const featureEntries: Partial<Record<DashboardFeature, string[]>> = {
+  board: ['src/board-console.tsx'],
+  'provider-settings': ['src/features/provider-settings/provider-settings.tsx'],
+  gateway: ['src/features/gateway-dashboard/gateway-dashboard.tsx'],
+  setup: ['src/features/gateway-dashboard/account-launcher.tsx'],
+  'worker-access': ['src/features/provider-settings/worker-access.tsx'],
+  'request-history': [
+    'src/features/provider-settings/event-ledger.tsx',
+    'src/features/provider-settings/request-traces.tsx',
+  ],
+  'sample-dashboard': ['src/demo.tsx'],
+};
+
+function consoleScripts(dist: string, features: ReadonlySet<DashboardFeature>) {
+  const manifest: Record<string, { file: string; imports?: string[]; dynamicImports?: string[] }> = JSON.parse(
     readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'),
   );
   const scripts = new Set<string>();
   function visit(key: string) {
     const entry = manifest[key];
+    if (!entry) throw new Error('Missing Console build entry: ' + key);
     if (scripts.has(entry.file)) return;
     scripts.add(entry.file);
     for (const dependency of entry.imports ?? []) visit(dependency);
   }
   visit('index.html');
   const bootstrap = new Set(scripts);
-  // The standalone relay exposes only Provider Settings after sign-in.
-  if (relay) visit('src/features/provider-settings/provider-settings.tsx');
-  // A relay with a Board upstream also exposes the routed app and its Board route chunks after sign-in.
-  if (relay && board) {
-    visit('src/board-console.tsx');
+  for (const feature of features) {
+    for (const entry of featureEntries[feature] ?? []) visit(entry);
+  }
+  // The sample router splits each page into its own lazy chunk.
+  if (features.has('sample-dashboard')) {
+    for (const key of manifest['src/demo.tsx'].dynamicImports ?? []) {
+      if (key.startsWith('src/routes/')) visit(key);
+    }
+  }
+  // Board routes are lazy and are only exposed when the Board feature is enabled.
+  if (features.has('board')) {
     for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) visit(key);
   }
   return { bootstrap, scripts };
 }
 
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean, board: boolean) {
-  const { bootstrap, scripts } = consoleScripts(dist, !local, board);
+function settingsFiles(
+  dist: string,
+  local: boolean,
+  compose: boolean,
+  proxy: boolean,
+  features: ReadonlySet<DashboardFeature>,
+) {
+  const { bootstrap, scripts } = consoleScripts(dist, features);
   const files = new Map<string, { type: string; data: Buffer; protected: boolean }>();
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   if (
@@ -106,7 +140,7 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     '<head>',
     '<head>' +
       (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
-      (compose ? workerMarker + signInMarker : ''),
+      (compose ? signInMarker : ''),
   );
   const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page), protected: false };
   files.set('/provider-settings', entry);
@@ -116,7 +150,7 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     const type = assetTypes.get(extname(file.name));
     if (!type || !file.isFile()) continue;
     const protectedScript = type === 'text/javascript' && !bootstrap.has('assets/' + file.name);
-    if (protectedScript && !compose && !scripts.has('assets/' + file.name)) continue;
+    if (protectedScript && !scripts.has('assets/' + file.name)) continue;
     files.set('/assets/' + file.name, {
       type,
       data: readFileSync(join(assets, file.name)),
@@ -124,35 +158,6 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     });
   }
   return files;
-}
-
-// The relay holds the direct sign-in session and the person's verified ID token. Only this server asks for the
-// token, over loopback, with just the browser's cookie and the Console origin. The path is on no browser allowlist.
-const boardCredentialPath = '/internal/board-credential';
-const maxCredentialBytes = 16 * 1024;
-
-function relayBoardToken(relayPort: number, origin: string) {
-  return async (req: IncomingMessage) => {
-    // A missing, duplicated or malformed session cookie is no session.
-    const cookie = sessionCookie(req.headers.cookie);
-    if (req.headersDistinct.cookie?.length !== 1 || !cookie) return undefined;
-    const reply = await fetch('http://127.0.0.1:' + relayPort + boardCredentialPath, {
-      method: 'POST',
-      headers: { Origin: origin, Cookie: cookie },
-      signal: AbortSignal.timeout(5_000),
-      redirect: 'manual',
-    });
-    if (reply.status !== 200) {
-      await reply.body?.cancel();
-      if (reply.status === 401 || reply.status === 403) return undefined;
-      throw new Error('The relay did not release a Board credential.');
-    }
-    const body = await reply.text();
-    if (body.length > maxCredentialBytes) throw new Error('The relay credential is too large.');
-    const { token } = JSON.parse(body) as { token?: unknown };
-    if (typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return token;
-    throw new Error('The relay returned an unusable Board credential.');
-  };
 }
 
 const forwarded = [
@@ -164,15 +169,15 @@ const forwarded = [
   'connect-timeout-ms',
 ];
 
-function proxyAuthorization(req: IncomingMessage) {
-  const values = req.headersDistinct.authorization;
+function proxyAuthorization(req: ConsoleRequest) {
+  const values = headerValues(req, 'authorization');
   if (values?.length === 1 && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(values[0])) {
     return values[0];
   }
 }
 
 // Private chunks need the same verified session as the page, even on a direct asset request.
-async function proxyAssetStatus(req: IncomingMessage, port: number) {
+async function proxyAssetStatus(req: ConsoleRequest, port: number) {
   const authorization = proxyAuthorization(req);
   if (!authorization) return 401;
   try {
@@ -191,17 +196,17 @@ async function proxyAssetStatus(req: IncomingMessage, port: number) {
   }
 }
 
-function forward(req: IncomingMessage, res: ServerResponse, port: number, credentials: ConsoleAuthMode | 'none') {
+function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, credentials: ConsoleAuthMode | 'none') {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
-    const values = req.headersDistinct[name];
+    const values = headerValues(req, name);
     if (!values) continue;
     if (values.length !== 1) return res.writeHead(400).end();
     headers[name] = values[0];
   }
 
   if (credentials === 'oidc') {
-    const cookies = req.headersDistinct.cookie;
+    const cookies = headerValues(req, 'cookie');
     if (cookies && cookies.length !== 1) return res.writeHead(400).end();
     if (cookies) headers.cookie = cookies[0];
   } else if (credentials === 'trusted-proxy') {
@@ -209,7 +214,7 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
     const authorization = proxyAuthorization(req);
     if (!authorization) return res.writeHead(401).end();
     headers.authorization = authorization;
-    const tags = req.headersDistinct['trogonai-session'];
+    const tags = headerValues(req, 'trogonai-session');
     if (req.method === 'POST' && tags) {
       if (tags.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(tags[0])) {
         return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
@@ -268,7 +273,6 @@ type Backend =
       authMode?: ConsoleAuthMode;
       boardUpstream?: URL;
       boardTerminalUpstream?: URL;
-      // Direct sign-in only: lets a signed-in person open the Board terminal on a sandbox session minted server side.
       sandboxApiKey?: string;
     }
   | {
@@ -276,17 +280,16 @@ type Backend =
       gateway?: string;
       composeIssuer?: unknown;
       probe?: ReturnType<typeof gatewayProbe>;
-      // Only the Compose Console renders the Board routes, so only it forwards Board calls.
       board?: ReturnType<typeof boardGateway>;
+      boardConfigured?: boolean;
     };
 
 export type UpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+type ConsoleHandler = (req: ConsoleRequest, res: ConsoleResponse) => void;
 
-// The listener also carries `upgrade`, which the server entry attaches to the HTTPS server's `upgrade` event.
-// It claims only the Board terminal WebSocket and refuses every other upgrade.
 export function providerConsole(
-  options: { dist: string; origin: string } & Backend,
-): RequestListener & { upgrade: UpgradeHandler } {
+  options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
+): ReturnType<typeof withConsoleHealth> & { upgrade: UpgradeHandler } {
   const { origin, dist } = options;
   const url = new URL(origin);
   const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
@@ -306,13 +309,24 @@ export function providerConsole(
   const local = 'localOAuth' in options;
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const compose = local && !!options.gateway;
+  const boardConfigured = local
+    ? compose && ('boardConfigured' in options ? options.boardConfigured === true : options.board !== undefined)
+    : options.boardUpstream !== undefined || options.boardTerminalUpstream !== undefined;
+  const features = consoleFeatures(
+    options.features ?? new Set<DashboardFeature>(),
+    compose ? 'compose' : local ? 'local' : 'relay',
+    boardConfigured,
+  );
+  const publishedFeatures = boardConfigured
+    ? features
+    : new Set([...features].filter((feature) => feature !== 'board'));
+  const capabilities = JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: [...publishedFeatures] } });
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
-  // The relay serves Board pages only when it can forward Board calls.
-  const boardPages = !local && options.boardUpstream !== undefined;
-  const files = settingsFiles(dist, local, compose, proxy, boardPages);
+  const boardPages = features.has('board');
+  const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session
-    : (req: IncomingMessage) =>
+    : (req: ConsoleRequest) =>
         checkSession(req, (cookie, signal) =>
           fetch('http://127.0.0.1:' + options.relayPort + '/auth/session', {
             method: 'POST',
@@ -325,67 +339,95 @@ export function providerConsole(
     ? compose
       ? options.board
       : undefined
-    : boardGateway({
-        upstream: options.boardUpstream,
-        terminalUpstream: options.boardTerminalUpstream,
-        credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
-        sessionToken: proxy ? undefined : relayBoardToken(options.relayPort, origin),
-        sandboxApiKey: proxy ? undefined : options.sandboxApiKey,
-        sameOrigin: consolePageRequest(origin),
-      });
-  const listener: RequestListener = async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+    : boardPages
+      ? boardGateway({
+          upstream: options.boardUpstream,
+          terminalUpstream: options.boardTerminalUpstream,
+          credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
+          sandboxApiKey: proxy ? undefined : options.sandboxApiKey,
+          sessionToken: proxy
+            ? undefined
+            : async (req) => {
+                const cookies = headerValues(req as ConsoleRequest, 'cookie');
+                const cookie = cookies?.length === 1 ? sessionCookie(cookies[0]) : undefined;
+                if (!cookie) return undefined;
+                const reply = await fetch('http://127.0.0.1:' + options.relayPort + '/internal/board-credential', {
+                  method: 'POST',
+                  headers: { Origin: origin, Cookie: cookie },
+                  signal: AbortSignal.timeout(5_000),
+                  redirect: 'manual',
+                });
+                if (reply.status !== 200) {
+                  await reply.body?.cancel();
+                  if (reply.status === 401 || reply.status === 403) return undefined;
+                  throw new Error('The relay did not release a Board credential.');
+                }
+                const body = await reply.text();
+                if (body.length > 16 * 1024) throw new Error('The relay credential is too large.');
+                const { token } = JSON.parse(body) as { token?: unknown };
+                if (typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))
+                  return token;
+                throw new Error('The relay returned an unusable Board credential.');
+              },
+          sameOrigin: consolePageRequest(origin),
+        })
+      : undefined;
+  const listener: ConsoleHandler = async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (
       (req.socket.remoteAddress !== '127.0.0.1' &&
         !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
-      req.headersDistinct.host?.length !== 1 ||
-      req.headers.host !== url.host
+      !matchesHost(req, url.host)
     ) {
       return res.writeHead(403).end();
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
     if (board && isBoardRequest(target)) {
-      // The local Board token belongs to the server, so only a signed-in Console session may spend it.
       if (local) {
-        const status = (await session(req)).status;
+        const status = (await session(req as ConsoleRequest)).status;
         if (status !== 204) return res.writeHead(status).end();
       }
-      // The token route exists only for local token entry; every other gateway leaves it unhandled.
-      if (!board.handle(req, res)) res.writeHead(404).end();
+      board.handle(req as IncomingMessage, res as ServerResponse);
       return;
     }
+    if (!files) return res.writeHead(404).end();
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
+    // Keep the local entry point on the same authenticated Console. Never forward a return URL.
     if (read && path === '/' && (compose || boardPages)) {
       return res.writeHead(303, { Location: compose ? '/provider-settings?view=personal' : '/boards' }).end();
     }
-    const dashboard = compose && read && isDashboardPath(path);
-    // Like Provider Settings, a relay Board page signs in in place; its route chunks stay protected.
+    const feature = dashboardFeature(path) ?? (isBoardPath(path) ? 'board' : undefined);
+    if (feature && !features.has(feature)) return res.writeHead(404).end();
+    const dashboard = read && feature && feature !== 'provider-settings' && feature !== 'board';
     const boardPage = boardPages && read && isBoardPath(path);
     const file = read ? files.get(dashboard || boardPage ? '/provider-settings' : path) : undefined;
-    const listener = compose && path === gatewayPath;
-    if (listener) {
+    const listener = features.has('gateway') && path === gatewayPath;
+    const capabilitiesRequest = path === capabilitiesPath;
+    if (listener || capabilitiesRequest) {
       if (req.method !== 'GET') return res.writeHead(405, { Allow: 'GET' }).end();
-      if (target !== gatewayPath) return res.writeHead(400).end();
+      if (target !== path) return res.writeHead(400).end();
       if (
         (req.headers.origin !== undefined && req.headers.origin !== origin) ||
         (req.headers['sec-fetch-site'] !== undefined && req.headers['sec-fetch-site'] !== 'same-origin')
       )
         return res.writeHead(403).end();
     }
-    if (dashboard || file?.protected || listener) {
+    if (dashboard || file?.protected || listener || capabilitiesRequest) {
       const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
         return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
       }
       if (status !== 204) return res.writeHead(status).end();
-      if (listener && options.probe) {
+      if (capabilitiesRequest) {
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(capabilities);
+      }
+      if (listener && local && options.probe) {
         const summary = await options.probe();
         return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(summary));
       }
@@ -402,10 +444,11 @@ export function providerConsole(
     const admitted =
       posts.has(target) ||
       (local && localPosts.has(target)) ||
-      (compose && workerPosts.has(target)) ||
+      (features.has('request-history') && historyPosts.has(target)) ||
+      (features.has('worker-access') && workerPosts.has(target)) ||
       (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
-      if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
+      if (headerValues(req, 'origin')?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
     } else if (
       req.method !== 'GET' ||
       (!callbacks.has(path) && !gets.has(path) && !(proxy && target === '/auth/session'))
@@ -413,18 +456,24 @@ export function providerConsole(
       return res.writeHead(404).end();
     }
     if (local) {
-      if (compose && sessionRoutes.has(path)) return options.localOAuth.handle(req, res);
+      if (compose && sessionRoutes.has(path)) return options.localOAuth.handle(req, res, features);
       if (
         (!path.startsWith('/auth/provider/') && !path.startsWith('/auth/chatgpt/')) ||
         path === '/auth/provider/reconnect' ||
         path === '/auth/provider/test'
       )
         return res.writeHead(404).end();
-      return options.localOAuth.handle(req, res);
+      return options.localOAuth.handle(req, res, features);
     }
     if (!proxy && target === '/auth/session') {
       if (req.headers['transfer-encoding'] || (req.headers['content-length'] ?? '0') !== '0')
         return res.writeHead(400).end();
+      // HTTP/2 may carry DATA frames without a Content-Length field.
+      if ('stream' in req) {
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          if (chunk.length) return res.writeHead(400).end();
+        }
+      }
       return reportSession(res, await session(req));
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
@@ -444,7 +493,6 @@ export function providerConsole(
     }
     if (!board || req.url !== boardTerminalPath) return refuse('404 Not Found');
     if (!local) return void board.upgrade(req, socket, head);
-    // The local Board token belongs to the server, so only a signed-in Console session may open a terminal.
     socket.once('error', () => socket.destroy());
     void session(req).then(
       ({ status }) => {
@@ -455,5 +503,5 @@ export function providerConsole(
       () => refuse('503 Service Unavailable'),
     );
   };
-  return Object.assign(listener, { upgrade });
+  return Object.assign(withConsoleHealth(listener), { upgrade });
 }

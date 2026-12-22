@@ -6,7 +6,7 @@ from pathlib import Path
 from repository_project import Project, digest, encode, require
 
 _LIMIT = {
-    "lean": "Only the named theorems in the submitted Lean model. Correspondence to executable code is separate.",
+    "lean": "Only the named theorems in the checked Lean model. Correspondence to executable code is separate.",
     "tlc": "Only the explored model and configured bounds. Larger configurations and implementation behavior remain open.",
     "hydro": "Only the recorded test executions. Other schedules and effects outside the assertion remain open.",
 }

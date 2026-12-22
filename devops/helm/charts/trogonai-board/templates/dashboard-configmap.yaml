@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trogonai-board.fullname" . }}-dashboard
+  labels:
+    {{- include "trogonai-board.labels" . | nindent 4 }}
+data:
+  dashboard.toml: |
+    {{- .Values.dashboardFeatures | toToml | nindent 4 }}

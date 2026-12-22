@@ -15,6 +15,10 @@ app.kubernetes.io/name: {{ include "trogonai-board.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "trogonai-board.audience" -}}
+{{- default (ternary "public" "private" .Values.ingress.enabled) .Values.service.audience -}}
+{{- end -}}
+
 {{- define "trogonai-board.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimAll "-_." | quote }}
 {{ include "trogonai-board.selectorLabels" . }}

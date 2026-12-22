@@ -27,6 +27,11 @@ export function useSaveView(boardId: string) {
   return useMutation({
     mutationFn: (request: Parameters<typeof create<typeof board.SaveIssueViewRequestSchema>>[1]) =>
       client.saveIssueView(create(board.SaveIssueViewRequestSchema, { boardId, ...request })),
+    // The listed copy carries the revision the next change is sent against, so it follows the answer at once.
+    onSuccess: (saved) =>
+      queryClient.setQueryData<board.IssueView[]>(issueKeys.views(boardId), (views) =>
+        views?.map((view) => (sameView(view, saved) ? saved : view)),
+      ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: issueKeys.views(boardId) }),
   });
 }
@@ -222,7 +227,8 @@ export function SaveViewDialog({
         </DialogHeader>
         {open ? (
           <SaveViewForm
-            key={view ? `${view.scope}:${view.viewId}:${view.revision}` : 'new'}
+            // No revision here: a save updates it, and a remount would drop the callback that closes the dialog.
+            key={view ? `${view.scope}:${view.viewId}` : 'new'}
             boardId={boardId}
             view={view}
             query={query}

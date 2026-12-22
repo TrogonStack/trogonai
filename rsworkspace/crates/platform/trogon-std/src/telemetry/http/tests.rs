@@ -1,5 +1,12 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use super::*;
 use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::{Layer, layer::SubscriberExt};
 use trogon_semconv::attribute;
 
 fn value_for<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a opentelemetry::Value> {
@@ -9,25 +16,52 @@ fn value_for<'a>(attributes: &'a [KeyValue], key: &str) -> Option<&'a openteleme
         .map(|attribute| &attribute.value)
 }
 
+#[derive(Clone, Default)]
+struct ServerSpans(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> Layer<S> for ServerSpans {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _: &tracing::span::Id,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if attrs.metadata().name() == span::HTTP_SERVER_REQUEST {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 #[tokio::test]
-async fn instrument_router_executes_trace_callbacks() {
-    let app =
-        instrument_router(Router::<()>::new().route("/-/liveness", axum::routing::get(|| async { StatusCode::OK })));
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/-/liveness")
-                .version(Version::HTTP_11)
-                .header(HOST, "gateway.test:8443")
-                .header(USER_AGENT, "curl/8.7.1")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
+async fn operational_requests_never_start_server_spans() {
+    crate::log_capture::ask_every_dispatcher_for_interest();
+    let spans = ServerSpans::default();
+    let subscriber = tracing::Dispatch::new(tracing_subscriber::registry().with(spans.clone()));
+    let app = instrument_router(Router::<()>::new().route("/{*path}", axum::routing::any(|| async { StatusCode::OK })));
+    for (method, path, expected) in [
+        ("GET", "/-/liveness", 0),
+        ("GET", "/-/readiness?verbose", 0),
+        ("GET", "/-/startup", 0),
+        ("GET", "/-/metrics", 0),
+        ("GET", "/-/other", 0),
+        ("POST", "/grpc.health.v1.Health/Check", 0),
+        ("POST", "/grpc.health.v1.Health/Watch", 0),
+        ("POST", "/grpc.health.v1.Health/List", 0),
+        ("GET", "/-other", 1),
+        ("GET", "/projects/-/readiness", 1),
+        ("POST", "/grpc.health.v1.HealthReport/Check", 1),
+        ("GET", "/api/items?path=/-/readiness", 1),
+    ] {
+        let request = Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
+        let response = app
+            .clone()
+            .oneshot(request)
+            .with_subscriber(subscriber.clone())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(spans.0.swap(0, Ordering::Relaxed), expected, "{path}");
+    }
 }
 
 #[test]
@@ -190,7 +224,7 @@ fn direct_span_attribute_helpers_do_not_panic() {
     let _guard = span.enter();
     let request = Request::builder()
         .method("GET")
-        .uri("/-/ready")
+        .uri("/items")
         .version(Version::HTTP_11)
         .header(HOST, "gateway.test")
         .body(())

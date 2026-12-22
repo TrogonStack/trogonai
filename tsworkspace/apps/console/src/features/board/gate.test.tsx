@@ -219,6 +219,10 @@ describe('BoardGate with local token entry', () => {
           ? new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': '600' } })
           : new Response(null, { status: 401 });
       }
+      if (path === '/api/capabilities')
+        return new Response(JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: ['provider-settings', 'board'] } }), {
+          headers: { 'Content-Type': 'application/json' },
+        });
       if (path === '/board/status')
         return new Response(JSON.stringify({ state: 'ready', credentials: 'server' }), {
           headers: { 'Content-Type': 'application/json' },
@@ -237,6 +241,7 @@ describe('BoardGate with local token entry', () => {
       return <p>board content</p>;
     }
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    window.history.replaceState({}, '', '/provider-settings');
     render(
       <ConsoleSession hosted>
         <QueryClientProvider client={queryClient}>
@@ -252,6 +257,7 @@ describe('BoardGate with local token entry', () => {
     // The Board call came first, and its refusal is what sent the session back to the Console for a recheck.
     expect(request.mock.calls.map(([url]) => new URL(String(url), window.location.origin).pathname)).toEqual([
       '/auth/session',
+      '/api/capabilities',
       '/board/status',
       '/trogonai.board.v1alpha1.BoardService/ListTenantIssueDefinitions',
       '/auth/session',

@@ -13,6 +13,7 @@ if [[ ! -f "$(mkcert -CAROOT)/rootCA.pem" ]]; then
   mkcert -cert-file /dev/null -key-file /dev/null localhost
 fi
 pnpm --dir tsworkspace/apps/console exec vite build --outDir "$TROGONAI_CONSOLE_TEST_DIST"
+node tsworkspace/apps/console/src/server/testing/verify-dashboard-build.ts
 
 cd rsworkspace
 if [[ "${TROGONAI_LIVE_CHATGPT:-}" == discovery ]]; then

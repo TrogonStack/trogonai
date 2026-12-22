@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client';
 
 import { ConsoleSession } from './components/console-session';
 import { sampleData } from './lib/console-mode';
-import { isBoardPath, isDashboardPath } from './lib/dashboard-path';
+import { dashboardFeature } from './lib/dashboard-features';
 
 import './styles.css';
 
@@ -25,18 +25,24 @@ function marker(name: string) {
 
 function App() {
   const { pathname } = window.location;
-  const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
+  const page = dashboardFeature(pathname);
   const backend = marker('trogonai-provider-backend');
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
-  const workers = marker('trogonai-worker-access');
-  // The relay serves Board pages only when it forwards Board calls.
-  if ((settings || isBoardPath(pathname)) && backend === 'relay' && local === undefined && workers === undefined) {
-    if (signIn === 'trusted-proxy') return settings ? <ProviderSettings expectedSession="external" /> : <Console />;
+  const legacyWorkers = marker('trogonai-worker-access');
+  // The relay serves Provider Settings and Board pages when their configured upstreams are present.
+  if (
+    (page === 'provider-settings' || page === 'board') &&
+    backend === 'relay' &&
+    local === undefined &&
+    legacyWorkers === undefined
+  ) {
+    if (signIn === 'trusted-proxy')
+      return page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> : <Console />;
     if (signIn === 'required') {
       return (
         <ConsoleSession hosted>
-          {settings ? <ProviderSettings expectedSession="gateway" /> : <Console />}
+          {page === 'provider-settings' ? <ProviderSettings expectedSession="gateway" /> : <Console />}
         </ConsoleSession>
       );
     }
@@ -45,8 +51,9 @@ function App() {
     backend !== undefined ||
     local !== 'openrouter' ||
     signIn !== 'required' ||
-    (workers !== undefined && workers !== 'enabled') ||
-    (!settings && !isDashboardPath(pathname))
+    legacyWorkers !== undefined ||
+    !page ||
+    page === 'board'
   ) {
     return (
       <p className="p-6 text-sm" role="alert">
@@ -57,15 +64,15 @@ function App() {
 
   return (
     <ConsoleSession>
-      {settings ? (
+      {page === 'provider-settings' ? (
         <ProviderSettings local />
-      ) : pathname === '/gateway' || pathname === '/gateway/' ? (
+      ) : page === 'gateway' ? (
         <GatewayDashboard />
-      ) : pathname === '/setup' || pathname === '/setup/' ? (
+      ) : page === 'setup' ? (
         <AccountLauncher />
-      ) : (
+      ) : page === 'sample-dashboard' ? (
         <Demo />
-      )}
+      ) : null}
     </ConsoleSession>
   );
 }

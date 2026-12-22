@@ -2,6 +2,7 @@ import { create, toJsonString } from '@bufbuild/protobuf';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 
+import { useBoardQuery } from '../boards/queries';
 import { useBoardClient } from '../context';
 import { boardKeys } from '../query-keys';
 import { PAGE_SIZE } from './model';
@@ -29,7 +30,6 @@ export const issueKeys = {
   access: (boardId: string, channel: string) => sliceKey(boardId, 'access', channel),
   suggestions: (boardId: string, issueId: string) => sliceKey(boardId, 'suggestions', issueId),
   forms: (boardId: string) => sliceKey(boardId, 'forms'),
-  channels: (boardId: string) => sliceKey(boardId, 'channels'),
   dashboard: () => boardKeys.dashboard(),
 };
 
@@ -180,11 +180,9 @@ export function emptyFilter(): board.IssueFilter {
   return create(board.IssueFilterSchema, {});
 }
 
+const channelsOf = (loaded: board.Board) => loaded.channels;
+
 /** The board's channels, for the issue composer's default and suggestions. */
 export function useBoardChannelsQuery(boardId: string) {
-  const client = useBoardClient();
-  return useQuery({
-    queryKey: issueKeys.channels(boardId),
-    queryFn: async ({ signal }) => [...(await client.getBoard({ boardId }, { signal })).channels],
-  });
+  return useBoardQuery(boardId, channelsOf);
 }

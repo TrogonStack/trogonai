@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
+import { BoardHeader } from '../boards/board-header';
 import { Composer } from './composer';
 import { renderWithClient, workflow } from './test-support';
 
@@ -33,6 +34,20 @@ describe('Composer', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Create issue' }));
     await waitFor(() => expect(createIssue).toHaveBeenCalled());
     expect(createIssue.mock.calls[0]![0].channel).toBe('eng');
+  });
+
+  it('shares one board load with the board header', async () => {
+    const getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng'] }));
+    renderWithClient(
+      <>
+        <BoardHeader boardId="brd" onDisconnect={() => {}} />
+        <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />
+      </>,
+      { getBoard, listTenantIssueDefinitions: vi.fn(async () => create(board.TenantIssueDefinitionsSchema, {})) },
+    );
+    expect(await screen.findByLabelText('Channel')).toHaveValue('eng');
+    expect(screen.getByText('Main')).toBeInTheDocument();
+    expect(getBoard).toHaveBeenCalledOnce();
   });
 
   it('waits for the board channels before showing the form, so nothing typed is reset', async () => {

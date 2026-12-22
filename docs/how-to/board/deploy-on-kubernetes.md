@@ -2,7 +2,7 @@
 
 Deploy one Board gateway for one tenant using the standalone `trogonai-board`
 Helm chart. The image runs `/usr/local/bin/trogonai-board`, which serves the
-native API, issue UI at `/board`, and inspector at `/board/inspect`.
+native API. The issue UI at `/board` and inspector at `/board/inspect` are opt-in.
 
 ## Prepare the tenant
 
@@ -74,8 +74,13 @@ The CI fixture uses synthetic pins and reserved endpoints for rendering only.
 Copy `devops/helm/charts/trogonai-board/values.example.yaml` from the source
 checkout into an operator values file, such as `board-values.yaml`. Replace the
 example tenant, endpoints, audience and Secret references with provisioned
-values. The example enables ingress; set `ingress.enabled: false` to use only
+values. The example enables ingress. Set `ingress.enabled: false` to use only
 the ClusterIP Service.
+
+For chart-managed ingress, set `ingress.notFoundBackend.name` to an existing
+Service in the same namespace that returns HTTP 404. Its port defaults to 80.
+The Ingress sends `/-/` and `/grpc.health.v1.Health/` to that Service so
+public clients cannot reach probes. All other paths go to Board.
 
 If your cluster requires credentials to pull the Board image from GHCR, add
 the existing registry Secret to `imagePullSecrets` in the operator values.
@@ -101,7 +106,17 @@ ingress:
   className: nginx
   host: board.example.invalid
   tlsSecretName: board-tls
+  notFoundBackend:
+    name: edge-not-found
+    port: 80
 ```
+
+Board serves HTTP/1.1 and plaintext HTTP/2 on one port. The Service declares
+`appProtocol: kubernetes.io/h2c`. The port name defaults to `private` when
+ingress is disabled and `public` when enabled. If you manage the edge
+separately, set `service.audience: public`, route to that port and return
+404 for both operational prefixes at the edge. With Gateway API, use an
+`HTTPRoute` rule with both `PathPrefix` matches and no `backendRefs`.
 
 ### Authenticate to NATS with a client certificate
 
@@ -139,6 +154,21 @@ board:
 ```
 
 ### Enable browser sign-in
+
+Add the following values alongside the sign-in settings for your chosen mode.
+The default list is empty, so configuring OIDC alone leaves the dashboard off.
+
+```yaml
+dashboardFeatures:
+  kind: DashboardFeatures
+  spec:
+    enabled: [board]
+```
+
+The chart renders a ConfigMap, mounts it read-only and passes
+`--dashboard-config /etc/trogonai/dashboard.toml` to Board. Changing the
+list on a Helm upgrade rolls the pods. Set `enabled: []` to remove the
+browser routes while keeping the service APIs running.
 
 If the ingress already handles OIDC, configure
 [ingress login](/how-to/board/run-for-a-tenant#let-the-ingress-handle-login)
@@ -263,13 +293,18 @@ Exported metrics always use `service.name=trogonai-board` and default to
 
 ## Verify access
 
-The chart's startup, liveness and readiness probes request `/board`. The
-listener starts after bearer OIDC discovery and NATS initialization. Direct
-sign-in does not hold it back: the gateway reaches the issuer for sign-in in the
-background and answers `503` on `/auth/` routes until it can. A successful
-probe confirms that the gateway serves HTTP; it does not continuously verify
-NATS, SpiceDB or the identity provider. SpiceDB is exercised by authenticated
-operations, rather than by the probe.
+Check the pod directly. The startup and liveness probes request
+`GET /-/liveness`. Expect `200` once the listener can serve requests.
+The readiness probe requests `GET /-/readiness`. Expect `503` while Board
+initializes NATS and bearer OIDC, `200` when the API can serve traffic and
+`503` again when shutdown begins. Both endpoints return only a status.
+Probes make no calls to NATS, SpiceDB or the issuer. Browser sign-in can
+still be warming up when the API is ready.
+
+Configure load balancers to check `/-/readiness` directly on the pod's serving
+port. For a gRPC-only backend, check `grpc.health.v1.Health/Check` with an
+empty service name and expect `SERVING`. At the public hostname, verify
+that both `/-/readiness` and `/grpc.health.v1.Health/Check` return HTTP 404.
 
 Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
 against the HTTPS ingress endpoint. Create a disposable board, post and read a
@@ -288,6 +323,10 @@ routes separately when enabling connector sync.
 This chart uses one replica and the `Recreate` strategy. Upgrades stop the old
 pod before starting its replacement and cause an interruption. Replicated
 gateway operation has not been qualified by this chart.
+
+When upgrading from a chart that used `/healthz`, update the chart and
+image together. Replace external probe paths and references to the old
+`http` port name. Supply the 404 Service before upgrading an enabled Ingress.
 
 Configuration changes update a pod-template checksum. After rotating a
 credential, certificate or CA Secret, restart the Deployment so the process reloads credentials:

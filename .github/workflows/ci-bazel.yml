@@ -470,4 +470,3 @@ jobs:
       - name: Remove Bazel cache config
         if: ${{ always() && runner.environment == 'self-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
-

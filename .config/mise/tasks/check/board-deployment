@@ -36,11 +36,27 @@ assert_manifest '
   .template.spec.containers[0].securityContext.allowPrivilegeEscalation == false and
   .template.spec.containers[0].securityContext.readOnlyRootFilesystem == true and
   .template.spec.containers[0].securityContext.capabilities.drop[0] == "ALL" and
-  (.template.spec.containers[0].securityContext.capabilities.drop | length) == 1 and
-  .template.spec.containers[0].startupProbe.httpGet.path == "/board" and
-  .template.spec.containers[0].livenessProbe.httpGet.path == "/board" and
-  .template.spec.containers[0].readinessProbe.httpGet.path == "/board")
+  (.template.spec.containers[0].securityContext.capabilities.drop | length) == 1)
 ' "${work}/default.yaml"
+
+assert_serving_port() {
+  AUDIENCE="$2" assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
+    (.ports | length) == 1 and .ports[0].name == strenv(AUDIENCE) and
+    .startupProbe.httpGet.port == strenv(AUDIENCE) and .startupProbe.httpGet.path == "/-/liveness" and
+    .livenessProbe.httpGet.port == strenv(AUDIENCE) and .livenessProbe.httpGet.path == "/-/liveness" and
+    .readinessProbe.httpGet.port == strenv(AUDIENCE) and .readinessProbe.httpGet.path == "/-/readiness" and
+    .startupProbe.failureThreshold > .livenessProbe.failureThreshold and
+    .livenessProbe.failureThreshold > .readinessProbe.failureThreshold)
+  ' "$1"
+  AUDIENCE="$2" assert_manifest '
+    select(.kind == "Service") | .spec | (
+    .type == "ClusterIP" and (.ports | length) == 1 and
+    .ports[0].name == strenv(AUDIENCE) and .ports[0].targetPort == strenv(AUDIENCE) and
+    .ports[0].appProtocol == "kubernetes.io/h2c")
+  ' "$1"
+}
+assert_serving_port "${work}/default.yaml" private
 
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
@@ -64,19 +80,53 @@ assert_browser_token_entry_off() {
 }
 assert_browser_token_entry_off "${work}/default.yaml"
 
+assert_dashboard_features() {
+  local enabled
+  enabled="$(yq -er 'select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board-dashboard") |
+    .data["dashboard.toml"]' "$1" |
+    yq -p toml -o json -I=0 -e 'select(.kind == "DashboardFeatures") | .spec.enabled' -)"
+  if [[ "$enabled" != "$2" ]]; then
+    echo "Expected dashboard features $2, got $enabled" >&2
+    exit 1
+  fi
+  assert_manifest '
+    select(.kind == "Deployment") | .spec.template | (
+    (.metadata.annotations["checksum/dashboard"] | test("^[0-9a-f]{64}$")) and
+    (.spec.volumes[] | select(.name == "dashboard-config") | .configMap.name == "ci-trogonai-board-dashboard") and
+    (.spec.containers[0] | (
+      .args[0] == "--dashboard-config" and .args[1] == "/etc/trogonai/dashboard.toml" and
+      (.volumeMounts[] | select(.name == "dashboard-config") |
+        (.mountPath == "/etc/trogonai/dashboard.toml" and .subPath == "dashboard.toml" and .readOnly == true)) and
+      ([.envFrom[] | select(.configMapRef.name == "ci-trogonai-board-dashboard")] | length) == 0 and
+      ([.env[] | select(.valueFrom.configMapKeyRef.name == "ci-trogonai-board-dashboard")] | length) == 0)))
+  ' "$1"
+}
+assert_dashboard_features "${work}/default.yaml" '[]'
+
+helm template ci "${chart}" -f "${values}" --set 'dashboardFeatures.spec.enabled[0]=board' > "${work}/enabled.yaml"
+assert_dashboard_features "${work}/enabled.yaml" '["board"]'
+assert_serving_port "${work}/enabled.yaml" private
+# A subPath mount needs a new pod when the TOML changes.
+checksum() {
+  yq -er 'select(.kind == "Deployment") | .spec.template.metadata.annotations["checksum/'"$1"'"]' "$2"
+}
+[[ "$(checksum dashboard "${work}/default.yaml")" != "$(checksum dashboard "${work}/enabled.yaml")" ]]
+[[ "$(checksum config "${work}/default.yaml")" == "$(checksum config "${work}/enabled.yaml")" ]]
+
 assert_manifest '
-  select(.kind == "ConfigMap") | .data | (
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | (
   .BOARD_LISTEN == "0.0.0.0:8080" and
   .BOARD_NATS_CREDS == "/var/run/board/nats/credentials.creds" and
   .BOARD_NATS_URL == "tls://nats.example.invalid:4222" and
   .BOARD_OIDC_ISSUER == "https://id.example.invalid" and
   .BOARD_SPICEDB_ENDPOINT == "https://permissions.example.invalid" and
   has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false and
+  has("dashboard.toml") == false and
   has("BOARD_SPICEDB_TOKEN") == false)
 ' "${work}/default.yaml"
 
 assert_manifest '
-  select(.kind == "ConfigMap") | .data |
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data |
   (has("BOARD_NATS_CERT") or has("BOARD_NATS_KEY") or has("BOARD_NATS_CA") or has("BOARD_SPICEDB_CA_FILE")) == false
 ' "${work}/default.yaml"
 assert_manifest '
@@ -93,7 +143,7 @@ helm template ci "${chart}" -f "${values}" \
   > "${work}/client-certificate.yaml"
 kubeconform -strict -summary "${work}/client-certificate.yaml"
 assert_manifest '
-  select(.kind == "ConfigMap") | .data | (
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | (
   .BOARD_NATS_CERT == "/var/run/board/nats-client/tls.crt" and
   .BOARD_NATS_KEY == "/var/run/board/nats-client/tls.key" and
   .BOARD_NATS_CA == "/var/run/board/nats-client/ca.crt" and
@@ -118,6 +168,7 @@ cat > "${work}/extras.yaml" <<'VALUES'
 podAnnotations:
   example.invalid/owner: board
   checksum/config: overridden
+  checksum/dashboard: overridden
 podLabels:
   example.invalid/team: board
   app.kubernetes.io/name: overridden
@@ -162,14 +213,15 @@ assert_manifest '
   .spec.containers[1].name == "egress-proxy")
 ' "${work}/extras-rendered.yaml"
 assert_browser_token_entry_off "${work}/extras-rendered.yaml"
+assert_dashboard_features "${work}/extras-rendered.yaml" '[]'
 
 helm template ci "${chart}" -f "${values}" --set board.telemetry=null > "${work}/without-telemetry.yaml"
 assert_manifest '
-  select(.kind == "ConfigMap") | .data | has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false
 ' "${work}/without-telemetry.yaml"
 
 assert_manifest '
-  select(.kind == "ConfigMap") | .data |
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data |
   (has("BOARD_PUBLIC_URL") or has("BOARD_OIDC_CLIENT_ID") or has("BOARD_OIDC_CLIENT_SECRET_FILE") or
   has("BOARD_SESSION_LIFETIME_SECS") or has("BOARD_OIDC_TOKEN_AUTH_METHOD")) == false
 ' "${work}/default.yaml"
@@ -177,13 +229,13 @@ assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | ([.volumes[] | select(.name == "oidc-client")] | length) == 0
 ' "${work}/default.yaml"
 helm template ci "${chart}" -f "${values}" --set board.signIn=null > "${work}/without-sign-in.yaml"
-assert_manifest 'select(.kind == "ConfigMap") | .data | has("BOARD_PUBLIC_URL") == false' "${work}/without-sign-in.yaml"
+assert_manifest 'select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | has("BOARD_PUBLIC_URL") == false' "${work}/without-sign-in.yaml"
 
 proxy_args=(--set-string board.signIn.mode=trusted-proxy --set-string board.signIn.publicUrl=https://board.example.invalid)
-helm template ci "${chart}" -f "${values}" "${proxy_args[@]}" > "${work}/trusted-proxy.yaml"
+helm template ci "${chart}" -f "${values}" "${proxy_args[@]}" --set 'dashboardFeatures.spec.enabled[0]=board' > "${work}/trusted-proxy.yaml"
 kubeconform -strict -summary "${work}/trusted-proxy.yaml"
 assert_manifest '
-  select(.kind == "ConfigMap") | .data | (
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | (
   .BOARD_AUTH_MODE == "trusted-proxy" and
   .BOARD_PUBLIC_URL == "https://board.example.invalid" and
   .BOARD_OIDC_ISSUER == "https://id.example.invalid" and .BOARD_OIDC_AUDIENCE == "board-render" and
@@ -197,6 +249,7 @@ assert_manifest '
   ([.containers[0].volumeMounts[] | select(.name == "oidc-client")] | length) == 0)
 ' "${work}/trusted-proxy.yaml"
 assert_browser_token_entry_off "${work}/trusted-proxy.yaml"
+assert_dashboard_features "${work}/trusted-proxy.yaml" '["board"]'
 
 helm template ci "${chart}" -f "${values}" \
   --set-string board.signIn.mode=oidc \
@@ -204,8 +257,9 @@ helm template ci "${chart}" -f "${values}" \
   --set-string board.signIn.clientId=board-web \
   --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client \
   > "${work}/explicit-oidc.yaml"
+assert_dashboard_features "${work}/explicit-oidc.yaml" '[]'
 assert_manifest '
-  select(.kind == "ConfigMap") | .data | (
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | (
   .BOARD_AUTH_MODE == "oidc" and .BOARD_OIDC_CLIENT_ID == "board-web" and
   .BOARD_OIDC_CLIENT_SECRET_FILE == "/var/run/board/oidc-client/client-secret")
 ' "${work}/explicit-oidc.yaml"
@@ -220,7 +274,7 @@ helm template ci "${chart}" -f "${values}" \
   > "${work}/sign-in.yaml"
 kubeconform -strict -summary "${work}/sign-in.yaml"
 assert_manifest '
-  select(.kind == "ConfigMap") | .data | (
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data | (
   .BOARD_PUBLIC_URL == "https://board.example.invalid" and
   .BOARD_OIDC_CLIENT_ID == "board-web" and
   .BOARD_OIDC_CLIENT_SECRET_FILE == "/var/run/board/oidc-client/client-secret" and
@@ -238,7 +292,6 @@ assert_manifest '
   ([.containers[0].env[] | select(.name | test("CLIENT_SECRET"))] | length) == 0)
 ' "${work}/sign-in.yaml"
 
-assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
 assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
 if yq eval --exit-status 'select(.kind == "Secret" or .kind == "Job" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding")' "${work}/default.yaml" >/dev/null 2>&1; then
   echo "Board must consume existing credentials and authorization, without provisioning cluster access" >&2
@@ -250,26 +303,54 @@ if ! [[ "${image}" =~ ^ghcr\.io/trogonstack/images/trogonai/trogonai-board:[0-9a
   exit 1
 fi
 
-helm template ci "${chart}" -f "${values}" \
-  --set ingress.enabled=true --set ingress.className=nginx \
-  --set ingress.host=board.example.invalid --set ingress.tlsSecretName=existing-board-tls \
+helm template ci "${chart}" -f "${values}" --set service.audience=public --set ingress.notFoundBackend=null \
+  > "${work}/external-edge.yaml"
+assert_serving_port "${work}/external-edge.yaml" public
+for manifest in default enabled external-edge; do
+  if yq -e 'select(.kind == "Ingress")' "${work}/${manifest}.yaml" >/dev/null 2>&1; then
+    echo "An externally managed or disabled edge must not create an Ingress" >&2
+    exit 1
+  fi
+done
+
+ingress_args=(--set ingress.enabled=true --set ingress.className=nginx
+  --set ingress.host=board.example.invalid --set ingress.tlsSecretName=existing-board-tls)
+helm template ci "${chart}" -f "${values}" "${ingress_args[@]}" \
+  --set ingress.notFoundBackend.name=edge-not-found --set ingress.notFoundBackend.port=8081 \
   --set containerPort=9090 --set service.port=80 \
   --set serviceAccount.create=false --set serviceAccount.name=existing-board \
   --set-string board.telemetry.otlpMetricsEndpoint=http://otel-collector.observability.svc:4318/v1/metrics \
   > "${work}/ingress.yaml"
 kubeconform -strict -summary "${work}/ingress.yaml"
+assert_serving_port "${work}/ingress.yaml" public
 assert_manifest '
   select(.kind == "Ingress") | .spec | (
   .tls[0].secretName == "existing-board-tls" and .tls[0].hosts[0] == "board.example.invalid" and
-  .rules[0].http.paths[0].backend.service.port.name == "http")
+  (.rules | length) == 1 and (.rules[0].http.paths | length) == 3 and
+  (.rules[0].http.paths[] | select(.path == "/") |
+    (.pathType == "Prefix" and .backend.service.name == "ci-trogonai-board" and .backend.service.port.name == "public")))
 ' "${work}/ingress.yaml"
-assert_manifest 'select(.kind == "ConfigMap") | .data.BOARD_LISTEN == "0.0.0.0:9090"' "${work}/ingress.yaml"
+assert_operational_exclusions() {
+  local prefix
+  for prefix in /-/ /grpc.health.v1.Health/; do
+    PREFIX="$prefix" PORT="$2" assert_manifest '
+      select(.kind == "Ingress") | .spec.rules[0].http.paths[] | select(.path == strenv(PREFIX)) |
+      (.pathType == "Prefix" and .backend.service.name == "edge-not-found" and .backend.service.port.number == env(PORT))
+    ' "$1"
+  done
+}
+assert_operational_exclusions "${work}/ingress.yaml" 8081
+helm template ci "${chart}" -f "${chart}/values.example.yaml" -f "${values}" --set service.audience=public \
+  > "${work}/example.yaml"
+assert_serving_port "${work}/example.yaml" public
+assert_operational_exclusions "${work}/example.yaml" 80
+assert_manifest 'select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data.BOARD_LISTEN == "0.0.0.0:9090"' "${work}/ingress.yaml"
 assert_manifest '
-  select(.kind == "ConfigMap") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
   "http://otel-collector.observability.svc:4318/v1/metrics"
 ' "${work}/ingress.yaml"
 assert_manifest 'select(.kind == "Deployment") | (.spec.template.spec.serviceAccountName == "existing-board" and .spec.template.spec.containers[0].ports[0].containerPort == 9090)' "${work}/ingress.yaml"
-assert_manifest 'select(.kind == "Service") | (.spec.ports[0].port == 80 and .spec.ports[0].targetPort == "http")' "${work}/ingress.yaml"
+assert_manifest 'select(.kind == "Service") | .spec.ports[0].port == 80' "${work}/ingress.yaml"
 if yq eval --exit-status 'select(.kind == "ServiceAccount")' "${work}/ingress.yaml" >/dev/null 2>&1; then
   echo "An existing service account must not be replaced" >&2
   exit 1
@@ -301,9 +382,22 @@ reject_values --set-string board.nats.credentialsSecret.name= --set-string natsT
   --set-string natsTLS.mountPath=relative/nats-tls
 reject_values --set-string board.nats.credentialsSecret.name= --set-string natsTLS.existingSecret=existing-board-nats-tls \
   --set-string natsTLS.mountPath=
+reject_values --set-string board.nats.credentialsSecret.name= --set-string natsTLS.existingSecret=existing-board-nats-tls \
+  --set-string natsTLS.mountPath=/etc/trogonai/dashboard.toml
 reject_values --set-string board.spicedb.caSecret.name=existing-board-spicedb-ca --set-string board.spicedb.caSecret.key=
 reject_values --set podLabels.count=1
 reject_values --set extraEnv=inline
+reject_values --set 'extraVolumes[0].name=dashboard-config'
+reject_values --set 'extraVolumeMounts[0].name=dashboard-config'
+reject_values --set 'extraVolumeMounts[0].mountPath=/etc/trogonai/dashboard.toml'
+reject_values --set dashboardFeatures=null
+reject_values --set dashboardFeatures.spec.enabled=board
+reject_values --set dashboardFeatures.spec.enabled=null
+reject_values --set dashboardFeatures.spec.unexpected=true
+reject_values --set 'dashboardFeatures.spec.enabled[0]=unknown'
+reject_values --set 'dashboardFeatures.spec.enabled[0]=provider-settings'
+reject_values --set 'dashboardFeatures.spec.enabled={board,board}'
+reject_values --set 'dashboardFeatures.kind=Other'
 # The pasted-token browser path is local development only (ADR 0018), so the chart refuses to turn it on.
 reject_values --set 'extraEnv[0].name=BOARD_BROWSER_TOKEN_ENTRY' --set-string 'extraEnv[0].value=local-development'
 reject_values --set-string board.spicedb.tokenSecret.name=
@@ -330,7 +424,16 @@ reject_values --set board.signIn.sessionLifetimeSeconds=60
 reject_values --set-string board.signIn.tokenAuthMethod=private_key_jwt
 reject_values --set-string board.signIn.clientSecret.value=inline-value
 reject_values --set replicaCount=2
-reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid
+reject_values --set service.audience=http
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set ingress.tlsSecretName=
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set service.audience=private
+reject_values "${ingress_args[@]}"
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend=null
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=ci-trogonai-board
+reject_values "${ingress_args[@]}" --set fullnameOverride=board-api --set ingress.notFoundBackend.name=board-api
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge.other-namespace
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set ingress.notFoundBackend.port=0
+reject_values "${ingress_args[@]}" --set ingress.notFoundBackend.name=edge-not-found --set ingress.notFoundBackend.port=65536
 reject_values --set serviceAccount.create=false
 
 preview_tag="pr-1234-${commit}"
@@ -347,7 +450,7 @@ PREVIEW_IMAGE="${image/:${commit}@/:${preview_tag}@}" assert_manifest '
   .spec.template.spec.containers[0].image == strenv(PREVIEW_IMAGE))
 ' "${work}/preview.yaml"
 assert_manifest '
-  select(.kind == "ConfigMap") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
+  select(.kind == "ConfigMap" and .metadata.name == "ci-trogonai-board") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
   "https://otel-collector.example.invalid/otlp/metrics"
 ' "${work}/preview.yaml"
 echo "Board deployment checks passed"

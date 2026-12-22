@@ -101,7 +101,18 @@ function client(port: number) {
 async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, relay?: RequestListener) {
   // In trusted-proxy mode the relay port is never reached by Board calls. Direct sign-in asks it for the token.
   const relayPort = await listen(relay ?? ((_req, res) => res.writeHead(500).end()));
-  return client(await listen(providerConsole({ dist, origin, relayPort, authMode: mode, boardUpstream: upstream })));
+  return client(
+    await listen(
+      providerConsole({
+        features: new Set(['provider-settings', 'board']),
+        dist,
+        origin,
+        relayPort,
+        authMode: mode,
+        boardUpstream: upstream,
+      }),
+    ),
+  );
 }
 
 const post = { origin, 'content-type': 'application/json', 'connect-protocol-version': '1' };
@@ -498,7 +509,18 @@ describe('local Compose Console', () => {
       session: vi.fn(async () => (signedIn ? ({ status: 204, seconds: '3600' } as const) : ({ status: 401 } as const))),
     };
     const board = localBoardGateway(env, origin);
-    return client(await listen(providerConsole({ dist, origin, localOAuth, gateway: '172.16.0.1', board })));
+    return client(
+      await listen(
+        providerConsole({
+          features: new Set(['provider-settings', 'board']),
+          dist,
+          origin,
+          localOAuth,
+          gateway: '172.16.0.1',
+          board,
+        }),
+      ),
+    );
   }
   const json = { origin, 'content-type': 'application/json' };
 

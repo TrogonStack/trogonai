@@ -1,0 +1,5 @@
+{
+  "registry": "registry:2",
+  "kind_node": "kindest/node:v1.37.0",
+  "alpine": "alpine:3.22"
+}

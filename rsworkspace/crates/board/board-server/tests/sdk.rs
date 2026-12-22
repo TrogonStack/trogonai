@@ -115,10 +115,25 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
-use board_server::{Gateway, auth::Authority};
+use board_server::{
+    Gateway,
+    auth::Authority,
+    sign_in::{BrowserRoutes, TokenEntry},
+};
 use connectrpc::{ConnectError, ErrorCode, Protocol};
 use sha2::{Digest as _, Sha256};
 use ulid::Ulid;
+
+fn dashboard_features() -> trogon_dashboard_auth::features::DashboardFeatures {
+    trogon_dashboard_auth::features::DashboardFeatures::from_toml(
+        "kind = 'DashboardFeatures'\n[spec]\nenabled = ['board']",
+    )
+    .unwrap()
+}
+
+fn with_dashboard(router: axum::Router) -> axum::Router {
+    BrowserRoutes::WithoutSignIn(TokenEntry::Off).mount(router, None, &dashboard_features())
+}
 
 #[path = "sdk/thread_search.rs"]
 mod thread_search_tests;

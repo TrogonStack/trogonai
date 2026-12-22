@@ -102,6 +102,7 @@ impl Web {
             .current_dir(app)
             .arg("src/server/start-provider-integration.ts")
             .args([relay.to_string(), https.to_string()])
+            .args(["--dashboard-config", "src/server/testing/dashboard.toml"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)

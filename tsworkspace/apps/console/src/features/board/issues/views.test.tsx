@@ -82,6 +82,35 @@ describe('editing saved views', () => {
     expect(saveIssueView.mock.calls[1]![0]).toMatchObject({ viewId: 'plan', ifRevision: 8n });
   });
 
+  it('pins a just saved view at its saved revision, even when the list fails to reload', async () => {
+    const listIssueViews = vi
+      .fn()
+      .mockResolvedValueOnce({ views: [planning] })
+      // The reload answers after the board has rendered the saved view.
+      .mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        throw new Error('views unavailable');
+      });
+    const saveIssueView = vi.fn(async (request: board.SaveIssueViewRequest) =>
+      create(board.IssueViewSchema, { ...planning, name: request.name, revision: request.ifRevision + 1n }),
+    );
+    const setIssueViewPin = vi.fn(async (request: board.SetIssueViewPinRequest) =>
+      create(board.IssueViewSchema, { ...planning, pinned: request.pinned, revision: request.ifRevision + 1n }),
+    );
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client({ listIssueViews, saveIssueView, setIssueViewPin }),
+    );
+    await click('Repository planning');
+    await click('Save view');
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Save view' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await click('Pin view');
+    await waitFor(() => expect(setIssueViewPin).toHaveBeenCalled());
+    expect(setIssueViewPin.mock.calls[0]![0]).toMatchObject({ viewId: 'plan', ifRevision: 8n, pinned: true });
+  });
+
   it('creates a new view with the chosen scope when no view is active', async () => {
     const saveIssueView = vi.fn(async (request: board.SaveIssueViewRequest) =>
       create(board.IssueViewSchema, { viewId: request.viewId, scope: request.scope, name: request.name, revision: 1n }),
