@@ -20,7 +20,7 @@ use trogon_sandbox_protocol::RedactionSet;
 use trogon_sandbox_providers::BoundedDocker;
 
 use super::{
-    ChunkSequencer, CommandTask, DockerWorkerProvider, ExecCreatedCallback, OutputSink, OutputTap,
+    ChunkSequencer, CommandTask, DockerWorkerProvider, ExecCreatedCallback, MAX_FAMILY_MEMBERS, OutputSink, OutputTap,
     STREAM_ONLY_STDERR_TAIL, StreamingContext,
 };
 
@@ -56,6 +56,23 @@ struct State {
     pending_signal: Option<(u64, i32)>,
     signal_result: Option<(u64, i32, bool)>,
     failed: bool,
+    /// The family members the supervisor reported holding — the root plus every descendant the kernel
+    /// reparented to it as the family's subreaper — pinned by identity so a retirement without the supervisor
+    /// can still reach exactly the processes that left the observable family.
+    family: Vec<Identity>,
+    /// The reports named more members than the worker can pin, so the family can no longer be proven absent.
+    family_capped: bool,
+    /// A destroyed-custody takeover already proved this launch's family absent; only settling the custody
+    /// record remained, so a later retry finishes the settlement without re-proving what the kill consumed.
+    family_proven_absent: bool,
+    /// A destroyed-custody takeover's census converged over the family while its proof held. The kill
+    /// consumed the proof (the root is dead now), so a later attempt completes the reconciliation and
+    /// settlement from this checkpoint instead of failing the root-alive check forever.
+    family_retired: bool,
+    /// The collector consumed the supervisor stream to a clean, frame-aligned end. Recorded separately from
+    /// the collector's outcome: a stream that ends cleanly without the supervisor's terminal absence still
+    /// proves every family frame it wrote was read, while a stream error or a partial frame proves nothing.
+    stream_ended_cleanly: bool,
 }
 
 struct Outgoing {
@@ -242,6 +259,40 @@ impl Controller {
         self.state.borrow().completion.clone()
     }
 
+    /// The family members the supervisor reported holding, and whether those reports stayed within the bound
+    /// the worker can pin.
+    pub fn family_report(&self) -> (Vec<Identity>, bool) {
+        let state = self.state.borrow();
+        (state.family.clone(), state.family_capped)
+    }
+
+    /// Records that a destroyed-custody takeover proved this launch's family absent, so a settlement that
+    /// failed transiently can be retried after the kill has already consumed the proof.
+    pub fn mark_family_proven_absent(&self) {
+        self.state.send_modify(|state| state.family_proven_absent = true);
+    }
+
+    pub fn family_proven_absent(&self) -> bool {
+        self.state.borrow().family_proven_absent
+    }
+
+    /// Whether the collector consumed the supervisor stream to a clean, frame-aligned end, so the family
+    /// report it fed this controller is final.
+    pub fn stream_ended_cleanly(&self) -> bool {
+        self.state.borrow().stream_ended_cleanly
+    }
+
+    /// Records that a takeover's census converged over the family while its proof held, so a later attempt
+    /// settles from the checkpoint after the kill consumed the proof.
+    pub fn mark_family_retired(&self) {
+        self.state.send_modify(|state| state.family_retired = true);
+    }
+
+    /// Whether a takeover's census already converged over this launch's family while its proof held.
+    pub fn family_retired(&self) -> bool {
+        self.state.borrow().family_retired
+    }
+
     fn fail(&self) {
         self.state.send_modify(|state| state.failed = true);
         self.close();
@@ -298,6 +349,7 @@ fn event_id(event: &EventWire) -> Option<&ExecutionId> {
         | EventWire::Output { execution_id, .. }
         | EventWire::RootExited { execution_id, .. }
         | EventWire::FamilyAbsent { execution_id, .. }
+        | EventWire::Family { execution_id, .. }
         | EventWire::Error { execution_id, .. }
         | EventWire::Status { execution_id, .. }
         | EventWire::SignalResult { execution_id, .. } => Some(execution_id),
@@ -540,6 +592,28 @@ async fn collect_owned(
                     );
                     controller.state.send_modify(|state| state.released = true);
                 }
+                EventWire::Family { members, .. } => {
+                    // The supervisor reports a member exactly when the kernel reparented it to the supervisor
+                    // as the family's subreaper; pin every member by identity. Beyond the pinning bound the
+                    // family can no longer be proven absent, which the retirement treats as unproven — and
+                    // the pins stop at the bound, so the sealed census's argument list stays within its own
+                    // limit and still retires every member the worker pinned.
+                    controller.state.send_modify(|state| {
+                        if state.family_capped {
+                            return;
+                        }
+                        for member in &members {
+                            if state.family.contains(member) {
+                                continue;
+                            }
+                            if state.family.len() >= MAX_FAMILY_MEMBERS {
+                                state.family_capped = true;
+                                return;
+                            }
+                            state.family.push(*member);
+                        }
+                    });
+                }
                 EventWire::Output { stream, data, .. } => {
                     ensure!(
                         controller.state.borrow().released,
@@ -671,6 +745,15 @@ async fn collect_owned(
                     );
                     exec_failed = true;
                 }
+                EventWire::Error {
+                    code: protocol::ErrorCode::ProcessLimit,
+                    ..
+                } => {
+                    // The supervisor's census exceeded its bound: it is draining the family itself and will
+                    // report its terminal absence, so keep reading. The truncated family can never be proven
+                    // from the pins alone, so a takeover after the supervisor is destroyed settles nothing.
+                    controller.state.send_modify(|state| state.family_capped = true);
+                }
                 EventWire::Error { .. } => {
                     anyhow::bail!("native supervisor could not establish complete family custody")
                 }
@@ -680,6 +763,7 @@ async fn collect_owned(
         }
     }
     ensure!(frame.is_empty(), "native supervisor stream ended within a frame");
+    controller.state.send_modify(|state| state.stream_ended_cleanly = true);
     ensure!(
         !terminal_status_expected,
         "native supervisor omitted its correlated absent status"

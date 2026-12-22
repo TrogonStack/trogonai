@@ -119,6 +119,20 @@ pub enum EventWire {
     Probe {
         version: u32,
         supported: PlatformSupport,
+        /// Whether this artifact reports the family it holds (and adopts) through `family` events. Absent from
+        /// artifacts built before family reporting: a holder that never saw the flag cannot prove a destroyed
+        /// custody's family absent, so it must fail closed instead of settling what it merely observed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reports_family: Option<bool>,
+    },
+    /// The members the supervisor currently holds as its direct children — the root plus every descendant the
+    /// kernel reparented to it as the family's subreaper. Emitted only when a member appears, never for the
+    /// root alone or for members leaving, so a holder that receives it can pin exactly the processes that a
+    /// post-destruction retirement must retire, including descendants that emptied their environment and
+    /// left their session.
+    Family {
+        execution_id: ExecutionId,
+        members: Vec<Identity>,
     },
 }
 
@@ -136,6 +150,13 @@ pub(crate) fn validate_event(event: &EventWire) -> Result<(), ProtocolError> {
         EventWire::SignalResult { request_id, signal, .. } => {
             SignalRequestId::new(*request_id)?;
             SignalNumber::new(*signal)?;
+        }
+        EventWire::Family { members, .. } => {
+            if members.len() > crate::constants::MAX_CHILDREN
+                || members.iter().any(|member| member.pid <= 1 || member.start_time == 0)
+            {
+                return Err(ProtocolError::InvalidArguments);
+            }
         }
         EventWire::Output { data, .. } if data.len() > MAX_DATA_BYTES => {
             return Err(ProtocolError::OversizedFrame);

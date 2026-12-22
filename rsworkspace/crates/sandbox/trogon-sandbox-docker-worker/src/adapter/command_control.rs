@@ -1,6 +1,7 @@
 use trogon_sandbox_providers::BoundedDocker;
 
 use super::*;
+use crate::adapter::constants::MAX_FAMILY_MEMBERS;
 
 impl DockerWorkerProvider {
     /// Retrieves the status of a command previously started via
@@ -189,7 +190,10 @@ impl DockerWorkerProvider {
             Some(state) if state.lease_id() != lease_id => return KillCommandResponse::NotFound,
             Some(state) => {
                 let finished = state.exit_code().is_some();
-                if finished && state.family().is_empty() {
+                // A family that overflowed the tracking bound may have an untracked survivor: an
+                // empty tracked family certifies nothing, so the command must not answer
+                // already-completed while the overflow stands.
+                if finished && state.family().is_empty() && !state.family_overflow() {
                     return KillCommandResponse::AlreadyCompleted;
                 }
                 let container_id = state.container_id().to_string();
@@ -208,6 +212,16 @@ impl DockerWorkerProvider {
                 };
                 match exec_id {
                     Some(exec_id) => (exec_id, container_id),
+                    // The exec is gone but its family overflowed the tracking bound: an untracked
+                    // process may remain, which no signal through the exec can reach — say so
+                    // instead of certifying the command completed.
+                    None if state.family_overflow() => {
+                        return KillCommandResponse::Denied(LeaseError::Backend {
+                            message:
+                                "the command's family exceeded the tracking bound; an untracked process may remain"
+                                    .into(),
+                        });
+                    }
                     None => return KillCommandResponse::AlreadyCompleted,
                 }
             }
@@ -239,6 +253,15 @@ impl DockerWorkerProvider {
             }
             SignalOutcome::Gone(exit_code) => {
                 Self::record_confirmed_exit(&self.executions, execution_id, exit_code).await;
+                // The exec ended, but a family that overflowed the tracking bound may have an
+                // untracked survivor: an empty tracked family certifies nothing, so completion is
+                // not confirmed while the overflow stands.
+                if self.family_overflowed(execution_id).await {
+                    return KillCommandResponse::Denied(LeaseError::Backend {
+                        message: "the command's family exceeded the tracking bound; an untracked process may remain"
+                            .into(),
+                    });
+                }
                 KillCommandResponse::AlreadyCompleted
             }
             SignalOutcome::Uncertain(message) => {
@@ -263,6 +286,15 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Whether the execution's family overflowed the tracking bound, read fresh from the state.
+    async fn family_overflowed(&self, execution_id: &ExecutionId) -> bool {
+        self.executions
+            .lock()
+            .await
+            .get(execution_id)
+            .is_some_and(ExecutionState::family_overflow)
+    }
+
     /// Waits up to `limit` for `execution_id` to end and for every process a
     /// signal scan last saw alive to be gone. The exec can end while a
     /// descendant that cleared its environment still runs, so the exec exit
@@ -285,7 +317,11 @@ impl DockerWorkerProvider {
                 return Ok(true);
             };
             if exit_code.is_some() {
-                if family.is_empty() {
+                // A family that overflowed the tracking bound may have an untracked survivor: an
+                // empty tracked family certifies nothing, so the stop escalates instead of settling.
+                // The overflow is read fresh at the decision, so a scan that recorded one
+                // concurrently with the snapshot is never missed.
+                if family.is_empty() && !self.family_overflowed(execution_id).await {
                     return Ok(true);
                 }
                 let discovered = match tokio::time::timeout_at(
@@ -302,7 +338,9 @@ impl DockerWorkerProvider {
                     Err(_) => return Ok(false),
                 };
                 let current = Self::commit_family(&self.executions, execution_id, &family, discovered).await;
-                if current.is_empty() {
+                // Re-read the overflow after the commit: a concurrent scan may have recorded one
+                // while this discovery ran, and an empty tracked family still certifies nothing.
+                if current.is_empty() && !self.family_overflowed(execution_id).await {
                     return Ok(true);
                 }
             }
@@ -334,10 +372,21 @@ impl DockerWorkerProvider {
             .copied()
             .filter(|member| !checked.contains(member))
             .collect();
+        let mut overflow = false;
         for survivor in survivors {
-            if !current.contains(&survivor) {
-                current.push(survivor);
+            if current.contains(&survivor) {
+                continue;
             }
+            if current.len() >= MAX_FAMILY_MEMBERS {
+                // A live survivor cannot be tracked: record the overflow, so an empty tracked
+                // family is never read as the whole tree ending while the survivor may still run.
+                overflow = true;
+                break;
+            }
+            current.push(survivor);
+        }
+        if overflow {
+            state.set_family_overflow();
         }
         state.set_family(current.clone());
         current
@@ -669,6 +718,14 @@ impl DockerWorkerProvider {
                             return SignalOutcome::Uncertain(message);
                         }
                         None
+                    }
+                    SignalScan::RetiredUnprovable => {
+                        // The shell scan never produces this — only the sealed retirement census
+                        // does — so reaching it here is an anomaly the caller must treat as
+                        // uncertainty rather than a delivered signal.
+                        return SignalOutcome::Uncertain(
+                            "the sealed retirement census reported an unprovable family".into(),
+                        );
                     }
                     SignalScan::Unconfirmed { message, survivors } => {
                         // A failed parse proves nothing about the tracked family; keep

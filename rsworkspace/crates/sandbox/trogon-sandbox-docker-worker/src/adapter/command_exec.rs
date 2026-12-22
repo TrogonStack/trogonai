@@ -72,6 +72,7 @@ impl DockerWorkerProvider {
                 uncertainty: None,
                 collector_error: None,
                 exit: None,
+                family_overflow: false,
             },
         );
         let mut env = env.as_map().clone();
@@ -378,6 +379,7 @@ impl DockerWorkerProvider {
                 uncertainty: None,
                 collector_error: None,
                 exit: None,
+                family_overflow: false,
             },
         );
         drop(processes);

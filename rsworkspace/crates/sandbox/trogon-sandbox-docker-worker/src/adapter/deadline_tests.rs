@@ -884,3 +884,40 @@ mod docker_api;
 mod guest_platform_tests;
 mod targeted_cleanup_tests;
 mod teardown_tests;
+
+/// A command whose family overflowed the tracking bound is never answered as already completed or
+/// stopped — not even through the scan-finds-nothing, exec-is-gone path — because an untracked
+/// survivor may remain.
+#[tokio::test]
+async fn an_overflowed_family_is_never_answered_completed_or_stopped_after_the_exec_ended() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    // The marker scan finds nothing (exit 1) and the exec is already gone: the exact path that
+    // would otherwise answer already-completed.
+    let api = DockerApi::start(SignalReply::Nonzero).await?;
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    // The family overflowed the tracking bound: an untracked survivor may remain.
+    if let Some(state) = provider.executions.lock().await.get_mut(&execution) {
+        state.set_family_overflow();
+    }
+    // The command ends and its collector records the output; the tracked family is empty.
+    api.remote.release.cancel();
+    wait_completed(&provider, &lease, &execution).await?;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    let stop = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(50))
+        .await;
+    api.shutdown().await?;
+    assert!(
+        matches!(&kill, KillCommandResponse::Denied(LeaseError::Backend { message }) if message.contains("tracking bound")),
+        "an overflowed command must not answer already completed: {kill:?}"
+    );
+    assert!(
+        matches!(&stop, StopCommandResponse::Denied(LeaseError::Backend { message }) if message.contains("tracking bound")),
+        "an overflowed command must not answer stopped: {stop:?}"
+    );
+    Ok(())
+}

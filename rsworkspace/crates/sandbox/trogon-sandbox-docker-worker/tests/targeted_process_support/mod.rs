@@ -371,15 +371,58 @@ pub fn worker_with_supervisor(
     signer: &DispatchSigner,
     supervisor: Option<&Path>,
 ) -> anyhow::Result<Process> {
-    configured_worker(
-        nats,
-        state,
-        owner,
-        signer,
-        supervisor,
-        None,
-        LifelineTie::SharedPidNamespace,
-    )
+    configured_worker(nats, state, owner, signer, supervisor, None, WorkerShape::TARGETED)
+}
+
+/// A worker on the repository's default verification configuration (warn verification and warn epochs), whose
+/// heartbeat therefore advertises legacy dispatch and never receives a targeted assignment from the broker.
+pub fn warn_worker_with_supervisor(
+    nats: &Nats,
+    state: &Path,
+    owner: &str,
+    signer: &DispatchSigner,
+    supervisor: Option<&Path>,
+) -> anyhow::Result<Process> {
+    configured_worker(nats, state, owner, signer, supervisor, None, WorkerShape::WARN)
+}
+
+#[derive(Clone, Copy)]
+struct VerificationModes {
+    verify: &'static str,
+    epoch: &'static str,
+}
+
+impl VerificationModes {
+    const REQUIRE: Self = Self {
+        verify: "require",
+        epoch: "require",
+    };
+    const WARN: Self = Self {
+        verify: "warn",
+        epoch: "warn",
+    };
+}
+
+/// The lifeline tie and verification modes a test worker runs with.
+#[derive(Clone, Copy)]
+struct WorkerShape {
+    tie: LifelineTie,
+    modes: VerificationModes,
+}
+
+impl WorkerShape {
+    const TARGETED: Self = Self {
+        tie: LifelineTie::SharedPidNamespace,
+        modes: VerificationModes::REQUIRE,
+    };
+    const WARN: Self = Self {
+        tie: LifelineTie::SharedPidNamespace,
+        modes: VerificationModes::WARN,
+    };
+    const OWN_PID_NAMESPACES: Self = Self {
+        tie: LifelineTie::LabelOnly,
+        modes: VerificationModes::REQUIRE,
+    };
 }
 
 /// A worker whose containers have PID namespaces of their own, as in production. A test that ends a lease with a
@@ -390,7 +433,7 @@ pub fn worker_with_own_pid_namespaces(
     owner: &str,
     signer: &DispatchSigner,
 ) -> anyhow::Result<Process> {
-    configured_worker(nats, state, owner, signer, None, None, LifelineTie::LabelOnly)
+    configured_worker(nats, state, owner, signer, None, None, WorkerShape::OWN_PID_NAMESPACES)
 }
 
 /// A supervised worker whose containers have PID namespaces of their own, as in production. The trusted observer
@@ -402,7 +445,15 @@ pub fn worker_with_supervisor_and_own_pid_namespaces(
     signer: &DispatchSigner,
     supervisor: Option<&Path>,
 ) -> anyhow::Result<Process> {
-    configured_worker(nats, state, owner, signer, supervisor, None, LifelineTie::LabelOnly)
+    configured_worker(
+        nats,
+        state,
+        owner,
+        signer,
+        supervisor,
+        None,
+        WorkerShape::OWN_PID_NAMESPACES,
+    )
 }
 
 pub fn worker_with_registry(
@@ -412,15 +463,7 @@ pub fn worker_with_registry(
     signer: &DispatchSigner,
     registry: &str,
 ) -> anyhow::Result<Process> {
-    configured_worker(
-        nats,
-        state,
-        owner,
-        signer,
-        None,
-        Some(registry),
-        LifelineTie::SharedPidNamespace,
-    )
+    configured_worker(nats, state, owner, signer, None, Some(registry), WorkerShape::TARGETED)
 }
 
 fn configured_worker(
@@ -430,7 +473,7 @@ fn configured_worker(
     signer: &DispatchSigner,
     supervisor: Option<&Path>,
     registry: Option<&str>,
-    tie: LifelineTie,
+    shape: WorkerShape,
 ) -> anyhow::Result<Process> {
     std::fs::create_dir(state)?;
     std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700))?;
@@ -466,7 +509,7 @@ fn configured_worker(
         .env(trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV, nats.lifeline)
         .env(
             TEST_LIFELINE_LABEL_ONLY_ENV,
-            (tie == LifelineTie::LabelOnly).to_string(),
+            (shape.tie == LifelineTie::LabelOnly).to_string(),
         )
         .env("SANDBOX_DOCKER_STATE_DIR", state)
         .env("SANDBOX_IMAGE", IMAGE)
@@ -474,8 +517,8 @@ fn configured_worker(
         .env("SANDBOX_WARM_POOL_ENABLED", "false")
         .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
         .env("SANDBOX_WORKER_AUTHORITY", "off")
-        .env("SANDBOX_DISPATCH_VERIFY", "require")
-        .env("SANDBOX_FENCE_EPOCH", "require")
+        .env("SANDBOX_DISPATCH_VERIFY", shape.modes.verify)
+        .env("SANDBOX_FENCE_EPOCH", shape.modes.epoch)
         .env("SANDBOX_DISPATCH_FENCE_FILE", state.join("dispatch-fence.jsonl"))
         .env(
             "SANDBOX_DISPATCH_PUBLIC_KEYS",

@@ -452,6 +452,7 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
     let mut volumes = BTreeSet::new();
     let mut idle_worker = None;
     let mut idle_native = None;
+    let mut warn_worker = None;
     let mut report = json!({"phase":"actual_worker", "component_only":true,
         "secure_sdk_acceptance":false, "authority_mode":"off", "flags_overridden":false,
         "rpc_negative_checks_earned":false, "fallback_used":false});
@@ -568,7 +569,7 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
                     Observation::Reply { response: Response::Denied { .. }}), "unknown lease binding must be Denied");
                 no_effect(&nats, &signer, safe).await?;
                 let mut misaddressed = safe.clone();
-                misaddressed.dispatch.target.as_mut().context("safe readiness lease has no target")?.worker_id = idle_id;
+                misaddressed.dispatch.target.as_mut().context("safe readiness lease has no target")?.worker_id = idle_id.clone();
                 ensure!(matches!(readiness(&nats, &signer, &misaddressed, &safe_binding).await?,
                     Observation::Reply { response: Response::Denied { .. }}),
                     "the unrelated addressed worker must not borrow another worker's known lease");
@@ -588,6 +589,53 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
                         "user-binding negative lost the proven readiness route"),
                 }
                 no_effect(&nats, &signer, safe).await?;
+                // The repository's default verification configuration (warn verification and warn epochs)
+                // cannot guard a fresh launch, so the worker opens no targeted ledger: its heartbeat
+                // advertises legacy dispatch and no targeted dispatch route exists, which is why the
+                // broker never targets it. Its readiness RPC is still served on that configuration and
+                // answers a typed denial for any binding it cannot hold, never ready.
+                let warn_owner = format!("readiness-warn-{}", fresh_id());
+                let warn = warn_worker.insert(targeted_process_support::warn_worker_with_supervisor(
+                    &nats, &directory.path().join("warn-worker"), &warn_owner, &signer, Some(supervisor.path()))?);
+                let warn_id = tokio::time::timeout(WAIT, async {
+                    loop {
+                        let message = heartbeats.next().await.context("warn worker heartbeat stream ended")?;
+                        let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
+                        if heartbeat.worker_id != worker_id && heartbeat.worker_id != idle_id {
+                            ensure!(warn.is_alive()?
+                                && heartbeat.provider == ProviderKind::LocalDocker
+                                && heartbeat.dispatch_protocol == WorkerDispatchProtocol::Legacy
+                                && !heartbeat.supports_lease_epoch.is_supported(),
+                                "default warn worker did not advertise legacy dispatch");
+                            return Ok::<_, anyhow::Error>(heartbeat.worker_id);
+                        }
+                    }
+                }).await.context("warn worker heartbeat absent")??;
+                let warn_dispatch = dispatch(&warn_id, "warn", false, PrivilegedAccess::Denied)?;
+                let signed = signer.sign_payload(&serde_json::to_vec(&warn_dispatch)?, OP_LEASE_DISPATCH)?;
+                let routed = nats.client.send_request(
+                    subjects::worker_dispatch(ProviderKind::LocalDocker, &warn_id),
+                    async_nats::Request::new().payload(signed.into()).timeout(Some(Duration::from_secs(2))),
+                ).await;
+                ensure!(matches!(routed, Err(error) if error.kind() == async_nats::RequestErrorKind::NoResponders),
+                    "default warn worker must have no targeted dispatch route");
+                let warn_binding = Binding {
+                    tenant: warn_dispatch.request.tenant.clone(),
+                    lease_id: warn_dispatch.lease_id.clone(),
+                    provider: ProviderKind::LocalDocker,
+                    target: warn_dispatch.target.clone().context("warn dispatch has no target")?,
+                    sandbox_id: "0".repeat(64),
+                    run_as_user: Some(SandboxUserName::new("root")?),
+                };
+                let route = subjects::worker_command_readiness(
+                    ProviderKind::LocalDocker, &warn_id, &warn_dispatch.lease_id);
+                let reply = raw(&nats, &signer, &route, serde_json::to_vec(&warn_binding)?,
+                    &scope(&warn_dispatch, ScopeVariant::Exact)?, WAIT).await??;
+                let response: Response = serde_json::from_slice(&reply.payload)
+                    .context("warn worker readiness reply violated its typed contract")?;
+                ensure!(matches!(response, Response::Denied { .. }),
+                    "default warn worker must deny a binding it cannot hold, not {response:?}");
+                report["default_warn_worker_legacy_and_typed_denial"] = true.into();
                 report["rpc_negative_checks_earned"] = true.into();
                 Ok(())
             }
@@ -608,6 +656,11 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
         if cleanup(&nats, &signer, lease, &native).await.is_err() {
             cleanup_errors.push("targeted_cleanup_failed");
         }
+    }
+    if let Some(worker) = warn_worker.as_mut()
+        && worker.stop_gracefully().await.is_err()
+    {
+        cleanup_errors.push("warn_worker_shutdown_failed");
     }
     if let Some(worker) = idle_worker.as_mut()
         && worker.stop_gracefully().await.is_err()
