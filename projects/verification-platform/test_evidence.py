@@ -18,6 +18,8 @@ class EvidenceTest(unittest.TestCase):
     def test_lean_inventory(self):
         for output in (
             lean().splitlines()[0],
+            "\n".join(lean().splitlines()[:-1]),
+            lean().replace("replayReceipt", "otherReceipt"),
             lean() + "\nsorry",
             lean() + "\n" + lean(),
         ):
