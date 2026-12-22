@@ -51,6 +51,18 @@ The [test](../../../../rsworkspace/crates/verification/trogon-verification/tests
 
 The comparison also checks that omitting the removal event breaks recovery even when the final position looks current. Record the tested Git commit with the result. The test covers a local JetStream instance. Cluster failure and effects already dispatched to workers remain outside this check.
 
+## Check the complete Scheduler orderings
+
+Run `python3 -B projects/verification-platform/evidence.py run hydro --timeout 1800` locally. The runner compares Hydro’s exhaustive input counts with all three [Scheduler cases](../../../hydro-verification/tests/decisions.rs).
+
+| Scenario | Commands per client | Required orderings |
+| --- | --- | --- |
+| Removal | 4 and 4 | 70 |
+| Duplicate creation | 3 and 3 | 20 |
+| Missing schedule | 2 and 3 | 10 |
+
+Each ordering preserves both clients’ command order. The count distinguishes which client sent a command even if both clients supplied identical commands. A filtered run, missing case or changed total fails the check. The evidence retains the flow, build script, Rust toolchain pin, Scheduler domain and command sources. Use the separate [JetStream test](#race-a-resume-against-removal) for contention at append time.
+
 ## Check a Scheduler journal
 
 ```sh

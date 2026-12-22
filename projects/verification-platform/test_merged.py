@@ -210,14 +210,7 @@ class MergedTest(unittest.TestCase):
                 for case, outcome in ev.TLC.items()
             ).encode(), {}
         self.assertEqual(name, "hydro")
-        rows = [
-            f"test {case} ... ok\n{label}: 4 Hydro executions of production deciders"
-            for label, case in ev.SCENARIOS.items()
-        ]
-        rows.append(
-            "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished"
-        )
-        return "\n".join(rows).encode(), {}
+        return fixtures.hydro().encode(), {}
 
     def test_plan_rejects_wrong_revision_digest_extra_file_and_hidden_changes(self):
         plan = self.revision.plan()

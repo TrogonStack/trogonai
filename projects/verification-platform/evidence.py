@@ -13,6 +13,7 @@ import subprocess
 import time
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from math import comb
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
@@ -56,6 +57,13 @@ SCENARIOS = {
     "duplicate creation": "duplicate_creation_keeps_one_event_history",
     "missing schedule": "missing_schedule_commands_return_typed_rejections",
 }
+# Each scenario merges two ordered streams. Count client orderings even when
+# commands from different clients carry the same value.
+ORDERS = {
+    "removal": comb(4 + 4, 4),
+    "duplicate creation": comb(3 + 3, 3),
+    "missing schedule": comb(2 + 3, 2),
+}
 MODEL = "tlaworkspace/verification-journal"
 LEAN = "projects/verification-platform/Journal.lean"
 TOOLCHAIN = "github:leanprover/lean4@4.35.0-rc4"
@@ -69,6 +77,18 @@ class Program:
     argv: tuple[str, ...]
     inputs: tuple[str, ...]
     limits: str
+
+
+def hydro_inputs():
+    for name in ("scheduler/trogon-scheduler-domain", "decider/trogon-decider", "platform/trogonai-proto"):
+        crate = ROOT / "rsworkspace/crates" / name
+        yield str((crate / "Cargo.toml").relative_to(ROOT))
+        if name == "platform/trogonai-proto":
+            sources = [crate / "src/lib.rs", *(crate / "src/gen").glob("trogonai.scheduler.schedules.*.rs")]
+        else:
+            sources = (crate / "src").rglob("*.rs")
+        for path in sorted(sources):
+            yield str(path.relative_to(ROOT))
 
 
 def programs():
@@ -118,6 +138,8 @@ def programs():
                 *hydro["sources"],
                 hydro["entrypoint"],
                 "projects/hydro-verification/Cargo.toml",
+                "rsworkspace/Cargo.toml",
+                *hydro_inputs(),
             ),
             hydro["limits"],
         ),
@@ -206,8 +228,14 @@ def observe(method, text, files=None):
         r"^test result: ok\. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;.*$",
         text,
     )
-    if min(counts.values()) < 2:
-        raise ValueError("insufficient exploration")
+    exhaustive = re.findall(r"exhaustive inputs: ([0-9]+)$", text, re.MULTILINE)
+    if (
+        counts != ORDERS
+        or sorted(map(int, exhaustive)) != sorted(ORDERS.values())
+        or text.count(" Hydro executions of production deciders") != len(ORDERS)
+        or len(re.findall(r"^test result:", text, re.MULTILINE)) != 1
+    ):
+        raise ValueError("incomplete or unexpected Hydro exploration")
     return {
         "inventory": list(SCENARIOS.values()),
         "controls": ["typed-refusals"],
