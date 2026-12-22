@@ -25,8 +25,10 @@ export function newProjectId(): string {
   return `bpr_${newUlid()}`;
 }
 
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+// The operator's calendar date, not the UTC one, so an evening update is dated the day it was written.
+export function today(now = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 export function healthText(update: board.ProjectHealthUpdate): string {
