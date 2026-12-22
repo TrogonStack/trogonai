@@ -1,5 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -7,6 +12,7 @@ import { healthProbe, probe } from './healthcheck.ts';
 
 const deployed = {
   VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example.com',
+  TROGONAI_PROVIDER_TLS_CERT_FILE: '/var/run/console/tls/tls.crt',
   TROGONAI_CONSOLE_AUTH_MODE: 'trusted-proxy',
   TROGONAI_CONSOLE_LISTEN_PORT: '8443',
   TROGONAI_PROVIDER_RELAY_PORT: '8316',
@@ -16,6 +22,8 @@ describe('healthProbe', () => {
   it('checks the Console listener as its public origin', () => {
     expect(healthProbe('console', deployed)).toEqual({
       tls: true,
+      certFile: deployed.TROGONAI_PROVIDER_TLS_CERT_FILE,
+      servername: 'console.example.com',
       port: 8443,
       path: '/',
       host: 'console.example.com',
@@ -57,6 +65,52 @@ describe('probe', () => {
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
     return { port: (server.address() as AddressInfo).port, seen };
   }
+
+  it('accepts only the configured certificate for the public hostname over loopback', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'console-probe-'));
+    function issue(name: string) {
+      const certFile = join(dir, name);
+      const key = execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'ec',
+          '-pkeyopt',
+          'ec_paramgen_curve:P-256',
+          '-nodes',
+          '-subj',
+          '/CN=console.example.com',
+          '-addext',
+          'subjectAltName=DNS:console.example.com',
+          '-keyout',
+          '-',
+          '-out',
+          certFile,
+        ],
+        { stdio: ['ignore', 'pipe', 'ignore'] },
+      );
+      return { key, certFile };
+    }
+
+    try {
+      const { key, certFile } = issue('served.crt');
+      server = createHttpsServer({ key, cert: readFileSync(certFile) }, (_, res) => res.end());
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+      const env = {
+        ...deployed,
+        TROGONAI_CONSOLE_LISTEN_PORT: String((server.address() as AddressInfo).port),
+        TROGONAI_PROVIDER_TLS_CERT_FILE: certFile,
+      };
+      const check = (settings: NodeJS.ProcessEnv) => probe(healthProbe('console', settings));
+      expect(await check(env)).toBe(true);
+      expect(await check({ ...env, TROGONAI_PROVIDER_TLS_CERT_FILE: issue('other.crt').certFile })).toBe(false);
+      expect(await check({ ...env, VITE_PROVIDER_CONSOLE_ORIGIN: 'https://wrong.example.com' })).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('passes when the listener answers 200 at the probed path and host', async () => {
     const { port, seen } = await serve(200);

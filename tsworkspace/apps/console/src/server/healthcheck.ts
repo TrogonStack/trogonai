@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { RelayStartupError, consoleListener, relayPort } from './provider-relay.ts';
@@ -9,12 +11,14 @@ import { RelayStartupError, consoleListener, relayPort } from './provider-relay.
 
 export type HealthTarget = 'console' | 'relay';
 
-export interface HealthProbe {
-  readonly tls: boolean;
+export type HealthProbe = (
+  | { readonly tls: false }
+  | { readonly tls: true; readonly servername: string; readonly certFile: string }
+) & {
   readonly port: number;
   readonly path: string;
   readonly host: string;
-}
+};
 
 const defaultOrigin = 'https://localhost:8443';
 
@@ -33,7 +37,18 @@ export function healthProbe(target: string | undefined, env: NodeJS.ProcessEnv):
     throw new RelayStartupError('Expected the health check target console or relay.');
   }
   // The Console answers only requests addressed to its public origin, as its proxy sends them.
-  return { tls: true, port: consoleListener(origin.origin, env).port, path: '/', host: origin.host };
+  const certFile = env.TROGONAI_PROVIDER_TLS_CERT_FILE;
+  if (!certFile || !isAbsolute(certFile)) {
+    throw new RelayStartupError('Set TROGONAI_PROVIDER_TLS_CERT_FILE to an absolute certificate path.');
+  }
+  return {
+    tls: true,
+    certFile,
+    servername: origin.hostname,
+    port: consoleListener(origin.origin, env).port,
+    path: '/',
+    host: origin.host,
+  };
 }
 
 export function probe(check: HealthProbe, timeoutMs = 2500): Promise<boolean> {
@@ -47,10 +62,15 @@ export function probe(check: HealthProbe, timeoutMs = 2500): Promise<boolean> {
       agent: false,
       signal: AbortSignal.timeout(timeoutMs),
     } as const;
-    // The loopback certificate names the public host, which this check does not resolve. It only
-    // asks whether the listener answers, so it sends no credential and reads no body.
+    // The mounted certificate can be a leaf without its issuing CA.
     const req = check.tls
-      ? httpsRequest({ ...options, servername: check.host.split(':')[0], rejectUnauthorized: false })
+      ? httpsRequest({
+          ...options,
+          servername: check.servername,
+          ca: readFileSync(check.certFile),
+          allowPartialTrustChain: true,
+          rejectUnauthorized: true,
+        })
       : httpRequest(options);
     req.once('error', () => resolve(false));
     req.once('response', (response) => {
