@@ -25,7 +25,6 @@ See [Find the right check](_PLAN.md#find-the-right-check) and [measurement proce
 See [Producer reference](docs/reference/producers.md). Each starter belongs to its existing tool's workspace. Keep generated examples out of published evidence until reviewed.
 
 - [ ] **TODO-006 · Lean starter.** After 002, prompt for statement, hypotheses, theorem inventory, correspondence kind and axiom policy. Include a positive example and a mutation witness. **Accept when** an omitted hypothesis, a placeholder and an unrelated compile error each fail the expected control. Never emit an implementation label for a hand translation.
-- [ ] **TODO-008 · Reproduction instructions.** After 004–007, print the selected command, owner guide, setup advice, known exclusions and smallest reproducer for each starter. **Accept when** a contributor can run from a fresh checkout and reproduce a deliberate failure without reading the platform code.
 
 ### Import evidence
 
@@ -127,3 +126,4 @@ See [Share verified work](_PLAN.md#share-verified-work). These product and opera
 - [x] **TODO-005 · TLA+ starter.** [Start with a bounded TLA+ model](docs/how-to/repository-cli.md#start-with-a-bounded-tla-model). The [starter test](test_repository_starter.py) checks the untracked model, the named violation and the remaining properties of the control. Initialization protects existing files.
 - [x] **TODO-039 · Exercise a stale scheduler resume.** [Race a resume against removal](docs/how-to/evidence.md#race-a-resume-against-removal) with the native Scheduler and JetStream. The test checks the original guard, conflict position, omitted suffix, full replay and rejection after deletion.
 - [x] **TODO-007 · Hydro starter.** [Explore Scheduler interleavings](docs/how-to/repository-cli.md#explore-scheduler-interleavings-locally) against the pinned domain. The [consumer tests](test_repository_hydro.py) check CI refusal and exercise a deliberately broken transition locally.
+- [x] **TODO-008 · Reproduction instructions.** [Print a starter recipe](docs/how-to/repository-cli.md#reproduce-a-failure-before-adopting-a-check) for Lean, TLC or Hydro. The [recipe tests](test_repository_reproduce.py) run the printed commands in fresh Git repositories and require the focused check to pass before the deliberate regression fails.

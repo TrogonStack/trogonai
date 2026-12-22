@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-native-preflight https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-reproduce https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -26,6 +26,18 @@ export TROGON="$PWD/projects/verification-platform/bin/trogon"
 Use this executable from the project you want to verify. The absolute path also works if your shell already has a command named `trogon`. Inside TrogonAI, `mise run --skip-tools trogon -- verify --help` uses the same CLI. To select another checkout without changing directories, put `--repo "$CHECKOUT"` immediately after `verify`.
 
 Only run reviewed repositories. Proof files and Cargo builds can execute code. The CLI limits the environment passed to checks, but a local process can still access the workstation. Keep signing agents and protected material away from untrusted changes.
+
+## Reproduce a failure before adopting a check
+
+From the trusted TrogonAI checkout, print the instructions for the example you want to try.
+
+```sh
+"$TROGON" verify reproduce --example lean
+"$TROGON" verify reproduce --example tlc
+"$TROGON" verify reproduce --example hydro --json
+```
+
+The command prints setup, the owning guide, coverage limits and a shell recipe. It works before you initialize a project. Review the recipe and run it from the TrogonAI root. It creates a temporary Git repository, prints its path, commits the working example, then commits a one-line change and repeats the same check. The second check should fail. Inspect the change with `git diff HEAD^ HEAD` inside the printed directory. Keep Hydro and the TLC examples on your workstation.
 
 ## Check a first commit
 
