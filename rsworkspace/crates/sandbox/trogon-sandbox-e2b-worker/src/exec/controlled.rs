@@ -94,11 +94,41 @@ impl E2bExec {
                 });
             }
             self.check_fresh_worker_launch()?;
+            // A launcher that picks up a reservation, including one another launcher made, takes the execution identity
+            // of the bootstrap it starts. A `Preparing` record found after a lost reply is therefore this launcher's own
+            // exactly when it carries this identity; any other record belongs to another launcher.
+            let preparing_id = Execution::fresh_id();
             let mut preparing = candidate.record.clone();
             preparing.phase = CommandPhase::Preparing;
-            if let Some(owned) = self.command_custody.replace(&candidate, preparing).await? {
-                stored = Some(owned);
-                break;
+            preparing.execution_id = Some(preparing_id.clone());
+            match self.command_custody.replace(&candidate, preparing).await {
+                Ok(Some(owned)) => {
+                    stored = Some(owned);
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    let current = match self.command_custody.load(&owner, key).await? {
+                        Some(current) => current,
+                        None => continue,
+                    };
+                    if current.record.phase != CommandPhase::Preparing
+                        || current.record.execution_id.as_ref() != Some(&preparing_id)
+                    {
+                        continue;
+                    }
+                    // The write was stored without its reply. This launcher alone moved the record to `Preparing` and
+                    // started nothing, so only it ends the record; a cancellation that came first still settles it.
+                    return match settle_failed_launch(&*self.command_custody, current).await {
+                        Ok(()) => Err(LeaseError::Backend {
+                            message: "the command launch was ended after its preparing write lost its reply".into(),
+                        }),
+                        Err(error) => {
+                            tracing::warn!(%error, "could not record that a command launch failed before it started");
+                            Err(custody_unavailable())
+                        }
+                    };
+                }
             }
         }
         let stored = stored.ok_or_else(custody_unavailable)?;

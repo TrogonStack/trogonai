@@ -405,6 +405,53 @@ async fn a_lost_reply_settles_a_cancellable_command_that_never_started() -> Test
     Ok(())
 }
 
+/// The durable record moves to preparing, and only its reply is lost: the launch ends, and nothing ever started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launch_whose_preparing_write_lost_its_reply_ends_as_failed() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let proxy = plain(
+        CustodyProxy::start(broker.address().to_owned(), |bytes| {
+            if writes(bytes, "preparing") {
+                Delivery::LoseReply
+            } else {
+                Delivery::Deliver
+            }
+        })
+        .await,
+    )?;
+    let guest = plain(Guest::create())?;
+    let envd = plain(NativeEnvd::start(guest.clone()).await)?;
+    let observed = async {
+        let launch = Cancellable::new(&plain(proxy.client().await)?, &envd, &guest)?;
+        let response = launch.launch().await?;
+        let retried = launch.launch().await?;
+        let canceled = launch.cancel().await?;
+        Ok::<_, Box<dyn std::error::Error>>((
+            response,
+            retried,
+            canceled,
+            plain(guest.execution_paths())?,
+            guest.bootstrap_calls.load(Ordering::SeqCst),
+        ))
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    let (response, retried, canceled, paths, bootstraps) = observed?;
+    assert!(
+        matches!(response, RunCommandResponse::Denied(LeaseError::Backend { .. })),
+        "{response:?}"
+    );
+    assert!(
+        matches!(&retried, RunCommandResponse::Denied(LeaseError::Backend { message }) if message.contains("failed before its command started")),
+        "{retried:?}"
+    );
+    assert_eq!(canceled, CancelCommandLaunchResponse::Canceled { execution_id: None });
+    assert!(paths.is_empty(), "the launch left {paths:?}");
+    assert_eq!(bootstraps, 0, "the launcher ran without a confirmed record");
+    Ok(())
+}
+
 /// The settling script is held until a cancellation has written its intent to the durable record.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancel_while_a_lost_launch_is_being_settled_is_answered_once_it_is() -> TestResult {

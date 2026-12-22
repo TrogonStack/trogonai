@@ -10,6 +10,7 @@ use crate::custody_bucket::{ensure_durable, open_custody_bucket};
 
 use super::command_custody_error::CommandCustodyError;
 use super::command_owner::CommandOwner;
+use super::command_phase::CommandPhase;
 use super::command_record::CommandRecord;
 use super::command_store::CommandStore;
 use super::constants::{COMMAND_CUSTODY_BUCKET, MAX_CUSTODY_RECORD_BYTES};
@@ -122,9 +123,12 @@ impl CommandStore for CommandCustody {
         expected: &StoredCommand,
         next: CommandRecord,
     ) -> Result<Option<StoredCommand>, CommandCustodyError> {
+        // The execution identity is fixed once a launch leaves `Reserved`. Only the launcher that moves a reservation
+        // to `Preparing` replaces its placeholder identity with the one its bootstrap starts.
+        let prepares = expected.record.phase == CommandPhase::Reserved && next.phase == CommandPhase::Preparing;
         if expected.record.owner != next.owner
             || expected.record.launch_key != next.launch_key
-            || expected.record.execution_id != next.execution_id
+            || (!prepares && expected.record.execution_id != next.execution_id)
         {
             return Err(CommandCustodyError::Immutable);
         }

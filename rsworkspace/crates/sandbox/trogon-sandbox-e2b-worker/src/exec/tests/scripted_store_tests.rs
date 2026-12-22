@@ -25,6 +25,8 @@ pub(super) enum Fault {
     Pass,
     Conflict,
     Fail,
+    /// The write lands, but its caller only sees an error.
+    LoseReply,
     /// Another writer changes the record first.
     Rewrite(fn(&mut CommandRecord)),
 }
@@ -108,7 +110,7 @@ impl CommandStore for ScriptedStore {
                     rewrite(record);
                 }
             }
-            Some(Fault::Pass | Fault::Conflict) | None => {}
+            Some(Fault::Pass | Fault::Conflict | Fault::LoseReply) | None => {}
         }
         Ok(state.entries.get(&key).map(|(record, revision)| StoredCommand {
             record: record.clone(),
@@ -118,18 +120,27 @@ impl CommandStore for ScriptedStore {
 
     async fn create(&self, record: CommandRecord) -> Result<Option<StoredCommand>, CommandCustodyError> {
         let mut state = self.state();
+        let mut lose_reply = false;
         match state.faults(Op::Create).pop_front() {
             Some(Fault::Fail) => return Err(CommandCustodyError::Changed),
             Some(Fault::Conflict) => return Ok(None),
+            Some(Fault::LoseReply) => lose_reply = true,
             Some(Fault::Pass | Fault::Rewrite(_)) | None => {}
         }
         let key = key_of(&record.owner, &record.launch_key);
         if state.entries.contains_key(&key) {
-            return Ok(None);
+            return if lose_reply {
+                Err(CommandCustodyError::Changed)
+            } else {
+                Ok(None)
+            };
         }
         state.revision += 1;
         let revision = state.revision;
         state.entries.insert(key, (record.clone(), revision));
+        if lose_reply {
+            return Err(CommandCustodyError::Changed);
+        }
         Ok(Some(StoredCommand { record, revision }))
     }
 
@@ -140,9 +151,11 @@ impl CommandStore for ScriptedStore {
     ) -> Result<Option<StoredCommand>, CommandCustodyError> {
         let mut state = self.state();
         let key = key_of(&next.owner, &next.launch_key);
+        let mut lose_reply = false;
         match state.faults(Op::Replace).pop_front() {
             Some(Fault::Fail) => return Err(CommandCustodyError::Changed),
             Some(Fault::Conflict) => return Ok(None),
+            Some(Fault::LoseReply) => lose_reply = true,
             Some(Fault::Rewrite(rewrite)) => {
                 state.revision += 1;
                 let changed = state.revision;
@@ -154,11 +167,18 @@ impl CommandStore for ScriptedStore {
             Some(Fault::Pass) | None => {}
         }
         if state.entries.get(&key).map(|(_, revision)| *revision) != Some(expected.revision) {
-            return Ok(None);
+            return if lose_reply {
+                Err(CommandCustodyError::Changed)
+            } else {
+                Ok(None)
+            };
         }
         state.revision += 1;
         let revision = state.revision;
         state.entries.insert(key, (next.clone(), revision));
+        if lose_reply {
+            return Err(CommandCustodyError::Changed);
+        }
         Ok(Some(StoredCommand { record: next, revision }))
     }
 }
