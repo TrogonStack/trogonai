@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build the repository CLI's native service and test it against JetStream and the Scheduler component"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
+cargo build --locked -p trogon-verification --features scheduler-target
+exec cargo test --locked -p trogon-verification --features scheduler-target
