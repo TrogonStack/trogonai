@@ -10,7 +10,7 @@ workspace = true
 [features]
 test-support = ["dep:log", "dep:tracing", "dep:tracing-subscriber", "tracing/log"]
 clap = ["dep:clap"]
-docker = ["dep:bollard"]
+docker = ["dep:bollard", "dep:tokio", "tokio/time"]
 uuid = ["dep:uuid"]
 signal = ["dep:tokio", "dep:tracing"]
 tls = ["dep:rustls"]

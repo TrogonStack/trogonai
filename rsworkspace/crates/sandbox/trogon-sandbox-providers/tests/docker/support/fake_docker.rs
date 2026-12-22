@@ -72,6 +72,7 @@ struct State {
     fail_sidecar_rules: bool,
     fail_kills: bool,
     fail_creates: bool,
+    podman_statuses: bool,
 }
 
 pub struct FakeDocker {
@@ -219,6 +220,12 @@ impl FakeDocker {
     }
 
     pub fn add_container(&self, name: &str, labels: &[(&str, &str)]) {
+        self.add_container_in_state(name, labels, "running");
+    }
+
+    /// Adds a container in `status`. A container in `removing` answers like rootless Podman's container stuck in
+    /// `removing` with no store entry: every listing that includes it fails with 500 `container not known`.
+    pub fn add_container_in_state(&self, name: &str, labels: &[(&str, &str)], status: &str) {
         lock(&self.state).containers.insert(
             format!("id-{name}"),
             Container {
@@ -227,12 +234,18 @@ impl FakeDocker {
                     .iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
                     .collect(),
-                status: "running".to_string(),
+                status: status.to_string(),
                 exit_code: 0,
                 ports: vec![],
                 config: Value::Null,
             },
         );
+    }
+
+    /// Makes the daemon refuse status filters for states Podman has no container state for, as Podman 6 does for
+    /// `dead` and `restarting`.
+    pub fn refuse_podman_statuses(&self) {
+        lock(&self.state).podman_statuses = true;
     }
 }
 
@@ -465,17 +478,42 @@ fn list(state: &Mutex<State>, filters: &str) -> Response<Full<Bytes>> {
                 .collect()
         })
         .unwrap_or_default();
+    let statuses: Vec<String> = filters["status"]
+        .as_array()
+        .map(|statuses| statuses.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
     if wanted.iter().any(|(key, _)| key == FAIL_LIST_LABEL) {
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "list refused");
     }
-    let listed: Vec<Value> = lock(state)
+    let state = lock(state);
+    if state.podman_statuses
+        && let Some(unknown) = statuses
+            .iter()
+            .find(|status| *status == "dead" || *status == "restarting")
+    {
+        return error_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("unknown container state: {unknown}: invalid argument"),
+        );
+    }
+    let listed: Vec<(&String, &Container)> = state
         .containers
         .iter()
         .filter(|(_, container)| {
             wanted
                 .iter()
                 .all(|(key, value)| container.labels.get(key) == Some(value))
+                && (statuses.is_empty() || statuses.contains(&container.status))
         })
+        .collect();
+    if let Some((id, _)) = listed.iter().find(|(_, container)| container.status == "removing") {
+        return error_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!(r#"getting container from store "{id}": container not known"#),
+        );
+    }
+    let listed: Vec<Value> = listed
+        .into_iter()
         .map(|(id, container)| json!({ "Id": id, "Labels": container.labels }))
         .collect();
     json_reply(StatusCode::OK, &Value::Array(listed))

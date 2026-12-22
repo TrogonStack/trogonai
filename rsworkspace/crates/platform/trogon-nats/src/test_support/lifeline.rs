@@ -19,10 +19,9 @@
 //! container is reset by killing every process but its PID 1, which there would end the lifeline. Nor can a container
 //! a test stops while an exec runs in it, such as an open terminal: without its own PID namespace the exec outlives
 //! the container's first process, and Podman 4.9 does not remove a container with a running exec. They carry the
-//! lifeline's label instead, and so does every tied container. Test networks carry the same label. The next test
-//! process on the host to start a lifeline removes every labelled container whose lifeline no longer runs and every
-//! labelled network with no container left on it ([`reclaim`]), the containers and networks Docker did not remove
-//! on its own included.
+//! lifeline's label instead, and so does every tied container. The next test process on the host to start a
+//! lifeline removes every labelled container whose lifeline no longer runs ([`reclaim`]), the containers Docker did
+//! not remove on its own included.
 //!
 //! Observed: rootless Podman leaves the lifeline as an exited container after a SIGKILL (still there 15 s later)
 //! although it was started to be removed on exit; Docker removes it. Podman 4.9 refuses the removal while a tied
@@ -48,8 +47,8 @@ use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
     Docker,
     errors::Error as DockerError,
-    models::{ContainerState, ContainerStateStatusEnum, ContainerSummary, Network},
-    query_parameters::{ListContainersOptionsBuilder, ListNetworksOptionsBuilder, PruneContainersOptionsBuilder},
+    models::{ContainerState, ContainerStateStatusEnum, ContainerSummary},
+    query_parameters::PruneContainersOptionsBuilder,
 };
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt,
@@ -59,10 +58,9 @@ use testcontainers_modules::testcontainers::{
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
-use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container, list_by_state};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use super::network::remove_if_unused;
 use super::{
     ContainerStartError, NATS_IMAGE_TAG, START_TIMEOUT, failed_start, kill_then_remove, published_port, start_failure,
     start_retries::start_with_retries,
@@ -273,28 +271,20 @@ pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
     let labelled = labelled_with(docker, TEST_LIFELINE_LABEL).await?;
-    let labelled_networks = labelled_networks_with(docker, TEST_LIFELINE_LABEL).await?;
-    let owners = labelled
-        .iter()
-        .filter_map(|container| label(container.labels.as_ref(), TEST_LIFELINE_LABEL))
-        .chain(
-            labelled_networks
-                .iter()
-                .filter_map(|network| label(network.labels.as_ref(), TEST_LIFELINE_LABEL)),
-        )
-        .map(str::to_owned)
-        .collect::<HashSet<_>>();
     let mut ended = HashSet::new();
-    for owner in owners {
-        if lifeline_ended(docker, &owner).await? {
+    for owner in labelled
+        .iter()
+        .filter_map(|container| label(container, TEST_LIFELINE_LABEL))
+        .collect::<HashSet<_>>()
+    {
+        if lifeline_ended(docker, owner).await? {
             ended.insert(owner);
         }
     }
-    let owned = labelled.iter().filter(|container| {
-        label(container.labels.as_ref(), TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner))
-    });
+    let owned = labelled
+        .iter()
+        .filter(|container| label(container, TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner)));
     remove_all(docker, owned).await;
-    remove_networks(docker, &labelled_networks, &ended).await;
     // After the containers tied to them: Podman refuses to remove a container whose PID namespace another one shares.
     match prune_lifelines(docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await {
         // Every test process starts with a reclaim, so waiting for the other prune would hold up a test. Whatever
@@ -324,20 +314,6 @@ pub(super) fn prune_running(error: &DockerError) -> bool {
         if message.contains("a prune operation is already running"))
 }
 
-async fn remove_networks(docker: &Docker, networks: &[Network], ended: &HashSet<String>) {
-    for network in networks {
-        if !label(network.labels.as_ref(), TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner)) {
-            continue;
-        }
-        let Some(name) = network.name.as_deref().or(network.id.as_deref()) else {
-            continue;
-        };
-        if let Err(error) = remove_if_unused(docker, name).await {
-            eprintln!("remove network {name} of an ended test process: {error}");
-        }
-    }
-}
-
 async fn remove_all(docker: &Docker, containers: impl Iterator<Item = &ContainerSummary>) {
     futures::stream::iter(containers.filter_map(|container| container.id.as_deref()))
         .for_each_concurrent(RECLAIM_REMOVALS_AT_ONCE, |id| async move {
@@ -348,37 +324,14 @@ async fn remove_all(docker: &Docker, containers: impl Iterator<Item = &Container
         .await;
 }
 
-/// One listing per state, so none includes a container stuck in `removing`: rootless Podman can keep one with no
-/// store entry after a failed removal, and then fails every listing that includes it. Podman has no `dead` state and
-/// rejects it.
+/// One listing per state, so none includes a container stuck in `removing`; see [`list_by_state`].
 async fn labelled_with(docker: &Docker, key: &str) -> Result<Vec<ContainerSummary>, DockerError> {
-    let mut containers = Vec::new();
-    for state in ["created", "running", "paused", "exited", "dead"] {
-        let filters = HashMap::from([
-            ("label".to_owned(), vec![key.to_owned()]),
-            ("status".to_owned(), vec![state.to_owned()]),
-        ]);
-        let options = ListContainersOptionsBuilder::default()
-            .all(true)
-            .filters(&filters)
-            .build();
-        match settled(|| docker.list_containers(Some(options.clone()))).await {
-            Ok(listed) => containers.extend(listed),
-            Err(DockerError::DockerResponseServerError { .. }) if state == "dead" => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(containers)
-}
-
-async fn labelled_networks_with(docker: &Docker, key: &str) -> Result<Vec<Network>, DockerError> {
     let filters = HashMap::from([("label".to_owned(), vec![key.to_owned()])]);
-    let options = ListNetworksOptionsBuilder::default().filters(&filters).build();
-    settled(|| docker.list_networks(Some(options.clone()))).await
+    list_by_state(&filters, |options| docker.list_containers(options)).await
 }
 
-fn label<'a>(labels: Option<&'a HashMap<String, String>>, key: &str) -> Option<&'a str> {
-    labels?.get(key).map(String::as_str)
+fn label<'a>(container: &'a ContainerSummary, key: &str) -> Option<&'a str> {
+    container.labels.as_ref()?.get(key).map(String::as_str)
 }
 
 async fn lifeline_ended(docker: &Docker, id: &str) -> Result<bool, DockerError> {

@@ -310,6 +310,38 @@ async fn list_by_label_returns_matching_ids() -> TestResult {
 }
 
 #[tokio::test]
+async fn list_by_label_survives_a_container_stuck_in_removing() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        daemon.add_container("alive", &[("owner", "me")]);
+        daemon.add_container_in_state("ghost", &[("owner", "me")], "removing");
+        let ids = engine.list_by_label("owner", "me").await?;
+        assert_eq!(ids, vec!["id-alive".to_string()]);
+        let lists = daemon.requests_matching("/containers/json");
+        assert!(!lists.is_empty());
+        assert!(
+            lists.iter().all(|request| request.target.contains("status")),
+            "every listing asks for one state: {lists:?}"
+        );
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn list_by_label_survives_podmans_refusal_of_the_dead_state() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        daemon.refuse_podman_statuses();
+        daemon.add_container("alive", &[("owner", "me")]);
+        let ids = engine.list_by_label("owner", "me").await?;
+        assert_eq!(ids, vec!["id-alive".to_string()]);
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn create_container_stopped_sends_the_labels() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, engine) = engine().await?;

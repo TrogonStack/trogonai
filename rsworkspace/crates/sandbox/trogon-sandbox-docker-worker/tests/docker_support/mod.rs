@@ -172,20 +172,14 @@ impl Drop for Rig {
         };
         let filter = format!("label={DOCKER_LABEL_OWNER}={owner}");
         for pass in 0..PASSES {
-            let Ok(listed) = std::process::Command::new("docker")
-                .args(["ps", "-aq", "--filter", &filter])
-                .output()
-            else {
-                return;
-            };
-            let ids = String::from_utf8_lossy(&listed.stdout);
-            if ids.trim().is_empty() {
+            let ids = owned_container_ids(&filter);
+            if ids.is_empty() {
                 return;
             }
             for verb in [["kill"].as_slice(), &["rm", "-f"]] {
                 let _ = std::process::Command::new("docker")
                     .args(verb)
-                    .args(ids.split_whitespace())
+                    .args(&ids)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .status();
@@ -195,6 +189,35 @@ impl Drop for Rig {
             }
         }
     }
+}
+
+/// The ids of every container the sweep's `label` filter matches, listed one state at a time: `docker ps -a` is a
+/// compat listing, and rootless Podman fails every compat listing that includes a container stuck in `removing` with
+/// no store entry (#3286, podman-container-tools/podman#30581). A state the engine refuses as a filter, as Podman
+/// refuses `dead`, is skipped.
+fn owned_container_ids(filter: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for state in trogon_std::docker::LISTED_STATES {
+        let listed = std::process::Command::new("docker")
+            .args(["ps", "-aq", "--filter", filter, "--filter", &format!("status={state}")])
+            .output();
+        let Ok(listed) = listed else {
+            continue;
+        };
+        if !listed.status.success() && state != "dead" {
+            eprintln!(
+                "list owned containers in state {state}: {}",
+                String::from_utf8_lossy(&listed.stderr).trim()
+            );
+            continue;
+        }
+        ids.extend(
+            String::from_utf8_lossy(&listed.stdout)
+                .split_whitespace()
+                .map(str::to_owned),
+        );
+    }
+    ids
 }
 
 impl std::ops::Deref for Rig {
