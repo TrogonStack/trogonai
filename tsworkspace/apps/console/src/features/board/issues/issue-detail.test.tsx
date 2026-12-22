@@ -124,6 +124,38 @@ describe('IssueDetail', () => {
     expect(save.patch?.title).toBe('Draft title');
   });
 
+  it('keeps canonical saved values and revision through a stale refetch and a failed second save', async () => {
+    const saved = issue(7n, 'Renamed', { revision: 4n });
+    const updateIssue = vi
+      .fn(async (_request: board.UpdateIssueRequest) => saved)
+      .mockResolvedValueOnce(saved)
+      .mockRejectedValueOnce(new ConnectError('Save unavailable', Code.Unavailable));
+    renderWithClient(<IssueDetail {...props} />, client({ updateIssue }, issue(7n, 'Seven', { milestone: 'Winter' })));
+    const title = await screen.findByLabelText('Title');
+    const milestone = screen.getByLabelText('Milestone');
+    const save = screen.getByRole('button', { name: 'Save issue' });
+    await userEvent.clear(title);
+    await userEvent.type(title, ' Renamed ');
+    await userEvent.clear(milestone);
+    await userEvent.click(save);
+    await screen.findByText('Issue saved.');
+    await waitFor(() => expect(title).toHaveValue('Renamed'));
+    expect(milestone).toHaveValue('');
+    await userEvent.type(screen.getByLabelText('Description'), 'Draft');
+    await userEvent.click(save);
+    await screen.findByText(/Save unavailable/);
+    expect(title).toHaveValue('Renamed');
+    expect(milestone).toHaveValue('');
+    await userEvent.click(save);
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(3));
+    for (const [request] of updateIssue.mock.calls.slice(1)) {
+      expect(request).toMatchObject({
+        ifRevision: 4n,
+        patch: { title: 'Renamed', body: 'Draft', milestoneChange: { case: 'clearMilestone' } },
+      });
+    }
+  });
+
   it('keeps edits made while saving and submits them against the saved revision', async () => {
     let current = issue(7n, 'Seven', { body: 'Original' });
     let finishSave!: () => void;

@@ -143,8 +143,9 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
     // Invalidation can refetch before onSuccess establishes the submitted baseline.
     if (update.isPending) return;
     const current = update.data && update.data.revision > issue.revision ? update.data : issue;
-    latest.current = current;
-    const next = valuesOf(current);
+    // A failed subsequent mutation drops update.data while the query can still lag behind the last save.
+    if (current.revision >= latest.current.revision) latest.current = current;
+    const next = valuesOf(latest.current);
     form.reset(mergeDraft(base.current, form.state.values, next), { keepDefaultValues: true });
     base.current = next;
   }, [form, issue, update.data, update.isPending]);
