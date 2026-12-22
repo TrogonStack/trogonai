@@ -287,6 +287,35 @@ every step leaves both UIs working.
    page-only. Anything the audit shows is still used stays, with its reason
    recorded.
 
+### Slice conventions
+
+Step 1 is in place, so slices can proceed in parallel without touching each
+other.
+
+- A slice owns only `tsworkspace/apps/console/src/features/board/<slice>/` and
+  `tsworkspace/apps/console/src/routes/boards.$boardId.<slice>*.tsx`.
+- The shared code in `src/features/board/` (`client.ts`, `context.tsx`,
+  `gate.tsx`, `slices.ts`, `status.ts`, `query-keys.ts`) is frozen for slices.
+  A slice may add new files there and may not edit existing ones.
+- Each slice name in `slices.ts` already has a route file. A slice replaces
+  its placeholder `boards.$boardId.<slice>.tsx` with its real routes, for
+  example `boards.$boardId.<slice>.index.tsx` and
+  `boards.$boardId.<slice>.$id.tsx`.
+- Query keys start with `boardKeys.slice(boardId, '<slice>')`, so a slice
+  invalidates only its own cache.
+- Calls go through `useBoardClient()`. Page code never sets an `Authorization`
+  header, and the Console server never forwards cookies to the Board.
+
+Credentials flow as follows today. In trusted-proxy mode the page sends the
+session tag and the Console server forwards the one validated bearer the proxy
+supplied. In direct-OIDC mode the Console server holds no Board-audience token
+(the relay keeps the OIDC session cookie to itself), so the Board area shows
+"no Board credential" until the Board-audience credential in section 3 exists.
+Forwarding `/v1/ws` is left to the terminal slice, because it needs an
+upgrade handler on the Console server. The production Console server does not
+yet serve the routed app (it serves `/provider-settings`), so the Board area is
+reachable through the Vite dev server until that serving gap closes.
+
 ## Consequences
 
 - One browser stack, one design system, and one sign-in for operators. New Board
