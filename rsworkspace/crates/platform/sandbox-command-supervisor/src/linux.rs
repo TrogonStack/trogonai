@@ -818,20 +818,19 @@ impl Supervisor {
         if self.root.is_none() || self.reported.is_empty() || !matches!(self.phase, Phase::Running | Phase::Draining) {
             return;
         }
-        let grown = children.iter().any(|child| {
-            u32::try_from(*child)
-                .ok()
-                .is_some_and(|pid| !self.reported.contains_key(&pid))
-        });
-        if !grown {
-            return;
-        }
         let mut members = Vec::with_capacity(children.len());
+        let mut grown = false;
         for child in children {
             let Ok((member, _, _)) = identity(*child) else {
                 return;
             };
+            // Growth is a member whose pinned identity differs from the one last reported for that PID, so a
+            // PID the kernel reused for a newly adopted descendant is reported again.
+            grown |= self.reported.get(&member.pid) != Some(&member.start_time);
             members.push(member);
+        }
+        if !grown {
+            return;
         }
         let event = Event::Family {
             execution_id: self.execution.clone(),
@@ -840,9 +839,7 @@ impl Supervisor {
         // Under control pressure the report is retried on the next census instead of draining the family: it
         // is informational for the holder, never a reason to end the command.
         if self.writer.queue(event).is_ok() {
-            for member in &members {
-                self.reported.insert(member.pid, member.start_time);
-            }
+            self.reported = members.iter().map(|member| (member.pid, member.start_time)).collect();
         }
     }
 
