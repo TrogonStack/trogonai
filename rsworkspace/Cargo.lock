@@ -15584,6 +15584,7 @@ dependencies = [
  "async-nats",
  "bytes",
  "chrono",
+ "clap",
  "futures-util",
  "hex",
  "prost 0.14.6",
@@ -15597,6 +15598,7 @@ dependencies = [
  "tokio",
  "trogon-decider-test",
  "trogon-nats",
+ "trogon-std",
  "uuid",
 ]
 

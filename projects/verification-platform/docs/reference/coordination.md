@@ -2,7 +2,7 @@
 
 [System architecture](../explanation/system-architecture.md) · [System Event Model](event-model/system.md) · [Verification streams](event-model/streams.md) · [Validation](event-model/validation.md)
 
-This is the proposed implementation contract for the shared verification and release authority. Use it for decisions that depend on current rights in several histories. The read-only catalog works offline. The proposed command service uses a retained JetStream journal for authority. Existing product streams and external providers retain their own contracts.
+This is the proposed implementation contract for the shared verification and release authority. Use it for decisions that depend on current rights in several histories. The read-only catalog works offline. The [local command service](../how-to/run-platform.md) uses a retained JetStream journal for authority. The shared query edge, delegated access and short-lived object capabilities remain design contracts. Existing product streams and external providers retain their own contracts.
 
 ## Addresses and messages
 
@@ -53,12 +53,12 @@ Isolate tenants and environments by NATS account. Within an account, the platfor
 
 | Channel | Producer and reader | Persistence |
 | --- | --- | --- |
-| `trogonai.verification.v1.command.<project>.<verb>` | Authorized client to command service queue group. Respond only to the request's generated inbox. | Core NATS request/reply. A response can be lost. |
+| `trogonai.verification.v1.command.<project>.<grant>` | Authorized client to command service queue group. Respond only to the request's generated inbox. | Core NATS request/reply. A response can be lost. |
 | `trogonai.verification.v1.query.<project>.<verb>` | Authorized client to the query service. Reauthorize protected reads even on a cache hit. | Core NATS request/reply. Return checkpoint and completeness. |
 | `trogonai.verification.v1.journal.<project>.<kind>.<key>` | Only the command writer publishes. Authorized readers pull the project feed through JetStream. | Retained decision records. Kind selects the logical owner, with `project.scope` for project policy. A terminal refusal uses `result.<command>`. |
 | Evidence and snapshots | Staging service writes to private JetStream Object Store buckets. Separate readers get access by purpose and scope. | Immutable evidence by verified identity. Replaceable caches and snapshots have separate storage. |
 
-The concrete example below includes disjoint projects in the same account. A project reader and a project writer use **exactly** the same filter for their journal prefix.
+The server binds each command grant to one actor, project and role. Enforce an exact publish ACL per caller. The action is in the typed payload. The service checks it against the role. Never allow a client to subscribe to the writer queue or publish directly to a journal. The concrete example below includes disjoint projects in the same account. A project reader and a project writer use **exactly** the same filter for their journal prefix.
 
 ```yaml nats-subjects
 - kind: stream
@@ -69,7 +69,7 @@ The concrete example below includes disjoint projects in the same account. A pro
     - trogonai.verification.v1.journal.demo.*.*
 - kind: publish
   subjects:
-    - trogonai.verification.v1.command.demo.approve-release
+    - trogonai.verification.v1.command.demo.manage
     - trogonai.verification.v1.query.demo.read-result
     - trogonai.verification.v1.journal.demo.project.scope
     - trogonai.verification.v1.journal.demo.release.r1

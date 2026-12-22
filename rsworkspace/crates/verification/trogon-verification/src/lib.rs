@@ -29,5 +29,9 @@ pub use project::Project;
 pub use service::{Repository, Service, now};
 pub mod report;
 
+pub mod edge;
 #[cfg(feature = "scheduler-target")]
 pub mod target;
+
+#[cfg(feature = "scheduler-target")]
+pub mod target_worker;
