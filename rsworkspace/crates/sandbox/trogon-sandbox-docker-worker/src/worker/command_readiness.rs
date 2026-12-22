@@ -15,8 +15,7 @@ use trogon_sandbox_protocol::{global_verifier, subjects};
 
 use crate::adapter::DockerWorkerProvider;
 
-/// Largest reply a readiness probe accepts; a larger body would be refused by its sender anyway.
-const MAX_READINESS_REPLY_BYTES: usize = 64 * 1024;
+use super::constants::MAX_READINESS_REPLY_BYTES;
 
 /// Subscribes to this worker's `command_readiness` subjects and answers them until `cancel` fires. The
 /// subscription is established before the call returns, so it is in place before the worker reports ready.
