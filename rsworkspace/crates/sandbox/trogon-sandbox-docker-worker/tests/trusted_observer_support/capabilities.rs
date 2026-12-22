@@ -43,10 +43,11 @@ const STANDARD_DEFAULT_CAPABILITIES: [&str; 14] = [
 /// The observer container init must hold no capabilities; the privileged probe exec must hold exactly every
 /// capability bit the kernel supports (0..=cap_last_cap), so an unexpected extra or missing bit is refused.
 pub(super) fn probe_capability_masks_hold(probe: u64, observer_init: u64, cap_last_cap: u32) -> bool {
-    if !(19..=40).contains(&cap_last_cap) {
-        return false;
-    }
-    let full = (1u64 << (cap_last_cap + 1)) - 1;
+    let full = match cap_last_cap {
+        0..=62 => (1u64 << (cap_last_cap + 1)) - 1,
+        63 => u64::MAX,
+        _ => return false,
+    };
     probe == full && observer_init == 0
 }
 

@@ -38,5 +38,7 @@ fn probe_capability_masks_reject_unexpected_extra_and_missing_bits() {
     assert!(!probe_capability_masks_hold(full, 1, 40));
     assert!(probe_capability_masks_hold((1u64 << 38) - 1, 0, 37));
     assert!(!probe_capability_masks_hold((1u64 << 38) - 1, 0, 40));
-    assert!(!probe_capability_masks_hold(full, 0, 41));
+    assert!(probe_capability_masks_hold((1u64 << 42) - 1, 0, 41));
+    assert!(probe_capability_masks_hold(u64::MAX, 0, 63));
+    assert!(!probe_capability_masks_hold(u64::MAX, 0, 64));
 }
