@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Install the pinned consumer verification tools"
+set -euo pipefail
+mise trust
+mise install python github:leanprover/lean4@4.35.0-rc4

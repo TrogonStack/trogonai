@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
+import { BoardHeader } from '../boards/board-header';
 import { Composer } from './composer';
 import { renderWithClient, workflow } from './test-support';
 
@@ -35,6 +36,20 @@ describe('Composer', () => {
     expect(createIssue.mock.calls[0]![0].channel).toBe('eng');
   });
 
+  it('shares one board load with the board header', async () => {
+    const getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng'] }));
+    renderWithClient(
+      <>
+        <BoardHeader boardId="brd" onDisconnect={() => {}} />
+        <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />
+      </>,
+      { getBoard, listTenantIssueDefinitions: vi.fn(async () => create(board.TenantIssueDefinitionsSchema, {})) },
+    );
+    expect(await screen.findByLabelText('Channel')).toHaveValue('eng');
+    expect(screen.getByText('Main')).toBeInTheDocument();
+    expect(getBoard).toHaveBeenCalledOnce();
+  });
+
   it('waits for the board channels before showing the form, so nothing typed is reset', async () => {
     let resolve: (value: board.Board) => void = () => {};
     const getBoard = vi.fn(() => new Promise<board.Board>((done) => (resolve = done)));
@@ -48,6 +63,7 @@ describe('Composer', () => {
     );
     const dialog = within(await screen.findByRole('dialog'));
     await waitFor(() => expect(getBoard).toHaveBeenCalled());
+    expect(dialog.getByRole('status')).toHaveTextContent('Loading channels…');
     expect(dialog.queryByLabelText('Title')).toBeNull();
     resolve(create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] }));
     await userEvent.type(await dialog.findByLabelText('Title'), 'Release');

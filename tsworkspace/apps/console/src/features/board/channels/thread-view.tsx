@@ -47,7 +47,8 @@ export function ThreadView({
               />
             ))}
           </div>
-          <ReplyForm boardId={boardId} threadId={thread.threadId} />
+          {/* Another thread starts a fresh reply. */}
+          <ReplyForm key={thread.threadId} boardId={boardId} threadId={thread.threadId} />
         </>
       ) : null}
     </section>

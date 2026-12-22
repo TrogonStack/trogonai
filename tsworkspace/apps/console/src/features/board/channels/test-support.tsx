@@ -104,16 +104,16 @@ export function Harness({
   onChange,
 }: {
   initial?: ChannelsSearch;
-  onChange?: (s: ChannelsSearch) => void;
+  onChange?: (s: ChannelsSearch, options?: { replace?: boolean }) => void;
 }) {
   const [search, setSearch] = useState(initial);
   return (
     <ChannelInspector
       boardId={boardId}
       search={search}
-      onSearch={(next) => {
+      onSearch={(next, options) => {
         setSearch(next);
-        onChange?.(next);
+        onChange?.(next, options);
       }}
     />
   );
@@ -121,10 +121,11 @@ export function Harness({
 
 export function renderInspector(client: BoardClient | FakeClient, initial: ChannelsSearch = {}, rest?: BoardRest) {
   const changes: ChannelsSearch[] = [];
+  const replaced: ChannelsSearch[] = [];
   const view = render(
     <Providers client={client} rest={rest}>
-      <Harness initial={initial} onChange={(next) => changes.push(next)} />
+      <Harness initial={initial} onChange={(next, options) => (options?.replace ? replaced : changes).push(next)} />
     </Providers>,
   );
-  return { ...view, changes };
+  return { ...view, changes, replaced };
 }

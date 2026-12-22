@@ -177,6 +177,7 @@ fn run(control: Control) {
                     code: ErrorCode::ProcessLimit,
                     ..
                 })
+                | Ok(Event::Family { .. })
                 | Ok(Event::RootExited { .. })
                 | Ok(Event::SignalResult { .. })
                 | Ok(Event::Status { .. })

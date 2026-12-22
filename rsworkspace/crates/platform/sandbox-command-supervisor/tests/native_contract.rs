@@ -129,6 +129,9 @@ impl Harness {
                 .ok_or(std::sync::mpsc::RecvTimeoutError::Timeout)?;
             let event = self.events.recv_timeout(remaining)?;
             match event {
+                // Family reports are for the holder's tracking, not the control sequences these
+                // harnesses drive; the adoption test below reads them from the raw channel.
+                Event::Family { .. } => {}
                 Event::Output {
                     stream: Stream::Stdout,
                     data,
@@ -469,6 +472,153 @@ fn held_cancellation_and_release_deadline_never_execute_user_work() {
         assert!(!marker.exists());
         helper.acknowledge();
     }
+}
+
+/// The sealed artifact's guest-independent retirement probes: a pinned identity is proven only from the
+/// kernel's own stat, and the family census retires exactly the marked processes it names.
+#[test]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "A failed native fixture or contract assertion must terminate the test immediately"
+)]
+fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows() {
+    fn run(args: &[&str]) -> std::process::Output {
+        Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"))
+            .args(args)
+            .env_clear()
+            .envs(coverage_environment())
+            .output()
+            .expect("run sealed retirement probe")
+    }
+    let start_of = |pid: u32| -> String {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        stat[stat.rfind(')').unwrap() + 1..]
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .to_owned()
+    };
+    let mut child = Process::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let start = start_of(pid);
+    let alive = run(&["--pinned-identity", &pid.to_string(), &start]);
+    assert_eq!(alive.status.code(), Some(0));
+    assert_eq!(alive.stdout, b"alive");
+    let replaced = run(&["--pinned-identity", &pid.to_string(), "1"]);
+    assert_eq!(replaced.stdout, b"gone");
+    let missing = run(&["--pinned-identity", "4194303", "1"]);
+    assert_eq!(missing.stdout, b"gone");
+    let malformed = run(&["--pinned-identity", "0", "1"]);
+    assert_eq!(malformed.status.code(), Some(43));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let ended = run(&["--pinned-identity", &pid.to_string(), &start]);
+    assert_eq!(ended.stdout, b"gone");
+
+    let mut marked = Process::new("/bin/sleep")
+        .arg("30")
+        .env("TROGON_RETIRE_TEST", "marked-1")
+        .spawn()
+        .unwrap();
+    let mut sentinel = Process::new("/bin/sleep").arg("30").spawn().unwrap();
+    let retired = run(&["--retire-family", "9", "TROGON_RETIRE_TEST=marked-1", "1"]);
+    // The other tests of this binary run the supervisor concurrently, and a running supervisor is
+    // non-dumpable, so the census may legitimately report the family unprovable (exit 5) even as it
+    // retired the marked process; only a failure to retire (3) or nothing-matched (1) breaks this.
+    assert!(
+        matches!(retired.status.code(), Some(0 | 5)),
+        "retirement: {:?}",
+        String::from_utf8_lossy(&retired.stderr)
+    );
+    assert!(retired.stdout.is_empty());
+    assert!(
+        marked.try_wait().unwrap().is_some(),
+        "marked process survived the sealed census"
+    );
+    assert!(
+        sentinel.try_wait().unwrap().is_none(),
+        "unmarked sentinel was killed by the sealed census"
+    );
+    sentinel.kill().unwrap();
+    sentinel.wait().unwrap();
+
+    // A family the guest already killed still proves absence: a converged census over a pinned token
+    // with nothing left alive exits 0 with no survivors, instead of reporting nothing matched.
+    let mut gone = Process::new("/bin/sleep").arg("30").spawn().unwrap();
+    let gone_pid = gone.id();
+    let gone_start = start_of(gone_pid);
+    gone.kill().unwrap();
+    gone.wait().unwrap();
+    let retired_gone = run(&[
+        "--retire-family",
+        "9",
+        "TROGON_RETIRE_TEST=never-present",
+        "1",
+        &format!("{gone_pid}:{gone_start}"),
+    ]);
+    assert!(
+        matches!(retired_gone.status.code(), Some(0 | 5)),
+        "already-killed family: {:?}",
+        String::from_utf8_lossy(&retired_gone.stderr)
+    );
+    assert!(retired_gone.stdout.is_empty());
+}
+
+#[test]
+#[expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::expect_used,
+    reason = "A failed native fixture or contract assertion must terminate the test immediately"
+)]
+fn adopted_descendants_are_reported_with_their_pinned_identities() {
+    let _custody = TestCustody::enter();
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("escaped");
+    let mut sentinel = Sentinel::start();
+    let mut helper = Harness::start();
+    helper.send(Command::Init {
+        version: VERSION,
+        execution_id: helper.execution.clone(),
+        argv: vec![
+            env!("CARGO_BIN_EXE_supervisor-test-fixture").into(),
+            "escape".into(),
+            marker.to_string_lossy().into_owned(),
+        ],
+        env: workload_environment(BTreeMap::new()),
+        cwd: None,
+        timeout_ms: None,
+        release_timeout_ms: None,
+    });
+    let Event::Ready { root, .. } = helper.next() else {
+        panic!("family reporting workload must be held before release");
+    };
+    helper.release();
+    let escaped = recorded(&marker);
+    let until = Instant::now() + WAIT;
+    // The helper adopts the orphaned, session-escaping leaf as the family's subreaper and reports the family
+    // it now holds with each member's pinned identity, so a holder that loses the helper can still retire
+    // exactly the processes that left the observable family.
+    let members = loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        let event = helper.events.recv_timeout(remaining).expect("bounded family report");
+        match event {
+            Event::Family { members, .. } if members.contains(&escaped) => break members,
+            _ => {}
+        }
+        assert!(
+            Instant::now() < until,
+            "adoption must be reported with the adopted member"
+        );
+    };
+    assert!(members.contains(&root), "the family report must name the root it holds");
+    sentinel.assert_alive();
+    helper.signal(libc::SIGKILL);
+    assert!(
+        matches!(helper.absent(), Event::FamilyAbsent { reaped_count, canceled: Cancellation::Canceled, .. } if reaped_count >= 2)
+    );
+    helper.acknowledge();
 }
 
 #[test]
@@ -1362,7 +1512,8 @@ fn native_probe_and_cli_argument_statuses_match_the_wire_contract() -> Result<()
         read_event(&mut output.stdout.as_slice())?,
         Some(Event::Probe {
             supported: PlatformSupport::Supported,
-            version: VERSION
+            version: VERSION,
+            ..
         })
     ));
     for args in [Vec::<&str>::new(), vec!["--unknown"], vec!["--execution-id", ""]] {

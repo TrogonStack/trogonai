@@ -10,6 +10,31 @@ pub(crate) fn run(family_limit: usize) -> i32 {
         Ok(arguments) => arguments,
         Err(_) => return 64,
     };
+    if let [flag, pid, start] = arguments.as_slice()
+        && flag == "--pinned-identity"
+        && let (Ok(pid), Ok(start)) = (pid.parse::<u32>(), start.parse::<u64>())
+    {
+        #[cfg(target_os = "linux")]
+        return crate::retirement::pinned_identity(pid, start);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (pid, start);
+            return 78;
+        }
+    }
+    if let [flag, signal, marker, root_start, tokens @ ..] = arguments.as_slice()
+        && flag == "--retire-family"
+        && let Ok(signal) = signal.parse::<i32>()
+        && let Ok(root_start) = root_start.parse::<u64>()
+    {
+        #[cfg(target_os = "linux")]
+        return crate::retirement::retire_family(signal, marker, root_start, tokens);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (signal, marker, root_start, tokens);
+            return 78;
+        }
+    }
     if arguments.as_slice() == ["--probe"] {
         #[cfg(target_os = "linux")]
         let supported = crate::linux::probe().is_ok();
@@ -18,6 +43,7 @@ pub(crate) fn run(family_limit: usize) -> i32 {
         let delivered = encode_event(&Event::Probe {
             version: VERSION,
             supported: supported.into(),
+            reports_family: Some(true),
         })
         .and_then(|frame| write_probe_frame(&frame).map_err(crate::ProtocolError::Io));
         if delivered.is_err() {

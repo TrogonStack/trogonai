@@ -20,7 +20,10 @@ use crate::protocol::{
 };
 
 mod constants;
-use constants::{ACK_TIMEOUT, CLEANUP_NOTICE, INIT_TIMEOUT, QUEUED_CONTROL_LIMIT, QUEUED_DATA_LIMIT};
+use constants::{
+    ACK_TIMEOUT, CLEANUP_NOTICE, FAMILY_REPORT_DELIVERY_ATTEMPTS, FAMILY_REPORT_DELIVERY_PAUSE, INIT_TIMEOUT,
+    QUEUED_CONTROL_LIMIT, QUEUED_DATA_LIMIT,
+};
 static EXTERNAL_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn remember_signal(signal: i32) {
@@ -347,6 +350,9 @@ struct Supervisor {
     pending_errors: VecDeque<(ErrorCode, bool)>,
     pending_root_exit: Option<RootStatus>,
     release_requested: bool,
+    /// The identities of family members already reported to the holder: the root at its spawn plus every
+    /// member since adopted as the family's subreaper. Only members missing from it trigger a `family` report.
+    reported: BTreeMap<u32, u64>,
 }
 
 impl Supervisor {
@@ -380,6 +386,7 @@ impl Supervisor {
             pending_errors: VecDeque::new(),
             pending_root_exit: None,
             release_requested: false,
+            reported: BTreeMap::new(),
         }
     }
 
@@ -525,6 +532,9 @@ impl Supervisor {
                             process_group: root.pid,
                             session: root.pid,
                         };
+                        // The root is the family's first member; reporting starts from it, so the first census
+                        // after release reports nothing until the kernel reparents a descendant to the helper.
+                        self.reported.insert(root.identity.pid, root.identity.start_time);
                         self.root = Some(root);
                         self.phase = Phase::Held;
                         self.command_timeout = prepared.timeout;
@@ -798,6 +808,81 @@ impl Supervisor {
         }
     }
 
+    /// Reports the family to the holder when the kernel has reparented a new member to this supervisor since
+    /// the last report. A descendant whose own parent died is adopted here — this process is the family's
+    /// subreaper — and the holder must know that member's exact identity to retire the family if this
+    /// supervisor is destroyed. Members that leave are never reported: the holder pins what it was told and
+    /// checks each pin's liveness at retirement. An unreadable member is left for the census below, which
+    /// turns it into a failure instead of reporting a partial family.
+    fn report_family(&mut self, children: &[i32]) {
+        // Reporting follows an initialized launch that is actually running: the root was recorded at Init, and
+        // nothing can be adopted below a command still held before exec. A supervisor driven without an
+        // initialized launch (state contracts) reports nothing.
+        if self.root.is_none() || self.reported.is_empty() || !matches!(self.phase, Phase::Running | Phase::Draining) {
+            return;
+        }
+        let mut members = Vec::with_capacity(children.len());
+        let mut grown = false;
+        for child in children {
+            let Ok((member, _, _)) = identity(*child) else {
+                return;
+            };
+            // Growth is a member whose pinned identity differs from the one last reported for that PID, so a
+            // PID the kernel reused for a newly adopted descendant is reported again.
+            grown |= self.reported.get(&member.pid) != Some(&member.start_time);
+            members.push(member);
+        }
+        if !grown {
+            return;
+        }
+        let event = Event::Family {
+            execution_id: self.execution.clone(),
+            members: members.clone(),
+        };
+        // The report must reach the holder before this supervisor can die: queue it and write it out now,
+        // retrying briefly while output frames ahead of it drain, so transient backpressure never drains a
+        // healthy command. A closed output pipe, or a report that still cannot be written after the bounded
+        // wait, leaves the holder unable to retire this member after the supervisor is destroyed, so the
+        // supervisor fails closed by draining the family itself while its subreaper authority still holds
+        // every member.
+        let mut queued = false;
+        let mut delivered = false;
+        for _ in 0..FAMILY_REPORT_DELIVERY_ATTEMPTS {
+            if !queued {
+                if self.writer.closed {
+                    break;
+                }
+                if self.writer.queue(event.clone()).is_ok() {
+                    queued = true;
+                } else {
+                    self.writer.flush();
+                    if self.writer.closed {
+                        break;
+                    }
+                    std::thread::sleep(FAMILY_REPORT_DELIVERY_PAUSE);
+                    continue;
+                }
+            }
+            self.writer.flush();
+            if self.writer.closed {
+                break;
+            }
+            if self.writer.pending.is_empty() {
+                delivered = true;
+                break;
+            }
+            std::thread::sleep(FAMILY_REPORT_DELIVERY_PAUSE);
+        }
+        if delivered {
+            self.reported = members.iter().map(|member| (member.pid, member.start_time)).collect();
+        } else {
+            // Fail closed now, not on the next census: the drain's first sweep kills the root and every
+            // direct child — the unreported member among them — while this supervisor still holds them.
+            self.begin_drain();
+            let _ = self.hard_signal();
+        }
+    }
+
     fn tick_family(&mut self) -> Result<(), ErrorCode> {
         self.admit_control();
         if self.pending_terminal.is_some() {
@@ -814,6 +899,8 @@ impl Supervisor {
             if let Err(code) = self.hard_signal() {
                 failure.get_or_insert(code);
             }
+        } else {
+            self.report_family(&children.children);
         }
         for child in &children.children {
             let observed = (|| {

@@ -15,7 +15,7 @@ export function boardRestPath(boardId: string, ...parts: string[]): string {
     .join('/');
 }
 
-export function createBoardRest(options: { sessionTag?: string } = {}): BoardRest {
+export function createBoardRest(options: { sessionTag?: string; onCredentialRefused?: () => void } = {}): BoardRest {
   return async (path, init = {}) => {
     const headers = new Headers(init.headers);
     if (options.sessionTag) headers.set('TrogonAI-Session', options.sessionTag);
@@ -32,6 +32,8 @@ export function createBoardRest(options: { sessionTag?: string } = {}): BoardRes
     if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') {
       throw new ConnectError('Session changed', Code.Unauthenticated);
     }
+    const state = response.status === 401 ? response.headers.get('TrogonAI-Board-State') : null;
+    if (state === 'sign-in-required' || state === 'token-required') options.onCredentialRefused?.();
     if (!response.ok) {
       const error = (await response.json().catch(() => ({}))) as { message?: unknown; error?: { message?: unknown } };
       const message = error.error?.message ?? error.message;

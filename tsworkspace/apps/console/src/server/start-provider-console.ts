@@ -8,6 +8,19 @@ import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
 import { RelayStartupError, checkProviderRelay, consoleListener } from './provider-relay.ts';
 
+// TROGONAI_SANDBOX_API_KEY_FILE holds the sandbox gateway key that lets direct sign-in open the Board terminal.
+// The key stays in this process: it is never logged and never reaches the page.
+function sandboxApiKey() {
+  const path = process.env.TROGONAI_SANDBOX_API_KEY_FILE;
+  if (path === undefined || path === '') return undefined;
+  if (!isAbsolute(path)) throw new RelayStartupError('TROGONAI_SANDBOX_API_KEY_FILE must be an absolute path.');
+  const key = readFileSync(path, 'utf8').trim();
+  if (!/^[\x21-\x7e]{16,}$/.test(key)) {
+    throw new RelayStartupError('TROGONAI_SANDBOX_API_KEY_FILE must hold one key of at least 16 printable characters.');
+  }
+  return key;
+}
+
 function requiredFile(name: string) {
   const path = process.env[name];
   if (!path || !isAbsolute(path)) throw new Error('Missing file');
@@ -29,6 +42,7 @@ async function start() {
     authMode,
     boardUpstream: board,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
+    sandboxApiKey: sandboxApiKey(),
   });
   const tls = development
     ? localhostTLS()
