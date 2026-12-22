@@ -172,7 +172,7 @@ impl SpiceDb {
             .map(|(operation, relation)| {
                 json!({
                     "operation":operation,
-                    "relationship":{"resource":{"objectType":"board_tenant","objectId":ACCOUNT},"relation":relation,
+                    "relationship":{"resource":{"objectType":"board_parent","objectId":ACCOUNT},"relation":relation,
                         "subject":{"object":{"objectType":"board_identity","objectId":subject}}}
                 })
             })

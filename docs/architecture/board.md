@@ -9,7 +9,7 @@ membership for Board's resource authorization.
 The shared resource-parent relationship is explicit. `parent` is the
 canonical ownership relationship. A tenant is the parent resource of each
 Board, and every Board-owned aggregate is a descendant of that tenant.
-The configured `BOARD_TENANT`, the SpiceDB `board_tenant` resource, and the Board runtime store must name the same tenant. A request
+The configured `BOARD_TENANT`, the SpiceDB `board_parent` resource, and the Board runtime store must name the same tenant. A request
 must pass tenant membership before Board grants are evaluated.
 
 Delegated handles use a separate credential-parent relationship. A parent
