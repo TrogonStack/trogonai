@@ -201,6 +201,21 @@ impl Demo {
         self.vault.broken.store(broken, Ordering::SeqCst);
     }
 
+    async fn expire_openrouter(&self) {
+        let storage = self.host.storage.as_ref().unwrap();
+        for (_, entry) in self.host.entries().await {
+            let mut session = entry.lock().await;
+            for slot in &mut session.slots {
+                if let Some(c) = &mut slot.active {
+                    let mut link = c.link.take().expect("active connection has a durable link");
+                    link.expire(storage).await.unwrap();
+                    c.link = Some(link);
+                    c.until = Instant::now();
+                }
+            }
+        }
+    }
+
     fn destroyed(&self) -> usize {
         self.vault.destroyed.load(Ordering::SeqCst)
     }
@@ -323,6 +338,67 @@ async fn openrouter_disconnect_finishes_on_retry_after_the_credential_store_fail
         assert_eq!(retried.status(), Code::NO_CONTENT, "restart {restart}");
         assert_eq!(demo.destroyed(), destroyed + 1);
         id = demo.connect_openrouter(&cookie).await;
+    }
+    Box::pin(demo.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn openrouter_cleanup_at_expiry_finishes_on_connect_and_survives_restart() {
+    let mut demo = Box::pin(Demo::start()).await;
+    let mut binding = demo.router_binding().await;
+    let mut cookie = format!("{}; {binding}", demo.operator);
+    let mut id = demo.connect_openrouter(&cookie).await;
+    for (restart, finish_on_restart, disconnect_after_expiry) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let destroyed = demo.destroyed();
+        demo.break_vault(true);
+        demo.expire_openrouter().await;
+        // Expiry tries to remove the connection, but the store refuses the delete.
+        let status = demo.status("provider", &cookie, "default").await;
+        assert_eq!(status["state"], "reconnect");
+        assert_eq!(status["connectionId"], id);
+        assert_eq!(demo.destroyed(), destroyed);
+        if restart {
+            if finish_on_restart {
+                demo.break_vault(false);
+            }
+            demo.restart().await;
+            if finish_on_restart {
+                assert_eq!(demo.destroyed(), destroyed + 1);
+                binding = demo.router_binding().await;
+                cookie = format!("{}; {binding}", demo.operator);
+                let next = demo.connect_openrouter(&cookie).await;
+                assert_eq!(demo.destroyed(), destroyed + 1);
+                assert_ne!(next, id);
+                id = next;
+                continue;
+            }
+            cookie = format!("{}; {binding}", demo.operator);
+            let status = demo.status("provider", &cookie, "default").await;
+            assert_eq!(status["state"], "reconnect");
+            assert_eq!(status["connectionId"], id);
+            assert_eq!(demo.destroyed(), destroyed);
+        }
+        demo.break_vault(false);
+        if disconnect_after_expiry {
+            let status = demo.status("provider", &cookie, "default").await;
+            let revision = status["revision"].as_str().unwrap();
+            let form = format!("slot=default&connectionId={id}&revision={revision}");
+            let reply = demo.post("provider/disconnect", &cookie, &form).await;
+            assert_eq!(reply.status(), Code::NO_CONTENT);
+            assert_eq!(demo.destroyed(), destroyed + 1);
+            id = demo.connect_openrouter(&cookie).await;
+        } else {
+            let next = demo.connect_openrouter(&cookie).await;
+            assert_eq!(demo.destroyed(), destroyed + 1, "restart {restart}");
+            assert_ne!(next, id);
+            id = next;
+        }
     }
     Box::pin(demo.stop()).await;
 }

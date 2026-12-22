@@ -31,7 +31,13 @@ pub(super) async fn begin(
             .await
             .map_err(|_| constants::DOWN)?
     {
-        return Ok(conflict("busy"));
+        durable::clear_expired(host, storage, index, plan).await?;
+        if durable::occupied(storage, index, plan)
+            .await
+            .map_err(|_| constants::DOWN)?
+        {
+            return Ok(conflict("busy"));
+        }
     }
     let (flow, location, seconds) = if plan {
         form.only(&["slot", "intent", "deployment"])?;
