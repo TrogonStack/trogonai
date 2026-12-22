@@ -433,6 +433,12 @@ async fn openrouter_expired_connect_clears_the_removal_ledger() {
     assert!(populated);
     let storage = demo.host.storage.as_ref().unwrap();
     durable::expire_slot(storage, 2).await.unwrap();
+    let failed = demo.post("provider/connect", &cookie, "slot=default").await;
+    assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
+    for (_, entry) in demo.host.entries().await {
+        let session = entry.lock().await;
+        assert!(session.slots.iter().all(|slot| slot.removal_ledger.is_none()));
+    }
     demo.break_vault(false);
     let next = demo.connect_openrouter(&cookie).await;
     assert_ne!(next, id);

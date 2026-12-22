@@ -325,6 +325,7 @@ pub async fn removal_router(
     if op == "connect" && expired {
         // Let auth::begin finish the expired removal after it has checked the session is idle.
         form.only(&["slot"])?;
+        view.removal_ledger = None;
         return Ok(None);
     }
     if op == "ledger" && form.get("connectionId") == Some(saved.id.as_str()) {
