@@ -40,9 +40,17 @@ const STANDARD_DEFAULT_CAPABILITIES: [&str; 14] = [
     "AUDIT_WRITE",
 ];
 
+pub(super) const PRIVILEGED_EXEC_CAPABILITY_MASK: u64 = (1u64 << 41) - 1;
+
+/// The observer container init must hold no capabilities; the privileged probe exec must hold exactly every Linux
+/// capability bit (0..=40), so an unexpected extra or missing bit is refused.
+pub(super) fn probe_capability_masks_hold(probe: u64, observer_init: u64) -> bool {
+    probe == PRIVILEGED_EXEC_CAPABILITY_MASK && observer_init == 0
+}
+
 /// Accepts both the Docker representation (`CapDrop: [ALL]`, `CapAdd: retained`) and Podman's normalization of it
-/// (`CapDrop: default - retained`, `CapAdd: retained - default`). The observer probe additionally proves the
-/// container init's effective mask is exactly `retained`; this only rejects an explicitly wider engine report.
+/// (`CapDrop: default - effective`, `CapAdd: effective - default`). The normalized form must derive exactly
+/// `retained`: a missing retained add or an extra default capability is rejected.
 pub(super) fn capability_profile_holds(host: &HostConfig, retained: &BTreeSet<String>) -> bool {
     let dropped = capability_set(host.cap_drop.as_deref().unwrap_or_default());
     let added = capability_set(host.cap_add.as_deref().unwrap_or_default());
@@ -57,9 +65,30 @@ pub(super) fn capability_profile_holds(host: &HostConfig, retained: &BTreeSet<St
         .iter()
         .map(|cap| (*cap).to_owned())
         .collect();
-    let rootless_drop: BTreeSet<String> = rootless.difference(retained).cloned().collect();
-    let standard_drop: BTreeSet<String> = standard.difference(retained).cloned().collect();
-    added.is_subset(retained) && (dropped == rootless_drop || dropped == standard_drop)
+    [&rootless, &standard]
+        .into_iter()
+        .any(|default| normalized_profile_matches(&dropped, &added, default, retained))
+}
+
+fn normalized_profile_matches(
+    dropped: &BTreeSet<String>,
+    added: &BTreeSet<String>,
+    default: &BTreeSet<String>,
+    retained: &BTreeSet<String>,
+) -> bool {
+    if !dropped.is_subset(default)
+        || !added.is_subset(retained)
+        || !dropped.is_disjoint(added)
+        || !added.is_disjoint(default)
+    {
+        return false;
+    }
+    let effective: BTreeSet<String> = default
+        .difference(dropped)
+        .cloned()
+        .chain(added.iter().cloned())
+        .collect();
+    effective == *retained
 }
 
 fn capability_bit(name: &str) -> Option<u32> {
@@ -115,4 +144,52 @@ pub(super) fn capability_mask(capabilities: &BTreeSet<String>) -> anyhow::Result
             .with_context(|| format!("observer retained capability {capability} has no Linux ABI bit"))?;
         Ok(mask | (1u64 << bit))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(values: &[&str]) -> BTreeSet<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    fn host(cap_drop: &[&str], cap_add: &[&str]) -> HostConfig {
+        HostConfig {
+            cap_drop: Some(cap_drop.iter().map(|value| (*value).to_owned()).collect()),
+            cap_add: Some(cap_add.iter().map(|value| (*value).to_owned()).collect()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn normalized_profile_rejects_missing_retained_add_and_extra_default() {
+        let retained = set(&["CHOWN", "NET_RAW"]);
+        let dropped: Vec<&str> = ROOTLESS_DEFAULT_CAPABILITIES
+            .into_iter()
+            .filter(|cap| *cap != "CHOWN")
+            .collect();
+        assert!(!capability_profile_holds(&host(&dropped, &[]), &retained));
+        assert!(capability_profile_holds(&host(&dropped, &["NET_RAW"]), &retained));
+        let extra = set(&["CHOWN"]);
+        let dropped: Vec<&str> = ROOTLESS_DEFAULT_CAPABILITIES
+            .into_iter()
+            .filter(|cap| *cap != "CHOWN" && *cap != "DAC_OVERRIDE")
+            .collect();
+        assert!(!capability_profile_holds(&host(&dropped, &[]), &extra));
+    }
+
+    #[test]
+    fn probe_capability_masks_reject_unexpected_extra_and_missing_bits() {
+        assert!(probe_capability_masks_hold(PRIVILEGED_EXEC_CAPABILITY_MASK, 0));
+        assert!(!probe_capability_masks_hold(
+            PRIVILEGED_EXEC_CAPABILITY_MASK | (1u64 << 41),
+            0
+        ));
+        assert!(!probe_capability_masks_hold(
+            PRIVILEGED_EXEC_CAPABILITY_MASK & !(1u64 << 19),
+            0
+        ));
+        assert!(!probe_capability_masks_hold(PRIVILEGED_EXEC_CAPABILITY_MASK, 1));
+    }
 }
