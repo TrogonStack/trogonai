@@ -50,6 +50,18 @@ The recipe maps the title from the webhook and requests `diff` under
 the UTF-8 diff over HTTPS with a 1 MiB limit. The model receives both inputs.
 The agent has a deny-all tool rule and no review is posted.
 
+## Recover from a failed compare request
+
+The listener exits and leaves the delivery unacknowledged if it cannot
+fetch the diff. A fork awaiting approval is already in the journal.
+Restart the listener for an unacknowledged delivery or repeat the approval
+command for a pending fork after correcting the problem.
+
+Check the token for HTTP 401. For HTTP 403, check repository access and
+rate limits. Wait for the limit to reset before retrying a rate-limited
+403 or 429. Back off before retrying a 5xx response. The connector reports
+the status without logging the response body or request headers.
+
 ## Approve a fork review
 
 Verify the listed PR and commit independently. Use the same connector,

@@ -10,6 +10,7 @@ mod constants;
 
 struct FakeApi {
     status: u16,
+    remaining: Option<u32>,
     body: Vec<u8>,
 }
 
@@ -20,9 +21,11 @@ impl Transport for FakeApi {
             request.uri().to_string() == format!("https://api.github.com/repos/example/demo/compare/{BASE}...{HEAD}")
         );
         ensure!(request.headers()[header::ACCEPT] == "application/vnd.github.diff");
-        Ok(Response::builder()
-            .status(self.status)
-            .body(Body::builder().data(self.body.clone()))?)
+        let mut response = Response::builder().status(self.status);
+        if let Some(remaining) = self.remaining {
+            response = response.header("x-ratelimit-remaining", remaining);
+        }
+        Ok(response.body(Body::builder().data(self.body.clone()))?)
     }
 }
 
@@ -33,6 +36,7 @@ fn connector() -> Result<GitHub<FakeApi>> {
         allow_fork_approval: false,
         transport: FakeApi {
             status: 200,
+            remaining: None,
             body: b"diff --git a/x b/x\n".to_vec(),
         },
     })
@@ -66,6 +70,26 @@ fn resolves_only_the_pinned_compare_without_webhook_urls() -> Result<()> {
     assert!(event.approval.is_none());
     assert_eq!(client.resolve(&event, "diff")?, json!("diff --git a/x b/x\n"));
     assert!(client.resolve(&event, "diff_url").is_err());
+    Ok(())
+}
+
+#[test]
+fn compare_errors_report_status_without_exposing_response_content() -> Result<()> {
+    let mut client = connector()?;
+    let event = decode(&client, &delivery())?.context("expected a match")?;
+    client.transport.body = b"private response".to_vec();
+    for (status, remaining, reason) in [
+        (401, None, "check token"),
+        (403, Some(5), "check repository access and rate limits"),
+        (403, Some(0), "rate limited, retry later"),
+        (429, None, "rate limited, retry later"),
+        (503, None, "server error, retry later"),
+    ] {
+        client.transport.status = status;
+        client.transport.remaining = remaining;
+        let error = client.resolve(&event, "diff").err().context("expected HTTP failure")?;
+        assert_eq!(format!("{error:#}"), format!("GitHub compare HTTP {status} ({reason})"));
+    }
     Ok(())
 }
 
@@ -143,6 +167,11 @@ fn rejects_malformed_or_missing_identifiers() -> Result<()> {
         assert!(repository_name(name).is_err());
     }
     let client = connector()?;
+    for field in ["id", "full_name"] {
+        let mut body = delivery();
+        body["repository"].as_object_mut().context("bad fixture")?.remove(field);
+        assert!(decode(&client, &body).is_err());
+    }
     for (path, replacement) in [
         ("/pull_request/base/repo/id", json!(2)),
         ("/pull_request/base/sha", json!("main")),

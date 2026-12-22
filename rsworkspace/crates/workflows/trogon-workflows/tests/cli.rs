@@ -15,7 +15,8 @@ fn cli_invokes_the_selected_profile_and_passes_untrusted_text_only_on_stdin() ->
         r#"#!/bin/sh
 set -eu
 test "$1" = ask
-test "$*" = 'ask --no-save --no-color --max-duration=600 --permission-mode=ask --deny=* --tools=-shell --system Reviewer --model example/fast --effort high'
+test "$*" = 'ask --no-save --no-color --max-duration=600 --permission-mode=ask --deny=* --tools=-shell,-web_fetch --system Reviewer --model example/fast --effort high'
+test ! -t 0
 test "$(/bin/cat)" = '--full-access {{task}}'
 printf 'review complete'
 "#,
@@ -60,9 +61,18 @@ printf 'review complete'
 
 #[test]
 fn failed_agent_keeps_stdout_for_reconciliation_without_repeating_dispatch() -> Result<()> {
+    assert_uncertain_dispatch("/bin/cat >/dev/null\nprintf 'saved result'\nexit 1", "saved result")
+}
+
+#[test]
+fn exiting_before_reading_the_prompt_still_requires_reconciliation() -> Result<()> {
+    assert_uncertain_dispatch("exit 1", "")
+}
+
+fn assert_uncertain_dispatch(script: &str, expected: &str) -> Result<()> {
     let dir = tempdir()?;
     let bin = dir.path().join("trogonai-agent");
-    fs::write(&bin, "#!/bin/sh\n/bin/cat >/dev/null\nprintf 'saved result'\nexit 1\n")?;
+    fs::write(&bin, format!("#!/bin/sh\n{script}\n"))?;
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o700))?;
     let agents = dir.path().join("profiles.json");
     fs::write(&agents, r#"{"editor":{"system":"Reviewer","model":"example/default"}}"#)?;
@@ -86,7 +96,7 @@ fn failed_agent_keeps_stdout_for_reconciliation_without_repeating_dispatch() -> 
     let error = String::from_utf8(failed.stderr)?;
     assert!(error.contains("/draft attempt 1 requires reconciliation"), "{error}");
     let saved = dir.path().join("runs.1.stdout");
-    assert_eq!(fs::read_to_string(&saved)?, "saved result");
+    assert_eq!(fs::read_to_string(&saved)?, expected);
     assert_eq!(fs::metadata(&saved)?.permissions().mode() & 0o077, 0);
     fs::remove_file(bin)?;
     let retry = command.output()?;

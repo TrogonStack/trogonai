@@ -65,7 +65,8 @@ impl Dispatch for Host {
             "--max-duration=600",
             "--permission-mode=ask",
             "--deny=*",
-            "--tools=-shell",
+            // Web fetch uses exact domain rules and bypasses wildcard permission matching.
+            "--tools=-shell,-web_fetch",
             "--system",
             &profile.system,
             "--model",

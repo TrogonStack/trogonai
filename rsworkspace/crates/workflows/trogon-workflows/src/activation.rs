@@ -38,6 +38,8 @@ impl Event {
 pub trait Connector {
     /// Stable, non-secret configuration included in the run fingerprint.
     fn identity(&self) -> Value;
+    /// Validate the supplied bytes locally. Errors are permanent delivery rejections.
+    /// Perform fallible external lookups in `resolve` so they can be retried.
     fn decode(&self, id: &str, headers: &HeaderMap, body: &[u8]) -> Result<Option<Event>>;
     fn resolve(&self, event: &Event, key: &str) -> Result<Value>;
 }

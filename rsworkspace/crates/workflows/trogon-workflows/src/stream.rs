@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{
-    self,
+    self, AckKind,
     consumer::{AckPolicy, PullConsumer},
 };
 use futures_util::StreamExt;
@@ -56,25 +56,28 @@ pub async fn consume(
     while let Some(item) = messages.next().await {
         let message = item?;
         ensure!(message.subject.as_str() == subject, "delivery on unexpected subject");
-        let headers = message.headers.as_ref().context("missing delivery headers")?;
-        let mut ids = headers.get_all(async_nats::header::NATS_MESSAGE_ID);
-        let id = ids.next().context("missing message ID")?.as_str();
-        ensure!(
-            ids.next().is_none() && !id.trim().is_empty() && id != "unknown",
-            "invalid message ID"
-        );
-        let mut body = message.payload.clone();
-        if headers.get(HEADER_CLAIM_CHECK).is_some() {
-            ensure!(is_claim(headers) && message.payload.is_empty(), "invalid claim check");
-            let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
-            body = resolver.resolve(Some(headers), body).await?;
-        }
-        if let Some(event) = connector.decode(id, headers, &body)? {
-            ensure!(event.id == id, "connector changed the delivery ID");
-            handle(event)?;
-        }
+        let outcome = match delivery_headers(message.headers.as_ref()) {
+            Some((id, headers)) => {
+                let mut body = message.payload.clone();
+                if headers.get(HEADER_CLAIM_CHECK).is_some() {
+                    ensure!(is_claim(headers) && body.is_empty(), "invalid claim check");
+                    let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
+                    body = resolver.resolve(Some(headers), body).await?;
+                }
+                match connector.decode(id, headers, &body) {
+                    Ok(Some(event)) => {
+                        ensure!(event.id == id, "connector changed the delivery ID");
+                        handle(event)?;
+                        AckKind::Ack
+                    }
+                    Ok(None) => AckKind::Ack,
+                    Err(_) => AckKind::Term,
+                }
+            }
+            None => AckKind::Term,
+        };
         message
-            .double_ack()
+            .double_ack_with(outcome)
             .await
             .map_err(|e| anyhow::anyhow!("acknowledgement failed: {e}"))?;
         if once {
@@ -82,4 +85,11 @@ pub async fn consume(
         }
     }
     anyhow::bail!("consumer ended")
+}
+
+fn delivery_headers(headers: Option<&async_nats::HeaderMap>) -> Option<(&str, &async_nats::HeaderMap)> {
+    let headers = headers?;
+    let mut ids = headers.get_all(async_nats::header::NATS_MESSAGE_ID);
+    let id = ids.next()?.as_str();
+    (ids.next().is_none() && !id.trim().is_empty() && id != "unknown").then_some((id, headers))
 }

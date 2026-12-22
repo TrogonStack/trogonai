@@ -22,6 +22,7 @@ impl GitHubApi {
     pub(super) fn new(token_file: PathBuf) -> Self {
         let agent = ureq::Agent::config_builder()
             .https_only(true)
+            .http_status_as_error(false)
             .proxy(None)
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(30)))
@@ -62,7 +63,7 @@ impl Transport for GitHubApi {
             .insert(header::AUTHORIZATION, self.authorization()?);
         self.agent
             .run(request)
-            .map_err(|_| anyhow!("GitHub compare request failed"))
+            .map_err(|_| anyhow!("GitHub compare transport failed"))
     }
 }
 
@@ -74,7 +75,21 @@ pub(super) fn diff(transport: &impl Transport, repository: &str, base: &str, hea
     .header(header::USER_AGENT, "trogon-github-workflows")
     .body(())?;
     let mut response = transport.send(request)?;
-    ensure!(response.status() == StatusCode::OK, "unexpected GitHub compare status");
+    let status = response.status();
+    if status != StatusCode::OK {
+        let headers = response.headers();
+        let rate_limited = headers.contains_key(header::RETRY_AFTER)
+            || headers.get("x-ratelimit-remaining").is_some_and(|value| value == "0");
+        let reason = match status {
+            StatusCode::TOO_MANY_REQUESTS => "rate limited, retry later",
+            StatusCode::FORBIDDEN if rate_limited => "rate limited, retry later",
+            StatusCode::UNAUTHORIZED => "check token",
+            StatusCode::FORBIDDEN => "check repository access and rate limits",
+            code if code.is_server_error() => "server error, retry later",
+            _ => "unexpected response",
+        };
+        return Err(anyhow!("GitHub compare HTTP {} ({reason})", status.as_u16()));
+    }
     let bytes = response
         .body_mut()
         .with_config()

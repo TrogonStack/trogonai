@@ -319,3 +319,58 @@ fn releasing_an_unstarted_reservation_requires_matching_attempt_and_evidence() -
     assert_eq!(output.output, "result");
     Ok(())
 }
+
+#[tokio::test]
+async fn invalid_delivery_is_terminal_but_handler_failure_remains_pending() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let subject = "verified.tracker.events";
+    let source = js
+        .create_stream(Config {
+            name: "TRACKER".into(),
+            subjects: vec![subject.into()],
+            ..Default::default()
+        })
+        .await?;
+    let mut consumer = source
+        .create_consumer(pull::Config {
+            durable_name: Some("reviews".into()),
+            filter_subject: subject.into(),
+            max_ack_pending: 1,
+            ..Default::default()
+        })
+        .await?;
+    let event = delivery();
+    for (id, body) in [("bad", b"{".to_vec()), (event.id.as_str(), serde_json::to_vec(&event)?)] {
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert(async_nats::header::NATS_MESSAGE_ID, id);
+        js.publish_with_headers(subject, headers, body.into()).await?.await?;
+    }
+    let mut handled = Vec::new();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream::consume(
+            &js,
+            stream::Subscription {
+                stream: "TRACKER",
+                consumer: "reviews",
+                subject,
+                claim_bucket: None,
+            },
+            &Envelope,
+            |event| {
+                handled.push(event);
+                anyhow::bail!("temporary handler failure")
+            },
+            false,
+        ),
+    )
+    .await?;
+    assert_eq!(handled, [event]);
+    assert_eq!(
+        result.err().context("expected handler failure")?.to_string(),
+        "temporary handler failure"
+    );
+    assert_eq!(consumer.info().await?.num_ack_pending, 1);
+    Ok(())
+}

@@ -102,9 +102,16 @@ workflow. Reusing a delivery identity with changed evidence, compiled recipe
 or host configuration fails. Saved inputs let a restart skip external context
 retrieval. Completed steps replay without calling an agent again.
 
-The listener exits on malformed input or execution failure and leaves the
-delivery unacknowledged. A confirmed failure to start the agent releases the
-reservation. Correct the cause and retry the same delivery.
+The listener terminates redelivery for invalid message IDs and payloads
+rejected by the connector. JetStream emits a termination advisory. Unmatched
+events are acknowledged without starting a run. Claim retrieval, context
+lookup and execution errors leave the delivery unacknowledged and stop the
+listener. Correct the cause and restart it.
+
+If the agent cannot start, the worker releases the reservation automatically.
+Retry with the same delivery or the same manual run ID and inputs. After
+process creation, even a failed prompt write, nonzero exit or invalid output
+requires reconciliation because the agent may already have acted.
 
 If the outcome is uncertain, stop the worker and check for a surviving agent
 process before reconciling. The error identifies the run, occurrence and
@@ -138,8 +145,10 @@ Leave the reservation in place if you cannot verify the outcome.
 
 The reader accepts a subset of [Kiro recipes](https://kiro.dev/docs/workflows/authoring/).
 `on` is a TrogonAI extension. Included files resolve relative to their parent
-inside the root recipe directory. The expanded tree needs unique IDs. Only the
-root can declare event initiation. Step `modelId` and `effortLevel` override
+inside the root recipe directory. IDs must be unique across all branches and
+included recipes. Each parallel branch sees only the bindings available before
+parallel execution and its own local outputs. Only the root can declare event
+initiation. Step `modelId` and `effortLevel` override
 inherited defaults. Model IDs must match the trusted agent profile or its
 allowlist. The CLI starts a fresh headless agent with a deny-all tool rule for
 each step. Review the profile and runtime environment before using private data.

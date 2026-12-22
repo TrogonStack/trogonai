@@ -26,6 +26,15 @@ pub trait Runner: Sync {
     fn run(&self, request: &Request) -> Result<String>;
 }
 
+#[derive(Debug)]
+struct SiblingCancelled;
+
+impl std::fmt::Display for SiblingCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("sibling failed")
+    }
+}
+
 pub fn execute(recipe: &Recipe, inputs: &Value, runner: &dyn Runner) -> Result<String> {
     validate(recipe)?;
     let inputs = inputs.as_object().context("workflow inputs must be an object")?;
@@ -54,7 +63,7 @@ fn sequence(
     for node in nodes {
         ensure!(
             !cancellations.iter().any(|flag| flag.load(Ordering::Acquire)),
-            "sibling failed"
+            SiblingCancelled
         );
         let key = format!("{parent}/{}", node.id());
         match node {
@@ -137,6 +146,9 @@ fn parallel(
                 .and_then(|result| result)
             {
                 Ok(values) => results.push(values),
+                Err(error) if failure.as_ref().is_some_and(anyhow::Error::is::<SiblingCancelled>) => {
+                    failure = Some(error);
+                }
                 Err(error) => {
                     failure.get_or_insert(error);
                 }

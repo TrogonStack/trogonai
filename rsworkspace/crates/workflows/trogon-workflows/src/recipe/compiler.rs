@@ -187,7 +187,10 @@ impl Compiler {
         };
         identifier(id)?;
         ensure!(id != "previous", "previous is reserved for the preceding output");
-        ensure!(self.ids.insert(id.clone()), "duplicate workflow node {id}");
+        ensure!(
+            self.ids.insert(id.clone()),
+            "duplicate workflow node {id}, IDs must be unique across all branches and includes"
+        );
         Ok(match child {
             SourceNode::Step(mut step) => {
                 self.step_count += 1;

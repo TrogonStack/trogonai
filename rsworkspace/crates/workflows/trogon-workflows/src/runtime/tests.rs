@@ -1,6 +1,6 @@
 use crate::recipe::Step;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Barrier, Mutex};
 
 use serde_json::json;
 
@@ -104,6 +104,39 @@ fn parallel_outputs_merge_by_id_after_both_branches_finish() -> Result<()> {
     ]);
     let echo = Fixture(|request: &Request| Ok(request.prompt.clone()));
     assert_eq!(execute(&workflow, &json!({}), &echo)?, "B+A");
+    Ok(())
+}
+
+#[test]
+fn parallel_reports_the_failing_step_before_an_earlier_siblings_cancellation() -> Result<()> {
+    let branches = [
+        Node::Sequence {
+            id: "early".into(),
+            steps: vec![step("started", "start"), step("skipped", "skip")],
+        },
+        step("later", "fail"),
+    ];
+    let started = Barrier::new(2);
+    let cancelled = AtomicBool::new(false);
+    let runner = Fixture(|request: &Request| {
+        ensure!(request.prompt != "skip", "cancelled step ran");
+        started.wait();
+        cancelled.store(true, Ordering::Release);
+        ensure!(request.prompt != "fail", "agent unavailable");
+        Ok(String::new())
+    });
+    let error = parallel(
+        &branches,
+        &JoinPolicy::All,
+        "/join",
+        &mut Bindings::default(),
+        &runner,
+        &[&cancelled],
+    )
+    .err()
+    .context("expected branch failure")?;
+    assert_eq!(error.to_string(), "step later failed");
+    assert_eq!(error.root_cause().to_string(), "agent unavailable");
     Ok(())
 }
 
