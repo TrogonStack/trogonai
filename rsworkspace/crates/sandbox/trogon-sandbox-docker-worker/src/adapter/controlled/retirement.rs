@@ -216,9 +216,16 @@ impl DockerWorkerProvider {
     ) -> DestroyedCustody {
         let owner = &stored.record.owner;
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
-            let Ok(Some(latest)) = self.command_custody.load(owner, &stored.record.launch_key).await else {
+            let loaded = self.command_custody.load(owner, &stored.record.launch_key).await;
+            let latest = match loaded {
                 // The record cannot be read back; retry the same attempt.
-                continue;
+                Err(_) => continue,
+                Ok(record) => record,
+            };
+            let Some(latest) = latest else {
+                // The custody record was removed (a lease cleanup raced the settlement): there is nothing
+                // left to settle, and a missing record does not come back to be retried.
+                return DestroyedCustody::Intact;
             };
             if matches!(latest.record.phase, Phase::Canceled | Phase::Preserved) {
                 // Settled already (a replay raced the settlement): only a destroyed settlement carries
