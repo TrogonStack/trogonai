@@ -19,7 +19,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use trogon_sandbox_providers::is_missing_container;
+use trogon_sandbox_providers::{is_missing_container, is_removal_in_progress};
+
+mod capabilities;
+use capabilities::{capability_mask, capability_profile_holds, capability_set, probe_capability_masks_hold};
 
 /// Reads the bound family records and the kernel census from inside the
 /// workload PID namespace, and proves the reader identity and privilege.
@@ -61,6 +64,8 @@ const records = ready ? paths.slice(0, 2).map((path) => JSON.parse(readRecord(pa
 const pids = fs.readdirSync('/proc').filter((value) => /^\d+$/.test(value));
 if (pids.length > 4096) throw Error('native_process_census_exceeded');
 const members = [];
+let observerInit = null;
+const selfMount = fs.statSync('/proc/self/ns/mnt', {bigint:true});
 for (const pid of pids) {
   let environment;
   try {
@@ -73,6 +78,23 @@ for (const pid of pids) {
     const identity = readStat(pid);
     if (identity) members.push(identity);
   }
+  if (Number(pid) !== process.pid) {
+    let mount;
+    try {
+      mount = fs.statSync(`/proc/${pid}/ns/mnt`, {bigint:true});
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ESRCH') continue;
+      throw error;
+    }
+    if (mount.dev === selfMount.dev && mount.ino === selfMount.ino) {
+      const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      const tgid = /^Tgid:\s*(\d+)$/m.exec(status);
+      if (tgid && Number(tgid[1]) === Number(pid)) {
+        if (observerInit !== null) throw Error('native_observer_init_ambiguous');
+        observerInit = pid;
+      }
+    }
+  }
 }
 const pinned = new Map([...records, ...request.tracked].map((identity) => [`${identity.pid}:${identity.startTime}`, identity]));
 const tracked = [...pinned.values()].map((identity) => {
@@ -80,14 +102,18 @@ const tracked = [...pinned.values()].map((identity) => {
   return { pid: identity.pid, startTime: identity.startTime, state: observed && observed.startTime === identity.startTime ? 'alive' : 'absent' };
 });
 const starts = fs.existsSync(paths[2]) ? readRecord(paths[2], 1048576).trim().split('\n').filter(Boolean) : [];
-const status = fs.readFileSync('/proc/self/status', 'utf8');
-const caps = BigInt(`0x${/^CapEff:\s*([a-f0-9]+)$/m.exec(status)[1]}`);
+const capEff = (path) => BigInt(`0x${/^CapEff:\s*([a-f0-9]+)$/m.exec(fs.readFileSync(path, 'utf8'))[1]}`);
+const caps = capEff('/proc/self/status');
+const initCaps = capEff('/proc/1/status');
+if (observerInit === null) throw Error('native_observer_init_absent');
+const observerInitCaps = capEff(`/proc/${observerInit}/status`);
+const capLastCap = Number(fs.readFileSync('/proc/sys/kernel/cap_last_cap', 'utf8').trim());
 const root = records[0] && readKernel(records[0].pid);
 const child = records[1] && readKernel(records[1].pid);
 const rootChildLinked = Boolean(root && child && root.startTime === records[0].startTime && child.startTime === records[1].startTime && child.ppid === root.pid);
 process.stdout.write(JSON.stringify({
   native: { ready, records, members, tracked, starts },
-  proof: { observer: readStat(process.pid), init: readStat(1), uid: process.getuid(), ptrace: (caps & (1n << 19n)) !== 0n, rootChildLinked },
+  proof: { observer: readStat(process.pid), init: readStat(1), uid: process.getuid(), ptrace: (caps & (1n << 19n)) !== 0n, probeCapEff: caps.toString(), observerInitCapEff: observerInitCaps.toString(), initCapEff: initCaps.toString(), capLastCap, rootChildLinked },
 }));
 "#;
 pub const STREAM_LIMIT: usize = 1024 * 1024;
@@ -167,6 +193,10 @@ pub struct Proof {
     pub init: Identity,
     pub uid: u32,
     pub ptrace: bool,
+    pub probe_cap_eff: String,
+    pub observer_init_cap_eff: String,
+    pub init_cap_eff: String,
+    pub cap_last_cap: u32,
     pub root_child_linked: bool,
 }
 
@@ -243,7 +273,7 @@ pub enum Response {
     Observed {
         request_id: String,
         native: Native,
-        proof: Proof,
+        proof: Box<Proof>,
         observer_container: String,
         observer_absent: bool,
     },
@@ -282,13 +312,6 @@ fn canonical(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn capability_set(values: &[String]) -> BTreeSet<String> {
-    values
-        .iter()
-        .map(|value| value.trim().to_ascii_uppercase().trim_start_matches("CAP_").to_owned())
-        .collect()
-}
-
 #[derive(Clone)]
 pub struct Binding {
     pub container: String,
@@ -298,6 +321,7 @@ pub struct Binding {
     init_pid: i64,
     started_at: String,
     retained_capabilities: BTreeSet<String>,
+    retained_mask: u64,
 }
 
 impl Binding {
@@ -330,6 +354,7 @@ impl Binding {
                 .all(|capability| !matches!(capability.as_str(), "" | "ALL" | "SYS_PTRACE" | "SYS_ADMIN")),
             "observer workload capability profile exceeds its isolation boundary"
         );
+        let retained_mask = capability_mask(&retained_capabilities)?;
         let inspected = docker.inspect_container(&container, None).await?;
         let state = inspected.state.context("owned native state absent")?;
         let binding = Self {
@@ -340,6 +365,7 @@ impl Binding {
             init_pid: state.pid.filter(|pid| *pid > 0).context("owned init PID absent")?,
             started_at: state.started_at.context("owned init StartedAt absent")?.to_string(),
             retained_capabilities,
+            retained_mask,
         };
         binding
             .verify(docker)
@@ -371,8 +397,7 @@ impl Binding {
             || labels.get(OWNER) != Some(&self.owner)
             || labels.get(LEASE) != Some(&self.lease)
             || host.privileged == Some(true)
-            || capability_set(host.cap_drop.as_deref().unwrap_or_default()) != BTreeSet::from(["ALL".to_owned()])
-            || capability_set(host.cap_add.as_deref().unwrap_or_default()) != self.retained_capabilities
+            || !capability_profile_holds(host, &self.retained_capabilities)
         {
             return Err(Refusal::NativeBindingChanged);
         }
@@ -556,8 +581,7 @@ impl Observer {
             || host.memory_swap != Some(OBSERVER_MEMORY)
             || host.pids_limit != Some(OBSERVER_PIDS)
             || host.privileged == Some(true)
-            || host.cap_drop.as_ref() != Some(&vec!["ALL".to_owned()])
-            || host.cap_add.as_ref().is_some_and(|caps| !caps.is_empty())
+            || !capability_profile_holds(host, &BTreeSet::new())
             || found.mounts.as_ref().is_some_and(|mounts| !mounts.is_empty())
         {
             return Err(Refusal::ObserverChanged);
@@ -679,7 +703,7 @@ impl Observer {
                 code: Failure::OutputInvalid,
             };
         };
-        if !valid_output(&envelope, &request.marker) {
+        if !valid_output(&envelope, &request.marker, self.binding.retained_mask) {
             return Response::Failed {
                 request_id: id.into(),
                 code: Failure::OutputInvalid,
@@ -688,7 +712,7 @@ impl Observer {
         Response::Observed {
             request_id: id.into(),
             native: envelope.native,
-            proof: envelope.proof,
+            proof: Box::new(envelope.proof),
             observer_container: container.into(),
             observer_absent: true,
         }
@@ -700,40 +724,53 @@ impl Observer {
             return Ok(());
         };
         let found = match self.docker.inspect_container(container, None).await {
-            Ok(found) => found,
+            Ok(found) => Some(found),
             Err(error) if is_missing_container(&error, container) => {
                 *active = None;
                 return Ok(());
             }
+            Err(error) if is_removal_in_progress(&error) => None,
             Err(error) => return Err(error.into()),
         };
-        ensure!(
-            found.id.as_deref() == Some(container.as_str())
-                && found
-                    .config
-                    .as_ref()
-                    .and_then(|config| config.labels.as_ref())
-                    .is_some_and(|labels| labels.get(OBSERVER_OWNER) == Some(&self.fixture_owner)
-                        && labels.get("sandbox.test.observer/workload") == Some(&self.binding.container)
-                        && labels.get("sandbox.test.observer/lease") == Some(&self.binding.lease)),
-            "observer teardown ownership changed"
-        );
-        self.docker
-            .remove_container(
-                container,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
-            .await?;
-        ensure!(
-            absent(&self.docker, container).await?,
-            "observer exact absence unconfirmed"
-        );
+        if let Some(found) = found {
+            ensure!(
+                found.id.as_deref() == Some(container.as_str())
+                    && found
+                        .config
+                        .as_ref()
+                        .and_then(|config| config.labels.as_ref())
+                        .is_some_and(|labels| labels.get(OBSERVER_OWNER) == Some(&self.fixture_owner)
+                            && labels.get("sandbox.test.observer/workload") == Some(&self.binding.container)
+                            && labels.get("sandbox.test.observer/lease") == Some(&self.binding.lease)),
+                "observer teardown ownership changed"
+            );
+            match self
+                .docker
+                .remove_container(
+                    container,
+                    Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
+                )
+                .await
+            {
+                Ok(()) => {}
+                Err(error) if is_missing_container(&error, container) || is_removal_in_progress(&error) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !absent(&self.docker, container).await? {
+            ensure!(
+                tokio::time::Instant::now() < deadline,
+                "observer exact absence unconfirmed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         *active = None;
         Ok(())
     }
 }
 
-fn valid_output(envelope: &Envelope, marker: &str) -> bool {
+fn valid_output(envelope: &Envelope, marker: &str, retained_mask: u64) -> bool {
     let native = &envelope.native;
     native.records.len() <= 2
         && native.members.len() <= 4096
@@ -761,12 +798,23 @@ fn valid_output(envelope: &Envelope, marker: &str) -> bool {
         && envelope.proof.init.pid == 1
         && envelope.proof.uid == 0
         && envelope.proof.ptrace
+        && envelope
+            .proof
+            .probe_cap_eff
+            .parse::<u64>()
+            .ok()
+            .zip(envelope.proof.observer_init_cap_eff.parse::<u64>().ok())
+            .is_some_and(|(probe, observer_init)| {
+                probe_capability_masks_hold(probe, observer_init, envelope.proof.cap_last_cap)
+            })
+        && envelope.proof.init_cap_eff.parse::<u64>().ok() == Some(retained_mask)
 }
 
 pub async fn absent(docker: &Docker, container: &str) -> anyhow::Result<bool> {
     ensure!(canonical(container), "native absence needs canonical identity");
     match docker.inspect_container(container, None).await {
         Err(error) if is_missing_container(&error, container) => Ok(true),
+        Err(error) if is_removal_in_progress(&error) => Ok(false),
         Ok(found) if found.id.as_deref() == Some(container) => Ok(false),
         _ => anyhow::bail!("exact native absence remains unknown"),
     }
