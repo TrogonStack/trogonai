@@ -1,7 +1,6 @@
 use std::time::Duration;
 
-use super::{CpuUse, check};
-use crate::constants::{READY_CEILING, READY_TIMEOUT};
+use super::{CpuUse, READY_CEILING, READY_TIMEOUT, check};
 
 const MOMENT: Duration = Duration::from_millis(1);
 
@@ -12,51 +11,45 @@ fn a_sleeping_proxy_has_the_ready_timeout() {
 }
 
 #[test]
+fn missing_scheduler_evidence_falls_back_to_the_wall_timeout() {
+    // A process the kernel cannot report on (gone, or no /proc) has no evidence to excuse its start.
+    let missing = CpuUse::of(u32::MAX);
+    assert_eq!(missing, CpuUse::default());
+    assert!(check(READY_TIMEOUT - MOMENT, move || missing).is_ok());
+    assert!(check(READY_TIMEOUT, move || missing).is_err());
+}
+
+#[test]
 fn time_spent_waiting_for_a_cpu_is_not_charged() {
     let waited = Duration::from_secs(7);
-    let cpu = || CpuUse {
-        waited,
-        ..CpuUse::default()
-    };
+    let cpu = || CpuUse::new(Duration::ZERO, waited, false);
     assert!(check(READY_TIMEOUT + waited - MOMENT, cpu).is_ok());
     assert!(check(READY_TIMEOUT + waited, cpu).is_err());
 }
 
 #[test]
 fn a_wait_the_kernel_has_not_counted_yet_is_not_charged() {
-    let cpu = || CpuUse {
-        runnable: true,
-        ..CpuUse::default()
-    };
+    let cpu = || CpuUse::new(Duration::ZERO, Duration::ZERO, true);
     assert!(check(READY_TIMEOUT * 2, cpu).is_ok());
 }
 
 #[test]
 fn a_proxy_that_spins_fails_once_it_has_run_for_the_ready_timeout() {
-    let spinning = |ran| {
-        move || CpuUse {
-            ran,
-            runnable: true,
-            ..CpuUse::default()
-        }
-    };
+    let spinning = |ran| move || CpuUse::new(ran, Duration::ZERO, true);
     assert!(check(READY_TIMEOUT, spinning(READY_TIMEOUT - MOMENT)).is_ok());
     assert!(check(READY_TIMEOUT, spinning(READY_TIMEOUT)).is_err());
 }
 
 #[test]
 fn a_proxy_that_only_waits_for_a_cpu_still_fails_at_the_ceiling() {
-    let cpu = || CpuUse {
-        runnable: true,
-        ..CpuUse::default()
-    };
+    let cpu = || CpuUse::new(Duration::ZERO, Duration::ZERO, true);
     assert!(check(READY_CEILING - MOMENT, cpu).is_ok());
     assert!(check(READY_CEILING, cpu).is_err());
 }
 
 #[test]
 fn a_thread_is_read_from_its_schedstat_and_stat_lines() {
-    let thread = |ran, waited, runnable| CpuUse { ran, waited, runnable };
+    let thread = |ran, waited, runnable| CpuUse::new(ran, waited, runnable);
     let schedstat = "160000000 9800000000 42\n";
     assert_eq!(
         CpuUse::parse(schedstat, "7 (a) R (b) R 1 7"),
