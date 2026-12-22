@@ -65,13 +65,16 @@ fn lease_request(lease: &LeaseId, isolation: Isolation) -> anyhow::Result<LeaseR
     lease_request_with(lease.as_str(), spec).map_err(|error| anyhow::anyhow!("{error}"))
 }
 
-/// A privileged container the product never creates, registered as the lease so the refusal path sees it.
-async fn privileged_grant(
+/// A container the product never creates, registered as the lease so the refusal path sees it.
+/// `privileged` gives every capability through the privileged flag; otherwise `cap_add` names them.
+async fn control_grant(
     provider: &DockerWorkerProvider,
     docker: &Docker,
     worker: &str,
     lease: &LeaseId,
     request: &LeaseRequest,
+    privileged: bool,
+    cap_add: Option<Vec<String>>,
 ) -> anyhow::Result<ProviderLease> {
     let mount = provider
         .prepare_runtime_mount(NODE_IMAGE)
@@ -96,7 +99,8 @@ async fn privileged_grant(
                 host_config: Some(bollard::models::HostConfig {
                     init: Some(true),
                     auto_remove: Some(true),
-                    privileged: Some(true),
+                    privileged: privileged.then_some(true),
+                    cap_add,
                     network_mode: Some("none".into()),
                     binds: Some(vec![mount.binding()]),
                     ..Default::default()
@@ -161,16 +165,9 @@ impl Fixture {
         let mut inner = LocalDockerProvider::with_default_engine(NODE_IMAGE.into())?
             .with_owner(worker.clone())
             .with_hardening(ContainerHardening::secure());
-        if matches!(isolation, Isolation::All | Isolation::Admin) {
+        if matches!(isolation, Isolation::Admin) {
             let mut hardening = inner.hardening().clone();
-            hardening.retained_capabilities.push(
-                if matches!(isolation, Isolation::All) {
-                    "ALL"
-                } else {
-                    "SYS_ADMIN"
-                }
-                .into(),
-            );
+            hardening.retained_capabilities.push("SYS_ADMIN".into());
             inner = inner.with_hardening(hardening);
         }
         let runtime = command_runtime::CommandRuntime::load(Path::new(&artifact), worker.clone())?;
@@ -206,10 +203,25 @@ impl Fixture {
         let verifier =
             DispatchVerifier::new(EnforcementMode::Require).with_key(signer.key_id(), &signer.public_key_b64())?;
         let allocation: anyhow::Result<ProviderLease> = async {
-            let grant = if matches!(isolation, Isolation::Privileged) {
-                privileged_grant(&provider, &docker, &worker, &lease, &request).await?
-            } else {
-                provider.lease(&request, &lease).await?
+            let grant = match isolation {
+                Isolation::Privileged => {
+                    control_grant(&provider, &docker, &worker, &lease, &request, true, None).await?
+                }
+                // Podman refuses a container that both adds and drops all capabilities, so the
+                // all-capabilities control adds `ALL` without the product's drop.
+                Isolation::All => {
+                    control_grant(
+                        &provider,
+                        &docker,
+                        &worker,
+                        &lease,
+                        &request,
+                        false,
+                        Some(vec!["ALL".into()]),
+                    )
+                    .await?
+                }
+                _ => provider.lease(&request, &lease).await?,
             };
             eprintln!("native boundary allocation: owned_container_id={}", grant.sandbox_id);
             provider

@@ -33,9 +33,40 @@ fn incompatible_capability(capability: &str) -> bool {
     )
 }
 
+/// Whether a container's isolation supports a cancellable launch, judged from what its processes can
+/// actually hold. The bounding mask is the ceiling for every process in the container — no exec, file
+/// capability or uid transition can add to it — so a mask outside the worker's retained set there
+/// covers every process, and the other masks cover the reporting process itself.
+fn strong_isolation_holds(capabilities: &sandbox_command_supervisor::ProcessCapabilities) -> bool {
+    (capabilities.effective | capabilities.permitted | capabilities.bounding | capabilities.ambient)
+        & !super::constants::STRONG_LAUNCH_CAPABILITIES
+        == 0
+}
+
+/// What the supervisor's capability report says about a container's isolation for a strong launch.
+enum StrongIsolation {
+    /// Every capability mask stayed inside the worker's retained set.
+    Holds,
+    /// The container's processes can hold capabilities outside it.
+    Incompatible,
+}
+
+/// Reads the supervisor's capability report. A report that is missing, malformed or carries unknown
+/// fields is a custody error, never a launch: an unproven container cannot support a cancellable
+/// launch.
+fn strong_isolation_evidence(stdout: &[u8]) -> Result<StrongIsolation, LeaseError> {
+    let capabilities: sandbox_command_supervisor::ProcessCapabilities =
+        serde_json::from_slice(stdout.trim_ascii()).map_err(|_| custody_error())?;
+    Ok(if strong_isolation_holds(&capabilities) {
+        StrongIsolation::Holds
+    } else {
+        StrongIsolation::Incompatible
+    })
+}
+
 fn incompatible_isolation() -> LeaseError {
     invalid(
-        "command launch cancellation requires explicit drop-all capabilities and excludes privileged, ptrace or administration capabilities",
+        "command launch cancellation requires a container whose processes can hold no capability beyond the worker's retained set, and excludes privileged, ptrace or administration capabilities",
     )
 }
 
@@ -254,9 +285,11 @@ impl DockerWorkerProvider {
                 return Err(custody_error());
             }
             let host = inspected.host_config.as_ref().ok_or_else(custody_error)?;
-            let drops_all = host.cap_drop.as_ref().is_some_and(|capabilities| capabilities.iter().any(|capability|
-                matches!(capability.trim().to_ascii_uppercase().as_str(), "ALL" | "CAP_ALL")));
-            if !drops_all || host.privileged == Some(true) || host.cap_add.as_ref().is_some_and(|capabilities|
+            // Privileged containers and explicitly added privileged capabilities are refused from the
+            // engine's own report. A drop of every capability is not: Podman reports `CapDrop: ALL` as
+            // the list of capabilities it expanded the drop to, so the launch is judged below by what
+            // the container's processes can actually hold.
+            if host.privileged == Some(true) || host.cap_add.as_ref().is_some_and(|capabilities|
                 capabilities.iter().any(|capability| incompatible_capability(capability))) {
                 return Ok(NativeCommandSupport::IncompatibleIsolation);
             }
@@ -277,7 +310,23 @@ impl DockerWorkerProvider {
                 if version == sandbox_command_supervisor::protocol::VERSION) {
                 return Err(custody_error());
             }
-            Ok(NativeCommandSupport::Ready(mount))
+            // The supervisor reports the container's capability state from inside it, the same way on
+            // every engine. Evidence that is missing or wider than expected is a custody error, never
+            // a launch: an unproven container cannot support a cancellable launch.
+            let output = Self::exec_collect_capped(
+                &self.docker, &owner.container_id, vec![mount.executable(), "--capabilities".into()],
+                None, &BTreeMap::new(), ExecStdin::None,
+                request.run_as_user.as_ref().map(|user| user.as_str()),
+                None, None, OutputRetention::Buffer, Some(256), None,
+                &trogon_sandbox_protocol::RedactionSet::default(),
+            ).await.map_err(|_| custody_error())?;
+            if output.exit_code != 0 || !output.stderr.is_empty() || output.truncated.is_truncated() {
+                return Err(custody_error());
+            }
+            match strong_isolation_evidence(output.stdout.trim_ascii())? {
+                StrongIsolation::Holds => Ok(NativeCommandSupport::Ready(mount)),
+                StrongIsolation::Incompatible => Ok(NativeCommandSupport::IncompatibleIsolation),
+            }
         }).await.map_err(|_| custody_error())?
     }
 
@@ -794,3 +843,6 @@ impl DockerWorkerProvider {
         self.start_controlled(&request, owner, &key, mount).await
     }
 }
+
+#[cfg(test)]
+mod tests;
