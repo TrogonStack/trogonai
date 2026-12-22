@@ -133,8 +133,9 @@ pub(crate) fn pinned_identity(pid: u32, start_time: u64) -> i32 {
 /// `--retire-family <signal> <marker> [pid:start ...]`: retires the exact family — the pinned tokens, every
 /// process carrying the exact `<marker>` environment entry, and every descendant of those — with SIGSTOP
 /// freeze rounds and SIGKILL passes until none remains. Prints each survivor as `PID START` on stdout, and
-/// exits 0 when at least one process was signaled, 1 when nothing matched, and 3 when a live member could
-/// not be signaled or the census did not converge.
+/// exits 0 when the census converged over a pinned family or signaled at least one process (so a family the
+/// guest already killed still proves absence), 1 only when nothing was pinned and nothing matched, and 3
+/// when a live member could not be signaled or the census did not converge.
 pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32 {
     if hide_report().is_err() || signal != libc::SIGKILL {
         return 64;
@@ -255,7 +256,10 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
         resume(&stopped);
         return finish(3, &alive);
     }
-    finish(if found { 0 } else { 1 }, &[])
+    // A converged census that covered a pinned family proves absence even when the guest, not this scan,
+    // killed every member: only a census with nothing pinned and nothing matched reports `1` (nothing
+    // matched).
+    finish(if found || !tokens.is_empty() { 0 } else { 1 }, &[])
 }
 
 fn resume(stopped: &[Token]) {

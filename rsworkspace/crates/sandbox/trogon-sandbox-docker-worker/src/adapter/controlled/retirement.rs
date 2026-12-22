@@ -117,7 +117,6 @@ impl DockerWorkerProvider {
             == PinnedIdentity::Alive;
         // The report can keep arriving while the census runs: a new adopted member or an overflow observed
         // during the scan makes this pass stale, so the pins are re-read and the census repeated.
-        let mut converged_once = false;
         for _ in 0..3 {
             let tokens = {
                 let executions = self.executions.lock().await;
@@ -133,11 +132,9 @@ impl DockerWorkerProvider {
                 .sealed_retirement_scan(&container_id, &mount, execution_id, &tokens)
                 .await
             {
-                // The sealed census converged: it signaled the family and no member survived.
-                SignalScan::Signaled { survivors } if survivors.is_empty() => converged_once = true,
-                // After a converged census the family is already retired: a re-scan that finds nothing
-                // alive confirms the newly pinned members are dead instead of wedging the settlement.
-                SignalScan::Nothing if converged_once => converged_once = true,
+                // The sealed census converged over the pinned family with no survivor — whether this scan
+                // signaled it or the guest already killed it.
+                SignalScan::Signaled { survivors } if survivors.is_empty() => {}
                 _ => return DestroyedCustody::Intact,
             }
             // The collector may still be draining buffered family frames from the dead supervisor's

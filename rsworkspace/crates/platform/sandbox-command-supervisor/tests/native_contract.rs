@@ -540,6 +540,27 @@ fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows
     );
     sentinel.kill().unwrap();
     sentinel.wait().unwrap();
+
+    // A family the guest already killed still proves absence: a converged census over a pinned token
+    // with nothing left alive exits 0 with no survivors, instead of reporting nothing matched.
+    let mut gone = Process::new("/bin/sleep").arg("30").spawn().unwrap();
+    let gone_pid = gone.id();
+    let gone_start = start_of(gone_pid);
+    gone.kill().unwrap();
+    gone.wait().unwrap();
+    let retired_gone = run(&[
+        "--retire-family",
+        "9",
+        "TROGON_RETIRE_TEST=never-present",
+        &format!("{gone_pid}:{gone_start}"),
+    ]);
+    assert_eq!(
+        retired_gone.status.code(),
+        Some(0),
+        "already-killed family: {:?}",
+        String::from_utf8_lossy(&retired_gone.stderr)
+    );
+    assert!(retired_gone.stdout.is_empty());
 }
 
 #[test]
