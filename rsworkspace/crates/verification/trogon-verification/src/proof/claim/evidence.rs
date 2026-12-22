@@ -1,6 +1,17 @@
 use super::*;
 
 impl Proofs {
+    pub(crate) fn restrict(&self, blocked: &mut BTreeSet<String>, held: impl Fn(&str) -> bool) {
+        for (id, claim) in &self.claims {
+            if held(id) {
+                blocked.insert(claim.proposal.manifest.clone());
+                if let Some(decision) = &claim.accepted {
+                    blocked.insert(decision.decision.clone());
+                }
+            }
+        }
+    }
+
     /// Manifest of the head revision, including an unreviewed successor.
     pub fn manifest(&self, claim: &str) -> Option<&str> {
         self.claims.get(claim).map(|c| c.proposal.manifest.as_str())

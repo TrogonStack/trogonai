@@ -7,12 +7,13 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from("../../../../proto");
-    let inputs =
-        ["common", "proof", "lifecycle"].map(|name| root.join(format!("trogonai/verification/v1alpha1/{name}.proto")));
+    let inputs = ["common", "proof", "lifecycle", "journal"]
+        .map(|name| root.join(format!("trogonai/verification/v1alpha1/{name}.proto")));
     for input in &inputs {
         writeln!(io::stdout().lock(), "cargo:rerun-if-changed={}", input.display())?;
     }
     prost_build::Config::new()
+        .boxed(".trogonai.verification.v1alpha1.Decision.outcome.accepted")
         .type_attribute(".", "#[derive(serde::Serialize, serde::Deserialize)]")
         .message_attribute(".", "#[serde(default, deny_unknown_fields)]")
         .enum_attribute(".", "#[serde(rename_all = \"snake_case\")]")
