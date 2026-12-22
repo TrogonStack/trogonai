@@ -59,6 +59,12 @@ Run `python3 projects/verification-platform/evidence.py run journal-lean` to che
 
 The model uses a complete newest-first list, authenticated input, natural numbers for time and budget, and one required evidence pin. It assumes other admission checks have passed. The laws describe those guards in isolation. Run the native tests separately to check the Rust implementation against JetStream.
 
+### Production decisions over Hydro orders
+
+Run `mise run --skip-tools verification:proof-orders` locally. [Hydro enumerates the client orders](../../../../hydro-verification/README.md#check-proof-funding-and-lease-races). The [Rust test](../../../../../rsworkspace/crates/verification/trogon-verification/tests/proof_orders.rs) pairs the funding and expiry orders and applies them to the platform's proof decisions. Every accepted event must replay to the same view and pending commands. Missing or repeated orders fail the run.
+
+This checks the budget, holder, timer and lease generation guards in the bounded work example. The decision tests omit the JetStream writer and provider dispatch. For an actual restart, [exercise the project journal](../../how-to/run-platform.md#check-recovery-of-proof-submissions) separately.
+
 ### Isolated broker checks
 
 Use a disposable account and fresh file-backed stream with the [journal subjects and retention settings](../coordination.md#channel-and-storage-contract). Pin the server version and capture the publish acknowledgements, stream state and matching messages. Omit `Nats-Msg-Id`. The following checks ran against NATS Server 2.14.10 with illustrative payloads.

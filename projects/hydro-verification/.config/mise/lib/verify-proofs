@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
+    echo "Hydro verification is experimental and disabled in CI." >&2
+    exit 2
+fi
+
+project="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+workspace="$(cd "$project/../.." && pwd)"
+
+# Cargo exits successfully for an empty test selection. Require both named tests.
+run_proof_test() {
+    local name="$1" directory="$2"
+    shift 2
+    env -u RUSTUP_TOOLCHAIN mise -C "$directory" exec -- cargo test --locked "$@" \
+        --test proof_orders -- --ignored --nocapture --color never --exact "$name" |
+        awk -v expected="test $name ... ok" '
+            { print }
+            $0 == expected { matches++ }
+            END { if (matches != 1) exit 1 }
+        '
+}
+
+run_proof_test enumerate_proof_orders "$project" |
+    awk '/^proof-order / { sub(/^proof-order /, ""); print; next } { print > "/dev/stderr" }' |
+    run_proof_test proof_orders "$workspace/rsworkspace" -p trogon-verification --features scheduler-target
+
+echo "Verified 36 production decision histories from six Hydro orders at each stage."

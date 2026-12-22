@@ -27,9 +27,9 @@ class HydroLauncherTests(unittest.TestCase):
             HYDRO_LAUNCH_LOG=str(self.log),
         )
 
-    def launch(self, variables, arguments=()):
+    def launch(self, variables, arguments=(), launcher=LAUNCHER):
         return subprocess.run(
-            [str(LAUNCHER), *arguments],
+            [str(launcher), *arguments],
             env={**self.environment, **variables},
             capture_output=True,
             text=True,
@@ -37,13 +37,20 @@ class HydroLauncherTests(unittest.TestCase):
         )
 
     def test_ci_refuses_before_launching_mise(self):
-        for name in ("CI", "GITHUB_ACTIONS"):
-            for value in ("true", "false"):
-                with self.subTest(name=name, value=value):
-                    result = self.launch({name: value})
-                    self.assertEqual(result.returncode, 2)
-                    self.assertIn("disabled in CI", result.stderr)
-                    self.assertFalse(self.log.exists())
+        for launcher in (LAUNCHER, LAUNCHER.with_name("verify-proofs")):
+            for name in ("CI", "GITHUB_ACTIONS"):
+                for value in ("true", "false"):
+                    with self.subTest(launcher=launcher.name, name=name, value=value):
+                        result = self.launch({name: value}, launcher=launcher)
+                        self.assertEqual(result.returncode, 2)
+                        self.assertIn("disabled in CI", result.stderr)
+                        self.assertFalse(self.log.exists())
+
+    def test_empty_proof_selection_cannot_pass(self):
+        result = self.launch({}, launcher=LAUNCHER.with_name("verify-proofs"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.log.exists())
+        self.assertNotIn("Verified", result.stdout)
 
     def test_mise_root_selects_locked_command_and_forwards_filter(self):
         result = self.launch({"MISE_PROJECT_ROOT": str(self.root)}, ["removal_stays_terminal"])
