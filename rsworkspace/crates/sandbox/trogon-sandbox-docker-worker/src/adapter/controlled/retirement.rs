@@ -28,7 +28,7 @@
 //! no more than the family the supervisor reported and the census observed.
 
 use super::*;
-use crate::adapter::constants::{MAX_FAMILY_MEMBERS, MAX_TRACKED_FAMILY};
+use crate::adapter::constants::MAX_TRACKED_FAMILY;
 
 use crate::adapter::constants::{EXECUTION_ID_ENV, SIGNAL_EXEC_USER};
 use crate::adapter::exec_outcome::{FamilyMember, SignalScan, classify_signal_scan};
@@ -179,7 +179,7 @@ impl DockerWorkerProvider {
                         pid: member.pid,
                         start_time: member.start_time,
                     };
-                    if !family.contains(&pin) && family.len() < MAX_FAMILY_MEMBERS {
+                    if !family.contains(&pin) && family.len() < MAX_TRACKED_FAMILY {
                         family.push(pin);
                     }
                 }
@@ -299,10 +299,11 @@ impl DockerWorkerProvider {
             }
         };
         // The root's slot is reserved first: MAX_TRACKED_FAMILY is the pinning bound plus exactly that
-        // slot, so the root pin can never be dropped at the bound.
+        // slot, so the root pin can never be dropped at the bound and a full report of the pinning bound
+        // still fits alongside it.
         pin(native.root_pid, native.root_start_time, MAX_TRACKED_FAMILY);
         for member in reported {
-            pin(member.pid, member.start_time, MAX_FAMILY_MEMBERS);
+            pin(member.pid, member.start_time, MAX_TRACKED_FAMILY);
         }
         state.set_family(family);
         true
