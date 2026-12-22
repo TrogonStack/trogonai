@@ -11,10 +11,10 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 
 ## Set up the CLI once
 
-Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
+Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it.
 
 ```sh
-git clone --branch yordis/feat-verification-dashboard-requirements https://github.com/TrogonStack/trogonai.git
+git clone https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
