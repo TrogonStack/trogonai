@@ -212,15 +212,8 @@ impl super::NativeAppRuntimeComposition<'_> {
             cancel: &self.cancel,
             tracer: &self.tracer,
         };
-        let options = trogonai_harness_session::log::Options::default();
         let result = writable
-            .commit_state_replacement(
-                current,
-                trogonai_harness_session::ReplacementReason::Compaction,
-                trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                &options,
-                &host,
-            )
+            .commit_state_replacement(current, &host)
             .await
             .map(|_| ())
             .map_err(|error| error.to_string());

@@ -12,9 +12,9 @@ use trogonai_harness_types::time::UnixMillis;
 
 use crate::child_store::SessionChildCapability;
 use crate::durable_state::DurableSessionState;
-use crate::event_log::{Event, HistoryTurnCommitted, ReplacementReason};
+use crate::event_log::{Event, HistoryTurnCommitted};
 use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
-use crate::log::{FailedTailDisposition, Options};
+use crate::log::Options;
 use crate::replay::CommitPosition;
 use crate::resume_view::{Capture, WriteViewError};
 use crate::writable::commit::CommitError;
@@ -165,8 +165,6 @@ impl NativeWritableSession {
         &mut self,
         event: Event,
         timestamp: UnixMillis,
-        _failed_tail: FailedTailDisposition,
-        _options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<CommitPosition, CommitError> {
         let update = event_to_session_update(event)?;
@@ -180,9 +178,6 @@ impl NativeWritableSession {
     pub async fn commit_state_replacement(
         &mut self,
         state: DurableSessionState,
-        _reason: ReplacementReason,
-        _failed_tail: FailedTailDisposition,
-        _options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<CommitPosition, CommitError> {
         let timestamp_ms = UnixMillis::from_system_time(host.clock.now())

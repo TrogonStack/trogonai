@@ -18,7 +18,7 @@ use trogonai_harness_permissions::{PermissionRule, PermissionRuleSet, SessionGra
 use trogonai_harness_session::child_store::{ManagedChildKind, ManagedName, SUBAGENT_RELATIONSHIP_INDEX_FILE};
 use trogonai_harness_session::durable_state::DurableSessionState;
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted, PreferencesChanged};
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::relationship_index::page_file_name;
@@ -253,8 +253,6 @@ impl Env {
                     turn,
                 }),
                 UnixMillis::new(at),
-                FailedTailDisposition::RetryExpectedTail,
-                &Options::default(),
                 &harness.host(),
             ))
             .expect("a turn that landed");
@@ -3675,8 +3673,6 @@ fn committed_attach_replay_ignores_later_bootstrap_preference_changes() {
             fast_mode: None,
         }),
         UnixMillis::new(2),
-        FailedTailDisposition::RetryExpectedTail,
-        &Options::default(),
         &harness.host(),
     ))
     .expect("a preference that landed");

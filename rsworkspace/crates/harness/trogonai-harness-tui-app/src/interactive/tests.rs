@@ -8728,13 +8728,7 @@ fn resume_a_paused_session_while_the_key_is_loading(runtime: &NativeAppRuntimeCo
             .unwrap()
             .as_mut()
             .expect("the runtime holds a writable session")
-            .commit_state_replacement(
-                paused,
-                trogonai_harness_session::ReplacementReason::Recovery,
-                trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                &SessionLogOptions::default(),
-                &runtime.session_host(),
-            ),
+            .commit_state_replacement(paused, &runtime.session_host()),
     )
     .expect("the paused session saves");
     block_on(AppRuntimeComposition::finish_live_session_resume(runtime)).expect("the session resumes");
@@ -14670,7 +14664,6 @@ fn native_frame_keeps_the_announced_session_while_its_writer_is_checked_out() {
         );
         ctx.writable = Arc::clone(&runtime.writable);
         assert!(Arc::ptr_eq(&ctx.writable, &runtime.writable));
-        let options = SessionLogOptions::default();
         let host = SessionHost {
             clock: &runtime.clock_handle,
             timer: runtime.timer.as_ref(),
@@ -14679,15 +14672,12 @@ fn native_frame_keeps_the_announced_session_while_its_writer_is_checked_out() {
             tracer: &runtime.tracer,
         };
         let append = || {
-            let options = &options;
             let host = &host;
             ctx.with_writable_session(move |mut writable| async move {
                 let result = writable
                     .append_event(
                         trogonai_harness_session::Event::RecoveryCheckpointCleared,
                         UnixMillis::new(0),
-                        trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                        options,
                         host,
                     )
                     .await;
