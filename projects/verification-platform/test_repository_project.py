@@ -15,7 +15,7 @@ import repository_project as project
 import repository_service as service
 
 
-class ProjectTests(unittest.TestCase):
+class RepositoryCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.root = self.home / "checkout"
@@ -53,6 +53,8 @@ class ProjectTests(unittest.TestCase):
         self.commit()
         return self.load()
 
+
+class ProjectTests(RepositoryCase):
     def test_finds_root_and_pins_tool_checkout_in_opt_in_action(self):
         project.initialize(self.root, "sample", "checks", True, github=True)
         self.assertEqual(project.locate(self.root / "verification"), (self.root, self.state))
@@ -109,7 +111,23 @@ class ProjectTests(unittest.TestCase):
         repo = self.example()
         folder = project.private(project.private(repo.session) / "submission")
         spec = repo.checks[0]
-        packet = project.encode({"schema": 1, "check": spec})
+        packet = project.encode(
+            {
+                "schema": 1,
+                "check": spec,
+                "inputs": {spec["file"]: "a" * 64, spec["control"]: "b" * 64},
+                "tools": {
+                    "adapter": "c" * 64,
+                    "inventory": "d" * 64,
+                    "runner": "e" * 64,
+                    "toolchain": "github:leanprover/lean4@4.35.0-rc4",
+                },
+                "observation": {
+                    "toolchain": "github:leanprover/lean4@4.35.0-rc4",
+                    "refuted": spec["theorems"][0],
+                },
+            }
+        )
         key = project.digest(packet)
         (project.private(folder / "evidence") / key).write_bytes(packet)
         row = {
@@ -120,7 +138,13 @@ class ProjectTests(unittest.TestCase):
             "inventory": spec["theorems"],
             "controls": [spec["control"]],
         }
-        report = {"schema": 1, "config": repo.config, "commit": repo.commit, "tree": repo.tree, "checks": [row]}
+        report = {
+            "schema": 1,
+            "config": repo.config,
+            "commit": repo.commit,
+            "tree": repo.tree,
+            "checks": [row],
+        }
         report_file = folder / "report.json"
         report_file.write_bytes(project.encode(report))
         self.assertEqual(repo.report(), report)

@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dashboard
+import repository_impact
 import repository_service as service
 from release import ROLES as SCHEDULER_ROLES
 from repository_project import (
@@ -53,7 +54,12 @@ def parse():
         action="store_true",
         help="Add a read-only GitHub Actions check pinned to this tool revision",
     )
-    command("check", "Run the committed checks without starting a journal or requesting approvals")
+    check = command("check", "Run the committed checks without starting a journal or requesting approvals")
+    check.add_argument("--affected-since", metavar="SHA", help="Run only affected checks for local feedback")
+    impact = command(
+        "impact", "Explain changes since a local full check or submission without running proofs"
+    )
+    impact.add_argument("--since", required=True, metavar="SHA", help="Full commit SHA of the local baseline")
     submit = command("submit", "Run checks and start or resume the live dashboard for this commit")
     submit.add_argument("--trust", type=Path, help="External directory with approved public files")
     submit.add_argument("--reviewer", help="Independent reviewer name (default reviewer)")
@@ -146,7 +152,8 @@ def prepare(repo, args):
         if args.trust:
             files = trust_inputs(repo, args.trust)
             require(
-                current["trusted"] and current["files"] == {name: digest(data) for name, data in files.items()},
+                current["trusted"]
+                and current["files"] == {name: digest(data) for name, data in files.items()},
                 "Trust is pinned on first submission. Use a new commit to change policy",
             )
         return
@@ -233,10 +240,11 @@ def dispatch(args):
             service.stop(state)
             return {"stage": "stopped"}
         repo = Project.load(root, state)
-        if args.action == "check":
+        if args.action in ("impact", "check"):
             require(repo.profile == "checks", "For the Scheduler use verification:prepare-dashboard --signed")
-            with tempfile.TemporaryDirectory(dir=state) as folder:
-                return {"stage": "checked", **repo.collect(Path(folder))}
+            if args.action == "impact":
+                return repository_impact.impact(repo, args.since)
+            return repository_impact.check(repo, args.affected_since)
         if args.action == "submit":
             require(args.port is None or 1024 <= args.port <= 65535, "Use an unprivileged port")
             service.check_service(repo, args.port)
@@ -304,6 +312,14 @@ def show(result, machine):
     ):
         if result.get(name) is not None:
             print(name.replace("_", " ").capitalize(), result[name])
+    if result.get("advisory"):
+        print("Advisory comparison with", result["base"])
+        for name in result["affected"]:
+            print("Affected", name, ", ".join(result["reasons"][name]))
+        for key in ("unchanged", "removed"):
+            for name in result[key]:
+                print(key.capitalize(), name)
+        print("Submission still requires a full check")
     for path in result.get("files", []):
         print("Created", path)
     if isinstance(result.get("checks"), list):
