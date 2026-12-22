@@ -1,25 +1,28 @@
-import { isDashboardPath } from './dashboard-path';
+import { isBoardPath, isDashboardPath } from './dashboard-path';
 
 const returnPath = 'trogonai.console.return-path';
 
-export function rememberDashboardPath() {
+// Hosted mode serves only Board pages and settings, so it remembers and restores Board paths alone.
+export function rememberDashboardPath(boardOnly = false) {
   const { pathname, hash } = window.location;
-  const path = pathname === '/provider-settings' || pathname === '/provider-settings/' ? hash.slice(1) : pathname;
+  const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
+  const path = settings && !boardOnly ? hash.slice(1) : pathname;
   try {
     sessionStorage.removeItem(returnPath);
-    if (isDashboardPath(path)) sessionStorage.setItem(returnPath, path);
+    if (boardOnly ? isBoardPath(path) : isDashboardPath(path)) sessionStorage.setItem(returnPath, path);
   } catch {
     // Without storage, sign-in still returns to Provider Settings.
   }
 }
 
-export function takeDashboardPath() {
+export function takeDashboardPath(boardOnly = false) {
   const { pathname, search, hash } = window.location;
-  if (pathname !== '/provider-settings' || search !== '?view=personal' || hash) return;
+  // Managed sign-in returns to the personal view; the hosted gateway returns to plain Provider Settings.
+  if (pathname !== '/provider-settings' || search !== (boardOnly ? '' : '?view=personal') || hash) return;
   try {
     const path = sessionStorage.getItem(returnPath);
     sessionStorage.removeItem(returnPath);
-    if (path && isDashboardPath(path)) return path;
+    if (path && (boardOnly ? isBoardPath(path) : isDashboardPath(path))) return path;
   } catch {
     return;
   }

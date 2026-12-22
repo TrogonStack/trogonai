@@ -72,8 +72,8 @@ function useConsoleSession(hosted: boolean) {
           return setSession('unavailable');
         const remaining = Number(ttl) * 1000 - (performance.now() - started);
         if (remaining <= 0) return setSession('expired');
-        if (!hosted && expiry === undefined) {
-          const destination = takeDashboardPath();
+        if (expiry === undefined) {
+          const destination = takeDashboardPath(hosted);
           if (destination) {
             setSession('suspended');
             // The saved value can supply a route, never the scheme or host.
@@ -200,8 +200,11 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                     action="/auth/login"
                     onSubmit={
                       hosted
-                        ? () => rememberSettingsView(window.location.search === '?view=personal')
-                        : rememberDashboardPath
+                        ? () => {
+                            rememberSettingsView(window.location.search === '?view=personal');
+                            rememberDashboardPath(true);
+                          }
+                        : () => rememberDashboardPath()
                     }
                   >
                     <Button type="submit">

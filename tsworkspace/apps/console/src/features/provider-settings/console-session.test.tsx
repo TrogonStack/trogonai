@@ -1,5 +1,5 @@
 // @vitest-environment-options { "url": "https://localhost:8444/provider-settings" }
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
@@ -296,3 +296,54 @@ it.each(['//other.test/projects', 'https://other.test', '/\\other.test', 'javasc
     expect(request).toHaveBeenCalledTimes(2);
   },
 );
+
+function openHosted(session: Response) {
+  const request = vi.fn<typeof fetch>().mockReturnValueOnce(Promise.resolve(session));
+  vi.stubGlobal('fetch', request);
+  render(
+    <ConsoleSession hosted>
+      <p>Hosted page</p>
+    </ConsoleSession>,
+  );
+  return request;
+}
+
+it('remembers a Board path on hosted sign-in and restores it once after sign-in', async () => {
+  window.history.replaceState(null, '', '/boards/brd-1/issues/ISS-1');
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe('/boards/brd-1/issues/ISS-1');
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/boards/brd-1/issues/ISS-1'),
+  );
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it('does not restore a non-Board dashboard path in hosted mode', async () => {
+  window.history.replaceState(null, '', '/provider-settings');
+  sessionStorage.setItem('trogonai.console.return-path', '/keys/backends/new');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  expect(await screen.findByText('Hosted page')).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it.each([
+  ['/provider-settings?view=personal', 'personal'],
+  ['/provider-settings', null],
+] as const)('keeps the settings view on hosted sign-in from %s', async (path, view) => {
+  window.history.replaceState(null, '', path);
+  sessionStorage.setItem('trogonai.console.return-path', '/boards/brd-1');
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.provider-settings.return-view')).toBe(view);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
