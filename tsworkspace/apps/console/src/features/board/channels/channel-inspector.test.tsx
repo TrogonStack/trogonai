@@ -1,10 +1,14 @@
 import { create } from '@bufbuild/protobuf';
-import { screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { boardInfo, fakeClient, message, renderInspector, thread, viewer } from './test-support';
+import { ChannelInspector } from './channel-inspector';
+import { boardInfo, fakeClient, message, Providers, renderInspector, thread, viewer } from './test-support';
+
+const seenKey = (actor = viewer) => `board.inspector.seen:${JSON.stringify(['brd-1', actor])}`;
 
 const summary = (threadId: string, text: string, channel = 'general') =>
   create(board.ThreadSummarySchema, { threadId, channel, messageCount: 2n, root: message(`m-${threadId}`, text) });
@@ -28,18 +32,88 @@ describe('channel list', () => {
   });
 
   it('lists channels and marks unread activity until the channel is read', async () => {
+    localStorage.setItem(seenKey(), JSON.stringify({ general: '3' }));
     const client = fakeClient();
-    renderInspector(client);
+    const { changes } = renderInspector(client, { channel: 'random', view: 'activity' });
     const general = await screen.findByRole('button', { name: /^general/ });
     expect(within(general).getByTestId('unread')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: /^random/ })).getByTestId('unread')).toBeInTheDocument();
     expect(client.getBoard).toHaveBeenCalledWith({ boardId: 'brd-1', includeActivity: true }, expect.anything());
+    expect(changes).toEqual([]);
     await userEvent.click(general);
     await waitFor(() =>
       expect(within(screen.getByRole('button', { name: /^general/ })).queryByTestId('unread')).toBeNull(),
     );
     expect(within(screen.getByRole('button', { name: /^random/ })).getByTestId('unread')).toBeInTheDocument();
-    const stored = JSON.parse(localStorage.getItem(`board.inspector.seen:${JSON.stringify(['brd-1', viewer])}`)!);
-    expect(stored).toEqual({ general: '5' });
+    expect(JSON.parse(localStorage.getItem(seenKey())!)).toEqual({ general: '5' });
+  });
+
+  it('counts existing activity as read on a first visit', async () => {
+    renderInspector(fakeClient({ getBoard: async () => boardInfo({ viewerActor: 'bob' }) }), { view: 'activity' });
+    await screen.findByRole('button', { name: /^random/ });
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(seenKey('bob'))!)).toEqual({ general: '5', random: '1' }),
+    );
+    expect(screen.queryByTestId('unread')).toBeNull();
+  });
+
+  it('retains all initial positions when storage writes fail on the selected channel', async () => {
+    const save = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Storage unavailable');
+    });
+    try {
+      renderInspector(fakeClient(), { channel: 'general' });
+      await screen.findByRole('button', { name: 'random' });
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(screen.queryByTestId('unread')).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  it.each(['board', 'viewer'])('keeps reads separate when the %s changes without unmounting', async (change) => {
+    const nextBoard = change === 'board' ? 'brd-2' : 'brd-1';
+    const nextViewer = change === 'viewer' ? 'bob' : viewer;
+    const nextKey = `board.inspector.seen:${JSON.stringify([nextBoard, nextViewer])}`;
+    localStorage.setItem(nextKey, JSON.stringify({ general: '0', random: '0' }));
+    const client = fakeClient();
+    const inspector = (boardId: string) => (
+      <Providers client={client}>
+        <ChannelInspector boardId={boardId} search={{ channel: 'general' }} onSearch={() => {}} />
+      </Providers>
+    );
+    const { rerender } = render(inspector('brd-1'));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(seenKey())!)).toEqual({ general: '5', random: '1' }));
+    client.getBoard.mockResolvedValue(
+      boardInfo({ id: nextBoard, viewerActor: nextViewer, channelActivity: { general: 6n, random: 1n } }),
+    );
+    try {
+      if (change === 'board') rerender(inspector(nextBoard));
+      else {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      }
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(nextKey)!)).toEqual({ general: '6', random: '0' }));
+      expect(screen.getByRole('button', { name: 'random' })).toHaveAttribute('aria-description', 'Unread activity');
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it('merges newer reads from another tab and never moves a read back', async () => {
+    localStorage.setItem(seenKey(), JSON.stringify({ general: '2', random: '0' }));
+    renderInspector(fakeClient(), { view: 'activity' });
+    const random = await screen.findByRole('button', { name: /^random/ });
+    expect(within(random).getByTestId('unread')).toBeInTheDocument();
+    const other = { general: '5', random: '1' };
+    localStorage.setItem(seenKey(), JSON.stringify(other));
+    window.dispatchEvent(new StorageEvent('storage', { key: seenKey(), newValue: JSON.stringify(other) }));
+    await waitFor(() => expect(screen.queryByTestId('unread')).toBeNull());
+    const older = { general: '1', random: '0' };
+    localStorage.setItem(seenKey(), JSON.stringify(older));
+    window.dispatchEvent(new StorageEvent('storage', { key: seenKey(), newValue: JSON.stringify(older) }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    expect(screen.queryByTestId('unread')).toBeNull();
   });
 
   it('shows an empty state without channels', async () => {
@@ -168,7 +242,7 @@ describe('activity', () => {
 
   it('searches activity', async () => {
     const client = fakeClient();
-    renderInspector(client, { view: 'activity' });
+    renderInspector(client, { view: 'activity', channel: 'general' });
     expect(await screen.findByText('No recent activity.')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Search activity'), 'hello');
     await userEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -297,12 +371,12 @@ describe('posting', () => {
     const { changes } = renderInspector(client, { channel: 'general' });
     const form = within(await screen.findByRole('form', { name: 'New message' }));
     await userEvent.click(form.getByLabelText('Create as task'));
-    await userEvent.type(form.getByLabelText('Message'), 'Deploy');
+    await userEvent.type(form.getByLabelText('Task description'), 'Deploy');
     await userEvent.type(form.getByLabelText('Task dependencies'), 'tsk_01arz3ndektsv4rrffq69g5fav');
-    await userEvent.click(form.getByText('Post message'));
+    await userEvent.click(form.getByRole('button', { name: 'Create task' }));
     expect(await form.findByRole('alert')).toHaveTextContent('Permission denied');
     expect(form.getByLabelText('Create as task')).toBeChecked();
-    expect(form.getByLabelText('Message')).toHaveValue('Deploy');
+    expect(form.getByLabelText('Task description')).toHaveValue('Deploy');
     expect(form.getByLabelText('Task dependencies')).toHaveValue('tsk_01arz3ndektsv4rrffq69g5fav');
     expect(form.getByLabelText('Channel')).toHaveValue('general');
     expect(changes).toHaveLength(0);
@@ -340,7 +414,7 @@ describe('posting', () => {
     renderInspector(fakeClient({ writeMessage }), { channel: 'general' });
     const form = await screen.findByRole('form', { name: 'New message' });
     await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('Enter a message.');
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Enter a channel and message.');
     await userEvent.type(within(form).getByLabelText('Message'), 'x');
     await userEvent.type(within(form).getByLabelText('Post labels'), 'broken');
     await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
@@ -371,13 +445,13 @@ describe('posting', () => {
     await userEvent.click(within(form).getByLabelText('Create as task'));
     const needs = within(form).getByLabelText('Task dependencies');
     await userEvent.type(needs, 'invalid');
-    await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('task ID');
     expect(changeTask).not.toHaveBeenCalled();
     await userEvent.clear(needs);
     await userEvent.type(needs, '01arz3ndektsv4rrffq69g5fav #tsk_01arz3ndektsv4rrffq69g5fav');
     await userEvent.type(within(form).getByLabelText('Assign task to'), 'bob');
-    await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
     await waitFor(() => expect(changeTask).toHaveBeenCalledTimes(1));
     expect(changeTask.mock.calls[0]![0]).toMatchObject({
       boardId: 'brd-1',
@@ -395,8 +469,8 @@ describe('posting', () => {
     const form = await screen.findByRole('form', { name: 'New message' });
     await userEvent.type(within(form).getByLabelText('Message'), 'Later');
     await userEvent.selectOptions(within(form).getByLabelText('Post delivery'), 'once');
-    await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
-    expect(await within(form).findByRole('alert')).toHaveTextContent('Choose when to send.');
+    await userEvent.click(within(form).getByRole('button', { name: 'Schedule message' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Choose a future send time.');
     const at = new Date(Date.now() + 3_600_000);
     const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     await userEvent.type(within(form).getByLabelText('Send at'), local);
@@ -405,7 +479,7 @@ describe('posting', () => {
     await userEvent.type(within(form).getByLabelText('Repeat every (minutes)'), '30');
     await userEvent.clear(within(form).getByLabelText('Total deliveries'));
     await userEvent.type(within(form).getByLabelText('Total deliveries'), '3');
-    await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Schedule message' }));
     await waitFor(() => expect(createSchedule).toHaveBeenCalledTimes(1));
     const request = createSchedule.mock.calls[0]![0] as board.CreateScheduleRequest;
     expect(request.spec).toMatchObject({
@@ -423,6 +497,7 @@ describe('schedules', () => {
     create(board.ScheduleSchema, {
       id,
       state,
+      channel: 'general',
       delivered: 1n,
       dueAtMs: 4_000_000_000_000n,
       spec: {
@@ -462,7 +537,8 @@ describe('schedules', () => {
     renderInspector(fakeClient({ listSchedules }));
     const panel = within(await screen.findByRole('region', { name: 'Scheduled messages' }));
     expect(await panel.findByText('Pending')).toBeVisible();
-    expect(panel.getByText(/#general.*every 60 min.*1 of 4 delivered/)).toBeVisible();
+    expect(panel.getByText('New thread in general')).toBeVisible();
+    expect(panel.getByText('Every 60 minutes, 4 deliveries total')).toBeVisible();
     expect(panel.getByRole('button', { name: 'Cancel schedule Stand-up' })).toBeEnabled();
     await userEvent.click(panel.getByText('Refresh schedules'));
     expect(await panel.findByText('Access revoked')).toBeVisible();
@@ -504,14 +580,14 @@ it('retries task creation with the original draft and separates a saved task fro
   const form = within(await screen.findByRole('form', { name: 'New message' }));
   await userEvent.click(form.getByLabelText('Create as task'));
   expect(form.queryByLabelText('Post delivery')).not.toBeInTheDocument();
-  await userEvent.type(form.getByLabelText('Message'), 'Deploy');
+  await userEvent.type(form.getByLabelText('Task description'), 'Deploy');
   await userEvent.type(form.getByLabelText('Assign task to'), 'bob');
   await userEvent.type(form.getByLabelText('Post labels'), 'priority=high');
-  await userEvent.click(form.getByText('Post message'));
+  await userEvent.click(form.getByRole('button', { name: 'Create task' }));
   expect(await form.findByRole('alert')).toHaveTextContent('No acknowledgement');
   expect(form.getByLabelText('Assign task to')).toHaveValue('bob');
-  expect(form.getByLabelText('Message')).toHaveValue('Deploy');
-  await userEvent.click(form.getByText('Post message'));
+  expect(form.getByLabelText('Task description')).toHaveValue('Deploy');
+  await userEvent.click(form.getByRole('button', { name: 'Create task' }));
   expect(await screen.findByText('Could not load the thread')).toBeVisible();
   expect(screen.getByText('Task created.')).toBeVisible();
   expect(changes.at(-1)).toMatchObject({ thread: 'created' });
@@ -519,6 +595,7 @@ it('retries task creation with the original draft and separates a saved task fro
   expect(first.idempotencyKey).toBeTruthy();
   expect(first.action.value.post.labels).toEqual({ priority: 'high' });
   expect(changeTask.mock.calls[1]![0]).toEqual(first);
+  expect(form.getByLabelText('Create as task')).not.toBeChecked();
   expect(form.getByLabelText('Message')).toHaveValue('');
   expect(form.getByLabelText('Post labels')).toHaveValue('');
 });
@@ -532,7 +609,7 @@ it('schedules a single channel post with labels instead of writing immediately',
   await userEvent.selectOptions(screen.getByLabelText('Post delivery'), 'once');
   const local = '2099-02-03T12:00';
   await userEvent.type(screen.getByLabelText('Send at'), local);
-  await userEvent.click(screen.getByText('Post message'));
+  await userEvent.click(screen.getByRole('button', { name: 'Schedule message' }));
   expect(await screen.findByText('Message scheduled.')).toBeVisible();
   const spec = createSchedule.mock.calls[0]![0].spec;
   expect(spec).toMatchObject({
@@ -591,16 +668,19 @@ it('restores a scoped activity search, refreshes matching history and leaves the
   expect(reply).toHaveValue('Draft');
 });
 
-it('remembers a read channel on return while a different viewer still sees unread activity', async () => {
+it('remembers a read channel on return while a different viewer keeps their own reads', async () => {
+  localStorage.setItem(seenKey(), JSON.stringify({ general: '0', random: '0' }));
+  localStorage.setItem(seenKey('bob'), JSON.stringify({ general: '0', random: '0' }));
   const client = fakeClient();
   const first = renderInspector(client, { channel: 'general' });
   await screen.findByText('Ops board');
   await waitFor(() => expect(screen.getByText('general')).not.toHaveAttribute('aria-description'));
   first.unmount();
-  const next = renderInspector(client);
+  const next = renderInspector(client, { view: 'activity' });
   await screen.findByText('Ops board');
-  await waitFor(() => expect(screen.getByText('general')).not.toHaveAttribute('aria-description'));
+  expect(screen.getByText('general')).not.toHaveAttribute('aria-description');
+  expect(screen.getByText('random')).toHaveAttribute('aria-description', 'Unread activity');
   next.unmount();
-  renderInspector(fakeClient({ getBoard: async () => boardInfo({ viewerActor: 'bob' }) }));
+  renderInspector(fakeClient({ getBoard: async () => boardInfo({ viewerActor: 'bob' }) }), { view: 'activity' });
   expect(await screen.findByText('general')).toHaveAttribute('aria-description', 'Unread activity');
 });

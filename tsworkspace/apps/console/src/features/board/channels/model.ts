@@ -73,7 +73,9 @@ export function labelMap(text: string): Record<string, string> {
   for (const line of labelLines(text)) {
     const at = line.indexOf('=');
     if (at < 1 || at === line.length - 1) throw new Error('Enter labels as key=value, one per line.');
-    labels[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+    const key = line.slice(0, at).trim();
+    if (Object.hasOwn(labels, key)) throw new Error('A label key can only appear once.');
+    labels[key] = line.slice(at + 1).trim();
   }
   return labels;
 }
@@ -120,7 +122,18 @@ export function isRejection(option: board.TaskPermissionOption): boolean {
 }
 
 export function hasLiveLease(task: board.Task | undefined, now = Date.now()): boolean {
-  return Boolean(task?.lease && task.lease.epoch > 0n && Number(task.lease.expiresAtMs) > now);
+  return task?.state === 'claimed' && Number(task.lease?.expiresAtMs ?? 0) > now;
+}
+
+// A run reference becomes a link only when it is an HTTPS URL without credentials; anything else stays text.
+export function runReference(value: string): { href: string } | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  return url.protocol === 'https:' && !url.username && !url.password ? { href: url.href } : undefined;
 }
 
 export function pendingPermission(task: board.Task | undefined, now = Date.now()): board.TaskPermission | undefined {
@@ -154,20 +167,11 @@ export const taskStatusActions: Record<
   cancel: { button: 'Cancel task', confirm: 'Confirm cancellation', saved: 'Task canceled.' },
 };
 
-export function leaseHeldBy(task: board.Task | undefined, viewer: string, now = Date.now()): boolean {
-  return Boolean(task?.lease && task.lease.holder === viewer && Number(task.lease.expiresAtMs) > now);
-}
-
-export function taskStatusAllowed(
-  kind: TaskStatusKind,
-  thread: board.Thread,
-  viewer: string,
-  now = Date.now(),
-): boolean {
+// `heldHere` is whether this tab holds the task's lease; see `leaseHeldHere`.
+export function taskStatusAllowed(kind: TaskStatusKind, thread: board.Thread, heldHere: boolean): boolean {
   const task = thread.task;
   const access = thread.taskAccess;
   if (!task || !access) return false;
-  const heldHere = leaseHeldBy(task, viewer, now);
   switch (kind) {
     case 'complete':
       return access.canComplete && heldHere;
@@ -191,27 +195,44 @@ export function unreadKey(boardId: string, viewer: string): string {
   return `board.inspector.seen:${JSON.stringify([boardId, viewer])}`;
 }
 
-export function readPositions(key: string): Record<string, string> {
+// The read positions another visit saved, or undefined when there are none yet.
+export function readPositions(key: string): Record<string, string> | undefined {
   try {
     const saved = localStorage.getItem(key);
-    const parsed: unknown = saved === null ? {} : JSON.parse(saved);
-    if (!parsed || typeof parsed !== 'object') return {};
+    if (saved === null) return undefined;
+    const parsed: unknown = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object') return undefined;
     return Object.fromEntries(
       Object.entries(parsed).filter(
         (entry): entry is [string, string] => typeof entry[1] === 'string' && positionPattern.test(entry[1]),
       ),
     );
   } catch {
-    return {};
+    return undefined;
   }
 }
 
-export function savePositions(key: string, positions: Record<string, string>): void {
+// Keeps whichever position is newer for each channel, so tabs never move each other's reads back.
+export function mergePositions(
+  positions: Record<string, string>,
+  other: Record<string, string> | undefined,
+): Record<string, string> {
+  const merged = { ...positions };
+  for (const [channel, position] of Object.entries(other ?? {})) {
+    if (isNewer(position, merged[channel])) merged[channel] = position;
+  }
+  return merged;
+}
+
+// Saves the positions merged with any newer ones another tab stored, and returns what was saved.
+export function savePositions(key: string, positions: Record<string, string>): Record<string, string> {
+  const merged = mergePositions(positions, readPositions(key));
   try {
-    localStorage.setItem(key, JSON.stringify(positions));
+    localStorage.setItem(key, JSON.stringify(merged));
   } catch {
     // Unread dots are a convenience.
   }
+  return merged;
 }
 
 export function isNewer(position: bigint | string | undefined, seen: string | undefined): boolean {

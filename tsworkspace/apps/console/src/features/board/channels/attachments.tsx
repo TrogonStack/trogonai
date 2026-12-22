@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 
 import { boardRestPath, useBoardRest } from '../rest';
 import { failure, useNotify } from './notice';
+import { usePageHidden } from './page-lifecycle';
 
 // Board accepts attachments from 1 byte to 4 MB, and at most 10 on one message.
 export const attachmentLimit = 4 * 1024 * 1024;
@@ -29,6 +30,8 @@ export interface ComposerFiles {
   // Uploads every file not uploaded yet, one at a time, and returns the IDs in order. A retry after a
   // failed write reuses the IDs that already uploaded, so a lost receipt never uploads a file twice.
   upload: () => Promise<string[]>;
+  // The IDs of the files already uploaded, or `undefined` while any file still needs an upload.
+  uploadedIds: () => string[] | undefined;
 }
 
 export function useComposerFiles(boardId: string): ComposerFiles {
@@ -84,6 +87,10 @@ export function useComposerFiles(boardId: string): ComposerFiles {
         ids.push(id);
       }
       return ids;
+    },
+    uploadedIds: () => {
+      const ids = current.current.map((file) => uploaded.current.get(file));
+      return ids.every((id) => id !== undefined) ? ids : undefined;
     },
   };
 }
@@ -162,8 +169,11 @@ async function attachmentBlob(
 // else is download-only, so a file never renders as a type it was not uploaded as.
 function AttachmentPreview({ boardId, file }: { boardId: string; file: board.MessageAttachment }) {
   const rest = useBoardRest();
+  const hidden = usePageHidden();
   const [url, setUrl] = useState<string>();
   useEffect(() => {
+    // A hidden page revokes its previews; a page shown again from the back/forward cache loads them again.
+    if (hidden) return;
     const controller = new AbortController();
     let created: string | undefined;
     attachmentBlob(rest, boardId, file.id, controller.signal)
@@ -178,7 +188,7 @@ function AttachmentPreview({ boardId, file }: { boardId: string; file: board.Mes
       if (created) URL.revokeObjectURL(created);
       setUrl(undefined);
     };
-  }, [rest, boardId, file.id, file.mediaType]);
+  }, [rest, boardId, file.id, file.mediaType, hidden]);
   if (!url) return null;
   return file.mediaType.startsWith('image/') ? (
     <img src={url} alt={file.name} className="max-h-64 max-w-full rounded-md" />

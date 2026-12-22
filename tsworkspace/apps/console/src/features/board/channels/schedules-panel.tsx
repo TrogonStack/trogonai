@@ -1,10 +1,8 @@
 import { board } from '@trogonai/proto';
 
-import { FaultAlert } from '@/components/fault-alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-import { formatTime } from './model';
 import { failure, useNotify } from './notice';
 import { useCancelSchedule, useSchedulesQuery } from './queries';
 
@@ -20,7 +18,8 @@ export function SchedulesPanel({ boardId }: { boardId: string }) {
   const query = useSchedulesQuery(boardId);
   const cancel = useCancelSchedule(boardId);
   const notify = useNotify();
-  const schedules = query.data?.schedules ?? [];
+  // A failed refresh shows no schedules rather than ones that may since have changed.
+  const schedules = query.error ? [] : (query.data?.schedules ?? []);
   return (
     <section aria-label="Scheduled messages" className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
@@ -29,33 +28,32 @@ export function SchedulesPanel({ boardId }: { boardId: string }) {
           Refresh schedules
         </Button>
       </div>
-      {query.error ? <FaultAlert error={query.error} title="Could not load schedules" /> : null}
-      {!query.error && !query.isPending && schedules.length === 0 ? (
-        <p className="text-muted-foreground text-[13px]">No scheduled messages.</p>
+      {!query.isPending && schedules.length === 0 ? (
+        <p className="text-muted-foreground text-[13px]">
+          {query.error ? 'Scheduled messages unavailable.' : 'No scheduled messages.'}
+        </p>
       ) : null}
       <ul className="flex flex-col gap-2">
         {schedules.map((schedule) => {
           const spec = schedule.spec;
-          const target =
-            spec?.target.case === 'threadId'
-              ? `thread ${spec.target.value}`
-              : `#${spec?.target.value ?? schedule.channel}`;
-          const open =
-            schedule.state === board.Schedule_State.PENDING || schedule.state === board.Schedule_State.DELIVERING;
+          const target = `${spec?.target.case === 'threadId' ? 'Reply in' : 'New thread in'} ${schedule.channel}`;
+          const due = Number(schedule.dueAtMs || spec?.firstAtMs);
           return (
             <li key={schedule.id} className="border-border flex flex-col gap-1 rounded-md border p-2 text-[13px]">
               <div className="flex items-center gap-2">
-                <Badge variant="outline">{stateLabel[schedule.state] ?? 'Unknown'}</Badge>
-                <span className="truncate">{spec?.content?.markdown.split('\n')[0] || 'Message'}</span>
+                <Badge variant="outline">{stateLabel[schedule.state] ?? 'Status unavailable'}</Badge>
+                <span className="truncate">{spec?.content?.markdown || 'Scheduled message'}</span>
               </div>
-              <p className="text-muted-foreground text-xs">
-                {target}
-                {schedule.dueAtMs !== undefined ? ` · next ${formatTime(schedule.dueAtMs)}` : ''}
-                {spec?.everyMs !== undefined ? ` · every ${Number(spec.everyMs) / 60_000} min` : ''}
-                {spec?.times !== undefined
-                  ? ` · ${String(schedule.delivered)} of ${spec.times} delivered`
-                  : ` · ${String(schedule.delivered)} delivered`}
-              </p>
+              <p className="text-muted-foreground text-xs">{target}</p>
+              {Number.isFinite(due) ? (
+                <p className="text-muted-foreground text-xs">{new Date(due).toLocaleString()}</p>
+              ) : null}
+              {spec?.everyMs ? (
+                <p className="text-muted-foreground text-xs">
+                  Every {Number(spec.everyMs) / 60_000} minutes
+                  {spec.times ? `, ${spec.times} deliveries total` : ', until canceled'}
+                </p>
+              ) : null}
               {spec?.content?.attachments.length ? (
                 <ul aria-label="Attachments" className="text-muted-foreground text-xs">
                   {spec.content.attachments.map((file) => (
@@ -63,7 +61,7 @@ export function SchedulesPanel({ boardId }: { boardId: string }) {
                   ))}
                 </ul>
               ) : null}
-              {open ? (
+              {schedule.state === board.Schedule_State.PENDING ? (
                 <Button
                   size="xs"
                   variant="outline"

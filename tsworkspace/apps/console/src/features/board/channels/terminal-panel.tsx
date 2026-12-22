@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 
 import { useBoardClient } from '../context';
 import { useBoardStatus } from '../status';
+import { usePageHidden } from './page-lifecycle';
 import { TerminalSession, terminalBinding } from './terminal';
 
 export function TerminalPanel({
@@ -30,7 +31,9 @@ export function TerminalPanel({
     [boardId, client, createSocket],
   );
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const binding = terminal ? terminalBinding(boardId, thread) : undefined;
+  // A page put in the back/forward cache releases its terminal, as the old Board page did.
+  const hidden = usePageHidden();
+  const binding = terminal && !hidden ? terminalBinding(boardId, thread) : undefined;
   const bindingKey = JSON.stringify(binding);
   useEffect(() => {
     session.update(bindingKey ? (JSON.parse(bindingKey) as ReturnType<typeof terminalBinding>) : undefined);

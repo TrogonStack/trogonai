@@ -1,3 +1,4 @@
+import { clone, create, equals } from '@bufbuild/protobuf';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 import { useEffect, useRef } from 'react';
@@ -5,8 +6,10 @@ import { useEffect, useRef } from 'react';
 import { useBoardClient } from '../context';
 import { boardKeys, invalidateBoardIssues } from '../query-keys';
 import { boardRestPath, useBoardRest } from '../rest';
+import type { ScheduleSpec } from './delivery';
 import { readExternalDelivery, type ExternalDelivery } from './external';
 import { activityKinds, workspaceKinds, type TaskStateFilter } from './model';
+import type { TaskAction } from './tab-state';
 
 export interface ThreadFilters {
   channel: string;
@@ -178,11 +181,56 @@ export function useChangeTask(boardId: string) {
   });
 }
 
+// Task writes for the task panel. The panel owns its write keys and refreshes, as the old page did:
+// a write is followed by a read of the thread whose success or failure the panel reports.
+export function useTaskWrites(boardId: string, threadId: string, taskId: string) {
+  const client = useBoardClient();
+  const queryClient = useQueryClient();
+  return {
+    change: (request: { idempotencyKey: string; action: TaskAction }) =>
+      client.changeTask({ boardId, taskId, ...request }),
+    refresh: async () => {
+      await queryClient.refetchQueries(
+        { queryKey: key(boardId, 'thread', threadId), exact: true },
+        { throwOnError: true },
+      );
+      void queryClient.invalidateQueries({
+        queryKey: boardKeys.slice(boardId, 'channels'),
+        predicate: (query) => query.queryKey[3] !== 'thread',
+      });
+    },
+  };
+}
+
+function matchesSchedule(stored: board.ScheduleSpec, requested: ScheduleSpec) {
+  // Board expands the submitted upload IDs into attachment descriptors on reads.
+  const spec = clone(board.ScheduleSpecSchema, stored);
+  if (spec.content?.attachments.length) {
+    spec.content.attachmentIds = spec.content.attachments.map((file) => file.id);
+    spec.content.attachments = [];
+  }
+  return equals(board.ScheduleSpecSchema, spec, create(board.ScheduleSpecSchema, requested));
+}
+
 export function useCreateSchedule(boardId: string) {
   const client = useBoardClient();
   const invalidate = useChannelsInvalidation(boardId);
   return useMutation({
-    mutationFn: (request: Parameters<typeof client.createSchedule>[0]) => client.createSchedule(request),
+    mutationFn: async (request: { boardId: string; scheduleId: string; spec: ScheduleSpec }) => {
+      const { boardId, scheduleId, spec } = request;
+      // Creating with a missing ID would register new work after the deadline. Only recover an existing match.
+      const elapsed = spec.firstAtMs <= BigInt(Date.now());
+      const schedule = elapsed
+        ? await client.getSchedule({ boardId, scheduleId })
+        : await client.createSchedule(request);
+      if (elapsed && (schedule.id !== scheduleId || !schedule.spec || !matchesSchedule(schedule.spec, spec))) {
+        throw new Error('Could not confirm the original schedule. Check Scheduled messages before trying again.');
+      }
+      if (schedule.state === board.Schedule_State.CANCELED)
+        throw new Error('Schedule was canceled. Choose a new send time.');
+      if (schedule.state === board.Schedule_State.ACCESS_REVOKED) throw new Error('Schedule access was revoked.');
+      return schedule;
+    },
     onSuccess: invalidate,
   });
 }

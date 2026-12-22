@@ -50,7 +50,7 @@ describe('composer attachments', () => {
       .fn()
       .mockRejectedValueOnce(new Error('Fixture lost the write receipt.'))
       .mockResolvedValue(create(board.WriteResponseSchema, { threadId: 't-new', messageId: 'm-new' }));
-    renderInspector(fakeClient({ writeMessage }), { channel: 'media' }, rest);
+    renderInspector(fakeClient({ writeMessage }), { channel: 'random' }, rest);
     const form = await screen.findByRole('form', { name: 'New message' });
     await userEvent.type(within(form).getByLabelText('Message'), 'Release evidence');
     await userEvent.upload(within(form).getByLabelText('Attach files'), [
@@ -78,7 +78,7 @@ describe('composer attachments', () => {
     const [first, second] = writeMessage.mock.calls.map(([request]) => request as board.WriteMessageRequest);
     expect(second!.idempotencyKey).toBe(first!.idempotencyKey);
     expect(second!.action.value).toMatchObject({
-      channel: 'media',
+      channel: 'random',
       content: { markdown: 'Release evidence', attachmentIds: ['att-1', 'att-2', 'att-3', 'att-4'] },
     });
     await waitFor(() => expect(within(form).queryByRole('list', { name: 'Files to attach' })).toBeNull());
@@ -91,7 +91,7 @@ describe('composer attachments', () => {
     const form = await screen.findByRole('form', { name: 'New message' });
     await userEvent.click(within(form).getByLabelText('Create as task'));
     await userEvent.upload(within(form).getByLabelText('Attach files'), file('plan ü.md', 'text/markdown'));
-    await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Create task' }));
     await waitFor(() => expect(changeTask).toHaveBeenCalledTimes(1));
     expect(uploads(rest)[0]![1]?.headers).toMatchObject({ 'X-Board-Filename': 'plan%20%C3%BC.md' });
     expect(changeTask.mock.calls[0]![0]).toMatchObject({
@@ -148,11 +148,77 @@ describe('composer attachments', () => {
     const at = new Date(Date.now() + 3_600_000);
     const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     await userEvent.type(within(form).getByLabelText('Send at'), local);
-    await userEvent.click(within(form).getByRole('button', { name: 'Send reply' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Schedule reply' }));
     await waitFor(() => expect(createSchedule).toHaveBeenCalledTimes(1));
     expect(createSchedule.mock.calls[0]![0]).toMatchObject({
       spec: { target: { case: 'threadId', value: 't-1' }, content: { attachmentIds: ['att-1'] } },
     });
+  });
+
+  it('rechecks the send time after uploading files', async () => {
+    const now = Date.now.bind(Date);
+    const rest = fakeRest(async (path) => {
+      if (path.endsWith('/attachments')) {
+        vi.spyOn(Date, 'now').mockImplementation(() => now() + 7_200_000);
+        return json({ attachment: { id: 'att-1' } }, 201);
+      }
+      throw new Error('Unavailable');
+    });
+    const createSchedule = vi.fn().mockResolvedValue({});
+    renderInspector(fakeClient({ createSchedule }), { channel: 'general' }, rest);
+    const form = within(await screen.findByRole('form', { name: 'New message' }));
+    await userEvent.upload(form.getByLabelText('Attach files'), file('later.txt', 'text/plain'));
+    await userEvent.selectOptions(form.getByLabelText('Post delivery'), 'once');
+    const at = new Date(Date.now() + 3_600_000);
+    const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    await userEvent.type(form.getByLabelText('Send at'), local);
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('Choose a future send time.');
+    expect(createSchedule).not.toHaveBeenCalled();
+    expect(uploads(rest)).toHaveLength(1);
+  });
+
+  it('retries a scheduled reply whose time passed with the files it already uploaded', async () => {
+    const rest = attachmentRest();
+    const createSchedule = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('No acknowledgement'))
+      .mockResolvedValue(create(board.ScheduleSchema, {}));
+    const getSchedule = vi.fn(async () => {
+      const { scheduleId, spec } = createSchedule.mock.calls[0]![0] as board.CreateScheduleRequest;
+      return create(board.ScheduleSchema, {
+        id: scheduleId,
+        spec: {
+          firstAtMs: spec!.firstAtMs,
+          target: spec!.target,
+          content: { attachments: [{ id: 'att-1', name: 'later.txt' }] },
+        },
+        state: board.Schedule_State.DELIVERING,
+      });
+    });
+    renderInspector(fakeClient({ createSchedule, getSchedule }), open, rest);
+    const form = await screen.findByRole('form', { name: 'Reply' });
+    await userEvent.upload(within(form).getByLabelText('Attach files'), file('later.txt', 'text/plain'));
+    await userEvent.selectOptions(within(form).getByLabelText('Reply delivery'), 'once');
+    const at = new Date(Date.now() + 3_600_000);
+    const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    await userEvent.type(within(form).getByLabelText('Send at'), local);
+    await userEvent.click(within(form).getByRole('button', { name: 'Schedule reply' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent('No acknowledgement');
+    expect(uploads(rest)).toHaveLength(1);
+    const now = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + 7_200_000);
+    try {
+      await userEvent.click(within(form).getByRole('button', { name: 'Schedule reply' }));
+      expect(await screen.findByText('Reply scheduled.')).toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(uploads(rest)).toHaveLength(1);
+    expect(createSchedule).toHaveBeenCalledTimes(1);
+    const first = createSchedule.mock.calls[0]![0] as board.CreateScheduleRequest;
+    expect(getSchedule).toHaveBeenCalledWith({ boardId: first.boardId, scheduleId: first.scheduleId });
+    expect(first.spec?.content?.attachmentIds).toEqual(['att-1']);
   });
 });
 
