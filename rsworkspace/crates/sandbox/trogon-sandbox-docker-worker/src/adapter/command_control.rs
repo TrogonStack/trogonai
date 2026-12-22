@@ -277,6 +277,15 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Whether the execution's family overflowed the tracking bound, read fresh from the state.
+    async fn family_overflowed(&self, execution_id: &ExecutionId) -> bool {
+        self.executions
+            .lock()
+            .await
+            .get(execution_id)
+            .is_some_and(ExecutionState::family_overflow)
+    }
+
     /// Waits up to `limit` for `execution_id` to end and for every process a
     /// signal scan last saw alive to be gone. The exec can end while a
     /// descendant that cleared its environment still runs, so the exec exit
@@ -292,17 +301,18 @@ impl DockerWorkerProvider {
                         state.exit_code(),
                         state.container_id().to_string(),
                         state.family().to_vec(),
-                        state.family_overflow(),
                     )
                 })
             };
-            let Some((exit_code, container_id, family, overflow)) = snapshot else {
+            let Some((exit_code, container_id, family)) = snapshot else {
                 return Ok(true);
             };
             if exit_code.is_some() {
                 // A family that overflowed the tracking bound may have an untracked survivor: an
                 // empty tracked family certifies nothing, so the stop escalates instead of settling.
-                if family.is_empty() && !overflow {
+                // The overflow is read fresh at the decision, so a scan that recorded one
+                // concurrently with the snapshot is never missed.
+                if family.is_empty() && !self.family_overflowed(execution_id).await {
                     return Ok(true);
                 }
                 let discovered = match tokio::time::timeout_at(
@@ -319,7 +329,9 @@ impl DockerWorkerProvider {
                     Err(_) => return Ok(false),
                 };
                 let current = Self::commit_family(&self.executions, execution_id, &family, discovered).await;
-                if current.is_empty() && !overflow {
+                // Re-read the overflow after the commit: a concurrent scan may have recorded one
+                // while this discovery ran, and an empty tracked family still certifies nothing.
+                if current.is_empty() && !self.family_overflowed(execution_id).await {
                     return Ok(true);
                 }
             }
