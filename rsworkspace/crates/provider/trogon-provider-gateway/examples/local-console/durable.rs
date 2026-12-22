@@ -46,6 +46,16 @@ impl Link {
     }
 
     #[cfg(test)]
+    pub async fn expire(&mut self, storage: &Storage) -> Result<(), ()> {
+        let (current, mut saved) = read(storage, self.slot).await?.ok_or(())?;
+        if self.revision != current.revision {
+            return Err(());
+        }
+        saved.until = now()?;
+        self.replace(&saved).await
+    }
+
+    #[cfg(test)]
     pub async fn expire_browser(&mut self, storage: &Storage) -> Result<(), ()> {
         let (current, mut saved) = read(storage, self.slot).await?.ok_or(())?;
         if !self.is_plan() || self.revision != current.revision {
@@ -55,6 +65,12 @@ impl Link {
         saved.session_until = saved.until;
         self.replace(&saved).await
     }
+}
+
+#[cfg(test)]
+pub async fn expire_slot(storage: &Storage, slot: usize) -> Result<(), ()> {
+    let (mut link, _) = read(storage, slot).await?.ok_or(())?;
+    link.expire(storage).await
 }
 
 fn scope(host: &Host, slot: usize, registration: Option<&Registration>) -> Result<Binding, ()> {
@@ -130,8 +146,11 @@ pub async fn restore_browser(
         return Ok(None);
     };
     if saved.until <= now()? {
-        if !link.is_plan() {
-            link.clear().await?;
+        if !link.is_plan()
+            && saved.remove(host, storage, link).await.is_err()
+            && let Ok(expires) = remaining(saved.session_until)
+        {
+            return Ok(Some((saved.browser, expires, None)));
         }
         return Ok(None);
     }
@@ -214,9 +233,13 @@ impl Saved {
 
     async fn remove_steps(&self, host: &Host, storage: &Storage, link: Link) -> Result<(), ()> {
         let _guard = storage.boot.lock().await;
+        self.remove_locked(host, storage, link).await
+    }
+
+    async fn remove_locked(&self, host: &Host, storage: &Storage, link: Link) -> Result<(), ()> {
         let (current, saved) = read(storage, self.slot).await?.ok_or(())?;
         // ChatGPT follows the current operator session. OpenRouter remains bound to its original browser.
-        if current.revision != link.revision || saved.id != self.id || (!link.is_plan() && self.until <= now()?) {
+        if current.revision != link.revision || saved.id != self.id {
             return Err(());
         }
         let gateway = self.gateway(host, storage).await?;
@@ -244,6 +267,24 @@ impl Saved {
     }
 }
 
+/// Finishes the removal of an expired OpenRouter link before a new connection
+/// takes its slot. The link and its credential stay together until the store
+/// confirms destruction, so a failed cleanup can be retried after a restart.
+pub async fn clear_expired(host: &Host, storage: &Storage, index: usize, plan: bool) -> Result<(), Code> {
+    let slot = slot_number(index, plan);
+    let _guard = storage.boot.lock().await;
+    let Some((link, saved)) = read(storage, slot).await.map_err(|_| constants::DOWN)? else {
+        return Ok(());
+    };
+    if link.is_plan() || saved.until > now().map_err(|_| constants::DOWN)? {
+        return Ok(());
+    }
+    Box::pin(saved.remove_locked(host, storage, link)).await.map_err(|()| {
+        terminal::error(constants::CLEANUP_FAILED);
+        constants::DOWN
+    })
+}
+
 #[path = "plan.rs"]
 mod plan;
 
@@ -268,9 +309,7 @@ pub async fn removal_router(
     let Some(Removal { revision, legacy }) = saved.removal(host, storage).await.map_err(|_| constants::DOWN)? else {
         return Ok(None);
     };
-    if saved.until <= now().map_err(|_| constants::DOWN)? {
-        return Ok(Some(conflict("reconnect")));
-    }
+    let expired = saved.until <= now().map_err(|_| constants::DOWN)?;
     if op == "status" {
         form.only(&["slot"])?;
         let mut state = serde_json::to_value(wire::State {
@@ -283,7 +322,16 @@ pub async fn removal_router(
         Slot::router_metadata(&mut state, index);
         return Ok(Some(Json(state).into_response()));
     }
+    if op == "connect" && expired {
+        // Let auth::begin finish the expired removal after it has checked the session is idle.
+        form.only(&["slot"])?;
+        view.removal_ledger = None;
+        return Ok(None);
+    }
     if op == "ledger" && form.get("connectionId") == Some(saved.id.as_str()) {
+        if expired {
+            return Ok(Some(conflict("reconnect")));
+        }
         form.only(&["slot", "connectionId", "cursor"])?;
         if !view.removal_ledger.as_ref().is_some_and(|(id, _)| id == &saved.id) {
             let (gateway, inputs) = storage.clients(slot).await.map_err(|_| constants::DOWN)?;
