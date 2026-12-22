@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use trogon_sandbox_contract::NetworkPolicy;
 use trogon_sandbox_egress_proxy::ingress::ListenAddress;
+#[cfg(unix)]
 use trogon_sandbox_egress_proxy::start_budget::READY_TIMEOUT;
 #[cfg(target_os = "linux")]
 use trogon_sandbox_egress_proxy::start_budget::{CpuUse, READY_CEILING};
@@ -14,6 +15,21 @@ use super::LeaseProxy;
 use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
 #[cfg(unix)]
 use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
+
+/// A shell writes the script and closes it before returning, so no descriptor of this test is open for writing when a
+/// concurrent spawn forks: an inherited one would make the script ETXTBSY for the child that execs it.
+#[cfg(unix)]
+fn write_executable(path: &Path, body: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 700 \"$0\""])
+        .arg(path)
+        .arg(body)
+        .status()?;
+    if !written.success() {
+        return Err(format!("writing {} failed: {written}", path.display()).into());
+    }
+    Ok(())
+}
 
 fn paths() -> ProxyPaths {
     ProxyPaths {
@@ -123,15 +139,12 @@ async fn a_hung_proxy_fails_at_the_ready_timeout() -> Result<(), Box<dyn std::er
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_failed_start_kills_the_proxy_and_removes_its_directory() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir()?;
     let hung = dir.path().join("proxyd");
-    std::fs::write(
+    write_executable(
         &hung,
         "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$$\" > \"$d/pid\"\nprintf '%s\\n' \"$EGRESS_PROXY_POLICY_FILE\" > \"$d/policy\"\nexec sleep 300\n",
     )?;
-    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
 
     let pidfile = dir.path().join("pid");
     let policyfile = dir.path().join("policy");
@@ -140,7 +153,11 @@ async fn a_failed_start_kills_the_proxy_and_removes_its_directory() -> Result<()
         let policyfile = policyfile.clone();
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             for _ in 0..1000 {
-                if pidfile.is_file() && policyfile.is_file() {
+                // The shell creates each file before writing it, so an empty one is not written yet.
+                if let (Ok(pid), Ok(policy)) = (std::fs::read_to_string(&pidfile), std::fs::read_to_string(&policyfile))
+                    && !pid.trim().is_empty()
+                    && !policy.trim().is_empty()
+                {
                     return Ok(());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -256,15 +273,12 @@ async fn missing_scheduler_evidence_keeps_the_wall_timeout() -> Result<(), Box<d
 #[cfg(target_os = "linux")]
 #[tokio::test(start_paused = true)]
 async fn a_descendant_holding_the_secret_pipe_cannot_block_a_failed_start() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir()?;
     let hung = dir.path().join("proxyd");
-    std::fs::write(
+    write_executable(
         &hung,
         "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$$\" > \"$d/pid\"\nsleep 300 &\nprintf '%s\\n' \"$!\" > \"$d/descendant\"\nexit 0\n",
     )?;
-    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
 
     // The shell's background `sleep` inherits the secret pipe's read end, which arrives without FD_CLOEXEC.
     let pidfile = dir.path().join("pid");

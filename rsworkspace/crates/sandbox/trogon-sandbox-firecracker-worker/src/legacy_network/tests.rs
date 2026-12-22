@@ -5,6 +5,21 @@ use trogon_sandbox_egress_proxy::start_budget::{CpuUse, READY_CEILING, READY_TIM
 
 use super::*;
 
+/// A shell writes the script and closes it before returning, so no descriptor of this test is open for writing when a
+/// concurrent spawn forks: an inherited one would make the script ETXTBSY for the child that execs it.
+#[cfg(unix)]
+fn write_executable(path: &std::path::Path, body: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 700 \"$0\""])
+        .arg(path)
+        .arg(body)
+        .status()?;
+    if !written.success() {
+        return Err(format!("writing {} failed: {written}", path.display()).into());
+    }
+    Ok(())
+}
+
 #[test]
 fn the_guest_is_configured_by_the_kernel_command_line() {
     assert_eq!(
@@ -136,16 +151,13 @@ async fn a_policy_rewrite_replaces_the_whole_file() -> Result<(), Box<dyn std::e
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_hung_proxy_fails_at_the_ready_timeout() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let tmp = tempfile::tempdir()?;
     let state = crate::config::StateDir::new(tmp.path());
     let lease = LeaseId::new("lease1");
     let dir = VmDir::for_lease(&state, &lease)?;
     dir.create().await?;
     let hung = tmp.path().join("proxyd");
-    std::fs::write(&hung, "#!/bin/sh\nexec sleep 300\n")?;
-    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
+    write_executable(&hung, "#!/bin/sh\nexec sleep 300\n")?;
 
     let started = tokio::time::Instant::now();
     let Err(error) = LeaseProxy::spawn(
@@ -170,26 +182,26 @@ async fn a_hung_proxy_fails_at_the_ready_timeout() -> Result<(), Box<dyn std::er
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_failed_proxy_start_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let tmp = tempfile::tempdir()?;
     let state = crate::config::StateDir::new(tmp.path());
     let lease = LeaseId::new("lease1");
     let dir = VmDir::for_lease(&state, &lease)?;
     dir.create().await?;
     let hung = tmp.path().join("proxyd");
-    std::fs::write(
+    write_executable(
         &hung,
         "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$$\" > \"$d/pid\"\nexec sleep 300\n",
     )?;
-    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
 
     let pidfile = tmp.path().join("pid");
     let waiting = {
         let pidfile = pidfile.clone();
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             for _ in 0..1000 {
-                if pidfile.is_file() {
+                // The shell creates the file before writing it, so an empty one is not written yet.
+                if let Ok(pid) = std::fs::read_to_string(&pidfile)
+                    && !pid.trim().is_empty()
+                {
                     return Ok(());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
