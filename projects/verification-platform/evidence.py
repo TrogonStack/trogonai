@@ -1,18 +1,20 @@
 """Collect local verification evidence using fixed repository entry points."""
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import time
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import owner_evidence as owner
 from catalog import ROOT, load_catalog, unique_fields
@@ -147,7 +149,7 @@ def digest(data):
 
 def fingerprint(program):
     return {
-        p: digest((ROOT / p).read_bytes())
+        p: digest(artifact(ROOT / p))
         for p in (
             *program.inputs,
             RUNNER,
@@ -277,13 +279,22 @@ def execute(program, timeout, export=None):
 
 
 def artifact(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_OUTPUT:
-        raise ValueError("invalid producer artifact")
-    with path.open("rb") as source:
-        data = source.read(MAX_OUTPUT + 1)
-    if len(data) > MAX_OUTPUT:
-        raise ValueError("oversized producer artifact")
-    return data
+    def regular(name, flags):
+        return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    if path.is_relative_to(ROOT) and path.resolve() != path:
+        raise ValueError("linked producer artifact")
+    try:
+        with open(path, "rb", opener=regular) as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_OUTPUT:
+                raise ValueError("invalid producer artifact")
+            data = source.read(MAX_OUTPUT + 1)
+            if len(data) != info.st_size or not os.path.samestat(info, path.lstat()):
+                raise ValueError("changed producer artifact")
+            return data
+    except OSError as error:
+        raise ValueError("invalid producer artifact") from error
 
 
 def capture(program, timeout):
@@ -349,30 +360,63 @@ def encode(data):
     ).encode()
 
 
-def put(store, data):
+def put(store, data, *, before_publish=None):
+    if len(data) > MAX_OUTPUT or store.is_symlink():
+        raise ValueError("invalid evidence directory or object size")
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
     key = digest(data)
     path = store / key
-    try:
-        with path.open("xb") as out:
-            out.write(data)
-    except FileExistsError:
-        pass
-    get(store, key)
+    if path.exists() and before_publish is None:
+        if get(store, key) != data:
+            raise ValueError("conflicting evidence object")
+        return key
+    with NamedTemporaryFile(dir=store, prefix=".pending-") as staged:
+        staged.write(data)
+        staged.flush()
+        os.fsync(staged.fileno())
+        if artifact(Path(staged.name)) != data:
+            raise ValueError("corrupt staged object")
+        directory = os.open(store, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if before_publish:
+                fcntl.flock(directory, fcntl.LOCK_EX)
+                before_publish(os.fstat(staged.fileno()).st_mtime_ns)
+            # Link is create-only. A concurrent writer may win with the same bytes.
+            try:
+                os.link(staged.name, path, follow_symlinks=False)
+            except FileExistsError:
+                pass
+            if get(store, key) != data:
+                raise ValueError("conflicting evidence object")
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     return key
 
 
 def get(store, key):
     if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
         raise ValueError("invalid object key")
+    if store.is_symlink():
+        raise ValueError("linked evidence directory")
     data = artifact(store / key)
     if digest(data) != key:
         raise ValueError("corrupt object")
     return data
 
 
-def collect(store, name, timeout):
+def _latest(store, name):
+    from diagnostics import newest
+
+    latest, truncated = newest(store)
+    if truncated:
+        raise ValueError("incomplete evidence index")
+    return latest.get(name)
+
+
+def collect(store, name, timeout, *, qualification=None):
     program = programs()[name]
+    previous = _latest(store, name)
     before = fingerprint(program)
     start = time.monotonic_ns()
     output, files = capture(program, timeout)
@@ -380,8 +424,15 @@ def collect(store, name, timeout):
     result = observe(program.method, output.decode(), files)
     if before != fingerprint(program):
         raise ValueError("inputs changed during execution")
+    # Keep source files outside the receipt scan, including arbitrary JSON inputs.
+    if store.is_symlink():
+        raise ValueError("linked evidence directory")
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for path, expected in before.items():
+        if put(store / "inputs", artifact(ROOT / path)) != expected:
+            raise ValueError("inputs changed during retention")
     packet = {
-        "schema": 1,
+        "schema": 2,
         "producer": name,
         "program": asdict(program),
         "inputs": before,
@@ -390,18 +441,45 @@ def collect(store, name, timeout):
         "artifacts": {name: put(store, data) for name, data in files.items()},
         "duration_ns": elapsed,
     }
-    return put(store, encode(packet))
+
+    if qualification is not None:
+        if not isinstance(qualification, str) or not re.fullmatch(
+            "[a-f0-9]{64}", qualification
+        ):
+            raise ValueError("invalid merge qualification")
+        packet["qualification"] = qualification
+
+    def confirm(stamp):
+        if _latest(store, name) != previous:
+            raise ValueError("a newer receipt was published during execution")
+        if previous and stamp <= previous[0]:
+            raise ValueError("cannot order receipt after its predecessor")
+        if _validate(store, packet):
+            raise ValueError("inputs changed before publication")
+
+    from diagnostics import MAX_PACKET
+
+    raw = encode(packet)
+    if len(raw) > MAX_PACKET:
+        raise ValueError("receipt exceeds the evidence index limit")
+    return put(store, raw, before_publish=confirm)
 
 
-def inspect(store, key):
-    packet = json.loads(get(store, key), object_pairs_hook=unique_fields)
+def _validate(store, packet):
     program = programs().get(packet["producer"])
     if (
         not program
-        or packet["schema"] != 1
+        or type(packet["schema"]) is not int
+        or packet["schema"] not in (1, 2)
         or encode(packet["program"]) != encode(asdict(program))
     ):
         raise ValueError("unexpected program or schema")
+    inputs = packet["inputs"]
+    if not isinstance(inputs, dict) or not all(
+        isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value)
+        for value in inputs.values()
+    ):
+        raise ValueError("invalid direct input digests")
     required = set()
     if program.method == owner.STORE:
         required = owner.ARTIFACTS | {"manifest.json"}
@@ -411,15 +489,24 @@ def inspect(store, key):
     if not isinstance(refs, dict) or refs.keys() != required:
         raise ValueError("invalid evidence artifact inventory")
     artifacts = {name: get(store, value) for name, value in refs.items()}
-    observed = observe(program.method, get(store, packet["output"]).decode(), artifacts)
+    output = get(store, packet["output"]).decode()
+    if packet["schema"] == 2:
+        for key in inputs.values():
+            get(store / "inputs", key)
+    now = fingerprint(program)
+    if inputs.keys() != now.keys():
+        raise ValueError("invalid direct input inventory")
+    if packet["schema"] == 1 and inputs[RUNNER] == now[RUNNER]:
+        raise ValueError("current receipts require retained direct inputs")
+    observed = observe(program.method, output, artifacts)
     if encode(observed) != encode(packet["observation"]):
         raise ValueError("observations do not match retained output")
-    now = fingerprint(program)
-    changed = sorted(
-        k
-        for k in now.keys() | packet["inputs"].keys()
-        if now.get(k) != packet["inputs"].get(k)
-    )
+    return sorted(k for k in now if now[k] != inputs[k])
+
+
+def inspect(store, key):
+    packet = json.loads(get(store, key), object_pairs_hook=unique_fields)
+    changed = _validate(store, packet)
     return dict(packet, changed=changed, receipt=key, advisory=True)
 
 

@@ -249,6 +249,18 @@ class MergedTest(unittest.TestCase):
                 candidate=ev.digest(self.source.read_bytes()),
             ).plan()
 
+    def test_merge_publishes_only_the_bound_receipt(self):
+        binding = ev.digest(ev.encode(self.revision.plan()))
+        key = merged.collect(self.store, "journal-lean", binding)
+        packet = ev.inspect(self.store, key)
+        self.assertEqual(packet["qualification"], binding)
+        packets = [
+            path.name
+            for path in self.store.iterdir()
+            if path.is_file() and path.read_bytes().startswith(b'{"artifacts":')
+        ]
+        self.assertEqual(packets, [key])
+
     def test_merge_is_bound_to_every_receipt_and_the_exact_report(self):
         report = merged.qualify(self.revision, self.store)
         key = report.pop("receipt")
