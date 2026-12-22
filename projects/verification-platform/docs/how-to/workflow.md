@@ -17,7 +17,7 @@ The last three files are distinct OpenSSH Ed25519 public keys. Keep signing agen
 
 ### Prepare the operator workspace
 
-Use a trusted single-user workstation and a clean repository checkout. Follow the [product prerequisites](connect-products.md#build-the-owners) and [Scheduler proof setup](../../../scheduler-proof/SETUP.md). For report execution also prepare the [disposable providers](report-live.md#prepare-a-disposable-environment). Install the repository Python and Lean toolchains. Set `AENEAS_DIR` to the absolute path of the trusted Aeneas installation so the separate candidate checkout can find it.
+Use a trusted single-user workstation and a clean repository checkout. Follow the [product prerequisites](connect-products.md#build-the-owners) and [Scheduler proof setup](../../../scheduler-proof/SETUP.md). For report execution also prepare the [disposable providers](report-live.md#prepare-a-disposable-environment). Install the pinned Python, Lean, Node, pnpm and wasm-tools versions. Run `(cd tsworkspace && mise exec -- pnpm install --frozen-lockfile --ignore-scripts)` for the dashboard tests. Set `AENEAS_DIR` to the absolute path of the trusted Aeneas installation so the separate candidate checkout can find it.
 
 Set `RELEASE` to a new private directory for this release. Put the files in the table directly inside it. Use the [approved export](connect-products.md#inspect-the-rule-before-work-starts) for the intended project. The issuer fingerprint is the lowercase SHA-256 of the DER-encoded public key, obtained separately from the bundle. Set `PROJECT` to that project's slug, `REVIEWER` to the independent reviewer's account name, `ATLAS_CHECKOUT` to the trusted Atlas checkout and `GGUF` to the local model file. Use absolute paths.
 
@@ -98,4 +98,4 @@ To inspect the recorded test, open a read-only dashboard on [port 9152](http://1
 mise exec -- python3 -B projects/verification-platform/observe_test.py "$ARCHIVE"
 ```
 
-Omit `VERIFY_SIGNED_ARCHIVE` to discard the test journal on exit. Omit `VERIFY_DASHBOARD_PROVIDERS` to skip the provider runs. For a walkthrough with browser approvals use the explicitly separate [dashboard rehearsal](dashboard.md#start-a-local-rehearsal).
+Omit `VERIFY_SIGNED_ARCHIVE` to discard the test journal on exit. Omit `VERIFY_DASHBOARD_PROVIDERS` to skip the provider runs. The [dashboard checks](dashboard.md#check-the-signed-dashboard) require Node and the installed Console dependencies.

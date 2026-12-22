@@ -3,6 +3,10 @@
 set -euo pipefail
 set +x
 umask 077
+if [[ -n "${REPORT_REHEARSAL_PORT+x}" ]]; then
+  echo 'Use REPORT_ROUTE_PORT and a signed Scheduler deployment' >&2
+  exit 2
+fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 mode="${1:-both}"
@@ -57,9 +61,9 @@ sleep 1
 kill -0 "${pids[0]}"
 scheduler_args=()
 route_file=""
-if [[ -v REPORT_ROUTE_PORT || -v REPORT_TARGET_ROOT ]]; then
+if [[ -n "${REPORT_ROUTE_PORT+x}" || -n "${REPORT_TARGET_ROOT+x}" ]]; then
   [[ "$REPORT_ROUTE_PORT" =~ ^[1-9][0-9]{0,4}$ && "$REPORT_ROUTE_PORT" -le 65535 ]]
-  [[ -z "${REPORT_REHEARSAL_PORT:-}" && -n "$REPORT_PROJECT" && -n "$REPORT_INCARNATION" ]]
+  [[ -n "$REPORT_PROJECT" && -n "$REPORT_INCARNATION" ]]
   [[ -n "$REPORT_TARGET_ROOT" && -d "$REPORT_TARGET_ROOT/scheduler" ]]
   target_root="$(cd "$REPORT_TARGET_ROOT" && pwd -P)"
   route_file="$state/route.json"
@@ -72,7 +76,7 @@ if [[ -v REPORT_ROUTE_PORT || -v REPORT_TARGET_ROOT ]]; then
       | {port: $port, root: $root, pin: {project, incarnation, position, generation: .target.generation,
           artifact: .target.artifact_ref, deployment: .target.deployment_ref, expires_at: .target.expires_at}}' >"$route_file"
   scheduler_args=(--verified-route "$route_file")
-elif [[ -z "${REPORT_REHEARSAL_PORT:-}" && ( -v REPORT_PROJECT || -v REPORT_INCARNATION ) ]]; then
+elif [[ -n "${REPORT_PROJECT+x}" || -n "${REPORT_INCARNATION+x}" ]]; then
   echo 'Missing route for the selected project' >&2
   exit 2
 fi
@@ -96,7 +100,7 @@ run_report() {
   "$bin/trogon-verification" --project "$app" report-live "$request" | cmp - "$receipt"
   if [[ -n "${REPORT_ARCHIVE_DIR:-}" ]]; then
     mkdir -p "$REPORT_ARCHIVE_DIR"
-    if [[ -n "${REPORT_REHEARSAL_PORT:-}" || -n "$route_file" ]]; then
+    if [[ -n "$route_file" ]]; then
       (set -o noclobber; jq --slurpfile route "$state/$provider-comparison.json" '. + {comparison: $route[0]}' "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")
     else
       (set -o noclobber; cat "$receipt" >"$REPORT_ARCHIVE_DIR/$provider.json")

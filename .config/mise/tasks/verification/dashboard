@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run a persistent local Scheduler rehearsal and dashboard"
+#MISE description="Show the dashboard URL and pending decision for the submitted commit"
 set -euo pipefail
-cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
-exec python3 -B projects/verification-platform/dashboard.py "$@"
+
+exec "$MISE_PROJECT_ROOT/projects/verification-platform/bin/trogon" verify --repo "${MISE_ORIGINAL_CWD:-$PWD}" status "$@"

@@ -26,35 +26,11 @@ For an isolated check with disposable signers, follow [Repeat the integration ch
 
 Follow the [signature procedure](workflow.md#inspect-and-sign-each-decision) for a pending review. The launcher resumes after receiving the matching signature. After a restart choose **Resume workflow** to recheck the original inputs before allowing traffic. If a decision is pending, do not create another project to bypass it.
 
-## Start a local rehearsal
+## Inspect the active decision
 
-Use a private, single-user development machine. Follow the [product prerequisites](connect-products.md#build-the-owners), [Scheduler proof setup](../../../scheduler-proof/SETUP.md) and, for both report runs, [provider prerequisites](report-live.md#prepare-a-disposable-environment). Install the repository toolchain and TypeScript workspace dependencies. Set `ATLAS_CHECKOUT` to your trusted local Atlas checkout.
+Use `mise run --skip-tools verification:dashboard` in a submitted TrogonAI checkout to see the current URL and the pending decision. The command reads the same session as `trogon verify status`. If the service is stopped, repeat `trogon verify submit` for the original commit to reconnect.
 
-From the TrogonAI root, build the product owners and collect the two required Scheduler receipts. Preparation regenerates the local Scheduler source proof. Keep the checkout stable through review.
-
-```sh
-mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --providers
-mise run --skip-tools verification:dashboard --atlas "$ATLAS_CHECKOUT" --providers
-```
-
-Open [the dashboard](http://127.0.0.1:9148/). Omit `--providers` from both commands to stop at the local route. Choose `--session trial-b --port 9150` for another run with its own store. The [launcher](../../dashboard.py) starts a dedicated loopback NATS server on a random port and discards inherited NATS connection settings. Keep both ports private. Local processes can reach them. There is no user authentication on the rehearsal dashboard or its broker.
-
-## Review a rehearsal
-
-Select **Start workflow** and confirm. The project registers its inputs, opens the change and proposes the design claim. The overview animates recorded transitions. A moving dot indicates an observed connection in the selected history. It is independent of throughput and current worker activity.
-
-| Stop | What to inspect | Result of approval |
-| --- | --- | --- |
-| Design admission | Open **Claims**. Read the objective, bounded journal model, control inventory and exclusions. | The project funds one inspection and offers the missing work. The contributor submits a pinned receipt and the verifier checks it. |
-| Design review | Open **Checks** and inspect the supported result. Read the event and object references in **Event journal**. | The rehearsal accepts and publishes the scoped design claim. A committed implementation request starts the local Board and Harness assignment. |
-| Implementation | Watch the launch terminal. The adapter exercises a removed schedule and a valid paused schedule in a disposable workspace. | The launcher imports the completed patch and resumes automatically. A missing or ambiguous result stops progress. |
-| Source admission and review | Open the source claim. Inspect the Lean theorem inventory, mutations and candidate digest. | The source receives its own verification and review before the candidate and component are checked. |
-| Release review | Inspect **Releases**, the recorded build, artifact checks and approval packet. | The local target installs the selected bytes, runs both Wasmtime probes, routes the generation and reads it back. |
-| Complete | Inspect **Runtime** for the wasmCloud and Kubernetes occurrences, event comparisons, results and cleanup. | With `--providers` the launcher starts the disposable Scheduler and Sandbox exercise once. Each receipt appears as it is saved. |
-
-Rehearsal approvals use local identities and cannot be imported into a signed release.
-
-**Evidence** shows the receipt, scope, checks and negative controls pinned to each claim. Operator and rehearsal dashboards also show the latest local producer receipts, including TLC, Lean and Hydro. Inspect a row for limits, direct inputs, controls, versions and a command to repeat. [Diagnose input changes](diagnostics.md) before substituting a new receipt. The two claims retain the digests selected for this release. A newer receipt in the evidence directory cannot update those claims.
+**Evidence** shows the receipt, scope, checks and negative controls pinned to each claim. The signed Scheduler workflow also shows the latest local producer receipts, including TLC, Lean and Hydro. Inspect a row for limits, direct inputs, controls, versions and a command to repeat. [Diagnose input changes](diagnostics.md) before requesting another review. A newer receipt in the evidence directory cannot change a pinned claim.
 
 **Event journal** filters by logical stream or text. Search for a command ID, object digest, actor, correlation or event. A project position counts committed decisions in this project. JetStream sequences may skip ahead when projects share a journal. A refusal advances the project position and preserves the affected stream version.
 
@@ -64,15 +40,9 @@ A [signed deployment](report-live.md#run-through-a-reviewed-deployment) runs the
 
 The [report exercise](report-live.md) creates a paused schedule and resumes it through that route for each provider. Inspect the stored artifact digest, deployment and generation alongside the event, result and cleanup receipts. The workloads run on local wasmCloud and Kubernetes in kind. A saved receipt establishes what happened during that run. It cannot authorize a release or establish current provider health.
 
-A rehearsal uses a scripted Harness provider and an operator-supplied component. It compares just the initial Create decision with the native Scheduler. The report labels distinguish that comparison from a routed command.
+## Recover a signed run
 
-## Recover and inspect a rehearsal
-
-Stop with Ctrl+C. Restart the same command and choose **Resume workflow** to reconcile the pinned history. A rehearsal session under `.trogonai/verification/dashboard/` retains the journal incarnation, evidence selection, local target, product observations and optional reports. Keep it private. The guard stream is file-backed and its probe messages expire independently. A missing pin or incompatible stream blocks reconnection. Keep the original state for investigation.
-
-If a provider run was interrupted, inspect the retained files before creating another session. The presence of the reports directory prevents automatic rescheduling on restart, even when one receipt is absent. Missing or unreadable receipts stay unavailable. Never infer cleanup from a completed schedule.
-
-**Rehearse incident** records a simulated unexpected resume, holds the source guarantee and contains the local route. Confirm that **Findings** lists the hold, the claim is no longer reusable and the target reports `contained`. Use a fresh session for a new release. This exercise does not revoke work that already passed to a provider.
+Follow [the recovery procedure](workflow.md#recover-a-paused-run) with the original project, keys and storage. A missing pin or incompatible stream blocks reconnection. Keep the original state for investigation. If a provider run was interrupted, inspect the retained reports before dispatching more work. An absent receipt leaves the outcome unknown. A completed schedule cannot establish cleanup.
 
 ## Observe an existing project
 
@@ -87,16 +57,12 @@ Omitting `operate` makes the dashboard read-only. For a [reviewed workflow](work
 
 Use `--report-receipt FILE` before `operate` for a report journal in the same account and application. Use `--report-archive FILE` for separately saved results. Each option can be repeated. The dashboard never displays raw provider output, sandbox handles or broker credentials.
 
-## Repeat the controls test
+## Check the signed dashboard
 
-With the built CLI, local evidence and installed Console dependencies, [collect a completed product run](connect-products.md) under `.trogonai/verification/products/rehearsal-scheduler` using the project `rehearsal-scheduler`. Then run the test below. It starts a fresh session on a free loopback port, exercises the embedded UI through a DOM client and leaves the existing release untouched.
-
-```sh
-mise exec -- node --test tsworkspace/apps/console/test/verification-dashboard.mjs
-```
-
-To test the whole sequence in a new private session, run the preparation command with `--providers`, export `ATLAS_CHECKOUT` and opt in below. This run uses simulated approvals, a fresh Atlas export, Board and Harness work, and both disposable providers. It checks the two event comparisons and cleanup receipts in **Runtime** before containing the test deployment. It does not use the retained product packet.
+Install the Console workspace dependencies with the repository lockfile. The [signed integration](workflow.md#repeat-the-integration-checks) checks the dashboard while a review is pending and after the component has been routed. To repeat the read-only assertions on a retained signed test, start its archive viewer and pass its port to the dashboard test.
 
 ```sh
-VERIFY_DASHBOARD_PROVIDERS=1 mise exec -- node --test tsworkspace/apps/console/test/verification-dashboard.mjs
+mise exec -- node tsworkspace/apps/console/test/verification-dashboard.mjs 9152
 ```
+
+The archived observations describe the stopped test. They cannot authorize commands or confirm a running deployment.

@@ -14,10 +14,10 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-reproduce https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-signed-dashboard https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
-mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
+mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
 (cd rsworkspace && mise exec -- cargo build --locked -p trogon-verification --features scheduler-target)
 export TROGON="$PWD/projects/verification-platform/bin/trogon"
 "$TROGON" verify --help

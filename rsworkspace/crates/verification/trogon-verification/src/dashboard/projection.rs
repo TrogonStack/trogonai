@@ -139,6 +139,7 @@ async fn report(app: &App, path: &Path, archived: bool) -> Result<Report> {
     let input: ReportInput = serde_json::from_slice(&file)?;
     let comparison = input.comparison.filter(|c| {
         archived
+            && c.routed
             && c.schedule_id == input.schedule_id
             && [&c.event_digest, &c.command_digest, &c.artifact, &c.deployment]
                 .iter()
@@ -304,7 +305,7 @@ async fn read(app: &App) -> Result<Response> {
             } else {
                 Ok(None)
             };
-            (if config.rehearsal { "rehearsal" } else { "operator" }, target)
+            ("operator", target)
         }
     };
     let progress = app.progress.try_lock().ok();
@@ -352,9 +353,7 @@ async fn read(app: &App) -> Result<Response> {
         missing_reports,
         mode,
         product_mode: match &app.options.mode {
-            Some(Mode::Operate(config)) if !config.rehearsal => "Atlas · Board · local Harness · signed reviews",
-            Some(Mode::Operate(config)) if config.products.is_some() => "Local products · scripted Harness",
-            Some(_) => "Simulated product references",
+            Some(Mode::Operate(_)) => "Atlas · Board · local Harness · signed reviews",
             None if app.options.test_archive.is_some() => "Signed integration test · disposable identities",
             None => "Journal readback",
         },
