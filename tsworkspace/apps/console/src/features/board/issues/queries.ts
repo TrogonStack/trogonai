@@ -28,7 +28,7 @@ export const issueKeys = {
   access: (boardId: string, channel: string) => sliceKey(boardId, 'access', channel),
   suggestions: (boardId: string, issueId: string) => sliceKey(boardId, 'suggestions', issueId),
   forms: (boardId: string) => sliceKey(boardId, 'forms'),
-  dashboard: () => ['board', 'dashboard'] as const,
+  dashboard: () => boardKeys.dashboard(),
 };
 
 export function useIssuesQuery(boardId: string) {

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 
 import { useBoardClient } from '../context';
-import { boardKeys } from '../query-keys';
+import { boardKeys, invalidateBoardIssues } from '../query-keys';
 import { ruleFromDraft, type LinkDraft, type RuleDraft } from './model';
 
 const slice = (boardId: string) => boardKeys.slice(boardId, 'automation');
@@ -45,7 +45,11 @@ export function useSaveLink(boardId: string) {
         role: draft.role,
         confirmed: draft.confirmed,
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: slice(boardId) }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: slice(boardId) }),
+        invalidateBoardIssues(queryClient, boardId),
+      ]),
   });
 }
 
@@ -61,7 +65,11 @@ export function useRevokeLink(boardId: string) {
         pullNumber: link.pullNumber,
         ifRevision: link.revision,
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: slice(boardId) }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: slice(boardId) }),
+        invalidateBoardIssues(queryClient, boardId),
+      ]),
   });
 }
 
@@ -70,6 +78,9 @@ export function useReevaluate(boardId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (issueId: string | undefined) => client.reevaluateGitHubAutomation({ boardId, issueId }),
-    onSuccess: (snapshot) => queryClient.setQueryData(snapshotKey(boardId), snapshot),
+    onSuccess: (snapshot) => {
+      queryClient.setQueryData(snapshotKey(boardId), snapshot);
+      return invalidateBoardIssues(queryClient, boardId);
+    },
   });
 }

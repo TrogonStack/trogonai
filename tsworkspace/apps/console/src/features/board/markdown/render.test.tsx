@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { renderMarkdown } from './markdown';
+import { Markdown } from './markdown';
+import { renderMarkdown } from './render';
+import { webLink } from './web-link';
 
 const show = (source: string) =>
   render(<article>{renderMarkdown(source, (reference, label) => `[${reference}|${label}]`)}</article>);
@@ -16,6 +18,24 @@ describe('renderMarkdown', () => {
     expect(screen.getByText('old').tagName).toBe('DEL');
     expect(screen.getByRole('separator')).toBeInTheDocument();
     expect(screen.getByText('quoted').closest('blockquote')).not.toBeNull();
+  });
+
+  it('matches whole backtick runs of equal length only', () => {
+    const { container } = show('Use ``a ` b`` and `plain` but keep ``unmatched` literal');
+    expect([...container.querySelectorAll('code')].map((node) => node.textContent)).toEqual(['a ` b', 'plain']);
+    expect(container.textContent).toContain('``unmatched` literal');
+  });
+
+  it('keeps a long unmatched backtick run literal', () => {
+    const source = 'a' + '`'.repeat(1000) + 'z';
+    expect(show(source).container.textContent).toBe(source);
+  });
+
+  it('preserves underscores inside identifiers alongside standalone emphasis', () => {
+    const { container } = show('some_variable_name and some__other__name with _care_ and __strength__');
+    expect(container.textContent).toBe('some_variable_name and some__other__name with care and strength');
+    expect(screen.getByText('care').tagName).toBe('EM');
+    expect(screen.getByText('strength').tagName).toBe('STRONG');
   });
 
   it('renders task lists as disabled checkboxes named by their text', () => {
@@ -72,5 +92,42 @@ describe('renderMarkdown', () => {
   it('honors escapes', () => {
     show('\\*not emphasis\\*');
     expect(screen.getByText('*not emphasis*')).toBeInTheDocument();
+  });
+});
+
+describe('Markdown', () => {
+  it('never creates markup from raw html or images and shows images as text by default', () => {
+    const { container } = render(
+      <Markdown
+        source={'<script>alert(1)</script> and <img src=x onerror=alert(1)>\n\n![Shot](https://x.invalid/s.png)'}
+      />,
+    );
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('<script>alert(1)</script>');
+    expect(container.textContent).toContain('[image: Shot]');
+  });
+
+  it('shows a task list without a label as an open or completed task', () => {
+    render(<Markdown source={'- [x] done\n- [ ] todo'} />);
+    expect(screen.getByRole('checkbox', { name: 'done' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'todo' })).toBeDisabled();
+  });
+
+  it('links only credential-free http(s) urls, and drops mailto and data schemes', () => {
+    const { container } = render(
+      <Markdown source="[ok](https://example.com/a) [mail](mailto:a@b.co) [data](data:text/html,x)" />,
+    );
+    expect(container.querySelectorAll('a')).toHaveLength(1);
+    expect(webLink('data:text/html,x')).toBeUndefined();
+    expect(webLink('https://u:p@example.com')).toBeUndefined();
+  });
+
+  it('renders chat-style blocks', () => {
+    render(<Markdown source={'# Title\n\nA *soft* `code` line\n\n- one\n- two\n\n> quoted\n\n```\nraw <b>\n```'} />);
+    expect(screen.getByRole('heading', { name: 'Title' })).toBeInTheDocument();
+    expect(screen.getByText('soft').tagName).toBe('EM');
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('raw <b>')).toBeInTheDocument();
   });
 });

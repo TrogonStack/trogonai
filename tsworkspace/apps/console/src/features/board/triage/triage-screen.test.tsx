@@ -1,12 +1,13 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BoardClient } from '../client';
 import { BoardClientProvider } from '../context';
+import { boardKeys } from '../query-keys';
 import { TriageScreen } from './triage-screen';
 
 const entry = (overrides: MessageInitShape<typeof board.IssueTriageEntrySchema> = {}) =>
@@ -23,14 +24,14 @@ const entry = (overrides: MessageInitShape<typeof board.IssueTriageEntrySchema> 
 const entries = (...list: board.IssueTriageEntry[]) => create(board.IssueTriageEntriesSchema, { entries: list });
 const decision = (applied = true) => create(board.IssueTriageDecisionResultSchema, { applied });
 
-function setup(client: Partial<Record<keyof BoardClient, unknown>>) {
+function setup(client: Partial<Record<keyof BoardClient, unknown>>, queryClient?: QueryClient) {
   const full = {
     getIssue: vi.fn(async () => create(board.IssueSchema, { id: 'iss-1', number: 4n, title: 'Intake report' })),
     ...client,
   };
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const cache = queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={cache}>
       <BoardClientProvider client={full as unknown as BoardClient}>
         <TriageScreen boardId="brd-1" />
       </BoardClientProvider>
@@ -98,6 +99,23 @@ describe('TriageScreen', () => {
     });
     expect(await screen.findByText(/Decision: accepted/)).toBeInTheDocument();
     expect(screen.queryByLabelText('Triage action')).not.toBeInTheDocument();
+  });
+
+  it('refreshes the issues slice after a decision', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(boardKeys.slice('brd-1', 'issues'), ['cached']);
+    queryClient.setQueryData(boardKeys.slice('other', 'issues'), ['cached']);
+    const declineIssueTriage = vi.fn(async () => decision());
+    setup({ listIssueTriage: vi.fn(async () => entries(entry())), declineIssueTriage }, queryClient);
+    const view = await row(/tri-1/);
+    await userEvent.selectOptions(view.getByLabelText('Triage action'), 'decline');
+    await userEvent.type(view.getByLabelText('Reason'), 'Not a bug');
+    await userEvent.click(view.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(declineIssueTriage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(queryClient.getQueryState(boardKeys.slice('brd-1', 'issues'))?.isInvalidated).toBe(true),
+    );
+    expect(queryClient.getQueryState(boardKeys.slice('other', 'issues'))?.isInvalidated).toBe(false);
   });
 
   it('requires the fields of the chosen action', async () => {

@@ -2,7 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import type { board } from '@trogonai/proto';
 
 import { useBoardClient } from '../context';
-import { boardKeys } from '../query-keys';
+import { boardKeys, invalidateBoardIssues } from '../query-keys';
 
 export type TriageView = 'active' | 'unassigned' | 'snoozed' | 'all';
 
@@ -73,11 +73,12 @@ export function useTriageAction(boardId: string) {
           return client.duplicateIssueTriage({ ...base, target: decision.target });
       }
     },
-    // A triage decision changes what the reviewer's inbox shows, so both caches are refreshed.
+    // A triage decision changes the issue and what the reviewer's inbox shows, so all three caches are refreshed.
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: boardKeys.slice(boardId, 'triage') }),
         queryClient.invalidateQueries({ queryKey: boardKeys.slice(boardId, 'inbox') }),
+        invalidateBoardIssues(queryClient, boardId),
       ]),
   });
 }

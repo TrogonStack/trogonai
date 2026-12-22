@@ -24,7 +24,15 @@ function details(entry: board.IssueTriageEntry): string {
     .join(' · ');
 }
 
-function EntryList({ boardId, entries }: { boardId: string; entries: readonly board.IssueTriageEntry[] }) {
+function EntryList({
+  boardId,
+  entries,
+  onOpenIssue,
+}: {
+  boardId: string;
+  entries: readonly board.IssueTriageEntry[];
+  onOpenIssue?: (issueId: string) => void;
+}) {
   const issues = useTriageIssues(boardId, entries);
   if (entries.length === 0) {
     return (
@@ -45,7 +53,21 @@ function EntryList({ boardId, entries }: { boardId: string; entries: readonly bo
         return (
           <Card key={entry.id} role="article" aria-label={`Triage entry ${entry.id}`}>
             <CardContent className="flex flex-col gap-3 py-4">
-              <h2 className="text-[13px] font-semibold">{issue ? `#${issue.number} ${issue.title}` : entry.issueId}</h2>
+              <h2 className="text-[13px] font-semibold">
+                {onOpenIssue ? (
+                  <button
+                    type="button"
+                    className="text-left hover:underline"
+                    onClick={() => onOpenIssue(entry.issueId)}
+                  >
+                    {issue ? `#${issue.number} ${issue.title}` : entry.issueId}
+                  </button>
+                ) : issue ? (
+                  `#${issue.number} ${issue.title}`
+                ) : (
+                  entry.issueId
+                )}
+              </h2>
               <p className="text-muted-foreground text-xs">{details(entry)}</p>
               <TriageControls boardId={boardId} entry={entry} />
             </CardContent>
@@ -56,7 +78,7 @@ function EntryList({ boardId, entries }: { boardId: string; entries: readonly bo
   );
 }
 
-export function TriageScreen({ boardId }: { boardId: string }) {
+export function TriageScreen({ boardId, onOpenIssue }: { boardId: string; onOpenIssue?: (issueId: string) => void }) {
   const [view, setView] = useState<TriageView>('active');
   const query = useTriageQuery(boardId, view);
   return (
@@ -79,7 +101,7 @@ export function TriageScreen({ boardId }: { boardId: string }) {
           <Skeleton className="h-24 w-full" />
         </div>
       ) : (
-        <EntryList boardId={boardId} entries={query.data} />
+        <EntryList boardId={boardId} entries={query.data} onOpenIssue={onOpenIssue} />
       )}
     </div>
   );

@@ -2,12 +2,14 @@ import { board } from '@trogonai/proto';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
+import { markdownClassName } from '../markdown/markdown';
+import { renderMarkdown } from '../markdown/render';
+import { webLink } from '../markdown/web-link';
 import { frameDocument, previewDocument } from './html-preview';
-import { renderMarkdown } from './markdown';
 import { useArtifactMedia, type ArtifactRef } from './queries';
 import { dataUrl, mediaTypes } from './uploads';
-import { webLink } from './web-link';
 
 const isMedia = (file: board.ArtifactMedia) => (mediaTypes as readonly string[]).includes(file.contentType);
 
@@ -56,7 +58,7 @@ function MarkdownBody({ artifact, artifactRef }: { artifact: board.IssueArtifact
     return { nodes, rest: artifact.attachments.filter((file) => !used.has(file.id) && isMedia(file)) };
   }, [artifact, artifactRef]);
   return (
-    <article className="artifact-markdown flex flex-col gap-2 text-[13px] [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_th]:border [&_th]:px-2 [&_ul]:list-disc [&_ul]:pl-5">
+    <article className={cn(markdownClassName, 'artifact-markdown')}>
       {rendered.nodes}
       {rendered.rest.map((file) => (
         <MediaFile key={file.id} artifactRef={artifactRef} revision={artifact.revision} file={file} label={file.name} />

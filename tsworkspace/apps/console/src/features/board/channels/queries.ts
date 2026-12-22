@@ -3,7 +3,7 @@ import { board } from '@trogonai/proto';
 import { useEffect, useRef } from 'react';
 
 import { useBoardClient } from '../context';
-import { boardKeys } from '../query-keys';
+import { boardKeys, invalidateBoardIssues } from '../query-keys';
 import { activityKinds, workspaceKinds, type TaskStateFilter } from './model';
 
 export interface ThreadFilters {
@@ -129,7 +129,10 @@ function useChannelsInvalidation(boardId: string) {
 
 export function useWriteMessage(boardId: string) {
   const client = useBoardClient();
-  const invalidate = useChannelsInvalidation(boardId);
+  const queryClient = useQueryClient();
+  const invalidateChannels = useChannelsInvalidation(boardId);
+  // A reply can land in an issue's discussion thread, so the issues slice refreshes too.
+  const invalidate = () => Promise.all([invalidateChannels(), invalidateBoardIssues(queryClient, boardId)]);
   return useMutation({
     mutationFn: (request: Parameters<typeof client.writeMessage>[0]) => client.writeMessage(request),
     onSuccess: invalidate,

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 
 import { useBoardClient } from '../context';
-import { boardKeys } from '../query-keys';
+import { boardKeys, invalidateBoardIssues } from '../query-keys';
 import { isRevisionConflict } from './model';
 
 export const workflowKey = (boardId: string) => [...boardKeys.slice(boardId, 'workflow'), 'steps'] as const;
@@ -22,7 +22,11 @@ function useWorkflowMutation<Input>(boardId: string, send: (input: Input) => Pro
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: send,
-    onSuccess: (workflow) => queryClient.setQueryData(workflowKey(boardId), workflow),
+    onSuccess: (workflow) => {
+      queryClient.setQueryData(workflowKey(boardId), workflow);
+      // Steps decide which column each issue sits in, so the issues slice reloads.
+      return invalidateBoardIssues(queryClient, boardId);
+    },
     onError: (error) => {
       if (isRevisionConflict(error)) void queryClient.invalidateQueries({ queryKey: workflowKey(boardId) });
     },

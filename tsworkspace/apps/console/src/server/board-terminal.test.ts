@@ -14,7 +14,7 @@ import type { Duplex } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { localBoardGateway } from './board-gateway';
+import { boardTerminalUpstream, localBoardGateway } from './board-gateway';
 import { providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
@@ -89,22 +89,33 @@ async function upstreamServer(refuse?: number) {
   return { seen, upstream: new URL(`http://127.0.0.1:${port}`) };
 }
 
-async function consoleServer(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined) {
+async function consoleServer(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, terminal?: URL) {
   const relayPort = 65000;
-  const handler = providerConsole({ dist, origin, relayPort, authMode: mode, boardUpstream: upstream });
+  const handler = providerConsole({
+    dist,
+    origin,
+    relayPort,
+    authMode: mode,
+    boardUpstream: upstream,
+    boardTerminalUpstream: terminal,
+  });
   const server = createServer(handler);
   server.on('upgrade', handler.upgrade);
   return listen(server);
 }
 
 // The local Compose Console, which holds the Board development token and checks its own session first.
-async function composeServer(upstream: URL, signedIn = true) {
+async function composeServer(upstream: URL, signedIn = true, terminal?: URL) {
   const localOAuth = {
     handle: vi.fn<RequestListener>((_, res) => res.writeHead(500).end()),
     session: vi.fn(async () => (signedIn ? ({ status: 204, seconds: '3600' } as const) : ({ status: 401 } as const))),
   };
   const board = localBoardGateway(
-    { TROGONAI_BOARD_UPSTREAM_URL: upstream.origin, TROGONAI_BOARD_DEV_TOKEN: 'dev-0123456789abcdef' },
+    {
+      TROGONAI_BOARD_UPSTREAM_URL: upstream.origin,
+      TROGONAI_BOARD_TERMINAL_UPSTREAM_URL: terminal?.origin,
+      TROGONAI_BOARD_DEV_TOKEN: 'dev-0123456789abcdef',
+    },
     origin,
   );
   const handler = providerConsole({ dist, origin, localOAuth, gateway: '172.16.0.1', board });
@@ -178,7 +189,13 @@ describe('Board terminal WebSocket forwarding', () => {
   it('refuses every other path and method without reaching Board', async () => {
     const { seen, upstream } = await upstreamServer();
     const port = await consoleServer('trusted-proxy', upstream);
-    for (const path of ['/v1/ws/', '/v1/ws?x=1', '/v1/boards', '/trogonai.board.v1.BoardService/ListIssues', '/']) {
+    for (const path of [
+      '/v1/ws/',
+      '/v1/ws?x=1',
+      '/v1alpha1/boards',
+      '/trogonai.board.v1alpha1.BoardService/ListIssues',
+      '/',
+    ]) {
       expect((await upgrade(port, { ...handshake, authorization: jwt }, path)).status).toBe(404);
     }
     expect((await upgrade(port, { ...handshake, authorization: jwt }, '/v1/ws', 'POST')).status).toBe(400);
@@ -262,5 +279,75 @@ describe('Board terminal WebSocket forwarding', () => {
     dead.closeAllConnections();
     const port = await consoleServer('trusted-proxy', new URL(`http://127.0.0.1:${deadPort}`));
     expect((await upgrade(port, { ...handshake, authorization: jwt })).status).toBe(502);
+  });
+
+  it('forwards only the WebSocket to the terminal upstream when one is set, with the same credential rules', async () => {
+    const board = await upstreamServer();
+    const terminal = await upstreamServer();
+    const port = await consoleServer('trusted-proxy', board.upstream, terminal.upstream);
+    expect((await upgrade(port, { ...handshake, authorization: jwt })).status).toBe(101);
+    expect(terminal.seen).toHaveLength(1);
+    expect(terminal.seen[0].url).toBe('/v1/ws');
+    expect(terminal.seen[0].headers.authorization).toBe(jwt);
+    expect(board.seen).toHaveLength(0);
+    expect((await upgrade(port, handshake)).status).toBe(401);
+    expect((await upgrade(port, { ...handshake, origin: 'https://evil.example', authorization: jwt })).status).toBe(
+      403,
+    );
+    expect(terminal.seen).toHaveLength(1);
+  });
+
+  it('falls back to the Board upstream when no terminal upstream is set', async () => {
+    const board = await upstreamServer();
+    const port = await consoleServer('trusted-proxy', board.upstream);
+    expect((await upgrade(port, { ...handshake, authorization: jwt })).status).toBe(101);
+    expect(board.seen).toHaveLength(1);
+  });
+
+  it('forwards the terminal with only a terminal upstream, but never without a Board credential', async () => {
+    const terminal = await upstreamServer();
+    expect(
+      (
+        await upgrade(await consoleServer('trusted-proxy', undefined, terminal.upstream), {
+          ...handshake,
+          authorization: jwt,
+        })
+      ).status,
+    ).toBe(101);
+    expect(
+      (await upgrade(await consoleServer('oidc', undefined, terminal.upstream), { ...handshake, authorization: jwt }))
+        .status,
+    ).toBe(503);
+    expect(terminal.seen).toHaveLength(1);
+  });
+
+  it('uses the terminal upstream in local development', async () => {
+    const board = await upstreamServer();
+    const terminal = await upstreamServer();
+    const port = await composeServer(board.upstream, true, terminal.upstream);
+    expect((await upgrade(port, handshake)).status).toBe(101);
+    expect(terminal.seen[0].headers.authorization).toBe('Bearer dev-0123456789abcdef');
+    expect(board.seen).toHaveLength(0);
+  });
+});
+
+describe('Board terminal upstream setting', () => {
+  it('is optional and follows the Board upstream rules', () => {
+    expect(boardTerminalUpstream(undefined)).toBeUndefined();
+    expect(boardTerminalUpstream('')).toBeUndefined();
+    expect(boardTerminalUpstream('https://sandbox-ws.internal')?.origin).toBe('https://sandbox-ws.internal');
+    expect(boardTerminalUpstream('http://127.0.0.1:8443')?.origin).toBe('http://127.0.0.1:8443');
+    expect(boardTerminalUpstream('http://sandbox-ws-gateway:8443')?.hostname).toBe('sandbox-ws-gateway');
+    for (const value of [
+      'sandbox.internal',
+      'ftp://sandbox.internal',
+      'http://sandbox.example.com',
+      'https://user:pass@sandbox.internal',
+      'https://sandbox.internal/v1/ws',
+      'https://sandbox.internal/?a=1',
+      'https://sandbox.internal/#x',
+    ]) {
+      expect(() => boardTerminalUpstream(value), value).toThrow(/TROGONAI_BOARD_TERMINAL_UPSTREAM_URL/);
+    }
   });
 });

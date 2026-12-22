@@ -1,10 +1,8 @@
 import { create } from '@bufbuild/protobuf';
-import { render, screen } from '@testing-library/react';
 import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { notifyEvents } from './channel-inspector';
-import { Markdown } from './markdown';
 import {
   isNewer,
   labelMap,
@@ -19,26 +17,6 @@ import {
 } from './model';
 import { parseChannelsSearch } from './search';
 import { message, thread } from './test-support';
-
-describe('markdown', () => {
-  it('renders blocks and inline formatting', () => {
-    render(<Markdown source={'# Title\n\nA *soft* `code` line\n\n- one\n- two\n\n> quoted\n\n```\nraw <b>\n```'} />);
-    expect(screen.getByText('Title')).toHaveClass('font-semibold');
-    expect(screen.getByText('soft').tagName).toBe('EM');
-    expect(screen.getByText('code').tagName).toBe('CODE');
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
-    expect(screen.getByText('raw <b>')).toBeInTheDocument();
-  });
-
-  it('never renders unsafe links or raw html', () => {
-    const { container } = render(
-      <Markdown source={'[bad](javascript:alert(1)) <img src=x onerror=alert(1)> [ok](mailto:a@b.co)'} />,
-    );
-    expect(container.querySelector('img')).toBeNull();
-    expect(screen.queryByRole('link', { name: 'bad' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'ok' })).toHaveAttribute('href', 'mailto:a@b.co');
-  });
-});
 
 describe('model helpers', () => {
   it('parses label lines', () => {

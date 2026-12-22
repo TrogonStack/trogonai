@@ -229,7 +229,7 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
 }
 
 type Backend =
-  | { relayPort: number; authMode?: ConsoleAuthMode; boardUpstream?: URL }
+  | { relayPort: number; authMode?: ConsoleAuthMode; boardUpstream?: URL; boardTerminalUpstream?: URL }
   | {
       localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
       gateway?: string;
@@ -284,6 +284,7 @@ export function providerConsole(
       : undefined
     : boardGateway({
         upstream: options.boardUpstream,
+        terminalUpstream: options.boardTerminalUpstream,
         credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
         sameOrigin: consolePageRequest(origin),
       });

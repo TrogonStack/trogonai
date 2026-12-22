@@ -2,11 +2,16 @@ import { Fragment, type ReactNode } from 'react';
 
 import { webLink } from './web-link';
 
-// A small, safe Markdown subset rendered straight to React elements. Raw HTML in the source stays
-// literal text, links are limited to plain web links, and images only resolve to the artifact's own
-// attachments, so a document never makes the browser request anything else.
+// The one Markdown renderer for every Board slice. It builds React elements only, so no source ever
+// reaches the DOM as markup. Raw HTML in the source stays literal text, links are limited to
+// credential-free http(s) URLs, and an image never becomes an img element: the caller's media renderer
+// decides what a reference resolves to (the artifacts slice resolves only its own attachments), so a
+// document never makes the browser request anything else.
 
 export type MediaRenderer = (reference: string, label: string) => ReactNode;
+
+// Without a media renderer an image shows as its text, never as a request.
+export const textMedia: MediaRenderer = (_reference, label) => (label ? `[image: ${label}]` : '[image]');
 
 const fence = /^\s{0,3}(`{3,}|~{3,})\s*(\S*)/;
 const heading = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -46,10 +51,24 @@ const startsBlock = (line: string) =>
   ordered.test(line);
 
 const inlinePattern =
-  /(\\[\\`*_{}[\]()#+\-.!~|>])|(`+)([\s\S]*?[^`])\2(?!`)|(!?)\[([^\]]*)\]\(\s*([^)\s]*)(?:\s+"([^"]*)")?\s*\)|<(https?:\/\/[^>\s]+)>|(\*\*|__)(?=\S)([\s\S]*?\S)\9|(~~)(?=\S)([\s\S]*?\S)\11|(\*|_)(?=\S)([\s\S]*?\S)\13/;
+  /(\\[\\`*_{}[\]()#+\-.!~|>])|(`+)|(!?)\[([^\]]*)\]\(\s*([^)\s]*)(?:\s+"([^"]*)")?\s*\)|<(https?:\/\/[^>\s]+)>|\*\*(?=\S)([\s\S]*?\S)\*\*|~~(?=\S)([\s\S]*?\S)~~|\*(?=\S)([\s\S]*?\S)\*|(?<![\p{L}\p{N}_])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])_(?!_)(?=\S)([\s\S]*?\S)_(?![\p{L}\p{N}_])/u;
+
+// Index whole runs once so an unmatched opener never retries shorter delimiters.
+function codeClosers(source: string) {
+  const previous = new Map<number, number>();
+  const closers = new Map<number, number>();
+  for (const run of source.matchAll(/`+/g)) {
+    const length = run[0].length;
+    const start = previous.get(length);
+    if (start !== undefined) closers.set(start, run.index);
+    previous.set(length, run.index);
+  }
+  return closers;
+}
 
 function inline(source: string, media: MediaRenderer, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
+  let closers: Map<number, number> | undefined;
   let rest = source;
   let index = 0;
   while (rest) {
@@ -60,11 +79,35 @@ function inline(source: string, media: MediaRenderer, keyPrefix: string): ReactN
     }
     if (match.index > 0) nodes.push(rest.slice(0, match.index));
     const key = `${keyPrefix}-${index++}`;
-    const [whole, escape, , code, bang, label, target, title, autolink, strongMark, strong, , del, , em] = match;
+    const [
+      whole,
+      escape,
+      ticks,
+      bang,
+      label,
+      target,
+      title,
+      autolink,
+      bold,
+      del,
+      italic,
+      strongUnderscore,
+      emUnderscore,
+    ] = match;
+    const strong = bold ?? strongUnderscore;
+    const em = italic ?? emUnderscore;
     if (escape) {
       nodes.push(escape.slice(1));
-    } else if (code !== undefined) {
-      nodes.push(<code key={key}>{code.trim()}</code>);
+    } else if (ticks) {
+      closers ??= codeClosers(source);
+      const start = source.length - rest.length + match.index;
+      const end = closers.get(start);
+      if (end !== undefined) {
+        nodes.push(<code key={key}>{source.slice(start + ticks.length, end).trim()}</code>);
+        rest = source.slice(end + ticks.length);
+        continue;
+      }
+      nodes.push(ticks);
     } else if (target !== undefined) {
       if (bang) {
         nodes.push(<Fragment key={key}>{media(target, label ?? '')}</Fragment>);
@@ -92,8 +135,8 @@ function inline(source: string, media: MediaRenderer, keyPrefix: string): ReactN
           autolink
         ),
       );
-    } else if (strongMark) {
-      nodes.push(<strong key={key}>{inline(strong ?? '', media, key)}</strong>);
+    } else if (strong !== undefined) {
+      nodes.push(<strong key={key}>{inline(strong, media, key)}</strong>);
     } else if (del !== undefined) {
       nodes.push(<del key={key}>{inline(del, media, key)}</del>);
     } else if (em !== undefined) {
@@ -265,6 +308,6 @@ const isParagraph = (node: ReactNode): node is React.ReactElement<{ children: Re
   typeof node === 'object' && node !== null && 'type' in node && node.type === 'p';
 const paragraphChildren = (node: React.ReactElement<{ children: ReactNode }>) => node.props.children;
 
-export function renderMarkdown(source: string, media: MediaRenderer): ReactNode[] {
+export function renderMarkdown(source: string, media: MediaRenderer = textMedia): ReactNode[] {
   return blocks(source.replace(/\r\n?/g, '\n').split('\n'), media, 'md');
 }

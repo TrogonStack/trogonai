@@ -54,6 +54,25 @@ describe('IssueDetail', () => {
     expect(request.action.case).toBe('reply');
   });
 
+  it('highlights and scrolls to the comment named by the link', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderWithClient(<IssueDetail {...props} commentId="m1" />, client());
+    const article = (await screen.findByText('comment')).closest('article');
+    expect(article).toHaveAttribute('id', 'comment-m1');
+    expect(article).toHaveAttribute('data-highlighted', 'true');
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+  });
+
+  it('links to the related slices with the issue id', async () => {
+    const onOpenSlice = vi.fn();
+    renderWithClient(<IssueDetail {...props} onOpenSlice={onOpenSlice} />, client());
+    await userEvent.click(await screen.findByRole('button', { name: 'GitHub automation' }));
+    expect(onOpenSlice).toHaveBeenCalledWith('automation', 'iss-7');
+    await userEvent.click(screen.getByRole('button', { name: 'Artifacts' }));
+    expect(onOpenSlice).toHaveBeenCalledWith('artifacts', 'iss-7');
+  });
+
   it('saves edits as a patch against the loaded revision', async () => {
     const updateIssue = vi.fn(async () => issue(7n, 'Renamed'));
     renderWithClient(<IssueDetail {...props} />, client({ updateIssue }));
