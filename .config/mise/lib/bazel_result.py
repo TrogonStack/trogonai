@@ -155,7 +155,7 @@ def worst(conclusions):
     return 'success'
 
 
-def summarize(name, jobs):
+def summarize(name, jobs, run_conclusion):
     """Return (passed, detail) for one needed job id from the API job list."""
     if name in PLAIN_JOBS:
         matches = [job for job in jobs if job['name'] == PLAIN_JOBS[name]]
@@ -167,10 +167,16 @@ def summarize(name, jobs):
     children = [job for job in jobs if job['name'].startswith(name + ' / ')]
     if children:
         conclusions = [job['conclusion'] or 'incomplete' for job in children]
-        # A called workflow that did nothing proves nothing: at least one of its
-        # jobs must have succeeded, and none may fail, cancel, time out or skip
-        # a needed step's caller.
-        passed = all(conclusion in PASSING_CHILD for conclusion in conclusions) and 'success' in conclusions
+        if run_conclusion == 'success':
+            # A job with continue-on-error that fails leaves the called workflow
+            # and the run successful (ci-sandbox-conformance's subprocess job),
+            # so a failed child cannot fail the call when the run itself
+            # succeeded. A call with no successful job still proves nothing.
+            passed = 'success' in conclusions
+        else:
+            # A failed or cancelled run: none of the call's jobs may fail,
+            # cancel, time out or skip, and at least one must have succeeded.
+            passed = all(conclusion in PASSING_CHILD for conclusion in conclusions) and 'success' in conclusions
         return passed, 'success' if passed else worst(conclusions)
     calls = [job for job in jobs if job['name'] == name]
     if len(calls) == 1:
@@ -193,7 +199,7 @@ def jobs_of(github, run_id, attempt):
 
 def evaluate(binding, jobs):
     names = needed(binding['event'], binding['fast'], binding['fork'])
-    details = [(name, *summarize(name, jobs)) for name in names]
+    details = [(name, *summarize(name, jobs, binding['conclusion'])) for name in names]
     run_ok = binding['conclusion'] == 'success'
     passed = run_ok and all(ok for _, ok, _ in details)
     summary = 'Bazel jobs: ' + ', '.join(f'{name}={detail}' for name, _, detail in details)

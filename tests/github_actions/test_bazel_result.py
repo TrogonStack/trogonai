@@ -56,6 +56,7 @@ def full_jobs(event='pull_request', fork=False):
         job('dylint / Dylint', 'success'),
         job('journal-source-proof / Journal source proof', 'success'),
         job('sandbox-conformance / Conformance (docker worker)', 'success'),
+        job('sandbox-conformance / Conformance (subprocess worker)', 'success'),
         job('sandbox-windows / Cargo check on Windows', 'success'),
         job('sandbox-ratchets / File size and ignored-test ratchets', 'success'),
         job('sandbox-ratchets / relay-ratchets / RelayRunner', 'success'),
@@ -220,6 +221,20 @@ sys.stdout.write(json.dumps(route))
         self.scenario(jobs=fast_jobs())
         self.assert_check('success', 'Bazel jobs: validate=success, dylint=success, '
                                     'journal-source-proof=success, sandbox-ratchets=success')
+
+    def test_continue_on_error_child_failure_passes_a_successful_run(self):
+        # ci-sandbox-conformance's subprocess worker has job-level
+        # continue-on-error: true, so it reports failure while the called
+        # workflow and the run succeed.
+        jobs = full_jobs()
+        for index, entry in enumerate(jobs):
+            if entry['name'] == 'sandbox-conformance / Conformance (subprocess worker)':
+                jobs[index] = job(entry['name'], 'failure')
+        self.scenario(title='Full Bazel verification', jobs=jobs, conclusion='success')
+        self.assert_check('success', 'sandbox-conformance=success')
+        self.setUp()
+        self.scenario(title='Full Bazel verification', jobs=jobs, conclusion='failure')
+        self.assert_check('failure', 'sandbox-conformance=failure')
 
     def test_cancelled_run_never_reports_success(self):
         # Recorded shape of a superseded fast-path run: the validation job and
