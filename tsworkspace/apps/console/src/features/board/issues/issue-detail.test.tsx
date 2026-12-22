@@ -88,6 +88,88 @@ describe('IssueDetail', () => {
     expect(request.patch?.labels?.values).toEqual(['bug', 'ui']);
   });
 
+  it('keeps unsaved edits across a status change and saves them on the new revision', async () => {
+    let current = issue(7n, 'Seven', { body: 'Old body' });
+    const getIssue = vi.fn(async () => current);
+    const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
+      current = issue(7n, request.patch?.title || current.title, {
+        body: request.patch?.body ?? current.body,
+        revision: current.revision + 1n,
+        workflowStepId: request.patch?.workflowStepId || current.workflowStepId,
+      });
+      return current;
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssue, updateIssue }));
+    const title = await screen.findByLabelText('Title');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Draft title');
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'In progress');
+    await waitFor(() => expect(getIssue.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.getByLabelText('Status')).toHaveValue('s-progress'));
+    expect(screen.getByLabelText('Title')).toHaveValue('Draft title');
+    await userEvent.click(screen.getByRole('button', { name: 'Save issue' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    const save = (updateIssue.mock.calls[1] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(save.ifRevision).toBe(4n);
+    expect(save.patch?.title).toBe('Draft title');
+  });
+
+  it('keeps edits made while saving and submits them against the saved revision', async () => {
+    let current = issue(7n, 'Seven');
+    let finishSave!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
+      await pending;
+      current = issue(7n, request.patch?.title || current.title, { revision: current.revision + 1n });
+      return current;
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssue: async () => current, updateIssue }));
+    const title = await screen.findByLabelText('Title');
+    const save = screen.getByRole('button', { name: 'Save issue' });
+    await userEvent.type(title, ' saved');
+    await userEvent.click(save);
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.type(title, ' draft');
+    finishSave();
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(title).toHaveValue('Seven saved draft');
+    expect(screen.queryByText('Issue saved.')).not.toBeInTheDocument();
+    await userEvent.click(save);
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    expect(updateIssue.mock.calls[1][0]).toMatchObject({ ifRevision: 4n, patch: { title: 'Seven saved draft' } });
+    expect(await screen.findByText('Issue saved.')).toBeInTheDocument();
+  });
+
+  it('reads and writes board field values under the field name, as the server keys them', async () => {
+    const updateIssue = vi.fn(async () => issue(7n, 'Seven'));
+    const size = create(board.IssueMetadataSchema, {
+      id: 'field-1',
+      name: 'Size',
+      definition: { case: 'textField', value: {} },
+    });
+    renderWithClient(
+      <IssueDetail {...props} />,
+      client(
+        {
+          updateIssue,
+          listIssueMetadata: vi.fn(async () => create(board.IssueMetadataListSchema, { entries: [size] })),
+        },
+        issue(7n, 'Seven', { fields: { Size: { value: { case: 'text', value: 'small' } } } }),
+      ),
+    );
+    const field = await screen.findByLabelText('Size');
+    expect(field).toHaveValue('small');
+    await userEvent.clear(field);
+    await userEvent.type(field, 'large');
+    await userEvent.click(screen.getByRole('button', { name: 'Save issue' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalled());
+    const request = (updateIssue.mock.calls[0] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(Object.keys(request.patch?.fields ?? {})).toEqual(['Size']);
+    expect(request.patch?.fields?.Size?.value).toEqual({ case: 'text', value: 'large' });
+  });
+
   it('offers deletion only to a manager and shows a failure in the dialog', async () => {
     const { unmount } = renderWithClient(<IssueDetail {...props} />, client());
     await screen.findByRole('heading', { name: 'Seven' });
@@ -170,13 +252,82 @@ describe('IssueDetail', () => {
         dismissIssueSuggestion,
       }),
     );
-    expect(await screen.findByText('Add label alpha')).toBeInTheDocument();
+    expect(await screen.findByText('Add label · alpha')).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]!);
     await userEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[1]!);
     await waitFor(() => expect(approveIssueSuggestion).toHaveBeenCalled());
     await waitFor(() => expect(dismissIssueSuggestion).toHaveBeenCalled());
     expect((approveIssueSuggestion.mock.calls[0] as unknown[])[0]).toMatchObject({ id: 'a', issueId: 'iss-7' });
     expect((dismissIssueSuggestion.mock.calls[0] as unknown[])[0]).toMatchObject({ id: 'b' });
+  });
+
+  it('shows who proposed and reviewed each suggestion, and says when there are none', async () => {
+    const reviewed = create(board.IssueSuggestionSchema, {
+      id: 's1',
+      issueId: 'iss-7',
+      state: 'approved',
+      actorId: 'ada',
+      confidence: 'HIGH',
+      rationale: 'Release triage',
+      resolvedBy: 'lin',
+      action: {
+        change: {
+          case: 'addField',
+          value: { name: 'Areas', value: { value: { case: 'multiSelect', value: { values: ['api', 'ui'] } } } },
+        },
+      },
+    });
+    const listIssueSuggestions = vi.fn(async () =>
+      create(board.IssueSuggestionPageSchema, { suggestions: [reviewed] }),
+    );
+    renderWithClient(<IssueDetail {...props} />, client({ listIssueSuggestions }));
+    const section = await screen.findByRole('region', { name: 'Suggestions' });
+    expect(await within(section).findByText('Set field · Areas = api, ui')).toBeInTheDocument();
+    expect(within(section).getByText('ada · approved · HIGH')).toBeInTheDocument();
+    expect(within(section).getByText('Release triage')).toBeInTheDocument();
+    expect(within(section).getByText('Reviewed by lin')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('says when an issue has no suggestions', async () => {
+    renderWithClient(<IssueDetail {...props} />, client());
+    const section = await screen.findByRole('region', { name: 'Suggestions' });
+    expect(await within(section).findByText('No suggestions yet.')).toBeInTheDocument();
+  });
+
+  it('proposes a typed field value with a confidence, and a close with the default reason', async () => {
+    const proposeIssueSuggestion = vi.fn(async () => create(board.IssueSuggestionSchema, {}));
+    renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+    const form = await screen.findByRole('form', { name: 'Propose suggestion' });
+    await userEvent.selectOptions(within(form).getByLabelText('Suggested change'), 'addField');
+    await userEvent.type(within(form).getByLabelText('Field name'), 'Size');
+    await userEvent.selectOptions(within(form).getByLabelText('Field type'), 'number');
+    await userEvent.type(within(form).getByLabelText('Field value'), '3.5');
+    await userEvent.type(within(form).getByLabelText('Rationale'), 'Estimated');
+    await userEvent.selectOptions(within(form).getByLabelText('Confidence'), 'HIGH');
+    await userEvent.click(within(form).getByRole('button', { name: 'Propose suggestion' }));
+    await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalledTimes(1));
+    const first = (proposeIssueSuggestion.mock.calls[0] as unknown[])[0] as board.ProposeIssueSuggestionRequest;
+    expect(first.action?.change).toEqual({
+      case: 'addField',
+      value: expect.objectContaining({
+        name: 'Size',
+        value: expect.objectContaining({ value: { case: 'number', value: 3.5 } }),
+      }),
+    });
+    expect(first).toMatchObject({ rationale: 'Estimated', confidence: 'HIGH' });
+    await waitFor(() => expect(within(form).getByLabelText('Field name')).toHaveValue(''));
+
+    await userEvent.selectOptions(within(form).getByLabelText('Suggested change'), 'closeIssue');
+    await userEvent.click(within(form).getByRole('button', { name: 'Propose suggestion' }));
+    await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalledTimes(2));
+    const close = (proposeIssueSuggestion.mock.calls[1] as unknown[])[0] as board.ProposeIssueSuggestionRequest;
+    expect(close.action?.change).toEqual({ case: 'closeIssue', value: 'completed' });
+    expect(close.confidence).toBeUndefined();
+    await userEvent.click(within(form).getByRole('button', { name: 'Propose suggestion' }));
+    await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalledTimes(3));
+    const again = (proposeIssueSuggestion.mock.calls[2] as unknown[])[0] as board.ProposeIssueSuggestionRequest;
+    expect(again.idempotencyKey).not.toBe(close.idempotencyKey);
   });
 
   it('transfers an open issue with a stable key and opens the destination', async () => {
@@ -222,6 +373,59 @@ describe('IssueDetail', () => {
     expect(request.sourceRevision).toBe(3n);
     expect(request.draft?.idempotencyKey).toBeTruthy();
     await waitFor(() => expect(onOpenIssue).toHaveBeenCalledWith('brd', 'iss-11'));
+  });
+
+  it('prepares a clone for the destination channel and drops the proposal when the destination changes', async () => {
+    const prepareIssueClone = vi.fn(async () =>
+      create(board.CloneIssueRequestSchema, {
+        boardId: 'brd',
+        issueId: 'iss-7',
+        sourceRevision: 3n,
+        draft: { boardId: 'other', title: 'Copy of Seven', channel: 'ops' },
+      }),
+    );
+    renderWithClient(<IssueDetail {...props} />, client({ prepareIssueClone }));
+    expect(await screen.findByLabelText('Destination channel')).toHaveValue('general');
+    await userEvent.clear(screen.getByLabelText('Destination channel'));
+    await userEvent.type(screen.getByLabelText('Destination channel'), 'ops');
+    const clone = screen.getByRole('region', { name: 'Clone issue' });
+    await userEvent.clear(within(clone).getByLabelText('Destination board'));
+    await userEvent.type(within(clone).getByLabelText('Destination board'), 'other');
+    await userEvent.click(screen.getByRole('button', { name: 'Prepare clone' }));
+    expect(await screen.findByRole('form', { name: 'Issue draft' })).toBeInTheDocument();
+    expect(prepareIssueClone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        boardId: 'brd',
+        issueId: 'iss-7',
+        destinationBoardId: 'other',
+        destinationChannel: 'ops',
+      }),
+    );
+    await userEvent.type(within(clone).getByLabelText('Destination board'), '2');
+    expect(screen.queryByRole('form', { name: 'Issue draft' })).not.toBeInTheDocument();
+  });
+
+  it('downloads an attachment and keeps its object URL alive while the browser saves it', async () => {
+    let finish: (file: board.IssueFormUpload) => void = () => {};
+    const getIssueAttachment = vi.fn(() => new Promise<board.IssueFormUpload>((resolve) => (finish = resolve)));
+    const createObjectURL = vi.fn(() => 'blob:file');
+    const revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const attached = issue(7n, 'Seven', {
+      attachments: [create(board.IssueAttachmentSchema, { number: 2, name: 'trace.log' })],
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssueAttachment }, attached));
+    const button = await screen.findByRole('button', { name: 'Download trace.log' });
+    await userEvent.click(button);
+    expect(getIssueAttachment).toHaveBeenCalledWith(expect.objectContaining({ issueId: 'iss-7', number: 2 }));
+    expect(button).toBeDisabled();
+    finish(create(board.IssueFormUploadSchema, { name: 'trace.log', content: new Uint8Array([1]) }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    await waitFor(() => expect(button).toBeEnabled());
+    click.mockRestore();
   });
 
   it('queues the issue for a worker with a stable key', async () => {

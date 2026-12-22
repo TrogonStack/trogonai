@@ -72,6 +72,69 @@ describe('IssuesBoard', () => {
     expect(first.ifRevision).toBe(3n);
   });
 
+  it('applies a shared field in bulk as soon as it is edited', async () => {
+    const updateIssue = vi.fn(async () => issue(1n, 'Fix login'));
+    const owner = create(board.TenantIssueDefinitionSchema, {
+      id: 'f-owner',
+      name: 'Owner',
+      definition: { case: 'field', value: { kind: { case: 'text', value: {} } } },
+    });
+    const listTenantIssueDefinitions = vi.fn(async () =>
+      create(board.TenantIssueDefinitionsSchema, { entries: [owner] }),
+    );
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client({ updateIssue, listTenantIssueDefinitions }),
+    );
+    await screen.findByText('Fix login');
+    await userEvent.click(screen.getByLabelText('Select #1'));
+    await userEvent.selectOptions(screen.getByLabelText('Bulk action'), 'sharedFields');
+    expect(await screen.findByLabelText('Apply Owner')).not.toBeChecked();
+    await userEvent.type(screen.getByLabelText('Owner'), 'platform');
+    expect(screen.getByLabelText('Apply Owner')).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalled());
+    const request = (updateIssue.mock.calls[0] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(request.patch?.tenantFields['f-owner']?.value).toEqual({ case: 'text', value: 'platform' });
+  });
+
+  it('asks for a value or a shared field before a bulk change', async () => {
+    const updateIssue = vi.fn(async () => issue(1n, 'Fix login'));
+    renderWithClient(<IssuesBoard boardId="brd" onOpenIssue={open} />, client({ updateIssue }));
+    await screen.findByText('Fix login');
+    await userEvent.click(screen.getByLabelText('Select #1'));
+    await userEvent.selectOptions(screen.getByLabelText('Bulk action'), 'addLabel');
+    await userEvent.type(screen.getByLabelText('Bulk value'), '   ');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a label.');
+    await userEvent.selectOptions(screen.getByLabelText('Bulk action'), 'sharedFields');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a shared type or field to apply.');
+    expect(updateIssue).not.toHaveBeenCalled();
+  });
+
+  it('shows plain columns when a deleted field leaves only name-keyed values', async () => {
+    const view = create(board.IssueViewSchema, {
+      viewId: 'v1',
+      name: 'Grouped by gone field',
+      scope: 'personal',
+      layout: 'board',
+      presentation: { multiSelectSwimlane: { field: { case: 'boardFieldId', value: 'field-gone' } } },
+    });
+    const stored = issue(1n, 'Fix login', {
+      fields: { Areas: { value: { case: 'multiSelect', value: { values: ['ui'] } } } },
+    });
+    renderWithClient(
+      <IssuesBoard boardId="brd" onOpenIssue={open} />,
+      client({ listIssueViews: vi.fn(async () => create(board.IssueViewsSchema, { views: [view] })) }, [stored]),
+    );
+    await screen.findByText('Fix login');
+    await userEvent.click(screen.getByRole('button', { name: 'Grouped by gone field' }));
+    expect(await screen.findByText('Saved swimlane field is unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText('No selection')).not.toBeInTheDocument();
+    expect(screen.getByText('Fix login')).toBeInTheDocument();
+  });
+
   it('keeps the bulk status list free of duplicate steps', async () => {
     renderWithClient(<IssuesBoard boardId="brd" onOpenIssue={open} />, client());
     await screen.findByText('Fix login');

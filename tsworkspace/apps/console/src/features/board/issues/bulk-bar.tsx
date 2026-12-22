@@ -24,6 +24,14 @@ const KINDS = [
 
 type Kind = (typeof KINDS)[number][0];
 
+const VALUE_NAMES: Partial<Record<Kind, string>> = {
+  addLabel: 'label',
+  removeLabel: 'label',
+  addAssignee: 'assignee',
+  removeAssignee: 'assignee',
+  milestone: 'milestone',
+};
+
 export function BulkBar({
   boardId,
   selected,
@@ -41,6 +49,7 @@ export function BulkBar({
   const [typeChange, setTypeChange] = useState('keep');
   const [applied, setApplied] = useState<Record<string, boolean>>({});
   const [fieldValues, setFieldValues] = useState<Record<string, board.IssueField | undefined>>({});
+  const [invalid, setInvalid] = useState('');
   const apply = useBulkApply(boardId);
   const definitions = useDefinitionsQuery(boardId, selected[0]?.channel ?? '');
   const { types, fields } = tenantDefinitions(definitions.data ?? []);
@@ -48,6 +57,11 @@ export function BulkBar({
   if (selected.length === 0 && !apply.data) return null;
 
   const run = () => {
+    const missing = VALUE_NAMES[kind];
+    if (missing && !value.trim()) return setInvalid(`Enter a ${missing}.`);
+    if (kind === 'sharedFields' && typeChange === 'keep' && !fields.some((field) => applied[field.id]))
+      return setInvalid('Choose a shared type or field to apply.');
+    setInvalid('');
     let action: BulkAction;
     if (kind === 'status') action = { kind, stepId: stepId || choices[0]?.value || '' };
     else if (kind === 'clearMilestone') action = { kind };
@@ -80,7 +94,7 @@ export function BulkBar({
               onChange={setStepId}
             />
           ) : null}
-          {['addLabel', 'removeLabel', 'addAssignee', 'removeAssignee', 'milestone'].includes(kind) ? (
+          {VALUE_NAMES[kind] ? (
             <Input
               aria-label="Bulk value"
               className="h-8 w-48"
@@ -120,11 +134,19 @@ export function BulkBar({
                 <FieldControl
                   def={field}
                   value={fieldValues[field.id]}
-                  onChange={(next) => setFieldValues((current) => ({ ...current, [field.id]: next }))}
+                  onChange={(next) => {
+                    setFieldValues((current) => ({ ...current, [field.id]: next }));
+                    setApplied((current) => ({ ...current, [field.id]: true }));
+                  }}
                 />
               </div>
             ))}
         </div>
+      ) : null}
+      {invalid ? (
+        <p role="alert" className="text-destructive text-[13px]">
+          {invalid}
+        </p>
       ) : null}
       {apply.error ? <FaultAlert error={apply.error} /> : null}
       {apply.data ? (

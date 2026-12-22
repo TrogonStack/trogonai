@@ -209,11 +209,11 @@ export function DraftForm({ boardId, steps, initial, submitLabel, pending, onSub
               <FieldControl
                 key={def.id}
                 def={def}
-                value={values.fields[def.id]}
+                value={values.fields[def.name]}
                 onChange={(value) => {
                   const next = { ...values.fields };
-                  if (value) next[def.id] = value;
-                  else delete next[def.id];
+                  if (value) next[def.name] = value;
+                  else delete next[def.name];
                   form.setFieldValue('fields', next);
                 }}
               />

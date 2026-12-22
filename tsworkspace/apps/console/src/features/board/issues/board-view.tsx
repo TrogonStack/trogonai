@@ -103,18 +103,39 @@ export function IssuesBoard({
   if (!swimlaneChoices.some((choice) => choice.value === current)) {
     swimlaneChoices.push({ value: current, label: 'Unavailable field' });
   }
+  const laneField =
+    options.swimlane.kind === 'boardField'
+      ? boardFields.find((field) => field.id === (options.swimlane as { id: string }).id)
+      : undefined;
+  const laneTenant =
+    options.swimlane.kind === 'tenantField'
+      ? tenant.fields.find((field) => field.id === (options.swimlane as { id: string }).id)
+      : undefined;
+  // A board field needs its definition to map the saved ID to a name. Shared options retain their field ID.
+  const laneUnavailable =
+    (options.swimlane.kind === 'boardField' && metadata.isSuccess && !laneField) ||
+    (options.swimlane.kind === 'tenantField' &&
+      definitions.isSuccess &&
+      !laneTenant &&
+      !shown.some(
+        (issue) => (issue.tenantSelectedOptions[(options.swimlane as { id: string }).id]?.options.length ?? 0) > 0,
+      ));
+  const swimlane = laneUnavailable ? ({ kind: 'none' } as const) : options.swimlane;
   const lanes = {
-    boardFieldOrder:
-      options.swimlane.kind === 'boardField'
-        ? boardFields.find((field) => field.id === (options.swimlane as { id: string }).id)?.options.map((o) => o.id)
-        : undefined,
+    boardFieldName: laneField?.name,
+    boardFieldOrder: laneField?.options.map((o) => o.id),
     tenantFieldOrder:
       options.swimlane.kind === 'tenantField'
         ? tenant.fields.find((field) => field.id === (options.swimlane as { id: string }).id)?.options.map((o) => o.id)
         : undefined,
-    tenantOptionNames: new Map(
-      tenant.fields.flatMap((field) => field.options.map((option) => [option.id, option.name] as const)),
-    ),
+    tenantOptionNames: new Map([
+      ...shown.flatMap((issue) =>
+        Object.values(issue.tenantSelectedOptions).flatMap((selected) =>
+          selected.options.map((option) => [option.id, option.name] as const),
+        ),
+      ),
+      ...tenant.fields.flatMap((field) => field.options.map((option) => [option.id, option.name] as const)),
+    ]),
   };
 
   const toggle = (issue: Issue) =>
@@ -241,7 +262,14 @@ export function IssuesBoard({
               <Skeleton className="h-40 w-full" />
             </div>
           ) : layout === 'board' ? (
-            <BoardColumns columns={columns} swimlane={options.swimlane} lanes={lanes} actions={actions} />
+            <>
+              {laneUnavailable ? (
+                <p role="status" className="text-muted-foreground text-[13px]">
+                  Saved swimlane field is unavailable.
+                </p>
+              ) : null}
+              <BoardColumns columns={columns} swimlane={swimlane} lanes={lanes} actions={actions} />
+            </>
           ) : (
             <IssueRows issues={listIssues} actions={actions} />
           )}

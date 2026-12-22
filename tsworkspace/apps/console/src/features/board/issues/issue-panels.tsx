@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
 import { NativeSelect, TextField } from '@/components/field';
@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
 import { useBoardClient } from '../context';
-import { textField } from './model';
+import { dateField, fieldValue, multiField, newId, numberField, singleField, splitList, textField } from './model';
 import { issueKeys, useRelationshipsQuery, useSuggestionsQuery } from './queries';
 
 type Open = (boardId: string, issueId: string) => void;
@@ -139,46 +139,76 @@ export function HierarchySection({
 
 const ACTIONS = [
   ['addLabel', 'Add label'],
-  ['setType', 'Set type'],
-  ['addField', 'Add field'],
+  ['setType', 'Set issue type'],
+  ['addField', 'Set field'],
   ['addAssignee', 'Add assignee'],
   ['closeIssue', 'Close issue'],
-  ['closeAsDuplicate', 'Close as duplicate'],
+  ['closeAsDuplicate', 'Mark as duplicate'],
 ] as const;
 type ActionKind = (typeof ACTIONS)[number][0];
 
-function describe(action: board.SuggestionAction | undefined): string {
+const VALUE_LABEL: Record<Exclude<ActionKind, 'addField' | 'closeIssue'>, string> = {
+  addLabel: 'Label name',
+  setType: 'Issue type',
+  addAssignee: 'Principal ID',
+  closeAsDuplicate: 'Canonical issue',
+};
+
+const FIELD_TYPES = [
+  ['text', 'Text'],
+  ['number', 'Number'],
+  ['date', 'Date'],
+  ['singleSelect', 'Single choice'],
+  ['multiSelect', 'Multiple choices (comma separated)'],
+] as const;
+type FieldType = (typeof FIELD_TYPES)[number][0];
+
+const CONFIDENCE = [
+  ['', 'Unspecified'],
+  ['LOW', 'Low'],
+  ['MEDIUM', 'Medium'],
+  ['HIGH', 'High'],
+] as const;
+
+function shownField(field: board.IssueField | undefined): string {
+  const value = fieldValue(field);
+  return Array.isArray(value) ? value.join(', ') : String(value ?? '');
+}
+
+/** One line naming the change, such as "Add label · bug" or "Set field · Size = 3". */
+function describeSuggestion(action: board.SuggestionAction | undefined): string {
   const change = action?.change;
-  switch (change?.case) {
-    case 'addLabel':
-      return `Add label ${change.value}`;
-    case 'setType':
-      return `Set type ${change.value}`;
-    case 'addField':
-      return `Set ${change.value.name}`;
-    case 'addAssignee':
-      return `Add assignee ${change.value}`;
-    case 'closeIssue':
-      return `Close issue (${change.value})`;
-    case 'closeAsDuplicate':
-      return `Close as duplicate of ${change.value}`;
+  if (!change?.case) return 'Unknown change';
+  const name = ACTIONS.find(([id]) => id === change.case)?.[1] ?? change.case;
+  const shown = change.case === 'addField' ? `${change.value.name} = ${shownField(change.value.value)}` : change.value;
+  return `${name} · ${shown.replaceAll('_', ' ')}`;
+}
+
+function fieldOf(type: FieldType, value: string): board.IssueField {
+  switch (type) {
+    case 'number':
+      return numberField(Number(value));
+    case 'date':
+      return dateField(value);
+    case 'singleSelect':
+      return singleField(value);
+    case 'multiSelect':
+      return multiField(splitList(value));
     default:
-      return 'Unknown change';
+      return textField(value);
   }
 }
 
-function actionOf(kind: ActionKind, value: string, fieldName: string): board.SuggestionAction {
-  switch (kind) {
-    case 'addField':
-      return create(board.SuggestionActionSchema, {
-        change: {
-          case: 'addField',
-          value: create(board.SuggestedFieldSchema, { name: fieldName, value: textField(value) }),
-        },
-      });
-    default:
-      return create(board.SuggestionActionSchema, { change: { case: kind, value } });
+function actionOf(kind: ActionKind, value: string, fieldName: string, fieldType: FieldType): board.SuggestionAction {
+  if (kind === 'addField') {
+    return create(board.SuggestionActionSchema, {
+      change: {
+        case: 'addField',
+        value: create(board.SuggestedFieldSchema, { name: fieldName, value: fieldOf(fieldType, value) }),
+      },
+    });
   }
+  return create(board.SuggestionActionSchema, { change: { case: kind, value } });
 }
 
 export function SuggestionsSection({ boardId, issue }: { boardId: string; issue: board.Issue }) {
@@ -187,29 +217,38 @@ export function SuggestionsSection({ boardId, issue }: { boardId: string; issue:
   const suggestions = useSuggestionsQuery(boardId, issue.id);
   const [kind, setKind] = useState<ActionKind>('addLabel');
   const [value, setValue] = useState('');
+  const [reason, setReason] = useState('completed');
   const [fieldName, setFieldName] = useState('');
+  const [fieldType, setFieldType] = useState<FieldType>('text');
   const [rationale, setRationale] = useState('');
   const [confidence, setConfidence] = useState('');
+  // A retry of the same proposal keeps its key; a new proposal, even with the same content, gets a new one.
+  const attempt = useRef<{ fingerprint: string; key: string }>(undefined);
   const refresh = (changesIssue: boolean) => {
     void queryClient.invalidateQueries({ queryKey: issueKeys.suggestions(boardId, issue.id) });
     if (changesIssue) void queryClient.invalidateQueries({ queryKey: issueKeys.all(boardId) });
   };
-  const action = actionOf(kind, kind === 'closeIssue' ? value.trim() || 'completed' : value.trim(), fieldName.trim());
-  // The key follows the content, so resubmitting the same suggestion is a safe retry.
-  const fingerprint = JSON.stringify([kind, value.trim(), fieldName.trim(), rationale, confidence]);
+  const argument = kind === 'closeIssue' ? reason : value.trim();
+  const ready = kind === 'closeIssue' || (argument !== '' && (kind !== 'addField' || fieldName.trim() !== ''));
   const propose = useMutation({
-    mutationFn: () =>
-      client.proposeIssueSuggestion({
+    mutationFn: () => {
+      const request = {
         boardId,
         issueId: issue.id,
-        action,
+        action: actionOf(kind, argument, fieldName.trim(), fieldType),
         ...(rationale.trim() ? { rationale: rationale.trim() } : {}),
-        ...(confidence.trim() ? { confidence: confidence.trim() } : {}),
-        idempotencyKey: `suggest-web-${issue.id}-${fingerprint}`.slice(0, 200),
-      }),
+        ...(confidence ? { confidence } : {}),
+      };
+      const fingerprint = JSON.stringify([kind, argument, fieldName.trim(), fieldType, request.rationale, confidence]);
+      if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, key: newId('suggest-web') };
+      return client.proposeIssueSuggestion({ ...request, idempotencyKey: attempt.current.key });
+    },
     onSuccess: () => {
+      attempt.current = undefined;
       setValue('');
+      setFieldName('');
       setRationale('');
+      setConfidence('');
       refresh(false);
     },
   });
@@ -225,21 +264,25 @@ export function SuggestionsSection({ boardId, issue }: { boardId: string; issue:
     },
     onSuccess: (_, { approve }) => refresh(approve),
   });
+  const list = suggestions.data ?? [];
   return (
     <section aria-label="Suggestions" className="flex flex-col gap-2">
       <h2 className="text-sm font-semibold">Suggestions</h2>
       {suggestions.error ? <FaultAlert error={suggestions.error} /> : null}
+      {suggestions.isSuccess && list.length === 0 ? (
+        <p className="text-muted-foreground text-[13px]">No suggestions yet.</p>
+      ) : null}
       <ul className="flex flex-col gap-2">
-        {(suggestions.data ?? []).map((suggestion) => (
+        {list.map((suggestion) => (
           <li key={suggestion.id} className="border-border flex flex-col gap-1 rounded-md border p-2 text-[13px]">
-            <span>{describe(suggestion.action)}</span>
-            {suggestion.rationale ? (
-              <span className="text-muted-foreground text-xs">{suggestion.rationale}</span>
-            ) : null}
+            <strong className="font-medium">{describeSuggestion(suggestion.action)}</strong>
             <span className="text-muted-foreground text-xs">
-              {suggestion.state}
-              {suggestion.confidence ? ` · ${suggestion.confidence}` : ''}
+              {[suggestion.actorId, suggestion.state, suggestion.confidence].filter(Boolean).join(' · ')}
             </span>
+            {suggestion.rationale ? <span className="text-xs">{suggestion.rationale}</span> : null}
+            {suggestion.resolvedBy ? (
+              <span className="text-muted-foreground text-xs">Reviewed by {suggestion.resolvedBy}</span>
+            ) : null}
             {suggestion.state === 'pending' ? (
               <div className="flex gap-2">
                 <Button
@@ -270,40 +313,55 @@ export function SuggestionsSection({ boardId, issue }: { boardId: string; issue:
         className="flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (value.trim()) propose.mutate();
+          if (ready) propose.mutate();
         }}
       >
         <NativeSelect
-          label="Suggestion action"
+          label="Suggested change"
           value={kind}
           options={ACTIONS.map(([id, label]) => ({ value: id, label }))}
           onChange={setKind}
         />
-        {kind === 'addField' ? (
-          <TextField id="suggest-field" label="Field name" value={fieldName} onChange={setFieldName} />
-        ) : null}
         {kind === 'closeIssue' ? (
           <NativeSelect
             label="Close reason"
-            value={value || 'completed'}
+            value={reason}
             options={[
               { value: 'completed', label: 'Completed' },
               { value: 'not_planned', label: 'Not planned' },
             ]}
-            onChange={setValue}
+            onChange={setReason}
           />
+        ) : kind === 'addField' ? (
+          <>
+            <TextField id="suggest-field" label="Field name" value={fieldName} onChange={setFieldName} />
+            <NativeSelect
+              label="Field type"
+              value={fieldType}
+              options={FIELD_TYPES.map(([id, label]) => ({ value: id, label }))}
+              onChange={setFieldType}
+            />
+            <TextField
+              id="suggest-value"
+              label="Field value"
+              type={fieldType === 'number' ? 'number' : 'text'}
+              placeholder={fieldType === 'date' ? 'YYYY-MM-DD' : undefined}
+              value={value}
+              onChange={setValue}
+            />
+          </>
         ) : (
-          <TextField id="suggest-value" label="Suggested value" value={value} onChange={setValue} />
+          <TextField id="suggest-value" label={VALUE_LABEL[kind]} value={value} onChange={setValue} />
         )}
         <TextField id="suggest-rationale" label="Rationale" value={rationale} onChange={setRationale} />
-        <TextField id="suggest-confidence" label="Confidence" value={confidence} onChange={setConfidence} />
+        <NativeSelect
+          label="Confidence"
+          value={confidence}
+          options={CONFIDENCE.map(([id, label]) => ({ value: id, label }))}
+          onChange={setConfidence}
+        />
         {propose.error ? <FaultAlert error={propose.error} /> : null}
-        <Button
-          type="submit"
-          variant="outline"
-          className="w-fit"
-          disabled={propose.isPending || !(value.trim() || kind === 'closeIssue')}
-        >
+        <Button type="submit" variant="outline" className="w-fit" disabled={propose.isPending || !ready}>
           Propose suggestion
         </Button>
       </form>

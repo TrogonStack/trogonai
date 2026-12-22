@@ -107,7 +107,13 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
             clearTenantFields: shared.clear,
           },
         },
-        { onSuccess: () => setSaved(true) },
+        {
+          onSuccess: (updated) => {
+            if (form.state.values !== value) return;
+            form.reset(valuesOf(updated));
+            setSaved(true);
+          },
+        },
       );
     },
   });
@@ -196,16 +202,17 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
               <FieldControl
                 key={def.id}
                 def={def}
-                value={values.fields[def.id]}
+                value={values.fields[def.name]}
                 onChange={(value) => {
                   const next = { ...values.fields };
-                  if (value) next[def.id] = value;
-                  else delete next[def.id];
+                  if (value) next[def.name] = value;
+                  else delete next[def.name];
                   form.setFieldValue('fields', next);
                 }}
               />
             ))}
             <TenantFields
+              issue={issue}
               types={tenant.types}
               fields={tenant.fields}
               typeId={values.tenantTypeId}
@@ -308,7 +315,8 @@ function Attachments({ boardId, issue }: { boardId: string; issue: board.Issue }
       link.href = url;
       link.download = file.name;
       link.click();
-      URL.revokeObjectURL(url);
+      // Some browsers start the download after click returns, so the URL must outlive this call.
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     },
   });
   if (issue.attachments.length === 0) return null;
@@ -322,6 +330,7 @@ function Attachments({ boardId, issue }: { boardId: string; issue: board.Issue }
           variant="outline"
           size="sm"
           className="w-fit"
+          disabled={download.isPending && download.variables?.number === attachment.number}
           onClick={() => download.mutate(attachment)}
         >
           Download {attachment.name}
@@ -450,7 +459,8 @@ export function IssueDetail({
           ) : (
             <p className="text-muted-foreground text-sm">No description.</p>
           )}
-          <EditForm key={`${data.id}:${data.revision}`} boardId={boardId} issue={data} />
+          {/* Keyed by issue only, so a status change elsewhere on the page keeps unsaved edits. */}
+          <EditForm key={data.id} boardId={boardId} issue={data} />
           <Comments boardId={boardId} issue={data} commentId={commentId} />
         </div>
         <aside className="flex min-w-0 flex-col gap-6">

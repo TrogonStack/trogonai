@@ -47,6 +47,27 @@ describe('groupLanes', () => {
   });
 });
 
+describe('board field swimlanes', () => {
+  it('reads the lane values under the field name, not the field id', () => {
+    const tagged = issue(1n, 'a', {
+      fields: { Areas: { value: { case: 'multiSelect', value: { values: ['ui', 'api'] } } } },
+    });
+    const keyedById = issue(2n, 'b', {
+      fields: { 'field-1': { value: { case: 'multiSelect', value: { values: ['ui'] } } } },
+    });
+    const lanes = groupLanes(
+      [tagged, keyedById],
+      { kind: 'boardField', id: 'field-1' },
+      { boardFieldName: 'Areas', boardFieldOrder: ['api', 'ui'] },
+    );
+    expect(lanes.map((lane) => [lane.title, lane.issues.map((item) => item.title)])).toEqual([
+      ['api', ['a']],
+      ['ui', ['a']],
+      ['No selection', ['b']],
+    ]);
+  });
+});
+
 describe('presentation', () => {
   it('round trips the swimlane, hidden steps and card fields', () => {
     const options = {
