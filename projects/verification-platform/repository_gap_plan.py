@@ -3,7 +3,7 @@
 import repository_requirements as requirements
 from repository_explain import _LIMIT as CHECK_SCOPE
 from repository_explain import show_target, target
-from repository_project import Project, digest, encode
+from repository_project import Project, digest, encode, require
 
 SCOPE = (
     "Advisory proposed work only. This preview does not execute checks, assign work or approve decisions. "
@@ -131,6 +131,20 @@ def describe(repo: Project, only: str | None, *, submission=False) -> dict:
         "mathematical_verification": False,
         "source_correspondence": "unproved",
         "scope": SCOPE,
+    }
+
+
+def summary(report: dict) -> dict:
+    """Restrict the Actions summary to counts and the committed manifest digest."""
+    require(
+        report["stage"] == "requirement-plan" and report["source"] == "check",
+        "A work summary requires the full local check",
+    )
+    return {
+        "manifest": report["manifest"]["sha256"],
+        "requirements": len(report["requirements"]),
+        "questions": len(report["human_questions"]),
+        "proposals": len(report["engineering_work"]),
     }
 
 

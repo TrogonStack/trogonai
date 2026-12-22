@@ -29,6 +29,7 @@ from repository_project import (
     Project,
     digest,
     encode,
+    git,
     initialize,
     locate,
     lock,
@@ -394,7 +395,12 @@ def dispatch(args):
             require(repo.profile == "checks", "For the Scheduler use verification:prepare-dashboard --signed")
             if args.action == "impact":
                 return repository_impact.impact(repo, args.since)
-            return repository_impact.check(repo, args.affected_since, args.only)
+            report = repository_impact.check(repo, args.affected_since, args.only)
+            if args.markdown and git(
+                repo.root, "ls-tree", "-z", repo.commit, "--", str(repository_requirements.MANIFEST)
+            ):
+                report["work"] = repository_gap_plan.summary(repository_gap_plan.describe(repo, None))
+            return report
         if args.action == "submit":
             require(args.port is None or 1024 <= args.port <= 65535, "Use an unprivileged port")
             service.check_service(repo, args.port)

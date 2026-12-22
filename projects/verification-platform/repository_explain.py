@@ -161,6 +161,21 @@ def markdown(report: dict) -> str:
         )
     lines.extend(["", "Run `trogon verify check --json` on this commit to compare the evidence digests."])
     lines.append("Publication and deployment require separate review.")
+    if work := report.get("work"):
+        lines.extend(
+            [
+                "",
+                "## Requirement work",
+                "",
+                f"Manifest `{work['manifest']}`",
+                "",
+                "| Requirements | Open questions | Proposed engineering tasks |",
+                "| ---: | ---: | ---: |",
+                f"| {work['requirements']} | {work['questions']} | {work['proposals']} |",
+                "",
+                "Implementation correspondence remains unproved. Run `trogon verify plan` for details.",
+            ]
+        )
     return "\n".join(lines)
 
 

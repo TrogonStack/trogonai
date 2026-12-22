@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-local-packages https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-github-work-plan https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -248,6 +248,13 @@ Without a separate implication check, the graph lists the missing argument and i
 The job runs `check --markdown` on pushes to `main` and manual runs. It uses read-only repository access, separate tool and project checkouts, and no signing credentials. Inspect the result under **Actions → Verify committed proofs**. Only run it on trusted revisions. It does not submit claims or grant approvals. Keep Hydro in a local-only project because the adapter rejects CI.
 
 The job summary shows the checked commit, check IDs, methods, result and control counts, and evidence digests. It omits project descriptions, source files and producer logs. Compare the digests with `trogon verify check --json` at the same commit. A failed check leaves the job red and reports the failure without reusing an older result. To preview the summary locally, run `trogon verify check --markdown` without a check filter.
+
+When the commit includes a [requirements manifest](trace-requirements.md),
+the same summary shows its digest and counts of requirements, open questions
+and proposed engineering tasks. Two rules can share one question. The
+summary omits requirement IDs, questions, answers and implementation links.
+Run `trogon verify plan` locally for those details. An invalid manifest stops
+the summary. Open work stays advisory and does not fail a successful check.
 
 ## Open the dashboard for a commit
 
