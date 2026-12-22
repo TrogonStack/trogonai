@@ -13,8 +13,7 @@ fn answered(status_code: u16, message: &str) -> Error {
 
 fn unknown_state(state: &str) -> Error {
     let message = serde_json::from_str::<ContainerStateStatusEnum>(&format!("\"{state}\""))
-        .err()
-        .expect("bollard does not know this state")
+        .expect_err("bollard does not know this state")
         .to_string();
     Error::JsonDataError { message, column: 0 }
 }
@@ -116,6 +115,20 @@ async fn a_refused_dead_state_is_skipped_but_another_refusal_fails_the_listing()
         error,
         Error::DockerResponseServerError { status_code: 500, .. }
     ));
+}
+
+#[tokio::test]
+async fn an_unrelated_dead_state_failure_is_not_suppressed() {
+    let list = |options: Option<ListContainersOptions>| async move {
+        if requested_statuses(&options).iter().any(|state| state == "dead") {
+            return Err(answered(500, "daemon unavailable"));
+        }
+        Ok(vec![summary("alive")])
+    };
+    let error = list_by_state(&HashMap::new(), list).await.expect_err("daemon failure");
+    assert!(
+        matches!(error, Error::DockerResponseServerError { status_code: 500, message } if message == "daemon unavailable")
+    );
 }
 
 #[tokio::test]

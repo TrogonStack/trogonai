@@ -7,8 +7,8 @@ mod missing_container;
 mod removal_in_progress;
 mod unknown_state;
 
-pub use constants::{TEST_LIFELINE_CONTAINER_ENV, TEST_LIFELINE_LABEL, TEST_LIFELINE_LABEL_ONLY_ENV};
-pub use list_by_state::{LISTED_STATES, list_by_state};
+pub use constants::{LISTED_STATES, TEST_LIFELINE_CONTAINER_ENV, TEST_LIFELINE_LABEL, TEST_LIFELINE_LABEL_ONLY_ENV};
+pub use list_by_state::{is_dead_state_filter_refusal, is_dead_state_filter_refusal_message, list_by_state};
 pub use missing_container::is_missing_container;
 pub use removal_in_progress::is_removal_in_progress;
 pub use unknown_state::in_unknown_state;

@@ -2,29 +2,24 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::time::Duration;
 
 use bollard::errors::Error;
 use bollard::models::ContainerSummary;
 use bollard::query_parameters::{ListContainersOptions, ListContainersOptionsBuilder};
 
+use super::constants::{LISTED_STATES, RETRY_PAUSE, SETTLE_LIMIT};
 use super::unknown_state::in_unknown_state;
 
-/// The container states a listing covers, one request each, in this order.
-///
-/// `removing` is left out on purpose: Podman saves a container in that state before it removes the container's
-/// storage and deletes it from its database, so a removal process killed in between leaves a container in
-/// `removing` with no store entry (podman-container-tools/podman#30581). Every listing that includes such a
-/// container then fails with 500
-/// `getting container from store "<id>": container not known`, and a container being removed is gone for whoever
-/// lists anyway. `restarting` is left out too: Podman rejects a status filter for a state it does not have (as it
-/// rejects `dead`), and a container that restarts is running again by the next listing.
-pub const LISTED_STATES: [&str; 5] = ["created", "running", "paused", "exited", "dead"];
+/// Whether an engine response is the known Podman refusal of the `dead` status filter.
+pub fn is_dead_state_filter_refusal(error: &Error) -> bool {
+    matches!(error, Error::DockerResponseServerError { message, .. } if is_dead_state_filter_refusal_message(message))
+}
 
-/// How long one state's listing may go on asking again while the engine describes a container in a state bollard
-/// does not know, as Podman 4.9 does while a container stops (`stopping`, `stopped`).
-const SETTLE_LIMIT: Duration = Duration::from_secs(5);
-const RETRY_PAUSE: Duration = Duration::from_millis(50);
+/// Whether an engine diagnostic is the known Podman refusal of the `dead` status filter.
+pub fn is_dead_state_filter_refusal_message(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("dead") && (message.contains("unknown container state") || message.contains("invalid argument"))
+}
 
 /// Lists every container matching `filters`, running or not, by asking `list` for one state at a time.
 ///
@@ -60,7 +55,7 @@ where
         let listed = match listed {
             Ok(listed) => listed,
             // Podman has no `dead` state and rejects the filter; Docker keeps containers no removal could finish.
-            Err(Error::DockerResponseServerError { .. }) if state == "dead" => continue,
+            Err(error) if state == "dead" && is_dead_state_filter_refusal(&error) => continue,
             Err(error) => return Err(error),
         };
         for container in listed {

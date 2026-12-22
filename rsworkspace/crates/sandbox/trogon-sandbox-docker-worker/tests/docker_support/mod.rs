@@ -204,11 +204,11 @@ fn owned_container_ids(filter: &str) -> Vec<String> {
         let Ok(listed) = listed else {
             continue;
         };
-        if !listed.status.success() && state != "dead" {
-            eprintln!(
-                "list owned containers in state {state}: {}",
-                String::from_utf8_lossy(&listed.stderr).trim()
-            );
+        if !listed.status.success() {
+            let diagnostic = String::from_utf8_lossy(&listed.stderr);
+            if state != "dead" || !trogon_std::docker::is_dead_state_filter_refusal_message(&diagnostic) {
+                eprintln!("list owned containers in state {state}: {}", diagnostic.trim());
+            }
             continue;
         }
         ids.extend(
