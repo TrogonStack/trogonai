@@ -6,5 +6,6 @@ export const Route = createFileRoute('/boards/$boardId/projects')({ component: P
 
 function ProjectsRoute() {
   const { boardId } = Route.useParams();
-  return <ProjectsScreen boardId={boardId} />;
+  // Keyed by board so a selection or an unsaved draft never carries over to another board.
+  return <ProjectsScreen key={boardId} boardId={boardId} />;
 }
