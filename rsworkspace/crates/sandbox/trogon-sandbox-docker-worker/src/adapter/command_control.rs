@@ -351,10 +351,8 @@ impl DockerWorkerProvider {
             }
             current.push(survivor);
         }
-        if overflow {
-            if let ExecutionState::Running { family_overflow, .. } = state {
-                *family_overflow = true;
-            }
+        if overflow && let ExecutionState::Running { family_overflow, .. } = state {
+            *family_overflow = true;
         }
         state.set_family(current.clone());
         current

@@ -445,7 +445,15 @@ pub fn worker_with_supervisor_and_own_pid_namespaces(
     signer: &DispatchSigner,
     supervisor: Option<&Path>,
 ) -> anyhow::Result<Process> {
-    configured_worker(nats, state, owner, signer, supervisor, None, LifelineTie::LabelOnly)
+    configured_worker(
+        nats,
+        state,
+        owner,
+        signer,
+        supervisor,
+        None,
+        WorkerShape::OWN_PID_NAMESPACES,
+    )
 }
 
 pub fn worker_with_registry(
