@@ -187,7 +187,9 @@ class RepositoryCheckTest(unittest.TestCase):
     @patch.dict(os.environ, {"GITHUB_ACTIONS": "", "CI": ""})
     def test_hydro_requires_named_tests_and_actual_exploration(self):
         (self.root / "Cargo.toml").write_text('[dependencies]\nhydro_lang = "1"\n')
-        (self.root / "Cargo.lock").touch()
+        (self.root / "Cargo.lock").write_text(
+            'version = 4\n[[package]]\nname = "hydro_lang"\nversion = "1.0.0"\n'
+        )
         output = """test removal ... ok
 test missing ... ok
 
