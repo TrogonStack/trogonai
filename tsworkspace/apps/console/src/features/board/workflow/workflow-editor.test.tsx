@@ -224,19 +224,53 @@ describe('Workflow editor', () => {
     expect(request(retire, 1).replacementStepId).toBe('wfs-in-progress');
   });
 
-  it('reloads and closes the retire dialog when the workflow changed', async () => {
+  it('keeps the retire dialog open and confirms the reloaded counts after the references changed', async () => {
+    const changed = [
+      base()[0]!,
+      base()[1]!,
+      step('wfs-impl', 'Implementing', board.IssueStatus.IN_PROGRESS, 2, { issueCount: 2n }),
+    ];
     const get = vi
       .fn()
       .mockResolvedValueOnce(workflow(base()))
-      .mockResolvedValue(workflow(base(), { revision: 9n }));
-    const retire = vi.fn().mockRejectedValue(new ConnectError('stale revision', Code.Aborted));
+      .mockResolvedValue(workflow(changed, { revision: 9n }));
+    const retire = vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('workflow references changed', Code.Aborted))
+      .mockResolvedValue(workflow(changed, { revision: 10n }));
     renderEditor({ getBoardWorkflow: get, retireBoardWorkflowStep: retire });
     await screen.findByText('Revision 5');
     await userEvent.click(within(rowOf('Implementing')).getByRole('button', { name: 'Retire' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Retire step' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
     expect(await screen.findByText('Revision 9')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('The workflow changed');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('The workflow changed');
+    expect(within(dialog).getByText('Implementing has 2 issues and 0 rule references.')).toBeInTheDocument();
+    await userEvent.selectOptions(within(dialog).getByLabelText('Replacement'), 'In progress');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(request(retire, 1)).toMatchObject({
+      ifRevision: 9n,
+      confirmedIssueCount: 2n,
+      replacementStepId: 'wfs-in-progress',
+    });
+  });
+
+  it('keeps the retire dialog open while the retirement is pending', async () => {
+    let finish: (value: board.BoardWorkflow) => void = () => undefined;
+    const retire = vi.fn(() => new Promise<board.BoardWorkflow>((resolve) => (finish = resolve)));
+    renderEditor({ getBoardWorkflow: vi.fn(async () => workflow(base())), retireBoardWorkflowStep: retire });
+    await screen.findByText('Revision 5');
+    await userEvent.click(within(rowOf('Implementing')).getByRole('button', { name: 'Retire' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retire step' }));
+    await vi.waitFor(() => expect(retire).toHaveBeenCalled());
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    finish(workflow(base(), { revision: 6n }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('shows a rejected change and keeps the dialog flow usable', async () => {

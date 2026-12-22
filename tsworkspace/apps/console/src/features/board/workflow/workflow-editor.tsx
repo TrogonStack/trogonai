@@ -22,7 +22,6 @@ import {
   activeSteps,
   baseLabel,
   baseStatusOptions,
-  isRevisionConflict,
   newStepId,
   replacementRequired,
   retiredSteps,
@@ -213,7 +212,7 @@ function StepRow({
 }
 
 function RetireDialog({
-  step,
+  step: chosen,
   workflow,
   boardId,
   onClose,
@@ -228,6 +227,8 @@ function RetireDialog({
   const retire = useRetireStep(boardId);
   const [replacement, setReplacement] = useState('');
   const [failure, setFailure] = useState<unknown>();
+  // Read the step from the loaded workflow so a reload after a refusal shows, and confirms, its current counts.
+  const step = chosen ? (workflow.steps.find((item) => item.id === chosen.id) ?? chosen) : undefined;
   const candidates = step
     ? activeSteps(workflow.steps).filter((item) => item.id !== step.id && item.baseStatus === step.baseStatus)
     : [];
@@ -237,8 +238,9 @@ function RetireDialog({
     setFailure(undefined);
     onClose();
   };
+  // A pending retirement keeps the dialog open, so its reply can never close a dialog opened for another step.
   return (
-    <Dialog open={step !== undefined} onOpenChange={(open) => (open ? undefined : done())}>
+    <Dialog open={step !== undefined} onOpenChange={(open) => (open || retire.isPending ? undefined : done())}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Retire step</DialogTitle>
@@ -265,7 +267,7 @@ function RetireDialog({
           </FieldShell>
         )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={done}>
+          <Button type="button" variant="outline" disabled={retire.isPending} onClick={done}>
             Cancel
           </Button>
           <Button
@@ -286,16 +288,9 @@ function RetireDialog({
                     onError(undefined);
                     done();
                   },
-                  onError: (error) => {
-                    // A changed workflow is reloaded, so the dialog's counts are stale; any other
-                    // refusal stays in the dialog so the operator can pick a replacement and retry.
-                    if (isRevisionConflict(error)) {
-                      onError(error);
-                      done();
-                    } else {
-                      setFailure(error);
-                    }
-                  },
+                  // Every refusal stays in the dialog. A changed workflow or changed reference counts reload
+                  // the workflow, so the dialog shows the current counts and a retry confirms them.
+                  onError: setFailure,
                 },
               );
             }}
