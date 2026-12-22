@@ -66,6 +66,18 @@ class ProjectTests(RepositoryCase):
         with self.assertRaisesRegex(ValueError, "already"):
             project.initialize(self.root, "sample", "checks", True)
 
+    def test_hydro_is_local_only_and_preserves_the_locked_consumer(self):
+        with self.assertRaisesRegex(ValueError, "local only"):
+            project.initialize(self.root, "sample", "checks", "hydro", github=True)
+        self.assertFalse(self.config.exists())
+        self.assertFalse((self.root / ".github").exists())
+        project.initialize(self.root, "sample", "checks", "hydro")
+        self.commit()
+        (spec,) = self.load().checks
+        self.assertEqual(spec["id"], "scheduler-interleavings")
+        self.assertEqual(spec["method"], "hydro")
+        self.assertIn(b"hydro_lang", self.git("show", "HEAD:verification/hydro/Cargo.lock"))
+
     def test_init_tlc_protects_an_existing_model_before_writing_any_files(self):
         module = self.root / "verification/tlc/RetryGuard.tla"
         module.parent.mkdir(parents=True)

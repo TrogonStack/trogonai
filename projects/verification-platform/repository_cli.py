@@ -53,8 +53,8 @@ def parse():
         "--example",
         nargs="?",
         const="lean",
-        choices=("lean", "tlc"),
-        help="Include a Lean proof (default) or bounded TLA+ retry model with a failing control",
+        choices=("lean", "tlc", "hydro"),
+        help="Include Lean (default), TLA+ or local Hydro checks with mutation controls",
     )
     init.add_argument(
         "--github",

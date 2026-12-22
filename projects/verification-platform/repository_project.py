@@ -115,6 +115,7 @@ def initialize(root, project, profile, example, github=False):
         next_step = "Commit the configuration, prepare the signed Scheduler tools and submit with --trust"
     files = {}
     if github:
+        require(example != "hydro", "Hydro is local only. Omit --github")
         require(profile == "checks", "GitHub Actions supports the checks profile")
         revision = git(TOOL, "rev-parse", "HEAD").strip()
         require(COMMIT.fullmatch(revision.decode()), "Expected a pinned TrogonAI commit")
@@ -122,10 +123,11 @@ def initialize(root, project, profile, example, github=False):
         files[root / ".github/workflows/trogon-verify.yml"] = template.replace(
             b"__TROGON_REVISION__", revision
         )
-    if example == "tlc":
+    if example in ("tlc", "hydro"):
+        import repository_hydro
         import repository_starter
 
-        sample, model = repository_starter.tlc()
+        sample, model = repository_hydro.starter() if example == "hydro" else repository_starter.tlc()
         inputs["checks"].append(sample)
         files.update({root / path: data for path, data in model.items()})
     elif example:
