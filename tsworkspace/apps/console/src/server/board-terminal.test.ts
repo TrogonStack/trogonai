@@ -205,6 +205,15 @@ describe('Board terminal WebSocket forwarding', () => {
     expect(seen).toHaveLength(0);
   });
 
+  it('rejects a cross-site or same-site upgrade even when it names the Console origin', async () => {
+    const { seen, upstream } = await upstreamServer();
+    const port = await consoleServer('trusted-proxy', upstream);
+    for (const site of ['cross-site', 'same-site']) {
+      expect((await upgrade(port, { ...handshake, 'sec-fetch-site': site, authorization: jwt })).status).toBe(403);
+    }
+    expect(seen).toHaveLength(0);
+  });
+
   it('rejects a missing, malformed or repeated credential', async () => {
     const { seen, upstream } = await upstreamServer();
     const port = await consoleServer('trusted-proxy', upstream);
