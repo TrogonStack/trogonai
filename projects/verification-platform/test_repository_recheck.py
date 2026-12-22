@@ -15,9 +15,12 @@ class RecheckTest(RepositoryCase):
         self.path = self.home / "request.json"
         self.command = {
             "project": self.repo.project,
+            "id": "repo-support-removal",
             "cause": "support",
             "correlation": "removal",
             "kind": "check",
+            "key": "removal-check",
+            "expected_version": 1,
             "pins": [{"generation": "a" * 32}],
             "action": {},
         }
@@ -59,9 +62,15 @@ class RecheckTest(RepositoryCase):
     def test_wrong_commit_claim_or_decision(self):
         for change in (
             {"project": "another"},
+            {"id": "repo-support-other"},
             {"cause": "publication"},
             {"correlation": "other"},
             {"kind": "claim"},
+            {"key": "other-check"},
+            {"expected_version": 2},
+            {"expected_version": True},
+            {"expected_version": 1.0},
+            {"extra": False},
             {"pins": []},
             {"pins": self.command["pins"] * 2},
             {"pins": [{"generation": "other"}]},
@@ -70,3 +79,10 @@ class RecheckTest(RepositoryCase):
             with self.subTest(change=change):
                 request = dict(self.request, command={**self.command, **change})
                 self.rejected(json.dumps(request, indent=2).encode())
+
+    def test_missing_command_identity(self):
+        for field in ("id", "key", "expected_version"):
+            with self.subTest(field=field):
+                command = self.command.copy()
+                del command[field]
+                self.rejected(json.dumps(dict(self.request, command=command), indent=2).encode())
