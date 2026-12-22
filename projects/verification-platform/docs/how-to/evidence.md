@@ -13,7 +13,7 @@ python3 -B projects/verification-platform/evidence.py --store "$STORE" inspect "
 python3 -B projects/verification-platform/diagnostics.py --store "$STORE" --json
 ```
 
-Set `RECEIPT` to the digest printed by the run. Keep the entire store, including `inputs/`. Version 2 retains each directly tracked input under its SHA-256. Missing or changed bytes invalidate the receipt. Older receipts can describe a historical run when their program definition still matches. A change to the runner requires a fresh check.
+Set `RECEIPT` to the digest printed by the run. Keep the entire store, including `inputs/`. Version 2 retains each directly tracked input under its SHA-256. Missing or changed bytes invalidate the receipt. Inspection requires the original canonical JSON bytes and complete receipt fields. Reformatting a receipt, adding an approval or changing its merge reference cannot create a new valid decision. Older receipts can describe a historical run when their program definition still matches. A change to the runner requires a fresh check.
 
 [Diagnostics](diagnostics.md) rebuilds the view from stored receipts without launching a checker. An interruption can leave unreferenced objects. Those objects grant no approval. A local receipt covers the recorded inputs and controls. Release decisions stay in the project journal.
 

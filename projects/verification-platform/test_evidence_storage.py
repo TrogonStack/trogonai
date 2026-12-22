@@ -208,6 +208,33 @@ else:
             self.assertEqual((row["receipt"], row["status"]), (winner, "current"))
             self.assertTrue(ev.inspect(self.store, winner)["advisory"])
 
+    def test_receipt_shape_and_encoding_are_consistent_across_readers(self):
+        packet = json.loads(ev.get(self.store, self.collect()))
+        for changes, field in (
+            ({"duration_ns": True}, "duration_ns"),
+            ({"duration_ns": -1}, "duration_ns"),
+            ({"duration_ns": 2**63}, "duration_ns"),
+            ({"qualification": None}, "qualification"),
+            ({"qualification": "unsafe"}, "qualification"),
+            ({"producer": []}, "producer"),
+            ({"schema": True}, "schema"),
+            ({"schema": 3}, "schema"),
+            ({"advisory": False}, "fields"),
+            ({"changed": []}, "fields"),
+        ):
+            with self.subTest(field=field, change=changes):
+                key = ev.put(self.store, ev.encode({**packet, **changes}))
+                with self.assertRaisesRegex(ValueError, field):
+                    ev.inspect(self.store, key)
+        for field in packet:
+            reduced = {k: v for k, v in packet.items() if k != field}
+            with self.subTest(missing=field), self.assertRaisesRegex(ValueError, "fields"):
+                ev.inspect(self.store, ev.put(self.store, ev.encode(reduced)))
+        for raw in (ev.encode(packet) + b" ", b'{"schema":2,' + ev.encode(packet)[1:]):
+            with self.assertRaises(ValueError):
+                ev.inspect(self.store, ev.put(self.store, raw))
+        self.assertEqual(ev.inspect(self.store, ev.put(self.store, ev.encode(packet)))["changed"], [])
+
     def test_legacy_receipt_remains_inspectable_and_advisory(self):
         packet = json.loads(ev.get(self.store, self.collect()))
         packet["schema"] = 1
