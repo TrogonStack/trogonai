@@ -58,7 +58,7 @@ const themeOptions: readonly SegmentedOption<ThemePreference>[] = [
 const nextTheme: Record<ThemePreference, ThemePreference> = { light: 'dark', dark: 'system', system: 'light' };
 const themeIcons: Record<ThemePreference, LucideIcon> = { light: SunIcon, dark: MoonIcon, system: MonitorIcon };
 
-function ThemeToggle({ collapsed }: { collapsed: boolean }) {
+export function ThemeToggle({ collapsed }: { collapsed: boolean }) {
   const { preference, setPreference } = useTheme();
   const CurrentIcon = themeIcons[preference];
   return (

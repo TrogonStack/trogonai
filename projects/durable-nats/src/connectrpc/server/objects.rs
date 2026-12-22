@@ -6,9 +6,10 @@ use crate::connectrpc::bridge::{
     proto_to_internal_value,
 };
 use crate::connectrpc::proto::durable_nats::v1::{
-    CommitObjectRequest, CommitObjectResponse, CommitObjectTurnRequest, CommitObjectTurnResponse,
-    GetObjectRequest, GetObjectResponse, InvokeObjectRequest, InvokeObjectResponse, ObjectReceipt,
-    ObjectService, TurnObjectRequest, TurnObjectResponse,
+    ActorChild, ActorInspectionEntry, ActorInstruction, CommitObjectRequest, CommitObjectResponse,
+    CommitObjectTurnRequest, CommitObjectTurnResponse, GetObjectRequest, GetObjectResponse,
+    InvokeObjectRequest, InvokeObjectResponse, ObjectReceipt, ObjectService, TurnObjectRequest,
+    TurnObjectResponse,
 };
 use crate::protocol::{
     self, ObjectCommitData, ObjectCommitResponse, ObjectGetData, ObjectGetResponse,
@@ -75,6 +76,12 @@ struct InvocationReply {
     wait_id: Option<String>,
     steering: Option<protocol::Value>,
     resume_value: Option<protocol::Value>,
+    child: Option<ActorChild>,
+    #[serde(default)]
+    instructions: Vec<ActorInstruction>,
+    #[serde(default)]
+    entries: Vec<ActorInspectionEntry>,
+    next_sequence: Option<u32>,
 }
 
 #[allow(refining_impl_trait, clippy::needless_lifetimes)]
@@ -98,6 +105,9 @@ impl ObjectService for ObjectServiceImpl {
             "instruction": req.instruction.into_option().map(value),
             "messageId": req.message_id, "targetName": req.target_name, "targetKey": req.target_key,
             "payload": req.payload.into_option().map(value),
+            "childInvocationId": req.child_invocation_id, "instructionId": req.instruction_id,
+            "ackSteeringThrough": req.ack_steering_through,
+            "afterSequence": req.after_sequence, "limit": req.limit,
         });
         // Empty batches are omitted. Non-empty batches remain visible to the
         // strict invocation parser, which rejects them on other actions.
@@ -136,6 +146,10 @@ impl ObjectService for ObjectServiceImpl {
             wait_id: r.wait_id,
             steering: r.steering.as_ref().map(internal_to_proto_value).into(),
             resume_value: r.resume_value.as_ref().map(internal_to_proto_value).into(),
+            child: r.child.into(),
+            instructions: r.instructions,
+            entries: r.entries,
+            next_sequence: r.next_sequence,
             ..Default::default()
         })
     }
