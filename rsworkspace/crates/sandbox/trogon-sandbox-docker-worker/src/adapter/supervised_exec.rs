@@ -720,10 +720,10 @@ async fn collect_owned(
                     code: protocol::ErrorCode::ProcessLimit,
                     ..
                 } => {
-                    // The supervisor's census exceeded its bound, so it could not report the whole family:
-                    // custody can no longer prove a destroyed family absent and must not settle on the pins.
+                    // The supervisor's census exceeded its bound: it is draining the family itself and will
+                    // report its terminal absence, so keep reading. The truncated family can never be proven
+                    // from the pins alone, so a takeover after the supervisor is destroyed settles nothing.
                     controller.state.send_modify(|state| state.family_capped = true);
-                    anyhow::bail!("native supervisor could not establish complete family custody")
                 }
                 EventWire::Error { .. } => {
                     anyhow::bail!("native supervisor could not establish complete family custody")

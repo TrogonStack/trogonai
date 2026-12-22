@@ -1253,6 +1253,55 @@ pub(in crate::linux) fn worker_a_root_signal_refusal_still_signals_and_waits_oth
     )
 }
 
+pub(in crate::linux) fn worker_an_unwritable_family_report_drains_the_family() -> TestResult {
+    isolated(
+        "linux::state_tests::an_unwritable_family_report_drains_the_family",
+        || {
+            probe()?;
+            let mut guard = StateGuard::new();
+            guard.initialize()?;
+            guard.state.command(Command::Release {
+                execution_id: guard.state.execution.clone(),
+            });
+            // A full control queue whose output cannot drain cannot carry the adopted member's family
+            // report; the supervisor must not keep a member the holder will never know about, so it retires
+            // the family itself under its own subreaper authority instead of waiting for a report that may
+            // never be written.
+            let (read, write) = super::pipe()?;
+            let flags = unsafe { libc::fcntl(super::AsRawFd::as_raw_fd(&write), libc::F_GETFL) };
+            require(flags >= 0, "could not read the control output flags")?;
+            require(
+                unsafe {
+                    libc::fcntl(
+                        super::AsRawFd::as_raw_fd(&write),
+                        libc::F_SETFL,
+                        flags | libc::O_NONBLOCK,
+                    )
+                } == 0,
+                "could not make the control output non-blocking",
+            )?;
+            require(
+                unsafe { libc::dup2(super::AsRawFd::as_raw_fd(&write), libc::STDOUT_FILENO) } == libc::STDOUT_FILENO,
+                "could not redirect control output",
+            )?;
+            let _read = read;
+            fill_control_queue(&mut guard.state)?;
+            let _companion = guard.companion(false)?;
+            guard.state.tick_family()?;
+            require(
+                matches!(guard.state.phase, Phase::Draining) && guard.state.canceled,
+                "an unwritable family report did not fail closed into a drain",
+            )?;
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn an_unwritable_family_report_drains_the_family() -> TestResult {
+    worker_an_unwritable_family_report_drains_the_family()
+}
+
 #[test]
 fn a_root_signal_refusal_still_signals_and_waits_other_owned_children() -> TestResult {
     worker_a_root_signal_refusal_still_signals_and_waits_other_owned_children()
@@ -1811,7 +1860,11 @@ pub(in crate::linux) fn worker_root_exit_retries_while_an_owned_child_remains_li
                 .ok_or_else(|| io::Error::other("missing root"))?
                 .pid;
             observe_exit(root_pid)?;
-            let _companion = guard.companion(false)?;
+            let companion = guard.companion(false)?;
+            // This contract is about the root-exit receipt under control pressure; the companion is
+            // already reported, so its presence does not attempt a family report into the full queue.
+            let (member, _, _) = super::identity(companion.id() as i32)?;
+            guard.state.reported.insert(member.pid, member.start_time);
             queued_events(&mut guard.state.writer)?;
             fill_control_queue(&mut guard.state)?;
             guard.state.tick_family()?;
@@ -2308,6 +2361,9 @@ pub(in crate::linux) fn dispatch_worker(name: &str) -> Option<crate::linux::test
         }
         "linux::state_tests::a_root_signal_refusal_still_signals_and_waits_other_owned_children" => {
             Some(worker_a_root_signal_refusal_still_signals_and_waits_other_owned_children())
+        }
+        "linux::state_tests::an_unwritable_family_report_drains_the_family" => {
+            Some(worker_an_unwritable_family_report_drains_the_family())
         }
         "linux::state_tests::one_descendant_identity_failure_does_not_skip_later_owned_children" => {
             Some(worker_one_descendant_identity_failure_does_not_skip_later_owned_children())

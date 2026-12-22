@@ -836,10 +836,26 @@ impl Supervisor {
             execution_id: self.execution.clone(),
             members: members.clone(),
         };
-        // Under control pressure the report is retried on the next census instead of draining the family: it
-        // is informational for the holder, never a reason to end the command.
-        if self.writer.queue(event).is_ok() {
+        // The report must reach the holder before this supervisor can die: queue it and write it out now. A
+        // report that cannot be written leaves the holder unable to retire this member after the supervisor
+        // is destroyed, so the supervisor fails closed by draining the family itself while its subreaper
+        // authority still holds every member.
+        let mut delivered = false;
+        for attempt in 0..2 {
+            if self.writer.queue(event.clone()).is_ok() {
+                self.writer.flush();
+                delivered = self.writer.pending.is_empty();
+                break;
+            }
+            self.writer.flush();
+            if attempt == 1 {
+                break;
+            }
+        }
+        if delivered {
             self.reported = members.iter().map(|member| (member.pid, member.start_time)).collect();
+        } else {
+            self.begin_drain();
         }
     }
 
