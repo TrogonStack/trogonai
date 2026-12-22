@@ -60,6 +60,13 @@ impl ExecutionState {
         }
     }
 
+    /// The engine exec that carries the command, once its launch recorded one.
+    pub(super) fn exec_id(&self) -> Option<&str> {
+        match self {
+            Self::Running { exec_id, .. } | Self::Completed { exec_id, .. } => exec_id.as_deref(),
+        }
+    }
+
     /// Processes of the command that a signal scan last saw alive, including
     /// descendants whose environment no longer carries the execution marker.
     pub(super) fn family(&self) -> &[FamilyMember] {

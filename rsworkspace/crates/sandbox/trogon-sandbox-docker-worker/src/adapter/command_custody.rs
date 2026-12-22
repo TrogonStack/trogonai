@@ -12,6 +12,9 @@ use super::constants::{COMMAND_CUSTODY_BUCKET, MAX_CUSTODY_RECORD_BYTES};
 #[cfg(test)]
 pub(super) mod faults;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Owner {
@@ -148,6 +151,20 @@ impl Record {
             phase: Phase::Canceled,
             cancel_requested: true,
         }
+    }
+
+    /// The record of a canceled bound or running launch whose supervisor the guest destroyed, after its owner
+    /// retired the exact native family. The native identity is dropped because that supervisor is gone and will
+    /// never report an absence of its own; nothing of the launch can still run.
+    pub fn destroyed(mut self) -> anyhow::Result<Self> {
+        ensure!(
+            matches!(self.phase, Phase::Bound | Phase::Running) && self.native.is_some() && self.cancel_requested,
+            "only a canceled live launch whose supervisor is destroyed can be retired by its owner"
+        );
+        self.native = None;
+        self.phase = Phase::Canceled;
+        self.validate()?;
+        Ok(self)
     }
 
     fn validate(&self) -> anyhow::Result<()> {
@@ -367,6 +384,14 @@ impl Custody {
         } else {
             Phase::Failed
         };
+        self.write(expected, ended).await
+    }
+
+    /// Ends the record of a bound or running launch whose supervisor the guest destroyed, after an owner-side
+    /// retirement proved its exact native family absent. The canceled record drops the native identity, because
+    /// that supervisor is gone and will never report an absence of its own; nothing of the launch can still run.
+    pub async fn end_destroyed(&self, expected: &Stored) -> anyhow::Result<Option<Stored>> {
+        let ended = expected.record.clone().destroyed()?;
         self.write(expected, ended).await
     }
 

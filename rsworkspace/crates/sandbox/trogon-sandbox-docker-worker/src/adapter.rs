@@ -7,6 +7,7 @@ mod chunk_sequencer;
 mod command_control;
 mod command_custody;
 mod command_exec;
+mod command_readiness;
 pub mod command_runtime;
 mod command_task;
 mod constants;

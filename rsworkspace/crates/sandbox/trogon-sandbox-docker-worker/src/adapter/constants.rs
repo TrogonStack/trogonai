@@ -21,6 +21,12 @@ pub(crate) const MAX_FAMILY_MEMBERS: usize = 4096;
 pub(crate) const TCP_LISTEN_SCRIPT: &str =
     r#"grep -qiE "^ *[0-9]+: [0-9A-F]+:$1 [0-9A-F]+:[0-9A-F]+ 0A " /proc/net/tcp /proc/net/tcp6 2>/dev/null"#;
 
+/// Reports with exit 0 whether the PID named as `"$1"` is still the same live process whose `/proc` stat
+/// start time (field 22) is `"$2"`: the pinned-identity check an owner-side retirement of a destroyed command
+/// custody runs before it may take a family away from its supervisor. Exit 1 means the pinned process is gone
+/// or was replaced, so its custody can be retired from the worker side.
+pub(crate) const HELPER_IDENTITY_SCRIPT: &str = r#"pid="$1"; start="$2"; stat=$(cat "/proc/$pid/stat" 2>/dev/null) || exit 1; rest=${stat##*)}; set -- $rest; [ "$1" = "Z" ] && exit 1; [ "${20}" = "$start" ] || exit 1; exit 0"#;
+
 /// How long a stdin write waits for the process to accept it before the
 /// caller is told to retry with the same sequence number.
 pub(crate) const STDIN_WRITE_DEADLINE: Duration = Duration::from_secs(5);
