@@ -1,7 +1,7 @@
 // Run from tsworkspace/packages/proto so the smoke uses its generated client and pinned dependencies.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
@@ -15,7 +15,18 @@ const { ScheduleOccurrenceRecordedSchema } = await jiti.import(
   '../src/gen/trogonai/scheduler/schedules/v1/schedule_occurrence_recorded_pb.ts',
 );
 
-const [app, provider, digest, port, comparisonFile] = process.argv.slice(2);
+const { ScheduleResumedSchema } = await jiti.import(
+  '../src/gen/trogonai/scheduler/schedules/v1/schedule_resumed_pb.ts',
+);
+
+const [app, provider, digest, port, comparisonFile, routeFile] = process.argv.slice(2);
+const pin = routeFile ? JSON.parse(await readFile(routeFile, 'utf8')).pin : undefined;
+if (routeFile) {
+  assert.ok(pin && !process.env.REPORT_REHEARSAL_PORT);
+  assert.equal(pin.project, process.env.REPORT_PROJECT);
+  assert.equal(pin.incarnation, process.env.REPORT_INCARNATION);
+  assert.match(pin.artifact, /^[a-f0-9]{64}$/);
+}
 const routePort = process.env.REPORT_REHEARSAL_PORT;
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 const server = process.env.NATS_URL;
@@ -34,21 +45,40 @@ try {
     h.set('Content-Type', 'application/protobuf');
     const reply = await nc.request(`${prefix}.${method}`, toBinary(schema, create(schema, input)), {
       headers: h,
-      timeout: 5000,
+      timeout: pin ? 20000 : 5000,
     });
     assert.equal(reply.headers?.get('Nats-Service-Error-Code', Match.IgnoreCase) || '', '');
     return fromBinary(response, reply.data);
   };
+  if (pin) {
+    // Wait only on the read endpoint. Never retry a possibly committed command.
+    const h = headers();
+    h.set('Content-Type', 'application/protobuf');
+    const deadline = Date.now() + 120000;
+    while (true) {
+      try {
+        const response = await nc.request(`${prefix}.ScheduleQueryService.ListSchedules`, new Uint8Array(), {
+          headers: h,
+          timeout: 1000,
+        });
+        assert.equal(response.headers?.get('Nats-Service-Error-Code', Match.IgnoreCase) || '', '');
+        break;
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        await delay(500);
+      }
+    }
+  }
   // A cold Wasmtime instance must finish before the native owner receives the same bytes.
   // Keep the comparison read-only and never retry a possibly committed schedule.
   const comparisonTimeout = 60000;
-  const due = new Date(Date.now() + (routePort ? comparisonTimeout + 20000 : 4500));
+  const due = new Date(Date.now() + (routePort ? comparisonTimeout + 20000 : pin ? 50000 : 4500));
   const at = timestampFromDate(due);
   const subject = `t3code.due.v1.agent.${app}.${provider}`;
   const content = new TextEncoder().encode(`report.v1/${provider}/${digest}`);
   const command = create(api.CreateScheduleSchema, {
     scheduleId,
-    status: { kind: { case: 'scheduled', value: {} } },
+    status: { kind: { case: pin ? 'paused' : 'scheduled', value: {} } },
     schedule: { kind: { case: 'at', value: { at } }, catchupWindow: { seconds: 60n } },
     delivery: { kind: { case: 'natsMessage', value: { subject } } },
     message: { content: { contentType: 'text/plain', data: content } },
@@ -106,6 +136,52 @@ try {
   assert.equal(event.delivery.kind.value.subject, subject);
   assert.equal(Buffer.from(event.message.content.data).equals(content), true);
   assert.equal(accepted.streamPosition > 0n, true);
+  let lastPosition = Number(accepted.streamPosition);
+  if (pin) {
+    const verifyAppend = async (response, type) => {
+      const seq = Number(response.streamPosition);
+      assert.ok(Number.isSafeInteger(seq));
+      const source = await nc.request('$JS.API.STREAM.MSG.GET.SCHEDULER_EVENTS', JSON.stringify({ seq }));
+      const recorded = source.json().message;
+      assert.equal(recorded.seq, seq);
+      assert.equal(recorded.subject, `scheduler.schedules.events.${scheduleId}`);
+      const lines = Buffer.from(recorded.hdrs, 'base64').toString().split('\r\n');
+      const header = (name) => {
+        const prefix = name.toLowerCase() + ': ';
+        const values = lines.filter((line) => line.toLowerCase().startsWith(prefix));
+        assert.equal(values.length, 1);
+        return values[0].slice(prefix.length);
+      };
+      assert.equal(header('Trogon-Header-scheduler-wasm-sha256'), pin.artifact);
+      assert.equal(header('Trogon-Event-Type'), type.typeName);
+      assert.equal(hash(Buffer.from(recorded.data, 'base64')), hash(response.events[0].event.value));
+    };
+    await verifyAppend(accepted, api.ScheduleCreatedSchema);
+    assert.equal(event.status.kind.case, 'paused');
+    const command = anyPack(api.ResumeScheduleSchema, create(api.ResumeScheduleSchema, { scheduleId }));
+    const resumed = await rpc(
+      'DeciderService.Decide',
+      api.DecideRequestSchema,
+      { commandId: randomUUID(), command, expectedRevision: accepted.streamPosition },
+      api.DecideResponseSchema,
+    );
+    assert.equal(resumed.events.length, 1);
+    assert.equal(anyUnpack(resumed.events[0].event, ScheduleResumedSchema).scheduleId, scheduleId);
+    assert.ok(resumed.streamPosition > accepted.streamPosition);
+    await verifyAppend(resumed, ScheduleResumedSchema);
+    lastPosition = Number(resumed.streamPosition);
+    const evidence = {
+      schedule_id: scheduleId,
+      artifact: pin.artifact,
+      deployment: pin.deployment,
+      generation: pin.generation,
+      position: pin.position,
+      command_digest: hash(command.value),
+      event_digest: hash(resumed.events[0].event.value),
+      routed: true,
+    };
+    await writeFile(comparisonFile, JSON.stringify(evidence), { flag: 'wx', mode: 0o600 });
+  }
   await delay(Math.max(0, due.getTime() - Date.now()));
   let delivered = false;
   for (let attempt = 0; attempt < 90; attempt++) {
@@ -121,7 +197,7 @@ try {
     const sourceSubject = `scheduler.schedules.events.${scheduleId}`;
     // The scheduler may arm a timer first. Its event shares the occurrence's
     // leading protobuf fields, so verify the envelope type before decoding.
-    let position = Number(accepted.streamPosition) + 1;
+    let position = lastPosition + 1;
     let message;
     for (let index = 0; index < 4; index++) {
       const lookup = { seq: position, next_by_subj: sourceSubject };

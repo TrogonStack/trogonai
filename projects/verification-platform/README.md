@@ -6,7 +6,9 @@ For the complete design, start with [From an Atlas rule to a running Decider](do
 
 [Run a Scheduler release locally](docs/how-to/run-platform.md) with the Rust command service, an [event-sourced JetStream journal](docs/reference/event-model/journal.md) and a compiled Decider component. The [TLA+ model and broker checks](docs/reference/event-model/validation.md#jetstream-transaction-checks) exercise the transaction boundary. [Open the dashboard](docs/how-to/dashboard.md) to review design and source claims, follow [Atlas, Board and Harness](docs/how-to/connect-products.md), inspect a local Wasmtime deployment and compare the Scheduler's events with [wasmCloud and Kubernetes report runs](docs/how-to/report-live.md).
 
-[Review a release with separate grants](docs/how-to/workflow.md) or [inspect evidence and input drift](docs/how-to/diagnostics.md). Rehearsals use local identities, a scripted Harness provider and disposable report workloads. The native Scheduler owns timer execution.
+[Start a signed release](docs/how-to/workflow.md) to run a local Harness assignment, check the committed source, [build the reviewed component](docs/how-to/build-candidate.md) and use it for Scheduler commands. The reviewer decides whether it can ship. The verifier checks the evidence and the builder signs the artifact. The native Scheduler owns timer execution.
+
+[Inspect evidence and input drift](docs/how-to/diagnostics.md) or [practice the review steps](docs/how-to/dashboard.md#start-a-local-rehearsal) with local identities and a scripted Harness provider.
 
 ## Use the catalog
 
@@ -35,14 +37,14 @@ Automatic check selection and reuse across projects remain open. The catalog doe
 
 ## Collect local evidence
 
-The [evidence runner](evidence.py) executes one reviewed producer per invocation. Run these commands from the repository root.
+The [evidence runner](evidence.py) executes one reviewed producer per invocation. Run these commands from the repository root. Set `RECEIPT` to the digest returned by the producer you want to inspect.
 
 ```sh
 python3 projects/verification-platform/evidence.py preflight
 python3 projects/verification-platform/evidence.py run journal-tlc
 python3 projects/verification-platform/evidence.py run journal-lean
 python3 projects/verification-platform/evidence.py run hydro
-python3 projects/verification-platform/evidence.py inspect <receipt>
+python3 projects/verification-platform/evidence.py inspect "$RECEIPT"
 ```
 
 Preflight lists fixed commands, the direct inputs it can fingerprint and missing launchers. It does not start Docker or certify tool versions. Execution requires the producer to exit successfully and emit the expected inventory and controls. The [Lean laws](Journal.lean) model a newest-first list with one record per command and length as the comparison value. TLC explores the bounded protocol. Hydro exercises actual Scheduler decisions locally and remains disabled in CI.

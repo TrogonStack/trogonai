@@ -1,6 +1,6 @@
 # Run a Scheduler report on local wasmCloud and Kubernetes
 
-Use this check to follow a real [Scheduler occurrence](../reference/event-model/production.md#report-execution) through a separate application journal, a Sandbox operation and its cleanup receipt. The two runs use different schedules. Both use the local `t3code-scheduler` binary. This checks the scheduled application's behavior independently of the [Decider promotion exercise](workflow.md).
+Use this check to follow a real [Scheduler occurrence](../reference/event-model/production.md#report-execution) through a separate application journal, a Sandbox operation and its cleanup receipt. The two runs use different schedules. Both use the local `t3code-scheduler` binary. Choose the [reviewed deployment](#run-through-a-reviewed-deployment) for Wasm decisions or run the native Scheduler independently.
 
 ## Prepare a disposable environment
 
@@ -24,9 +24,33 @@ mise exec -- bash projects/verification-platform/integrations/report-live.sh bot
 
 Use `wasmcloud` or `kubernetes` for one provider. Set `REPORT_DASHBOARD_PORT` when running both to keep the temporary broker and dashboard open after the checks. Stop with Ctrl+C. For an offline snapshot, set `REPORT_ARCHIVE_DIR` to a new private directory. The script refuses to overwrite existing receipts. Pass each saved JSON file to the dashboard with `--report-archive`. An archive contains a historical observation and cannot verify current provider state.
 
-A successful run prints `completed`, an output digest and a cleanup digest for each schedule. The second invocation of `report-live` reads the same occurrence back and must produce byte-identical JSON. The check removes the temporary broker, registry, kind cluster and local image tag when it exits.
+A successful run prints `completed`, an output digest and a cleanup digest for each schedule. Repeating `report-live` reads the same occurrence back and must produce byte-identical JSON. The check removes the temporary broker, registry, kind cluster and local image tag when it exits.
 
-## Compare against a reviewed component
+## Run through a reviewed deployment
+
+Complete the [independent release workflow](workflow.md) in an operator [dashboard](dashboard.md). Keep it running on loopback. Use its project, original journal incarnation and the same private target directory supplied with `--root`. Substitute the operator port for `9150` and use a fresh archive directory.
+
+```sh
+REPORT_ROUTE_PORT=9150 REPORT_PROJECT="$PROJECT" REPORT_INCARNATION="$INCARNATION" \
+  REPORT_TARGET_ROOT="$TARGET_ROOT" REPORT_ARCHIVE_DIR="$SESSION/reports" \
+  mise exec -- bash projects/verification-platform/integrations/report-live.sh both
+```
+
+The launcher pins the completed project position, generation, artifact, deployment and expiry. It starts the Scheduler with `--verified-route` and a private JSON file containing the pin, target root and port. A missing project, expired route, changed generation, unreadable component, lost dashboard or hold blocks use. An unrelated journal decision requires a new check. A rehearsal cannot authorize this mode.
+
+The Scheduler loads the installed bytes once and checks the route before admission and immediately before each external command append. For Create, Pause, Resume and Remove it supplies the same authorized history to the native implementation and Wasm. Only a matching guest append may commit. The store preserves the command identity, headers and optimistic concurrency guard. Native Scheduler code still owns timer arming, occurrence recording and delivery. The host checks authorization before admitting each event and wakeup, and checks periodically while idle. It exits on failure. The authorization read and Scheduler append use separate journals. A withdrawal cannot undo an append already in flight or recall a dispatched delivery.
+
+Each provider run creates a paused schedule, then sends `ResumeSchedule` at the exact creation position. The client reads both committed events from JetStream, checking the subject, sequence, event type, stored component digest and event bytes against the command replies. In the archived comparison, `routed: true` records this path and the digests refer to Resume. The archive is a local historical observation. Keep the operator and the Scheduler on the same trusted host.
+
+To exercise the Wasm command path separately, build the component and run the opt-in test. It covers command replay, rejected resume after removal and loss of permission just before a write.
+
+```sh
+mise run --skip-tools artifacts:wasm-components
+(cd rsworkspace && mise exec -- cargo test --locked -p trogon-scheduler \
+  --features command-host --test command_host routed_guest -- --ignored)
+```
+
+## Compare during a rehearsal
 
 [Start a dashboard rehearsal](dashboard.md) with `--providers` to link the report run to local routing. For a separate invocation, set `REPORT_REHEARSAL_PORT` to the loopback port of a completed rehearsal and `REPORT_ARCHIVE_DIR` to a new private directory. If the dashboard restarted, resume its release first.
 

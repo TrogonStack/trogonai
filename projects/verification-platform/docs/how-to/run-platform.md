@@ -2,7 +2,7 @@
 
 Start at the repository root with the repository toolchain, Docker and its local socket available. The test suite starts its own NATS servers. It needs no access to a shared account.
 
-[Use the dashboard](dashboard.md) for a staged release with actual [local product adapters](connect-products.md), [review commands](workflow.md) and [scheduled reports](report-live.md). The tests below can also run independently with fixture observations.
+[Start a signed release](workflow.md) to use the [dashboard](dashboard.md) with [local product adapters](connect-products.md), an independently [signed build](build-candidate.md) and [scheduled reports](report-live.md). The tests below can also run independently with fixture observations.
 
 ## Follow a Scheduler release
 

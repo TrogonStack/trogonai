@@ -51,7 +51,9 @@ const pages = {
   findings: "Findings",
   journal: "Event journal",
 };
-const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Local operator" };
+const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Signed release" };
+const scopeLabel = () =>
+  view.project === "signed-test" ? "Local test · disposable identities" : modes[view.mode];
 const page = () =>
   Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 const empty = (message) => `<div class="empty">${escape(message)}</div>`;
@@ -135,7 +137,7 @@ function actions() {
       : "";
   if (step?.role && view.mode === "rehearsal")
     return `<button class="primary" data-action="approve">Review ${escape(human(step.stage).toLowerCase())} ${icon("arrow")}</button>`;
-  return `<div class="actions">${step?.command ? `<button class="outline" data-download>${icon("download")} Review command</button>` : ""}
+  return `<div class="actions">${step?.review || step?.build ? `<button class="outline" data-download>${icon("download")} ${step.review ? "Review request" : "Build request"}</button>` : ""}
     <button class="primary" data-action="resume">${view.position ? "Resume workflow" : "Start workflow"} ${icon("arrow")}</button></div>`;
 }
 
@@ -264,7 +266,9 @@ function pipeline() {
     runtime("wasmCloud", 53, provider(/wasm/i)),
     runtime("Kubernetes", 167, provider(/kube|kind/i)),
   ];
-  const matched = [provider(/wasm/i), provider(/kube|kind/i)].map(matchesRoute);
+  const saved = [provider(/wasm/i), provider(/kube|kind/i)];
+  const matched = saved.map(matchesRoute);
+  const routed = saved.every((report) => report?.comparison?.routed);
   const links = [
     [0, 1],
     [0, 2],
@@ -303,10 +307,10 @@ function pipeline() {
       <text x="34" y="24">${escape(name)}</text><text x="34" y="39" class="caption">${escape(caption)}</text></g></a>`,
     )
     .join("");
-  return `<section class="flow"><div class="section-heading"><h2>Scheduler · Verification flow</h2><code>${escape(modes[view.mode])}</code></div>
+  return `<section class="flow"><div class="section-heading"><h2>Scheduler · Verification flow</h2><code>${escape(scopeLabel())}</code></div>
     <div class="canvas"><svg viewBox="0 0 1004 222" role="group" aria-label="Recorded Scheduler decisions and separate provider runs">${links}${boxes}</svg></div>
     <div class="legend"><span><i class="dot"></i>Recorded</span><span><i class="dot wait"></i>Pending</span>
-      <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? "Matched · saved native and Wasm events" : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
+      <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? (routed ? "Recorded · Wasm command execution" : "Matched · saved native and Wasm events") : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
 }
 
 function activity(items) {
@@ -343,25 +347,45 @@ function targetDetails() {
     ${list("Receipt digests", [t.artifact_ref, t.deployment_ref, t.evidence_ref, t.suite_digest].filter(Boolean))}</div>`;
 }
 
+function reviewInstruction(step) {
+  if (step.build)
+    return "The builder compiles the approved commit and signs the resulting Wasm component.";
+  if (!step.review) return step.next;
+  const action = {
+    verifier: "checks the proof and its controls, then signs the result",
+    reviewer: "reviews the claim and signs this decision",
+    "design-reviewer": "decides whether Board can assign the implementation",
+    "code-reviewer": "reviews the candidate and decides whether it can be built",
+    "release-owner": "decides whether this exact component can run locally",
+  }[step.role];
+  return action ? `${step.reviewer} ${action}. Waiting for their signature.` : step.next;
+}
+
 function nextDecision() {
   const step = pending();
   const message =
     view.mode === "observe"
-      ? "This view follows the project journal."
+      ? view.project === "signed-test"
+        ? "This is a saved test run. No human approved a release. The Scheduler and report workers have stopped."
+        : "This view follows the project journal."
       : !step
         ? view.position
           ? "Resume to reconcile the recorded decisions with the current inputs."
           : "Start with the Scheduler design and its evidence."
         : step.role && view.mode === "rehearsal"
           ? "Review the evidence and approve this rehearsal stage explicitly."
-          : step.next;
+          : reviewInstruction(step);
   return panel(
     "Workflow",
     `<div class="body"><h3>${escape(human(step?.stage || (view.position ? "Recorded history" : "Ready to start")))}</h3>
     <p>${escape(message)}</p>${fields([
       ["Reviewer", step?.reviewer],
-      ["Grant", step?.role],
-      ["Scope", modes[view.mode]],
+      ["Implementation request", step?.request_ref],
+      ["Candidate commit", step?.build?.commit],
+      ["Source proof", step?.build?.source],
+      ["Plan", step?.build?.plan_ref],
+      ["Review role", step?.role],
+      ["Scope", scopeLabel()],
       ["Inputs", view.product_mode],
       ["Policy", short(view.policy)],
     ])}</div>`,
@@ -455,11 +479,22 @@ function runtime() {
 }
 let evidence,
   readingEvidence = false;
+function pinnedEvidence() {
+  return Object.entries(view.proof.claims)
+    .filter(([id]) => view.claims[id])
+    .map(([id, claim]) =>
+      panel(
+        "Pinned evidence · " + escape(id),
+        `<div class="body">${requirement(id)}</div>`,
+        badge(claim.reusable ? "reusable" : claim.status),
+      ),
+    )
+    .join("");
+}
+
 async function loadEvidence() {
   if (view.mode === "observe") {
-    $("content").innerHTML = empty(
-      "Open a claim for pinned evidence. No local producer directory configured.",
-    );
+    $("content").innerHTML = pinnedEvidence() || empty("No claim has requested evidence yet.");
     return;
   }
   if (readingEvidence) return;
@@ -479,15 +514,17 @@ async function loadEvidence() {
         r.status,
       ]);
       $("content").innerHTML =
+        pinnedEvidence() +
         panel("Local producer receipts", rows(entries), badge("Advisory", "")) +
-        "<p>Current means the recorded direct inputs match. Check each producer’s scope before relying on a result.</p>" +
+        "<p>Local receipts describe this checkout. Each claim above retains the evidence selected for that release.</p>" +
         (evidence.truncated
           ? '<p class="bad">Inspection limit reached. Some data is unavailable.</p>'
           : "");
     }
   } catch {
     if (page() === "evidence")
-      $("content").innerHTML = empty("Could not inspect local evidence. Refresh to retry.");
+      $("content").innerHTML =
+        pinnedEvidence() + empty("Could not inspect local evidence. Refresh to retry.");
   } finally {
     readingEvidence = false;
   }
@@ -532,7 +569,7 @@ function draw() {
   const id = page();
   navigation();
   $("title").innerHTML =
-    `<div><h1>${pages[id]}</h1><p>${escape(modes[view.mode])} · ${escape(view.project)} · JetStream ${view.head}</p></div>${actions()}`;
+    `<div><h1>${pages[id]}</h1><p>${escape(scopeLabel())} · ${escape(view.project)} · JetStream ${view.head}</p></div>${actions()}`;
   $("filters").hidden = id !== "journal";
   if (id === "journal") {
     const kind = $("kind").value;
@@ -648,7 +685,9 @@ function rowDetail(id) {
         [
           "Event comparison",
           matchesRoute(r)
-            ? "Saved native and Wasm events matched this deployment"
+            ? r.comparison?.routed
+              ? "Saved Wasm execution matched this deployment on Create and Resume"
+              : "Saved native and Wasm events matched this deployment"
             : "No match to current route",
         ],
         ["Generation", r.comparison?.generation],
@@ -743,7 +782,7 @@ function confirmAction(intent) {
       ["Project", view.project],
       ["Position", position],
       ["Stage", stage],
-      ["Scope", modes[view.mode]],
+      ["Scope", scopeLabel()],
     ])}
     ${evidence}<div class="actions"><button class="outline" data-close>Cancel</button><button class="${intent === "incident" ? "outline danger" : "primary"}" id="confirm">${escape(title)}</button></div>`,
   );
@@ -816,12 +855,13 @@ document.addEventListener("click", (event) => {
   if ("row" in data) rowDetail(data.row);
   if ("event" in data) eventDetail(events.find((e) => String(e.position) === data.event));
   if (data.action && online) confirmAction(data.action);
-  if ("download" in data && online && pending()?.command) {
+  const packet = pending();
+  if ("download" in data && online && (packet?.review || packet?.build)) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
-      new Blob([JSON.stringify(pending().command, null, 2)], { type: "application/json" }),
+      new Blob([packet.review || JSON.stringify(packet.build)], { type: "application/json" }),
     );
-    a.download = "review-" + pending().stage + ".json";
+    a.download = packet.review ? "review-" + packet.stage + ".json" : "build-request.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }

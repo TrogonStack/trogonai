@@ -137,3 +137,23 @@ async fn node_client_receives_an_identifiable_delivery() {
         "1"
     );
 }
+
+#[tokio::test]
+async fn missing_verified_route_never_starts_the_native_service() {
+    let server = JetStreamTestServer::start().await;
+    let status = timeout(
+        Duration::from_secs(10),
+        Command::new(env!("CARGO_BIN_EXE_t3code-scheduler"))
+            .env_clear()
+            .env("NATS_URL", server.address())
+            .env("NATS_TLS_DISABLED", "true")
+            .args(["--verified-route", "missing-verified-route.json"])
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!status.success());
+    assert!(server.jetstream().await.get_stream("SCHEDULER_EVENTS").await.is_err());
+}

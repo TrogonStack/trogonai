@@ -18,6 +18,7 @@ from local import (
     run,
     save,
     service,
+    write,
 )
 
 CONTEXT = "scheduler"
@@ -120,6 +121,29 @@ def export(state, project, atlas, nats):
         return read(bundle), public, json.loads(checked)
 
 
+def check_resume_contract(manifests):
+    documents = manifests.split("\n---\n")
+
+    def member(kind, name):
+        identity = f"kind: {kind}\nmetadata:\n  name: {name}\n  namespace: scheduler\nspec:\n"
+        found = [doc.split(identity, 1)[1] for doc in documents if identity in doc]
+        require(len(found) == 1, "missing or ambiguous Atlas command")
+        return found[0]
+
+    command = member("Command", "resume-schedule")
+    fields = command.partition("    fields:\n")[2].partition("  swimlane:")[0]
+    require(fields == "    - name: schedule_id\n      type:\n        uuid: {}\n",
+            "ResumeSchedule comparison requires exactly one UUID field")
+    scenario = member("CommandSlice", "resume")
+    require("  command:\n    command: resume-schedule\n" in scenario
+            and "    given:\n    - schedule.created\n    - schedule.paused\n    - schedule.removed\n"
+            "    id: removed\n    reject:" in scenario
+            and "      reasonCode: SCHEDULE_DELETED\n" in scenario
+            and "    emit:\n      events:\n      - schedule.resumed\n    given:\n    - schedule.created\n"
+            "    - schedule.paused\n    id: paused\n" in scenario
+            and scenario.count("    when: resume-schedule") == 2, "unexpected ResumeSchedule behavior")
+
+
 def verify(state, project):
     bundle = read(state / "atlas.json")
     report = read(state / "verification.json")
@@ -136,9 +160,8 @@ def verify(state, project):
             and all(issue["severity"] in ("SEVERITY_INFO", "SEVERITY_WARNING")
                     for issue in validation.get("issues", [])), "Atlas validation blocked")
     require(f"  project: {project}\n" in bundle["externalManifests"]
-            and all(x in bundle["manifests"] for x in (
-                TITLE, "reasonCode: SCHEDULE_DELETED", "schedule.removed", "schedule.resumed",
-                "id: removed", "id: paused", "when: resume-schedule")), "unexpected Atlas scenarios")
+            and TITLE in bundle["manifests"], "unexpected Atlas project or command title")
+    check_resume_contract(bundle["manifests"])
     signature = bundle.pop("signature")
     claimed = bundle.pop("bundleDigest")
     require(claimed == digest(b"trogonatlas.attested-model.bundle.v2\0" + encode(bundle)),
@@ -157,3 +180,31 @@ def verify(state, project):
         run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", public,
              "-rawin", "-in", message, "-sigfile", proof])
     return "sha256:" + claimed
+
+
+def issuer_digest(public):
+    return digest(run(["openssl", "pkey", "-pubin", "-in", public, "-outform", "DER"]))
+
+
+def publish_local(state, project, atlas, nats):
+    bundle, public, checked = export(state, project, atlas, nats)
+    write(state / "atlas.json", bundle)
+    save(state / "issuer.pem", public)
+    write(state / "verification.json", checked)
+    return {"design_ref": verify(state, project), "issuer_digest": issuer_digest(state / "issuer.pem")}
+
+
+def import_signed(state, project, atlas, bundle, issuer):
+    require(bundle and issuer and bundle.is_file() and issuer.is_file()
+            and 0 < bundle.stat().st_size <= 4_000_000 and 0 < issuer.stat().st_size < 4096,
+            "supply a signed Atlas export and the trusted issuer public key")
+    public = run(["openssl", "pkey", "-pubin", "-in", issuer, "-pubout"])
+    trusted = state / "issuer.pem"
+    document = state / "atlas.json"
+    save(trusted, public)
+    write(document, read(bundle))
+    cli = atlas / "rsworkspace/target/debug/trogon-atlas"
+    checked = run([cli, "--format", "json", "verify", document, "--trusted-key", trusted],
+                  cwd=state, env=environment(state))
+    write(state / "verification.json", json.loads(checked))
+    return verify(state, project)

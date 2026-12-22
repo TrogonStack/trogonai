@@ -1,0 +1,267 @@
+"""Run one signed Scheduler release on a private workstation."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+import dashboard
+import diagnostics
+import rehearsal
+
+HERE = Path(__file__).resolve().parent
+ADAPTER = HERE / "integrations"
+ROOT = HERE.parents[1]
+CLI = dashboard.CLI
+ROLES = ("reviewer", "verifier", "design-reviewer", "code-reviewer", "release-owner")
+RESUME = "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs"
+
+
+def require(value, reason):
+    if not value:
+        raise SystemExit(reason)
+
+
+def record(path, payload):
+    with path.open("xb") as output:
+        output.write(payload)
+
+
+def run(cmd, *, cwd=ROOT, env=None, timeout=2400):
+    result = subprocess.run(cmd, cwd=cwd, env=env, timeout=timeout, check=True, stdout=subprocess.PIPE)
+    return result.stdout
+
+
+def signed_review(session, progress, env, verify):
+    role = progress["role"]
+    require(role in ROLES, "Unknown review role")
+    content = progress["review"].encode()
+    document = json.loads(content)
+    name = document["command"]["id"]
+    require(re.fullmatch("wf-[a-z-]+", name) and type(document["head"]) is int and document["head"] > 0
+            and document["role"] == role and document["actor"] == progress["reviewer"], "Unexpected review request")
+    path = session / "reviews" / f"{name}-{document['head']}.json"
+    if not path.exists():
+        record(path, content)
+        print(f"Waiting for {role} to sign {path.name}", flush=True)
+    require(not path.is_symlink() and path.read_bytes() == content, "Review file changed")
+    signature = path.with_suffix(".json.sig")
+    if not signature.exists():
+        return False
+    require(not signature.is_symlink() and signature.is_file(), "Expected a detached signature")
+    run([*verify, "submit-review", role, path, signature], env=env, timeout=45)
+    return True
+
+
+def git(*args, cwd=ROOT):
+    return run(["git", *args], cwd=cwd).decode().strip()
+
+
+def prove(session, packet):
+    evidence = session / "candidate-evidence"
+    checkout = session / "candidate"
+    revision = packet["revision"]
+    require(git("rev-parse", "HEAD") == revision, "Trusted revision changed")
+    require(not checkout.exists(), "Inspect the existing candidate before continuing")
+    git("clone", "--quiet", "--no-checkout", "--shared", str(ROOT), str(checkout))
+    git("remote", "remove", "origin", cwd=checkout)
+    git("checkout", "--quiet", "--detach", revision, cwd=checkout)
+    candidate = (session / "products/candidate.rs").read_bytes()
+    require(hashlib.sha256(candidate).hexdigest() == packet["candidate_digest"], "Submitted bytes changed")
+    (checkout / RESUME).write_bytes(candidate)
+    git("add", "--", RESUME, cwd=checkout)
+    git("-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-s", "-m", "feat(scheduler): compare retries by schedule identity", cwd=checkout)
+    require(git("diff", "--name-only", revision, "HEAD", cwd=checkout) == RESUME,
+            "Candidate includes other edits")
+    print("Checking the committed candidate with the Scheduler proof and mutation controls", flush=True)
+    env = {key: value for key, value in os.environ.items()
+           if key in {"PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "AENEAS_DIR", "TMPDIR", "CARGO_BUILD_JOBS"}}
+    run(["mise", "exec", "github:leanprover/lean4@4.35.0-rc4", "--", "python3", "-B",
+         checkout / "projects/scheduler-proof/verify.py"], env=env)
+    result = json.loads(run([sys.executable, "-B", checkout / "projects/verification-platform/evidence.py",
+                             "--store", evidence, "run", "scheduler-proof", "--timeout", "1800"], cwd=checkout, env=env))
+    record(session / "source.receipt", result["receipt"].encode())
+
+
+def available(view, project, incarnation):
+    if not view or view.get("mode") != "operator" or view.get("project") != project:
+        return False
+    step = view.get("progress") or {}
+    return (view["incarnation"] == incarnation and not view["busy"] and not view["withdrawn"]
+            and step.get("position") == view["position"] and not any(r["held"] for r in view["lifecycle"])
+            and bool(view["receipts"]) and not view["receipts"][-1]["refusal"])
+
+
+def operate(args, env, verify, incarnation, children):
+    session = args.release_dir
+    reports = session / "reports"
+    while all(p.poll() is None for p in children):
+        time.sleep(1)
+        view = rehearsal.request(args.port)
+        if not available(view, args.project, incarnation):
+            continue
+        step = view["progress"]
+        stage = step["stage"]
+        if step.get("review"):
+            if not signed_review(session, step, env, verify):
+                continue
+            view = rehearsal.request(args.port)
+            require(view and view["incarnation"] == incarnation and view["project"] == args.project,
+                    "Reconnect the original dashboard")
+        elif stage == "implementation" and view["receipts"][-1]["event"] == "ImplementationRequested":
+            print("Running the approved Board assignment with local Harness tools", flush=True)
+            packet = json.loads(run([sys.executable, "-B", ADAPTER / "products.py", "run", "--state",
+                                     session / "products", "--project", args.project, "--request", step["request_ref"],
+                                     "--model-file", args.model_file]))
+            require(packet["request_ref"] == step["request_ref"] and packet["provider"] == "harness",
+                    "Wrong implementation packet")
+            current = rehearsal.request(args.port)
+            require(available(current, args.project, incarnation) and current["position"] == view["position"],
+                    "Review the changed project before proving this candidate")
+            if not (session / "source.receipt").exists():
+                prove(session, packet)
+        elif stage == "build":
+            request = session / "request.json"
+            if not request.exists():
+                record(request, json.dumps(step["build"], sort_keys=True, separators=(",", ":")).encode())
+                print("Waiting for the builder to compile and sign request.json", flush=True)
+            require(json.loads(request.read_bytes()) == step["build"], "Build request changed")
+            if not (session / "build/provenance.json").is_file():
+                continue
+        elif stage == "complete" and args.providers and not reports.exists():
+            require(view["receipts"][-1]["event"] == "DeploymentCompleted" and not view["route_expired"]
+                    and (view["target"] or {}).get("phase") == "routed", "Missing release authority")
+            reports.mkdir(mode=0o700)
+            provider = {k: v for k, v in os.environ.items() if not k.startswith(("REPORT_", "NATS_", "SSH_"))}
+            provider.update(REPORT_PROJECT=args.project, REPORT_INCARNATION=incarnation,
+                            REPORT_TARGET_ROOT=str(session / "target"), REPORT_ROUTE_PORT=str(args.port),
+                            REPORT_ARCHIVE_DIR=str(reports))
+            run(["bash", ADAPTER / "report-live.sh", "both"], env=provider)
+            record(reports / "finished", b"completed")
+            print("Provider receipts saved", flush=True)
+            continue
+        else:
+            continue
+        require(rehearsal.request(args.port, view), "Workflow stopped. Inspect the inputs and journal before resuming.")
+    raise SystemExit("One of the release services stopped. Inspect before resuming.")
+
+
+def validate_trust(session):
+    expected = (session / "issuer.sha256").read_text().strip()
+    der = run(["openssl", "pkey", "-pubin", "-in", session / "issuer.pem", "-outform", "DER"])
+    require(hashlib.sha256(der).hexdigest() == expected, "Atlas issuer differs from the approved fingerprint")
+    identities = set()
+    for role in ("reviewer", "verifier", "builder"):
+        path = session / f"{role}.pub"
+        require(0 < path.stat().st_size <= 8192
+                and re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]*)?\n?", path.read_bytes()),
+                f"Expected one Ed25519 public key for {role}")
+        identity = run(["ssh-keygen", "-lf", path]).split()[1]
+        require(identity not in identities, "Reviewer, verifier and builder need separate identities")
+        identities.add(identity)
+
+
+def launch(args):
+    session = args.release_dir
+    script = [sys.executable, "-B", ADAPTER / "products.py"]
+    design = json.loads(run([*script, "design", "--state", session / "products", "--project", args.project,
+                             "--atlas", args.atlas, "--model-file", args.model_file, "--bundle",
+                             session / "atlas.json", "--issuer", session / "issuer.pem"]))
+    require(design["issuer_digest"] == (session / "issuer.sha256").read_text().strip(),
+            "The Atlas export does not match the approved issuer")
+    manifest = session / "journal.json"
+    data = session / "data"
+    if manifest.exists():
+        config = json.loads(manifest.read_bytes())
+        require(config["project"] == args.project and data.is_dir() and (session / "target").is_dir(),
+                "Restore the previous session and original project")
+    else:
+        require(not data.exists() and not (session / "target").exists(), "Missing original journal pin")
+        receipts = diagnostics.report(args.evidence)["producers"]
+        current = [r["receipt"] for r in receipts if r["producer"] == "scheduler-journal" and r["status"] == "current"]
+        require(len(current) == 1, "Collect the Scheduler journal evidence first")
+        config = {"project": args.project, "design": current[0]}
+        data.mkdir()
+        (session / "target").mkdir()
+        (session / "reviews").mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NATS_", "SSH_"))}
+    verify = [CLI, "--project", args.project]
+    with ExitStack() as stack:
+        ports = stack.enter_context(tempfile.TemporaryDirectory(dir=session))
+        children = []
+
+        def start(command):
+            children.append(stack.enter_context(dashboard.child(command, env)))
+            return children[-1]
+
+        broker = start(["nats-server", "-js", "-a", "127.0.0.1", "-p", "-1", "-sd", data,
+                        "--ports_file_dir", ports])
+        env.update(NATS_URL=dashboard.broker_url(broker, Path(ports)), NATS_TLS_DISABLED="true")
+        if not manifest.exists():
+            config.update(json.loads(run([*verify, "init"], env=env)))
+            record(manifest, json.dumps(config).encode())
+        verify.extend(["--incarnation", config["incarnation"]])
+        for role in ROLES:
+            verifier = role == "verifier"
+            actor = "workflow-verifier" if verifier else args.reviewer
+            key = session / ("verifier.pub" if verifier else "reviewer.pub")
+            start([*verify, "serve-review", role, actor, role, key])
+        command = [*verify, "dashboard", "--port", str(args.port)]
+        if args.providers:
+            for name in ("wasmcloud", "kubernetes"):
+                command.extend(["--report-archive", session / f"reports/{name}.json"])
+        start([*command, "operate", "--root", session / "target", "--reviewer", args.reviewer, "--design",
+               config["design"], "--products", session / "products", "--checkout", session / "candidate",
+               "--evidence", args.evidence, "--release-dir", session])
+        print(f"Signed release at http://127.0.0.1:{args.port}/", flush=True)
+        operate(args, env, verify, config["incarnation"], children)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-dir", required=True, type=Path)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--reviewer", required=True)
+    parser.add_argument("--atlas", required=True, type=Path)
+    parser.add_argument("--model-file", required=True, type=Path)
+    parser.add_argument("--evidence", type=Path, default=HERE.parents[1] / ".trogonai/verification/evidence")
+    parser.add_argument("--port", type=int, default=9151)
+    parser.add_argument("--providers", action="store_true")
+    args = parser.parse_args()
+    require(re.fullmatch("[a-z][a-z0-9-]{0,62}", args.project) and not args.project.startswith("rehearsal-")
+            and 1024 <= args.port <= 65535, "Use a release project and an unprivileged port")
+    require(re.fullmatch("[a-z0-9_][a-z0-9_-]{0,95}", args.reviewer)
+            and args.reviewer != "operator" and not args.reviewer.startswith(("workflow-", "rehearsal-")),
+            "Use the independent reviewer's account name")
+    os.umask(0o077)
+    session = args.release_dir.absolute()
+    args.release_dir = session
+    args.evidence = args.evidence.absolute()
+    require(not session.is_symlink() and session.is_dir() and session.stat().st_uid == os.getuid()
+            and not session.stat().st_mode & 0o077 and not any(p.is_symlink() for p in session.iterdir()),
+            "Use a private release directory without links")
+    for name in ("atlas.json", "issuer.pem", "issuer.sha256", "reviewer.pub", "verifier.pub", "builder.pub"):
+        require((session / name).is_file(), f"Missing trusted release input {name}")
+    validate_trust(session)
+    with (session / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        launch(args)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, dashboard.stop)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Release paused ({type(error).__name__}). Preserve this directory for inspection.")

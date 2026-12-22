@@ -59,6 +59,8 @@ pub enum ExecutionRuntimeError {
     Pull(#[from] consumer::StreamError),
     #[error("scheduler consumer failed: {0}")]
     Receive(#[from] pull::MessagesError),
+    #[error("scheduler execution authority is no longer current")]
+    AuthorityLost,
     #[error("scheduler consumer stopped")]
     Closed,
     #[error("invalid scheduler event subject")]
@@ -140,14 +142,24 @@ impl ExecutionRuntime {
 
     /// Dropping this future cancels all lanes and leaves unsettled deliveries on their durables.
     pub async fn run(self) -> Result<(), ExecutionRuntimeError> {
+        self.run_with_authority(|| async { true }).await
+    }
+
+    /// Check the active release before admitting each recorded event and wakeup.
+    /// Loss of authority leaves the delivery on its durable consumer for recovery.
+    pub async fn run_with_authority<F, Fut>(self, authorized: F) -> Result<(), ExecutionRuntimeError>
+    where
+        F: Fn() -> Fut + Send + Sync,
+        Fut: Future<Output = bool> + Send,
+    {
         let (dispatch, lanes, mut reports) = dispatcher(
             Arc::new(self.processor),
             Arc::new(Utc::now),
             DispatcherConfig::default(),
         );
         tokio::select! {
-            result = handle_events(self.events, dispatch) => result,
-            result = handle_wakeups(self.wakeups, self.recorder) => result,
+            result = handle_events(self.events, dispatch, &authorized) => result,
+            result = handle_wakeups(self.wakeups, self.recorder, &authorized) => result,
             () = lanes => Err(DispatcherStoppedError.into()),
             () = async {
                 while let Some(report) = reports.recv().await {
@@ -181,13 +193,17 @@ async fn messages(consumer: PullConsumer) -> Result<pull::Stream, consumer::Stre
         .await
 }
 
-async fn handle_events(
+async fn handle_events<Fut: Future<Output = bool>>(
     consumer: PullConsumer,
     dispatcher: DispatcherHandle<JetStreamDeliveredMessage>,
+    authorized: impl Fn() -> Fut,
 ) -> Result<(), ExecutionRuntimeError> {
     let mut messages = messages(consumer).await?;
     while let Some(message) = messages.next().await {
         let message = message?;
+        if !authorized().await {
+            return Err(ExecutionRuntimeError::AuthorityLost);
+        }
         let event = decode_event(&message)?;
         dispatcher
             .submit(event, JetStreamDeliveredMessage::new(message))
@@ -212,13 +228,17 @@ fn decode_event(message: &jetstream::Message) -> Result<StreamEvent, ExecutionRu
     Ok(record_stream_message(envelope, id)?)
 }
 
-async fn handle_wakeups(
+async fn handle_wakeups<Fut: Future<Output = bool>>(
     consumer: PullConsumer,
     recorder: DurableRRuleWakeupProcessor<EventStore, JetStreamWakeupJournal>,
+    authorized: impl Fn() -> Fut,
 ) -> Result<(), ExecutionRuntimeError> {
     let mut messages = messages(consumer).await?;
     while let Some(message) = messages.next().await {
         let message = message?;
+        if !authorized().await {
+            return Err(ExecutionRuntimeError::AuthorityLost);
+        }
         let result = recorder.process(message.subject.as_str(), &message.payload).await;
         match result {
             Ok(_) => JetStreamDeliveredMessage::new(message).ack().await,

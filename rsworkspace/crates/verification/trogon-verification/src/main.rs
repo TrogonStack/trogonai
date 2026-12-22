@@ -50,6 +50,21 @@ enum Operation {
     Serve { grant: String, actor: String, role: String },
     /// Send a diagnostic JSON command over its authorized NATS subject.
     Submit { grant: String, file: PathBuf },
+    #[cfg(feature = "scheduler-target")]
+    /// Verify detached approvals from a single independently authorized grant.
+    ServeReview {
+        grant: String,
+        actor: String,
+        role: String,
+        public_key: PathBuf,
+    },
+    #[cfg(feature = "scheduler-target")]
+    /// Send a reviewed command and its detached SSH signature on the reviewer's grant.
+    SubmitReview {
+        grant: String,
+        document: PathBuf,
+        signature: PathBuf,
+    },
     /// Run a bounded live scan for outstanding proof work.
     Process {
         #[arg(long, default_value_t = 32)]
@@ -140,6 +155,17 @@ async fn main() -> Result<()> {
             ensure!(receipt.refusal.is_empty(), "command refused");
             return Ok(());
         }
+        #[cfg(feature = "scheduler-target")]
+        Operation::SubmitReview {
+            grant,
+            document,
+            signature,
+        } => {
+            let receipt = trogon_verification::review::submit(&client, project, grant, document, signature).await?;
+            print(&receipt)?;
+            ensure!(receipt.refusal.is_empty(), "review refused");
+            return Ok(());
+        }
         Operation::ReportLive { file } => {
             let request: report::LiveRequest = serde_json::from_slice(&fs::read(file)?)?;
             return print(report::run_live(client, project, &request).await?);
@@ -179,6 +205,26 @@ async fn main() -> Result<()> {
                     project,
                 },
                 &grant,
+            )
+            .await
+        }
+        #[cfg(feature = "scheduler-target")]
+        Operation::ServeReview {
+            grant,
+            actor,
+            role,
+            public_key,
+        } => {
+            trogon_verification::review::serve(
+                &client,
+                &store,
+                Principal {
+                    project,
+                    actor: &actor,
+                    role: &role,
+                },
+                &grant,
+                &public_key,
             )
             .await
         }

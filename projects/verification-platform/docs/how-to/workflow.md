@@ -1,129 +1,99 @@
 # Run a reviewed Scheduler release
 
-Use the [workflow command](../../../../rsworkspace/crates/verification/trogon-verification/src/workflow.rs) to follow a Scheduler change from a design claim to a runnable local Decider. Every invocation resumes the same project from JetStream and stops at the next decision. Use a new project and a separate private target directory for each release.
-
-## Prepare the operator workspace
-
-Run these commands from the repository root in a trusted checkout. Configure an isolated JetStream account as described in [Run the platform](run-platform.md#register-a-project-over-nats). Keep evidence, command files and NATS credentials private. The workflow stores producer logs in the account's Object Store. Use separate accounts for rehearsals and reviewed runs.
-
-Build the Scheduler component and the CLI. Install the [owner proof prerequisites](../../../scheduler-proof/SETUP.md). Collect the [Scheduler journal and Scheduler proof receipts](evidence.md) after the final source and dependency changes.
-
-```sh
-mise run --skip-tools artifacts:wasm-components
-(cd rsworkspace && mise exec -- cargo build --locked -p trogon-verification --features scheduler-target)
-mise run verification:scheduler-proof
-umask 077
-mkdir -p .trogonai/verification
-SESSION="$(mktemp -d .trogonai/verification/scheduler.XXXXXXXX)"
-python3 projects/verification-platform/evidence.py run scheduler-journal --timeout 1800 > "$SESSION/design.json"
-python3 projects/verification-platform/evidence.py run scheduler-proof > "$SESSION/source.json"
-DESIGN="$(jq -er .receipt "$SESSION/design.json")"
-SOURCE="$(jq -er .receipt "$SESSION/source.json")"
-VERIFY="$PWD/rsworkspace/target/debug/trogon-verification"
-COMPONENT="$PWD/rsworkspace/dist/decider/schedules.wasm"
-```
-
-Inspect the receipts before using them. The journal producer checks a bounded wakeup protocol with TLC, Lean and storage tests. The source producer checks the owner's retained Scheduler proof, including the theorem that removal prevents resume. These establish different properties. Review the source assumptions, control outcomes and direct input digests in the saved files. Inspection rejects changed inputs and corrupt or missing producer objects. Repeat the owner validation when the toolchain changes.
-
-## Rehearse the review gates
-
-In a disposable account, use a project beginning with `rehearsal-`. This mode uses local role names and explicitly simulated Atlas, Board and Harness references unless you supply a matching [product run](connect-products.md) with `--products`. The broker, staged evidence, component checks and local target are real. The operator can exercise each review without an independent grant in this mode.
-
-```sh
-PROJECT=rehearsal-scheduler
-"$VERIFY" --project "$PROJECT" init > "$SESSION/journal.json"
-INCARNATION="$(jq -er .incarnation "$SESSION/journal.json")"
-
-scheduler_workflow() {
-  "$VERIFY" --project "$PROJECT" --incarnation "$INCARNATION" workflow \
-    --root "$SESSION" --component "$COMPONENT" --design "$DESIGN" --source "$SOURCE" \
-    --reviewer independent "$@"
-}
-
-scheduler_workflow --rehearsal
-"$VERIFY" --project "$PROJECT" --incarnation "$INCARNATION" inspect
-```
-
-Read the returned `stage`, `next` and `position`. Inspect the corresponding evidence and project history before each decision. Use only the approval matching the displayed stage.
-
-| Stage | What to check | Rehearsal action |
-| --- | --- | --- |
-| `design-admission` | The journal claim names the intended model, controls and bounded budget. | `scheduler_workflow --rehearsal --approve design-admission` |
-| `design-review` | The offered task concluded with the inspected model receipt. Approve publication and the design before implementation. | `scheduler_workflow --rehearsal --approve design-review` |
-| `source-admission` | The Board attempt and submitted patch identify the intended source and ResumeSchedule digest. | `scheduler_workflow --rehearsal --approve source-admission` |
-| `source-review` | The independent check covers the source inventory, assumptions and rejected mutations. Approve publication and the integrated source. | `scheduler_workflow --rehearsal --approve source-review` |
-| `release-review` | Compare the candidate, uploaded component SHA-256, operator-supplied provenance and strict Wasmtime suite results. | `scheduler_workflow --rehearsal --approve release-review` |
-| `complete` | Confirm the local target selected the approved bytes and recorded the install, probes and route. | `scheduler_workflow --rehearsal` |
-
-Use `scheduler_workflow --rehearsal --incident` after completion to inject an explicitly simulated unexpected resume. Inspect the held source guarantee, finding and containment receipt. The local target now refuses new reads of the routed component. Existing readers must fence their own work. Repeating the command recovers the same incident.
+Follow one Scheduler change from a signed Atlas model to a local Scheduler running the reviewed WebAssembly Decider. The supported assignment gives `ResumeSchedule` equality by schedule identity. The proof checks that removing a schedule still prevents a delayed resume. A signed request covers one exact decision. Reading the dashboard never authorizes a release.
 
 ## Require separate reviewers
 
-Use a fresh private session and isolated account with the same evidence collection steps. Choose a project outside the rehearsal namespace and follow the [product adapter prerequisites](connect-products.md). Set `ATLAS_CHECKOUT` to the Atlas repository directory and define the same `scheduler_workflow` helper. The commands below provision a new account journal. Reuse the original incarnation if the journal already exists.
+The project owner chooses who can approve a release. An operator starts the workflow and can resume it. The operator needs only the public information the project uses to recognize the following participants.
+
+| Participant     | Responsibility                                                                                                            | What the operator receives                                                          |
+| --- | --- | --- |
+| Atlas publisher | Identifies the project rule and examples that may enter review                                                            | Signed `atlas.json`, public `issuer.pem` and independently approved `issuer.sha256` |
+| Reviewer        | Decides whether to fund work, accept evidence, publish a guarantee, approve design and source, and authorize this release | Account name and `reviewer.pub`                                                     |
+| Verifier        | Checks the submitted proof, its limits and the controls, then signs the result                                            | `verifier.pub`                                                                      |
+| Builder         | Compiles the reviewed commit and signs a statement tying the component to it                                              | `builder.pub`                                                                       |
+
+The last three files are distinct OpenSSH Ed25519 public keys. Keep signing agents with their owners. A key tells the software which signatures to accept. The project owner still has to establish who controls it. Generating keys on the operator's machine cannot establish independent review. Without those assignments use the [isolated integration test](#repeat-the-integration-checks) to exercise the software.
+
+### Prepare the operator workspace
+
+Use a trusted single-user workstation and a clean repository checkout. Follow the [product prerequisites](connect-products.md#build-the-owners) and [Scheduler proof setup](../../../scheduler-proof/SETUP.md). For report execution also prepare the [disposable providers](report-live.md#prepare-a-disposable-environment). Install the repository Python and Lean toolchains. Set `AENEAS_DIR` to the absolute path of the trusted Aeneas installation so the separate candidate checkout can find it.
+
+Set `RELEASE` to a new private directory for this release. Put the files in the table directly inside it. Use the [approved export](connect-products.md#inspect-the-rule-before-work-starts) for the intended project. The issuer fingerprint is the lowercase SHA-256 of the DER-encoded public key, obtained separately from the bundle. Set `PROJECT` to that project's slug, `REVIEWER` to the independent reviewer's account name, `ATLAS_CHECKOUT` to the trusted Atlas checkout and `GGUF` to the local model file. Use absolute paths.
 
 ```sh
-PROJECT=scheduler-local
-"$VERIFY" --project "$PROJECT" init > "$SESSION/journal.json"
-INCARNATION="$(jq -er .incarnation "$SESSION/journal.json")"
-PRODUCTS="$SESSION/products"
-python3 projects/verification-platform/integrations/products.py design \
-  --state "$PRODUCTS" --atlas "$ATLAS_CHECKOUT" --project "$PROJECT"
-python3 projects/verification-platform/integrations/products.py inspect --state "$PRODUCTS" --until design
-scheduler_workflow --products "$PRODUCTS" > "$SESSION/review.json"
-jq '{stage, next, role, reviewer, position}' "$SESSION/review.json"
+umask 077
+chmod 700 "$RELEASE"
+mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed --providers
+mise run --skip-tools verification:release --release-dir "$RELEASE" \
+  --project "$PROJECT" --reviewer "$REVIEWER" --model-file "$GGUF" \
+  --atlas "$ATLAS_CHECKOUT" --providers
 ```
 
-The local adapter uses a signed Atlas scope, local Board and Harness and a scripted loopback provider. It exercises an existing Decider with a controlled patch. The workflow checks the product project, mode and submitted ResumeSchedule source digest. Board and Harness deliveries import prior observations. The acceptance time records the import into this workflow. The build record binds the operator-supplied Wasm digest to the candidate. Establish reproducible build provenance independently before trusting that mapping outside this local exercise.
+Omit `--providers` from both commands to stop at a verified local route. Preparation builds the tools and checks the Scheduler journal. The component is built later from the approved source. Leave the trusted checkout at the same commit until the release ends.
 
-Configure [broker permissions](run-platform.md#register-a-project-over-nats) for each review subject. The trusted writer uses the following bindings in separate terminals. Only the named grant holder may publish to its command subject. Never give the operator or browser the reviewers' client credentials.
+Open the [signed dashboard](http://127.0.0.1:9151/). Check the project and choose **Start workflow**. The [launcher](../../release.py) uses a dedicated file-backed JetStream server on a random loopback port. Keep the workstation private. Other local processes can reach the dashboard and broker. The launcher does not provide multi-user isolation, remote identity management or a production deployment.
 
-| Grant | Actor | Role | Decision |
-| --- | --- | --- | --- |
-| `verification` | `workflow-verifier` | `verifier` | Inspect the submitted inventory independently and record support. |
-| `proof` | `independent` | `reviewer` | Admit, accept and publish each claim in separate decisions. |
-| `design` | `independent` | `design-reviewer` | Approve the published design. |
-| `source` | `independent` | `code-reviewer` | Accept the integrated source. |
-| `release` | `independent` | `release-owner` | Authorize the exact release packet. |
+### Inspect and sign each decision
 
-For each row, set `GRANT`, `ACTOR` and `ROLE` from that row in the writer terminal. The reviewer identity must be independent of the contributor, verifier, builder and artifact checker.
+1. Read **Workflow** and **Event journal**. The launcher saves each pending request as `reviews/wf-<action>-<head>.json`. Use **Review request** to download the same bytes. Several decisions may share a stage.
+1. Send the original file and access to the corresponding evidence to the responsible person through the project's approved channel. The verifier handles the `verifier` role. The reviewer handles the other review roles.
+1. The recipient checks the project, journal incarnation, head, policy, actor, role and full command. Inspect the object digests, input files, expected controls and assumptions. For design, repeat [evidence inspection](evidence.md) on the journal receipt. For source, compare the committed change with the Board submission and [verify the candidate proof](build-candidate.md#verify-the-committed-source). For release, compare the artifact, build statement and Wasmtime check results.
+1. If the recipient approves, they sign the unchanged request in their own environment with their own SSH agent. Set `PUBLIC_KEY` to the matching public key file and `FILE` to the request. Do not reformat the JSON or append a newline.
 
 ```sh
-"$VERIFY" --project "$PROJECT" --incarnation "$INCARNATION" serve "$GRANT" "$ACTOR" "$ROLE"
+ssh-keygen -Y sign -n trogon-verification-review-v1 -f "$PUBLIC_KEY" "$FILE"
 ```
 
-At each pause, the operator exports the pending command to the appropriate reviewer through a private channel.
+Return only the detached signature. Place it atomically alongside the original request as `<request>.json.sig`. The launcher submits it and resumes after the journal accepts the decision. A missing signature leaves work pending. A changed request, wrong role or stale head cannot authorize the next step. On disagreement, withhold the signature and return the reason to the project owner.
+
+### Follow implementation, build and delivery
+
+After design approval, the launcher takes the implementation request from JetStream, opens and claims the Board task and runs Harness against the local model. It checks the submitted change against the narrow editing scope and runs the Rust controls. It commits that file in an isolated checkout and runs the Scheduler proof against that commit. Look in `products/`, `candidate/`, `candidate-evidence/` and `source.receipt` for the evidence. The trusted checkout's original proof stays separate.
+
+After source review, **Build request** exposes the approved request. Wait for `request.json` and follow [Build the approved Scheduler candidate](build-candidate.md). The operator receives the resulting `build/` directory. The dashboard verifies the builder's signature, checks the exact bytes and waits for the release owner's decision. Approval allows local install, probes and routing. With `--providers`, the Scheduler runs the [report exercise](report-live.md#run-through-a-reviewed-deployment) against that route. Inspect the resulting **Runtime** receipts.
+
+### Use an existing private broker
+
+For a manually operated project follow [Run the platform](run-platform.md#register-a-project-over-nats) and [Connect the products](connect-products.md). Use the original journal incarnation. Configure NATS permissions so only the corresponding writer can mutate the journal. Run the CLI from the trusted repository root.
 
 ```sh
-jq -e '.command' "$SESSION/review.json" > "$SESSION/command.json"
+VERIFY="$PWD/rsworkspace/target/debug/trogon-verification"
+"$VERIFY" --project "$PROJECT" --incarnation "$INCARNATION" workflow \
+  --root "$RELEASE/target" --release-dir "$RELEASE" --checkout "$RELEASE/candidate" \
+  --products "$RELEASE/products" --design "$DESIGN" --reviewer "$REVIEWER" \
+  > "$RELEASE/progress.json"
 ```
 
-The grant holder inspects the project, claim, inventory, controls, exact command and pins. For a verification request, repeat `evidence.py inspect` against the submitted digest in the trusted checkout. Stop if the receipt fails validation or the proposed decision is unsupported. To approve, submit the unmodified file in the grant holder's terminal.
+Use `DESIGN` from the current `scheduler-journal` evidence. Create a private target directory first. At a review gate use `jq -jer .review "$RELEASE/progress.json" > "$FILE"` to extract the exact document without a trailing newline. Each writer runs `serve-review GRANT ACTOR ROLE PUBLIC_KEY` with the project and incarnation. Use a distinct grant for each role. The actor is `workflow-verifier` for `verifier` and the named reviewer for `reviewer`, `design-reviewer`, `code-reviewer` and `release-owner`. After signing, submit with the same grant.
 
 ```sh
-"$VERIFY" --project "$PROJECT" submit "$GRANT" "$SESSION/command.json"
+"$VERIFY" --project "$PROJECT" --incarnation "$INCARNATION" \
+  submit-review "$GRANT" "$FILE" "$FILE.sig"
 ```
 
-After each accepted command, the operator repeats `scheduler_workflow --products "$PRODUCTS" > "$SESSION/review.json"` and reads the new stage, role and command. More than one command can share a review stage. When the operator sees `implementation`, the design has been approved and the implementation request recorded. Run the Board and Harness assignment against the same local scope, then resume.
-
-```sh
-python3 projects/verification-platform/integrations/products.py run --state "$PRODUCTS" --project "$PROJECT"
-python3 projects/verification-platform/integrations/products.py inspect --state "$PRODUCTS"
-scheduler_workflow --products "$PRODUCTS" > "$SESSION/review.json"
-```
-
-A previously completed matching product directory can also be imported directly. The workflow then omits the implementation pause. Continue the separate verification and review decisions for source and release. The workflow stops emitting review requests when the target reaches `complete`. It rejects `--approve` and `--incident` in this mode.
+Repeat the workflow command after each decision. At `implementation`, run the [assignment](connect-products.md#open-work-and-check-the-candidate) with the emitted request reference. Prepare the [candidate checkout and proof](build-candidate.md) before resuming. At `build`, send the build request to the builder. A signed project rejects browser approvals, simulated incidents and a preselected component.
 
 ## Recover a paused run
 
-Reuse the original incarnation, project, target directory, reviewer, product packet, component and receipts. The project pins the input identities and one day of authority at registration. A contributor has a five-minute lease for the submission. A lost reply can be recovered by resubmitting the exact command under the same grant. If a target operation has started and the target has no matching receipt, reconcile the prior attempt before any retry. A changed input, expired attempt or final refusal needs a new reviewed decision outside this bounded release. Never erase history to clear a refusal.
+Restart the same launcher and select **Resume workflow**. Preserve the project, private directory, evidence, original target, trust inputs, model and base commit. The journal retains accepted decisions and the exact signature pins. An unchanged retry can recover a lost response. The route remains unavailable after restart until reconciliation succeeds. Registration gives this run a one-day authority window. A proof task has a five-minute submission lease.
 
-The [target worker](../../../../rsworkspace/crates/verification/trogon-verification/src/target_worker.rs) performs a local installation, positive and negative probes and route selection. Completion records verified local bytes. It provides no production issuer, hosted Scheduler, Kubernetes or wasmCloud rollout.
+If a candidate checkout is incomplete, inspect the retained commit and proof before proceeding. If a provider operation has an uncertain outcome, inspect its receipt before retrying. A `reports/` directory prevents automatic rescheduling. A changed input, expired attempt or final refusal needs a new decision. Never erase history to clear a refusal.
 
 ## Repeat the integration checks
 
-The [workflow tests](../../../../rsworkspace/crates/verification/trogon-verification/tests/workflow.rs) start disposable JetStream servers. The opt-in cases use the default evidence directory, the built Scheduler component and a completed local product packet under `.trogonai/verification/products/scheduler-local`. They exercise separate grant subjects, replay on both sides of approval, changed component rejection, withdrawal and containment. Broker account ACLs require their own deployment check.
+Use the signed preparation command and export `ATLAS_CHECKOUT` and `AENEAS_DIR`. The integration test starts a fresh Atlas writer, an offline model, local product services and disposable signing agents. It drives the operator API, checks the deployment and restart behavior and alters the test artifact to confirm that the route closes. All signatures belong to the test. They have no authority over a project release.
 
 ```sh
-(cd rsworkspace && mise exec -- cargo test --locked -p trogon-verification \
-  --features scheduler-target --test workflow -- --include-ignored --test-threads=1)
+ARCHIVE="$PWD/.trogonai/verification/signed-observation-$(date +%s)"
+VERIFY_SIGNED_ARCHIVE="$ARCHIVE" VERIFY_SIGNED_RELEASE=1 VERIFY_MODEL_FILE="$GGUF" VERIFY_DASHBOARD_PROVIDERS=1 \
+  mise exec -- python3 -B projects/verification-platform/integrations/test_release.py
 ```
+
+To inspect the recorded test, open a read-only dashboard on [port 9152](http://127.0.0.1:9152/). The test copies the stopped journal, installed target and provider receipts into the new private archive. It retains no signing agent. The route shown is the last local observation. This dashboard cannot start work, accept reviews or authorize Scheduler traffic.
+
+```sh
+mise exec -- python3 -B projects/verification-platform/observe_test.py "$ARCHIVE"
+```
+
+Omit `VERIFY_SIGNED_ARCHIVE` to discard the test journal on exit. Omit `VERIFY_DASHBOARD_PROVIDERS` to skip the provider runs. For a walkthrough with browser approvals use the explicitly separate [dashboard rehearsal](dashboard.md#start-a-local-rehearsal).
