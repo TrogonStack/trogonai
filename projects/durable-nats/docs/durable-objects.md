@@ -181,8 +181,9 @@ your deposit committed. Repeating the call could apply it twice.
 
 ## Wire contract
 
-The engine advertises `object.state.v1`, `object.turn.v1`, `object.turn.fifo.v1`
-and `object.invoke.v1`. Both transports share state, leases and queues.
+The engine advertises `object.state.v1`, `object.turn.v1`, `object.turn.fifo.v1`,
+`object.invoke.v1` and `object.coordination.v1`. Both transports share state,
+leases and queues.
 The [ObjectService schema](../proto/durable_nats/v1/object.proto) defines
 the Connect, gRPC and gRPC-Web methods. NATS uses the existing origin subject.
 

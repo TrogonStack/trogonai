@@ -47,6 +47,7 @@ handler on JetStream and watch a second worker pick up the conversation.
 
 Try the other live examples with Docker and a local engine.
 
+- [Steer Pi, approve a refund offline and recover its receipt](examples/pi/refund.md)
 - [Approve a refund while every worker is offline](docs/offline-approval.md)
 - [Resume a Pi conversation after a tool call](examples/pi/README.md)
 - [Coordinate workers in isolated sandboxes](docs/sandbox-workers.md)

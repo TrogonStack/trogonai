@@ -1,11 +1,18 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { ActorMessage, ActorRecord, ActorRequest, ObjectReceipt, Value } from "./wire.js";
+import type {
+  ActorAddress, ActorInspection, ActorInspectionEntry, ActorInstruction, ActorMessage, ActorRecord,
+  ActorRequest, ObjectReceipt, Value,
+} from "./wire.js";
 
 interface Entry {
   record: ActorRecord;
   acceptedAt: number;
-  lease?: { token: string; expiresAt: number };
+  lease?: { token: string; expiresAt: number; readThrough?: number };
+  leaseExpirations?: number;
+  instructions?: ActorInstruction<Value>[];
+  accepted?: Record<string, string>;
+  acknowledged?: number;
   continueAttempt?: boolean;
   resumeValue?: Value;
 }
@@ -45,10 +52,120 @@ function endAttempt(entry: Entry, retryable: boolean): void {
 function head(inbox: ActorInbox, now: number): Entry | undefined {
   const first = inbox.pending[0];
   if (first?.lease && first.lease.expiresAt <= now) {
+    first.leaseExpirations = (first.leaseExpirations ?? 0) + 1;
     endAttempt(first, true);
     if (first.record.status === "failed") inbox.pending.shift();
   }
   return inbox.pending[0];
+}
+
+function terminal(record: ActorRecord): boolean {
+  return record.status === "succeeded" || record.status === "cancelled" || record.status === "failed";
+}
+
+function refresh(inboxes: Map<string, ActorInbox>, inbox: ActorInbox, now: number): Entry | undefined {
+  const owner = head(inbox, now);
+  if (!owner?.record.child) return owner;
+  const { name, key, invocationId } = owner.record.child;
+  const target = inboxes.get(JSON.stringify([name, key]));
+  if (target) head(target, now);
+  const child = target?.records.get(invocationId);
+  if (child && terminal(child.record)) {
+    owner.record.status = "queued";
+    delete owner.record.child;
+  }
+  return owner;
+}
+
+function waitForChild(inboxes: Map<string, ActorInbox>, entry: Entry, child: ActorAddress, now: number): void {
+  const address = JSON.stringify([child.name, child.key]);
+  const inbox = inboxes.get(address);
+  const target = inbox?.records.get(child.invocationId);
+  if (!inbox || !target) fail(404, "invocation not found");
+  head(inbox, now);
+  if (terminal(target.record)) {
+    entry.record.status = "queued";
+  } else {
+    // A child queued behind a suspended head depends on the head's child, too.
+    const seen = new Set([JSON.stringify([entry.record.name, entry.record.key])]);
+    let next: ActorAddress | undefined = child;
+    while (next) {
+      const key: string = JSON.stringify([next.name, next.key]);
+      if (seen.has(key)) fail(409, "child_cycle");
+      seen.add(key);
+      next = inboxes.get(key)?.pending[0]?.record.child;
+    }
+    entry.record.child = child;
+    entry.record.status = "suspended";
+  }
+  entry.continueAttempt = true;
+  delete entry.resumeValue;
+  delete entry.lease;
+}
+
+function enqueueInstruction(entry: Entry, request: Extract<ActorRequest, { action: "enqueueinstruction" }>): void {
+  if (request.turnToken !== undefined && entry.lease?.token !== request.turnToken) fail(409, "turn_lost");
+  const { instructionId, instruction } = request;
+  const headers = Object.entries(instruction.headers ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const fingerprint = createHash("sha256").update(JSON.stringify([headers, instruction.data])).digest("hex");
+  const id = JSON.stringify(instructionId);
+  const existing = entry.accepted?.[id];
+  if (existing !== undefined) {
+    if (existing !== fingerprint) fail(409, "instruction_conflict");
+    return;
+  }
+  if (terminal(entry.record)) fail(409, "invocation_finished");
+  const instructions = entry.instructions ??= [];
+  if (instructions.length >= 100) fail(409, "instruction_limit");
+  const sequence = (entry.acknowledged ?? 0) + instructions.length + 1;
+  if (sequence > 0xffffffff) fail(409, "sequence_exhausted");
+  (entry.accepted ??= {})[id] = fingerprint;
+  instructions.push({ sequence, instructionId, instruction: structuredClone(instruction) });
+}
+
+function prepareMessages(
+  inboxes: Map<string, ActorInbox>,
+  messages: Map<string, ActorMessageIntent>,
+  source: ActorAddress,
+  batch: readonly ActorMessage[],
+): Map<string, ActorMessageIntent> {
+  const intents = new Map<string, ActorMessageIntent>();
+  for (const { messageId, targetName, targetKey, payload } of batch) {
+    const target = inboxes.get(JSON.stringify([targetName, targetKey]))?.records.get(messageId)?.record;
+    if (target && (target.method !== "message" || !isDeepStrictEqual(target.input, payload))) {
+      fail(409, "recipient_conflict");
+    }
+    const old = messages.get(messageId) ?? intents.get(messageId);
+    if (old) {
+      if (old.sourceName !== source.name || old.sourceKey !== source.key ||
+        old.targetName !== targetName || old.targetKey !== targetKey ||
+        !isDeepStrictEqual(old.payload, payload)) fail(409, "message_conflict");
+    } else {
+      intents.set(messageId, {
+        messageId, targetName, targetKey, payload: structuredClone(payload), delivered: false,
+        sourceName: source.name, sourceKey: source.key,
+      });
+    }
+  }
+  return intents;
+}
+
+type Inspected = ActorInspection & { status: "inspected" };
+
+function inspect(inbox: ActorInbox, request: Extract<ActorRequest, { action: "inspect" }>): Inspected {
+  const { name, key, afterSequence = 0, limit = 50 } = request;
+  const entries: ActorInspectionEntry[] = [];
+  for (const entry of inbox.records.values()) {
+    const { invocationId, method, sequence, status, attempt, maxAttempts, checkpointIndex, waitId, child } = entry.record;
+    if (sequence <= afterSequence) continue;
+    if (entries.length === limit) return { status: "inspected", name, key, entries, nextSequence: entries.at(-1)!.sequence };
+    entries.push({
+      invocationId, method, sequence, status, attempt, maxAttempts, checkpointIndex,
+      pendingInstructions: entry.instructions?.length ?? 0, leaseExpirations: entry.leaseExpirations ?? 0,
+      ...(waitId && { waitId }), ...(child && { child: { ...child } }),
+    });
+  }
+  return { status: "inspected", name, key, entries };
 }
 
 export function actorBarrier(inbox: ActorInbox | undefined, now: number) {
@@ -104,16 +221,20 @@ export function dispatchActorMessages(
 
 const actionFields: Record<ActorRequest["action"], string[]> = {
   claim: ["method", "leaseMs"],
+  inspect: ["afterSequence", "limit"],
   get: [],
   cancel: [],
   submit: ["method", "input", "maxAttempts"],
   renew: ["turnToken", "leaseMs"],
   fail: ["turnToken", "retryable"],
-  checkpoint: ["turnToken", "checkpointIndex", "state", "progress", "messages"],
-  complete: ["turnToken", "checkpointIndex", "state", "result", "messages"],
+  checkpoint: ["turnToken", "checkpointIndex", "state", "progress", "messages", "ackSteeringThrough"],
+  complete: ["turnToken", "checkpointIndex", "state", "result", "messages", "ackSteeringThrough"],
   suspend: ["turnToken", "waitId"],
   resume: ["waitId", "value"],
   steer: ["turnToken", "instruction"],
+  enqueueinstruction: ["turnToken", "instructionId", "instruction"],
+  readsteering: ["turnToken"],
+  waitchild: ["turnToken", "targetName", "targetKey", "childInvocationId"],
   send: ["turnToken", "messageId", "targetName", "targetKey", "payload"],
 };
 
@@ -127,11 +248,17 @@ function valid(request: ActorRequest): boolean {
     Array.isArray(items) && items.every(item => id(item.messageId) && id(item.targetName) && id(item.targetKey) && payload(item.payload))
   );
   const lease = (ms: number) => Number.isInteger(ms) && ms >= 1000 && ms <= 300000;
+  const cursor = (n: number | undefined) => n === undefined || (Number.isInteger(n) && n >= 0 && n <= 0xffffffff);
   if (!id(request.name)) return false;
   if (request.action === "claim") {
     return !("key" in request || "invocationId" in request) && id(request.method) && lease(request.leaseMs);
   }
-  if (!id(request.key) || !id(request.invocationId)) return false;
+  if (!id(request.key)) return false;
+  if (request.action === "inspect") {
+    return !("invocationId" in request) && cursor(request.afterSequence) &&
+      (request.limit === undefined || (Number.isInteger(request.limit) && request.limit >= 1 && request.limit <= 100));
+  }
+  if (!id(request.invocationId)) return false;
   switch (request.action) {
     case "submit": {
       const max = request.maxAttempts ?? 3;
@@ -143,13 +270,17 @@ function valid(request: ActorRequest): boolean {
     case "resume": return (request.waitId === undefined || id(request.waitId)) &&
       (request.value === undefined || payload(request.value));
     case "steer": return (request.turnToken === undefined || id(request.turnToken)) && payload(request.instruction);
+    case "enqueueinstruction": return (request.turnToken === undefined || id(request.turnToken)) &&
+      id(request.instructionId) && payload(request.instruction);
+    case "readsteering": return id(request.turnToken);
+    case "waitchild": return id(request.turnToken) && id(request.targetName) && id(request.targetKey) && id(request.childInvocationId);
     case "send": return (request.turnToken === undefined || id(request.turnToken)) && id(request.messageId) && id(request.targetName) && id(request.targetKey) && payload(request.payload);
     case "renew": return id(request.turnToken) && lease(request.leaseMs);
     case "fail": return id(request.turnToken) && typeof request.retryable === "boolean";
     case "checkpoint":
     case "complete":
       return id(request.turnToken) && Number.isInteger(request.checkpointIndex) && request.checkpointIndex >= 0 &&
-        request.checkpointIndex <= 0xffffffff &&
+        request.checkpointIndex <= 0xffffffff && cursor(request.ackSteeringThrough) &&
         payload(request.state) && payload(request.action === "complete" ? request.result : request.progress) && messages(request.messages);
     default: return false;
   }
@@ -162,13 +293,13 @@ export function localActor(
   now: number,
   request: ActorRequest,
   blocked: (address: string, sequence: number) => boolean,
-): ActorRecord | { status: "idle" } {
+): ActorRecord | Inspected | { status: "idle" } {
   if (!valid(request)) fail(400, "invalid actor invocation");
   const { name } = request;
   if (request.action === "claim") {
     let selected: Entry | undefined;
     for (const [address, inbox] of inboxes) {
-      const candidate = head(inbox, now);
+      const candidate = refresh(inboxes, inbox, now);
       if (!candidate) continue;
       const { record, acceptedAt } = candidate;
       if (record.name !== name || record.status !== "queued" || record.method !== request.method ||
@@ -192,10 +323,12 @@ export function localActor(
     return reply;
   }
 
-  const { key, invocationId } = request;
+  const { key } = request;
   const address = JSON.stringify([name, key]);
   const inbox = inboxes.get(address) ?? { records: new Map<string, Entry>(), pending: [] as Entry[] };
-  head(inbox, now);
+  refresh(inboxes, inbox, now);
+  if (request.action === "inspect") return inspect(inbox, request);
+  const { invocationId } = request;
   const entry = inbox.records.get(invocationId);
   if (request.action === "submit") {
     const { method, maxAttempts = 3 } = request;
@@ -228,9 +361,10 @@ export function localActor(
       delete entry.resumeValue;
       delete entry.continueAttempt;
       delete record.waitId;
+      delete record.child;
     }
   } else if (request.action === "resume") {
-    if (record.status !== "suspended" || request.waitId !== record.waitId) fail(409, "not_suspended");
+    if (record.status !== "suspended" || record.child || request.waitId !== record.waitId) fail(409, "not_suspended");
     if (entry.resumeValue && request.value !== undefined) fail(409, "resume_pending");
     record.status = "queued";
     delete record.waitId;
@@ -240,6 +374,8 @@ export function localActor(
     if (record.status === "succeeded" || record.status === "failed" || record.status === "cancelled") fail(409, "invocation_finished");
     if (request.turnToken !== undefined && (!entry.lease || entry.lease.token !== request.turnToken)) fail(409, "turn_lost");
     record.steering = structuredClone(request.instruction);
+  } else if (request.action === "enqueueinstruction") {
+    enqueueInstruction(entry, request);
   } else if (request.action === "suspend") {
     const owned = request.turnToken === undefined
       ? record.status === "queued"
@@ -254,50 +390,44 @@ export function localActor(
     delete entry.lease;
   } else if (request.action === "send") {
     if (request.turnToken !== undefined && (!entry.lease || entry.lease.token !== request.turnToken)) fail(409, "turn_lost");
-    const intent: ActorMessageIntent = {
-      messageId: request.messageId,
-      sourceName: name,
-      sourceKey: key,
-      targetName: request.targetName,
-      targetKey: request.targetKey,
-      payload: structuredClone(request.payload),
-      delivered: false,
-    };
-    const old = messages.get(request.messageId);
-    if (old && (old.targetName !== intent.targetName || old.targetKey !== intent.targetKey ||
-      !isDeepStrictEqual(old.payload, intent.payload))) fail(409, "message_conflict");
-    if (!old) messages.set(request.messageId, intent);
+    for (const [id, intent] of prepareMessages(inboxes, messages, record, [request])) messages.set(id, intent);
   } else if ("turnToken" in request) {
     if (!entry.lease || entry.lease.token !== request.turnToken) fail(409, "turn_lost");
-    if (request.action === "renew") {
+    if (request.action === "waitchild") {
+      waitForChild(inboxes, entry, {
+        name: request.targetName, key: request.targetKey, invocationId: request.childInvocationId,
+      }, now);
+    } else if (request.action === "readsteering") {
+      entry.lease.readThrough = entry.instructions?.at(-1)?.sequence ?? entry.acknowledged ?? 0;
+      return structuredClone({ ...record, instructions: entry.instructions ?? [] });
+    } else if (request.action === "renew") {
       entry.lease.expiresAt = now + request.leaseMs;
     } else if (request.action === "fail") {
       delete entry.resumeValue;
       endAttempt(entry, request.retryable);
     } else {
       if (!("checkpointIndex" in request) || record.checkpointIndex !== request.checkpointIndex) fail(409, "turn_lost");
+      const ack = request.ackSteeringThrough;
+      if (ack && (ack > (entry.lease.readThrough ?? 0) || ack < (entry.acknowledged ?? 0))) fail(409, "invalid_ack");
+      const prefix = ack ? ack - (entry.acknowledged ?? 0) : 0;
+      if (request.action === "complete" && prefix < (entry.instructions?.length ?? 0)) {
+        if (ack === undefined) fail(409, "steering_pending");
+        record.status = "queued";
+        entry.continueAttempt = true;
+        delete entry.lease;
+        return structuredClone(record);
+      }
       const current = objects.get(address);
       const version = (current?.version ?? 0) + 1;
       if (!Number.isSafeInteger(version)) fail(409, "version_exhausted");
-      const intents: ActorMessageIntent[] = [];
-      for (const message of request.messages ?? []) {
-        const intent: ActorMessageIntent = {
-          messageId: message.messageId,
-          sourceName: name,
-          sourceKey: key,
-          targetName: message.targetName,
-          targetKey: message.targetKey,
-          payload: structuredClone(message.payload),
-          delivered: false,
-        };
-        const old = messages.get(message.messageId);
-        if (old && (old.targetName !== intent.targetName || old.targetKey !== intent.targetKey ||
-          !isDeepStrictEqual(old.payload, intent.payload))) fail(409, "message_conflict");
-        if (!old) intents.push(intent);
+      const intents = prepareMessages(inboxes, messages, record, request.messages ?? []);
+      if (request.action === "checkpoint" && record.checkpointIndex === 0xffffffff) fail(409, "checkpoint_exhausted");
+      for (const [id, intent] of intents) messages.set(id, intent);
+      if (ack) {
+        entry.acknowledged = ack;
+        entry.instructions?.splice(0, prefix);
       }
-      for (const intent of intents) messages.set(intent.messageId, intent);
       if (request.action === "checkpoint") {
-        if (record.checkpointIndex === 0xffffffff) fail(409, "checkpoint_exhausted");
         record.progress = structuredClone(request.progress);
         record.checkpointIndex++;
       } else {

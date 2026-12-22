@@ -130,6 +130,7 @@ export default async () => {
               { text: "Run Board for Development", link: "/how-to/board/run-for-development" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
               { text: "Deploy Board on Kubernetes", link: "/how-to/board/deploy-on-kubernetes" },
+              { text: "Deploy the Console with Board", link: "/how-to/board/deploy-the-console" },
               { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },
               { text: "Protocol Compatibility", link: "/how-to/board/protocol-compatibility" },
             ],

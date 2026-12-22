@@ -1,0 +1,61 @@
+# Copy these settings and supply the tenant's actual endpoints and existing Secret names.
+# Source charts also require serviceImage.tag and serviceImage.digest from the published image.
+console:
+  publicUrl: https://console.example.com
+  tls:
+    # kubernetes.io/tls Secret for the loopback listener, issued for console.example.com.
+    existingSecret: console-loopback-tls
+  board:
+    # The trogonai-board Service in the same namespace.
+    upstreamUrl: http://trogonai-board:8080
+relay:
+  tenant: TENANT_ACCOUNT
+  oidc:
+    # The issuer Board trusts (board.oidc.issuer).
+    issuer: https://identity.example.com
+    # Add this audience to board.oidc.acceptedAudiences in the trogonai-board release.
+    proxyAudience: console
+  nats:
+    url: tls://nats.example.com:4222
+    # Set exactly one NATS identity: this credentials Secret, or natsTLS.existingSecret below.
+    credentialsSecret:
+      name: console-nats-credentials
+      key: credentials.creds
+  # Optional personal provider OAuth policy.
+  providerOAuth:
+    existingSecret: ""
+    key: provider-oauth.toml
+# For a client certificate instead of a credentials file, clear relay.nats.credentialsSecret.name
+# and name a Secret with ca.crt, tls.crt and tls.key, such as one cert-manager issues.
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/console/nats-tls
+# Any authenticating proxy that forwards to https://127.0.0.1:8443 with the public Host and
+# Origin and the person's bearer token. This sketch uses oauth2-proxy.
+authProxy:
+  image:
+    repository: quay.io/oauth2-proxy/oauth2-proxy
+    tag: v7.12.0
+    digest: sha256:REPLACE_WITH_THE_PUBLISHED_DIGEST
+  args:
+    - --http-address=0.0.0.0:4180
+    - --provider=oidc
+    - --oidc-issuer-url=https://identity.example.com
+    - --client-id=console
+    - --redirect-url=https://console.example.com/oauth2/callback
+    - --upstream=https://127.0.0.1:8443/
+    - --ssl-upstream-insecure-skip-verify
+    - --pass-host-header=true
+    - --pass-authorization-header=true
+    - --email-domain=*
+    - --cookie-secure=true
+    - --skip-provider-button=true
+  envFrom:
+    # OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET.
+    - secretRef:
+        name: console-auth-proxy
+ingress:
+  enabled: true
+  className: nginx
+  host: console.example.com
+  tlsSecretName: console-tls
