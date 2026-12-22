@@ -1,16 +1,16 @@
-"""Report the required Bazel result check from a completed CI Bazel run.
+"""Keep the required Bazel result check current for completed CI Bazel runs.
 
 The check lives in its own workflow_run continuation instead of an always() job
 in CI Bazel itself. A cancelled run that keeps an always() job waits for a
 runner before it completes, and the concurrency group holds every later run
 while it waits (#3596, #3856). Without that job a cancelled run completes
 without a runner, so the group is released even when the hosted queue is full;
-the report below may wait for a runner, but it is not in that group.
+this continuation may wait for a runner, but it is not in that group.
 
-Only the newest run (and attempt) for a commit reports its result. A report for
-an older run skips when a newer one exists, adopts a newer completed run, and
-re-checks after posting so a report racing a newer run cannot leave a stale
-success on the commit.
+The continuation reconciles the commit's check with the newest CI Bazel run for
+it: an in-progress run leaves the check pending, and only its completed result
+becomes the check. A report for an older run therefore cannot leave a stale
+success behind while a newer run is queued or running.
 """
 
 import json
@@ -46,6 +46,7 @@ CALLED_JOBS = ('journal-source-proof', 'cargo', 'dylint', 'sandbox-conformance',
                'sandbox-windows', 'sandbox-ratchets')
 FAILURE_ORDER = ('failure', 'timed_out', 'startup_failure', 'action_required', 'stale',
                  'cancelled', 'skipped', 'neutral', 'incomplete')
+ATTEMPTS = 4
 
 
 def require(condition):
@@ -178,12 +179,36 @@ def summarize(name, jobs):
     return False, 'missing' if not calls else 'duplicate'
 
 
+def jobs_of(github, run_id, attempt):
+    jobs = github.pages(f'/actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
+    normalized = []
+    for job in jobs:
+        require(isinstance(job['name'], str) and isinstance(job['status'], str))
+        conclusion = job.get('conclusion') if job['status'] == 'completed' else None
+        if conclusion not in CONCLUSIONS:
+            conclusion = None
+        normalized.append({'name': job['name'], 'conclusion': conclusion})
+    return normalized
+
+
+def evaluate(binding, jobs):
+    names = needed(binding['event'], binding['fast'], binding['fork'])
+    details = [(name, *summarize(name, jobs)) for name in names]
+    run_ok = binding['conclusion'] == 'success'
+    passed = run_ok and all(ok for _, ok, _ in details)
+    summary = 'Bazel jobs: ' + ', '.join(f'{name}={detail}' for name, _, detail in details)
+    if not run_ok:
+        summary = f'Run conclusion: {binding["conclusion"] or "incomplete"}; ' + summary
+    return passed, summary
+
+
 def bind(github):
     """Validate the triggering workflow_run and return its binding, or None
     with the reason when the run is one this workflow does not report."""
     require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_run')
     event = unique_json(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
-    require(event['action'] == 'completed' and repository(event['repository']) == (github.repo_id, github.repo))
+    require(event['action'] in ('requested', 'completed'))
+    require(repository(event['repository']) == (github.repo_id, github.repo))
     event_run = event['workflow_run']
     run_id, attempt = integer(event_run['id']), integer(event_run['run_attempt'])
     workflow = github.request('/actions/workflows/ci-bazel.yml')
@@ -191,13 +216,12 @@ def bind(github):
     workflow_id = integer(workflow['id'])
     run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
     latest = github.request(f'/actions/runs/{run_id}')
-    fields = ('id', 'run_attempt', 'run_number', 'workflow_id', 'path', 'event', 'status',
-              'conclusion', 'head_sha', 'head_branch')
+    fields = ('id', 'run_attempt', 'run_number', 'workflow_id', 'path', 'event', 'head_sha', 'head_branch')
     require(all(run[key] == event_run[key] for key in fields))
     require(run['id'] == run_id and run['run_attempt'] == attempt and run['workflow_id'] == workflow_id)
-    require(run['path'] == WORKFLOW and run['status'] == 'completed' and run['event'] in EVENTS)
+    require(run['path'] == WORKFLOW and run['event'] in EVENTS)
+    require(isinstance(run['status'], str))
     require(repository(run['repository']) == (github.repo_id, github.repo))
-    require(run['conclusion'] is None or isinstance(run['conclusion'], str))
     require(latest['id'] == run_id and integer(latest['run_attempt']) >= attempt)
     head_repository = repository(run['head_repository'])
     require(repository(latest['head_repository']) == head_repository)
@@ -212,28 +236,15 @@ def bind(github):
     require(run['event'] == 'pull_request' or title == FULL_TITLE)
     fork = head_repository != (github.repo_id, github.repo)
     require(run['event'] == 'pull_request' or not fork)
-    binding = {'workflow_id': workflow_id, 'run_id': run_id, 'attempt': attempt,
-               'run_number': integer(run['run_number']), 'run_attempt': attempt,
-               'event': run['event'], 'title': title, 'fast': title == FAST_TITLE, 'fork': fork,
-               'conclusion': run['conclusion'], 'head_sha': head_sha, 'head_branch': run['head_branch'],
-               'head_repository': head_repository}
-    return {**binding, 'jobs': jobs_of(github, run_id, attempt)}, None
-
-
-def jobs_of(github, run_id, attempt):
-    jobs = github.pages(f'/actions/runs/{run_id}/attempts/{attempt}/jobs', 'jobs')
-    normalized = []
-    for job in jobs:
-        require(isinstance(job['name'], str) and isinstance(job['status'], str))
-        conclusion = job.get('conclusion') if job['status'] == 'completed' else None
-        if conclusion not in CONCLUSIONS:
-            conclusion = None
-        normalized.append({'name': job['name'], 'conclusion': conclusion})
-    return normalized
+    return {'workflow_id': workflow_id, 'run_id': run_id, 'attempt': attempt,
+            'run_number': integer(run['run_number']), 'status': run['status'],
+            'event': run['event'], 'title': title, 'fast': title == FAST_TITLE, 'fork': fork,
+            'head_sha': head_sha, 'head_branch': run['head_branch'],
+            'head_repository': head_repository}, None
 
 
 def load(github, binding, run_id, attempt, run_number):
-    """Load a completed attempt of a newer run for the same commit."""
+    """Load a completed attempt of a run for the same commit."""
     run = github.request(f'/actions/runs/{run_id}/attempts/{attempt}')
     require(run['id'] == run_id and run['run_attempt'] == attempt and run['workflow_id'] == binding['workflow_id'])
     require(run['path'] == WORKFLOW and run['event'] == binding['event'] and run['status'] == 'completed')
@@ -245,9 +256,9 @@ def load(github, binding, run_id, attempt, run_number):
     title = run.get('display_title')
     require(title in TITLES)
     require(run['event'] == 'pull_request' or title == FULL_TITLE)
-    return {**binding, 'run_id': run_id, 'attempt': attempt, 'run_attempt': attempt,
-            'run_number': run_number, 'title': title, 'fast': title == FAST_TITLE,
-            'conclusion': run['conclusion'], 'jobs': jobs_of(github, run_id, attempt)}
+    return {**binding, 'run_id': run_id, 'attempt': attempt, 'run_number': run_number,
+            'title': title, 'fast': title == FAST_TITLE, 'conclusion': run['conclusion'],
+            'jobs': jobs_of(github, run_id, attempt)}
 
 
 def newest_run(github, binding):
@@ -259,80 +270,104 @@ def newest_run(github, binding):
                   and row['event'] == binding['event'] and row['head_sha'] == binding['head_sha']]
     if not applicable:
         return None
-    return max(applicable, key=lambda row: (integer(row['run_number']), integer(row['run_attempt'])))
+    row = max(applicable, key=lambda item: (integer(item['run_number']), integer(item['run_attempt'])))
+    return {'run_id': integer(row['id']), 'attempt': integer(row['run_attempt']),
+            'run_number': integer(row['run_number']), 'status': row['status']}
 
 
-def newest_report(github, binding):
-    runs = github.pages(f'/commits/{binding["head_sha"]}/check-runs?check_name=Bazel%20result&filter=all', 'check_runs')
-    parsed = [parse_report_id(row.get('external_id')) for row in runs]
-    reports = [entry for entry in parsed if entry is not None]
-    if not reports:
-        return None
-    return max(reports, key=lambda entry: (entry[0], entry[1]))
+def reports(github, binding):
+    rows = github.pages(f'/commits/{binding["head_sha"]}/check-runs?check_name=Bazel%20result&filter=all', 'check_runs')
+    found = []
+    for row in rows:
+        parsed = parse_report_id(row.get('external_id'))
+        if parsed is None:
+            continue
+        require(isinstance(row['status'], str))
+        found.append({'run_number': parsed[0], 'attempt': parsed[1], 'run_id': parsed[2],
+                      'id': integer(row['id']), 'status': row['status']})
+    return found
 
 
-def is_newer(pair, binding):
-    return pair > (binding['run_number'], binding['attempt'])
-
-
-def evaluate(binding):
-    names = needed(binding['event'], binding['fast'], binding['fork'])
-    details = [(name, *summarize(name, binding['jobs'])) for name in names]
-    run_ok = binding['conclusion'] == 'success'
-    passed = run_ok and all(ok for _, ok, _ in details)
-    summary = 'Bazel jobs: ' + ', '.join(f'{name}={detail}' for name, _, detail in details)
-    if not run_ok:
-        summary = f'Run conclusion: {binding["conclusion"] or "incomplete"}; ' + summary
-    return passed, summary
-
-
-def publish(github, binding):
-    """Report `binding` unless a newer run or attempt for the commit supersedes
-    it. Returns a newer completed binding to report instead, or None when this
-    report is done (posted, or a newer run is still running)."""
+def target_state(github, binding, found):
+    """The newest run and attempt for the commit, and whether it is completed."""
+    candidates = [{'run_id': binding['run_id'], 'attempt': binding['attempt'],
+                   'run_number': binding['run_number'], 'status': binding['status']}]
     row = newest_run(github, binding)
     if row is not None:
-        newer = (integer(row['run_number']), integer(row['run_attempt']))
-        if is_newer(newer, binding):
-            if row['status'] != 'completed':
-                print(f'Not reporting Bazel result: run {row["id"]} attempt {row["run_attempt"]} is still {row["status"]}')
-                return None
-            return load(github, binding, integer(row['id']), integer(row['run_attempt']), newer[0])
-    existing = newest_report(github, binding)
-    if existing is not None and is_newer((existing[0], existing[1]), binding):
-        print(f'Not reporting Bazel result: run {existing[2]} attempt {existing[1]} already reported')
-        return None
-    passed, summary = evaluate(binding)
-    conclusion = 'success' if passed else 'failure'
-    url = f'https://github.com/{github.repo}/actions/runs/{binding["run_id"]}/attempts/{binding["attempt"]}'
+        candidates.append(row)
+    known = max(found, key=lambda report: (report['run_number'], report['attempt']), default=None)
+    if known is not None and (known['run_number'], known['attempt']) > max(
+            (item['run_number'], item['attempt']) for item in candidates):
+        run = github.request(f'/actions/runs/{known["run_id"]}/attempts/{known["attempt"]}')
+        require(run['id'] == known['run_id'] and run['run_attempt'] == known['attempt']
+                and run['workflow_id'] == binding['workflow_id'])
+        require(run['path'] == WORKFLOW and run['event'] == binding['event'])
+        require(repository(run['repository']) == (github.repo_id, github.repo))
+        require(sha(run['head_sha']) == binding['head_sha'] and run['head_branch'] == binding['head_branch'])
+        require(repository(run['head_repository']) == binding['head_repository'])
+        require(integer(run['run_number']) == known['run_number'])
+        candidates.append({'run_id': known['run_id'], 'attempt': known['attempt'],
+                           'run_number': known['run_number'], 'status': run['status']})
+    return max(candidates, key=lambda item: (item['run_number'], item['attempt']))
+
+
+def post(github, binding, target, *, passed=None, summary=None):
+    url = f'https://github.com/{github.repo}/actions/runs/{target["run_id"]}/attempts/{target["attempt"]}'
     body = {
         'name': CHECK_NAME,
         'head_sha': binding['head_sha'],
-        'status': 'completed',
-        'conclusion': conclusion,
-        'external_id': report_id(binding['run_id'], binding['attempt'], binding['run_number']),
+        'external_id': report_id(target['run_id'], target['attempt'], target['run_number']),
         'details_url': url,
-        'output': {'title': f'Bazel result: {conclusion}', 'summary': summary},
     }
+    if passed is None:
+        body['status'] = 'in_progress'
+        body['output'] = {'title': 'Bazel result: pending',
+                          'summary': f'Waiting for CI Bazel run {target["run_id"]} attempt {target["attempt"]} to finish.'}
+    else:
+        conclusion = 'success' if passed else 'failure'
+        body['status'] = 'completed'
+        body['conclusion'] = conclusion
+        body['output'] = {'title': f'Bazel result: {conclusion}', 'summary': summary}
     require(len(json.dumps(body).encode()) <= 64000)
     created = github.request('/check-runs', method='POST', body=body)
     require(created['name'] == CHECK_NAME and created['head_sha'] == binding['head_sha']
-            and created['conclusion'] == conclusion and created['external_id'] == body['external_id'])
+            and created['status'] == body['status'] and created['external_id'] == body['external_id'])
+    if passed is not None:
+        require(created['conclusion'] == body['conclusion'])
     integer(created['id'])
     if os.environ.get('GITHUB_STEP_SUMMARY'):
+        title = body['output']['title']
+        detail = body['output']['summary']
         with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as step_summary:
-            step_summary.write(f'## {CHECK_NAME}: {conclusion}\n\n{summary}\n\n{url}\n')
-    # A newer run or report may have landed between the checks above and the
-    # POST. If so, report it now so the newest result is the one left behind.
-    row = newest_run(github, binding)
-    if row is not None:
-        newer = (integer(row['run_number']), integer(row['run_attempt']))
-        if is_newer(newer, binding) and row['status'] == 'completed':
-            return load(github, binding, integer(row['id']), integer(row['run_attempt']), newer[0])
-    existing = newest_report(github, binding)
-    if existing is not None and is_newer((existing[0], existing[1]), binding):
-        return load(github, binding, existing[2], existing[1], existing[0])
-    return None
+            step_summary.write(f'## {title}\n\n{detail}\n\n{url}\n')
+
+
+def matches(report, target):
+    return (report['run_number'], report['attempt']) == (target['run_number'], target['attempt'])
+
+
+def step(github, binding):
+    """Reconcile the commit's check with the newest run for it. Returns True when
+    the check is left in the state the newest run calls for."""
+    found = reports(github, binding)
+    target = target_state(github, binding, found)
+    latest = max(found, key=lambda report: report['id'], default=None)
+    completed = target['status'] == 'completed'
+    if latest is not None and matches(latest, target) and (latest['status'] == 'completed') == completed:
+        return True
+    if completed:
+        loaded = load(github, binding, target['run_id'], target['attempt'], target['run_number'])
+        passed, summary = evaluate(loaded, loaded['jobs'])
+        post(github, binding, target, passed=passed, summary=summary)
+    else:
+        post(github, binding, target)
+    # A newer run or report may have appeared while this one was being posted;
+    # reconcile again so the newest state is the one left as the check.
+    found = reports(github, binding)
+    target = target_state(github, binding, found)
+    latest = max(found, key=lambda report: report['id'], default=None)
+    completed = target['status'] == 'completed'
+    return latest is not None and matches(latest, target) and (latest['status'] == 'completed') == completed
 
 
 def report(github):
@@ -340,9 +375,8 @@ def report(github):
     if binding is None:
         print(f'Not reporting Bazel result: {skipped}')
         return 0
-    for _ in range(4):
-        binding = publish(github, binding)
-        if binding is None:
+    for _ in range(ATTEMPTS):
+        if step(github, binding):
             return 0
     print('Not reporting Bazel result: newer runs kept appearing')
     return 0

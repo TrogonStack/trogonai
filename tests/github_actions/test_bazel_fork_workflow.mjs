@@ -277,7 +277,7 @@ test('the fork continuation separates read-only comparison from comment authorit
 
 test('Bazel result is reported by a continuation outside the CI Bazel concurrency group', () => {
   assert.ok(bazelResult, 'CI Bazel Result workflow is missing');
-  assert.deepEqual(bazelResult.on.workflow_run, { workflows: ['CI Bazel'], types: ['completed'] });
+  assert.deepEqual(bazelResult.on.workflow_run, { workflows: ['CI Bazel'], types: ['requested', 'completed'] });
   assert.deepEqual(bazelResult.permissions, {});
   // One report per completed attempt; it is never cancelled, and it is not in
   // the CI Bazel group, so a report waiting for a hosted runner cannot hold

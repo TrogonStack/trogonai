@@ -1,20 +1,26 @@
 name: CI Bazel Result
 
-# Reports the required Bazel result check for every completed CI Bazel run from
-# its own workflow. A cancelled CI Bazel run must release its concurrency group
+# Keeps the required Bazel result check current for each CI Bazel run from its
+# own workflow. A cancelled CI Bazel run must release its concurrency group
 # without waiting for a runner, so none of its jobs may survive cancellation to
 # report the check; that report runs here instead (#3856). This workflow is not
 # in the CI Bazel concurrency group: a report that waits for a busy hosted
 # runner delays only the check, never the next CI Bazel run.
+#
+# A requested run marks the check pending on its commit, so a newer run for the
+# same commit (for example adding ci:full to a pull request that already passed
+# validation) cannot leave an older success visible while it is queued or
+# running. The completed run replaces it with the aggregated result.
 on:
   workflow_run:
     workflows: [CI Bazel]
-    types: [completed]
+    types: [requested, completed]
 
 permissions: {}
 
 concurrency:
-  # One report per completed attempt, so a report is never cancelled by another.
+  # Requested and completed for one run attempt are serialized in arrival order,
+  # and a report is never cancelled by another.
   group: ci-bazel-result-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 

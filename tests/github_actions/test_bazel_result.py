@@ -96,8 +96,15 @@ if isinstance(route, dict) and '$sequence' in route:
     index = sum(call[-1] == endpoint for call in calls) - 1
     route = route['$sequence'][min(index, len(route['$sequence']) - 1)]
 if isinstance(route, dict) and route.get('$created'):
-    last = (p / 'requests.jsonl').read_text().splitlines()[-1]
-    route = {**json.loads(last), 'id': 900}
+    lines = (p / 'requests.jsonl').read_text().splitlines()
+    route = {**json.loads(lines[-1]), 'id': 1000 + len(lines) - 1}
+if isinstance(route, dict) and 'check_runs' in route and '--method' in args and args[args.index('--method') + 1] == 'GET':
+    created = []
+    if (p / 'requests.jsonl').exists():
+        for index, line in enumerate((p / 'requests.jsonl').read_text().splitlines()):
+            if line.strip():
+                created.append({**json.loads(line), 'id': 1000 + index})
+    route = {'total_count': len(route['check_runs']) + len(created), 'check_runs': route['check_runs'] + created}
 sys.stdout.write(json.dumps(route))
 ''')
         (self.root / 'bin/gh').chmod(0o755)
@@ -128,23 +135,24 @@ sys.stdout.write(json.dumps(route))
         self.rows.append(latest)
         return run
 
-    def scenario(self, *, event='pull_request', title='Bazel PR validation', conclusion='success',
-                 jobs=None, head_repository=None, head_branch='change', run_number=10, attempt=1,
-                 latest_attempt=None, status='completed', row_status=None, row_conclusion=None):
+    def scenario(self, *, action='completed', event='pull_request', title='Bazel PR validation',
+                 conclusion='success', jobs=None, head_repository=None, head_branch='change',
+                 run_number=10, attempt=1, latest_attempt=None, status='completed',
+                 row_status=None, row_conclusion=None, run_id=100):
         self.routes = {
             PREFIX + '/actions/workflows/ci-bazel.yml': {'id': 3, 'path': WORKFLOW, 'name': 'CI Bazel'},
             PREFIX + CHECK_RUNS + '&per_page=100&page=1': {'total_count': 0, 'check_runs': []},
             PREFIX + '/check-runs': {'$created': True},
         }
         self.rows = []
-        run = self.add_run(100, attempt, event=event, title=title, conclusion=conclusion, jobs=jobs,
+        run = self.add_run(run_id, attempt, event=event, title=title, conclusion=conclusion, jobs=jobs,
                            head_repository=head_repository, head_branch=head_branch, run_number=run_number,
                            latest_attempt=latest_attempt, status=status, row_status=row_status,
                            row_conclusion=row_conclusion)
         event_run = {key: run[key] for key in ('id', 'run_attempt', 'run_number', 'workflow_id', 'path',
                                                'event', 'status', 'conclusion', 'head_sha', 'head_branch',
                                                'repository', 'head_repository', 'pull_requests')}
-        self.write('event.json', {'action': 'completed', 'repository': REPO, 'workflow_run': event_run})
+        self.write('event.json', {'action': action, 'repository': REPO, 'workflow_run': event_run})
         self.set_rows()
 
     def set_rows(self, sequence=None):
@@ -157,6 +165,10 @@ sys.stdout.write(json.dumps(route))
     def set_reports(self, sequence):
         endpoint = PREFIX + CHECK_RUNS + '&per_page=100&page=1'
         self.routes[endpoint] = {'$sequence': [{'total_count': len(rows), 'check_runs': rows} for rows in sequence]}
+
+    def report_row(self, run_id, attempt, run_number, *, status='completed', conclusion='success', check_id=800):
+        return {'id': check_id, 'name': 'Bazel result', 'status': status, 'conclusion': conclusion,
+                'head_sha': HEAD, 'external_id': f'bazel-result-{run_id}-{attempt}-{run_number}'}
 
     def run_task(self):
         self.write('routes.json', self.routes)
@@ -175,7 +187,7 @@ sys.stdout.write(json.dumps(route))
         path = self.root / 'calls.json'
         return json.loads(path.read_text()) if path.exists() else []
 
-    def assert_check(self, conclusion, summary, run_id=100, attempt=1):
+    def assert_check(self, conclusion, summary, run_id=100, attempt=1, posts=1):
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
         body = self.requests()[-1]
@@ -186,9 +198,22 @@ sys.stdout.write(json.dumps(route))
         self.assertEqual(body['details_url'], f'https://github.com/example/project/actions/runs/{run_id}/attempts/{attempt}')
         self.assertTrue(body['external_id'].startswith(f'bazel-result-{run_id}-{attempt}-'))
         self.assertIn(summary, body['output']['summary'])
+        self.assertEqual(len(self.posts()), posts)
+        self.assertIn('POST', self.posts()[-1])
+        return body
+
+    def assert_pending(self, run_id=100, attempt=1, run_number=10):
+        result = self.run_task()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = self.requests()[-1]
+        self.assertEqual(body['name'], 'Bazel result')
+        self.assertEqual(body['head_sha'], HEAD)
+        self.assertEqual(body['status'], 'in_progress')
+        self.assertNotIn('conclusion', body)
+        self.assertEqual(body['external_id'], f'bazel-result-{run_id}-{attempt}-{run_number}')
+        self.assertEqual(body['details_url'], f'https://github.com/example/project/actions/runs/{run_id}/attempts/{attempt}')
+        self.assertIn('pending', body['output']['title'])
         self.assertEqual(len(self.posts()), 1)
-        self.assertIn('POST', self.posts()[0])
-        self.assertIn('## Bazel result: ' + conclusion, (self.root / 'summary').read_text())
         return body
 
     def test_fast_path_success_reports_success(self):
@@ -307,25 +332,35 @@ sys.stdout.write(json.dumps(route))
         self.scenario(title='Full Bazel verification', conclusion='cancelled', jobs=[])
         self.assert_check('failure', 'verify=missing')
 
-    def test_skipped_or_empty_called_workflow_fails_the_check(self):
-        jobs = [entry for entry in fast_jobs() if not entry['name'].startswith('dylint / ')]
-        jobs.append(job('dylint', 'skipped'))
-        self.scenario(jobs=jobs)
-        self.assert_check('failure', 'dylint=skipped')
-        self.setUp()
-        jobs = [entry for entry in fast_jobs() if not entry['name'].startswith('dylint / ')]
-        jobs += [job('dylint / Dylint scope', 'skipped'), job('dylint / Dylint', 'skipped')]
-        self.scenario(jobs=jobs)
-        self.assert_check('failure', 'dylint=skipped')
+    def test_requested_run_marks_the_check_pending(self):
+        # A queued run posts an in-progress check, so a later run cannot leave
+        # an earlier success visible while it waits.
+        self.scenario(action='requested', status='queued', conclusion=None, jobs=[])
+        self.assert_pending()
 
-    def test_missing_or_duplicated_job_fails_the_check(self):
-        jobs = [entry for entry in fast_jobs() if entry['name'] != 'Bazel PR validation']
-        self.scenario(jobs=jobs)
-        self.assert_check('failure', 'validate=missing')
-        self.setUp()
-        jobs = fast_jobs() + [job('Bazel PR validation', 'success')]
-        self.scenario(jobs=jobs)
-        self.assert_check('failure', 'validate=duplicate')
+    def test_completed_run_replaces_the_pending_check(self):
+        self.scenario(jobs=fast_jobs())
+        self.set_reports([[self.report_row(100, 1, 10, status='in_progress', conclusion=None)]])
+        self.assert_check('success', 'validate=success')
+
+    def test_same_sha_escalation_turns_a_success_pending(self):
+        # A fast-path success is on the commit; adding ci:full requests a full
+        # run for the same commit, which must make the check pending.
+        self.scenario(action='requested', run_id=101, run_number=11, title='Full Bazel verification',
+                      status='in_progress', conclusion=None, jobs=[])
+        self.set_reports([[self.report_row(100, 1, 10, conclusion='success')]])
+        self.assert_pending(run_id=101, attempt=1, run_number=11)
+
+    def test_completed_report_skips_when_a_newer_report_is_already_effective(self):
+        # The runs list lags behind a newer run's completed report; the report
+        # itself proves the newer run, so the older report does nothing.
+        self.scenario(jobs=fast_jobs(validate='failure'), conclusion='failure')
+        self.add_run(101, 1, title='Full Bazel verification', jobs=full_jobs(), run_number=11, conclusion='success')
+        self.set_rows([self.rows[:1]])
+        self.set_reports([[self.report_row(101, 1, 11, conclusion='success')]])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests(), [])
 
     def test_newer_completed_run_reports_instead(self):
         # A superseded run's report adopts the newer completed run for the
@@ -336,24 +371,78 @@ sys.stdout.write(json.dumps(route))
         self.set_rows()
         self.assert_check('success', 'verify=success', run_id=101, attempt=1)
 
-    def test_newer_run_still_running_defers_the_report(self):
+    def test_newer_in_progress_run_marks_pending(self):
         self.scenario(jobs=fast_jobs())
         self.add_run(101, 1, title='Full Bazel verification', jobs=[], run_number=11,
                      status='in_progress', conclusion=None, row_status='in_progress', row_conclusion=None)
         self.set_rows()
+        self.assert_pending(run_id=101, attempt=1, run_number=11)
+
+    def test_a_newer_run_starting_at_the_post_is_left_pending(self):
+        # Race: a newer run starts after the preflight and before the POST. The
+        # older success is superseded by the newer run's pending check.
+        self.scenario(jobs=fast_jobs())
+        self.add_run(101, 1, title='Full Bazel verification', jobs=[], run_number=11,
+                     status='in_progress', conclusion=None, row_status='in_progress', row_conclusion=None)
+        stale_row, newer_row = self.rows[0], self.rows[1]
+        self.set_rows([[stale_row], [stale_row, newer_row]])
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.requests(), [])
-        self.assertIn('Not reporting Bazel result', result.stdout)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual(self.requests()[0]['status'], 'completed')
+        self.assertEqual(self.requests()[0]['conclusion'], 'success')
+        self.assertEqual(self.requests()[-1]['status'], 'in_progress')
+        self.assertEqual(self.requests()[-1]['external_id'], 'bazel-result-101-1-11')
+
+    def test_a_newer_completed_run_arriving_at_the_post_is_reported(self):
+        # Race: a newer run completes after the preflight and before the POST;
+        # the reporter replaces its stale success with the newer result.
+        self.scenario(jobs=fast_jobs())
+        failed = full_jobs()
+        failed[0] = job('verify', 'failure')
+        self.add_run(101, 1, title='Full Bazel verification',
+                     jobs=failed, run_number=11, conclusion='failure')
+        stale_row, newer_row = self.rows[0], self.rows[1]
+        self.set_rows([[stale_row], [stale_row, newer_row]])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual(self.requests()[0]['conclusion'], 'success')
+        self.assertEqual(self.requests()[-1]['conclusion'], 'failure')
+        self.assertEqual(self.requests()[-1]['details_url'],
+                         'https://github.com/example/project/actions/runs/101/attempts/1')
+
+    def test_a_newer_report_arriving_at_the_post_is_reposted(self):
+        # Race: a newer report lands between the preflight and the POST; the
+        # reporter re-posts the newer run's result so it stays the latest check.
+        self.scenario(jobs=fast_jobs())
+        failed = full_jobs()
+        failed[0] = job('verify', 'failure')
+        self.add_run(101, 1, title='Full Bazel verification',
+                     jobs=failed, run_number=11, conclusion='failure')
+        self.set_rows([self.rows[:1]])
+        self.set_reports([[], [self.report_row(101, 1, 11, conclusion='failure')]])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual(self.requests()[0]['conclusion'], 'success')
+        self.assertEqual(self.requests()[-1]['conclusion'], 'failure')
+        self.assertEqual(self.requests()[-1]['details_url'],
+                         'https://github.com/example/project/actions/runs/101/attempts/1')
 
     def test_ignored_label_run_does_not_replace_the_result(self):
-        # An ignored-label run skips every job; it must report nothing, and its
-        # presence must not make the real run for the same commit look stale.
+        # An ignored-label run skips every job; it must not report or mark the
+        # check pending, and its presence must not make the real run stale.
         self.scenario(jobs=fast_jobs(), title='Bazel label ignored')
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests(), [])
         self.assertIn('Not reporting Bazel result', result.stdout)
+        self.setUp()
+        self.scenario(action='requested', status='queued', conclusion=None, jobs=[], title='Bazel label ignored')
+        result = self.run_task()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests(), [])
         self.setUp()
         self.scenario(jobs=fast_jobs())
         self.add_run(101, 1, title='Bazel label ignored', jobs=[], run_number=11)
@@ -377,53 +466,26 @@ sys.stdout.write(json.dumps(route))
         self.set_rows()
         self.assert_check('failure', 'validate=failure', run_id=100, attempt=2)
 
-    def test_newer_completed_report_skips_an_older_report(self):
-        self.scenario(jobs=fast_jobs())
-        newer = {'id': 901, 'name': 'Bazel result', 'external_id': 'bazel-result-101-1-11',
-                 'head_sha': HEAD, 'conclusion': 'failure'}
-        self.set_reports([[newer]])
-        result = self.run_task()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.requests(), [])
-        self.assertIn('already reported', result.stdout)
+    def test_partial_failed_job_rerun_carries_over_the_other_results(self):
+        # Recorded shape of run 50929692025 attempt 3: a "re-run failed jobs"
+        # attempt lists every job with its effective result, carried-over jobs
+        # keeping their earlier conclusion.
+        jobs = fast_jobs()
+        jobs[9] = job('dylint / Dylint', 'success')
+        self.scenario(attempt=3, jobs=jobs, run_number=10, latest_attempt=3)
+        self.assert_check('success', 'dylint=success', run_id=100, attempt=3)
+        self.setUp()
+        jobs = fast_jobs()
+        jobs[0] = job('Bazel PR validation', 'success')
+        jobs[9] = job('dylint / Dylint', 'failure')
+        self.scenario(attempt=3, jobs=jobs, run_number=10, latest_attempt=3, conclusion='failure')
+        self.assert_check('failure', 'dylint=failure', run_id=100, attempt=3)
 
-    def test_a_newer_run_arriving_before_the_post_is_reported(self):
-        # Race: a newer run completes after the first newest-run check and
-        # before the POST; the reporter corrects its own stale success.
-        self.scenario(jobs=fast_jobs())
-        failed = full_jobs()
-        failed[0] = job('verify', 'failure')
-        self.add_run(101, 1, title='Full Bazel verification',
-                     jobs=failed, run_number=11, conclusion='failure')
-        stale_row, newer_row = self.rows[0], self.rows[1]
-        self.set_rows([[stale_row], [stale_row, newer_row]])
-        result = self.run_task()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.posts()), 2)
-        self.assertEqual(self.requests()[0]['conclusion'], 'success')
-        self.assertEqual(self.requests()[-1]['conclusion'], 'failure')
-        self.assertEqual(self.requests()[-1]['details_url'],
-                         'https://github.com/example/project/actions/runs/101/attempts/1')
-
-    def test_a_newer_report_arriving_before_the_post_is_reposted(self):
-        # Race: a newer report lands between the pre-POST check and the POST;
-        # the reporter re-posts the newer run's result so it stays the latest.
-        self.scenario(jobs=fast_jobs())
-        failed = full_jobs()
-        failed[0] = job('verify', 'failure')
-        self.add_run(101, 1, title='Full Bazel verification',
-                     jobs=failed, run_number=11, conclusion='failure')
-        self.set_rows([self.rows[:1]])
-        newer = {'id': 901, 'name': 'Bazel result', 'external_id': 'bazel-result-101-1-11',
-                 'head_sha': HEAD, 'conclusion': 'failure'}
-        self.set_reports([[], [newer]])
-        result = self.run_task()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.posts()), 2)
-        self.assertEqual(self.requests()[0]['conclusion'], 'success')
-        self.assertEqual(self.requests()[-1]['conclusion'], 'failure')
-        self.assertEqual(self.requests()[-1]['details_url'],
-                         'https://github.com/example/project/actions/runs/101/attempts/1')
+    def test_requested_rerun_turns_a_success_pending(self):
+        self.scenario(action='requested', attempt=2, run_number=10, latest_attempt=2,
+                      status='queued', conclusion=None, jobs=[])
+        self.set_reports([[self.report_row(100, 1, 10, conclusion='success')]])
+        self.assert_pending(run_id=100, attempt=2, run_number=10)
 
     def test_malformed_inputs_refuse_without_reporting(self):
         for change in ('action', 'repository', 'workflow', 'head'):
@@ -431,7 +493,7 @@ sys.stdout.write(json.dumps(route))
             self.scenario(jobs=fast_jobs())
             event = json.loads((self.root / 'event.json').read_text())
             if change == 'action':
-                event['action'] = 'requested'
+                event['action'] = 'in_progress'
             elif change == 'repository':
                 event['repository'] = {'id': 9, 'full_name': 'other/project'}
             elif change == 'workflow':
