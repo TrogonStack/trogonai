@@ -4,6 +4,8 @@ use clap::Subcommand;
 use serde_json::Value;
 use std::path::PathBuf;
 
+use api::{tenant_issue_definition::Definition, tenant_issue_field_definition::Kind};
+
 #[derive(Subcommand)]
 pub(crate) enum Operation {
     /// Initialize the tenant's starter issue types and fields.
@@ -31,8 +33,6 @@ pub(crate) enum Operation {
 }
 
 fn create_request(mut definition: api::TenantIssueDefinition) -> api::SaveTenantIssueDefinitionRequest {
-    use api::{tenant_issue_definition::Definition, tenant_issue_field_definition::Kind};
-
     if definition.id.is_empty() {
         definition.id = new_tenant_definition_id();
     }
