@@ -381,11 +381,15 @@ impl DockerWorkerProvider {
             };
             let probed = sandbox_command_supervisor::protocol::decode_event(output.stdout.trim_ascii())
                 .map(sandbox_command_supervisor::protocol::Event::into_wire);
-            if !matches!(probed,
-                Ok(sandbox_command_supervisor::protocol::EventWire::Probe { version, supported: sandbox_command_supervisor::protocol::PlatformSupport::Supported })
-                if version == sandbox_command_supervisor::protocol::VERSION)
-            {
-                return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::ProbeFailed);
+            match probed {
+                Ok(sandbox_command_supervisor::protocol::EventWire::Probe {
+                    version,
+                    supported: sandbox_command_supervisor::protocol::PlatformSupport::Supported,
+                    reports_family,
+                }) if version == sandbox_command_supervisor::protocol::VERSION => {
+                    runtime.note_family_reporting(reports_family);
+                }
+                _ => return unavailable(trogon_sandbox_contract::CommandReadinessUnavailableReason::ProbeFailed),
             }
             // The supervisor reports the container's capability state from inside it, the same way on
             // every engine. Evidence that is missing or wider than expected is a custody error, never
@@ -826,7 +830,10 @@ impl DockerWorkerProvider {
                 return pending("native supervisor binding changed");
             }
             if controlled.controller.signal(9).await.is_err() {
-                return match self.retire_destroyed_custody(&stored, execution_id, native).await {
+                return match self
+                    .retire_destroyed_custody(&stored, execution_id, native, &controlled.controller)
+                    .await
+                {
                     DestroyedCustody::Settled(record) => settled(&record),
                     DestroyedCustody::Intact => pending("native hard cancellation acknowledgement is unconfirmed"),
                 };
@@ -834,7 +841,10 @@ impl DockerWorkerProvider {
             let absence = match controlled.controller.absent().await {
                 Ok(absence) => absence,
                 Err(_) => {
-                    return match self.retire_destroyed_custody(&stored, execution_id, native).await {
+                    return match self
+                        .retire_destroyed_custody(&stored, execution_id, native, &controlled.controller)
+                        .await
+                    {
                         DestroyedCustody::Settled(record) => settled(&record),
                         DestroyedCustody::Intact => pending("complete native family absence remains unconfirmed"),
                     };

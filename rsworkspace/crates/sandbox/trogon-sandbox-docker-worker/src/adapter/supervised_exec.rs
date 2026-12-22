@@ -20,7 +20,7 @@ use trogon_sandbox_protocol::RedactionSet;
 use trogon_sandbox_providers::BoundedDocker;
 
 use super::{
-    ChunkSequencer, CommandTask, DockerWorkerProvider, ExecCreatedCallback, OutputSink, OutputTap,
+    ChunkSequencer, CommandTask, DockerWorkerProvider, ExecCreatedCallback, MAX_FAMILY_MEMBERS, OutputSink, OutputTap,
     STREAM_ONLY_STDERR_TAIL, StreamingContext,
 };
 
@@ -56,6 +56,12 @@ struct State {
     pending_signal: Option<(u64, i32)>,
     signal_result: Option<(u64, i32, bool)>,
     failed: bool,
+    /// The family members the supervisor reported holding — the root plus every descendant the kernel
+    /// reparented to it as the family's subreaper — pinned by identity so a retirement without the supervisor
+    /// can still reach exactly the processes that left the observable family.
+    family: Vec<Identity>,
+    /// The reports named more members than the worker can pin, so the family can no longer be proven absent.
+    family_capped: bool,
 }
 
 struct Outgoing {
@@ -242,6 +248,13 @@ impl Controller {
         self.state.borrow().completion.clone()
     }
 
+    /// The family members the supervisor reported holding, and whether those reports stayed within the bound
+    /// the worker can pin.
+    pub fn family_report(&self) -> (Vec<Identity>, bool) {
+        let state = self.state.borrow();
+        (state.family.clone(), state.family_capped)
+    }
+
     fn fail(&self) {
         self.state.send_modify(|state| state.failed = true);
         self.close();
@@ -298,6 +311,7 @@ fn event_id(event: &EventWire) -> Option<&ExecutionId> {
         | EventWire::Output { execution_id, .. }
         | EventWire::RootExited { execution_id, .. }
         | EventWire::FamilyAbsent { execution_id, .. }
+        | EventWire::Family { execution_id, .. }
         | EventWire::Error { execution_id, .. }
         | EventWire::Status { execution_id, .. }
         | EventWire::SignalResult { execution_id, .. } => Some(execution_id),
@@ -539,6 +553,24 @@ async fn collect_owned(
                         "native supervisor release was reordered"
                     );
                     controller.state.send_modify(|state| state.released = true);
+                }
+                EventWire::Family { members, .. } => {
+                    // The supervisor reports a member exactly when the kernel reparented it to the supervisor
+                    // as the family's subreaper; pin every member by identity. Beyond the pinning bound the
+                    // family can no longer be proven absent, which the retirement treats as unproven.
+                    controller.state.send_modify(|state| {
+                        if state.family_capped {
+                            return;
+                        }
+                        for member in &members {
+                            if !state.family.contains(member) {
+                                state.family.push(*member);
+                            }
+                        }
+                        if state.family.len() > MAX_FAMILY_MEMBERS {
+                            state.family_capped = true;
+                        }
+                    });
                 }
                 EventWire::Output { stream, data, .. } => {
                     ensure!(

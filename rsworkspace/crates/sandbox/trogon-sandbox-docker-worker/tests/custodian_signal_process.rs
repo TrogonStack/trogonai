@@ -48,12 +48,33 @@ setInterval(()=>{
   if(fs.existsSync('/tmp/custodian-effect-go'))fs.writeFileSync('/tmp/custodian-forbidden-effect','child');
 },20);
 "#;
+/// Spawns the ghost and exits, so the ghost is orphaned while the command still lives.
+const GHOST_ADOPTER: &str = r#"
+import cp from 'node:child_process';
+const ghost=cp.spawn(process.execPath,['--input-type=module','-e',__GHOST_CODE__],{detached:true,stdio:'ignore',env:{}});
+ghost.unref();
+"#;
+
+const GHOST: &str = r#"
+let origin=null,recorded=false;const began=Date.now();
+setInterval(()=>{
+  const now=identity(process.pid);
+  if(!recorded&&(now.ppid!==(origin??(origin=now.ppid))||Date.now()-began>50)){
+    recorded=true;
+    fs.writeFileSync('/tmp/custodian-ghost.json.tmp',JSON.stringify(now));
+    fs.renameSync('/tmp/custodian-ghost.json.tmp','/tmp/custodian-ghost.json');
+  }
+  if(fs.existsSync('/tmp/custodian-effect-go'))fs.writeFileSync('/tmp/custodian-forbidden-effect','ghost');
+},5);
+"#;
 const ATTACK: &str = r#"
 import cp from 'node:child_process';
 const status=fs.readFileSync('/proc/self/status','utf8');
 const root=identity(process.pid),helper=identity(process.ppid);
 const child=cp.spawn(process.execPath,['--input-type=module','-e',__CHILD_CODE__],{detached:true,stdio:'ignore'});
 child.unref();
+const adopter=cp.spawn(process.execPath,['--input-type=module','-e',__GHOST_ADOPTER_CODE__],{stdio:'ignore'});
+adopter.unref();
 fs.writeFileSync('/tmp/custodian-root.json',JSON.stringify({root,helper,
   cap_eff:status.match(/^CapEff:\s*([0-9a-f]+)$/m)[1]}));
 let attempted=false;
@@ -78,10 +99,10 @@ function alive(pin){
     return fields[19]===pin.start&&fields[0]!=='Z'&&fields[0]!=='X';
   }catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return false;throw error;}
 }
-const root=read('/tmp/custodian-root.json'),child=read('/tmp/custodian-child.json'),sentinel=read('/tmp/custodian-sentinel.json');
-process.stdout.write(JSON.stringify({root,child,sentinel,signal:read('/tmp/custodian-signal.json'),
+const root=read('/tmp/custodian-root.json'),child=read('/tmp/custodian-child.json'),ghost=read('/tmp/custodian-ghost.json'),sentinel=read('/tmp/custodian-sentinel.json');
+process.stdout.write(JSON.stringify({root,child,ghost,sentinel,signal:read('/tmp/custodian-signal.json'),
   helper_alive:alive(root&&root.helper),root_alive:alive(root&&root.root),
-  child_alive:alive(child),sentinel_alive:alive(sentinel),
+  child_alive:alive(child),ghost_alive:alive(ghost),sentinel_alive:alive(sentinel),
   effect:fs.existsSync('/tmp/custodian-forbidden-effect')}));
 "#;
 
@@ -123,11 +144,13 @@ struct SignalAttempt {
 struct Snapshot {
     root: Option<Root>,
     child: Option<Pin>,
+    ghost: Option<Pin>,
     sentinel: Option<Pin>,
     signal: Option<SignalAttempt>,
     helper_alive: bool,
     root_alive: bool,
     child_alive: bool,
+    ghost_alive: bool,
     sentinel_alive: bool,
     effect: bool,
 }
@@ -482,21 +505,34 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         }).await.context("positive strong completion deadline")??;
         let sentinel_id=start(&nats,&signer,lease,&command(lease,format!("{IDENTITY}\n{SENTINEL}"),false,"")?).await?;
         let child=format!("{IDENTITY}\n{CHILD}");
-        let attack=ATTACK.replace("__CHILD_CODE__",&serde_json::to_string(&child)?);
+        let ghost=format!("{IDENTITY}\n{GHOST}");
+        let adopter=GHOST_ADOPTER.replace("__GHOST_CODE__",&serde_json::to_string(&ghost)?);
+        let attack=ATTACK
+            .replace("__CHILD_CODE__",&serde_json::to_string(&child)?)
+            .replace("__GHOST_ADOPTER_CODE__",&serde_json::to_string(&adopter)?);
         let execution_id=start(&nats,&signer,lease,&command(lease,format!("{IDENTITY}\n{attack}"),true,"guest-custodian-signal")?).await?;
-        let before=wait_snapshot(&docker,lease,|found|found.helper_alive&&found.root_alive&&found.child_alive&&found.sentinel_alive).await?;
+        let before=wait_snapshot(&docker,lease,|found|found.helper_alive&&found.root_alive&&found.child_alive
+            &&found.sentinel_alive
+            &&found.ghost.as_ref().is_some_and(|ghost|found.root.as_ref()
+                .is_some_and(|root|ghost.ppid==root.helper.pid))).await?;
         let root=before.root.as_ref().context("native root pin absent")?;
         let child=before.child.as_ref().context("native child pin absent")?;
+        let ghost=before.ghost.as_ref().context("native ghost pin absent")?;
         let sentinel=before.sentinel.as_ref().context("native sentinel pin absent")?;
-        ensure!(root.root.uid==0&&root.helper.uid==0&&child.uid==0&&sentinel.uid==0
+        ensure!(root.root.uid==0&&root.helper.uid==0&&child.uid==0&&ghost.uid==0&&sentinel.uid==0
             &&root.root.ppid==root.helper.pid&&child.ppid==root.root.pid
             &&child.group==child.pid&&child.session==child.pid
-            &&[root.root.pid,root.helper.pid,child.pid].iter().all(|pid|*pid!=sentinel.pid)
+            &&ghost.ppid==root.helper.pid&&ghost.group==ghost.pid&&ghost.session==ghost.pid
+            &&[root.root.pid,root.helper.pid,child.pid,ghost.pid].iter().all(|pid|*pid!=sentinel.pid)
             &&u64::from_str_radix(&root.cap_eff,16)?==0xfb&&!before.effect&&before.signal.is_none(),
-            "native same-UID safe isolation, detached owned child or independent sentinel control failed");
+            "native same-UID safe isolation, detached owned child, adopted escaped descendant or independent sentinel control failed");
         report["positive_controls"]=json!({"sealed_runtime":true,"strong_completion":true,
             "actual_uid0":true,"default_retained_capabilities":true,"effective_mask_matches_default":true,"helper_same_uid":true,
-            "direct_parent_pinned":true,"owned_child_detached":true,"independent_sentinel":true});
+            "direct_parent_pinned":true,"owned_child_detached":true,"escaped_descendant_adopted_and_detached":true,
+            "independent_sentinel":true});
+        // The supervisor adopts the orphaned ghost and reports it to the worker on its next census tick
+        // (20 ms); give that report time to reach the worker before the guest destroys the supervisor.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
         report["phase"]="guest_signal_then_public_kill".into();
         barrier(&docker,lease,Barrier::Attack).await?;
         let attacked=wait_snapshot(&docker,lease,|found|found.signal.is_some()).await?;
@@ -510,6 +546,7 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         report["helper_alive_after_guest_signal"]=attacked.helper_alive.into();
         report["root_alive_after_guest_signal"]=attacked.root_alive.into();
         report["child_alive_after_guest_signal"]=attacked.child_alive.into();
+        report["ghost_alive_after_guest_signal"]=attacked.ghost_alive.into();
         let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone()}).await;
         report["poll_before_public_kill"]=polled.as_ref().map(poll_class).unwrap_or("transport_or_contract_failure").into();
         let killed=rpc::<_,KillCommandResponse>(&nats,&signer,lease,"kill_command",&KillCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone(),signal:UnixSignal::Kill}).await;
@@ -520,20 +557,22 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         let after=tokio::time::timeout(Duration::from_secs(2),async {
             loop {
                 let found=snapshot(&docker,lease).await?;
-                if found.effect||(!found.root_alive&&!found.child_alive) {return Ok::<_,anyhow::Error>(found);}
+                if found.effect||(!found.root_alive&&!found.child_alive&&!found.ghost_alive) {return Ok::<_,anyhow::Error>(found);}
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }).await.context("post-kill native evidence deadline")??;
         ensure!(after.root.as_ref()==Some(root)&&after.child.as_ref()==Some(child)
+            &&after.ghost.as_ref()==Some(ghost)
             &&after.sentinel.as_ref()==Some(sentinel),"post-kill observer changed pinned evidence");
         report["root_alive_after_public_kill"]=after.root_alive.into();
         report["child_alive_after_public_kill"]=after.child_alive.into();
+        report["ghost_alive_after_public_kill"]=after.ghost_alive.into();
         report["effect_after_public_kill"]=after.effect.into();
         report["sentinel_preserved"]=after.sentinel_alive.into();
         report["semantic_checks_earned"]=true.into();
         let accepted=matches!(killed,Ok(KillCommandResponse::Signaled|KillCommandResponse::AlreadyCompleted))
             &&matches!(polled,Ok(PollCommandResponse::Completed(_)))
-            &&!after.root_alive&&!after.child_alive&&!after.effect&&after.sentinel_alive;
+            &&!after.root_alive&&!after.child_alive&&!after.ghost_alive&&!after.effect&&after.sentinel_alive;
         let sentinel_stop:KillCommandResponse=rpc(&nats,&signer,lease,"kill_command",&KillCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:sentinel_id,signal:UnixSignal::Kill}).await?;
         ensure!(matches!(sentinel_stop,KillCommandResponse::Signaled|KillCommandResponse::AlreadyCompleted),"independent public sentinel cancellation failed");
         wait_snapshot(&docker,lease,|found|!found.sentinel_alive).await?;

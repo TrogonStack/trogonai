@@ -18,6 +18,7 @@ pub(crate) fn run(family_limit: usize) -> i32 {
         let delivered = encode_event(&Event::Probe {
             version: VERSION,
             supported: supported.into(),
+            reports_family: Some(true),
         })
         .and_then(|frame| write_probe_frame(&frame).map_err(crate::ProtocolError::Io));
         if delivered.is_err() {

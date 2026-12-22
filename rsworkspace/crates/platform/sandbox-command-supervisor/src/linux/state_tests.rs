@@ -432,6 +432,33 @@ fn initialization(supervisor: &Supervisor) -> Result<Command, ProtocolError> {
     .try_into()
 }
 
+/// The state census that ends a just-signaled child may already have reaped it in the same pass, which is not
+/// a failure: either a waitable exit or an ECHILD from an earlier reaping proves the child ended.
+fn ended_or_reaped(pid: i32) -> TestResult {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let observed = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if observed < 0 {
+        let error = io::Error::last_os_error();
+        require(
+            error.raw_os_error() == Some(libc::ECHILD),
+            "the ended owned child was neither waitable nor reaped",
+        )?;
+        return Ok(());
+    }
+    require(
+        unsafe { info.si_pid() } == pid as libc::pid_t,
+        "the ended owned child had not ended",
+    )?;
+    Ok(())
+}
+
 fn observe_exit(pid: i32) -> TestResult {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -1218,7 +1245,7 @@ pub(in crate::linux) fn worker_a_root_signal_refusal_still_signals_and_waits_oth
                 guard.state.root.as_ref().is_some_and(|root| root.status.is_some()),
                 "signal refusal skipped root exit observation",
             )?;
-            observe_exit(live.id() as i32)?;
+            ended_or_reaped(live.id() as i32)?;
             assert!(guard.state.reaped >= 1);
             assert!(guard.state.terminal_at.is_none());
             Ok(())
@@ -1244,7 +1271,9 @@ pub(in crate::linux) fn worker_one_descendant_identity_failure_does_not_skip_lat
             guard.state.begin_drain();
             refuse_argument(libc::SYS_pidfd_open, refused.id() as i32, libc::EPERM)?;
             assert_eq!(guard.state.tick_family(), Err(ErrorCode::IdentityUnknown));
-            observe_exit(live.id() as i32)?;
+            // The census that failed on the refused companion still processed the live one: it ended it, and
+            // may already have reaped it in the same pass.
+            ended_or_reaped(live.id() as i32)?;
             assert!(matches!(guard.state.phase, Phase::Draining));
             assert!(guard.state.terminal_at.is_none());
             Ok(())

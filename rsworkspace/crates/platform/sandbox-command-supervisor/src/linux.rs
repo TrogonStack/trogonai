@@ -347,6 +347,9 @@ struct Supervisor {
     pending_errors: VecDeque<(ErrorCode, bool)>,
     pending_root_exit: Option<RootStatus>,
     release_requested: bool,
+    /// The identities of family members already reported to the holder: the root at its spawn plus every
+    /// member since adopted as the family's subreaper. Only members missing from it trigger a `family` report.
+    reported: BTreeMap<u32, u64>,
 }
 
 impl Supervisor {
@@ -380,6 +383,7 @@ impl Supervisor {
             pending_errors: VecDeque::new(),
             pending_root_exit: None,
             release_requested: false,
+            reported: BTreeMap::new(),
         }
     }
 
@@ -525,6 +529,9 @@ impl Supervisor {
                             process_group: root.pid,
                             session: root.pid,
                         };
+                        // The root is the family's first member; reporting starts from it, so the first census
+                        // after release reports nothing until the kernel reparents a descendant to the helper.
+                        self.reported.insert(root.identity.pid, root.identity.start_time);
                         self.root = Some(root);
                         self.phase = Phase::Held;
                         self.command_timeout = prepared.timeout;
@@ -798,6 +805,47 @@ impl Supervisor {
         }
     }
 
+    /// Reports the family to the holder when the kernel has reparented a new member to this supervisor since
+    /// the last report. A descendant whose own parent died is adopted here — this process is the family's
+    /// subreaper — and the holder must know that member's exact identity to retire the family if this
+    /// supervisor is destroyed. Members that leave are never reported: the holder pins what it was told and
+    /// checks each pin's liveness at retirement. An unreadable member is left for the census below, which
+    /// turns it into a failure instead of reporting a partial family.
+    fn report_family(&mut self, children: &[i32]) {
+        // Reporting follows an initialized launch that is actually running: the root was recorded at Init, and
+        // nothing can be adopted below a command still held before exec. A supervisor driven without an
+        // initialized launch (state contracts) reports nothing.
+        if self.root.is_none() || self.reported.is_empty() || !matches!(self.phase, Phase::Running | Phase::Draining) {
+            return;
+        }
+        let grown = children.iter().any(|child| {
+            u32::try_from(*child)
+                .ok()
+                .is_some_and(|pid| !self.reported.contains_key(&pid))
+        });
+        if !grown {
+            return;
+        }
+        let mut members = Vec::with_capacity(children.len());
+        for child in children {
+            let Ok((member, _, _)) = identity(*child) else {
+                return;
+            };
+            members.push(member);
+        }
+        let event = Event::Family {
+            execution_id: self.execution.clone(),
+            members: members.clone(),
+        };
+        // Under control pressure the report is retried on the next census instead of draining the family: it
+        // is informational for the holder, never a reason to end the command.
+        if self.writer.queue(event).is_ok() {
+            for member in &members {
+                self.reported.insert(member.pid, member.start_time);
+            }
+        }
+    }
+
     fn tick_family(&mut self) -> Result<(), ErrorCode> {
         self.admit_control();
         if self.pending_terminal.is_some() {
@@ -814,6 +862,8 @@ impl Supervisor {
             if let Err(code) = self.hard_signal() {
                 failure.get_or_insert(code);
             }
+        } else {
+            self.report_family(&children.children);
         }
         for child in &children.children {
             let observed = (|| {

@@ -129,6 +129,9 @@ impl Harness {
                 .ok_or(std::sync::mpsc::RecvTimeoutError::Timeout)?;
             let event = self.events.recv_timeout(remaining)?;
             match event {
+                // Family reports are for the holder's tracking, not the control sequences these
+                // harnesses drive; the adoption test below reads them from the raw channel.
+                Event::Family { .. } => {}
                 Event::Output {
                     stream: Stream::Stdout,
                     data,
@@ -469,6 +472,62 @@ fn held_cancellation_and_release_deadline_never_execute_user_work() {
         assert!(!marker.exists());
         helper.acknowledge();
     }
+}
+
+#[test]
+#[expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::expect_used,
+    reason = "A failed native fixture or contract assertion must terminate the test immediately"
+)]
+fn adopted_descendants_are_reported_with_their_pinned_identities() {
+    let _custody = TestCustody::enter();
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("escaped");
+    let mut sentinel = Sentinel::start();
+    let mut helper = Harness::start();
+    helper.send(Command::Init {
+        version: VERSION,
+        execution_id: helper.execution.clone(),
+        argv: vec![
+            env!("CARGO_BIN_EXE_supervisor-test-fixture").into(),
+            "escape".into(),
+            marker.to_string_lossy().into_owned(),
+        ],
+        env: workload_environment(BTreeMap::new()),
+        cwd: None,
+        timeout_ms: None,
+        release_timeout_ms: None,
+    });
+    let Event::Ready { root, .. } = helper.next() else {
+        panic!("family reporting workload must be held before release");
+    };
+    helper.release();
+    let escaped = recorded(&marker);
+    let until = Instant::now() + WAIT;
+    // The helper adopts the orphaned, session-escaping leaf as the family's subreaper and reports the family
+    // it now holds with each member's pinned identity, so a holder that loses the helper can still retire
+    // exactly the processes that left the observable family.
+    let members = loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        let event = helper.events.recv_timeout(remaining).expect("bounded family report");
+        match event {
+            Event::Family { members, .. } if members.contains(&escaped) => break members,
+            _ => {}
+        }
+        assert!(
+            Instant::now() < until,
+            "adoption must be reported with the adopted member"
+        );
+    };
+    assert!(members.contains(&root), "the family report must name the root it holds");
+    sentinel.assert_alive();
+    helper.signal(libc::SIGKILL);
+    assert!(
+        matches!(helper.absent(), Event::FamilyAbsent { reaped_count, canceled: Cancellation::Canceled, .. } if reaped_count >= 2)
+    );
+    helper.acknowledge();
 }
 
 #[test]
@@ -1362,7 +1421,8 @@ fn native_probe_and_cli_argument_statuses_match_the_wire_contract() -> Result<()
         read_event(&mut output.stdout.as_slice())?,
         Some(Event::Probe {
             supported: PlatformSupport::Supported,
-            version: VERSION
+            version: VERSION,
+            ..
         })
     ));
     for args in [Vec::<&str>::new(), vec!["--unknown"], vec!["--execution-id", ""]] {
