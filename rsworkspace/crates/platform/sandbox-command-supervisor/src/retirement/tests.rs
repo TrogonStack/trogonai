@@ -136,18 +136,23 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
     let _ = confirm_child.wait();
 
     // A process in the descendant discovery whose stat is unreadable could be a live descendant:
-    // the census cannot prove anything about it.
+    // the census cannot prove anything about it. The refusal is on the child's second read — the
+    // first is the marker walk's identity read, which the unmarked child passes — so only the
+    // descendant discovery's refusal can fail this walk.
     let mut child = std::process::Command::new("/bin/sleep")
         .arg("30")
         .spawn()
         .expect("sleep fixture");
     let child_pid = child.id();
+    let child_reads = std::cell::Cell::new(0);
     let unreadable_child = move |pid: u32| {
         if pid == child_pid {
-            Err(StatError::Unproven)
-        } else {
-            read_stat(pid)
+            child_reads.set(child_reads.get() + 1);
+            if child_reads.get() == 2 {
+                return Err(StatError::Unproven);
+            }
         }
+        read_stat(pid)
     };
     assert!(
         find_family_with(

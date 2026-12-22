@@ -469,10 +469,11 @@ fn find_family_with(
             }
             let stat = match read(pid) {
                 Ok(stat) => stat,
-                Err(StatError::Absent) => continue,
                 // A process whose stat cannot be read could be a live descendant of the family: the
                 // census cannot prove anything about it, so it fails closed instead of skipping it.
                 Err(StatError::Unproven) => return Err(()),
+                // The process ended before this read.
+                _ => continue,
             };
             // A kernel thread (its start time is zero in the initial pid namespace) is never a
             // descendant of the family: skip it by identity rather than failing the census on it.
