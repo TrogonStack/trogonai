@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import repository_preflight as preflight
+import repository_scheduler as scheduler
 from test_repository_checks import HYDRO, LEAN, TLC
 
 
@@ -80,8 +81,86 @@ class RepositoryPreflightTest(unittest.TestCase):
                 preflight.inspect(self.repo, invalid)
         self.repo.profile = "scheduler"
         with self.assertRaisesRegex(ValueError, "checks profile"):
-            preflight.inspect(self.repo)
+            preflight.inspect(self.repo, "removal")
         self.assertEqual(self.launch.call_count, 2)
+
+    def scheduler_inputs(self):
+        self.repo = SimpleNamespace(profile="scheduler", root=self.cache)
+        self.enterContext(patch.object(scheduler.release, "ROOT", self.cache))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "ATLAS_CHECKOUT": str(self.cache / "atlas"),
+                    "AENEAS_DIR": str(self.cache / "proof"),
+                    "VERIFY_MODEL_FILE": str(self.cache / "model"),
+                    "PATH": str(self.cache / "bin"),
+                },
+                clear=True,
+            )
+        )
+        for name in (
+            "atlas/rsworkspace/target/debug/trogon-atlas",
+            "proof/charon",
+            "proof/charon-driver",
+            "rsworkspace/target/debug/board-dev",
+            "rsworkspace/target/debug/trogonai-agent",
+            "rsworkspace/target/debug/trogon-verification",
+            "bin/nats-server",
+            "bin/llama-server",
+            "bin/rustfmt",
+            "bin/cargo",
+            "bin/rustup",
+            "bin/mise",
+            "bin/openssl",
+            "bin/ssh-keygen",
+            "bin/git",
+        ):
+            binary = self.cache / name
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_bytes(b"not executed")
+            binary.chmod(0o700)
+        directory = self.cache / "rsworkspace/target/components"
+        directory.mkdir()
+        for name in ("trogonai-edit-tool.wasm", "trogonai-workspace-read-tool.wasm"):
+            (directory / name).write_bytes(b"\0asm" + bytes(4))
+        (self.cache / "model").write_bytes(b"GGUF" + bytes(20))
+
+    def test_scheduler_checks_installed_inputs_before_starting_work(self):
+        self.scheduler_inputs()
+        self.inspect(ready=True)
+        scheduler.check_scheduler_inputs()
+        (self.cache / "model").write_bytes(b"private model details" * 3)
+        (self.cache / "proof/charon-driver").chmod(0o600)
+        (self.cache / "rsworkspace/target/components/trogonai-edit-tool.wasm").unlink()
+        (self.cache / "bin/llama-server").unlink()
+        os.environ["ATLAS_CHECKOUT"] = "private/relative"
+        rows = self.inspect()
+        self.assertEqual(
+            {name for name, row in rows.items() if not row["ready"]},
+            {
+                "ATLAS_CHECKOUT",
+                "AENEAS_DIR",
+                "VERIFY_MODEL_FILE",
+                "trogonai-edit-tool.wasm",
+                "llama-server",
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "ATLAS_CHECKOUT") as error:
+            scheduler.check_scheduler_inputs()
+        self.assertNotIn("private", str(error.exception))
+        self.launch.assert_not_called()
+
+    def test_scheduler_requires_provider_tools_only_when_requested(self):
+        self.scheduler_inputs()
+        os.environ["VERIFY_DASHBOARD_PROVIDERS"] = "1"
+        rows = self.inspect()
+        for name in ("kind", "wash", "trogon-sandbox-k8s-worker"):
+            self.assertFalse(rows[name]["ready"])
+        os.environ["VERIFY_SHARED_INCARNATION"] = "private journal"
+        with self.assertRaisesRegex(ValueError, "isolated release"):
+            scheduler.check_scheduler_inputs()
+        self.launch.assert_not_called()
 
     def test_cold_or_wrong_tlc_cache_stays_untouched(self):
         rows = self.inspect()
