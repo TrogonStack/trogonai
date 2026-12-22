@@ -357,14 +357,15 @@ impl Fixture {
     ///
     /// A fresh observer snapshot is taken after every unreadable-process denial. An exact helper anchor or a
     /// transient unknown process may be retried within the bound; the next probe still fails closed if the
-    /// process is persistently unreadable, and PID reuse of a fresh anchor or prior denial is refused.
+    /// process is persistently unreadable, and PID reuse against any fresh anchor or any denial retained from
+    /// the bounded attempt sequence is refused.
     pub(super) async fn native(&self, marker: &str, pinned: &[Identity]) -> anyhow::Result<Native> {
         const ATTEMPTS: usize = 4;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         tokio::time::timeout_at(deadline, async {
             let mut anchors = self.anchors.lock().await;
             let mut candidates = self.observer_anchors().await?;
-            let mut previous_unknown = None;
+            let mut denied_identities = Vec::new();
             for attempt in 0..ATTEMPTS {
                 let output = self
                     .provider
@@ -438,13 +439,18 @@ impl Fixture {
                     matching,
                     attempt
                 );
-                match census_retry(&diagnostic, &fresh_helpers, previous_unknown.as_ref(), ATTEMPTS - 1 - attempt) {
+                match census_retry(
+                    &diagnostic,
+                    &fresh_helpers,
+                    &denied_identities,
+                    ATTEMPTS - 1 - attempt,
+                ) {
                     CensusRetry::Refuse => {
                         return Err(anyhow::anyhow!("native family census could not admit an unreadable process").context(diagnostic));
                     }
                     CensusRetry::FreshAnchor | CensusRetry::Transient => {
                         if let Some(start) = &diagnostic.start {
-                            previous_unknown = Some(Identity {
+                            denied_identities.push(Identity {
                                 pid: diagnostic.pid,
                                 start: start.clone(),
                             });
@@ -536,17 +542,35 @@ enum CensusRetry {
 
 /// Decides whether a census permission denial can be retried with the fresh observer snapshot.
 ///
-/// Only an exact helper anchor match or an unknown process with no reused pid may be retried. A fresh anchor
-/// with the same pid but another start time, or a previously denied pid whose start time changed, is PID
-/// reuse and stays refused; when the retry budget is exhausted every denial stays refused, so a persistent
-/// unknown non-dumpable process can never be admitted.
+/// Only an exact helper anchor match or an unknown process with no reused pid may be retried. Any fresh anchor
+/// or earlier denial with the same pid but another start time is PID reuse and is checked before an exact
+/// match is accepted. When the retry budget is exhausted every denial stays refused, so a persistent unknown
+/// non-dumpable process can never be admitted.
 fn census_retry(
     diagnostic: &CensusPermissionDiagnostic,
     fresh_anchors: &[Identity],
-    previous_unknown: Option<&Identity>,
+    denied_identities: &[Identity],
     retries_left: usize,
 ) -> CensusRetry {
     if retries_left == 0 {
+        return CensusRetry::Refuse;
+    }
+    let mut conflict = false;
+    if let Some(start) = diagnostic.start.as_deref() {
+        if fresh_anchors
+            .iter()
+            .any(|anchor| anchor.pid == diagnostic.pid && anchor.start != start)
+        {
+            conflict = true;
+        }
+        if denied_identities
+            .iter()
+            .any(|prior| prior.pid == diagnostic.pid && prior.start != start)
+        {
+            conflict = true;
+        }
+    }
+    if conflict {
         return CensusRetry::Refuse;
     }
     let exact_anchor = fresh_anchors
@@ -554,17 +578,6 @@ fn census_retry(
         .any(|anchor| anchor.pid == diagnostic.pid && Some(anchor.start.as_str()) == diagnostic.start.as_deref());
     if exact_anchor {
         return CensusRetry::FreshAnchor;
-    }
-    let reused_anchor = diagnostic.start.as_deref().is_some_and(|start| {
-        fresh_anchors
-            .iter()
-            .any(|anchor| anchor.pid == diagnostic.pid && anchor.start != start)
-    });
-    let reused_denied = previous_unknown.is_some_and(|prior| {
-        prior.pid == diagnostic.pid && diagnostic.start.as_deref().is_some_and(|start| start != prior.start)
-    });
-    if reused_anchor || reused_denied {
-        return CensusRetry::Refuse;
     }
     let mut transient = false;
     if matches!(diagnostic.anchor_class, DeniedAnchorClass::Unknown) {
