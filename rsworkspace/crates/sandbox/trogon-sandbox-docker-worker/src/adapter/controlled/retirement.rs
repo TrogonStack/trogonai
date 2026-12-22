@@ -67,6 +67,11 @@ impl DockerWorkerProvider {
     ) -> DestroyedCustody {
         let owner = &stored.record.owner;
         let container_id = owner.container_id.clone();
+        // A previous attempt may already have proven the family absent and only failed to write the
+        // settlement: the kill consumed the proof (the root is dead now), so finish the settlement alone.
+        if controller.family_proven_absent() {
+            return self.settle_destroyed_custody(stored, execution_id, &container_id).await;
+        }
         // The supervisor must be affirmatively gone: an alive, unreadable or unproven helper keeps the
         // supervisor's own retirement the only authority.
         match self
@@ -113,14 +118,43 @@ impl DockerWorkerProvider {
             // command could be censused: nothing is proven, and the custody stays unsettled.
             _ => return DestroyedCustody::Intact,
         }
-        match self.command_custody.end_destroyed(stored).await {
-            Ok(Some(ended)) => {
-                self.record_destroyed_completion(execution_id, &owner.lease_id, &container_id)
+        controller.mark_family_proven_absent();
+        self.settle_destroyed_custody(stored, execution_id, &container_id).await
+    }
+
+    /// Writes the canceled settlement for a launch whose family was proven absent. A concurrent custody change
+    /// or a transient write failure is retried from the current record, so a proven absence is never wedged
+    /// behind one failed write.
+    async fn settle_destroyed_custody(
+        &self,
+        stored: &Stored,
+        execution_id: &ExecutionId,
+        container_id: &str,
+    ) -> DestroyedCustody {
+        let owner = &stored.record.owner;
+        for _ in 0..MAX_CUSTODY_ATTEMPTS {
+            let Ok(Some(latest)) = self.command_custody.load(owner, &stored.record.launch_key).await else {
+                // The record cannot be read back; retry the same attempt.
+                continue;
+            };
+            if matches!(latest.record.phase, Phase::Canceled | Phase::Preserved) {
+                // Settled already (a replay raced the settlement): only a destroyed settlement carries
+                // this proof, and its completion is recorded the same way.
+                if !latest.record.destroyed {
+                    return DestroyedCustody::Intact;
+                }
+                self.record_destroyed_completion(execution_id, &owner.lease_id, container_id)
                     .await;
-                DestroyedCustody::Settled(Box::new(ended.record))
+                return DestroyedCustody::Settled(Box::new(latest.record));
             }
-            _ => DestroyedCustody::Intact,
+            // A concurrent change or a transient write failure reloads and retries the settlement.
+            if let Ok(Some(ended)) = self.command_custody.end_destroyed(&latest).await {
+                self.record_destroyed_completion(execution_id, &owner.lease_id, container_id)
+                    .await;
+                return DestroyedCustody::Settled(Box::new(ended.record));
+            }
         }
+        DestroyedCustody::Intact
     }
 
     /// Pins the command's root identity and every member the supervisor reported holding into the execution's

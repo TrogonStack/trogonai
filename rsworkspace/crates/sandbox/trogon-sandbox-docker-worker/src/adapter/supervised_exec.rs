@@ -62,6 +62,9 @@ struct State {
     family: Vec<Identity>,
     /// The reports named more members than the worker can pin, so the family can no longer be proven absent.
     family_capped: bool,
+    /// A destroyed-custody takeover already proved this launch's family absent; only settling the custody
+    /// record remained, so a later retry finishes the settlement without re-proving what the kill consumed.
+    family_proven_absent: bool,
 }
 
 struct Outgoing {
@@ -253,6 +256,16 @@ impl Controller {
     pub fn family_report(&self) -> (Vec<Identity>, bool) {
         let state = self.state.borrow();
         (state.family.clone(), state.family_capped)
+    }
+
+    /// Records that a destroyed-custody takeover proved this launch's family absent, so a settlement that
+    /// failed transiently can be retried after the kill has already consumed the proof.
+    pub fn mark_family_proven_absent(&self) {
+        self.state.send_modify(|state| state.family_proven_absent = true);
+    }
+
+    pub fn family_proven_absent(&self) -> bool {
+        self.state.borrow().family_proven_absent
     }
 
     fn fail(&self) {
