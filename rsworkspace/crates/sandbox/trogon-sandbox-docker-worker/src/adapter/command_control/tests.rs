@@ -6,6 +6,7 @@ fn completed(family: Vec<FamilyMember>) -> ExecutionState {
         exec_id: Some("exec".into()),
         container_id: "container".into(),
         family,
+        family_overflow: false,
         output: CommandOutput::default(),
     }
 }
@@ -118,4 +119,23 @@ async fn an_overflowed_family_keeps_an_untracked_survivor_from_certifying_absenc
             .get(&execution_id)
             .is_some_and(|state| state.family_overflow())
     );
+}
+
+/// A family that overflowed the tracking bound stays unprovable after the exec records its output:
+/// the overflow is carried into the completed state, so an empty tracked family still certifies
+/// nothing.
+#[tokio::test]
+async fn an_overflowed_family_stays_unprovable_after_completion() {
+    let execution_id = ExecutionId::new("overflow-complete");
+    let executions = Mutex::new(HashMap::from([(execution_id.clone(), running(Vec::new()))]));
+    if let Some(state) = executions.lock().await.get_mut(&execution_id) {
+        state.set_family_overflow();
+    }
+    let output: anyhow::Result<CommandOutput> = Ok(CommandOutput::default());
+    DockerWorkerProvider::record_command_result(&executions, &LeaseId::new("lease"), &execution_id, &output).await;
+    let executions = executions.lock().await;
+    let state = executions.get(&execution_id);
+    assert!(matches!(state, Some(ExecutionState::Completed { .. })));
+    assert!(state.is_some_and(ExecutionState::family_overflow));
+    assert!(state.is_some_and(|state| state.family().is_empty()));
 }

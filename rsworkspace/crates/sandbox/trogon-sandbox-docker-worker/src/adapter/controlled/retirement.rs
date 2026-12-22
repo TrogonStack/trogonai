@@ -426,6 +426,7 @@ impl DockerWorkerProvider {
                 exec_id,
                 container_id: container_id.to_owned(),
                 family: Vec::new(),
+                family_overflow: false,
                 output: CommandOutput {
                     exit_code,
                     stdout: Vec::new(),

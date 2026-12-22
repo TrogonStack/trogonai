@@ -30,6 +30,9 @@ pub(super) enum ExecutionState {
         exec_id: Option<String>,
         container_id: String,
         family: Vec<FamilyMember>,
+        /// Carried over from the running state: a family that overflowed the tracking bound keeps
+        /// an untracked survivor possible even after the exec recorded its output.
+        family_overflow: bool,
         output: CommandOutput,
     },
 }
@@ -74,8 +77,16 @@ impl ExecutionState {
     /// empty tracked family must not be read as the whole tree ending.
     pub(super) fn family_overflow(&self) -> bool {
         match self {
-            Self::Running { family_overflow, .. } => *family_overflow,
-            Self::Completed { .. } => false,
+            Self::Running { family_overflow, .. } | Self::Completed { family_overflow, .. } => *family_overflow,
+        }
+    }
+
+    /// Records that a family scan discovered more live members than the execution can track.
+    pub(super) fn set_family_overflow(&mut self) {
+        match self {
+            Self::Running { family_overflow, .. } | Self::Completed { family_overflow, .. } => {
+                *family_overflow = true;
+            }
         }
     }
 

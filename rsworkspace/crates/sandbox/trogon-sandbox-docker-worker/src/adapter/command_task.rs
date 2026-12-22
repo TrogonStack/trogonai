@@ -138,13 +138,14 @@ impl DockerWorkerProvider {
         };
         match output {
             Ok(output) => {
-                let (exec_id, container_id, family) = match state {
+                let (exec_id, container_id, family, family_overflow) = match state {
                     ExecutionState::Running {
                         exec_id,
                         container_id,
                         family,
+                        family_overflow,
                         ..
-                    } => (exec_id.clone(), container_id.clone(), family.clone()),
+                    } => (exec_id.clone(), container_id.clone(), family.clone(), *family_overflow),
                     ExecutionState::Completed { .. } => return,
                 };
                 *state = ExecutionState::Completed {
@@ -152,6 +153,7 @@ impl DockerWorkerProvider {
                     exec_id,
                     container_id,
                     family,
+                    family_overflow,
                     output: output.clone(),
                 };
             }

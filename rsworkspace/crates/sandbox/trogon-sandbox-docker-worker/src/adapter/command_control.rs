@@ -190,7 +190,10 @@ impl DockerWorkerProvider {
             Some(state) if state.lease_id() != lease_id => return KillCommandResponse::NotFound,
             Some(state) => {
                 let finished = state.exit_code().is_some();
-                if finished && state.family().is_empty() {
+                // A family that overflowed the tracking bound may have an untracked survivor: an
+                // empty tracked family certifies nothing, so the command must not answer
+                // already-completed while the overflow stands.
+                if finished && state.family().is_empty() && !state.family_overflow() {
                     return KillCommandResponse::AlreadyCompleted;
                 }
                 let container_id = state.container_id().to_string();
@@ -209,6 +212,16 @@ impl DockerWorkerProvider {
                 };
                 match exec_id {
                     Some(exec_id) => (exec_id, container_id),
+                    // The exec is gone but its family overflowed the tracking bound: an untracked
+                    // process may remain, which no signal through the exec can reach — say so
+                    // instead of certifying the command completed.
+                    None if state.family_overflow() => {
+                        return KillCommandResponse::Denied(LeaseError::Backend {
+                            message:
+                                "the command's family exceeded the tracking bound; an untracked process may remain"
+                                    .into(),
+                        });
+                    }
                     None => return KillCommandResponse::AlreadyCompleted,
                 }
             }
@@ -351,8 +364,8 @@ impl DockerWorkerProvider {
             }
             current.push(survivor);
         }
-        if overflow && let ExecutionState::Running { family_overflow, .. } = state {
-            *family_overflow = true;
+        if overflow {
+            state.set_family_overflow();
         }
         state.set_family(current.clone());
         current
