@@ -303,10 +303,15 @@ test('the fork continuation separates read-only comparison from comment authorit
   assert.equal(forkCoverage.on.workflow_run.workflows.length, 1);
   const workflow = forkCoverage;
   assert.deepEqual(workflow.on.workflow_run.types, ['completed']);
-  // No-op and fast-path runs get their own group so they cannot cancel the
-  // comparison of a full run in flight.
-  assert.equal(workflow.concurrency.group,
-    'bazel-fork-coverage-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.display_title }}');
+  // Real runs serialize per pull request branch; a no-op run gets its own
+  // group so it cannot cancel a comparison in flight.
+  const forkGroup = (title, run_id) => workflow.concurrency.group.replace(/\$\{\{.*?\}\}/g, (expr) => evaluate(expr, {
+    github: { event: { workflow_run: { head_repository: { id: 2 }, head_branch: 'change', display_title: title, id: run_id } } },
+  }));
+  assert.equal(forkGroup('Full Bazel verification', '100'), 'bazel-fork-coverage-2-change');
+  assert.equal(forkGroup('Bazel PR validation', '101'), 'bazel-fork-coverage-2-change');
+  assert.equal(forkGroup('Bazel event ignored', '102'), 'bazel-fork-coverage-2-change-ignored-102');
+  assert.notEqual(forkGroup('Bazel event ignored', '103'), forkGroup('Bazel event ignored', '102'));
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(workflow.jobs.compare.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'read' });
   assert.deepEqual(workflow.jobs.publish.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'write' });
