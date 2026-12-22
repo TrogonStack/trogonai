@@ -236,10 +236,36 @@ describe('IssueDetail', () => {
     expect(screen.queryByText(/Done child/)).not.toBeInTheDocument();
     expect(getIssueRelationships).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole('button', { name: 'Expand #8' }));
-    await userEvent.click(await screen.findByRole('button', { name: /Grandchild/ }));
+    await userEvent.click(await screen.findByRole('link', { name: /Grandchild/ }));
     expect(onOpenIssue).toHaveBeenCalledWith('other', 'g');
-    await userEvent.click(screen.getByRole('button', { name: /Epic/ }));
+    await userEvent.click(screen.getByRole('link', { name: /Epic/ }));
     expect(onOpenIssue).toHaveBeenCalledWith('brd', 'p');
+  });
+
+  it('exposes parent and child permalinks and leaves modified clicks to the browser', async () => {
+    const relationships = create(board.IssueRelationshipsSchema, {
+      parentIssueId: 'p',
+      children: ['c1'],
+      hierarchyIssues: { p: hier('brd', 'p', 1n, 'Release train'), c1: hier('other board', 'c1', 8n, 'Check route') },
+    });
+    const onOpenIssue = vi.fn();
+    renderWithClient(
+      <IssueDetail {...props} onOpenIssue={onOpenIssue} />,
+      client({ getIssueRelationships: async () => relationships }),
+    );
+    const parent = await screen.findByRole('link', { name: /Release train/ });
+    const child = screen.getByRole('link', { name: /Check route/ });
+    expect(parent).toHaveAttribute('href', '/boards/brd/issues/p');
+    expect(child).toHaveAttribute('href', '/boards/other%20board/issues/c1');
+    for (const modifier of ['{Control>}', '{Meta>}', '{Shift>}', '{Alt>}']) {
+      const user = userEvent.setup();
+      await user.keyboard(modifier);
+      await user.click(child);
+      await user.keyboard('{/Control}{/Meta}{/Shift}{/Alt}');
+    }
+    expect(onOpenIssue).not.toHaveBeenCalled();
+    await userEvent.click(child);
+    expect(onOpenIssue).toHaveBeenCalledWith('other board', 'c1');
   });
 
   it('approves and dismisses suggestions', async () => {
@@ -693,6 +719,53 @@ it.each([
   });
 });
 
+it.each([
+  ['date', '2026-12-31', { case: 'date', value: '2026-12-31' }],
+  ['singleSelect', 'high', { case: 'singleSelect', value: 'high' }],
+  ['multiSelect', 'linux, mac ,', { case: 'multiSelect', value: { values: ['linux', 'mac'] } }],
+] as const)('proposes a typed %s field value', async (type, input, expected) => {
+  const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
+    create(board.IssueSuggestionSchema, {}),
+  );
+  renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+  await userEvent.selectOptions(await screen.findByLabelText('Suggested change'), 'addField');
+  await userEvent.type(screen.getByLabelText('Field name'), 'Priority');
+  await userEvent.selectOptions(screen.getByLabelText('Field type'), type);
+  await userEvent.type(screen.getByLabelText('Field value'), input);
+  await userEvent.click(screen.getByRole('button', { name: 'Propose suggestion' }));
+  await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalled());
+  expect(proposeIssueSuggestion.mock.calls[0]![0].action?.change).toMatchObject({
+    case: 'addField',
+    value: { name: 'Priority', value: { value: expected } },
+  });
+});
+
+it('blocks a date proposal that does not parse', async () => {
+  const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
+    create(board.IssueSuggestionSchema, {}),
+  );
+  renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+  await userEvent.selectOptions(await screen.findByLabelText('Suggested change'), 'addField');
+  await userEvent.type(screen.getByLabelText('Field name'), 'Due');
+  await userEvent.selectOptions(screen.getByLabelText('Field type'), 'date');
+  await userEvent.type(screen.getByLabelText('Field value'), 'next week');
+  expect(screen.getByRole('button', { name: 'Propose suggestion' })).toBeDisabled();
+  expect(proposeIssueSuggestion).not.toHaveBeenCalled();
+});
+
+it('submits the default close reason without reselecting it after another value was typed', async () => {
+  const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
+    create(board.IssueSuggestionSchema, {}),
+  );
+  renderWithClient(<IssueDetail {...props} />, client({ proposeIssueSuggestion }));
+  await userEvent.type(await screen.findByLabelText('Label name'), 'release');
+  await userEvent.selectOptions(screen.getByLabelText('Suggested change'), 'closeIssue');
+  expect(screen.getByLabelText('Close reason')).toHaveValue('completed');
+  await userEvent.click(screen.getByRole('button', { name: 'Propose suggestion' }));
+  await waitFor(() => expect(proposeIssueSuggestion).toHaveBeenCalled());
+  expect(proposeIssueSuggestion.mock.calls[0]![0].action?.change).toEqual({ case: 'closeIssue', value: 'completed' });
+});
+
 it('moves between custom steps of the same status and closes as a duplicate at the latest revision', async () => {
   const steps = workflow().steps;
   steps.push(
@@ -784,4 +857,47 @@ it('edits shared text and numeric fields while preserving selected retired optio
   });
   expect(patch.tenantFields.area).toBeUndefined();
   expect(patch.clearTenantFields).toEqual([]);
+});
+
+it('keeps unavailable type and option names and shows populated fields outside More fields', async () => {
+  const updateIssue = vi.fn(async (_request: board.UpdateIssueRequest) => source);
+  const source = issue(7n, 'Seven', {
+    tenantTypeId: 'legacy',
+    tenantTypeName: 'Incident',
+    tenantFields: {
+      urgency: { value: { case: 'singleSelect', value: 'gone' } },
+      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'old', 'bsd'] } } },
+    },
+    tenantOptionNames: { urgency: 'Critical' },
+    tenantSelectedOptions: {
+      platforms: {
+        options: [
+          { id: 'linux', name: 'Linux' },
+          { id: 'old', name: 'Solaris', retired: true },
+          { id: 'bsd', name: 'FreeBSD' },
+        ],
+      },
+    },
+  });
+  renderWithClient(
+    <IssueDetail {...props} />,
+    client({ updateIssue, listTenantIssueDefinitions: async () => definitions() }, source),
+  );
+  expect(await screen.findByLabelText('Shared issue type')).toHaveDisplayValue('Incident (unavailable)');
+  expect(await screen.findByLabelText('Urgency')).toHaveDisplayValue('Critical (unavailable)');
+  const solaris = screen.getByLabelText('Solaris (retired)');
+  expect(solaris).toBeChecked();
+  expect(screen.getByLabelText('FreeBSD (unavailable)')).toBeChecked();
+  const more = within(screen.getByText('More fields').closest('details')!);
+  expect(more.getByLabelText('Target date')).toBeInTheDocument();
+  expect(more.queryByLabelText('Urgency')).not.toBeInTheDocument();
+  expect(more.queryByRole('listbox', { name: 'Platforms' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('Save issue'));
+  await waitFor(() => expect(updateIssue).toHaveBeenCalled());
+  const patch = updateIssue.mock.calls[0]![0].patch!;
+  expect(patch.tenantTypeChange).toEqual({ case: 'tenantTypeId', value: 'legacy' });
+  expect(patch.tenantFields).toEqual({});
+  expect(patch.clearTenantFields).toEqual([]);
+  await userEvent.click(solaris);
+  expect(screen.queryByLabelText('Solaris (retired)')).not.toBeInTheDocument();
 });

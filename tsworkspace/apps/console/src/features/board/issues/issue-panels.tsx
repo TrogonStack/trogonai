@@ -14,6 +14,28 @@ import { issueKeys, useRelationshipsQuery, useSuggestionsQuery } from './queries
 
 type Open = (boardId: string, issueId: string) => void;
 
+/** The Console permalink of an issue, so a hierarchy link can be copied or opened in a new tab. */
+export function issueHref(boardId: string, issueId: string): string {
+  return `/boards/${encodeURIComponent(boardId)}/issues/${encodeURIComponent(issueId)}`;
+}
+
+function IssueLink({ target, onOpenIssue }: { target: board.HierarchyIssue; onOpenIssue: Open }) {
+  return (
+    <a
+      href={issueHref(target.boardId, target.issueId)}
+      className="text-left hover:underline"
+      onClick={(event) => {
+        // Modified and non-primary clicks keep the browser's own new tab or window behavior.
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onOpenIssue(target.boardId, target.issueId);
+      }}
+    >
+      #{String(target.number)} {target.title}
+    </a>
+  );
+}
+
 function ChildRow({
   child,
   hideClosed,
@@ -46,13 +68,7 @@ function ChildRow({
         >
           {expanded ? 'Collapse' : 'Expand'}
         </Button>
-        <button
-          type="button"
-          className="text-left hover:underline"
-          onClick={() => onOpenIssue(child.boardId, child.issueId)}
-        >
-          #{String(child.number)} {child.title}
-        </button>
+        <IssueLink target={child} onOpenIssue={onOpenIssue} />
         {child.closed ? <Badge variant="secondary">Closed</Badge> : null}
       </div>
       {expanded ? (
@@ -106,10 +122,7 @@ export function HierarchySection({
       <h2 className="text-sm font-semibold">Hierarchy</h2>
       {parent ? (
         <p className="text-[13px]">
-          Parent:{' '}
-          <button type="button" className="hover:underline" onClick={() => onOpenIssue(parent.boardId, parent.issueId)}>
-            #{String(parent.number)} {parent.title}
-          </button>
+          Parent: <IssueLink target={parent} onOpenIssue={onOpenIssue} />
         </p>
       ) : null}
       {children.length > 0 ? (
@@ -229,7 +242,13 @@ export function SuggestionsSection({ boardId, issue }: { boardId: string; issue:
     if (changesIssue) void queryClient.invalidateQueries({ queryKey: issueKeys.all(boardId) });
   };
   const argument = kind === 'closeIssue' ? reason : value.trim();
-  const ready = kind === 'closeIssue' || (argument !== '' && (kind !== 'addField' || fieldName.trim() !== ''));
+  // A typed field value must read as its type, so a date is YYYY-MM-DD and a number is finite.
+  const typed =
+    kind !== 'addField' ||
+    (fieldType === 'date'
+      ? /^\d{4}-\d{2}-\d{2}$/.test(argument)
+      : fieldType !== 'number' || Number.isFinite(Number(argument)));
+  const ready = kind === 'closeIssue' || (argument !== '' && typed && (kind !== 'addField' || fieldName.trim() !== ''));
   const propose = useMutation({
     mutationFn: () => {
       const request = {
