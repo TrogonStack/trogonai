@@ -140,7 +140,10 @@ impl DockerWorkerProvider {
             // The collector may still be draining buffered family frames from the dead supervisor's
             // stream: take the final snapshot only once the stream has ended, so a member reported in
             // those last frames is never missed. An incomplete stream keeps the cancellation pending.
-            if !self.wait_collector_finished(execution_id, &owner.lease_id).await {
+            if !self
+                .wait_collector_finished(execution_id, &owner.lease_id, controller)
+                .await
+            {
                 return DestroyedCustody::Intact;
             }
             let (latest, capped) = controller.family_report();
@@ -184,30 +187,37 @@ impl DockerWorkerProvider {
         DestroyedCustody::Intact
     }
 
-    /// Waits until the launch's collector has finished consuming the supervisor stream, so the family report
-    /// it feeds the controller is final. An execution that never finishes draining is not proven.
-    async fn wait_collector_finished(&self, execution_id: &ExecutionId, lease_id: &LeaseId) -> bool {
+    /// Waits until the launch's collector has finished consuming the supervisor stream, and accepts the
+    /// family report as final only when the collector recorded a clean, frame-aligned end of stream. A
+    /// collector whose task ends on a stream error or inside a partial frame ends just the same, but its
+    /// report may have missed frames, so absence stays unproven.
+    async fn wait_collector_finished(
+        &self,
+        execution_id: &ExecutionId,
+        lease_id: &LeaseId,
+        controller: &Controller,
+    ) -> bool {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            {
-                let executions = self.executions.lock().await;
-                match executions.get(execution_id) {
-                    Some(ExecutionState::Completed { lease_id: owner, .. }) if owner == lease_id => return true,
-                    Some(ExecutionState::Running {
-                        lease_id: owner, task, ..
-                    }) if owner == lease_id => {
-                        if task.as_ref().is_some_and(|task| task.is_finished()) {
-                            return true;
-                        }
-                    }
-                    _ => return false,
-                }
-            }
-            if tokio::time::Instant::now() >= deadline {
+        let draining = {
+            let executions = self.executions.lock().await;
+            let Some(state) = executions.get(execution_id) else {
+                return false;
+            };
+            if state.lease_id() != lease_id {
                 return false;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            match state {
+                // The collector already recorded its outcome: it has finished reading the stream.
+                ExecutionState::Completed { .. } => None,
+                ExecutionState::Running { task, .. } => Some(task.clone()),
+            }
+        };
+        if let Some(Some(task)) = draining
+            && tokio::time::timeout_at(deadline, task.join()).await.is_err()
+        {
+            return false;
         }
+        controller.stream_ended_cleanly()
     }
 
     /// Writes the canceled settlement for a launch whose family was proven absent. A concurrent custody change

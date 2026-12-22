@@ -65,6 +65,10 @@ struct State {
     /// A destroyed-custody takeover already proved this launch's family absent; only settling the custody
     /// record remained, so a later retry finishes the settlement without re-proving what the kill consumed.
     family_proven_absent: bool,
+    /// The collector consumed the supervisor stream to a clean, frame-aligned end. Recorded separately from
+    /// the collector's outcome: a stream that ends cleanly without the supervisor's terminal absence still
+    /// proves every family frame it wrote was read, while a stream error or a partial frame proves nothing.
+    stream_ended_cleanly: bool,
 }
 
 struct Outgoing {
@@ -266,6 +270,12 @@ impl Controller {
 
     pub fn family_proven_absent(&self) -> bool {
         self.state.borrow().family_proven_absent
+    }
+
+    /// Whether the collector consumed the supervisor stream to a clean, frame-aligned end, so the family
+    /// report it fed this controller is final.
+    pub fn stream_ended_cleanly(&self) -> bool {
+        self.state.borrow().stream_ended_cleanly
     }
 
     fn fail(&self) {
@@ -734,6 +744,7 @@ async fn collect_owned(
         }
     }
     ensure!(frame.is_empty(), "native supervisor stream ended within a frame");
+    controller.state.send_modify(|state| state.stream_ended_cleanly = true);
     ensure!(
         !terminal_status_expected,
         "native supervisor omitted its correlated absent status"
