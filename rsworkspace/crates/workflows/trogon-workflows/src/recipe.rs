@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::activation::On;
 
+mod bindings;
 mod compiler;
+mod validation;
+pub(crate) use bindings::Bindings;
+pub use validation::validate;
 #[cfg(test)]
 mod tests;
 
@@ -58,7 +62,7 @@ pub struct Step {
     pub effort_level: Option<String>,
     #[serde(default = "capture_by_default")]
     pub capture_output: bool,
-    #[serde(default, deserialize_with = "unique_map")]
+    #[serde(default, deserialize_with = "crate::mapping::unique_map")]
     pub artifacts: BTreeMap<String, String>,
 }
 
@@ -84,34 +88,6 @@ pub enum OnMaxIterations {
 /// file, confined to the directory containing the root recipe.
 pub fn load(path: &Path) -> Result<Recipe> {
     let recipe = compiler::compile(path)?;
-    crate::runtime::validate(&recipe)?;
+    validate(&recipe)?;
     Ok(recipe)
-}
-
-pub(crate) fn unique_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    V: Deserialize<'de>,
-{
-    struct Entries<V>(std::marker::PhantomData<V>);
-
-    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Entries<V> {
-        type Value = BTreeMap<String, V>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a mapping with unique keys")
-        }
-
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut entries = BTreeMap::new();
-            while let Some((key, value)) = map.next_entry()? {
-                if entries.insert(key, value).is_some() {
-                    return Err(serde::de::Error::custom("duplicate mapping key"));
-                }
-            }
-            Ok(entries)
-        }
-    }
-
-    deserializer.deserialize_map(Entries(std::marker::PhantomData))
 }

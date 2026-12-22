@@ -1,4 +1,7 @@
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
@@ -18,7 +21,25 @@ pub enum QueueDecision {
     Completed,
 }
 
-pub struct Journal(Mutex<Connection>);
+pub struct Journal {
+    db: Mutex<Connection>,
+    path: PathBuf,
+}
+
+pub enum DispatchError {
+    NotStarted(anyhow::Error),
+    Uncertain(anyhow::Error),
+}
+
+pub trait Dispatch: Sync {
+    fn dispatch(&self, request: &Request, stdout: File) -> Result<String, DispatchError>;
+}
+
+impl<T: Runner> Dispatch for T {
+    fn dispatch(&self, request: &Request, _: File) -> Result<String, DispatchError> {
+        self.run(request).map_err(DispatchError::Uncertain)
+    }
+}
 
 #[derive(Serialize)]
 pub struct Outcome {
@@ -53,7 +74,6 @@ impl Journal {
         ensure!(path.is_absolute(), "use an absolute journal path");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
             std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -72,13 +92,21 @@ impl Journal {
                 run TEXT PRIMARY KEY REFERENCES runs(id), inputs TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS steps(
                 run TEXT REFERENCES runs(id), occurrence TEXT NOT NULL,
-                request TEXT NOT NULL, output TEXT, PRIMARY KEY(run, occurrence));",
+                request TEXT NOT NULL, output TEXT, PRIMARY KEY(run, occurrence));
+             CREATE TABLE IF NOT EXISTS attempts(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT REFERENCES runs(id),
+                occurrence TEXT NOT NULL, release_reason TEXT);
+             CREATE UNIQUE INDEX IF NOT EXISTS active_attempt
+                ON attempts(run, occurrence) WHERE release_reason IS NULL;",
         )?;
-        Ok(Self(Mutex::new(db)))
+        Ok(Self {
+            db: Mutex::new(db),
+            path: path.to_owned(),
+        })
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
-        self.0.lock().map_err(|_| anyhow::anyhow!("journal lock poisoned"))
+        self.db.lock().map_err(|_| anyhow::anyhow!("journal lock poisoned"))
     }
 
     pub fn queue_if_needed(&self, recipe: &Recipe, event: &Event, host_revision: &str) -> Result<QueueDecision> {
@@ -152,7 +180,7 @@ impl Journal {
         recipe: &Recipe,
         start: Start<'_>,
         host_revision: &str,
-        runner: &dyn Runner,
+        runner: &dyn Dispatch,
         connector: &dyn Connector,
     ) -> Result<Option<Outcome>> {
         let (source, delivery, fingerprint) = match &start {
@@ -243,6 +271,30 @@ impl Journal {
             .query_row("SELECT output FROM runs WHERE id=?1", [run_id], |r| r.get(0))?)
     }
 
+    fn result_path(&self, attempt: i64) -> PathBuf {
+        let mut path = self.path.as_os_str().to_owned();
+        path.push(format!(".{attempt}.stdout"));
+        path.into()
+    }
+
+    pub fn release(&self, run_id: &str, occurrence: &str, attempt: i64, evidence: &str) -> Result<()> {
+        ensure!(!evidence.trim().is_empty(), "missing evidence of non-dispatch");
+        let mut connection = self.lock()?;
+        let db = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = db.execute(
+            "UPDATE attempts SET release_reason=?4 WHERE run=?1 AND occurrence=?2 AND id=?3 AND release_reason IS NULL",
+            params![run_id, occurrence, attempt, evidence],
+        )?;
+        ensure!(changed == 1, "attempt does not match");
+        let changed = db.execute(
+            "DELETE FROM steps WHERE run=?1 AND occurrence=?2 AND output IS NULL",
+            params![run_id, occurrence],
+        )?;
+        ensure!(changed == 1, "no unresolved occurrence");
+        db.commit()?;
+        Ok(())
+    }
+
     pub fn reconcile(&self, run_id: &str, occurrence: &str, output: &str) -> Result<()> {
         let changed = self.lock()?.execute(
             "UPDATE steps SET output=?1 WHERE run=?2 AND occurrence=?3 AND output IS NULL",
@@ -256,14 +308,15 @@ impl Journal {
 struct Steps<'a> {
     journal: &'a Journal,
     run_id: &'a str,
-    runner: &'a dyn Runner,
+    runner: &'a dyn Dispatch,
 }
 
 impl Runner for Steps<'_> {
     fn run(&self, request: &Request) -> Result<String> {
         let fingerprint = digest(request)?;
-        {
-            let db = self.journal.lock()?;
+        let attempt = {
+            let mut connection = self.journal.lock()?;
+            let db = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let claimed = db.execute(
                 "INSERT INTO steps VALUES (?1,?2,?3,NULL) ON CONFLICT(run,occurrence) DO NOTHING",
                 params![self.run_id, request.key, fingerprint],
@@ -276,17 +329,55 @@ impl Runner for Steps<'_> {
                         |r| r.get(0),
                     )
                     .optional()?;
-                return saved
-                    .context("step request changed")?
-                    .with_context(|| format!("{} is running or requires reconciliation", request.key));
+                if let Some(output) = saved.context("step request changed")? {
+                    return Ok(output);
+                }
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO attempts(run,occurrence) VALUES (?1,?2)",
+                params![self.run_id, request.key],
+            )?;
+            let attempt: i64 = db.query_row(
+                "SELECT id FROM attempts WHERE run=?1 AND occurrence=?2 AND release_reason IS NULL",
+                params![self.run_id, request.key],
+                |r| r.get(0),
+            )?;
+            db.commit()?;
+            ensure!(
+                claimed == 1,
+                "{} attempt {attempt} is running or requires reconciliation",
+                request.key
+            );
+            attempt
+        };
+        let path = self.journal.result_path(attempt);
+        let mut options = OpenOptions::new();
+        options.create_new(true).read(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let stdout = match options.open(&path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.journal
+                    .release(self.run_id, &request.key, attempt, "result file unavailable")?;
+                return Err(error).context("create private result file");
+            }
+        };
+        match self.runner.dispatch(request, stdout) {
+            Ok(output) => {
+                self.journal.reconcile(self.run_id, &request.key, &output)?;
+                let _ = std::fs::remove_file(path);
+                Ok(output)
+            }
+            Err(DispatchError::NotStarted(error)) => {
+                self.journal
+                    .release(self.run_id, &request.key, attempt, "agent did not start")?;
+                let _ = std::fs::remove_file(path);
+                Err(error).with_context(|| format!("{} did not start, retry the delivery", request.key))
+            }
+            Err(DispatchError::Uncertain(error)) => {
+                Err(error).with_context(|| format!("{} attempt {attempt} requires reconciliation", request.key))
             }
         }
-        // Never repeat a call whose external outcome is unknown after a crash.
-        let output = self
-            .runner
-            .run(request)
-            .with_context(|| format!("{} requires reconciliation", request.key))?;
-        self.journal.reconcile(self.run_id, &request.key, &output)?;
-        Ok(output)
     }
 }

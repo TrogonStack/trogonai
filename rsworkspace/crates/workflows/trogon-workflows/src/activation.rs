@@ -66,11 +66,11 @@ impl Connector for Envelope {
 #[serde(deny_unknown_fields)]
 pub struct On {
     source: String,
-    #[serde(default, deserialize_with = "crate::recipe::unique_map")]
+    #[serde(default, deserialize_with = "crate::mapping::unique_map")]
     filters: BTreeMap<String, Value>,
-    #[serde(default, deserialize_with = "crate::recipe::unique_map")]
+    #[serde(default, deserialize_with = "crate::mapping::unique_map")]
     inputs: BTreeMap<String, String>,
-    #[serde(default, deserialize_with = "crate::recipe::unique_map")]
+    #[serde(default, deserialize_with = "crate::mapping::unique_map")]
     context: BTreeMap<String, String>,
 }
 

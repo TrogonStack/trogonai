@@ -4,18 +4,30 @@ use async_nats::jetstream::{
     consumer::{AckPolicy, PullConsumer},
 };
 use futures_util::StreamExt;
+use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, HEADER_CLAIM_CHECK, NatsObjectStore, is_claim};
 
 use crate::activation::{Connector, Event};
 
+pub struct Subscription<'a> {
+    pub stream: &'a str,
+    pub consumer: &'a str,
+    pub subject: &'a str,
+    pub claim_bucket: Option<ClaimBucket>,
+}
+
 pub async fn consume(
     js: &jetstream::Context,
-    stream: &str,
-    consumer: &str,
-    subject: &str,
+    subscription: Subscription<'_>,
     connector: &dyn Connector,
     mut handle: impl FnMut(Event) -> Result<()>,
     once: bool,
 ) -> Result<()> {
+    let Subscription {
+        stream,
+        consumer,
+        subject,
+        claim_bucket,
+    } = subscription;
     ensure!(
         !subject.trim().is_empty() && !subject.contains(['*', '>']),
         "expected one exact event subject"
@@ -34,6 +46,12 @@ pub async fn consume(
             && config.filter_subjects.is_empty(),
         "expected a dedicated durable pull consumer with explicit acknowledgments and one exact filter"
     );
+    let resolver = match claim_bucket {
+        Some(bucket) => Some(ClaimResolver::new(
+            NatsObjectStore::bind_claim_bucket(js, bucket).await?,
+        )),
+        None => None,
+    };
     let mut messages = subscription.stream().max_messages_per_batch(1).messages().await?;
     while let Some(item) = messages.next().await {
         let message = item?;
@@ -45,7 +63,13 @@ pub async fn consume(
             ids.next().is_none() && !id.trim().is_empty() && id != "unknown",
             "invalid message ID"
         );
-        if let Some(event) = connector.decode(id, headers, &message.payload)? {
+        let mut body = message.payload.clone();
+        if headers.get(HEADER_CLAIM_CHECK).is_some() {
+            ensure!(is_claim(headers) && message.payload.is_empty(), "invalid claim check");
+            let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
+            body = resolver.resolve(Some(headers), body).await?;
+        }
+        if let Some(event) = connector.decode(id, headers, &body)? {
             ensure!(event.id == id, "connector changed the delivery ID");
             handle(event)?;
         }

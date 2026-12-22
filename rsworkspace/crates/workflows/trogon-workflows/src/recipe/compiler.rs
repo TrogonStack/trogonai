@@ -8,9 +8,7 @@ use serde::Deserialize;
 
 use super::{JoinPolicy, Node, On, OnMaxIterations, Recipe, Step};
 
-const MAX_BYTES: u64 = 1024 * 1024;
-const MAX_DEPTH: usize = 8;
-const MAX_STEPS: usize = 50;
+use crate::constants::{MAX_BYTES, MAX_DEPTH, MAX_STEPS};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -19,7 +17,7 @@ struct Source {
     #[serde(rename = "description")]
     _description: Option<String>,
     on: Option<On>,
-    #[serde(default, deserialize_with = "super::unique_map")]
+    #[serde(default, deserialize_with = "crate::mapping::unique_map")]
     inputs: BTreeMap<String, String>,
     model_id: Option<String>,
     effort_level: Option<String>,
@@ -89,7 +87,7 @@ pub(super) fn compile(path: &Path) -> Result<Recipe> {
             path.parent().context("recipe requires a directory")?,
             cap_std::ambient_authority(),
         )?,
-        remaining_bytes: MAX_BYTES,
+        remaining_bytes: MAX_BYTES as u64,
         ids: BTreeSet::new(),
         inputs: BTreeMap::new(),
         step_count: 0,

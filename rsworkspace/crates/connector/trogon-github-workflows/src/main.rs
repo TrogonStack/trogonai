@@ -9,13 +9,15 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, ensure};
 use async_nats::HeaderMap;
 use clap::Parser;
-use serde_json::{Value, json};
+use serde_json::Value;
 use trogon_workflows::activation::{Approval, Connector, Event};
 use trogon_workflows::cli::Cli;
 
 use api::{GitHubApi, Transport};
 
-const SOURCE: &str = "github.pull_request";
+use constants::SOURCE;
+
+mod constants;
 
 #[derive(Parser)]
 struct Options {
@@ -80,12 +82,12 @@ fn positive(value: &Value) -> Result<NonZeroU64> {
 
 impl<T: Transport> Connector for GitHub<T> {
     fn identity(&self) -> Value {
-        json!({
-            "source": SOURCE,
-            "repository": self.repository,
-            "repository_id": self.repository_id,
-            "allow_fork_approval": self.allow_fork_approval,
-        })
+        Value::Object(serde_json::Map::from_iter([
+            ("source".into(), SOURCE.into()),
+            ("repository".into(), self.repository.clone().into()),
+            ("repository_id".into(), self.repository_id.get().into()),
+            ("allow_fork_approval".into(), self.allow_fork_approval.into()),
+        ]))
     }
 
     fn decode(&self, id: &str, headers: &HeaderMap, body: &[u8]) -> Result<Option<Event>> {
@@ -120,6 +122,9 @@ impl<T: Transport> Connector for GitHub<T> {
         commit(&base["sha"])?;
         let head = &pr["head"];
         let sha = commit(&head["sha"])?;
+        if matches!(head.get("repo"), Some(Value::Null)) {
+            return Ok(None);
+        }
         let approval = if positive(&head["repo"]["id"])? != self.repository_id {
             if !self.allow_fork_approval {
                 return Ok(None);

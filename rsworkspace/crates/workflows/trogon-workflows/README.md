@@ -68,12 +68,20 @@ trogon-workflows listen summary.workflow.yaml --agents "$state/agents.json" \
   --subject verified.tracker.events
 ```
 
+If the publisher offloads large deliveries, add `--claim-bucket` with the
+publisher's existing object store bucket. Grant the listener read access and
+restrict writes to trusted publishers. The listener resolves claims before
+decoding. A missing configuration, bucket mismatch or retrieval error leaves
+the delivery unacknowledged.
+
 Publish the JSON envelope from the example with `Nats-Msg-Id` equal to its
 `id`. A delivery matches by exact source and scalar filters on dotted payload
 paths. A list permits any listed value. Map payload paths under `on.inputs`.
 Adapter-specific values go under `on.context`. The default envelope reader
 does not supply external context. The combined mappings must cover exactly
 the declared inputs.
+
+## Approve a delivery
 
 To require approval, add an envelope field such as
 `"approval":{"subject":"Quarterly report","revision":"v2"}`.
@@ -95,14 +103,36 @@ or host configuration fails. Saved inputs let a restart skip external context
 retrieval. Completed steps replay without calling an agent again.
 
 The listener exits on malformed input or execution failure and leaves the
-delivery unacknowledged. Correct the cause and restart. If a reserved call
-has no recorded result, stop the worker and independently confirm its outcome
-before supplying the exact result on stdin. Repeat the original request or
-restart the listener after reconciliation.
+delivery unacknowledged. A confirmed failure to start the agent releases the
+reservation. Correct the cause and retry the same delivery.
+
+If the outcome is uncertain, stop the worker and check for a surviving agent
+process before reconciling. The error identifies the run, occurrence and
+attempt number. The agent writes directly to a private file named after the
+journal with the suffix `.<attempt>.stdout`. The worker removes this file
+after it records a successful result. Protect remaining files like the journal
+and remove them after recovery. Use a filesystem quota if necessary. The
+worker accepts up to 1 MiB per result after the agent exits.
+
+A file may contain partial output. Independently verify that the call succeeded
+and the file contains its complete result before supplying it on stdin.
 
 ```sh
-trogon-workflows reconcile --journal "$state/runs.sqlite" "$run_id" /summarize < confirmed-result.txt
+trogon-workflows reconcile --journal "$state/runs.sqlite" "$run_id" /summarize \
+  < "$state/runs.sqlite.$attempt.stdout"
 ```
+
+If independent evidence establishes that the agent never started, release
+that specific attempt instead. The journal records your evidence. An empty
+or missing output file alone cannot establish this.
+
+```sh
+trogon-workflows reconcile --journal "$state/runs.sqlite" "$run_id" /summarize \
+  --not-started "$attempt" --evidence "$verified_reason"
+```
+
+Repeat the original request or restart the listener after reconciliation.
+Leave the reservation in place if you cannot verify the outcome.
 
 ## Supported recipe syntax
 

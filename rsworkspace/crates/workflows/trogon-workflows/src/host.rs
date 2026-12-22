@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{Read, Seek, Write};
 use std::process::{Command, Stdio};
 
+use crate::journal::{Dispatch, DispatchError};
 use crate::recipe::Node;
-use crate::runtime::{Request, Runner};
+use crate::runtime::Request;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -46,9 +48,15 @@ impl Host {
     }
 }
 
-impl Runner for Host {
-    fn run(&self, request: &Request) -> Result<String> {
-        let (profile, model) = self.select(&request.agent, request.model.as_deref())?;
+impl Dispatch for Host {
+    fn dispatch(&self, request: &Request, stdout: File) -> Result<String, DispatchError> {
+        let (profile, model) = self
+            .select(&request.agent, request.model.as_deref())
+            .map_err(DispatchError::NotStarted)?;
+        let sink = stdout
+            .try_clone()
+            .context("clone result file")
+            .map_err(DispatchError::NotStarted)?;
         let mut cmd = Command::new("trogonai-agent");
         cmd.args([
             "ask",
@@ -66,30 +74,31 @@ impl Runner for Host {
         if let Some(effort) = &request.effort {
             cmd.args(["--effort", effort]);
         }
-        let mut child = cmd
+        let child = cmd
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(sink)
             .stderr(Stdio::null())
             .spawn()
-            .context("start trogonai-agent ask")?;
-        let mut stdin = child.stdin.take().context("missing prompt pipe")?;
-        let stdout = child.stdout.take().context("missing result pipe")?;
-        let mut bytes = Vec::new();
-        let result = std::thread::scope(|scope| -> Result<()> {
-            let writer = scope.spawn(move || stdin.write_all(request.prompt.as_bytes()));
-            stdout.take(1_048_577).read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= 1_048_576, "agent result exceeds 1 MiB");
-            writer
-                .join()
-                .map_err(|_| anyhow::anyhow!("prompt writer interrupted"))??;
-            Ok(())
-        });
-        if result.is_err() {
-            let _ = child.kill();
-        }
-        let status = child.wait()?;
-        result?;
-        ensure!(status.success(), "agent exited with {status}");
-        Ok(String::from_utf8(bytes)?)
+            .context("start trogonai-agent ask")
+            .map_err(DispatchError::NotStarted)?;
+        collect(child, request, stdout).map_err(DispatchError::Uncertain)
     }
+}
+
+fn collect(mut child: std::process::Child, request: &Request, mut stdout: File) -> Result<String> {
+    let mut stdin = child.stdin.take().context("missing prompt pipe")?;
+    let sent = stdin.write_all(request.prompt.as_bytes());
+    drop(stdin);
+    if sent.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    sent?;
+    ensure!(status.success(), "agent exited with {status}");
+    stdout.sync_all()?;
+    stdout.rewind()?;
+    let mut bytes = Vec::new();
+    stdout.take(1_048_577).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 1_048_576, "agent result exceeds 1 MiB");
+    Ok(String::from_utf8(bytes)?)
 }

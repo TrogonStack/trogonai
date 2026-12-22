@@ -3,6 +3,7 @@
 The [review recipe](recipes/review.workflow.yaml) imports a JSON analysis
 step and drafts a private review. The connector checks the repository name,
 numeric ID and base repository. It ignores forks unless you enable approval.
+It skips deliveries with a null head repository, even when fork approval is enabled.
 It requests the diff from the GitHub compare API using the exact base and
 head commits. No local checkout is required.
 
@@ -30,15 +31,18 @@ The token is never a workflow input.
 Use a [dedicated JetStream consumer](../../workflows/trogon-workflows/README.md#listen-to-events)
 of verified GitHub deliveries. Set the repository name, numeric ID and
 consumer details for your installation. Only the verifying gateway should
-publish here. Each message needs its original JSON webhook body,
-`X-GitHub-Event` set to `pull_request`, and a stable `Nats-Msg-Id`.
+publish here. Each message needs `X-GitHub-Event` set to `pull_request` and a
+stable `Nats-Msg-Id`. For `trogon-gateway`, set `--claim-bucket` to the gateway's
+object store bucket and grant the listener read access. The listener reads
+small webhooks inline and retrieves larger ones from that bucket. Omit the
+option only when the publisher always sends the original JSON body inline.
 
 ```sh
 trogon-github-workflows --repository example/demo --repository-id 42 \
   --token-file "$token_file" --allow-fork-approval \
   listen "$recipes/review.workflow.yaml" --agents "$state/agents.json" \
   --journal "$state/reviews.sqlite" --stream GITHUB --consumer reviews \
-  --subject github-example.pull_request
+  --subject github-example.pull_request --claim-bucket trogon-claims
 ```
 
 The recipe maps the title from the webhook and requests `diff` under
@@ -60,7 +64,7 @@ trogon-github-workflows --repository example/demo --repository-id 42 \
 ```
 
 For one already verified delivery use `event` in place of `listen`, replace the
-stream, consumer and subject options with `--id "$delivery_id"` and pipe the
+stream, consumer, subject and claim bucket options with `--id "$delivery_id"` and pipe the
 original PR webhook body to stdin. This path relies on caller authentication.
 Pre-refactor recipes used a provider-specific event block. Replace it with
 the example's source, filters, inputs and context. Finish any pending runs

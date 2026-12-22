@@ -1,8 +1,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
+use async_nats::jetstream::{consumer::pull, stream::Config};
 use serde_json::json;
 use tempfile::tempdir;
+use trogon_nats::jetstream::{
+    ClaimBucket, ClaimCheckPublisher, ClaimRetention, MaxPayload, NatsJetStreamClient, NatsObjectStore,
+};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_workflows::{
     activation::{Approval, Connector, Envelope, Event},
@@ -115,7 +119,15 @@ fn lost_response_requires_evidence_and_never_dispatches_twice() -> Result<()> {
 
 #[tokio::test]
 async fn normalized_delivery_starts_one_run_and_is_acknowledged() -> Result<()> {
-    use async_nats::jetstream::{consumer::pull, stream::Config};
+    check_delivery(None).await
+}
+
+#[tokio::test]
+async fn claim_check_is_resolved_before_decode_and_acknowledgment() -> Result<()> {
+    check_delivery(Some(ClaimBucket::new("workflow-claims")?)).await
+}
+
+async fn check_delivery(claim_bucket: Option<ClaimBucket>) -> Result<()> {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let subject = "verified.tracker.events";
@@ -136,9 +148,22 @@ async fn normalized_delivery_starts_one_run_and_is_acknowledged() -> Result<()> 
     let event = delivery();
     let mut headers = async_nats::HeaderMap::new();
     headers.insert(async_nats::header::NATS_MESSAGE_ID, event.id.as_str());
-    js.publish_with_headers(subject, headers, serde_json::to_vec(&event)?.into())
-        .await?
-        .await?;
+    let body = serde_json::to_vec(&event)?.into();
+    if let Some(bucket) = &claim_bucket {
+        let binding =
+            NatsObjectStore::provision_claim_bucket(&js, bucket.clone(), ClaimRetention::EventSourced).await?;
+        let publisher = ClaimCheckPublisher::new(
+            NatsJetStreamClient::new(js.clone()),
+            binding,
+            MaxPayload::from_server_limit(1),
+        );
+        let result = publisher
+            .publish_event(subject.into(), headers, body, std::time::Duration::from_secs(5))
+            .await;
+        ensure!(result.is_ok(), "claim publication failed");
+    } else {
+        js.publish_with_headers(subject, headers, body).await?.await?;
+    }
     let dir = tempdir()?;
     let file = dir.path().join("review.yml");
     std::fs::write(&file, RECIPE)?;
@@ -154,7 +179,18 @@ async fn normalized_delivery_starts_one_run_and_is_acknowledged() -> Result<()> 
     };
     tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        stream::consume(&js, "TRACKER", "reviews", subject, &Envelope, handle, true),
+        stream::consume(
+            &js,
+            stream::Subscription {
+                stream: "TRACKER",
+                consumer: "reviews",
+                subject,
+                claim_bucket,
+            },
+            &Envelope,
+            handle,
+            true,
+        ),
     )
     .await??;
     assert_eq!(consumer.info().await?.num_ack_pending, 0);
@@ -245,5 +281,41 @@ fn approval_and_replay_precede_context_resolution() -> Result<()> {
     ));
     assert_eq!(connector.0.load(Ordering::SeqCst), 1);
     assert_eq!(agent.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[test]
+fn releasing_an_unstarted_reservation_requires_matching_attempt_and_evidence() -> Result<()> {
+    let dir = tempdir()?;
+    let file = dir.path().join("review.yaml");
+    std::fs::write(&file, RECIPE)?;
+    let recipe = recipe::load(&file)?;
+    let journal = Journal::open(&dir.path().join("runs"))?;
+    let event = delivery();
+    let agent = Agent {
+        interrupt: true,
+        ..Default::default()
+    };
+    let interrupted = || {
+        journal
+            .start(&recipe, start(&event), "v1", &agent, &Envelope)
+            .err()
+            .context("expected interruption")
+    };
+    let message = interrupted()?.to_string();
+    let id = message.split_whitespace().nth(1).context("run id")?;
+    let evidence = "verified no agent process launched";
+    assert!(journal.release(id, "/review", 1, evidence).is_err());
+    assert!(journal.release(id, "/draft", 2, " ").is_err());
+    journal.release(id, "/draft", 2, evidence)?;
+    interrupted()?;
+    assert!(journal.release(id, "/draft", 2, evidence).is_err());
+    interrupted()?;
+    assert_eq!(agent.calls.load(Ordering::SeqCst), 3);
+    journal.reconcile(id, "/draft", "result")?;
+    let output = journal
+        .start(&recipe, start(&event), "v1", &agent, &Envelope)?
+        .context("expected run")?;
+    assert_eq!(output.output, "result");
     Ok(())
 }

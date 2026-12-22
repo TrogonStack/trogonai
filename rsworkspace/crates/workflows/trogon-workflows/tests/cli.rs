@@ -41,6 +41,12 @@ printf 'review complete'
         .arg("--journal")
         .arg(dir.path().join("runs"))
         .args(["--id", "review", "--inputs", r#"{"task":"--full-access {{task}}"}"#]);
+    let disabled = dir.path().join("disabled");
+    fs::rename(&bin, &disabled)?;
+    let failed = command.output()?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("start trogonai-agent ask"));
+    fs::rename(disabled, &bin)?;
     let result = command.output()?;
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let value: serde_json::Value = serde_json::from_slice(&result.stdout)?;
@@ -49,5 +55,41 @@ printf 'review complete'
     assert_eq!(command.output()?.stdout, result.stdout);
     fs::write(&agents, r#"{"editor":{"system":"Reviewer","model":"example/default"}}"#)?;
     assert!(!command.output()?.status.success());
+    Ok(())
+}
+
+#[test]
+fn failed_agent_keeps_stdout_for_reconciliation_without_repeating_dispatch() -> Result<()> {
+    let dir = tempdir()?;
+    let bin = dir.path().join("trogonai-agent");
+    fs::write(&bin, "#!/bin/sh\n/bin/cat >/dev/null\nprintf 'saved result'\nexit 1\n")?;
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700))?;
+    let agents = dir.path().join("profiles.json");
+    fs::write(&agents, r#"{"editor":{"system":"Reviewer","model":"example/default"}}"#)?;
+    let file = dir.path().join("recipe.json");
+    fs::write(
+        &file,
+        r#"{"name":"review","steps":[{"type":"step","id":"draft","agent":"editor","prompt":"review"}]}"#,
+    )?;
+    let journal = dir.path().join("runs");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-workflows"));
+    command
+        .env("PATH", dir.path())
+        .arg("run")
+        .arg(file)
+        .arg("--agents")
+        .arg(agents)
+        .arg("--journal")
+        .arg(&journal)
+        .args(["--id", "review"]);
+    let failed = command.output()?;
+    let error = String::from_utf8(failed.stderr)?;
+    assert!(error.contains("/draft attempt 1 requires reconciliation"), "{error}");
+    let saved = dir.path().join("runs.1.stdout");
+    assert_eq!(fs::read_to_string(&saved)?, "saved result");
+    assert_eq!(fs::metadata(&saved)?.permissions().mode() & 0o077, 0);
+    fs::remove_file(bin)?;
+    let retry = command.output()?;
+    assert!(String::from_utf8_lossy(&retry.stderr).contains("/draft attempt 1 is running or requires reconciliation"));
     Ok(())
 }

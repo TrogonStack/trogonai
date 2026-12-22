@@ -1,5 +1,7 @@
 use std::fs::File;
 use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -34,7 +36,6 @@ impl GitHubApi {
         ensure!(metadata.is_file(), "expected a regular token file");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             ensure!(metadata.permissions().mode() & 0o077 == 0, "token file must be private");
         }
         let mut bytes = Vec::from(b"Bearer ".as_slice());

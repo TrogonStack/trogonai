@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
-use std::{fs, io::Read};
+use std::{
+    fs,
+    io::{Read, Write},
+};
 
 use crate::activation::{Connector, Event};
 use crate::host::Host;
@@ -9,7 +12,7 @@ use crate::{recipe, stream};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use serde_json::Value;
-use trogon_nats::{NatsConfig, connect};
+use trogon_nats::{NatsConfig, connect, jetstream::ClaimBucket};
 use trogon_std::env::SystemEnv;
 
 #[derive(Args)]
@@ -71,6 +74,9 @@ enum Action {
         consumer: String,
         #[arg(long)]
         subject: String,
+        /// Existing read-only bucket for verified deliveries that exceed the inline limit.
+        #[arg(long, value_parser = |name: &str| ClaimBucket::new(name))]
+        claim_bucket: Option<ClaimBucket>,
         #[arg(long)]
         once: bool,
     },
@@ -86,6 +92,12 @@ enum Action {
         journal: PathBuf,
         run_id: String,
         occurrence: String,
+        /// Release this exact attempt only after independently verifying the agent never started.
+        #[arg(long, requires = "evidence")]
+        not_started: Option<i64>,
+        /// Record why it is safe to release the reservation.
+        #[arg(long, requires = "not_started")]
+        evidence: Option<String>,
     },
 }
 
@@ -126,7 +138,7 @@ impl Worker<'_> {
         match self.journal.queue_if_needed(&self.recipe, &event, &self.revision)? {
             QueueDecision::Completed | QueueDecision::Ignore => Ok(()),
             QueueDecision::Pending { id, .. } => {
-                eprintln!("approval required for run {id}");
+                writeln!(std::io::stderr(), "approval required for run {id}")?;
                 Ok(())
             }
             QueueDecision::Dispatch => self.handle(
@@ -144,9 +156,9 @@ impl Worker<'_> {
             .journal
             .start(&self.recipe, start, &self.revision, &self.host, self.connector)?;
         if print_result {
-            println!("{}", serde_json::to_string(&outcome)?);
+            writeln!(std::io::stdout(), "{}", serde_json::to_string(&outcome)?)?;
         } else if let Some(outcome) = outcome {
-            println!("{}", outcome.run_id);
+            writeln!(std::io::stdout(), "{}", outcome.run_id)?;
         }
         Ok(())
     }
@@ -159,17 +171,25 @@ impl Cli {
                 recipe::load(&recipe)?;
             }
             Action::Output { journal, run_id } => {
-                println!(
+                writeln!(
+                    std::io::stdout(),
                     "{}",
                     Journal::open(&journal)?.output(&run_id)?.context("run incomplete")?
-                );
+                )?;
             }
             Action::Reconcile {
                 journal,
                 run_id,
                 occurrence,
+                not_started,
+                evidence,
             } => {
-                Journal::open(&journal)?.reconcile(&run_id, &occurrence, &read_stdin(1_048_576)?)?;
+                let journal = Journal::open(&journal)?;
+                if let Some(attempt) = not_started {
+                    journal.release(&run_id, &occurrence, attempt, &evidence.context("missing evidence")?)?;
+                } else {
+                    journal.reconcile(&run_id, &occurrence, &read_stdin(1_048_576)?)?;
+                }
             }
             Action::Run { execution, id, inputs } => {
                 execution.open(&connector)?.handle(
@@ -189,7 +209,11 @@ impl Cli {
                 }
             }
             Action::Approvals { journal } => {
-                println!("{}", serde_json::to_string(&Journal::open(&journal)?.approvals()?)?);
+                writeln!(
+                    std::io::stdout(),
+                    "{}",
+                    serde_json::to_string(&Journal::open(&journal)?.approvals()?)?
+                )?;
             }
             Action::Approve {
                 execution,
@@ -211,6 +235,7 @@ impl Cli {
                 stream,
                 consumer,
                 subject,
+                claim_bucket,
                 once,
             } => {
                 let worker = execution.open(&connector)?;
@@ -219,9 +244,12 @@ impl Cli {
                 let js = async_nats::jetstream::new(client);
                 stream::consume(
                     &js,
-                    &stream,
-                    &consumer,
-                    &subject,
+                    stream::Subscription {
+                        stream: &stream,
+                        consumer: &consumer,
+                        subject: &subject,
+                        claim_bucket,
+                    },
                     &connector,
                     |event| worker.deliver(event, false),
                     once,

@@ -1,10 +1,12 @@
+use serde_json::json;
 use ureq::Body;
 use ureq::http::{Request, Response, header};
 
 use super::*;
 
-const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+use self::constants::{BASE, HEAD};
+
+mod constants;
 
 struct FakeApi {
     status: u16,
@@ -119,6 +121,19 @@ fn forks_are_denied_or_require_approval_of_the_exact_revision() -> Result<()> {
         .context("missing approval")?;
     assert_eq!(approval.revision, HEAD);
     assert_eq!(approval.subject, "https://github.com/example/demo/pull/12");
+    Ok(())
+}
+
+#[test]
+fn skips_deleted_head_repositories_even_when_forks_are_allowed() -> Result<()> {
+    let mut client = connector()?;
+    let mut payload = delivery();
+    payload["pull_request"]["head"]["repo"] = Value::Null;
+    assert!(decode(&client, &payload)?.is_none());
+    client.allow_fork_approval = true;
+    assert!(decode(&client, &payload)?.is_none());
+    payload["pull_request"]["head"] = json!({"sha": HEAD});
+    assert!(decode(&client, &payload).is_err());
     Ok(())
 }
 
