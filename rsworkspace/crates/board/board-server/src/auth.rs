@@ -487,6 +487,12 @@ impl TenantAuthority {
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError> {
         let account = self.account.as_str();
+        if store.tenant_id() != account {
+            return Err(ConnectError::new(
+                ErrorCode::PermissionDenied,
+                "tenant parent does not match the Board store",
+            ));
+        }
         let (person, workload) = tokio::try_join!(
             self.check("board_tenant", account, "person", subject),
             self.check("board_tenant", account, "workload", subject)

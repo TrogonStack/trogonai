@@ -13,9 +13,10 @@ use trogon_decider_runtime::{
 };
 use trogonai_proto::board::handles::{HandleEventCase, HandleStateSnapshotPayloadError, state_v1, v1};
 
-/// The board and principal a handle is bound to.
+/// The tenant, board and principal a handle is bound to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandleOwner {
+    pub tenant_id: String,
     pub board: String,
     pub owner: Owner,
 }
@@ -140,6 +141,7 @@ impl Decider for ReleaseHandle {
 
 fn owner_to_handle_proto(holder: &HandleOwner) -> v1::HandleOwner {
     v1::HandleOwner {
+        tenant_id: holder.tenant_id.clone(),
         board: holder.board.clone(),
         owner: MessageField::some(owner_to_proto(&holder.owner)),
     }
@@ -148,6 +150,7 @@ fn owner_to_handle_proto(holder: &HandleOwner) -> v1::HandleOwner {
 fn owner_from_proto(holder: Option<&v1::HandleOwner>) -> Result<HandleOwner, HandleError> {
     let holder = holder.ok_or(HandleError::Invalid("handle owner"))?;
     Ok(HandleOwner {
+        tenant_id: holder.tenant_id.clone(),
         board: holder.board.clone(),
         owner: Owner::try_from(holder.owner.as_option().ok_or(HandleError::Invalid("handle owner"))?)?,
     })

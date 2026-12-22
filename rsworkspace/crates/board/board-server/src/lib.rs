@@ -118,7 +118,7 @@ impl Gateway {
             let invalid = || ConnectError::new(ErrorCode::Unauthenticated, "invalid or expired handle");
             let owner = store
                 .handles
-                .resolve(bearer, board_id)
+                .resolve(self.store.tenant_id(), bearer, board_id)
                 .await
                 .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "handle store unavailable"))?
                 .ok_or_else(invalid)?;
@@ -201,7 +201,7 @@ impl Gateway {
         let token = self
             .store
             .handles
-            .issue(board, owner)
+            .issue(self.store.tenant_id(), board, owner)
             .await
             .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "handle store unavailable"))?;
         Ok((token, expires_at))

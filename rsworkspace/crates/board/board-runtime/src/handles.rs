@@ -87,13 +87,14 @@ impl Handles {
     }
 
     /// Binds a new random handle to `owner` on `board` and returns the bearer token.
-    pub async fn issue(&self, board: &str, owner: Owner) -> Result<String> {
+    pub async fn issue(&self, tenant_id: &str, board: &str, owner: Owner) -> Result<String> {
         let mut random = [0u8; 32];
         getrandom::fill(&mut random).map_err(|_| anyhow!("credential entropy unavailable"))?;
         let token = format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(random));
         self.reserve(
             &handle_key(&token),
             HandleOwner {
+                tenant_id: tenant_id.into(),
                 board: board.into(),
                 owner,
             },
@@ -102,7 +103,7 @@ impl Handles {
         Ok(token)
     }
 
-    pub async fn resolve(&self, token: &str, board: &str) -> Result<Option<Owner>> {
+    pub async fn resolve(&self, tenant_id: &str, token: &str, board: &str) -> Result<Option<Owner>> {
         if token.len() != PREFIX.len() + 43 || !token.starts_with(PREFIX) {
             return Ok(None);
         }
@@ -111,7 +112,8 @@ impl Handles {
             return Ok(None);
         };
         let now = now()?;
-        Ok((holder.board == board
+        Ok((holder.tenant_id == tenant_id
+            && holder.board == board
             && holder.owner.delegated_cap.is_some()
             && holder.owner.delegated_until.is_some_and(|expiry| expiry > now))
         .then(|| holder.owner.clone()))

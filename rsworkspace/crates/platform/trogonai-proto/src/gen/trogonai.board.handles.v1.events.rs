@@ -500,15 +500,22 @@ pub const __HANDLE_RELEASED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::b
     from_json: ::buffa::type_registry::any_from_json::<HandleReleased>,
     is_wkt: false,
 };
-/// HandleOwner is the board and principal a handle is bound to.
+/// HandleOwner is the tenant, board and principal a handle is bound to.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct HandleOwner {
-    /// Field 1: `board`
+    /// Field 1: `tenant_id`
+    #[serde(
+        rename = "tenantId",
+        alias = "tenant_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub tenant_id: ::buffa::alloc::string::String,
+    /// Field 2: `board`
     #[serde(rename = "board", with = "::buffa::json_helpers::proto_string")]
     pub board: ::buffa::alloc::string::String,
-    /// Field 2: `owner`
+    /// Field 3: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
         super::super::board::v1::Owner,
@@ -518,6 +525,7 @@ pub struct HandleOwner {
 impl ::core::fmt::Debug for HandleOwner {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("HandleOwner")
+            .field("tenant_id", &self.tenant_id)
             .field("board", &self.board)
             .field("owner", &self.owner)
             .finish()
@@ -550,6 +558,7 @@ impl ::buffa::Message for HandleOwner {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.tenant_id) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.board) as u64;
         if self.owner.is_set() {
             let __slot = __cache.reserve();
@@ -568,10 +577,11 @@ impl ::buffa::Message for HandleOwner {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.board, buf);
+        ::buffa::types::put_string_field(1u32, &self.tenant_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.board, buf);
         if self.owner.is_set() {
             ::buffa::types::put_len_delimited_header(
-                2u32,
+                3u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -594,9 +604,16 @@ impl ::buffa::Message for HandleOwner {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.board, buf)?;
+                ::buffa::types::merge_string(&mut self.tenant_id, buf)?;
             }
             2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.board, buf)?;
+            }
+            3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -614,6 +631,7 @@ impl ::buffa::Message for HandleOwner {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
+        self.tenant_id.clear();
         self.board.clear();
         self.owner = ::buffa::MessageField::none();
     }
