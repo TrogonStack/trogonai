@@ -197,6 +197,7 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
     let mut signaled: Vec<Token> = Vec::new();
     let mut found = false;
     let mut alive: Vec<Token> = Vec::new();
+    let mut converged = false;
     for _ in 0..MAX_PASSES {
         let family = match find_family(&known, marker.as_bytes(), self_pid) {
             Ok(family) => family,
@@ -238,16 +239,20 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
                 alive.push(*token);
             }
         }
-        if failed || (alive.is_empty() && !new_this_pass) {
+        if failed {
+            break;
+        }
+        if alive.is_empty() && !new_this_pass {
+            // A confirming pass found nothing alive and nothing new: the family is retired.
+            converged = true;
             break;
         }
         std::thread::sleep(PASS_PAUSE);
     }
-    if failed {
+    // Loop exhaustion without a confirming pass certifies nothing, even when the last pass found
+    // nothing alive: report it unconfirmed instead of claiming complete retirement.
+    if failed || !converged {
         resume(&stopped);
-        return finish(3, &[]);
-    }
-    if !alive.is_empty() {
         return finish(3, &alive);
     }
     finish(if found { 0 } else { 1 }, &[])

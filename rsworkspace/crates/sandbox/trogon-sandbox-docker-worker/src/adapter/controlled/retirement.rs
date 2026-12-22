@@ -108,16 +108,16 @@ impl DockerWorkerProvider {
         {
             return DestroyedCustody::Intact;
         }
-        // The command must be affirmatively alive: its live subtree is part of the census.
+        // The command must be affirmatively alive: its live subtree is part of the census. When it is not —
+        // or the family is unprovable — the retirement below still runs, because retiring every member the
+        // worker can observe is the caller's intent; only the settlement needs the full proof.
         let rooted = self
             .pinned_identity(&container_id, &mount, native.root_pid, native.root_start_time)
             .await
             == PinnedIdentity::Alive;
-        if !rooted || !provable {
-            return DestroyedCustody::Intact;
-        }
         // The report can keep arriving while the census runs: a new adopted member or an overflow observed
         // during the scan makes this pass stale, so the pins are re-read and the census repeated.
+        let mut converged_once = false;
         for _ in 0..3 {
             let tokens = {
                 let executions = self.executions.lock().await;
@@ -134,7 +134,10 @@ impl DockerWorkerProvider {
                 .await
             {
                 // The sealed census converged: it signaled the family and no member survived.
-                SignalScan::Signaled { survivors } if survivors.is_empty() => {}
+                SignalScan::Signaled { survivors } if survivors.is_empty() => converged_once = true,
+                // After a converged census the family is already retired: a re-scan that finds nothing
+                // alive confirms the newly pinned members are dead instead of wedging the settlement.
+                SignalScan::Nothing if converged_once => converged_once = true,
                 _ => return DestroyedCustody::Intact,
             }
             // The collector may still be draining buffered family frames from the dead supervisor's
@@ -172,6 +175,11 @@ impl DockerWorkerProvider {
                 }
                 state.set_family(family);
                 continue;
+            }
+            // Settling needs the whole proof — the live root's anchored subtree and a provable family —
+            // while the observable members above were retired either way.
+            if !rooted || !provable {
+                return DestroyedCustody::Intact;
             }
             controller.mark_family_proven_absent();
             return self.settle_destroyed_custody(stored, execution_id, &container_id).await;
