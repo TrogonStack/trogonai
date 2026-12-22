@@ -181,6 +181,35 @@ class GapPlanTests(RepositoryCase):
         self.assertIn("Report from submit", text.getvalue())
         self.assertIn("run-check", {item["kind"] for item in self.command()["engineering_work"]})
 
+    def test_dashboard_work_is_bound_to_the_full_submission_without_private_text(self):
+        repo = self.prepare()
+        self.collect(repo)
+        with self.assertRaisesRegex(ValueError, "No retained submit"):
+            plans.dashboard_summary(repo)
+        report = self.collect(repo, submission=True)
+        with (
+            patch.object(project.Project, "evidence", autospec=True, side_effect=project.Project.evidence) as read,
+            patch.object(checks, "run", side_effect=AssertionError("executed checks")),
+        ):
+            work = plans.dashboard_summary(repo)
+        read.assert_called_once_with(repo, repo.session / "submission")
+        self.assertEqual(work, {
+            "project": repo.project,
+            "report": project.digest(project.encode(report)),
+            "manifest": project.digest(self.manifest.read_bytes()),
+            "requirements": 1,
+            "questions": 1,
+            "proposals": 2,
+        })
+        (repo.session / "submission/evidence" / report["checks"][0]["digest"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            plans.dashboard_summary(repo)
+
+    def test_dashboard_omits_work_without_a_committed_manifest(self):
+        repo = self.example()
+        with patch.object(project.Project, "evidence", side_effect=AssertionError("read evidence")):
+            self.assertIsNone(plans.dashboard_summary(repo))
+
     def test_submission_rejects_incomplete_or_changed_unselected_evidence_despite_valid_check(self):
         repo = self.graph()
         self.collect(repo)

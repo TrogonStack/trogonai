@@ -29,7 +29,6 @@ from repository_project import (
     Project,
     digest,
     encode,
-    git,
     github_workflow,
     initialize,
     locate,
@@ -225,21 +224,21 @@ def trust_inputs(repo, source):
     return files
 
 
-def check_native(profile):
+def check_native(repo):
     # Cargo writes feature-reduced builds to the same path as the dashboard binary.
     message = (
         "The verification service needs dashboard and review support. From the trusted TrogonAI checkout run "
         "(cd rsworkspace && mise exec -- cargo build --locked -p trogon-verification --features scheduler-target)"
     )
     require(dashboard.CLI.is_file(), message)
-    for command in ("dashboard", "workflow" if profile == "scheduler" else "repository"):
+    for command in ("dashboard", "workflow" if repo.profile == "scheduler" else "repository"):
         try:
             probe = subprocess.run(
                 [dashboard.CLI, command, "--help"],
                 cwd=service.TOOL,
                 env=service.environment(),
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 timeout=10,
                 check=False,
@@ -247,6 +246,8 @@ def check_native(profile):
         except (OSError, subprocess.TimeoutExpired):
             raise ValueError(message) from None
         require(probe.returncode == 0, message)
+        if command == "dashboard" and repo.profile == "checks" and repository_requirements.has_manifest(repo):
+            require(b"--repository-work" in probe.stdout, message)
 
 
 def prepare(repo, args):
@@ -403,15 +404,13 @@ def dispatch(args):
             if args.action == "impact":
                 return repository_impact.impact(repo, args.since)
             report = repository_impact.check(repo, args.affected_since, args.only)
-            if args.markdown and git(
-                repo.root, "ls-tree", "-z", repo.commit, "--", str(repository_requirements.MANIFEST)
-            ):
+            if args.markdown and repository_requirements.has_manifest(repo):
                 report["work"] = repository_gap_plan.summary(repository_gap_plan.describe(repo, None))
             return report
         if args.action == "submit":
             require(args.port is None or 1024 <= args.port <= 65535, "Use an unprivileged port")
             service.check_service(repo, args.port)
-            check_native(repo.profile)
+            check_native(repo)
             prepare(repo, args)
         require(repo.session.is_dir(), "Run trogon verify submit for this revision first")
         settings = inspect_inputs(repo)

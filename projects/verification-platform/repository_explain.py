@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from repository_project import Project, require
+from repository_project import Project, digest, encode, require
 
 _LIMIT = {
     "lean": "Only the named theorems in the submitted Lean model. Correspondence to executable code is separate.",
@@ -91,6 +91,7 @@ class RetainedEvidence:
     folder: Path
     checks: dict
     packets: dict
+    report_digest: str | None = None
 
 
 def retained(repo: Project, submission: bool, *, allow_missing_check=False) -> RetainedEvidence:
@@ -103,7 +104,7 @@ def retained(repo: Project, submission: bool, *, allow_missing_check=False) -> R
     evidence = folder / "evidence"
     require(evidence.resolve() == evidence, "Use the original worktree's private evidence directory")
     report, packets = repo.evidence(folder)
-    return RetainedEvidence(action, folder, {row["id"]: row for row in report["checks"]}, packets)
+    return RetainedEvidence(action, folder, {row["id"]: row for row in report["checks"]}, packets, digest(encode(report)))
 
 
 def explain(repo: Project, only: str | None, submission: bool) -> dict:

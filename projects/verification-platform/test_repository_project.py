@@ -253,6 +253,24 @@ class ProjectTests(RepositoryCase):
         self.assertFalse(repo.session.exists())
         collect.assert_not_called()
 
+    def test_manifest_requires_dashboard_work_support_before_pinning_a_submission(self):
+        project.initialize(self.root, "sample", "checks", "lean", requirements=True)
+        self.commit()
+        repo = self.load()
+        args = SimpleNamespace(action="submit", port=None, repo=self.root, reviewer=None, trust=None)
+        older = self.home / "older"
+        older.write_text("#!/bin/sh\nexit 0\n")
+        older.chmod(0o700)
+        with (
+            patch.object(service, "check_service"),
+            patch.object(cli.dashboard, "CLI", older),
+            patch.object(project.Project, "collect") as collect,
+            self.assertRaisesRegex(ValueError, "scheduler-target"),
+        ):
+            cli.dispatch(args)
+        collect.assert_not_called()
+        self.assertFalse(repo.session.exists())
+
     def test_busy_port_never_pins_first_submission(self):
         repo = self.example()
         with socket.socket() as listener:

@@ -36,7 +36,11 @@ def _ordered(entries):
 
 
 def describe(repo: Project, only: str | None, *, submission=False) -> dict:
-    report, retained = requirements.trace(repo, only, submission=submission)
+    report, evidence = requirements.trace(repo, only, submission=submission)
+    return _plan(repo, only, report, evidence.checks)
+
+
+def _plan(repo, only, report, retained):
     human = {}
     engineering = {}
     for row in report["requirements"]:
@@ -140,6 +144,23 @@ def summary(report: dict) -> dict:
         report["stage"] == "requirement-plan" and report["source"] == "check",
         "A work summary requires the full local check",
     )
+    return _counts(report)
+
+
+def dashboard_summary(repo: Project) -> dict | None:
+    """Bind advisory counts to the same validated report as the proposed claims."""
+    if repo.profile != "checks" or not requirements.has_manifest(repo):
+        return None
+    report, evidence = requirements.trace(repo, None, submission=True)
+    require(evidence.source == "submit" and evidence.report_digest, "Missing submission report")
+    return {
+        "project": repo.project,
+        "report": evidence.report_digest,
+        **_counts(_plan(repo, None, report, evidence.checks)),
+    }
+
+
+def _counts(report: dict) -> dict:
     return {
         "manifest": report["manifest"]["sha256"],
         "requirements": len(report["requirements"]),

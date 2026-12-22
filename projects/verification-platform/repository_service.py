@@ -14,6 +14,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 import dashboard
+import repository_gap_plan
 from integrations import harness_failure
 from repository_project import HERE, TOOL, encode, lock, private, read, require, save
 from repository_scheduler import Scheduler, environment, verify_signature
@@ -268,7 +269,10 @@ def supervise(repo, port):
             if settings["trusted"]:
                 for role, actor in (("reviewer", settings["reviewer"]), ("verifier", "workflow-verifier")):
                     start([*cli, "serve-review", role, actor, role, session / f"{role}.pub"], env)
-            start([*cli, "dashboard", "--port", str(port)], env)
+            command = [*cli, "dashboard", "--port", str(port)]
+            if work := repository_gap_plan.dashboard_summary(repo):
+                command.extend(["--repository-work", encode(work).decode()])
+            start(command, env)
 
         instance = client(repo, service)
         deadline = time.monotonic() + 170

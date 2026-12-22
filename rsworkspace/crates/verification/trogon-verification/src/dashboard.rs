@@ -2,6 +2,7 @@
 mod diagnostics;
 mod projection;
 mod schedule;
+mod work;
 
 use anyhow::{Result, ensure};
 use axum::{
@@ -23,6 +24,9 @@ pub(super) struct Options {
     /// Dashboard port on 127.0.0.1.
     #[arg(long, default_value_t = 9148)]
     port: u16,
+    /// Advisory requirement counts for the submitted Git report.
+    #[arg(long, value_name = "JSON", value_parser = work::parse)]
+    repository_work: Option<work::RepositoryWork>,
     /// Observe the verifier sidecar's mounted route.
     #[arg(long, requires = "scheduler_ready", conflicts_with = "test_archive")]
     runtime_directory: Option<PathBuf>,

@@ -67,9 +67,25 @@ try {
   assert.equal(reusable, pending ? 1 : expected.length);
   assert.equal(find('.metric[href="#claims"] span').textContent, 'Reusable claims');
   assert.equal(find('.metric[href="#claims"] .row').textContent, `${reusable} of ${claims.length}`);
-  const field = (label) =>
-    [...window.document.querySelectorAll('dialog dt')].find((node) => node.textContent === label)?.nextElementSibling
-      ?.textContent;
+  const field = (label, root = find('dialog')) =>
+    [...root.querySelectorAll('dt')].find((node) => node.textContent === label)?.nextElementSibling?.textContent;
+  const work = snapshot.repository_work;
+  assert.ok(work, 'Missing requirement work for the submitted report');
+  assert.equal(work.project, snapshot.project);
+  assert.equal(work.report, snapshot.claims.removal.manifest);
+  assert.match(work.manifest, /^[a-f0-9]{64}$/);
+  assert.deepEqual([work.requirements, work.questions, work.proposals], [2, 1, 4]);
+  const summary = [...window.document.querySelectorAll('#content h2')]
+    .find((heading) => heading.textContent === 'Requirement work')
+    ?.closest('section');
+  assert.ok(summary);
+  assert.equal(field('Requirements', summary), String(work.requirements));
+  assert.equal(field('Open questions', summary), String(work.questions));
+  assert.equal(field('Proposed tasks', summary), String(work.proposals));
+  assert.equal(field('Manifest SHA-256', summary), work.manifest);
+  assert.match(summary.textContent, /unproved even after publication/);
+  assert.equal(summary.querySelector('code').textContent, 'trogon verify plan --submission');
+  assert.equal(summary.querySelector('a, button'), null);
   for (const [id, method, evidence] of expected) {
     const row = await waitFor('[data-row="' + id + '"]');
     assert.ok(row.querySelector('p').textContent.startsWith(method + ' · '));

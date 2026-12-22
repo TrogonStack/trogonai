@@ -5,7 +5,13 @@ import re
 from pathlib import Path
 
 from repository_explain import _LIMIT as CHECK_SCOPE
-from repository_explain import _summarize, retained, show_target, target
+from repository_explain import (
+    RetainedEvidence,
+    _summarize,
+    retained,
+    show_target,
+    target,
+)
 from repository_project import Project, digest, git, read, require, unique
 
 MANIFEST = Path(".config/trogon/requirements.json")
@@ -139,9 +145,12 @@ def _obligations(repo, name, row):
     return result
 
 
+def has_manifest(repo: Project) -> bool:
+    return bool(git(repo.root, "ls-tree", "-z", repo.commit, "--", str(MANIFEST)))
+
+
 def _committed_manifest(repo: Project) -> bytes | None:
-    entry = git(repo.root, "ls-tree", "-z", repo.commit, "--", str(MANIFEST))
-    return _blob(repo, str(MANIFEST), 128 << 10) if entry else None
+    return _blob(repo, str(MANIFEST), 128 << 10) if has_manifest(repo) else None
 
 
 def committed_rules(repo: Project) -> tuple[str | None, dict]:
@@ -242,7 +251,7 @@ def describe(repo: Project, only: str | None, *, submission=False) -> dict:
     return report
 
 
-def trace(repo: Project, only: str | None, *, submission: bool) -> tuple[dict, set[str]]:
+def trace(repo: Project, only: str | None, *, submission: bool) -> tuple[dict, RetainedEvidence]:
     """Keep the complete validated check inventory for planning, even when filtering requirements."""
     require(repo.profile == "checks", "Requirement traceability requires the checks profile")
     repo.clean()
@@ -330,7 +339,7 @@ def trace(repo: Project, only: str | None, *, submission: bool) -> tuple[dict, s
                 "decision_scope": DECISION_SCOPE,
             }
         )
-    return result, set(evidence.checks)
+    return result, evidence
 
 
 def show(report: dict):
