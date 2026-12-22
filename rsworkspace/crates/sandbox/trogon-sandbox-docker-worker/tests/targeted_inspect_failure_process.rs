@@ -341,3 +341,53 @@ async fn proxy_reports_a_transport_failure_when_the_engine_closes_without_any_re
     );
     proxy.stop().await
 }
+
+#[tokio::test]
+async fn proxy_reports_a_transport_failure_for_an_interim_only_engine_reply() -> anyhow::Result<()> {
+    let response: &'static [u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let (_upstream_dir, upstream) = fake_upstream(Some(response)).await?;
+    let mut proxy = Proxy::start_with_upstream("owner", "control", "fault", upstream).await?;
+    let socket = proxy
+        .docker_host()
+        .strip_prefix("unix://")
+        .context("proxy socket")?
+        .to_owned();
+    let mut client = UnixStream::connect(socket).await?;
+    send_large_checkpoint_request(&mut client).await?;
+    let mut received = Vec::new();
+    let _ = client.read_to_end(&mut received).await;
+    ensure!(
+        received.is_empty(),
+        "proxy relayed an interim reply as the final response"
+    );
+    let failures = wait_for_failures(&proxy).await;
+    ensure!(
+        failures.iter().any(|failure| failure.contains("POST /containers/")),
+        "proxy did not report the interim-only reply as a transport failure: {failures:?}"
+    );
+    proxy.stop().await
+}
+
+#[tokio::test]
+async fn proxy_reports_a_transport_failure_for_a_truncated_engine_reply() -> anyhow::Result<()> {
+    let response: &'static [u8] =
+        b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nNot";
+    let (_upstream_dir, upstream) = fake_upstream(Some(response)).await?;
+    let mut proxy = Proxy::start_with_upstream("owner", "control", "fault", upstream).await?;
+    let socket = proxy
+        .docker_host()
+        .strip_prefix("unix://")
+        .context("proxy socket")?
+        .to_owned();
+    let mut client = UnixStream::connect(socket).await?;
+    send_large_checkpoint_request(&mut client).await?;
+    let mut received = Vec::new();
+    let _ = client.read_to_end(&mut received).await;
+    ensure!(received.is_empty(), "proxy relayed a truncated reply");
+    let failures = wait_for_failures(&proxy).await;
+    ensure!(
+        failures.iter().any(|failure| failure.contains("POST /containers/")),
+        "proxy did not report the truncated reply as a transport failure: {failures:?}"
+    );
+    proxy.stop().await
+}
