@@ -1,7 +1,7 @@
 // Shared by several test binaries, and each one uses only part of it.
 #![allow(dead_code, reason = "shared test support; every binary uses a different subset")]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Read;
 use std::num::NonZeroU32;
@@ -55,6 +55,26 @@ const ROLE_LABEL: &str = "sandbox.trogon.live/role";
 /// The worker runs its live checkpoint probe after it starts serving, so a probe container can exist while a test
 /// counts native allocations. It is not an allocation.
 const PROBE_ROLE: &str = "checkpoint-probe";
+
+fn format_container_listing(containers: &[ContainerSummary]) -> String {
+    containers
+        .iter()
+        .map(|container| {
+            let labels = container.labels.as_ref();
+            format!(
+                "id={:?} state={:?} status={:?} names={:?} role={:?} lease={:?} owner={:?}",
+                container.id,
+                container.state,
+                container.status,
+                container.names,
+                labels.and_then(|labels| labels.get(ROLE_LABEL)),
+                labels.and_then(|labels| labels.get(LEASE_LABEL)),
+                labels.and_then(|labels| labels.get(OWNER_LABEL)),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
 
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
@@ -573,13 +593,24 @@ impl Native {
     }
 
     async fn owned_where(&self, wanted: impl Fn(&ContainerSummary) -> bool) -> anyhow::Result<Vec<String>> {
+        self.owned_summaries(wanted)
+            .await?
+            .into_iter()
+            .map(|container| container.id.context("owned container has no canonical ID"))
+            .collect()
+    }
+
+    async fn owned_summaries(
+        &self,
+        wanted: impl Fn(&ContainerSummary) -> bool,
+    ) -> anyhow::Result<Vec<ContainerSummary>> {
         let filters = HashMap::from([("label".to_owned(), vec![format!("{OWNER_LABEL}={}", self.owner)])]);
         let options = ListContainersOptionsBuilder::new().all(true).filters(&filters).build();
         let containers = settled("list owned containers", || {
             self.docker.list_containers(Some(options.clone()))
         })
         .await?;
-        containers
+        Ok(containers
             .into_iter()
             .filter(|container| {
                 container
@@ -590,8 +621,49 @@ impl Native {
                     != Some(PROBE_ROLE)
                     && wanted(container)
             })
-            .map(|container| container.id.context("owned container has no canonical ID"))
-            .collect()
+            .collect())
+    }
+
+    /// Waits for the owner's non-probe containers to be exactly `expected`, since a listing can briefly include a
+    /// container the engine has already removed or omit one just created. If it does not settle, the error names
+    /// every listed container and its ownership labels.
+    pub async fn wait_owned_exactly(&self, expected: &[String], limit: Duration) -> anyhow::Result<()> {
+        let wanted: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut last_listing: Vec<ContainerSummary> = Vec::new();
+        loop {
+            let containers = match tokio::time::timeout_at(deadline, self.owned_summaries(|_| true)).await {
+                Ok(containers) => containers?,
+                Err(_) => {
+                    let listed: BTreeSet<&str> = last_listing
+                        .iter()
+                        .filter_map(|container| container.id.as_deref())
+                        .collect();
+                    anyhow::bail!(
+                        "owned native listing did not settle to the exact expected set within {limit:?}: \
+                         expected={expected:?} listed={listed:?} listing=[{}]",
+                        format_container_listing(&last_listing),
+                    );
+                }
+            };
+            last_listing = containers.clone();
+            let listed: BTreeSet<&str> = containers
+                .iter()
+                .filter_map(|container| container.id.as_deref())
+                .collect();
+            if listed == wanted {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                anyhow::bail!(
+                    "owned native listing did not settle to the exact expected set within {limit:?}: \
+                     expected={expected:?} listed={listed:?} listing=[{}]",
+                    format_container_listing(&last_listing),
+                );
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
+        }
     }
 
     pub async fn running(&self, id: &str, lease: &str) -> anyhow::Result<()> {

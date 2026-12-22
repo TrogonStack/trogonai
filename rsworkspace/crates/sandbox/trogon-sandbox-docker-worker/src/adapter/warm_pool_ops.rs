@@ -203,7 +203,8 @@ impl DockerWorkerProvider {
                 self.kill_evicted(evicted).await;
                 // The returned container covers one slot; a cold first lease
                 // leaves the rest of the digest's pool empty.
-                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
+                self.request_warm_pool_refill_if_needed(digest, reference, active.memory_mib, active.cpu)
+                    .await;
                 Ok(())
             }
             Err(e) => {
@@ -213,7 +214,8 @@ impl DockerWorkerProvider {
                     "warm pool reset failed, falling back to destroy-and-recreate"
                 );
                 self.teardown_container(lease_id, container_id, None).await?;
-                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
+                self.request_warm_pool_refill_if_needed(digest, reference, active.memory_mib, active.cpu)
+                    .await;
                 Ok(())
             }
         }
@@ -236,6 +238,25 @@ impl DockerWorkerProvider {
                 cpu,
             },
         );
+    }
+
+    /// Queues a refill only when the pool has room for it. Queueing one for a pool already at its cap
+    /// lets the refiller run after another lease claims a pooled container, creating a second warm
+    /// native that the caller never expected from a single-slot pool.
+    pub(super) async fn request_warm_pool_refill_if_needed(
+        &self,
+        digest: Digest,
+        reference: OciArtifactRef,
+        memory_mib: u32,
+        cpu: f32,
+    ) {
+        let needed = {
+            let pool = self.warm_pool.lock().await;
+            pool.needs_refill(&digest)
+        };
+        if needed {
+            self.request_warm_pool_refill(digest, reference, memory_mib, cpu);
+        }
     }
 
     /// Runs requested refills until `cancel` fires.
