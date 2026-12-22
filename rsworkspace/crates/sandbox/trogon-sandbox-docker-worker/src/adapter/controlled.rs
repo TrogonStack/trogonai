@@ -766,7 +766,7 @@ impl DockerWorkerProvider {
                 if !self.owner_is_held(&owner).await {
                     return pending("command registration changed before cancellation replay");
                 }
-                return settled(&stored.record);
+                return self.settled_with_destroyed_marker(&stored.record).await;
             }
             let stored = if stored.record.cancel_requested {
                 stored
@@ -787,7 +787,7 @@ impl DockerWorkerProvider {
                 if !self.owner_is_held(&owner).await {
                     return pending("command registration changed before cancellation settled");
                 }
-                return settled(&stored.record);
+                return self.settled_with_destroyed_marker(&stored.record).await;
             }
             if stored.record.native.is_none() {
                 return pending("original bootstrap has not established exact native custody");
@@ -802,6 +802,21 @@ impl DockerWorkerProvider {
         pending("command custody changed concurrently")
     }
 
+    /// Answers a settled record, first retrying the streamed exit marker a destroyed settlement may have
+    /// failed to publish: a replay is the last chance to give the broker's log store its termination
+    /// signal, and every settled-return path must take it — not only the one that re-enters the
+    /// controlled flow.
+    async fn settled_with_destroyed_marker(&self, record: &Record) -> CancelCommandLaunchResponse {
+        if record.destroyed {
+            let owner = &record.owner;
+            if let Some(execution_id) = &record.execution_id {
+                self.record_destroyed_completion(execution_id, &owner.lease_id, &owner.container_id)
+                    .await;
+            }
+        }
+        settled(record)
+    }
+
     async fn cancel_controlled_record(&self, mut stored: Stored) -> CancelCommandLaunchResponse {
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
             if !self.owner_is_held(&stored.record.owner).await {
@@ -809,16 +824,9 @@ impl DockerWorkerProvider {
             }
             if matches!(stored.record.phase, Phase::Canceled | Phase::Preserved) {
                 // A destroyed settlement's streamed exit marker may have failed to publish when the
-                // settlement was written: the replay retries it before answering, so a durable cancellation
-                // never stands without its log termination signal.
-                if stored.record.destroyed {
-                    let owner = &stored.record.owner;
-                    if let Some(execution_id) = &stored.record.execution_id {
-                        self.record_destroyed_completion(execution_id, &owner.lease_id, &owner.container_id)
-                            .await;
-                    }
-                }
-                return settled(&stored.record);
+                // settlement was written: the replay retries it before answering, so a durable
+                // cancellation never stands without its log termination signal.
+                return self.settled_with_destroyed_marker(&stored.record).await;
             }
             if !stored.record.cancel_requested {
                 return pending("durable cancellation intent is not established");
