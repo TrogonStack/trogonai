@@ -63,13 +63,13 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
         .is_err()
     );
 
-    // A marked process whose stat is unreadable is not absent: a child carries the marker in its
-    // real environment, and the injected reader refuses its stat inside the marker walk.
+    // A process in the marker walk whose identity cannot be read is not absent: the refusal fires
+    // at the walk's identity read, before any environment is consulted.
     let mut marked_child = std::process::Command::new("/bin/sleep")
         .arg("30")
         .env("UNIT", "marked")
         .spawn()
-        .expect("marked sleep fixture");
+        .expect("identity sleep fixture");
     let marked_pid = marked_child.id();
     // Only the first read of the marked child refuses: that is the marker walk's identity read,
     // so removing the marker arm makes the walk skip the child and the later descendant discovery
@@ -99,6 +99,41 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
     );
     let _ = marked_child.kill();
     let _ = marked_child.wait();
+
+    // A genuinely marked process whose stat becomes unreadable at the walk's confirmation read is
+    // not absent either: the marker matched, but the census cannot bind it to a live identity.
+    let mut confirm_child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .env("UNIT", "marked")
+        .spawn()
+        .expect("marked sleep fixture");
+    let confirm_pid = confirm_child.id();
+    // The first read returns the real identity, the second — the confirmation after the marker
+    // matched — refuses, and later reads (the descendant discovery) are readable again, so only
+    // the confirmation refusal can fail this walk.
+    let confirm_reads = std::cell::Cell::new(0);
+    let unreadable_confirm = move |pid: u32| {
+        if pid == confirm_pid {
+            confirm_reads.set(confirm_reads.get() + 1);
+            if confirm_reads.get() == 2 {
+                return Err(StatError::Unproven);
+            }
+        }
+        read_stat(pid)
+    };
+    assert!(
+        find_family_with(
+            unreadable_confirm,
+            read_environ,
+            &BTreeSet::new(),
+            b"UNIT=marked",
+            std::process::id(),
+            u64::MAX
+        )
+        .is_err()
+    );
+    let _ = confirm_child.kill();
+    let _ = confirm_child.wait();
 
     // A process in the descendant discovery whose stat is unreadable could be a live descendant:
     // the census cannot prove anything about it.
