@@ -123,6 +123,13 @@ message InvokeObjectRequest {
   optional string target_key = 21;
   Value payload = 22;
   repeated ActorMessage messages = 23;
+  // waitchild uses target_name, target_key and this ID in the same origin.
+  optional string child_invocation_id = 24;
+  optional string instruction_id = 25;
+  // Acknowledge a read prefix only with a checkpoint or completion.
+  optional uint32 ack_steering_through = 26;
+  optional uint32 after_sequence = 27;
+  optional uint32 limit = 28;
 }
 
 message ActorMessage {
@@ -132,9 +139,36 @@ message ActorMessage {
   Value payload = 4;
 }
 
+message ActorChild {
+  string name = 1;
+  string key = 2;
+  string invocation_id = 3;
+}
+
+message ActorInstruction {
+  uint32 sequence = 1;
+  string instruction_id = 2;
+  Value instruction = 3;
+}
+
+// Inspection never includes a lease token, application state or payload.
+message ActorInspectionEntry {
+  string invocation_id = 1;
+  uint32 sequence = 2;
+  string method = 3;
+  string status = 4;
+  optional uint32 attempt = 5;
+  uint32 max_attempts = 6;
+  optional uint32 checkpoint_index = 7;
+  optional string wait_id = 8;
+  ActorChild child = 9;
+  optional uint32 pending_instructions = 10;
+  optional uint32 lease_expirations = 11;
+}
+
 message InvokeObjectResponse {
-  // idle for an empty claim, otherwise queued, running, suspended, succeeded,
-  // failed or cancelled.
+  // idle for an empty claim, inspected for a page, otherwise queued,
+  // running, suspended, succeeded, failed or cancelled.
   string status = 1;
   optional string name = 2;
   optional string key = 3;
@@ -153,4 +187,8 @@ message InvokeObjectResponse {
   optional string wait_id = 15;
   Value steering = 16;
   Value resume_value = 17;
+  ActorChild child = 18;
+  repeated ActorInstruction instructions = 19;
+  repeated ActorInspectionEntry entries = 20;
+  optional uint32 next_sequence = 21;
 }

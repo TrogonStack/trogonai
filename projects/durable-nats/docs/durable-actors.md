@@ -48,6 +48,83 @@ An invocation that already failed stays failed.
 
 ## Compose actor work with other durable operations
 
+The [Pi refund demo](../sdks/ts/examples/pi/refund.md) combines child
+results, steering and [queue inspection](inspect-a-run.md#inspect-an-actor-queue).
+These operations use `object.coordination.v1` over NATS and Connect. Upgrade
+[every writer](compatibility.md#discovery-and-capability-requirements) and
+use a worker that understands the same handler contract. The TypeScript SDK
+also supports them locally.
+
+### Wait for a child actor
+
+Submit a child under a stable address in the same origin. Use the parent key
+and invocation ID to avoid collisions. Repeat the same call at handler entry
+when recovering. For example, inside a refund handler after checkpointing
+the authorization, use the following TypeScript.
+
+```ts
+const child = await ctx.callActor({
+  targetName: "payments", targetKey: ctx.key, childInvocationId: ctx.invocationId,
+  method: "refund", input: authorizedOrder,
+});
+const outcome = await ctx.waitForChild(child);
+if (outcome.status !== "succeeded") throw new ActorTerminalError("Reconcile the payment");
+return outcome.result;
+```
+
+A terminal child returns immediately. Otherwise the engine records the
+dependency and releases the parent's lease, keeping its FIFO position.
+Success, failure or cancellation makes the parent eligible on the same
+attempt. If settlement races registration the parent is immediately
+eligible. The handler starts from entry and reads the retained outcome.
+An exhausted child lease is recognized on the next child operation or
+parent lookup, inspection or claim.
+
+Child waits reject manual resume. Waiting on work behind the parent,
+including through a chain of keys, returns `child_cycle`. Cancelling the
+parent leaves the child independent. A late child result cannot revive it.
+This wait covers actor invocations. A workflow started with `callWorkflow`
+still uses the workflow promise API.
+
+### Apply instructions during a turn
+
+Send instructions separately from chat. A stable ID retries an instruction
+without appending another copy. Changing the encoded payload under that
+ID returns `instruction_conflict`. The limit is 100 pending instructions
+per invocation. At capacity a new ID returns `instruction_limit`.
+
+```ts
+await alice.steer("refund", "Include the amount", { instructionId: "amount" });
+await alice.steer("refund", "Include the order", { instructionId: "order" });
+```
+
+Choose safe points in the running handler, such as between tool calls.
+Read again on re-entry after a suspension. Each read returns new items in
+sequence order for the current lease.
+
+```ts
+for (const item of await ctx.readSteering()) {
+  ctx.state.directions.push(item.instruction);
+}
+await ctx.checkpoint({ phase: "ready" });
+```
+
+Checkpointing acknowledges only the prefix the worker read. A lost lease
+before that commit redelivers the instructions. A successful completion
+also acknowledges reads. If an instruction arrives between the last read
+and completion, the engine discards the draft result and requeues the same
+attempt from its last checkpoint. Protect external effects against retries.
+A handler that never reads the queue receives `steering_pending` on completion
+with unread instructions. Deploy readers before using this mode.
+
+On the wire, `ackSteeringThrough` is the highest sequence the handler
+applied from this lease. Send zero for an empty read. The engine rejects
+an out-of-range acknowledgement with `invalid_ack`. Once acknowledged,
+the instruction body leaves the queue. Its ID and payload fingerprint stay
+with the retained invocation for duplicate detection.
+
+### Existing steering and submission APIs
+
 `steer` records one pending instruction for an unfinished invocation. The next
 claim includes that instruction and consumes it. This makes a signal visible to
 the replacement worker at handler entry. A later steering instruction replaces
@@ -142,8 +219,9 @@ a real engine and a simulated provider backed by separate files.
 Use NATS `object.invoke` or Connect
 [`durable_nats.v1.ObjectService/InvokeObject`](../proto/durable_nats/v1/object.proto).
 Supply the origin in the NATS head or Connect body. Every request includes
-`name` and `action`. Every action except `claim` also requires `key` and
-`invocationId`. Identifiers must be nonempty and contain no NUL bytes.
+`name` and `action`. Every action except `claim` requires `key`. Supply
+`invocationId` for all actions except `claim` and `inspect`. Identifiers must
+be nonempty and contain no NUL bytes.
 
 | Action | Additional fields | Effect |
 | --- | --- | --- |
@@ -153,15 +231,19 @@ Supply the origin in the NATS head or Connect body. Every request includes
 | `renew` | `turnToken`, `leaseMs` | Extend this attempt's lease by 1,000 to 300,000 ms. |
 | `suspend` | `waitId`, optional `turnToken` | Persist a wait, release the lease and retain the invocation's FIFO position. A token is required when a running worker suspends itself. |
 | `resume` | `waitId`, optional encoded `value` | Wake only the matching wait. The next claim can carry the decision as `resumeValue`. |
+| `waitchild` | `turnToken`, `targetName`, `targetKey`, `childInvocationId` | Register a child wait or requeue the same attempt if the child has settled. |
+| `enqueueinstruction` | `instructionId`, encoded `instruction`, optional `turnToken` | Append once to the invocation's ordered inbox. |
+| `readsteering` | `turnToken` | Return pending `instructions` with sequence numbers and IDs to the current owner. |
+| `inspect` | Optional `afterSequence` and `limit` | Return `inspected`, the key, ordered metadata entries and a cursor when more remain. |
 | `steer` | encoded `instruction`, optional `turnToken` | Persist one instruction for the next claim. An in-turn caller supplies its lease token and is fenced if it has lost ownership. |
 | `send` | `messageId`, `targetName`, `targetKey`, encoded `payload`, optional `turnToken` | Persist and deduplicate a standalone outgoing message intent. The dispatcher accepts it as a recipient invocation with method `message`. |
-| `checkpoint` | `turnToken`, `checkpointIndex`, `state`, `progress`, optional `messages` | Atomically commit a snapshot, advance the index and persist new message intents while retaining ownership. |
-| `complete` | `turnToken`, `checkpointIndex`, `state`, `result`, optional `messages` | Atomically commit the final state, result and new message intents. |
+| `checkpoint` | `turnToken`, `checkpointIndex`, `state`, `progress`, optional `messages` and `ackSteeringThrough` | Commit a snapshot, acknowledge the read prefix, advance the index and persist new message intents while retaining ownership. |
+| `complete` | `turnToken`, `checkpointIndex`, `state`, `result`, optional `messages` and `ackSteeringThrough` | Commit the final state, result, acknowledgements and intents together or requeue on a racing instruction. |
 | `fail` | `turnToken`, `retryable` | End the attempt without publishing draft state. |
 
 The public record contains `name`, `key`, `invocationId`, `method`, `input`,
 `sequence` (from 1), `attempt` and `checkpointIndex` (from 0), `maxAttempts`,
-`status`, any latest `progress`, `waitId` and `steering`, and the
+`status`, any latest `progress`, `waitId`, `child` and `steering`, and the
 `result` on success. Status is `queued`, `running`, `suspended`, `succeeded`,
 `failed` or `cancelled`. A successful
 request returns 200, including when the invocation has failed. Malformed
