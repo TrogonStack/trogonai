@@ -434,11 +434,7 @@ mod socket_mark;
 mod ssh_access;
 mod ssh_access_request;
 mod ssh_access_response;
-mod stdin_chunk;
-mod stdin_chunk_error;
-mod stdin_eof;
-mod stdin_mode;
-mod stdin_seq;
+mod stdin;
 mod stop_command_request;
 mod stop_command_response;
 mod stop_lease_request;
@@ -503,10 +499,6 @@ mod worker_id;
 mod workspace_source;
 mod write_files_request;
 mod write_files_response;
-mod write_stdin_request;
-mod write_stdin_request_error;
-mod write_stdin_request_wire;
-mod write_stdin_response;
 
 pub use account_limits::AccountLimits;
 pub use address_denial_class::AddressDenialClass;
@@ -915,11 +907,7 @@ pub use socket_mark::SocketMark;
 pub use ssh_access::SshAccess;
 pub use ssh_access_request::SshAccessRequest;
 pub use ssh_access_response::SshAccessResponse;
-pub use stdin_chunk::StdinChunk;
-pub use stdin_chunk_error::StdinChunkError;
-pub use stdin_eof::StdinEof;
-pub use stdin_mode::StdinMode;
-pub use stdin_seq::StdinSeq;
+pub use stdin::*;
 pub use stop_command_request::StopCommandRequest;
 pub use stop_command_response::StopCommandResponse;
 pub use stop_lease_request::StopLeaseRequest;
@@ -979,9 +967,6 @@ pub use worker_id::WorkerId;
 pub use workspace_source::WorkspaceSource;
 pub use write_files_request::WriteFilesRequest;
 pub use write_files_response::WriteFilesResponse;
-pub use write_stdin_request::WriteStdinRequest;
-pub use write_stdin_request_error::WriteStdinRequestError;
-pub use write_stdin_response::WriteStdinResponse;
 
 pub use constants::{
     DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT, MAX_ACTIVITY_BINDINGS,
