@@ -37,6 +37,7 @@ import {
   writeKey,
   type EditKind,
   type LeaseKind,
+  type StatusDraft,
   type TaskAction,
 } from './tab-state';
 import { TerminalPanel } from './terminal-panel';
@@ -135,12 +136,16 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
   const leasePending = record?.pending;
   const allowed = (kind: TaskStatusKind) => !leasePending && taskStatusAllowed(kind, thread, heldHere);
 
-  // A draft not yet sent lapses once its action is no longer available or the lease changed.
-  let draft = statusDraft(boardId, threadId);
-  if (draft && !draft.action && (!allowed(draft.kind) || draft.epoch !== statusEpoch(draft.kind, task))) {
-    setStatusDraft(boardId, threadId, undefined);
-    draft = undefined;
-  }
+  const draft = statusDraft(boardId, threadId);
+  const unavailableReason = ({ kind, epoch }: StatusDraft) => {
+    const current = leaseRecord(boardId, threadId);
+    if (current?.pending) return 'A lease change is pending.';
+    if (epoch !== statusEpoch(kind, task)) return 'The task lease changed.';
+    const held = leaseHeldHere(task.lease, current, viewer);
+    if (epoch !== undefined && !held) return 'This tab no longer holds the lease.';
+    if (!taskStatusAllowed(kind, thread, held)) return 'The task or your access changed.';
+    return undefined;
+  };
 
   const live = hasLiveLease(task, now);
   const permission = pendingPermission(task, now);
@@ -250,12 +255,12 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
   const changeStatus = async () => {
     const current = statusDraft(boardId, threadId);
     if (!current || current.busy) return;
+    if (unavailableReason(current)) {
+      if (!current.action && !taskStatusActions[current.kind].confirm) setStatusDraft(boardId, threadId, undefined);
+      rerender();
+      return;
+    }
     if (!current.action) {
-      if (!allowed(current.kind) || current.epoch !== statusEpoch(current.kind, task)) {
-        setStatusDraft(boardId, threadId, undefined);
-        rerender();
-        throw new Error('The task changed. Choose an available action.');
-      }
       if (taskStatusActions[current.kind].reason && !current.reason.trim()) throw new Error('Enter a reason.');
       current.action = statusAction(current.kind, current.epoch, current.reason);
     }
@@ -627,8 +632,9 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
           {draft && (taskStatusActions[draft.kind].confirm || draft.action) ? (
             <StatusForm
               draft={draft}
+              unavailable={unavailableReason(draft)}
               onReason={(reason) => {
-                draft!.reason = reason;
+                draft.reason = reason;
                 rerender();
               }}
               onConfirm={() => run(changeStatus)}
@@ -651,11 +657,13 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
 
 function StatusForm({
   draft,
+  unavailable,
   onReason,
   onConfirm,
   onDismiss,
 }: {
-  draft: NonNullable<ReturnType<typeof statusDraft>>;
+  draft: StatusDraft;
+  unavailable?: string;
   onReason: (reason: string) => void;
   onConfirm: () => void;
   onDismiss: () => void;
@@ -670,6 +678,7 @@ function StatusForm({
       }}
       className="flex flex-col gap-2"
     >
+      {unavailable ? <p role="status">This status change is unavailable. {unavailable}</p> : null}
       {spec.reason ? (
         <>
           <Label htmlFor="status-reason">{spec.reason}</Label>
@@ -684,11 +693,11 @@ function StatusForm({
         </>
       ) : null}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" autoFocus={!spec.reason} disabled={draft.busy}>
+        <Button type="submit" size="sm" autoFocus={!spec.reason} disabled={draft.busy || Boolean(unavailable)}>
           {draft.action ? retryLabels[draft.kind] : spec.confirm}
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={draft.busy} onClick={onDismiss}>
-          {draft.action ? 'Dismiss' : 'Back'}
+          {draft.action || unavailable ? 'Dismiss' : 'Back'}
         </Button>
       </div>
     </form>

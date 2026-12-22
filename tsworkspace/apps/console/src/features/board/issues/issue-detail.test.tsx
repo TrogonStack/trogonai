@@ -125,15 +125,19 @@ describe('IssueDetail', () => {
   });
 
   it('keeps edits made while saving and submits them against the saved revision', async () => {
-    let current = issue(7n, 'Seven');
+    let current = issue(7n, 'Seven', { body: 'Original' });
     let finishSave!: () => void;
     const pending = new Promise<void>((resolve) => {
       finishSave = resolve;
     });
     const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
       await pending;
-      current = issue(7n, request.patch?.title || current.title, { revision: current.revision + 1n });
-      return current;
+      const saved = issue(7n, request.patch?.title || current.title, {
+        body: request.patch?.body,
+        revision: current.revision + 1n,
+      });
+      current = issue(7n, saved.title, { body: 'Changed on the server', revision: saved.revision + 1n });
+      return saved;
     });
     renderWithClient(<IssueDetail {...props} />, client({ getIssue: async () => current, updateIssue }));
     const title = await screen.findByLabelText('Title');
@@ -144,12 +148,47 @@ describe('IssueDetail', () => {
     await userEvent.type(title, ' draft');
     finishSave();
     await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('Changed on the server'));
     expect(title).toHaveValue('Seven saved draft');
     expect(screen.queryByText('Issue saved.')).not.toBeInTheDocument();
     await userEvent.click(save);
     await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
-    expect(updateIssue.mock.calls[1][0]).toMatchObject({ ifRevision: 4n, patch: { title: 'Seven saved draft' } });
+    expect(updateIssue.mock.calls[1][0]).toMatchObject({
+      ifRevision: 5n,
+      patch: { title: 'Seven saved draft', body: 'Changed on the server' },
+    });
     expect(await screen.findByText('Issue saved.')).toBeInTheDocument();
+  });
+
+  it('refreshes untouched custom fields while retaining individual changes and clears across revisions', async () => {
+    const text = (value: string) => create(board.IssueFieldSchema, { value: { case: 'text', value } });
+    const entries = ['Size', 'Area', 'Owner'].map((name) =>
+      create(board.IssueMetadataSchema, { id: name, name, definition: { case: 'textField', value: {} } }),
+    );
+    let current = issue(7n, 'Seven', { fields: { Size: text('S'), Area: text('UI'), Owner: text('Ada') } });
+    const updateIssue = vi.fn(async () => {
+      current = issue(7n, 'Seven', {
+        revision: 4n,
+        workflowStepId: 's-progress',
+        fields: { Size: text('S'), Area: text('API'), Owner: text('Ada') },
+      });
+      return current;
+    });
+    renderWithClient(
+      <IssueDetail {...props} />,
+      client({ getIssue: async () => current, updateIssue, listIssueMetadata: async () => ({ entries }) }),
+    );
+    await userEvent.type(await screen.findByLabelText('Size'), 'mall');
+    await userEvent.clear(screen.getByLabelText('Owner'));
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'In progress');
+    await waitFor(() => expect(screen.getByLabelText('Area')).toHaveValue('API'));
+    expect(screen.getByLabelText('Size')).toHaveValue('Small');
+    expect(screen.getByLabelText('Owner')).toHaveValue('');
+    await userEvent.click(screen.getByRole('button', { name: 'Save issue' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    const save = (updateIssue.mock.calls[1] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(save.patch?.fields).toEqual({ Size: text('Small') });
+    expect(save.patch?.clearFields).toEqual(['Owner']);
   });
 
   it('reads and writes board field values under the field name, as the server keys them', async () => {
