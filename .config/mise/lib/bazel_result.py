@@ -155,7 +155,65 @@ def worst(conclusions):
     return 'success'
 
 
-def summarize(name, jobs, run_conclusion):
+def workflow_jobs(path):
+    """Read job-level `name`, `uses` and `continue-on-error` from a trusted
+    workflow file. Only literal values are trusted; anything else is ignored."""
+    jobs = {}
+    current = None
+    inside = False
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        top = re.match(r'^([A-Za-z0-9_-]+):', line)
+        if top:
+            inside = top.group(1) == 'jobs'
+            current = None
+            continue
+        if not inside:
+            continue
+        job = re.match(r'^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$', line)
+        if job:
+            current = job.group(1)
+            jobs[current] = {'name': None, 'uses': None, 'continue_on_error': False}
+            continue
+        if current is None:
+            continue
+        prop = re.match(r'^    ([A-Za-z0-9_-]+):\s*(.*?)\s*$', line)
+        if not prop:
+            continue
+        key, value = prop.group(1), re.sub(r'\s+#.*$', '', prop.group(2))
+        if key == 'name':
+            if value and not value.startswith('${{'):
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                    value = value[1:-1]
+                jobs[current]['name'] = value
+        elif key == 'uses':
+            jobs[current]['uses'] = value
+        elif key == 'continue-on-error':
+            jobs[current]['continue_on_error'] = value == 'true'
+    return jobs
+
+
+def tolerated_failures(root):
+    """API job names of called-workflow jobs declared job-level
+    continue-on-error: true in the trusted workflow files. Only those jobs can
+    fail without failing the called workflow and the run."""
+    bazel = workflow_jobs(root / '.github/workflows/ci-bazel.yml')
+    tolerated = set()
+    for caller in CALLED_JOBS:
+        uses = bazel.get(caller, {}).get('uses')
+        require(isinstance(uses, str) and uses.startswith('./.github/workflows/') and uses.endswith('.yml'))
+        path = root / uses
+        require(path.is_file())
+        for job_id, job in workflow_jobs(path).items():
+            if job['continue_on_error']:
+                name = job['name']
+                require(isinstance(name, str) and name != '')
+                tolerated.add(f'{caller} / {name}')
+    return tolerated
+
+
+def summarize(name, jobs, run_conclusion, tolerated):
     """Return (passed, detail) for one needed job id from the API job list."""
     if name in PLAIN_JOBS:
         matches = [job for job in jobs if job['name'] == PLAIN_JOBS[name]]
@@ -166,17 +224,19 @@ def summarize(name, jobs, run_conclusion):
     require(name in CALLED_JOBS)
     children = [job for job in jobs if job['name'].startswith(name + ' / ')]
     if children:
-        conclusions = [job['conclusion'] or 'incomplete' for job in children]
-        if run_conclusion == 'success':
-            # A job with continue-on-error that fails leaves the called workflow
-            # and the run successful (ci-sandbox-conformance's subprocess job),
-            # so a failed child cannot fail the call when the run itself
-            # succeeded. A call with no successful job still proves nothing.
-            passed = 'success' in conclusions
-        else:
-            # A failed or cancelled run: none of the call's jobs may fail,
-            # cancel, time out or skip, and at least one must have succeeded.
-            passed = all(conclusion in PASSING_CHILD for conclusion in conclusions) and 'success' in conclusions
+        conclusions = []
+        passed = 'success' in [job['conclusion'] for job in children]
+        for job in children:
+            conclusion = job['conclusion'] or 'incomplete'
+            conclusions.append(conclusion)
+            if conclusion in PASSING_CHILD:
+                continue
+            # A job with job-level continue-on-error: true that fails leaves the
+            # called workflow and the run successful, but only when the trusted
+            # workflow declares it and the run itself concluded success.
+            if run_conclusion == 'success' and job['name'] in tolerated:
+                continue
+            passed = False
         return passed, 'success' if passed else worst(conclusions)
     calls = [job for job in jobs if job['name'] == name]
     if len(calls) == 1:
@@ -197,9 +257,9 @@ def jobs_of(github, run_id, attempt):
     return normalized
 
 
-def evaluate(binding, jobs):
+def evaluate(binding, jobs, tolerated):
     names = needed(binding['event'], binding['fast'], binding['fork'])
-    details = [(name, *summarize(name, jobs, binding['conclusion'])) for name in names]
+    details = [(name, *summarize(name, jobs, binding['conclusion'], tolerated)) for name in names]
     run_ok = binding['conclusion'] == 'success'
     passed = run_ok and all(ok for _, ok, _ in details)
     summary = 'Bazel jobs: ' + ', '.join(f'{name}={detail}' for name, _, detail in details)
@@ -213,7 +273,7 @@ def bind(github):
     with the reason when the run is one this workflow does not report."""
     require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_run')
     event = unique_json(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
-    require(event['action'] in ('requested', 'completed'))
+    require(event['action'] in ('requested', 'in_progress', 'completed'))
     require(repository(event['repository']) == (github.repo_id, github.repo))
     event_run = event['workflow_run']
     run_id, attempt = integer(event_run['id']), integer(event_run['run_attempt'])
@@ -295,15 +355,17 @@ def reports(github, binding):
 
 
 def target_state(github, binding, found):
-    """The newest run and attempt for the commit, and whether it is completed."""
+    """The newest run and attempt for the commit, and whether it is completed.
+    On a tie for the same run and attempt the completed state wins, so a
+    delayed event handler cannot leave a completed attempt pending."""
     candidates = [{'run_id': binding['run_id'], 'attempt': binding['attempt'],
                    'run_number': binding['run_number'], 'status': binding['status']}]
     row = newest_run(github, binding)
     if row is not None:
         candidates.append(row)
+    best = max((item['run_number'], item['attempt']) for item in candidates)
     known = max(found, key=lambda report: (report['run_number'], report['attempt']), default=None)
-    if known is not None and (known['run_number'], known['attempt']) > max(
-            (item['run_number'], item['attempt']) for item in candidates):
+    if known is not None and (known['run_number'], known['attempt']) >= best:
         run = github.request(f'/actions/runs/{known["run_id"]}/attempts/{known["attempt"]}')
         require(run['id'] == known['run_id'] and run['run_attempt'] == known['attempt']
                 and run['workflow_id'] == binding['workflow_id'])
@@ -312,9 +374,11 @@ def target_state(github, binding, found):
         require(sha(run['head_sha']) == binding['head_sha'] and run['head_branch'] == binding['head_branch'])
         require(repository(run['head_repository']) == binding['head_repository'])
         require(integer(run['run_number']) == known['run_number'])
+        status = 'completed' if run['status'] == 'completed' or known['status'] == 'completed' else run['status']
         candidates.append({'run_id': known['run_id'], 'attempt': known['attempt'],
-                           'run_number': known['run_number'], 'status': run['status']})
-    return max(candidates, key=lambda item: (item['run_number'], item['attempt']))
+                           'run_number': known['run_number'], 'status': status})
+    return max(candidates, key=lambda item: (item['run_number'], item['attempt'],
+                                             1 if item['status'] == 'completed' else 0))
 
 
 def post(github, binding, target, *, passed=None, summary=None):
@@ -363,7 +427,7 @@ def step(github, binding):
         return True
     if completed:
         loaded = load(github, binding, target['run_id'], target['attempt'], target['run_number'])
-        passed, summary = evaluate(loaded, loaded['jobs'])
+        passed, summary = evaluate(loaded, loaded['jobs'], tolerated_failures(Path(os.environ['MISE_PROJECT_ROOT'])))
         post(github, binding, target, passed=passed, summary=summary)
     else:
         post(github, binding, target)

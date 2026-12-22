@@ -277,7 +277,7 @@ test('the fork continuation separates read-only comparison from comment authorit
 
 test('Bazel result is reported by a continuation outside the CI Bazel concurrency group', () => {
   assert.ok(bazelResult, 'CI Bazel Result workflow is missing');
-  assert.deepEqual(bazelResult.on.workflow_run, { workflows: ['CI Bazel'], types: ['requested', 'completed'] });
+  assert.deepEqual(bazelResult.on.workflow_run, { workflows: ['CI Bazel'], types: ['requested', 'in_progress', 'completed'] });
   assert.deepEqual(bazelResult.permissions, {});
   // One report per completed attempt; it is never cancelled, and it is not in
   // the CI Bazel group, so a report waiting for a hosted runner cannot hold
@@ -293,7 +293,8 @@ test('Bazel result is reported by a continuation outside the CI Bazel concurrenc
   const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.with.ref, '${{ github.workflow_sha }}');
   assert.equal(checkout.with['persist-credentials'], false);
-  assert.equal(checkout.with['sparse-checkout'], '.config/mise');
+  assert.match(checkout.with['sparse-checkout'], /\.config\/mise/);
+  assert.match(checkout.with['sparse-checkout'], /\.github\/workflows/);
   const report = job.steps.find((step) => step.run);
   assert.equal(report.run, 'mise run --skip-tools github:workflows:ci-bazel-result:report');
   assert.equal(report.env.GH_TOKEN, '${{ github.token }}');

@@ -139,7 +139,7 @@ sys.stdout.write(json.dumps(route))
     def scenario(self, *, action='completed', event='pull_request', title='Bazel PR validation',
                  conclusion='success', jobs=None, head_repository=None, head_branch='change',
                  run_number=10, attempt=1, latest_attempt=None, status='completed',
-                 row_status=None, row_conclusion=None, run_id=100):
+                 row_status=None, row_conclusion=None, run_id=100, event_status=None, event_conclusion=None):
         self.routes = {
             PREFIX + '/actions/workflows/ci-bazel.yml': {'id': 3, 'path': WORKFLOW, 'name': 'CI Bazel'},
             PREFIX + CHECK_RUNS + '&per_page=100&page=1': {'total_count': 0, 'check_runs': []},
@@ -153,6 +153,10 @@ sys.stdout.write(json.dumps(route))
         event_run = {key: run[key] for key in ('id', 'run_attempt', 'run_number', 'workflow_id', 'path',
                                                'event', 'status', 'conclusion', 'head_sha', 'head_branch',
                                                'repository', 'head_repository', 'pull_requests')}
+        if event_status is not None:
+            event_run['status'] = event_status
+        if event_conclusion is not None or event_status is not None:
+            event_run['conclusion'] = event_conclusion
         self.write('event.json', {'action': action, 'repository': REPO, 'workflow_run': event_run})
         self.set_rows()
 
@@ -232,6 +236,16 @@ sys.stdout.write(json.dumps(route))
                 jobs[index] = job(entry['name'], 'failure')
         self.scenario(title='Full Bazel verification', jobs=jobs, conclusion='success')
         self.assert_check('success', 'sandbox-conformance=success')
+        # Only a job the trusted workflow declares continue-on-error may fail in
+        # a successful run; another child failing still fails the check.
+        self.setUp()
+        undeclared = full_jobs()
+        for index, entry in enumerate(undeclared):
+            if entry['name'] == 'sandbox-conformance / Conformance (docker worker)':
+                undeclared[index] = job(entry['name'], 'failure')
+        self.scenario(title='Full Bazel verification', jobs=undeclared, conclusion='success')
+        self.assert_check('failure', 'sandbox-conformance=failure')
+        # The same declared failure in a failed run still fails.
         self.setUp()
         self.scenario(title='Full Bazel verification', jobs=jobs, conclusion='failure')
         self.assert_check('failure', 'sandbox-conformance=failure')
@@ -346,6 +360,26 @@ sys.stdout.write(json.dumps(route))
         # 50926909206); it verified nothing and must fail the required check.
         self.scenario(title='Full Bazel verification', conclusion='cancelled', jobs=[])
         self.assert_check('failure', 'verify=missing')
+
+    def test_skipped_or_empty_called_workflow_fails_the_check(self):
+        jobs = [entry for entry in fast_jobs() if not entry['name'].startswith('dylint / ')]
+        jobs.append(job('dylint', 'skipped'))
+        self.scenario(jobs=jobs)
+        self.assert_check('failure', 'dylint=skipped')
+        self.setUp()
+        jobs = [entry for entry in fast_jobs() if not entry['name'].startswith('dylint / ')]
+        jobs += [job('dylint / Dylint scope', 'skipped'), job('dylint / Dylint', 'skipped')]
+        self.scenario(jobs=jobs)
+        self.assert_check('failure', 'dylint=skipped')
+
+    def test_missing_or_duplicated_job_fails_the_check(self):
+        jobs = [entry for entry in fast_jobs() if entry['name'] != 'Bazel PR validation']
+        self.scenario(jobs=jobs)
+        self.assert_check('failure', 'validate=missing')
+        self.setUp()
+        jobs = fast_jobs() + [job('Bazel PR validation', 'success')]
+        self.scenario(jobs=jobs)
+        self.assert_check('failure', 'validate=duplicate')
 
     def test_requested_run_marks_the_check_pending(self):
         # A queued run posts an in-progress check, so a later run cannot leave
@@ -496,11 +530,24 @@ sys.stdout.write(json.dumps(route))
         self.scenario(attempt=3, jobs=jobs, run_number=10, latest_attempt=3, conclusion='failure')
         self.assert_check('failure', 'dylint=failure', run_id=100, attempt=3)
 
-    def test_requested_rerun_turns_a_success_pending(self):
-        self.scenario(action='requested', attempt=2, run_number=10, latest_attempt=2,
-                      status='queued', conclusion=None, jobs=[])
+    def test_in_progress_rerun_turns_a_success_pending(self):
+        # GitHub does not send `requested` for a rerun; `in_progress` fires when
+        # the new attempt starts.
+        self.scenario(action='in_progress', attempt=2, run_number=10, latest_attempt=2,
+                      status='in_progress', conclusion=None, jobs=[])
         self.set_reports([[self.report_row(100, 1, 10, conclusion='success')]])
         self.assert_pending(run_id=100, attempt=2, run_number=10)
+
+    def test_in_progress_initial_run_marks_pending(self):
+        self.scenario(action='in_progress', status='in_progress', conclusion=None, jobs=[])
+        self.assert_pending()
+
+    def test_delayed_requested_handler_does_not_reopen_a_completed_attempt(self):
+        # The requested event was delivered late: its API fetch saw the attempt
+        # queued, but the run has since completed. The completed state wins.
+        self.scenario(action='requested', status='completed', conclusion='success', jobs=fast_jobs(),
+                      event_status='queued', event_conclusion=None)
+        self.assert_check('success', 'validate=success')
 
     def test_malformed_inputs_refuse_without_reporting(self):
         for change in ('action', 'repository', 'workflow', 'head'):
@@ -508,7 +555,7 @@ sys.stdout.write(json.dumps(route))
             self.scenario(jobs=fast_jobs())
             event = json.loads((self.root / 'event.json').read_text())
             if change == 'action':
-                event['action'] = 'in_progress'
+                event['action'] = 'deleted'
             elif change == 'repository':
                 event['repository'] = {'id': 9, 'full_name': 'other/project'}
             elif change == 'workflow':

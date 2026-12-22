@@ -7,14 +7,17 @@ name: CI Bazel Result
 # in the CI Bazel concurrency group: a report that waits for a busy hosted
 # runner delays only the check, never the next CI Bazel run.
 #
-# A requested run marks the check pending on its commit, so a newer run for the
-# same commit (for example adding ci:full to a pull request that already passed
-# validation) cannot leave an older success visible while it is queued or
-# running. The completed run replaces it with the aggregated result.
+# A requested or started run marks the check pending on its commit, so a newer
+# run for the same commit (for example adding ci:full to a pull request that
+# already passed validation) does not leave an older success as the effective
+# check while it runs. The completed run replaces it with the aggregated
+# result. GitHub does not send `requested` for a rerun; `in_progress` covers a
+# rerun once it starts. This job itself waits for a runner when the hosted queue
+# is busy, so the pending mark lands when it starts, not when the run is queued.
 on:
   workflow_run:
     workflows: [CI Bazel]
-    types: [requested, completed]
+    types: [requested, in_progress, completed]
 
 permissions: {}
 
@@ -40,7 +43,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
-          sparse-checkout: .config/mise
+          # The workflow files carry the continue-on-error policy the reporter
+          # verifies against.
+          sparse-checkout: |
+            .config/mise
+            .github/workflows
           persist-credentials: false
 
       - name: Install mise
