@@ -262,7 +262,7 @@ pub enum Response {
     Observed {
         request_id: String,
         native: Native,
-        proof: Proof,
+        proof: Box<Proof>,
         observer_container: String,
         observer_absent: bool,
     },
@@ -708,7 +708,7 @@ impl Observer {
         Response::Observed {
             request_id: id.into(),
             native: envelope.native,
-            proof: envelope.proof,
+            proof: Box::new(envelope.proof),
             observer_container: container.into(),
             observer_absent: true,
         }
