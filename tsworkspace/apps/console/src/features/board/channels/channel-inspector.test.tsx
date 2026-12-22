@@ -322,7 +322,7 @@ describe('posting', () => {
       times: 3,
       target: { case: 'channel', value: 'general' },
     });
-    expect(request.scheduleId).toBeTruthy();
+    expect(request.scheduleId).toMatch(/^sch_[0-7][0-9a-hjkmnp-tv-z]{25}$/);
     expect(await screen.findByText('Message scheduled.')).toBeInTheDocument();
   });
 });

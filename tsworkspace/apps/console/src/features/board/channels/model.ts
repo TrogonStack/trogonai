@@ -1,5 +1,12 @@
 import type { board } from '@trogonai/proto';
 
+import { newUlid } from '../ids';
+
+// Board accepts a schedule id only as `sch_` plus a lowercase ULID, and never mints one itself.
+export function newScheduleId(): string {
+  return `sch_${newUlid()}`;
+}
+
 export type ChannelView = 'threads' | 'activity' | 'tasks';
 
 export const taskStateOptions = [

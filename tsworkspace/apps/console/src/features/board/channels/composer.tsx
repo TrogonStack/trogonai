@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import { DeliveryFields, deliveryTiming, sendNow, type DeliveryValues } from './delivery';
-import { labelMap, taskIds } from './model';
+import { labelMap, newScheduleId, taskIds } from './model';
 import { useNotify } from './notice';
 import { useChangeTask, useCreateSchedule, useIdempotencyKey, useWriteMessage } from './queries';
 
@@ -69,7 +69,7 @@ export function PostComposer({
         if (timing) {
           await schedule.mutateAsync({
             boardId,
-            scheduleId: crypto.randomUUID(),
+            scheduleId: newScheduleId(),
             spec: { ...timing, target: { case: 'channel', value: channel }, content, labels },
           });
           notify('Message scheduled.');
@@ -245,7 +245,7 @@ export function ReplyForm({ boardId, threadId }: { boardId: string; threadId: st
         if (timing) {
           await schedule.mutateAsync({
             boardId,
-            scheduleId: crypto.randomUUID(),
+            scheduleId: newScheduleId(),
             spec: { ...timing, target: { case: 'threadId', value: threadId }, content, labels },
           });
           notify('Reply scheduled.');
