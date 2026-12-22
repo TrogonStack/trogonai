@@ -167,7 +167,10 @@ Protected payloads are unsupported.
 | --- | --- |
 | `await actor.submit(key, method, value, *, invocation_id, max_attempts=3)` | Persist work and return its current `ActorInvocation`. The attempt limit counts the first claim and ranges from 1 to 100. |
 | `await actor.get(key, invocation_id)` | Read the retained invocation. An unknown ID raises `ServerError` with status 404. |
-| `await actor.cancel(key, invocation_id)` | Cancel queued or running work. Prior checkpoints survive. Terminal records stay unchanged. |
+| `await actor.cancel(key, invocation_id)` | Cancel queued, running or suspended work. Prior checkpoints survive. Terminal records stay unchanged. |
+| `await ctx.suspend(wait_id)` | Release the worker lease and keep the invocation at the head of its queue. Use a distinct ID for each wait. |
+| `await actor.suspend(key, invocation_id, wait_id)` | Suspend queued work before a worker claims it. |
+| `await actor.resume(key, invocation_id, *, wait_id, value=...)` | Resume the wait named in the original approval request. The next worker sees the optional value as `ctx.resume_value`. A stale or repeated ID raises `ServerError` with status 409. |
 | `worker.register(method, handler)` | Register a synchronous or async function accepting `(ctx, value)`. The worker only claims a compatible head of a key's FIFO queue. |
 | `await worker.run_once()` | Run at most one attempt. Return its updated invocation or `None` when idle. |
 | `await worker.run(*, poll_interval=0.05)` | Poll until cancelled. The delay between idle polls is in seconds. |
@@ -183,8 +186,11 @@ language must preserve the encoded bytes, including numeric forms such as
 
 An `ActorInvocation` includes `name`, `key`, `invocation_id`, `method`, `input`,
 `sequence`, `attempt`, `max_attempts`, `checkpoint_index`, `progress`, `status`
-and `result`. Status starts as `queued`, changes to `running` on claim and
-ends as `succeeded`, `failed` or `cancelled`. Only `succeeded` carries a
+and `result`. Status starts as `queued` and changes to `running` on claim.
+While `suspended`, the invocation exposes its `wait_id`. Resuming continues
+the same attempt. If the worker loses its lease before a checkpoint, its
+replacement receives the resume value again. Work ends as `succeeded`,
+`failed` or `cancelled`. Only `succeeded` carries a
 result, which may be `None`. Sequences start at one per key.
 
 An `ActorContext` exposes mutable `state`, `key`, `invocation_id`, `attempt`,

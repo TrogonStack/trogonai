@@ -939,23 +939,42 @@ mod invocations {
     }
 
     #[test]
-    fn suspension_releases_compute_without_releasing_the_logical_head() {
+    fn suspension_survives_an_offline_wait_and_restarts_at_the_logical_head() {
         let mut s = OriginState::new("one");
-        invoke(&mut s, submit("a"), 0);
+        let mut request = submit("a");
+        request["maxAttempts"] = json!(1);
+        invoke(&mut s, request, 0);
         invoke(&mut s, submit("b"), 0);
         let grant = invoke(&mut s, claim("add"), 1);
         let mut suspend = owner(&grant, "suspend");
         suspend["waitId"] = json!("approval");
         assert_eq!(invoke(&mut s, suspend, 2)["status"], "suspended");
-        assert_eq!(invoke(&mut s, claim("add"), 3)["status"], "idle");
+
+        // A snapshot written by the old engine carries a five-minute deadline.
+        let mut snapshot = serde_json::to_value(&s).unwrap();
+        snapshot["actorInboxes"]["accounts"]["alice"]["records"]["a"]["wait_timeout_at"] =
+            json!(300_002);
+        let mut s: OriginState = serde_json::from_value(snapshot).unwrap();
+        let week = 7 * 24 * 60 * 60 * 1_000;
+        let parked = invoke(&mut s, inspect("a", "get"), week);
+        assert_eq!(parked["status"], "suspended");
+        assert_eq!(parked["waitId"], "approval");
+        assert_eq!(invoke(&mut s, claim("add"), week)["status"], "idle");
+        at(&mut s, "object.invoke", owner(&grant, "renew"), 409, week);
         let mut resume = inspect("a", "resume");
         resume["waitId"] = json!("approval");
         resume["value"] = json!({"data":"b2s"});
-        assert_eq!(invoke(&mut s, resume, 4)["status"], "queued");
-        let resumed = invoke(&mut s, claim("add"), 5);
+        assert_eq!(invoke(&mut s, resume.clone(), week)["status"], "queued");
+        at(&mut s, "object.invoke", resume, 409, week);
+
+        let mut s: OriginState = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        let resumed = invoke(&mut s, claim("add"), week * 2);
         assert_eq!(resumed["invocationId"], "a");
+        assert_eq!(resumed["attempt"], 1);
         assert_eq!(resumed["resumeValue"], json!({"data":"b2s"}));
-        assert_eq!(invoke(&mut s, claim("add"), 6)["status"], "idle");
+        assert_eq!(invoke(&mut s, claim("add"), week * 2)["status"], "idle");
+        invoke(&mut s, owner(&resumed, "complete"), week * 2);
+        assert_eq!(invoke(&mut s, claim("add"), week * 2)["invocationId"], "b");
     }
 
     #[test]
@@ -980,6 +999,11 @@ mod invocations {
             invoke(&mut s, inspect("a", "get"), 3)["status"],
             "suspended"
         );
+
+        let mut snapshot = serde_json::to_value(&s).unwrap();
+        snapshot["actorInboxes"]["accounts"]["alice"]["records"]["a"]["wait_id"] = Value::Null;
+        let mut s: OriginState = serde_json::from_value(snapshot).unwrap();
+        at(&mut s, "object.invoke", inspect("a", "resume"), 409, 4);
     }
 
     #[test]

@@ -128,6 +128,9 @@ class LocalActors:
         record.pop("_expiresAt", None)
         record["status"] = status
         if status not in ("queued", "suspended"):
+            record.pop("waitId", None)
+            record.pop("_continueAttempt", None)
+            record.pop("_resumeValue", None)
             address = (record["name"], record["key"])
             del self.pending[address][record["invocationId"]]
 
@@ -215,7 +218,8 @@ class LocalActors:
         if record is None:
             return 200, {"status": "idle"}
         record["status"] = "running"
-        record["attempt"] += 1
+        if not record.pop("_continueAttempt", False):
+            record["attempt"] += 1
         record["_expiresAt"] = now + data["leaseMs"]
         record["_token"] = uuid4().hex
         reply = _public(record)
@@ -224,7 +228,8 @@ class LocalActors:
         if current:
             reply["state"] = deepcopy(current["state"])
         record.pop("steering", None)
-        record.pop("resumeValue", None)
+        if "_resumeValue" in record:
+            reply["resumeValue"] = deepcopy(record["_resumeValue"])
         return 200, reply
 
     def handle(
@@ -275,16 +280,14 @@ class LocalActors:
         if action in ("get", "cancel"):
             return 200, _public(record)
         if action == "resume":
-            if record["status"] != "suspended" or (
-                "waitId" in data and data["waitId"] != record.get("waitId")
-            ):
+            if record["status"] != "suspended" or data.get("waitId") != record["waitId"]:
                 return _conflict("not_suspended")
+            if "_resumeValue" in record and "value" in data:
+                return _conflict("resume_pending")
             record["status"] = "queued"
             record.pop("waitId", None)
             if "value" in data:
-                record["resumeValue"] = data["value"]
-            else:
-                record.pop("resumeValue", None)
+                record["_resumeValue"] = data["value"]
             self.pending.setdefault(address, {}).setdefault(invocation_id, None)
             return 200, _public(record)
         if action == "steer":
@@ -305,6 +308,9 @@ class LocalActors:
             if not allowed:
                 return _conflict("turn_lost")
             if action == "suspend":
+                if owns:
+                    record["_continueAttempt"] = True
+                    record.pop("_resumeValue", None)
                 record["status"] = "suspended"
                 record["waitId"] = data["waitId"]
                 record.pop("_token", None)
@@ -332,12 +338,8 @@ class LocalActors:
         if action == "renew":
             record["_expiresAt"] = now + data["leaseMs"]
         elif action == "fail":
+            record.pop("_resumeValue", None)
             self._fail(record, data["retryable"])
-        elif action == "suspend":
-            record["status"] = "suspended"
-            record["waitId"] = data["waitId"]
-            record.pop("_token", None)
-            record.pop("_expiresAt", None)
         else:
             if data["checkpointIndex"] != record["checkpointIndex"]:
                 return _conflict("turn_lost")
@@ -369,6 +371,7 @@ class LocalActors:
             if action == "checkpoint":
                 if record["checkpointIndex"] == _MAX_UINT32:
                     return _conflict("checkpoint_exhausted")
+                record.pop("_resumeValue", None)
                 record["progress"] = data["progress"]
                 record["checkpointIndex"] += 1
             else:

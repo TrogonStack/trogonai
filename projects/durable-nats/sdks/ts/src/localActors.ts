@@ -6,6 +6,8 @@ interface Entry {
   record: ActorRecord;
   acceptedAt: number;
   lease?: { token: string; expiresAt: number };
+  continueAttempt?: boolean;
+  resumeValue?: Value;
 }
 
 export interface ActorInbox {
@@ -37,6 +39,7 @@ function endAttempt(entry: Entry, retryable: boolean): void {
   delete entry.lease;
   const { record } = entry;
   record.status = retryable && record.attempt < record.maxAttempts ? "queued" : "failed";
+  if (record.status === "failed") delete entry.resumeValue;
 }
 
 function head(inbox: ActorInbox, now: number): Entry | undefined {
@@ -137,7 +140,8 @@ function valid(request: ActorRequest): boolean {
     case "get":
     case "cancel": return true;
     case "suspend": return (request.turnToken === undefined || id(request.turnToken)) && id(request.waitId);
-    case "resume": return request.value === undefined || payload(request.value);
+    case "resume": return (request.waitId === undefined || id(request.waitId)) &&
+      (request.value === undefined || payload(request.value));
     case "steer": return (request.turnToken === undefined || id(request.turnToken)) && payload(request.instruction);
     case "send": return (request.turnToken === undefined || id(request.turnToken)) && id(request.messageId) && id(request.targetName) && id(request.targetKey) && payload(request.payload);
     case "renew": return id(request.turnToken) && lease(request.leaseMs);
@@ -178,8 +182,12 @@ export function localActor(
     const turnToken = randomUUID();
     selected.lease = { token: turnToken, expiresAt: now + request.leaseMs };
     record.status = "running";
-    record.attempt++;
-    const reply = structuredClone({ ...record, turnToken, ...(state && { state }) });
+    if (!selected.continueAttempt) record.attempt++;
+    delete selected.continueAttempt;
+    const reply = structuredClone({
+      ...record, turnToken, ...(state && { state }),
+      ...(selected.resumeValue && { resumeValue: selected.resumeValue }),
+    });
     delete record.steering;
     return reply;
   }
@@ -217,16 +225,16 @@ export function localActor(
   if (request.action === "cancel") {
     if (record.status === "queued" || record.status === "running" || record.status === "suspended") {
       record.status = "cancelled";
-      delete record.resumeValue;
+      delete entry.resumeValue;
+      delete entry.continueAttempt;
       delete record.waitId;
     }
   } else if (request.action === "resume") {
-    if (record.status !== "suspended" ||
-      (request.waitId !== undefined && request.waitId !== record.waitId)) fail(409, "not_suspended");
+    if (record.status !== "suspended" || request.waitId !== record.waitId) fail(409, "not_suspended");
+    if (entry.resumeValue && request.value !== undefined) fail(409, "resume_pending");
     record.status = "queued";
     delete record.waitId;
-    if (request.value !== undefined) record.resumeValue = structuredClone(request.value);
-    else delete record.resumeValue;
+    if (request.value !== undefined) entry.resumeValue = structuredClone(request.value);
     if (!inbox.pending.includes(entry)) inbox.pending.push(entry);
   } else if (request.action === "steer") {
     if (record.status === "succeeded" || record.status === "failed" || record.status === "cancelled") fail(409, "invocation_finished");
@@ -237,6 +245,10 @@ export function localActor(
       ? record.status === "queued"
       : record.status === "running" && entry.lease?.token === request.turnToken;
     if (!owned) fail(409, "turn_lost");
+    if (request.turnToken !== undefined) {
+      entry.continueAttempt = true;
+      delete entry.resumeValue;
+    }
     record.status = "suspended";
     record.waitId = request.waitId;
     delete entry.lease;
@@ -260,6 +272,7 @@ export function localActor(
     if (request.action === "renew") {
       entry.lease.expiresAt = now + request.leaseMs;
     } else if (request.action === "fail") {
+      delete entry.resumeValue;
       endAttempt(entry, request.retryable);
     } else {
       if (!("checkpointIndex" in request) || record.checkpointIndex !== request.checkpointIndex) fail(409, "turn_lost");
@@ -291,6 +304,7 @@ export function localActor(
         record.result = structuredClone(request.result);
         record.status = "succeeded";
       }
+      delete entry.resumeValue;
       objects.set(address, { state: structuredClone(request.state), version, receipts: current?.receipts ?? {} });
     }
   }

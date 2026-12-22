@@ -15,13 +15,38 @@ Objects and actors share the same state for a key. Actor workers start each
 attempt at handler entry. **The handler uses its checkpoint to decide what
 to skip.** A workflow journal is unnecessary for this recovery path.
 
-## Compose actor work with other durable operations
+## Wait for an external decision
 
-An actor invocation can release its worker lease while retaining its FIFO
-position. Call `suspend` with a stable `waitId`, then call `resume` after the
-external result is available. The invocation becomes the next eligible head,
-and the optional resume value is returned on its next claim. No process needs
-to renew a lease while the invocation is waiting.
+Call `suspend` with a stable wait ID to free the worker lease. The invocation
+keeps its place in line until a matching resume or cancellation. There is no
+five-minute deadline. Other keys can still make progress. To impose a business
+deadline, have the application cancel the invocation when the deadline passes.
+
+Give each new wait on an invocation a distinct ID. Store the ID with the
+approval request and send that same ID back. Looking up the latest ID when
+an old response arrives could approve a different decision.
+
+| SDK | Resume invocation `refund` for Alice with a decision |
+| --- | --- |
+| TypeScript | `await actor.resume("refund", { waitId: "review-1", value: "approve" })` |
+| Python | `await actor.resume("alice", "refund", wait_id="review-1", value="approve")` |
+| Elixir | `ActorClient.resume(actor, "refund", "approve", wait_id: "review-1")` |
+| Rust | `actor.resume("refund", "review-1", "approve").await?` |
+
+Resuming a handler continues its current attempt, even at the retry limit.
+The next worker starts at handler entry with the optional decision. If it
+loses its lease before acknowledging the decision, a retry can receive it
+again. Checkpoint the decision or its effect before relying on it later.
+Checkpoint, completion, explicit failure and a new handler suspension clear
+the pending value. See [offline approval](../sdks/ts/docs/offline-approval.md)
+for a runnable example with a separate worker process.
+
+Update callers that omitted the wait ID. Upgrade every engine writer before
+relying on indefinite waits. Older writers can expire a suspension after
+five minutes. A new writer ignores the old deadline on a retained suspension.
+An invocation that already failed stays failed.
+
+## Compose actor work with other durable operations
 
 `steer` records one pending instruction for an unfinished invocation. The next
 claim includes that instruction and consumes it. This makes a signal visible to
@@ -95,7 +120,7 @@ A view always reads the latest committed object version.
 - An exhausted invocation or explicit terminal error becomes `failed`.
   Use `ClientError::ActorTerminal` in Rust, `ActorTerminalError` in Python
   and TypeScript, or `{:error, :terminal}` in Elixir.
-- `cancel` changes queued or running work to `cancelled` and invalidates
+- `cancel` changes queued, suspended or running work to `cancelled` and invalidates
   ownership. Whichever terminal transition commits first wins. Completion,
   failure and cancellation release the key. Committed checkpoints survive.
   A paused worker may still execute application code after losing ownership.
@@ -127,7 +152,7 @@ Supply the origin in the NATS head or Connect body. Every request includes
 | `claim` | `method`, `leaseMs` | Return `{"status":"idle"}` or a running record with a private `turnToken` and any existing `state`. |
 | `renew` | `turnToken`, `leaseMs` | Extend this attempt's lease by 1,000 to 300,000 ms. |
 | `suspend` | `waitId`, optional `turnToken` | Persist a wait, release the lease and retain the invocation's FIFO position. A token is required when a running worker suspends itself. |
-| `resume` | optional `waitId`, optional encoded `value` | Wake a suspended invocation and optionally attach its resume value. |
+| `resume` | `waitId`, optional encoded `value` | Wake only the matching wait. The next claim can carry the decision as `resumeValue`. |
 | `steer` | encoded `instruction`, optional `turnToken` | Persist one instruction for the next claim. An in-turn caller supplies its lease token and is fenced if it has lost ownership. |
 | `send` | `messageId`, `targetName`, `targetKey`, encoded `payload`, optional `turnToken` | Persist and deduplicate a standalone outgoing message intent. The dispatcher accepts it as a recipient invocation with method `message`. |
 | `checkpoint` | `turnToken`, `checkpointIndex`, `state`, `progress`, optional `messages` | Atomically commit a snapshot, advance the index and persist new message intents while retaining ownership. |
@@ -136,13 +161,16 @@ Supply the origin in the NATS head or Connect body. Every request includes
 
 The public record contains `name`, `key`, `invocationId`, `method`, `input`,
 `sequence` (from 1), `attempt` and `checkpointIndex` (from 0), `maxAttempts`,
-`status`, any latest `progress`, `waitId`, `steering` and `resumeValue`, and the
+`status`, any latest `progress`, `waitId` and `steering`, and the
 `result` on success. Status is `queued`, `running`, `suspended`, `succeeded`,
 `failed` or `cancelled`. A successful
 request returns 200, including when the invocation has failed. Malformed
 requests return 400 and missing IDs return 404. Conflicting submissions
 return 409 `invocation_conflict`. An invalid lease or stale checkpoint
-index returns 409 `turn_lost`.
+index returns 409 `turn_lost`. A missing, stale or already resumed wait ID
+returns 409 `not_suspended`. If a client suspends a queued invocation that
+already has a pending decision, supplying a second value returns 409
+`resume_pending`. Resume without another value to keep the original decision.
 
 The default SDKs encode values as unpadded base64url UTF-8 JSON. They sort
 input object keys. Deduplication compares the encoded bytes and headers.

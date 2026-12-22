@@ -20,10 +20,48 @@ from durable_nats_sdk import (
     DurableObject,
     ObjectTurnLostError,
 )
-from durable_nats_sdk.network import NatsNetwork, discover_engine
+from durable_nats_sdk.network import NatsNetwork, ServerError, discover_engine
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)
+
+
+async def test_named_wait_resume_over_connect_and_nats(live_engine: Any) -> None:
+    origin = f"approval-{uuid4()}"
+    network = await NatsNetwork.connect(live_engine.nats_url, origin=origin)
+
+    async def review(ctx: ActorContext[int], _value: Any) -> list[Any]:
+        if ctx.progress is None:
+            await ctx.checkpoint("submitted")
+            await ctx.suspend("approval")
+        if ctx.progress == "submitted":
+            await ctx.checkpoint(ctx.resume_value)
+            await ctx.suspend("release")
+        return [ctx.progress, ctx.resume_value]
+
+    try:
+        native = ActorClient(network, "orders")
+        async with await Client.connect(
+            live_engine.nats_url, live_engine.http_url, group=origin
+        ) as client:
+            actor = client.actor("orders")
+            worker = client.actor_worker("orders", 0)
+            worker.register("review", review)
+            await actor.submit("a", "review", None, invocation_id="one", max_attempts=1)
+            assert (await worker.run_once()).wait_id == "approval"
+            with pytest.raises(ServerError, match="not_suspended"):
+                await native.resume("a", "one", wait_id="release")
+            await actor.resume("a", "one", wait_id="approval", value="approved")
+            assert (await worker.run_once()).wait_id == "release"
+            with pytest.raises(ServerError, match="not_suspended"):
+                await actor.resume("a", "one", wait_id="approval")
+            await native.resume("a", "one", wait_id="release", value=False)
+            with pytest.raises(ServerError, match="not_suspended"):
+                await native.resume("a", "one", wait_id="release")
+            completed = await worker.run_once()
+            assert (completed.attempt, completed.result) == (1, ["approved", False])
+    finally:
+        await network.close()
 
 
 async def test_resume_after_submitter_exit_and_worker_loss(

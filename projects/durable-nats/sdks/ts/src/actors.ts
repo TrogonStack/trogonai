@@ -209,10 +209,13 @@ export class ActorClient {
     }));
   }
 
-  async resume(invocationId: string, value?: unknown): Promise<ActorInvocation> {
+  /** Resume only the named wait. A stale or repeated decision conflicts. */
+  async resume(invocationId: string, options: { waitId: string; value?: unknown }): Promise<ActorInvocation> {
+    validateIdentifier(options?.waitId, "waitId");
+    const { waitId, value } = options;
     const encoded = value === undefined ? undefined : encodeObject(this.codec, value);
     return invocation(this.codec, await request(this.network, {
-      ...this.address(invocationId), action: "resume", ...(encoded && { value: encoded }),
+      ...this.address(invocationId), action: "resume", waitId, ...(encoded && { value: encoded }),
     }));
   }
 
