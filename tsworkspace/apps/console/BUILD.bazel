@@ -119,6 +119,7 @@ vitest_bin.vitest_test(
     data = [
         ":node_modules",
         ":test_inputs",
+        "//rsworkspace/crates/board/board-domain:src/constants.rs",
         "//tsworkspace:node_modules/vitest",
     ],
     env = VITEST_ENV,

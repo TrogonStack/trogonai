@@ -1,10 +1,12 @@
 import { create } from '@bufbuild/protobuf';
-import { screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { boardInfo, fakeClient, message, renderInspector, thread, viewer } from './test-support';
+import { ChannelInspector } from './channel-inspector';
+import { boardInfo, fakeClient, message, Providers, renderInspector, thread, viewer } from './test-support';
 
 const seenKey = (actor = viewer) => `board.inspector.seen:${JSON.stringify(['brd-1', actor])}`;
 
@@ -53,6 +55,49 @@ describe('channel list', () => {
       expect(JSON.parse(localStorage.getItem(seenKey('bob'))!)).toEqual({ general: '5', random: '1' }),
     );
     expect(screen.queryByTestId('unread')).toBeNull();
+  });
+
+  it('retains all initial positions when storage writes fail on the selected channel', async () => {
+    const save = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Storage unavailable');
+    });
+    try {
+      renderInspector(fakeClient(), { channel: 'general' });
+      await screen.findByRole('button', { name: 'random' });
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(screen.queryByTestId('unread')).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  it.each(['board', 'viewer'])('keeps reads separate when the %s changes without unmounting', async (change) => {
+    const nextBoard = change === 'board' ? 'brd-2' : 'brd-1';
+    const nextViewer = change === 'viewer' ? 'bob' : viewer;
+    const nextKey = `board.inspector.seen:${JSON.stringify([nextBoard, nextViewer])}`;
+    localStorage.setItem(nextKey, JSON.stringify({ general: '0', random: '0' }));
+    const client = fakeClient();
+    const inspector = (boardId: string) => (
+      <Providers client={client}>
+        <ChannelInspector boardId={boardId} search={{ channel: 'general' }} onSearch={() => {}} />
+      </Providers>
+    );
+    const { rerender } = render(inspector('brd-1'));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(seenKey())!)).toEqual({ general: '5', random: '1' }));
+    client.getBoard.mockResolvedValue(
+      boardInfo({ id: nextBoard, viewerActor: nextViewer, channelActivity: { general: 6n, random: 1n } }),
+    );
+    try {
+      if (change === 'board') rerender(inspector(nextBoard));
+      else {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      }
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(nextKey)!)).toEqual({ general: '6', random: '0' }));
+      expect(screen.getByRole('button', { name: 'random' })).toHaveAttribute('aria-description', 'Unread activity');
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it('merges newer reads from another tab and never moves a read back', async () => {

@@ -30,8 +30,7 @@ describe('reaction catalog', () => {
 
   it('gives every reaction one glyph', () => {
     for (const [id, glyph] of reactionCatalog) {
-      expect(glyph, id).toMatch(/^\p{Extended_Pictographic}|^\p{Regional_Indicator}|^[\d#*]⃣?/u);
-      expect(glyph.endsWith('\u{fe0f}'), id).toBe(false);
+      expect(glyph, id).toMatch(/^\p{Extended_Pictographic}$/u);
     }
     expect(new Set(reactionCatalog.map(([, glyph]) => glyph)).size).toBe(reactionCatalog.length);
   });

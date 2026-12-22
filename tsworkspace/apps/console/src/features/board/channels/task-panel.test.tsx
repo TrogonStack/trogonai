@@ -1,6 +1,6 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -493,6 +493,29 @@ describe('task leases held in this tab', () => {
     expect(client.changeTask.mock.calls[1]![0].idempotencyKey).not.toBe(
       client.changeTask.mock.calls[0]![0].idempotencyKey,
     );
+  });
+
+  it('rearms the expiry timer for a lease longer than the browser timeout limit', async () => {
+    vi.useFakeTimers();
+    try {
+      const duration = 30 * 24 * 60 * 60 * 1000;
+      const lease = create(board.LeaseSchema, {
+        holder: viewer,
+        epoch: 7n,
+        expiresAtMs: BigInt(Date.now() + duration),
+      });
+      ensureLeaseRecord('brd-1', 't-1').lease = lease;
+      renderInspector(withThread(taskThread(held({ lease }), { canManageLease: true, canClaim: true })), open);
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(screen.getByText('Renew lease')).toBeVisible();
+      await act(() => vi.advanceTimersByTimeAsync(duration - 200));
+      expect(screen.getByText('Renew lease')).toBeVisible();
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(screen.getByText('Lease expired.')).toBeVisible();
+      expect(screen.queryByText('Renew lease')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rechecks the lease when it expires without a Board event', async () => {

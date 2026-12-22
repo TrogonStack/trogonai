@@ -156,13 +156,19 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
   useEffect(() => {
     if (leaseDeadline === undefined) return;
     const deadline = Math.min(leaseDeadline, permissionDeadline);
-    const timer = setTimeout(
-      () => {
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      const remaining = deadline - Date.now() + 25;
+      if (remaining > maxTimer) {
+        timer = setTimeout(arm, maxTimer);
+        return;
+      }
+      timer = setTimeout(() => {
         rerender();
         writes.refresh().catch((error: unknown) => notify(failure(error), true));
-      },
-      Math.min(deadline - Date.now() + 25, maxTimer),
-    );
+      }, remaining);
+    };
+    arm();
     return () => clearTimeout(timer);
     // `writes` and `notify` are recreated on every render; the deadline alone decides the timer.
   }, [threadId, leaseDeadline, permissionDeadline]);

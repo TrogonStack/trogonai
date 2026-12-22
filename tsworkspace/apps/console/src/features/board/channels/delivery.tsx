@@ -43,7 +43,6 @@ export async function prepareSchedule({
   labels,
   files,
   pending,
-  now = Date.now(),
 }: {
   values: DeliveryValues;
   target: ScheduleTarget;
@@ -51,11 +50,10 @@ export async function prepareSchedule({
   labels: Record<string, string>;
   files: Pick<ComposerFiles, 'upload' | 'uploadedIds'>;
   pending: PendingSchedule | undefined;
-  now?: number;
 }): Promise<{ pending: PendingSchedule; spec: ScheduleSpec }> {
   const firstAtMs = values.sendAt ? new Date(values.sendAt).getTime() : Number.NaN;
   if (!Number.isSafeInteger(firstAtMs)) throw new Error('Choose a future send time.');
-  const past = firstAtMs <= now;
+  const past = firstAtMs <= Date.now();
   const spec: ScheduleSpec = { target, content: { markdown }, labels, firstAtMs: BigInt(firstAtMs) };
   if (values.mode === 'repeat') {
     const minutes = Number(values.repeatMinutes);
@@ -76,7 +74,7 @@ export async function prepareSchedule({
   if (attachmentIds.length) spec.content.attachmentIds = attachmentIds;
   const next = signature(spec);
   if (pending?.signature === next) return { pending, spec };
-  if (past) throw new Error('Choose a future send time.');
+  if (firstAtMs <= Date.now()) throw new Error('Choose a future send time.');
   return { pending: { signature: next, id: newScheduleId() }, spec };
 }
 
