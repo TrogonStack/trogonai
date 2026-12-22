@@ -494,8 +494,8 @@ impl TenantAuthority {
             ));
         }
         let (person, workload) = tokio::try_join!(
-            self.check("board_tenant", account, "person", subject),
-            self.check("board_tenant", account, "workload", subject)
+            self.check("board_parent", account, "person", subject),
+            self.check("board_parent", account, "workload", subject)
         )?;
         let id: PrincipalId = subject
             .to_owned()
@@ -512,11 +512,11 @@ impl TenantAuthority {
             }
         };
         let (r, p, l, m, can_create_board) = tokio::try_join!(
-            self.check("board_tenant", account, "read", subject),
-            self.check("board_tenant", account, "post", subject),
-            self.check("board_tenant", account, "label", subject),
-            self.check("board_tenant", account, "manage", subject),
-            self.check("board_tenant", account, "create_board", subject)
+            self.check("board_parent", account, "read", subject),
+            self.check("board_parent", account, "post", subject),
+            self.check("board_parent", account, "label", subject),
+            self.check("board_parent", account, "manage", subject),
+            self.check("board_parent", account, "create_board", subject)
         )?;
         let role_cap = [
             (r, Permission::Read),
