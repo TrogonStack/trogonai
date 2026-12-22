@@ -109,6 +109,7 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
         },
         {
           onSuccess: (updated) => {
+            if (form.state.values !== value) return;
             form.reset(valuesOf(updated));
             setSaved(true);
           },

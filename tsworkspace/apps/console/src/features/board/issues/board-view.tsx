@@ -111,7 +111,7 @@ export function IssuesBoard({
     options.swimlane.kind === 'tenantField'
       ? tenant.fields.find((field) => field.id === (options.swimlane as { id: string }).id)
       : undefined;
-  // A saved swimlane whose field is gone falls back to plain columns, unless issues still carry its options.
+  // A board field needs its definition to map the saved ID to a name. Shared options retain their field ID.
   const laneUnavailable =
     (options.swimlane.kind === 'boardField' && metadata.isSuccess && !laneField) ||
     (options.swimlane.kind === 'tenantField' &&
