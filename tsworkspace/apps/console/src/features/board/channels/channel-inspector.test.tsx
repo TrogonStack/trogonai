@@ -586,7 +586,7 @@ it('restores a scoped activity search, refreshes matching history and leaves the
   publish();
   expect(await screen.findByText('Updated')).toBeVisible();
   expect(await screen.findByText('No matching activity.')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'heart 2' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'Heart, 2 reactions' })).toHaveAttribute('aria-pressed', 'false');
   expect(reply).toHaveFocus();
   expect(reply).toHaveValue('Draft');
 });
