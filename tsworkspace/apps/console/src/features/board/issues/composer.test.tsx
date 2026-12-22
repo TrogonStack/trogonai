@@ -33,6 +33,26 @@ describe('Composer', () => {
     expect(createIssue.mock.calls[0]![0].channel).toBe('eng');
   });
 
+  it('waits for the board channels before showing the form, so nothing typed is reset', async () => {
+    let resolve: (value: board.Board) => void = () => {};
+    const getBoard = vi.fn(() => new Promise<board.Board>((done) => (resolve = done)));
+    renderWithClient(
+      <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />,
+      {
+        getBoard,
+        listTenantIssueDefinitions: vi.fn(async () => create(board.TenantIssueDefinitionsSchema, {})),
+        createIssue: vi.fn(async () => create(board.IssueSchema, {})),
+      },
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    await waitFor(() => expect(getBoard).toHaveBeenCalled());
+    expect(dialog.queryByLabelText('Title')).toBeNull();
+    resolve(create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] }));
+    await userEvent.type(await dialog.findByLabelText('Title'), 'Release');
+    expect(dialog.getByLabelText('Channel')).toHaveValue('eng');
+    expect(dialog.getByLabelText('Title')).toHaveValue('Release');
+  });
+
   it('reloads shared definitions for the chosen channel', async () => {
     const { listTenantIssueDefinitions } = setup();
     const dialog = within(await screen.findByRole('dialog'));
