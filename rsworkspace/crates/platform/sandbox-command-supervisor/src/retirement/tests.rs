@@ -63,28 +63,36 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
         .is_err()
     );
 
-    // A marked process whose stat is unreadable is not absent: this process's own exec environment
-    // carries the marker, and the injected reader refuses its stat.
-    let marker = format!("CARGO_CRATE_NAME={}", env!("CARGO_CRATE_NAME"));
-    let self_pid = std::process::id();
-    let unreadable_marked = |pid: u32| {
-        if pid == self_pid {
+    // A marked process whose stat is unreadable is not absent: a child carries the marker in its
+    // real environment, and the injected reader refuses its stat inside the marker walk.
+    let mut marked_child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .env("UNIT", "marked")
+        .spawn()
+        .expect("marked sleep fixture");
+    let marked_pid = marked_child.id();
+    let unreadable_marked = move |pid: u32| {
+        if pid == marked_pid {
             Err(StatError::Unproven)
         } else {
             read_stat(pid)
         }
     };
+    // The root predates every other process in the view, so a concurrent test's hidden environment
+    // is skipped as a sidecar and only the marked child's unreadable stat can fail the walk.
     assert!(
         find_family_with(
             unreadable_marked,
             read_environ,
             &BTreeSet::new(),
-            marker.as_bytes(),
-            1,
-            1
+            b"UNIT=marked",
+            std::process::id(),
+            u64::MAX
         )
         .is_err()
     );
+    let _ = marked_child.kill();
+    let _ = marked_child.wait();
 
     // A process in the descendant discovery whose stat is unreadable could be a live descendant:
     // the census cannot prove anything about it.
