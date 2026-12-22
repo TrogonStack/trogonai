@@ -29,14 +29,9 @@ jobs:
           cache: false
       - name: Prepare the pinned verification tools
         working-directory: tools
-        run: |
-          mise trust
-          mise install python github:leanprover/lean4@4.35.0-rc4
+        run: mise run --skip-tools github:workflows:trogon-verify:prepare
       - name: Check committed Lean and TLA+ inputs
         env:
           MISE_AUTO_INSTALL: "false"
-        run: |
-          if ! tools/projects/verification-platform/bin/trogon verify --repo project check --markdown >> "$GITHUB_STEP_SUMMARY"; then
-            echo 'Verification failed. Run trogon verify check on this commit to diagnose the failure.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+        working-directory: project
+        run: mise run --skip-tools github:workflows:trogon-verify:check
