@@ -855,7 +855,10 @@ impl Supervisor {
         if delivered {
             self.reported = members.iter().map(|member| (member.pid, member.start_time)).collect();
         } else {
+            // Fail closed now, not on the next census: the drain's first sweep kills the root and every
+            // direct child — the unreported member among them — while this supervisor still holds them.
             self.begin_drain();
+            let _ = self.hard_signal();
         }
     }
 
