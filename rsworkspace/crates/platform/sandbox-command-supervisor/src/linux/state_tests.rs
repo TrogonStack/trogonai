@@ -432,31 +432,34 @@ fn initialization(supervisor: &Supervisor) -> Result<Command, ProtocolError> {
     .try_into()
 }
 
-/// The state census that ends a just-signaled child may already have reaped it in the same pass, which is not
-/// a failure: either a waitable exit or an ECHILD from an earlier reaping proves the child ended.
+/// A just-signaled child ends on its own schedule, and the census that signaled it may already have reaped
+/// it in the same pass. Wait for the end, and accept the ECHILD of an earlier reaping as the end.
 fn ended_or_reaped(pid: i32) -> TestResult {
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let observed = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    };
-    if observed < 0 {
-        let error = io::Error::last_os_error();
-        require(
-            error.raw_os_error() == Some(libc::ECHILD),
-            "the ended owned child was neither waitable nor reaped",
-        )?;
-        return Ok(());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let observed = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if observed < 0 {
+            let error = io::Error::last_os_error();
+            require(
+                error.raw_os_error() == Some(libc::ECHILD),
+                "the ended owned child was neither waitable nor reaped",
+            )?;
+            return Ok(());
+        }
+        if unsafe { info.si_pid() } == pid as libc::pid_t {
+            return Ok(());
+        }
+        require(Instant::now() < deadline, "the ended owned child did not end")?;
+        std::thread::sleep(Duration::from_millis(1));
     }
-    require(
-        unsafe { info.si_pid() } == pid as libc::pid_t,
-        "the ended owned child had not ended",
-    )?;
-    Ok(())
 }
 
 fn observe_exit(pid: i32) -> TestResult {

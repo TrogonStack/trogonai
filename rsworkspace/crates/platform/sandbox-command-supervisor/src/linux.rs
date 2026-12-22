@@ -20,7 +20,10 @@ use crate::protocol::{
 };
 
 mod constants;
-use constants::{ACK_TIMEOUT, CLEANUP_NOTICE, INIT_TIMEOUT, QUEUED_CONTROL_LIMIT, QUEUED_DATA_LIMIT};
+use constants::{
+    ACK_TIMEOUT, CLEANUP_NOTICE, FAMILY_REPORT_DELIVERY_ATTEMPTS, FAMILY_REPORT_DELIVERY_PAUSE, INIT_TIMEOUT,
+    QUEUED_CONTROL_LIMIT, QUEUED_DATA_LIMIT,
+};
 static EXTERNAL_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn remember_signal(signal: i32) {
@@ -836,21 +839,39 @@ impl Supervisor {
             execution_id: self.execution.clone(),
             members: members.clone(),
         };
-        // The report must reach the holder before this supervisor can die: queue it and write it out now. A
-        // report that cannot be written leaves the holder unable to retire this member after the supervisor
-        // is destroyed, so the supervisor fails closed by draining the family itself while its subreaper
-        // authority still holds every member.
+        // The report must reach the holder before this supervisor can die: queue it and write it out now,
+        // retrying briefly while output frames ahead of it drain, so transient backpressure never drains a
+        // healthy command. A closed output pipe, or a report that still cannot be written after the bounded
+        // wait, leaves the holder unable to retire this member after the supervisor is destroyed, so the
+        // supervisor fails closed by draining the family itself while its subreaper authority still holds
+        // every member.
+        let mut queued = false;
         let mut delivered = false;
-        for attempt in 0..2 {
-            if self.writer.queue(event.clone()).is_ok() {
-                self.writer.flush();
-                delivered = self.writer.pending.is_empty();
-                break;
+        for _ in 0..FAMILY_REPORT_DELIVERY_ATTEMPTS {
+            if !queued {
+                if self.writer.closed {
+                    break;
+                }
+                if self.writer.queue(event.clone()).is_ok() {
+                    queued = true;
+                } else {
+                    self.writer.flush();
+                    if self.writer.closed {
+                        break;
+                    }
+                    std::thread::sleep(FAMILY_REPORT_DELIVERY_PAUSE);
+                    continue;
+                }
             }
             self.writer.flush();
-            if attempt == 1 {
+            if self.writer.closed {
                 break;
             }
+            if self.writer.pending.is_empty() {
+                delivered = true;
+                break;
+            }
+            std::thread::sleep(FAMILY_REPORT_DELIVERY_PAUSE);
         }
         if delivered {
             self.reported = members.iter().map(|member| (member.pid, member.start_time)).collect();
