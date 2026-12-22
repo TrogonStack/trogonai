@@ -107,6 +107,15 @@ export function textField(value: string): board.IssueField {
 export function numberField(value: number): board.IssueField {
   return create(board.IssueFieldSchema, { value: { case: 'number', value } });
 }
+// A field date is a real calendar day written YYYY-MM-DD, the same rule the Board service applies.
+export function validDate(text: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])];
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month && date.getUTCDate() === day;
+}
 export function dateField(value: string): board.IssueField {
   return create(board.IssueFieldSchema, { value: { case: 'date', value } });
 }

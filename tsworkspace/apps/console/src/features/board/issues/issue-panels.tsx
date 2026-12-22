@@ -9,7 +9,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
 import { useBoardClient } from '../context';
-import { dateField, fieldValue, multiField, newId, numberField, singleField, splitList, textField } from './model';
+import {
+  dateField,
+  fieldValue,
+  multiField,
+  newId,
+  numberField,
+  singleField,
+  splitList,
+  textField,
+  validDate,
+} from './model';
 import { issueKeys, useRelationshipsQuery, useSuggestionsQuery } from './queries';
 
 type Open = (boardId: string, issueId: string) => void;
@@ -242,12 +252,10 @@ export function SuggestionsSection({ boardId, issue }: { boardId: string; issue:
     if (changesIssue) void queryClient.invalidateQueries({ queryKey: issueKeys.all(boardId) });
   };
   const argument = kind === 'closeIssue' ? reason : value.trim();
-  // A typed field value must read as its type, so a date is YYYY-MM-DD and a number is finite.
+  // A typed field value must read as its type, so a date is a real YYYY-MM-DD day and a number is finite.
   const typed =
     kind !== 'addField' ||
-    (fieldType === 'date'
-      ? /^\d{4}-\d{2}-\d{2}$/.test(argument)
-      : fieldType !== 'number' || Number.isFinite(Number(argument)));
+    (fieldType === 'date' ? validDate(argument) : fieldType !== 'number' || Number.isFinite(Number(argument)));
   const ready = kind === 'closeIssue' || (argument !== '' && typed && (kind !== 'addField' || fieldName.trim() !== ''));
   const propose = useMutation({
     mutationFn: () => {

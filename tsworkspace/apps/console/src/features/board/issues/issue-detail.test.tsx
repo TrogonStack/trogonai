@@ -740,7 +740,7 @@ it.each([
   });
 });
 
-it('blocks a date proposal that does not parse', async () => {
+it.each(['next week', '2026-13-40', '2026-02-30'])('blocks a date proposal of %s', async (text) => {
   const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
     create(board.IssueSuggestionSchema, {}),
   );
@@ -748,7 +748,7 @@ it('blocks a date proposal that does not parse', async () => {
   await userEvent.selectOptions(await screen.findByLabelText('Suggested change'), 'addField');
   await userEvent.type(screen.getByLabelText('Field name'), 'Due');
   await userEvent.selectOptions(screen.getByLabelText('Field type'), 'date');
-  await userEvent.type(screen.getByLabelText('Field value'), 'next week');
+  await userEvent.type(screen.getByLabelText('Field value'), text);
   expect(screen.getByRole('button', { name: 'Propose suggestion' })).toBeDisabled();
   expect(proposeIssueSuggestion).not.toHaveBeenCalled();
 });
