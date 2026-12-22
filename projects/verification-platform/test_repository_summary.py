@@ -57,8 +57,29 @@ class Summary(RepositoryCase):
         os.environ.get("VERIFY_REPOSITORY_LEAN") == "1", "requires pinned Lean"
     )
     def test_actions_step_passes_and_fails_on_its_current_commit(self):
-        project.initialize(self.root, "sample", "checks", "lean", github=True)
+        project.initialize(self.root, "sample", "checks", "lean")
         self.commit()
+        self.state.rmdir()
+        command = [project.HERE / "bin/trogon", "verify", "--repo", self.root, "github"]
+
+        def github(*flags):
+            return subprocess.run(
+                [*command, *flags], cwd=self.home, capture_output=True, text=True, timeout=30, check=False
+            )
+
+        self.assertNotEqual(github("--check").returncode, 0)
+        self.assertFalse((self.root / ".github").exists())
+        created = github("--json")
+        self.assertEqual(created.returncode, 0, created.stderr)
+        details = json.loads(created.stdout)
+        self.assertEqual(details["files"], [".github/workflows/trogon-verify.yml"])
+        self.assertEqual(details["commit"], self.load().commit)
+        self.commit()
+        checked = github("--check")
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertIn(details["revision"], checked.stdout)
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.git("status", "--porcelain"))
         workflow = (self.root / ".github/workflows/trogon-verify.yml").read_text()
         step = textwrap.dedent(workflow.rsplit("        run: |\n", 1)[1])
         self.assertIn("check --markdown", step)

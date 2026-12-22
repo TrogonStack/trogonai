@@ -30,6 +30,7 @@ from repository_project import (
     digest,
     encode,
     git,
+    github_workflow,
     initialize,
     locate,
     lock,
@@ -81,6 +82,10 @@ def parse():
         "--github",
         action="store_true",
         help="Add a read-only GitHub Actions check pinned to this tool revision",
+    )
+    github = command("github", "Add the pinned GitHub Actions workflow to an existing checks project")
+    github.add_argument(
+        "--check", action="store_true", help="Check the committed workflow against this tool revision without writing"
     )
     reproduce = command(
         "reproduce", "Print a starter's setup, focused check and deliberate failure without running proofs"
@@ -349,6 +354,8 @@ def dispatch(args):
                 f"\nFor setup and a deliberate failure run trogon verify reproduce --example {example}"
             )
         return result
+    if args.action == "github":
+        return github_workflow(Project.load(root, state), check=args.check)
     if args.action == "explain":
         return repository_explain.explain(Project.load(root, state), args.only, args.submission)
     if args.action in ("requirements", "plan"):
@@ -479,6 +486,8 @@ def show(result, machine):
     ):
         if result.get(name) is not None:
             print(name.replace("_", " ").capitalize(), result[name])
+    if result.get("stage") == "github":
+        print("Pinned TrogonAI revision", result["revision"])
     if result.get("stage") == "instructions":
         repository_reproduce.show(result)
         return

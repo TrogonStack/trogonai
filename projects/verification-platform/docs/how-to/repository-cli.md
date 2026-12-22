@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-github-work-plan https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-github-workflow https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -244,6 +244,24 @@ Without a separate implication check, the graph lists the missing argument and i
 ### Run checks on GitHub
 
 `--github` adds [a workflow](../../examples/repository/verify.yml) to your project. Omit the flag and the workflow path in `git add` for local use only. Review the generated file before pushing it. It pins TrogonAI to the CLI checkout's commit, which must be available from GitHub. Update that pin when you adopt a new tool revision. Change the `main` branch filter if needed.
+
+For a checks project that already has a committed configuration, start from
+a clean checkout and add the workflow without regenerating the models.
+
+```sh
+"$TROGON" verify github
+git add .github/workflows/trogon-verify.yml
+git diff --cached -- .github/workflows/trogon-verify.yml
+git commit -s -m "ci: verify committed proofs on GitHub"
+"$TROGON" verify github --check
+```
+
+Review the staged workflow before committing. Compare the printed tool
+revision with the reviewed TrogonAI commit available on GitHub. The command
+creates a local file only. It never pushes, signs a decision or contacts
+GitHub. The read-only `--check` compares the committed workflow byte for byte
+with the template at this tool revision. It reports a different pin or local
+customization without replacing it. Projects with Hydro checks stay local.
 
 The job runs `check --markdown` on pushes to `main` and manual runs. It uses read-only repository access, separate tool and project checkouts, and no signing credentials. Inspect the result under **Actions → Verify committed proofs**. Only run it on trusted revisions. It does not submit claims or grant approvals. Keep Hydro in a local-only project because the adapter rejects CI.
 

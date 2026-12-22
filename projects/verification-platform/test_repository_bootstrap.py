@@ -2,11 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import repository_cli as cli
@@ -71,13 +71,14 @@ class BootstrapTests(unittest.TestCase):
         return {name: observed[name] for name in FLAGS}
 
     def test_inspections_disable_auto_install_before_python(self):
-        for action in ("preflight", "requirements", "plan", "atlas-origin", "atlas-native-origin"):
+        for action in ("preflight", "requirements", "plan", "atlas-origin", "atlas-native-origin", "github"):
             with self.subTest(action=action):
                 self.assertEqual(self.invoke("verify", action, "--json"), OFFLINE)
 
     def test_repo_prefix_forms_and_repetition_preserve_the_actual_inspection_action(self):
         for arguments in (
             ("verify", "--repo", "orders", "requirements"),
+            ("verify", "--repo", "orders", "github", "--check"),
             ("verify", "--repo=orders", "plan"),
             ("verify", "--repo", "plan", "preflight"),
             ("verify", "--repo=preflight", "atlas-origin"),
