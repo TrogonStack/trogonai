@@ -28,6 +28,7 @@
 //! no more than the family the supervisor reported and the census observed.
 
 use super::*;
+use crate::adapter::constants::MAX_TRACKED_FAMILY;
 
 use crate::adapter::constants::{EXECUTION_ID_ENV, SIGNAL_EXEC_USER};
 use crate::adapter::exec_outcome::{FamilyMember, SignalScan, classify_signal_scan};
@@ -178,7 +179,7 @@ impl DockerWorkerProvider {
                         pid: member.pid,
                         start_time: member.start_time,
                     };
-                    if !family.contains(&pin) {
+                    if !family.contains(&pin) && family.len() < MAX_TRACKED_FAMILY {
                         family.push(pin);
                     }
                 }
@@ -293,7 +294,7 @@ impl DockerWorkerProvider {
         let mut family = state.family().to_vec();
         let mut pin = |pid: u32, start_time: u64| {
             let member = FamilyMember { pid, start_time };
-            if !family.contains(&member) {
+            if !family.contains(&member) && family.len() < MAX_TRACKED_FAMILY {
                 family.push(member);
             }
         };

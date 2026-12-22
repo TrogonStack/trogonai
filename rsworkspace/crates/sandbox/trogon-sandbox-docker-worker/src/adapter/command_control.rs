@@ -1,6 +1,7 @@
 use trogon_sandbox_providers::BoundedDocker;
 
 use super::*;
+use crate::adapter::constants::MAX_TRACKED_FAMILY;
 
 impl DockerWorkerProvider {
     /// Retrieves the status of a command previously started via
@@ -335,7 +336,7 @@ impl DockerWorkerProvider {
             .filter(|member| !checked.contains(member))
             .collect();
         for survivor in survivors {
-            if !current.contains(&survivor) {
+            if !current.contains(&survivor) && current.len() < MAX_TRACKED_FAMILY {
                 current.push(survivor);
             }
         }

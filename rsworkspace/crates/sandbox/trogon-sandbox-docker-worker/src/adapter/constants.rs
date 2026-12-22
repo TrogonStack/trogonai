@@ -16,6 +16,12 @@ pub(crate) const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// without bound.
 pub(crate) const MAX_FAMILY_MEMBERS: usize = 4096;
 
+/// Largest number of family members an execution may track: the pinning bound plus one for the root
+/// identity the destroyed-custody seed always pins. Every append stops here — the ingestion of family
+/// reports, the takeover's seed and re-pin, and a signal scan's survivor discovery — so the sealed
+/// retirement census's argument list always fits the supervisor's own token bound (`MAX_CHILDREN + 16`).
+pub(crate) const MAX_TRACKED_FAMILY: usize = MAX_FAMILY_MEMBERS + 1;
+
 /// Succeeds when something listens on the TCP port `$1` (four hex digits)
 /// in this network namespace. Reads the kernel table, so it needs only `grep`.
 pub(crate) const TCP_LISTEN_SCRIPT: &str =
