@@ -23,7 +23,7 @@ use durable_nats::state_blob::{
 use durable_nats::store::{
     Cache, CacheEntry, OriginState, PayloadLimit, StoreError, StoredPromise,
 };
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use testcontainers::{
@@ -295,33 +295,15 @@ impl BrokerEvents {
         self.inner.events.lock().unwrap().len()
     }
 
-    fn broker_refused_since(&self, mark: usize) -> bool {
-        // NATS closes the connection after `-ERR 'Maximum Payload Violation'`.
-        // Depending on read timing the disconnect can surface before or without
-        // the server error, so either event identifies a refused publish here.
-        // The next probe waits for the reconnect first.
-        self.inner
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .skip(mark)
-            .any(|event| {
-                matches!(
-                    event,
-                    async_nats::Event::ServerError(async_nats::ServerError::Other(message))
-                        if message.to_ascii_lowercase().contains("maximum payload")
-                ) || matches!(
-                    event,
-                    async_nats::Event::Disconnected | async_nats::Event::Closed
-                )
-            })
+    fn snapshot_since(&self, mark: usize) -> (Vec<async_nats::Event>, usize) {
+        let events = self.inner.events.lock().unwrap();
+        (events[mark..].to_vec(), events.len())
     }
 
-    async fn wait_broker_refusal(&self, mark: usize) {
+    async fn wait_past(&self, seen: usize) {
         let mut version = self.inner.version.subscribe();
         loop {
-            if self.broker_refused_since(mark) {
+            if self.inner.events.lock().unwrap().len() > seen {
                 return;
             }
             if version.changed().await.is_err() {
@@ -371,6 +353,82 @@ impl Deref for NatsProbe {
 
     fn deref(&self) -> &Self::Target {
         &self.client
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NatsProbeDisposition {
+    Pending,
+    ReplyReady,
+    BrokerRefused,
+    TransportLost,
+}
+
+/// Classify the events seen since a NATS publish started. A disconnect alone is
+/// not payload evidence: an in-limit publish lost to a transient network drop or
+/// broker restart is an indeterminate transport loss, not a measured limit.
+/// Only an explicit maximum-payload server error or an independently measured
+/// HPUB body (headers plus payload) above the broker's negotiated limit counts
+/// as a payload refusal. A buffered reply always wins over transport events.
+fn nats_probe_disposition(
+    events: &[async_nats::Event],
+    observed_hpub_bytes: usize,
+    max_payload: usize,
+    reply_ready: bool,
+) -> NatsProbeDisposition {
+    if reply_ready {
+        return NatsProbeDisposition::ReplyReady;
+    }
+    for event in events {
+        match event {
+            async_nats::Event::ServerError(async_nats::ServerError::Other(message))
+                if message.to_ascii_lowercase().contains("maximum payload") =>
+            {
+                return NatsProbeDisposition::BrokerRefused;
+            }
+            async_nats::Event::ServerError(_) | async_nats::Event::ClientError(_) => {
+                return NatsProbeDisposition::TransportLost;
+            }
+            _ => {}
+        }
+    }
+    let disconnected = events.iter().any(|event| {
+        matches!(
+            event,
+            async_nats::Event::Disconnected | async_nats::Event::Closed
+        )
+    });
+    if !disconnected {
+        return NatsProbeDisposition::Pending;
+    }
+    if max_payload > 0 && observed_hpub_bytes > max_payload {
+        NatsProbeDisposition::BrokerRefused
+    } else {
+        NatsProbeDisposition::TransportLost
+    }
+}
+
+/// Broker-visible HPUB body size: serialized header block plus payload.
+fn nats_headers_size(headers: &HeaderMap) -> usize {
+    let mut size = "NATS/1.0\r\n".len();
+    for (name, values) in headers.iter() {
+        for value in values {
+            let name: &str = name.as_ref();
+            size += name.len() + ": ".len() + value.as_str().len() + "\r\n".len();
+        }
+    }
+    size + "\r\n".len()
+}
+
+fn nats_reply_observed(message: &async_nats::Message) -> Observed {
+    let body: Value = serde_json::from_slice(&message.payload).unwrap_or(Value::Null);
+    let status = status_of(&body);
+    Observed {
+        accepted: status == Some(200),
+        transport_visible: true,
+        status,
+        kind: body["code"].as_str().unwrap_or("").to_owned(),
+        message: message_of(&body),
     }
 }
 
@@ -678,6 +736,8 @@ async fn nats_request_once(
     let mut headers = HeaderMap::new();
     headers.insert("Workflow-Reply-To", inbox.as_str());
     let encoded_bytes = bytes.len();
+    let observed_hpub_bytes = encoded_bytes + nats_headers_size(&headers);
+    let max_payload = nc.server_info().max_payload;
     let mark = nc.events.mark();
     if let Err(error) = nc
         .publish_with_headers(subject, headers, bytes.into())
@@ -693,17 +753,40 @@ async fn nats_request_once(
         message: format!("no engine reply for {encoded_bytes} encoded request bytes"),
     };
     if let Err(error) = nc.flush().await {
-        if nc.events.broker_refused_since(mark) {
-            wait_after_broker_refusal(nc, mark, encoded_bytes, origin).await;
-            return broker_refusal;
+        let (events, _) = nc.events.snapshot_since(mark);
+        match nats_probe_disposition(&events, observed_hpub_bytes, max_payload, false) {
+            NatsProbeDisposition::BrokerRefused => {
+                wait_after_broker_refusal(nc, mark, encoded_bytes, origin).await;
+                return broker_refusal;
+            }
+            NatsProbeDisposition::TransportLost => panic!(
+                "indeterminate NATS transport loss for {encoded_bytes} encoded request bytes (origin {origin}, HPUB body {observed_hpub_bytes} bytes, broker limit {max_payload}): {error}"
+            ),
+            NatsProbeDisposition::Pending | NatsProbeDisposition::ReplyReady => {
+                panic!("NATS flush failed for {encoded_bytes} encoded request bytes (origin {origin}): {error}")
+            }
         }
-        panic!("NATS flush failed for {encoded_bytes} encoded request bytes (origin {origin}): {error}");
     }
     let deadline = tokio::time::Instant::now() + reply_timeout;
     loop {
-        if nc.events.broker_refused_since(mark) {
-            wait_after_broker_refusal(nc, mark, encoded_bytes, origin).await;
-            return broker_refusal;
+        match replies.next().now_or_never() {
+            Some(Some(message)) => return nats_reply_observed(&message),
+            Some(None) => panic!(
+                "NATS reply subscription closed before a reply for {encoded_bytes} encoded request bytes (origin {origin})"
+            ),
+            None => {}
+        }
+        let (events, seen) = nc.events.snapshot_since(mark);
+        match nats_probe_disposition(&events, observed_hpub_bytes, max_payload, false) {
+            NatsProbeDisposition::Pending => {}
+            NatsProbeDisposition::ReplyReady => unreachable!("reply checked above"),
+            NatsProbeDisposition::BrokerRefused => {
+                wait_after_broker_refusal(nc, mark, encoded_bytes, origin).await;
+                return broker_refusal;
+            }
+            NatsProbeDisposition::TransportLost => panic!(
+                "indeterminate NATS transport loss for {encoded_bytes} encoded request bytes (origin {origin}, HPUB body {observed_hpub_bytes} bytes, broker limit {max_payload})"
+            ),
         }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -713,7 +796,6 @@ async fn nats_request_once(
         }
         tokio::select! {
             biased;
-            _ = nc.events.wait_broker_refusal(mark) => {}
             message = replies.next() => {
                 let message = match message {
                     Some(message) => message,
@@ -721,18 +803,9 @@ async fn nats_request_once(
                         "NATS reply subscription closed before a reply for {encoded_bytes} encoded request bytes (origin {origin})"
                     ),
                 };
-                let body: Value =
-                    serde_json::from_slice(&message.payload).unwrap_or(Value::Null);
-                let status = status_of(&body);
-                let body_message = message_of(&body);
-                return Observed {
-                    accepted: status == Some(200),
-                    transport_visible: true,
-                    status,
-                    kind: body["code"].as_str().unwrap_or("").to_owned(),
-                    message: body_message,
-                };
+                return nats_reply_observed(&message);
             }
+            _ = nc.events.wait_past(seen) => {}
             _ = tokio::time::sleep(remaining) => {
                 panic!(
                     "NATS engine reply timed out after {reply_timeout:?} for {encoded_bytes} encoded request bytes (origin {origin})"
@@ -2414,6 +2487,94 @@ fn compare_fixture_broker(measured: &BrokerFixture) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod transport_signal_tests {
+    use super::*;
+
+    #[test]
+    fn disconnect_only_in_limit_is_indeterminate_transport_loss() {
+        for event in [async_nats::Event::Disconnected, async_nats::Event::Closed] {
+            assert_eq!(
+                nats_probe_disposition(std::slice::from_ref(&event), 100, 100, false),
+                NatsProbeDisposition::TransportLost
+            );
+            assert_eq!(
+                nats_probe_disposition(std::slice::from_ref(&event), 99, 100, false),
+                NatsProbeDisposition::TransportLost
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_max_payload_error_is_broker_refusal() {
+        let events = [async_nats::Event::ServerError(
+            async_nats::ServerError::Other("Maximum Payload Violation".to_owned()),
+        )];
+        assert_eq!(
+            nats_probe_disposition(&events, 50, 100, false),
+            NatsProbeDisposition::BrokerRefused
+        );
+    }
+
+    #[test]
+    fn over_limit_disconnect_is_broker_refusal() {
+        let events = [async_nats::Event::Disconnected];
+        assert_eq!(
+            nats_probe_disposition(&events, 101, 100, false),
+            NatsProbeDisposition::BrokerRefused
+        );
+    }
+
+    #[test]
+    fn buffered_reply_wins_over_disconnect() {
+        let events = [async_nats::Event::Disconnected];
+        assert_eq!(
+            nats_probe_disposition(&events, 100, 100, true),
+            NatsProbeDisposition::ReplyReady
+        );
+        assert_eq!(
+            nats_probe_disposition(&events, 101, 100, true),
+            NatsProbeDisposition::ReplyReady
+        );
+    }
+
+    #[test]
+    fn hpub_body_size_counts_serialized_headers_and_payload() {
+        let mut headers = HeaderMap::new();
+        headers.insert("Workflow-Reply-To", "_INBOX.test");
+        assert_eq!(
+            nats_headers_size(&headers),
+            b"NATS/1.0\r\nWorkflow-Reply-To: _INBOX.test\r\n\r\n".len()
+        );
+    }
+
+    #[tokio::test]
+    async fn reconnect_wait_requires_disconnect_then_connected() {
+        let events = BrokerEvents::new();
+        let mark = events.mark();
+        events.record(async_nats::Event::ServerError(
+            async_nats::ServerError::Other("Maximum Payload Violation".to_owned()),
+        ));
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            events.wait_reconnected_after(mark)
+        )
+        .await
+        .is_err());
+        events.record(async_nats::Event::Disconnected);
+        assert!(tokio::time::timeout(
+            Duration::from_millis(20),
+            events.wait_reconnected_after(mark)
+        )
+        .await
+        .is_err());
+        events.record(async_nats::Event::Connected);
+        tokio::time::timeout(Duration::from_secs(1), events.wait_reconnected_after(mark))
+            .await
+            .expect("reconnected after disconnect");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
