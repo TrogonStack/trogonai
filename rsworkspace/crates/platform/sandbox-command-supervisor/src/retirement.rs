@@ -363,13 +363,17 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
         if !environ.split(|byte| *byte == 0).any(|entry| entry == marker) {
             continue;
         }
-        if let Ok(stat) = read_stat(pid)
-            && live(&stat)
-        {
-            family.insert(Token {
-                pid,
-                start_time: stat.start_time,
-            });
+        match read_stat(pid) {
+            Ok(stat) if live(&stat) => {
+                family.insert(Token {
+                    pid,
+                    start_time: stat.start_time,
+                });
+            }
+            // A marked process whose stat cannot be read is not absent: the census cannot prove
+            // anything about it, so it fails closed instead of omitting the member.
+            Err(StatError::Unproven) => return Err(()),
+            _ => {}
         }
     }
     for _ in 0..RETIRE_MAX_ROUNDS {
@@ -382,7 +386,13 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
             if pid <= 1 || pid == self_pid {
                 continue;
             }
-            let Ok(stat) = read_stat(pid) else { continue };
+            let stat = match read_stat(pid) {
+                Ok(stat) => stat,
+                Err(StatError::Absent) => continue,
+                // A process whose stat cannot be read could be a live descendant of the family: the
+                // census cannot prove anything about it, so it fails closed instead of skipping it.
+                Err(StatError::Unproven) => return Err(()),
+            };
             if !live(&stat) {
                 continue;
             }
@@ -393,13 +403,15 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
             if family.contains(&token) {
                 continue;
             }
-            let parent_live = family
-                .iter()
-                .find(|member| member.pid == stat.parent)
-                .is_some_and(|member| {
-                    read_stat(stat.parent).is_ok_and(|parent| parent.start_time == member.start_time)
-                });
-            if parent_live && family.insert(token) {
+            let Some(member) = family.iter().find(|member| member.pid == stat.parent) else {
+                continue;
+            };
+            match read_stat(stat.parent) {
+                Ok(parent) if parent.start_time == member.start_time => {}
+                Err(StatError::Unproven) => return Err(()),
+                _ => continue,
+            }
+            if family.insert(token) {
                 added = true;
             }
         }
