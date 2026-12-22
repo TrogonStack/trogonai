@@ -13,7 +13,6 @@ use trogonai_harness_config::{
 };
 use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::child_store::SessionChildCapability;
-use trogonai_harness_session::log::Options as SessionLogOptions;
 use trogonai_harness_session::resume::WritableResumeError;
 use trogonai_harness_session::runtime::{InvalidContextHistoryStart, RestoredSession, SessionRuntime};
 use trogonai_harness_session::writable::commit::CommitError;
@@ -598,14 +597,10 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     /// order. A tail that cannot be written is recorded as a shutdown failure and
     /// leaves no handoff, so a relaunch does not promise a session whose log is
     /// missing turns.
-    pub async fn close_native_session(
-        &mut self,
-        options: &SessionLogOptions,
-        host: &SessionHost<'_>,
-    ) -> Option<ResumeHandoff> {
+    pub async fn close_native_session(&mut self, host: &SessionHost<'_>) -> Option<ResumeHandoff> {
         let intent = self.take_resume_handoff_intent();
         let mut writable = self.writable.take()?;
-        if let Err(error) = writable.flush_refused_history_turns(options, host).await {
+        if let Err(error) = writable.flush_refused_history_turns(host).await {
             self.record_shutdown_failure(error.to_string());
             return None;
         }
