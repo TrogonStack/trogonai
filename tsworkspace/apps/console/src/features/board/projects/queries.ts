@@ -38,9 +38,14 @@ export function useProjectWorkflowSteps(boardId: string) {
   });
 }
 
+// A refetch that started before the save would land older data over the saved project, so it is cancelled first.
 function useStore(boardId: string) {
   const queryClient = useQueryClient();
-  return (project: board.BoardProject) => {
+  return async (project: board.BoardProject) => {
+    await Promise.all([
+      queryClient.cancelQueries({ queryKey: projectKeys.detail(boardId, project.id) }),
+      queryClient.cancelQueries({ queryKey: projectKeys.list(boardId) }),
+    ]);
     queryClient.setQueryData(projectKeys.detail(boardId, project.id), project);
     queryClient.setQueryData<board.BoardProject[]>(projectKeys.list(boardId), (projects = []) =>
       projects.some((item) => item.id === project.id)

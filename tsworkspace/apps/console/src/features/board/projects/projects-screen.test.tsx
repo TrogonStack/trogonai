@@ -492,6 +492,29 @@ describe('Projects', () => {
     expect(second).not.toBe(first);
   });
 
+  it('keeps a saved project when an older refetch finishes after the save', async () => {
+    let release: () => void = () => undefined;
+    let calls = 0;
+    const get = vi.fn(async () => {
+      calls += 1;
+      if (calls > 1) await new Promise<void>((resolve) => (release = resolve));
+      return project();
+    });
+    const client = fakes([project()], {
+      getBoardProject: get,
+      changeBoardProject: vi.fn(async () => project({ revision: 4n, name: 'Billing' })),
+    });
+    await renderScreen(client);
+    await screen.findByText('Billing reliability', { selector: 'h2' });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getAllByRole('button', { name: 'Unlink' })[0]!);
+    expect(await screen.findByText('Billing', { selector: 'h2' })).toBeInTheDocument();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Billing', { selector: 'h2' })).toBeInTheDocument();
+  });
+
   it('tells the operator to refresh when the project changed underneath them', async () => {
     const change = vi.fn().mockRejectedValue(new ConnectError('revision', Code.Aborted));
     await renderScreen(fakes([project()], { changeBoardProject: change }));
