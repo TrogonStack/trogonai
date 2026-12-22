@@ -64,7 +64,11 @@ conform() {
   everystate conform -hidden 1 -trace "$work/$1.json" -config "$model/Guarded.cfg" "$model/DeciderStore.tla"
 }
 
-conform jetstream
+if [[ -n "${TROGONAI_DECIDER_STORE_EXPORT:-}" ]]; then
+  conform jetstream 2>&1 | tee "$work/conformance"
+else
+  conform jetstream
+fi
 status=0
 conform omitted > "$work/control" 2>&1 || status=$?
 if [[ "$status" != 20 ]]; then
@@ -73,3 +77,26 @@ if [[ "$status" != 20 ]]; then
   exit 1
 fi
 echo "Rejected a trace with the winning batch missing from replay."
+
+if [[ -n "${TROGONAI_DECIDER_STORE_EXPORT:-}" ]]; then
+  export_dir=$TROGONAI_DECIDER_STORE_EXPORT
+  umask 077
+  mkdir -- "$export_dir"
+  cp "$work"/{jetstream.json,omitted.json,conformance,control,laws,stores} \
+    "$model"/{DeciderStore.tla,Guarded.cfg} "$export_dir/"
+  everystate --version > "$export_dir/everystate.version"
+  lean --version > "$export_dir/lean.version"
+  (cd rsworkspace && rustc --version && cargo --version) > "$export_dir/rust.version"
+  python3 - "$export_dir" "$status" <<'PYTHON'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
+with (directory / "manifest.json").open("x") as manifest:
+    json.dump({"schema": 1, "conform_exit": 0, "control_exit": int(sys.argv[2]), "sha256": files},
+              manifest, sort_keys=True)
+PYTHON
+fi
