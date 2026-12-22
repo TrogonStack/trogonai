@@ -15,6 +15,7 @@ from pathlib import Path
 import assignment
 import candidate
 import design
+import harness_failure
 import implementation
 from local import Rejected, broker, digest, read, ref, require, run, write
 
@@ -22,7 +23,7 @@ STAGES = {
     "design": ("atlas.json", "issuer.pem", "verification.json", "source.json"),
     "issue": ("issue.json", "link.json"),
     "claim": ("claim.json",),
-    "patch": ("change.patch", "candidate.rs", "harness.json", "controls.json"),
+    "patch": harness_failure.OUTPUTS,
     "complete": ("completion.json",),
 }
 MANIFEST = "product-receipts.json"
@@ -126,6 +127,9 @@ def collect(state, args):
         require(args.request and re.fullmatch("[a-f0-9]{64}", args.request),
                 "supply --request from the implementation decision")
     journal = load(state, project, initialize=mode is candidate or until == "design")
+    if mode is implementation and until != "design":
+        require(not harness_failure.interrupted(state),
+                "Harness outcome unknown, preserve this run and inspect the Board assignment. Do not replay this launch.")
 
     @contextmanager
     def stage(name):

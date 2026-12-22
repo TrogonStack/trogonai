@@ -4,14 +4,18 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager, suppress
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 import candidate
+from harness_failure import REPORT, Phase
 from local import (
     BIN,
+    Rejected,
     digest,
     environment,
     port,
@@ -110,7 +114,26 @@ def wait_for_model(process, number):
     require(False, "offline model failed to start")
 
 
-def harness(home, launch, base, request, model):
+@contextmanager
+def track_failure(state, launch):
+    phase = Phase.STARTUP
+
+    def entering(step):
+        nonlocal phase
+        phase = step
+
+    try:
+        yield entering
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException, subprocess.SubprocessError) as error:
+        if phase is Phase.INFERENCE and isinstance(error, subprocess.TimeoutExpired):
+            phase = Phase.TIMEOUT
+        # Child exceptions may include the entire prompt. Keep only the phase.
+        with suppress(OSError):
+            write(state / REPORT, phase.record(launch))
+        raise Rejected(phase.value) from None
+
+
+def harness(home, launch, base, request, model, entering):
     workspace = home / "workspace"
     workspace.mkdir()
     save(workspace / FILE, base)
@@ -128,12 +151,14 @@ def harness(home, launch, base, request, model):
     command = [server_binary(), *FLAGS, "--port", str(number), "--model", model.resolve()]
     with service(command, home) as process:
         wait_for_model(process, number)
+        entering(Phase.INFERENCE)
         prompt = f"Board assignment {launch}\n{request['task']}\n\n{FILE}\n{base.decode()}"
         raw = run([BIN / "trogonai-agent", "ask", "--json", "--max-duration", "240",
                    "--system", SYSTEM, "--tools", TOOLS, "--deny", "bash",
                    "--allow", "edit_file:" + FILE, "--", prompt],
                   cwd=workspace, env=env, timeout=260)
         require(process.poll() is None, "offline model server stopped during inference")
+    entering(Phase.RESPONSE)
     result = json.loads(raw)
     path = workspace / FILE
     require(list(workspace.iterdir()) == [path] and not path.is_symlink() and path.is_file()
@@ -141,8 +166,9 @@ def harness(home, launch, base, request, model):
     output = path.read_bytes()
     calls = result["tool_calls"]
     require(result["exit_code"] == 0 and result["model"] == MODEL and result["session_id"]
-            and all(c["name"] in ("read_file", "edit_file") for c in calls)
-            and any(c["name"] == "edit_file" and c["status"] == "success" for c in calls)
+            and all(c["name"] in ("read_file", "edit_file") for c in calls), "unexpected Harness response")
+    entering(Phase.EDIT)
+    require(any(c["name"] == "edit_file" and c["status"] == "success" for c in calls)
             and output != base, "Harness did not complete a scoped source edit")
     return output, {"launch_key": launch, "provider": PROVIDER, "model": MODEL,
                     "session_digest": digest(result["session_id"].encode()), "exit_code": 0,
@@ -183,8 +209,10 @@ def check_regressions(outcomes):
     candidate.check_results(outcomes, False)
 
 
-def regress(workspace, source, base, output):
+def regress(workspace, source, base, output, entering=None):
     check_scope(base, output)
+    if entering:
+        entering(Phase.REGRESSION)
     candidate.prepare(workspace)
     implementation = workspace / candidate.DECIDE
     tests = implementation.with_suffix("") / "tests.rs"
@@ -205,16 +233,21 @@ def execute(state, launch, authorize, source, model):
     request = source["request"]
     base = candidate.SOURCE.read_bytes()
     require(digest(base) == source["resume_digest"], "base file changed before implementation")
-    with tempfile.TemporaryDirectory(dir=state) as directory:
-        home = Path(directory)
-        authorize()
-        output, receipt = harness(home, launch, base, request, model)
-        require(profile(model) == request["profile"], "model or tools changed during implementation")
-        controls = regress(home / "rsworkspace", source, base, output)
-    save(state / "candidate.rs", output)
-    save(state / "change.patch", candidate.patch(base, output))
-    write(state / "controls.json", controls)
-    write(state / "harness.json", receipt)
+    with ExitStack() as stack:
+        with tempfile.TemporaryDirectory(dir=state) as directory:
+            home = Path(directory)
+            authorize()
+            entering = stack.enter_context(track_failure(state, launch))
+            output, receipt = harness(home, launch, base, request, model, entering)
+            entering(Phase.PROFILE)
+            require(profile(model) == request["profile"], "model or tools changed during implementation")
+            entering(Phase.SCOPE)
+            controls = regress(home / "rsworkspace", source, base, output, entering)
+        entering(Phase.SAVE)
+        save(state / "candidate.rs", output)
+        save(state / "change.patch", candidate.patch(base, output))
+        write(state / "controls.json", controls)
+        write(state / "harness.json", receipt)
 
 
 def inspect(state, launch, source):
