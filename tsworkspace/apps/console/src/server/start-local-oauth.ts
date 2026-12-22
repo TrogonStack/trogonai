@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 
+import { localBoardGateway } from './board-gateway.ts';
 import { composeGateway, composeTLS } from './compose-demo.ts';
 import { gatewayProbe } from './llm-gateway.ts';
 import { localOAuth } from './local-oauth.ts';
@@ -47,8 +48,10 @@ async function start() {
     probe: compose ? gatewayProbe(process.env.TROGONAI_LLM_GATEWAY_PORT, 'host.docker.internal') : undefined,
     gateway: compose ? composeGateway() : undefined,
     composeIssuer: compose ? config.issuer : undefined,
+    board: compose ? localBoardGateway(process.env, origin) : undefined,
   });
   const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  server.on('upgrade', handler.upgrade);
   server.once('close', backend.close);
   server.on('error', () => {
     backend.close();

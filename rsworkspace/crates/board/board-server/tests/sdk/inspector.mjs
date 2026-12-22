@@ -74,7 +74,7 @@ async function verify() {
     assert.equal(await firstReply.getByRole("button", {name: "Thumbs up, 1 reaction"}).count(), 0);
 
     const permalink = page.url();
-    assert.match(permalink, /[?&]thread=thr-/);
+    assert.match(permalink, /[?&]thread=thr_/);
     assert.ok(!permalink.includes(process.env.BOARD_TOKEN));
 
     await page.getByLabel("Channel", {exact: true}).fill("operations");
@@ -115,7 +115,7 @@ async function verify() {
     await match.waitFor();
     assert.equal(await labelFilters.inputValue(), "state=blocked|ready\nreview=done");
 
-    const listUrl = new URL("/v1/boards/" + process.env.BOARD_ID + "/threads", process.env.BOARD_ENDPOINT);
+    const listUrl = new URL("/v1alpha1/boards/" + process.env.BOARD_ID + "/threads", process.env.BOARD_ENDPOINT);
     listUrl.search = new URLSearchParams({label: "Kind=runbook", limit: "1"});
     const limited = await fetch(listUrl, {headers: {Authorization: "Bearer " + process.env.BOARD_TOKEN}});
     assert.equal(limited.status, 200);
@@ -176,7 +176,7 @@ async function verify() {
     await coffeeReaction.waitFor({state: "detached"});
 
     const threadId = new URL(permalink).searchParams.get("thread");
-    const threadUrl = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID +
+    const threadUrl = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID +
       "/threads/" + threadId;
     const headers = {Authorization: "Bearer " + process.env.BOARD_OBSERVER_TOKEN};
     const writeAsOwner = action => fetch(threadUrl + "/messages:write", {
@@ -306,7 +306,7 @@ async function verify() {
     await page.getByRole("status").getByText("message revision differs from the requested revision", {exact: true}).waitFor();
     assert.equal(await rootEditor.inputValue(), "Conflicting local draft.");
 
-    const boardUrl = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID;
+    const boardUrl = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID;
     const ownerJson = {Authorization: "Bearer " + process.env.BOARD_TOKEN, "Content-Type": "application/json"};
     const privateGrant = await fetch(boardUrl + ":mutate", {
       method: "POST",
@@ -546,12 +546,12 @@ async function verify() {
     const oldestTask = await createTask("operations", "Oldest task in operations.", {priority: "high"}, "observer");
     const laterTask = await createTask("engineering/releases", "Later engineering task.");
     await createTask("private", "Hidden inspector task.");
-    const changeTask = (threadId, action) => fetch(boardUrl + "/threads/" + threadId + "/task:change", {
+    const changeTask = (taskId, action) => fetch(boardUrl + "/tasks/" + taskId + ":change", {
       method: "POST",
       headers: ownerJson,
       body: JSON.stringify(action),
     });
-    assert.equal((await changeTask(laterTask.threadId, {block: {reason: "Waiting on review"}})).status, 200);
+    assert.equal((await changeTask(laterTask.taskId, {block: {reason: "Waiting on review"}})).status, 200);
     const tasksButton = channels.getByRole("button", {name: "Tasks", exact: true});
     await tasksButton.click();
     const taskList = page.getByRole("region", {name: "Tasks", exact: true});
@@ -603,7 +603,7 @@ async function verify() {
     await firstTask.waitFor();
     assert.equal(await taskList.getByLabel("Task labels", {exact: true}).inputValue(), "priority=high");
     assert.equal(await secondTask.count(), 0);
-    assert.equal((await changeTask(oldestTask.threadId, {block: {reason: "Deployment hold"}})).status, 200);
+    assert.equal((await changeTask(oldestTask.taskId, {block: {reason: "Deployment hold"}})).status, 200);
     await taskList.getByText("No matching tasks.", {exact: true}).waitFor();
     await taskDetails.getByText("Blocked", {exact: true}).waitFor();
     await taskDetails.getByText("Deployment hold", {exact: true}).waitFor();

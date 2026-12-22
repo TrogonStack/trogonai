@@ -13,7 +13,7 @@ use agent_client_protocol::v1::schema::{
 use anyhow::{Context, Result, bail};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask, RunTarget};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -204,7 +204,7 @@ pub(crate) async fn work(
 ) -> Result<Turn> {
     let Claimed { task, thread } = claimed;
     client.bind_permission_epoch(task.epoch());
-    client.bind_permission_task(&task.id);
+    client.bind_permission_task(&task.id, &task.thread_id);
     let _permission_binding = PermissionBinding { client };
     if stop.is_cancelled() {
         tasks::release(board, &settings.board, &task).await?;
@@ -226,7 +226,7 @@ pub(crate) async fn work(
         session.clone(),
         vec![ContentBlock::Text(TextContent::new(body.as_str()))],
     )
-    .meta(operation_meta(&thread.thread_id, &body));
+    .meta(operation_meta(&task.id, &body));
     client.open(&session.0);
     let expires_at_ms = task.live_until(&thread)?;
     let prompt = prompt_when_free(agent, request);
@@ -261,7 +261,7 @@ pub(crate) async fn work(
             return Ok(Turn::Stopped);
         }
         Err(error) => {
-            if !resumable(board, settings, &task.id).await {
+            if !resumable(board, settings, &task.thread_id).await {
                 cancel(agent, &session).await;
             }
             clear_live_run_best_effort(board, settings, &task, &session.0).await;
@@ -293,14 +293,14 @@ pub(crate) async fn work(
 /// Whether the next claim of a task whose claim was lost will resume its
 /// turn: true unless Board says the task ended or was blocked. The turn is
 /// then left running, since a cancel would stop the turn that claim resumes.
-pub(crate) async fn resumable(board: &BoardClient, settings: &WorkerSettings, task: &str) -> bool {
-    match current_thread(board, &settings.board, task).await {
+pub(crate) async fn resumable(board: &BoardClient, settings: &WorkerSettings, thread_id: &str) -> bool {
+    match current_thread(board, &settings.board, thread_id).await {
         Ok(thread) => thread
             .task
             .as_option()
             .is_some_and(|task| matches!(task.state.as_str(), "ready" | "claimed")),
         Err(error) => {
-            warn!(%task, error = format!("{error:#}"), "Could not read the task after losing its claim");
+            warn!(%thread_id, error = format!("{error:#}"), "Could not read the task after losing its claim");
             true
         }
     }
@@ -386,10 +386,10 @@ pub(crate) fn resumed_answer(replayed: TurnText, prompt: &str) -> String {
 /// The prompt's operation id, the same for every claim that sends the same
 /// prompt for the task, so an agent that journals turns continues a cut-off
 /// turn instead of running its tool calls again.
-fn operation_meta(thread_id: &str, prompt: &str) -> Meta {
+fn operation_meta(task_id: &str, prompt: &str) -> Meta {
     let digest = Sha256::new()
-        .chain_update(thread_id)
-        // A separator, so no two (thread, prompt) pairs hash the same bytes.
+        .chain_update(task_id)
+        // A separator, so no two (task, prompt) pairs hash the same bytes.
         .chain_update([0])
         .chain_update(prompt)
         .finalize();

@@ -16,7 +16,7 @@ use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const EVENTS: &str = "trogonai.board.v1.events.tenant";
 
 fn caller() -> Caller {

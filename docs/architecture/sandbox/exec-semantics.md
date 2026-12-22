@@ -59,6 +59,25 @@ refused because the launch failed. A launch that fails before its command was
 released ends this way too. While the worker has not proven it, a launch without
 a recorded process stays pending for both.
 
+A launcher in the E2B worker may pick up the `Reserved` record of a launch
+another launcher left, so it takes the execution identity of the bootstrap it
+starts when it moves that record to `Preparing`. A preparing write that was
+stored without its reply is therefore this launcher's own exactly when the
+record carries its identity: it ends that record as failed, or as canceled when
+a cancellation reached it first, and no launcher ends a launch another launcher
+prepared.
+
+An unbound `Preparing` record whose launcher is gone is ended only after the
+guest proves that no launcher or runner process still names its execution
+directory and that the directory is gone; the proof leaves an empty marker at
+that path so a late launcher can never start its command. The proof fails closed
+when procfs cannot be enumerated, a live process cannot be read, or the path is
+not a marker owned by the worker identity with no group or other access. It ends
+as failed, or as canceled when a cancellation reached it first. While the guest
+still shows anything of the launch, or cannot be checked, both a retry and a
+cancellation stay pending. This relies on the guest model where the worker runs
+as root in sticky root-owned `/tmp`; a guest root identity is trusted.
+
 Once the release may have reached the sandbox, the E2B worker first makes sure
 that it can no longer take effect. When the command was already released, it
 keeps running: a retry with the same key adopts it, and a cancellation kills it.

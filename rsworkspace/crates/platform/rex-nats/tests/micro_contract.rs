@@ -12,8 +12,8 @@ use grpc_nats_micro::ContentType;
 use grpc_nats_micro::status_codec::{self, ReplyError, ServiceError as ReplyServiceError};
 use rex_nats::authorizer::{Authorizer, DefaultAuthorizer, Grant, GrantSet};
 use rex_nats::projection::{
-    HostRevision, Projection, ProjectionError, ProjectionIdentity, ProjectionState, ProjectionStatus, SnapshotId,
-    SnapshotPage, SnapshotRequest, StateEpoch,
+    HostRevision, InMemoryProjection, Projection, ProjectionConfig, ProjectionError, ProjectionIdentity,
+    ProjectionState, ProjectionStatus, SnapshotId, SnapshotPage, SnapshotRequest, StateEpoch,
 };
 use rex_nats::rex_client::{
     Reconnect, RexClient, RexClientError, RexConnection, RexEvent, RexEventStream, RexReply, RexRequest,
@@ -21,7 +21,7 @@ use rex_nats::rex_client::{
 use rex_nats::service::{RexAdapterService, RexAdapterServiceConfig};
 use rex_nats::subjects::{AdapterMethod, BlockKey, HostAlias, SessionKey, SubjectTarget};
 use trogon_identity_types::SubjectPrincipal;
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 use trogonai_proto::google::rpc::{Code, ErrorInfo};
 use trogonai_proto::rex::v1::*;
@@ -42,6 +42,7 @@ const BOUND: Duration = Duration::from_secs(5);
 struct FakeRex {
     reconnects: AtomicU64,
     reconnect_after_key: bool,
+    timeout_create: bool,
     calls: Mutex<Vec<RexRequest>>,
 }
 
@@ -75,6 +76,14 @@ impl RexClient for FakeRex {
 
     async fn call(&self, request: RexRequest) -> Result<RexReply, RexClientError> {
         self.calls.lock().expect("calls").push(request.clone());
+        if self.timeout_create
+            && matches!(
+                request.method.as_str(),
+                "session.create" | "session.new_window" | "session.new_split"
+            )
+        {
+            return Err(RexClientError::Timeout);
+        }
         if self.reconnect_after_key && request.method.as_str() == "block.event" {
             self.reconnects.fetch_add(1, Ordering::SeqCst);
         }
@@ -286,7 +295,7 @@ async fn connect(server: &CoreTestServer, principal: &str) -> async_nats::Client
 
 async fn start_service(
     rex: Arc<FakeRex>,
-    projection: Arc<FakeProjection>,
+    projection: Arc<dyn Projection>,
     authorizer: Arc<dyn Authorizer>,
 ) -> (CoreTestServer, async_nats::Client, async_nats::service::Service) {
     let server = CoreTestServer::start().await;
@@ -295,7 +304,9 @@ async fn start_service(
         .serve(&client)
         .await
         .expect("serve");
-    client.flush().await.expect("flush");
+    confirm_subscribed(&client)
+        .await
+        .expect("confirm service subscriptions");
     (server, client, service)
 }
 
@@ -361,7 +372,7 @@ fn error_info(error: &ReplyServiceError) -> ErrorInfo {
 
 async fn assert_no_reply(client: &async_nats::Client, subject_name: String, reply: String, payload: Bytes) {
     let mut replies = client.subscribe(reply.clone()).await.expect("reply subscription");
-    client.flush().await.expect("flush");
+    confirm_subscribed(client).await.expect("confirm reply subscription");
     let mut headers = async_nats::HeaderMap::new();
     headers.insert("Content-Type", ContentType::Protobuf.header_value());
     client
@@ -1367,6 +1378,45 @@ async fn service_review_live_status_reads_one_projection_position() {
 }
 
 #[tokio::test]
+async fn rex_contract_only_the_creating_principal_can_resume_a_snapshot() {
+    let projection = InMemoryProjection::with_config(
+        StateEpoch::new("epoch-1").expect("epoch"),
+        "rex-instance-1",
+        ProjectionConfig {
+            snapshot_page_bytes: 4,
+            ..ProjectionConfig::default()
+        },
+    );
+    projection.set_live();
+    let (server, _service_client, service) =
+        start_service(Arc::new(FakeRex::default()), Arc::new(projection), block_grants(&[])).await;
+    let owner = "agent.build-agent";
+    let target = |principal| subject(principal, "", AdapterMethod::GetStateSnapshot);
+    let client = connect(&server, owner).await;
+    let first: GetStateSnapshotResponse = call(&client, target(owner), &GetStateSnapshotRequest::default()).await;
+    assert!(first.parts.expect("page count") > 1);
+    let request = GetStateSnapshotRequest {
+        snapshot_id: Some(first.snapshot_id.clone().expect("snapshot id")),
+        part: Some(1),
+        ..GetStateSnapshotRequest::default()
+    };
+    for other in ["agent.other-agent", "service.build-agent"] {
+        let caller = connect(&server, other).await;
+        let error = call_error::<_, GetStateSnapshotResponse>(&caller, target(other), &request).await;
+        assert_eq!(error.code().code(), Code::FAILED_PRECONDITION);
+        assert_eq!(error_info(&error).reason, "SNAPSHOT_EXPIRED");
+    }
+
+    let reconnected = connect(&server, owner).await;
+    let next: GetStateSnapshotResponse = call(&reconnected, target(owner), &request).await;
+    assert_eq!(next.part, Some(1));
+    assert_eq!(next.snapshot_id, first.snapshot_id);
+    assert_eq!(next.sha256, first.sha256);
+    assert_eq!(next.host_revision, first.host_revision);
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
 async fn service_review_freshness_is_pinned_to_the_requested_snapshot_part() {
     let projection = FakeProjection {
         page_bytes: 17,
@@ -1607,6 +1657,151 @@ async fn round2_program_status_preserves_optional_owner_and_timestamp() {
     assert_eq!((updated.seconds, updated.nanos), (60, 123_000_000));
     assert!(status.records[1].owner.as_option().is_none());
     assert!(status.records[1].updated_at.as_option().is_none());
+    service.stop().await.expect("stop");
+}
+
+fn keyed_creates() -> (OpenSessionRequest, OpenWindowRequest, OpenPaneRequest) {
+    let key = Some("same".to_owned());
+    let session_id = Some(SESSION_ID.to_owned());
+    let layout = buffa::MessageField::some(LayoutNode {
+        node: BlockSpec {
+            flavor: Some("com.superlogical.terminal.shell".to_owned()),
+            ..Default::default()
+        }
+        .into(),
+    });
+    (
+        OpenSessionRequest {
+            idempotency_key: key.clone(),
+            ..Default::default()
+        },
+        OpenWindowRequest {
+            session_id: session_id.clone(),
+            layout: layout.clone(),
+            idempotency_key: key.clone(),
+            ..Default::default()
+        },
+        OpenPaneRequest {
+            session_id,
+            layout,
+            direction: Some(SplitDirection::Vertical.into()),
+            side: Some(SplitSide::After.into()),
+            idempotency_key: key,
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn legacy_create_keys_survive_omitting_absent_wire_options() {
+    let rex = Arc::new(FakeRex::default());
+    let (server, _connection, service) =
+        start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let (mut session, window, pane) = keyed_creates();
+    let create = subject(principal, "", AdapterMethod::OpenSession);
+    let _: OpenSessionResponse = call(&client, create.clone(), &session).await;
+    let _: OpenWindowResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::OpenWindow),
+        &window,
+    )
+    .await;
+    let _: OpenPaneResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::OpenPane),
+        &pane,
+    )
+    .await;
+    let split = SplitSpec {
+        direction: Some(SplitDirection::Vertical.into()),
+        before: window.layout,
+        after: pane.layout,
+        ratio: None,
+    };
+    session.initial_windows.push(InitialWindow {
+        display_name: None,
+        layout: buffa::MessageField::some(LayoutNode { node: split.into() }),
+    });
+    let _: OpenSessionResponse = call(&client, create, &session).await;
+
+    // Golden keys use the original sorted operation JSON, including nulls omitted on the wire.
+    let block = serde_json::json!({"block": {"flavor": "com.superlogical.terminal.shell"}});
+    let calls = rex.calls();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(
+        calls[0].payload,
+        serde_json::json!({
+            "initial_windows": [],
+            "idempotency_key": "rex-nats:3d4bd8cec6acf3c58fe9477dd435f83c830a21d17f355b1121805d8a192c3a82"
+        })
+    );
+    assert_eq!(
+        calls[1].payload,
+        serde_json::json!({
+            "session_id": SESSION_ID, "layout": block, "focus": true,
+            "idempotency_key": "rex-nats:4f70053d7c603ce60802d8ac6648bac6a147a8f1511c866424663cb6faf8fd87"
+        })
+    );
+    assert_eq!(
+        calls[2].payload,
+        serde_json::json!({
+            "session_id": SESSION_ID, "layout": block, "focus": false,
+            "direction": "vertical", "side": "after",
+            "idempotency_key": "rex-nats:61b110c0968e0f7cb1038d776ca241013ef475a3a4f903c6ee2f53f5b23ba0f2"
+        })
+    );
+    assert_eq!(
+        calls[3].payload,
+        serde_json::json!({
+            "initial_windows": [{"layout": {"split": {"direction": "vertical", "before": block, "after": block}}}],
+            "idempotency_key": "rex-nats:a87f2922eb0793d2f8c3f74bd1810b0f8264d24f6923cb0f1b96170cc3ac8d08"
+        })
+    );
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn rex_contract_keyed_creates_omit_absent_options_and_never_retry_timeouts() {
+    let rex = Arc::new(FakeRex {
+        timeout_create: true,
+        ..Default::default()
+    });
+    let (server, _connection, service) =
+        start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
+    for principal in ["agent.build-agent", "agent.other", "service.build-agent"] {
+        let client = connect(&server, principal).await;
+        let (session, window, pane) = keyed_creates();
+        let session =
+            call_error::<_, OpenSessionResponse>(&client, subject(principal, "", AdapterMethod::OpenSession), &session)
+                .await;
+        let window = call_error::<_, OpenWindowResponse>(
+            &client,
+            subject(principal, &session_suffix(), AdapterMethod::OpenWindow),
+            &window,
+        )
+        .await;
+        let pane = call_error::<_, OpenPaneResponse>(
+            &client,
+            subject(principal, &session_suffix(), AdapterMethod::OpenPane),
+            &pane,
+        )
+        .await;
+        for failure in [session, window, pane] {
+            assert_eq!(failure.code().code(), Code::DEADLINE_EXCEEDED);
+            assert_eq!(error_info(&failure).reason, "REX_TIMEOUT");
+        }
+    }
+    let calls = rex.calls();
+    assert_eq!(calls.len(), 9);
+    let mut keys = std::collections::HashSet::new();
+    for request in &calls {
+        let payload = request.payload.as_object().expect("create payload");
+        assert!(payload.values().all(|value| !value.is_null()), "omit absent options");
+        let key = payload["idempotency_key"].as_str().expect("key");
+        assert!(key.len() <= 128 && keys.insert(key));
+    }
     service.stop().await.expect("stop");
 }
 

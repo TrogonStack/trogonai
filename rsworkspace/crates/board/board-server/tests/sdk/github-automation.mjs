@@ -36,11 +36,11 @@ async function verify() {
     await dialog.getByLabel("Allowed base branch", {exact: true}).fill("main");
     await dialog.getByLabel("Required approvals", {exact: true}).fill("1");
     await dialog.getByLabel("Draft base status", {exact: true}).selectOption("ISSUE_STATUS_IN_PROGRESS");
-    await dialog.getByLabel("Draft step", {exact: true}).fill("implementing-step");
+    await dialog.getByLabel("Draft step", {exact: true}).fill("wfs_implementing-step");
     await dialog.getByLabel("Ready for review base status", {exact: true}).selectOption("ISSUE_STATUS_IN_REVIEW");
-    await dialog.getByLabel("Ready for review step", {exact: true}).fill("review-step");
+    await dialog.getByLabel("Ready for review step", {exact: true}).fill("wfs_review-step");
     await dialog.getByLabel("Merged base status", {exact: true}).selectOption("ISSUE_STATUS_DONE");
-    await dialog.getByLabel("Merged step", {exact: true}).fill("done-step");
+    await dialog.getByLabel("Merged step", {exact: true}).fill("wfs_done-step");
     await dialog.getByRole("button", {name: "Save rule", exact: true}).click();
     await page.getByText("GitHub automation rule saved", {exact: true}).waitFor();
 
@@ -69,7 +69,7 @@ async function verify() {
     await page.getByRole("button", {name: "GitHub automation", exact: true}).click();
     await dialog.waitFor();
     assert.equal(await dialog.getByLabel("Rule repository ID", {exact: true}).inputValue(), "42");
-    assert.equal(await dialog.getByLabel("Ready for review step", {exact: true}).inputValue(), "review-step");
+    assert.equal(await dialog.getByLabel("Ready for review step", {exact: true}).inputValue(), "wfs_review-step");
     await dialog.getByText("#7 · issue " + process.env.BOARD_ISSUE_ID + " · closing · confirmed").waitFor();
     await dialog.getByText(/pending verification: current pull request state has not been observed/).waitFor();
     await dialog.getByRole("button", {name: "Close", exact: true}).click();

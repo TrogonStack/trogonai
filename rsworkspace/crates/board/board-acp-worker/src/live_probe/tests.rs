@@ -1,6 +1,6 @@
 use agent_client_protocol::v1::schema::{SessionStatus, SessionStatusResponse};
 use board_client::live_probe::ProbeRequest;
-use board_client::trogonai::board::v1::TaskLiveRun;
+use board_client::trogonai::board::v1alpha1::TaskLiveRun;
 
 use super::{ProbeIdentity, accept, instance, is_open, reply};
 

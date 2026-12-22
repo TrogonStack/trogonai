@@ -195,15 +195,6 @@ impl fmt::Debug for Options {
     }
 }
 
-/// What is to be done about a tail that was written and never published.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailedTailDisposition {
-    /// Keep it and expect the next attempt to write the same bytes again.
-    RetryExpectedTail,
-    /// Take it back off the log so the caller may go on with something else.
-    RollbackBeforeAdapterContinue,
-}
-
 /// Why a session could not be held.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SessionLockError {

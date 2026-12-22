@@ -364,10 +364,13 @@ pub fn build_http_body(kind: &str, origin: &str, data: Json) -> Json {
         "engine.info" => serde_json::json!({
             "origin": origin,
         }),
-        "promise.get" => serde_json::json!({
-            "origin": origin,
-            "id": data["id"],
-        }),
+        "promise.get" => {
+            let mut body = serde_json::json!({ "origin": origin, "id": data["id"] });
+            if let Some(limit) = data.get("journalLimit").filter(|v| v.as_u64() != Some(0)) {
+                body["journalLimit"] = limit.clone();
+            }
+            body
+        }
         "promise.search" => serde_json::json!({
             "origin": origin,
             "state": data["state"],
@@ -1227,11 +1230,22 @@ pub fn build_response_data(kind: &str, corr_id: &str, body: &Json) -> Json {
         | "promise.settle"
         | "promise.register_callback"
         | "promise.register_listener" => {
-            let promise = body.get("promise").cloned();
-            match promise {
-                Some(p) => serde_json::json!({ "promise": normalize_promise(p) }),
-                None => serde_json::json!({}),
+            let mut data = serde_json::json!({});
+            if let Some(p) = body.get("promise") {
+                data["promise"] = normalize_promise(p.clone());
             }
+            if kind == "promise.get" {
+                if let Some(tail) = body.get("journalTail").or_else(|| body.get("journal_tail")) {
+                    data["journalTail"] = match tail {
+                        Json::Array(entries) => {
+                            Json::Array(entries.iter().cloned().map(normalize_promise).collect())
+                        }
+                        // Preserve malformed fields for the typed journal decoder.
+                        other => other.clone(),
+                    };
+                }
+            }
+            data
         }
 
         "promise.search" => {
@@ -1858,6 +1872,13 @@ mod tests {
         let body = build_http_body("promise.get", "test-origin", data);
         assert_eq!(body["origin"], "test-origin");
         assert_eq!(body["id"], "p-123");
+        assert!(body.get("journalLimit").is_none());
+        let batch = build_http_body(
+            "promise.get",
+            "test-origin",
+            serde_json::json!({"id": "root/0", "journalLimit": 32}),
+        );
+        assert_eq!(batch["journalLimit"], 32);
     }
 
     #[test]
@@ -2079,9 +2100,28 @@ mod tests {
         assert_eq!(env["head"]["corrId"], "corr-1");
         assert_eq!(env["head"]["status"], 200);
         assert_eq!(env["data"]["promise"]["id"], "p-1");
+        assert!(env["data"].get("journalTail").is_none());
         // empty data and headers should be normalized away
         assert!(env["data"]["promise"]["param"].get("data").is_none());
         assert!(env["data"]["promise"]["param"].get("headers").is_none());
+    }
+
+    #[test]
+    fn reconstruct_journal_tail_normalizes_each_promise_without_dropping_entries() {
+        let mut child = make_promise_body("root/10");
+        child["createdAt"] = Json::from("123");
+        let mut body = serde_json::json!({
+            "promise": make_promise_body("root/9"),
+            "journalTail": [child, null]
+        });
+        let data = build_response_data("promise.get", "c", &body);
+        assert_eq!(data["journalTail"][0], normalize_promise(child));
+        assert_eq!(data["journalTail"][0]["createdAt"], 123);
+        assert_eq!(data["journalTail"].as_array().unwrap().len(), 2);
+        assert!(data["journalTail"][1].is_null());
+        body["journalTail"] = Json::from("invalid");
+        let data = build_response_data("promise.get", "c", &body);
+        assert_eq!(data["journalTail"], "invalid");
     }
 
     #[test]

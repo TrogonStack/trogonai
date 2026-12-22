@@ -112,7 +112,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
@@ -280,7 +280,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     let grpc = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.owner), None).unwrap();
     let denied = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.observer), None).unwrap();
     let anonymous = board_client::connect(&endpoint, Protocol::Connect, None, None).unwrap();
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let request = api::GetBoardRequest {
         board_id: board.clone(),
         ..Default::default()
@@ -288,6 +288,15 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     assert_eq!(
         anonymous.get_board(request.clone()).await.unwrap_err().code,
         ErrorCode::Unauthenticated
+    );
+    let invalid_create = api::MutateBoardRequest {
+        board_id: board.replacen("brd_", "thr_", 1),
+        action: Some(api::mutate_board_request::Action::CreateName("Legacy".into())),
+        ..Default::default()
+    };
+    assert_eq!(
+        client.mutate_board(invalid_create).await.unwrap_err().code,
+        ErrorCode::InvalidArgument
     );
     let created = client
         .mutate_board(api::MutateBoardRequest {
@@ -319,10 +328,14 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     let replay = grpc.write_message(post).await.unwrap().into_owned();
     assert_eq!(original, replay);
     let thread = original.thread_id.clone();
-    assert!(thread.starts_with("thr-"));
+    assert!(thread.starts_with("thr_"));
     assert!(!original.cursor.is_empty());
     let nats = broker.jetstream().await.client();
     let _micro = handler.micro(&nats).await.unwrap();
+    let retired = nats
+        .request("trogonai.board.v1.GetBoard", request.encode_to_vec().into())
+        .await;
+    assert!(matches!(retired, Err(error) if error.kind() == async_nats::RequestErrorKind::NoResponders));
     check_stream_transports(&nats, &auth.owner, &endpoint, &board, &created.cursor, &original.cursor).await;
     assert_eq!(
         grpc.get_board(request.clone()).await.unwrap().into_owned().channels,
@@ -415,7 +428,7 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
 }
 
 async fn assert_rest_schedule_cancel(client: &board_client::BoardClient, endpoint: &str, bearer: &str, board: &str) {
-    let id = format!("sch-{}", Ulid::generate().to_string().to_lowercase());
+    let id = format!("sch_{}", Ulid::generate().to_string().to_lowercase());
     let due = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -439,7 +452,7 @@ async fn assert_rest_schedule_cancel(client: &board_client::BoardClient, endpoin
         .await
         .unwrap();
     let response = reqwest::Client::new()
-        .post(format!("{endpoint}/v1/boards/{board}/schedules/{id}:cancel"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}/schedules/{id}:cancel"))
         .bearer_auth(bearer)
         .send()
         .await
@@ -475,9 +488,14 @@ async fn check_stream_transports(
     };
     let inbox = nats.new_inbox();
     let mut replies = nats.subscribe(inbox.clone()).await.unwrap();
-    nats.publish_with_reply_and_headers("trogonai.board.v1.Tail", inbox, headers, request.encode_to_vec().into())
-        .await
-        .unwrap();
+    nats.publish_with_reply_and_headers(
+        "trogonai.board.v1alpha1.Tail",
+        inbox,
+        headers,
+        request.encode_to_vec().into(),
+    )
+    .await
+    .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(10), replies.next())
         .await
         .unwrap()
@@ -486,7 +504,7 @@ async fn check_stream_transports(
     assert_eq!(received.cursor, expected);
 
     let mut response = reqwest::Client::new()
-        .post(format!("{endpoint}/v1/boards/{board}/events:tail"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}/events:tail"))
         .bearer_auth(bearer)
         .json(&serde_json::json!({"after":after,"filter":{"mention":"owner"}}))
         .timeout(Duration::from_secs(10))
@@ -513,7 +531,7 @@ async fn assert_schema_and_rest(
 ) {
     let rest = reqwest::Client::new();
     let board_response = rest
-        .get(format!("{endpoint}/v1/boards/{board}"))
+        .get(format!("{endpoint}/v1alpha1/boards/{board}"))
         .bearer_auth(token)
         .send()
         .await
@@ -522,7 +540,7 @@ async fn assert_schema_and_rest(
         .unwrap();
     let board_json: serde_json::Value = board_response.json().await.unwrap();
     assert_eq!(board_json["id"], board);
-    let url = format!("{endpoint}/v1/boards/{board}/messages:write");
+    let url = format!("{endpoint}/v1alpha1/boards/{board}/messages:write");
     let post = serde_json::json!({"post":{"channel":"rest","content":{"markdown":"REST retry"}}});
     let mut ids = Vec::new();
     for _ in 0..2 {
@@ -539,7 +557,7 @@ async fn assert_schema_and_rest(
         ids.push(resp.json::<api::WriteResponse>().await.unwrap());
     }
     assert_eq!(ids[0], ids[1]);
-    assert!(ids[0].thread_id.starts_with("thr-"));
+    assert!(ids[0].thread_id.starts_with("thr_"));
     let thread = &ids[0].thread_id;
     let reply = api::WriteMessageRequest {
         board_id: board.into(),
@@ -560,7 +578,7 @@ async fn assert_schema_and_rest(
     let created = client.write_message(reply.clone()).await.unwrap().into_owned();
     let repeated = grpc.write_message(reply).await.unwrap().into_owned();
     assert_eq!(created, repeated);
-    assert!(created.message_id.starts_with("msg-"));
+    assert!(created.message_id.starts_with("msg_"));
     let nested = client
         .write_message(api::WriteMessageRequest {
             board_id: board.into(),
@@ -647,7 +665,7 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let code = run(
         client,
         board,
-        RunTarget::Thread(ids[0].clone()),
+        RunTarget::Task(ids[0].clone()),
         1500,
         "build-run",
         Some("built"),
@@ -659,13 +677,16 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let state = client
         .get_thread(api::GetThreadRequest {
             board_id: board.into(),
-            thread_id: ids[0].clone(),
+            thread_id: board_domain::board::task_thread_id(&ids[0]).unwrap(),
             ..Default::default()
         })
         .await
         .unwrap()
         .into_owned();
-    assert_eq!(state.task.as_option().unwrap().state, "completed");
+    let task = state.task.as_option().unwrap();
+    assert_eq!(task.state, "completed");
+    assert_eq!(task.id, ids[0]);
+    assert_eq!(task.thread_id, state.thread_id);
     assert!(state.messages.iter().any(|message| {
         message
             .content
@@ -687,13 +708,16 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let failed = client
         .get_thread(api::GetThreadRequest {
             board_id: board.into(),
-            thread_id: ids[1].clone(),
+            thread_id: board_domain::board::task_thread_id(&ids[1]).unwrap(),
             ..Default::default()
         })
         .await
         .unwrap()
         .into_owned();
-    assert_eq!(failed.task.as_option().unwrap().state, "failed");
+    let task = failed.task.as_option().unwrap();
+    assert_eq!(task.state, "failed");
+    assert_eq!(task.id, ids[1]);
+    assert_eq!(task.needs, [ids[0].clone()]);
 
     let cancel_id = create_plan(client, board, "worker", "cancellable", br#"[{"text":"wait"}]"#)
         .await
@@ -711,7 +735,7 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
     let runner = run(
         client,
         board,
-        RunTarget::Thread(cancel_id.clone()),
+        RunTarget::Task(cancel_id.clone()),
         1500,
         "cancel-run",
         None,
@@ -722,7 +746,7 @@ async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         let request: api::ChangeTaskRequest = serde_json::from_value(serde_json::json!({
-            "boardId":board,"threadId":cancel_id,"cancel":{}
+            "boardId":board,"taskId":cancel_id,"cancel":{}
         }))
         .unwrap();
         client.change_task(request).await.unwrap();
@@ -743,7 +767,7 @@ async fn assert_metadata_api(
     credential: &str,
     board: &str,
 ) {
-    let catalog_board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let catalog_board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: catalog_board.clone(),
@@ -755,7 +779,7 @@ async fn assert_metadata_api(
         .await
         .unwrap();
     let board = catalog_board.as_str();
-    let url = format!("{endpoint}/v1/boards/{board}/metadata/priority");
+    let url = format!("{endpoint}/v1alpha1/boards/{board}/metadata/priority");
     let http = reqwest::Client::new();
     let response=http.put(&url).bearer_auth(credential).json(&serde_json::json!({"entry":{"name":"Priority","description":"First response","singleSelectField":{"options":["urgent","normal"]}}})).send().await.unwrap().error_for_status().unwrap();
     let saved = response.json::<api::IssueMetadata>().await.unwrap();

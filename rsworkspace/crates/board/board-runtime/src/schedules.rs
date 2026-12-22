@@ -3,7 +3,7 @@ use crate::{
     access::{AccessError, Caller, actor_id},
     board_id,
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
-    thread_id, valid_id,
+    thread_id, valid_schedule_id,
 };
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
@@ -171,8 +171,8 @@ impl Schedules {
             let Ok(target) = serde_json::from_str::<TimerTarget>(job.message.content.as_str()) else {
                 continue;
             };
-            if !valid_id(&target.board, "brd-")
-                || !valid_id(&target.schedule, "sch-")
+            if !crate::valid_board_id(&target.board)
+                || !valid_schedule_id(&target.schedule)
                 || at.timestamp_millis() != i64::try_from(target.due_at_ms)?
                 || job.id
                     != format!(
@@ -238,7 +238,7 @@ impl Schedules {
     }
 
     pub(crate) async fn load(store: &Store, board: &str, id: &str) -> Result<ScheduleView> {
-        ensure!(valid_id(id, "sch-"), "invalid schedule id");
+        ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
         store
             .state::<ScheduleState, ScheduleEvent>(board, Family::Schedule, id)
             .await?
@@ -342,7 +342,7 @@ impl Schedules {
         vercel: Option<VercelSchedule>,
         attachment_ids: Vec<String>,
     ) -> Result<ScheduleView> {
-        ensure!(valid_id(id, "sch-"), "invalid schedule id");
+        ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
         spec.validate()?;
         if let ScheduleTarget::Reply { thread } = &mut spec.target {
             *thread = Box::pin(self.store.resolve_thread_id(board, &caller.access, thread)).await?;
@@ -616,7 +616,7 @@ impl Schedules {
                 .as_str()
                 .strip_prefix(&prefix)
                 .context("invalid schedule subject")?;
-            ensure!(valid_id(id, "sch-"), "invalid schedule id");
+            ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
             ids.push(id.into());
         }
         Ok(ids)
@@ -1172,7 +1172,7 @@ fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(Strin
     let occurrence = occurrence_id(board, id, due).to_string().to_ascii_lowercase();
     Ok(match &spec.target {
         ScheduleTarget::Post { channel } => (
-            format!("thr-{occurrence}"),
+            format!("thr_{occurrence}"),
             ThreadAction::Post {
                 channel: channel.as_str().into(),
                 content: spec.content.clone(),
@@ -1186,7 +1186,7 @@ fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(Strin
                 ThreadAction::Reply {
                     no_sync: None,
                     reply_to: None,
-                    id: format!("msg-{occurrence}"),
+                    id: format!("msg_{occurrence}"),
                     after: None,
                     content: spec.content.clone(),
                     labels: spec.labels.clone(),

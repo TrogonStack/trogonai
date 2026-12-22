@@ -3,8 +3,9 @@
 **P0 is implemented in Rust, Python, TypeScript and Elixir over NATS and
 Connect.** [Submit a durable call](../durable-actors.md) for work that must
 survive caller or worker loss. A [live FIFO turn](../durable-objects.md#which-caller-goes-first)
-still runs in the caller. The next milestone is [P1](#p1-compose-actors-workflows-and-messages),
-including suspension while an actor waits for another operation.
+still runs in the caller. [Actor composition](#p1-compose-actors-workflows-and-messages)
+includes external waits, child submission and outgoing messages. Applications
+still have to deliver child results to a waiting parent.
 
 This matrix compares Durable NATS with the [Restate Durable Actors developer
 preview](https://restate.dev/blog/durable-actors) and its
@@ -51,7 +52,7 @@ show each language's worker API.
 
 | Capability | Status | What to add | Acceptance check |
 | --- | --- | --- | --- |
-| Suspension without a running process | Implemented | `suspend` persists a wait ID, releases the lease and retains the invocation at the FIFO head. `resume` makes that same invocation eligible and can attach a resume value. | Stop all workers during approval. Observe no lease renewal. Deliver approval offline, then wake the original invocation before the next ordinary message. [Engine tests](../../tests/object_state_machine_test.rs) |
+| Suspension without a running process | Implemented | `suspend` persists a wait ID, releases the lease and retains the invocation at the FIFO head. Only a matching `resume` or cancellation ends the wait. | [Offline approval](../../sdks/ts/docs/offline-approval.md) verifies a decision after the worker exits, rejects stale decisions and runs the next message in order. [Engine tests](../../tests/object_state_machine_test.rs) reload an old snapshot and advance the clock by a week. |
 | Signals and in-turn steering | Implemented | `steer` stores one pending instruction. The next claim returns it with the invocation and consumes it, so a replacement worker can apply it at handler entry. In-turn steering can include the current lease token and is fenced after lease loss. Cancellation remains terminal. | Queue a chat, send a steering instruction and restart the worker. Apply the instruction once at the next claim while the next chat waits. [SDK actor tests](../../sdks/ts/test/actors.test.ts) |
 | Durable actor-to-actor calls | Implemented | Each SDK submits the child through the durable actor inbox. The caller supplies a stable child invocation ID, so a retry returns the original child record. | Stop the caller after dispatch and again after the callee commits. Recover the same result with one logical mutation at the callee. [SDK actor tests](../../sdks/python/tests/test_actors.py) |
 | Durable calls between actors and workflows | Implemented | SDK helpers create a stable workflow promise with a workflow target and function tags. Reusing the workflow ID returns the same promise. Result waiting remains the normal promise API. | Run the [refund scenario](DURABLE_ACTORS.md#an-agent-that-delegates-a-refund). Replace each caller at the handoff and verify one refund in the ledger. [SDK actor tests](../../sdks/ts/test/actors.test.ts) |
@@ -63,8 +64,9 @@ show each language's worker API.
 | --- | --- | --- | --- |
 | Actor timeline and operational controls | Partial | Invocation lookup and cancellation exist. Extend [run inspection](../inspect-a-run.md) with per-key queues, waits, history and controls for kill, pause and resume. | Inspect a waiting invocation after reconnecting. Show how killing an attempt differs from cancelling the invocation. Pause and resume without losing order. |
 | SQLite-compatible storage per key | Missing | Evaluate a real framework's schema, transaction and migration requirements against the existing versioned object value. | Demonstrate isolated keys, schema upgrades, rollback and recovery after worker replacement. Record the storage decision and any compatibility gaps. |
-| Per-key sandbox routing | Missing | Connect [worker routing](../routing.md) to sandbox placement and replacement. Specify which files require a persistent volume. | Replace a sandbox with an empty filesystem, then with its volume. Recover the same actor state and show which artifacts survived each run. |
-| Pi, OpenCode and LangGraph adapters | Missing | Integrate each framework's conversation storage, cancellation and recovery behavior. Track evidence separately for each adapter. | Run [the crash scenarios](DURABLE_ACTORS.md#kill-my-agent) per adapter. Check the transcript, model attempts, tool receipts and interrupted commands independently. |
+| Per-key sandbox routing | Partial | A host worker creates an isolated Docker workspace per job. Persistent volumes and general placement policies remain open. | [Sandbox workers](../../sdks/ts/docs/sandbox-workers.md) recover a checkpoint in an empty container while another key reports its result. |
+| Pi conversation recovery | Partial | A TypeScript worker saves a single completed tool exchange and continues Pi from that transcript. General session persistence, interruption and cancellation still need coverage. | [Kill a Pi worker](../../sdks/ts/examples/pi/README.md) and verify two model requests, one tool call and the exact tracking code. |
+| OpenCode and LangGraph adapters | Missing | Integrate each framework's conversation storage, cancellation and recovery behavior. | Run [the crash scenarios](DURABLE_ACTORS.md#kill-my-agent) per adapter. Check the transcript, model attempts, tool receipts and interrupted commands independently. |
 
 ## Recovery and scope
 

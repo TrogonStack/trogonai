@@ -9,8 +9,8 @@ use super::*;
 
 fn bound() -> v1::RequestBound {
     v1::RequestBound {
-        thread: "thr-1".into(),
-        reply: Some("msg-1".into()),
+        thread: "thr_1".into(),
+        reply: Some("msg_1".into()),
         fingerprint: vec![7; 32],
     }
 }

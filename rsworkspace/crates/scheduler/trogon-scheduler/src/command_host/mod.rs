@@ -52,6 +52,7 @@ use history::{CommandHistory, HistoryError};
 use refusal::Refusal;
 
 pub use authorization::SubjectAccess;
+pub use history::{RouteError, RoutedDecider};
 pub use trogon_decider_nats_server::SubjectPrefix;
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +71,7 @@ pub struct ScheduleCommandHost<A> {
     endpoint: CommandEndpoint,
     store: EventStore,
     policy: OwnerPolicy<A>,
+    route: Option<RoutedDecider>,
 }
 
 impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> ScheduleCommandHost<A> {
@@ -91,7 +93,14 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             endpoint,
             store,
             policy: OwnerPolicy(policy),
+            route: None,
         })
+    }
+
+    /// Require the routed component for every public schedule decision.
+    pub fn with_routed_decider(mut self, route: RoutedDecider) -> Self {
+        self.route = Some(route);
+        self
     }
 
     pub async fn serve(mut self) -> Result<(), CommandHostError> {
@@ -203,9 +212,24 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
         let history = CommandHistory::new(
             &self.store,
             command.stream_id(),
-            input.command_id(),
+            input,
             hex::encode(digest),
+            self.route.as_ref(),
         );
+        if let Some(route) = &self.route {
+            route
+                .check()
+                .await
+                .map_err(|error| status::faulted(FaultClass::Internal, &error))?;
+            metadata
+                .insert(
+                    "scheduler-wasm-sha256"
+                        .parse()
+                        .map_err(|error| status::faulted(FaultClass::Internal, &error))?,
+                    route.digest(),
+                )
+                .map_err(|error| status::faulted(FaultClass::Internal, &error))?;
+        }
         metadata
             .insert(
                 COMMAND_FINGERPRINT
@@ -240,7 +264,13 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             ) => {
                 return Err(status::faulted(FaultClass::InvalidRequest, &error));
             }
-            Err(CommandError::Decide(error)) => return Err(error.status()),
+            Err(CommandError::Decide(error)) => {
+                history
+                    .check_rejection(&error.to_string())
+                    .await
+                    .map_err(|fault| status::faulted(FaultClass::Internal, &fault))?;
+                return Err(error.status());
+            }
             Err(CommandError::Unauthorized(error)) => return Err(status::denied(&error)),
             Err(CommandError::Overloaded(error)) => return Err(status::shed(error)),
             Err(CommandError::PreconditionConflict(error)) => {

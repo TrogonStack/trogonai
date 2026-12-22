@@ -92,6 +92,11 @@ origin write. Draining active work leaves retained records behind. Keep
 incompatible writers out during rollback. New engines read older origins
 with an empty inbox and treat existing live waiters as preceding new calls.
 
+Some earlier `object.invoke.v1` writers imposed a five-minute deadline on
+actor waits. Upgrade all writers before relying on [indefinite waits](durable-actors.md#wait-for-an-external-decision).
+The new engine ignores old suspension deadlines when loading retained state.
+Callers must send the original wait ID to resume an invocation.
+
 The signal inbox capability covers `signal.send`, `signal.receive`,
 `signal.bind`, `signal.receipt`, and `signal.close` over NATS and Connect-RPC.
 It is additive: callers that do not use these operations keep the existing
@@ -258,15 +263,15 @@ front-end or broker policy that assigns origins. Do not treat the origin name
 or subject partition as an authorization decision. A principal-bound request
 contract remains future work.
 
-### Suspended actor invocation expiry
+### Suspended actor invocations
 
-A suspended actor invocation receives a five-minute default wait deadline. If
-no matching resume arrives before that deadline, the engine marks the suspended
-head failed and removes it from the inbox so later FIFO work can proceed. A
-resume must include the exact recorded wait ID. A missing or different wait ID
-is rejected and leaves the suspension unchanged. A caller that needs a longer
-wait must use an explicit durable workflow wait or re-submit a new invocation
-according to its application policy.
+A suspended invocation waits indefinitely without a worker lease. At the
+head of the queue, it blocks later work on the same key. Resume it with the
+original wait ID to continue the same attempt. A missing or mismatched ID
+leaves the wait unchanged.
+
+If the decision is no longer needed or an application deadline passes,
+cancel the invocation explicitly to let the next call run.
 
 ### Then change workflow code
 

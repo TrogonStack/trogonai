@@ -85,10 +85,7 @@ pub fn token_or_generate(supplied: Option<String>) -> Result<String> {
     }
 }
 
-/// A new board id: `brd-` and 26 lowercase ULID characters.
-pub fn new_board_id() -> String {
-    format!("brd-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
-}
+pub use board_client::new_board_id;
 
 #[cfg(test)]
 mod tests;

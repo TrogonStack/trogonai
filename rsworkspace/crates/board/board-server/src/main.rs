@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
-    auth::{SpiceDbRoots, TenantAuthority},
+    auth::{SpiceDbRoots, TenantAuthority, accepted_audiences},
     nats_connection::BoardNatsConnection,
     sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
 };
@@ -140,9 +140,14 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         BrowserAccess::WithoutSignIn(_) => None,
     };
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
-    let authority = TenantAuthority::discover(
-        &issuer,
+    let accepted_audiences = accepted_audiences(
         &audience,
+        non_blank_var(&env, constants::OIDC_ACCEPTED_AUDIENCES).as_deref(),
+    )
+    .context("BOARD_OIDC_AUDIENCE and BOARD_OIDC_ACCEPTED_AUDIENCES")?;
+    let authority = TenantAuthority::discover_accepting(
+        &issuer,
+        accepted_audiences,
         &required(&env, "BOARD_TENANT")?,
         &required(&env, "BOARD_SPICEDB_ENDPOINT")?,
         required(&env, "BOARD_SPICEDB_TOKEN")?,

@@ -5,7 +5,7 @@ export default async function hierarchy(page) {
   const {BOARD_ENDPOINT:endpoint, BOARD_TOKEN:token, BOARD_ID:board} = process.env;
   const remote = board.slice(0,-2) + (board.at(-2) === "0" ? "1" : "0") + board.at(-1);
   async function write(target, path, data) {
-    const response = await fetch(endpoint + "/v1/boards/" + target + path, {
+    const response = await fetch(endpoint + "/v1alpha1/boards/" + target + path, {
       method:"POST", headers:{Authorization:"Bearer " + token,"Content-Type":"application/json"},
       body:JSON.stringify(data)
     });

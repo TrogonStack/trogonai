@@ -37,9 +37,24 @@ genrule(
 )
 
 genrule(
+    name = "verification_descriptor_set",
+    srcs = _WORKSPACE + [":buf_cache"],
+    outs = ["verification.binpb"],
+    cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
+          "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
+          "$(execpath :buf_cache) verification-descriptor $$PWD/$@ -- " +
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpaths :sources)",
+    tools = [
+        "buf_test.sh",
+        "//.config/bazel:buf",
+    ],
+    visibility = ["//rsworkspace/crates/verification/trogon-verification:__pkg__"],
+)
+
+genrule(
     name = "board_descriptor_set",
     srcs = [
-        "trogonai/board/v1/board.proto",
+        "trogonai/board/v1alpha1/board.proto",
         ":buf.lock",
         ":buf.yaml",
         ":buf_cache",
@@ -48,7 +63,7 @@ genrule(
     cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
           "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
           "$(execpath :buf_cache) board-descriptor $$PWD/$@ -- " +
-          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath trogonai/board/v1/board.proto)",
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath trogonai/board/v1alpha1/board.proto)",
     tools = [
         "buf_test.sh",
         "//.config/bazel:buf",
@@ -104,6 +119,7 @@ exports_files(
             "$(rootpath //.config/bazel:buf)",
             "$(rootpath :buf_cache)",
             check,
+        ] + (["$(rootpath //goworkspace/cmd/buf-plugin-trogonai)"] if check == "lint" else []) + [
             "--",
             "$(rootpaths :buf.lock)",
             "$(rootpaths :buf.yaml)",
@@ -112,7 +128,7 @@ exports_files(
         data = _WORKSPACE + [
             ":buf_cache",
             "//.config/bazel:buf",
-        ],
+        ] + (["//goworkspace/cmd/buf-plugin-trogonai"] if check == "lint" else []),
     )
     for check in [
         "build",

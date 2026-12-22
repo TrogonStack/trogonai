@@ -8,7 +8,7 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-dylint-${{ github.ref }}
+  group: ci-dylint-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   # main runs are the only ones that save the cache every PR restores.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -32,7 +32,7 @@ jobs:
   # A pull request lints only the packages it changes, and the whole workspace
   # when it changes what every package is linted with, carries ci:full, or lands
   # on main. A pull request that changes no Rust package gets an empty list, and
-  # the dylint job then skips its steps instead of installing the toolchain.
+  # the dylint job then skips runner allocation.
   scope:
     name: Dylint scope
     needs: relay-scope
@@ -67,10 +67,9 @@ jobs:
   dylint:
     name: Dylint
     needs: scope
-    # The full workspace run is heavy, so a pull request with packages to lint
-    # goes straight to the sunny-go self-hosted runners. One with nothing to
-    # lint runs no steps, so it stays hosted, and forks always stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && needs.scope.outputs.packages != '' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    if: ${{ needs.scope.outputs.packages != '' }}
+    # Forks and reruns always stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     # The whole workspace takes about 12 minutes.
     timeout-minutes: 60
     permissions:
@@ -78,19 +77,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.scope.outputs.packages != '' }}
         with:
           persist-credentials: false
 
       - name: Setup Rust
-        if: ${{ needs.scope.outputs.packages != '' }}
         uses: ./.github/actions/setup-rust
         with:
           install-args: rust python buf cargo:cargo-dylint cargo:dylint-link
           dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
 
       - name: Cache dependencies
-        if: ${{ needs.scope.outputs.packages != '' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-dylint
@@ -104,7 +100,6 @@ jobs:
         run: mise run github:workflows:ci-dylint:dylint-lockfile-check
 
       - name: Run repo Rust policy lints
-        if: ${{ needs.scope.outputs.packages != '' }}
         run: mise run --skip-tools github:workflows:ci-dylint:rust-dylint
         env:
           DYLINT_PACKAGES: ${{ needs.scope.outputs.packages }}

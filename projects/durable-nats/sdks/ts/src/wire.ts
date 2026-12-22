@@ -623,7 +623,7 @@ export type ActorRequest =
     | { action: "submit"; method: string; input: Value; maxAttempts?: number }
     | { action: "get" | "cancel" }
     | { action: "suspend"; turnToken?: string; waitId: string }
-    | { action: "resume"; waitId?: string; value?: Value }
+    | { action: "resume"; waitId: string; value?: Value }
     | { action: "steer"; turnToken?: string; instruction: Value }
     | { action: "send"; turnToken?: string; messageId: string; targetName: string; targetKey: string; payload: Value }
     | { action: "renew"; turnToken: string; leaseMs: number }
@@ -647,7 +647,7 @@ export interface ActorRecord extends InvocationId {
   state?: Value;
   steering?: Value;
   waitId?: string;
-  /** Value supplied by the resumer, exposed on the next claim only. */
+  /** Only visible to a claimant. A lost lease before checkpoint redelivers this value. */
   resumeValue?: Value;
 }
 

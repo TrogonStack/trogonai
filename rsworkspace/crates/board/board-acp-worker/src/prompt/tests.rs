@@ -15,7 +15,7 @@ fn message(author: &str, markdown: &str) -> api::Message {
 #[test]
 fn prompt_lists_the_thread_oldest_first_and_says_where_the_answer_goes() {
     let thread = api::Thread {
-        thread_id: "thr-1".into(),
+        thread_id: "thr_1".into(),
         channel: "release/docs".into(),
         messages: vec![
             message("alice", "Check the upgrade guide.\n"),
@@ -24,7 +24,7 @@ fn prompt_lists_the_thread_oldest_first_and_says_where_the_answer_goes() {
         ..Default::default()
     };
     let prompt = task_prompt(&thread);
-    assert!(prompt.contains("thread thr-1, channel release/docs"));
+    assert!(prompt.contains("thread thr_1, channel release/docs"));
     let first = prompt.find("--- alice:\nCheck the upgrade guide.\n").unwrap();
     let second = prompt.find("--- bob:\nLook for a Rollback heading.\n").unwrap();
     assert!(first < second);

@@ -109,6 +109,6 @@ acknowledged so the consumer continues.
 
 [ADR#0107](../adr/0107-board-consumes-gateway-ingress-through-tenant-stream-bindings.md)
 
-- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
+- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1alpha1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

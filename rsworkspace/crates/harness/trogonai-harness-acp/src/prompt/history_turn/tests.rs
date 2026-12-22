@@ -280,7 +280,6 @@ fn a_session_with_nowhere_to_write_refuses_to_propagate_a_history_turn() {
     let result = block_on(persist_acp_history_turn(
         &session,
         turn_summary("nothing to write to"),
-        &host.log_options,
         &host,
         None,
     ));
@@ -297,7 +296,6 @@ fn a_wasm_session_commits_a_history_turn_through_its_committer() {
     block_on(persist_acp_history_turn(
         &session,
         turn_summary("a turn the wasm arm commits through its seam"),
-        &host.log_options,
         &host,
         None,
     ))
@@ -314,7 +312,6 @@ fn a_wasm_session_with_no_committer_wired_names_its_gap_instead_of_pretending_th
     let result = block_on(persist_acp_history_turn(
         &session,
         turn_summary("wasm has nowhere durable to go yet"),
-        &host.log_options,
         &host,
         None,
     ));
@@ -333,7 +330,6 @@ fn a_native_session_with_a_writable_log_commits_the_turn_to_it() {
     block_on(persist_acp_history_turn(
         &session,
         turn_summary("a turn worth keeping"),
-        &host.log_options,
         &host,
         None,
     ))

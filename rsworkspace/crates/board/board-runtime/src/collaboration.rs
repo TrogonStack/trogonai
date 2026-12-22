@@ -11,13 +11,8 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit}
 use trogonai_proto::board::subscriptions::v1;
 
 impl Store {
-    /// Ordinary threads and issue discussions share one lock and comment history.
     pub async fn discussion(&self, board: &str, caller: &Caller, reference: &str) -> Result<(String, ThreadState)> {
-        let id = if reference.bytes().all(|c| c.is_ascii_digit()) {
-            Box::pin(self.get_issue(board, caller, reference)).await?.id
-        } else {
-            Box::pin(self.resolve_thread_id(board, &caller.access, reference)).await?
-        };
+        let id = Box::pin(self.get_issue(board, caller, reference)).await?.thread_id;
         let state = Box::pin(self.read_thread(board, caller, &id)).await?;
         Ok((id, state))
     }

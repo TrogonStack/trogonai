@@ -5,7 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_runtime::test_support as common;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};

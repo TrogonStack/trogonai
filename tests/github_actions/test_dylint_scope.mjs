@@ -94,13 +94,12 @@ test('the task writes the scope to the job output for a real merge commit', () =
   assert.equal(fs.readFileSync(output, 'utf8'), 'packages=gamma\ncheck-lockfile=false\n');
 });
 
-test('the Dylint workflow gates its expensive steps on the scope output', () => {
+test('the Dylint workflow gates runner allocation on the scope output', () => {
   const dylint = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/ci-dylint.yml'), 'utf8'));
   assert.equal(dylint.jobs.dylint.needs, 'scope');
   const gated = (name) => dylint.jobs.dylint.steps.find((step) => step.name === name);
   const some = "${{ needs.scope.outputs.packages != '' }}";
-  assert.equal(dylint.jobs.dylint.steps[0].if, some);
-  for (const name of ['Setup Rust', 'Cache dependencies', 'Run repo Rust policy lints']) assert.equal(gated(name).if, some, name);
+  assert.equal(dylint.jobs.dylint.if, some);
   assert.equal(gated('Check repo Rust policy lint crate builds from its lockfile').if, "${{ needs.scope.outputs.check-lockfile == 'true' }}");
   assert.equal(gated('Run repo Rust policy lints').env.DYLINT_PACKAGES, '${{ needs.scope.outputs.packages }}');
 });

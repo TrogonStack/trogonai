@@ -27,7 +27,11 @@ impl Lookups {
         }
         let Some(issues) = self
             .store
-            .visible_issue_endpoints(board, &caller.access, &[&anchor.thread])
+            .visible_issue_endpoints(
+                board,
+                &caller.access,
+                &[&crate::issues::issue_for_thread(&anchor.thread)?],
+            )
             .await?
         else {
             return Ok(None);

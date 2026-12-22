@@ -160,7 +160,10 @@ impl<'a> TaskQueue<'a> {
     async fn subject(&self, board: &str, thread: &str) -> Result<StreamSubject> {
         board_id(board)?;
         thread_id(thread)?;
-        let board = self.store.issue_storage_home(board, thread).await?;
+        let board = self
+            .store
+            .issue_storage_home(board, &crate::issues::issue_for_thread(thread)?)
+            .await?;
         Ok(StreamSubject::new(format!(
             "trogonai.board.v1.events.{board}.thread.{thread}"
         ))?)

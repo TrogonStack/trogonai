@@ -27,8 +27,8 @@ use board_runtime::{
     },
 };
 
-const BOARD: &str = "brd-01jd0000000000000000000100";
-const OTHER: &str = "brd-01jd0000000000000000000101";
+const BOARD: &str = "brd_01jd0000000000000000000100";
+const OTHER: &str = "brd_01jd0000000000000000000101";
 
 #[derive(Clone)]
 struct Scope(Caller);

@@ -2,7 +2,7 @@ use super::*;
 use crate::{state_cache::StateCache, tasks::vercel_batch::test_hook::CHUNK_EVOLUTIONS, test_support::Server};
 use trogonai_proto::board::threads::v1::TaskBatchItem;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 struct Started {
     _server: Server,
@@ -57,7 +57,7 @@ fn chunk(id: &str, index: u32) -> AdmissionEvent {
 async fn chunked_plan_reads_each_chunk_once() -> anyhow::Result<()> {
     let items = (0..6)
         .map(|i| TaskBatchItem {
-            thread_id: format!("thr-01jd00000000000000000000{i:02}"),
+            thread_id: format!("thr_01jd00000000000000000000{i:02}"),
             request_key: "x".repeat(400 * 1024),
             actor: "planner".into(),
             ..Default::default()

@@ -77,7 +77,6 @@ use trogonai_harness_session::durable_state_codec::decode_state;
 #[cfg(test)]
 use trogonai_harness_session::durable_state_codec::encode_state;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::Options as SessionLogOptions;
 use trogonai_harness_session::prompt_history::{
     AppendOutcome as PromptAppendOutcome, PromptHistoryError, PromptHistoryProvider,
 };
@@ -1502,7 +1501,6 @@ impl Runtime {
             None,
             now,
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map(|_| ())
@@ -1535,7 +1533,6 @@ impl Runtime {
             None,
             now,
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map(|_| ())
@@ -2037,6 +2034,10 @@ impl AppRuntimeComposition for Runtime {
 
     fn request_full_transcript_frame(&self) {
         self.rendering.borrow_mut().full_transcript.invalidate();
+    }
+
+    fn request_footer_frame(&self) {
+        self.rendering.borrow_mut().request_footer();
     }
     fn question_freeform_selected(&self) -> bool {
         self.interaction.state().question.is_freeform_selected()

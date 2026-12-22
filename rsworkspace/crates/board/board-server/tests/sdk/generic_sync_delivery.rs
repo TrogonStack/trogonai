@@ -179,7 +179,7 @@ async fn generic_sync_status_reports_retained_targets_copies_and_delivery_errors
 
     let missing = connector
         .http
-        .get(format!("{}/messages/thr-missing/sync", connector.fixture.mount))
+        .get(format!("{}/messages/thr_missing/sync", connector.fixture.mount))
         .bearer_auth(&connector.token)
         .send()
         .await?;

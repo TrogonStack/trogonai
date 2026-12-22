@@ -25,7 +25,7 @@ use board_acp_worker::{
     Turn, run_one,
 };
 use board_client::tasks::{self, RunTarget};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use buffa::Message;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::jetstream::NatsJetStreamClient;
@@ -472,7 +472,7 @@ async fn only_the_live_claim_can_complete_with_a_reply_and_retry_it() {
         tasks::claim_task(
             &fixture.client,
             &fixture.board,
-            RunTarget::Thread(id.clone()),
+            RunTarget::Task(id.clone()),
             60_000,
             key,
         )
@@ -576,9 +576,12 @@ async fn a_task_cancelled_mid_turn_stops_the_worker_and_the_agent() {
             while seen.prompts.lock().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            let request: api::ChangeTaskRequest =
-                serde_json::from_value(serde_json::json!({"boardId": fixture.board, "threadId": id, "cancel": {}}))
-                    .unwrap();
+            let request = api::ChangeTaskRequest {
+                board_id: fixture.board.clone(),
+                task_id: id,
+                action: Some(api::change_task_request::Action::Cancel(Default::default())),
+                ..Default::default()
+            };
             fixture.client.change_task(request).await.unwrap();
         };
         let (result, ()) = tokio::time::timeout(WAIT, async { tokio::join!(worker, cancel) })
@@ -617,7 +620,7 @@ async fn pending_permission(fixture: &BoardFixture, id: &str) -> api::TaskPermis
 fn approve(fixture: &BoardFixture, id: &str, permission: &api::TaskPermission) -> api::ChangeTaskRequest {
     api::ChangeTaskRequest {
         board_id: fixture.board.clone(),
-        thread_id: id.to_owned(),
+        task_id: id.to_owned(),
         action: Some(api::change_task_request::Action::AnswerPermission(Box::new(
             api::AnswerPermission {
                 request_id: permission.request_id.clone(),
@@ -726,7 +729,7 @@ async fn abandon_permission(expected: PermissionError) {
     let task = tasks::claim_task(
         &fixture.client,
         &fixture.board,
-        RunTarget::Thread(id.clone()),
+        RunTarget::Task(id.clone()),
         60_000,
         "permission-claim",
     )
@@ -740,7 +743,7 @@ async fn abandon_permission(expected: PermissionError) {
 
     let timeout = Duration::from_secs(2);
     let responder = BoardPermissionResponder::new(fixture.client.clone(), fixture.board.clone(), timeout);
-    responder.bind_task(&task.id);
+    responder.bind_task(&task.id, &task.thread_id);
     let request = responder.request(
         PermissionIdentity {
             epoch: task.epoch(),

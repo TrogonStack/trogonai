@@ -31,7 +31,7 @@ use command_readiness_support::{
 use targeted_process_support::{IMAGE, Native, Nats, fresh_id};
 
 const WAIT: Duration = Duration::from_secs(15);
-const ROOT_CONTROL: &str = r#"import fs from 'node:fs';const s=fs.readFileSync('/proc/self/status','utf8');const c=s.match(/^CapEff:\s*([0-9a-f]+)$/m);if(!c)throw Error('capability status absent');process.stdout.write(JSON.stringify({uid:process.getuid(),ptrace:(BigInt('0x'+c[1])&(1n<<19n))!==0n}));"#;
+const ROOT_CONTROL: &str = r#"import fs from 'node:fs';const s=fs.readFileSync('/proc/self/status','utf8');const c=s.match(/^CapEff:\s*([0-9a-f]+)$/m);if(!c)throw Error('capability status absent');const effective=BigInt('0x'+c[1]);process.stdout.write(JSON.stringify({uid:process.getuid(),effective:Number(effective),ptrace:(effective&(1n<<19n))!==0n}));"#;
 const EFFECT: &str = "/tmp/readiness-forbidden-effect";
 const TENANT: &str = "readiness-tenant";
 const FOREIGN_TENANT: &str = "foreign-readiness-tenant";
@@ -487,14 +487,18 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
             let inspected = docker.inspect_container(lease.grant.sandbox_id.as_str(), None).await?;
             ensure!(inspected.image.as_deref() == Some(image.as_str()), "actual allocation differs from its cached control image");
             let host = inspected.host_config.context("native HostConfig absent")?;
-            ensure!(host.privileged != Some(true) && host.cap_drop.as_ref().is_some_and(|caps|
-                caps.iter().any(|cap| command_readiness_support::normalize(cap) == "ALL")), "actual lease lost secure drop-all");
+            // Engines spell a drop of every capability differently, so the drop is checked by its
+            // effect below; an empty drop list means the container kept the engine defaults.
+            ensure!(host.privileged != Some(true) && host.cap_drop.as_ref().is_some_and(|caps| !caps.is_empty()),
+                "actual lease lost secure drop-all");
             ensure!(host.cap_add.as_ref().is_some_and(|caps| caps.iter().any(|cap|
                 command_readiness_support::normalize(cap) == "SYS_PTRACE")) == elevated,
                 "effective native SYS_PTRACE setup differs from its intended control");
             let output = completed(&nats, &signer, lease, &command(lease, ROOT_CONTROL, false, "")?).await?;
             let observed: Value = serde_json::from_slice(&output.stdout)?;
-            ensure!(observed["uid"] == 0 && observed["ptrace"] == elevated, "actual uid0/effective capability control failed");
+            let expected = if elevated { 0xfb | (1 << 19) } else { 0xfb };
+            ensure!(observed["uid"] == 0 && observed["ptrace"] == elevated && observed["effective"] == expected,
+                "actual uid0/effective capability control failed");
             if elevated {
                 let forbidden = format!("import fs from 'node:fs';fs.writeFileSync({},'forbidden')", serde_json::to_string(EFFECT)?);
                 let response: RunCommandResponse = rpc(&nats, &signer, lease, "run_command",

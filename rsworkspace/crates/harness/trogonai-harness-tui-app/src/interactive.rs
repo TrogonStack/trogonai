@@ -802,6 +802,15 @@ fn play_queued_attention(queued: &std::sync::atomic::AtomicBool, notifications: 
     }
 }
 
+/// Why publishing a finished prompt failed.
+enum PromptAppendFailure {
+    /// The turn's save was refused. The interaction layer records it, and writing
+    /// the kept turn clears it, so publishing must not record it again.
+    SaveRefused(String),
+    /// Anything else publishing the turn failed with.
+    Failed(String),
+}
+
 struct NativeAppRuntimeComposition<'host> {
     program_status: Arc<Mutex<program_status::Reporter>>,
     clock: &'host dyn Clock,
@@ -6850,13 +6859,10 @@ impl NativeAppRuntimeComposition<'_> {
             _ => None,
         });
         for finished in finished.chain(parked) {
-            if let Err(error) =
-                <Self as trogonai_harness_core::app::AppRuntimeComposition>::append_finished_prompt(self, finished)
+            // Append failures are recorded by the append path itself.
+            if <Self as trogonai_harness_core::app::AppRuntimeComposition>::append_finished_prompt(self, finished)
+                .is_err()
             {
-                self.session_persistence
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .record_shutdown_failure(error);
                 return;
             }
         }
@@ -8088,6 +8094,62 @@ fn sync_session_picker_to_painted_rows(
 }
 
 impl NativeAppRuntimeComposition<'_> {
+    /// Publishes a finished prompt's session write without recording its failures.
+    ///
+    /// A refused save is recorded by the interaction layer and cleared when its
+    /// kept turn is written, so only the caller can decide what to record.
+    fn append_finished_prompt_inner(&self, finished: FinishedPrompt) -> Result<(), PromptAppendFailure> {
+        let failed = |message: &str| PromptAppendFailure::Failed(message.to_owned());
+        let (persistence_failure, committed_session) = {
+            let mut persistence = self
+                .session_persistence
+                .lock()
+                .map_err(|_| failed("session persistence lock poisoned"))?;
+            let committed_session = persistence.writable().map(|writable| writable.active_id().clone());
+            let (total_input_tokens, total_output_tokens) = persistence
+                .writable()
+                .map(|writable| {
+                    let state = writable.state();
+                    (state.total_input_tokens, state.total_output_tokens)
+                })
+                .unwrap_or((0, 0));
+            let mut session = self
+                .session
+                .lock()
+                .map_err(|_| failed("session runtime lock poisoned"))?;
+            let timestamp = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
+            let host = self.session_host();
+            let failure = match block_on(persistence.append_finished_prompt(
+                &mut session,
+                &finished,
+                total_input_tokens,
+                total_output_tokens,
+                None,
+                timestamp,
+                HistoryAppendMode::FinishedPrompt,
+                &host,
+            ))
+            .map_err(|error| PromptAppendFailure::Failed(error.to_string()))?
+            {
+                HistoryAppendOutcome::Committed => None,
+                HistoryAppendOutcome::CommittedWithPersistenceFailure(reason) => Some(reason),
+                HistoryAppendOutcome::Uncommitted => {
+                    return Err(failed("finished prompt was not committed"));
+                }
+            };
+            (failure, committed_session)
+        };
+        if let Some(reason) = persistence_failure {
+            return Err(PromptAppendFailure::SaveRefused(reason));
+        }
+        if let (Some(session), Some(turn_id)) = (committed_session, finished.queued_turn_id) {
+            self.confirm_queue_history_commit(&session, turn_id)
+                .map_err(PromptAppendFailure::Failed)?;
+        }
+        self.watch_plan_after_turn();
+        Ok(())
+    }
+
     /// Rows of the terminal window, or a classic 24 when it cannot say.
     fn terminal_rows(&self) -> u16 {
         self.window
@@ -9442,12 +9504,13 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.settle_finished_prompts_for_shutdown();
         mark("settle_finished_prompts");
         if capture_resume_handoff {
+            let host = self.session_host();
             let mut persistence = self
                 .session_persistence
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *self.handoff.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                persistence.close_native_session();
+                block_on(persistence.close_native_session(&host));
         }
         let handoff = if capture_resume_handoff {
             let handoff = self
@@ -10663,6 +10726,12 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         }
     }
 
+    fn request_footer_frame(&self) {
+        if let Ok(mut transcript) = self.transcript.lock() {
+            transcript.render_requests.request(Reason::Footer);
+        }
+    }
+
     fn scroll_info_panel(&self, step: trogonai_harness_types::MenuStep) {
         let (rows, cols) = self.transcript.lock().map_or((0, 0), |transcript| {
             (transcript.layout.rows(), transcript.layout.cols())
@@ -11604,65 +11673,32 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     }
 
     fn append_finished_prompt(&self, finished: FinishedPrompt) -> Result<(), String> {
-        let (persistence_failure, committed_session) = {
-            let mut persistence = self
-                .session_persistence
-                .lock()
-                .map_err(|_| "session persistence lock poisoned".to_owned())?;
-            let committed_session = persistence.writable().map(|writable| writable.active_id().clone());
-            let (total_input_tokens, total_output_tokens) = persistence
-                .writable()
-                .map(|writable| {
-                    let state = writable.state();
-                    (state.total_input_tokens, state.total_output_tokens)
-                })
-                .unwrap_or((0, 0));
-            let mut session = self
-                .session
-                .lock()
-                .map_err(|_| "session runtime lock poisoned".to_owned())?;
-            let timestamp = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
-            let host = self.session_host();
-            let failure = match block_on(persistence.append_finished_prompt(
-                &mut session,
-                &finished,
-                total_input_tokens,
-                total_output_tokens,
-                None,
-                timestamp,
-                HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
-                &host,
-            ))
-            .map_err(|error| error.to_string())?
-            {
-                HistoryAppendOutcome::Committed => None,
-                HistoryAppendOutcome::CommittedWithPersistenceFailure(reason) => Some(reason),
-                HistoryAppendOutcome::Uncommitted => {
-                    return Err("finished prompt was not committed".to_owned());
-                }
-            };
-            (failure, committed_session)
-        };
-        if let Some(reason) = persistence_failure {
-            self.write_domain_notice(
-                SemanticNotice::new(
-                    "session",
-                    trogonai_harness_types::NoticeTone::Error,
-                    format!(
-                        "Turn completed, but trogonai could not save it ({reason}). \
-                         Further turns are blocked; this turn may be missing after a resume."
+        // A refused save is recorded by the interaction layer and cleared when its
+        // kept turn is written; every other failure stays recorded for shutdown.
+        match self.append_finished_prompt_inner(finished) {
+            Err(PromptAppendFailure::SaveRefused(reason)) => {
+                self.write_domain_notice(
+                    SemanticNotice::new(
+                        "session",
+                        trogonai_harness_types::NoticeTone::Error,
+                        format!(
+                            "Turn completed, but trogonai could not save it ({reason}). \
+                             Further turns are blocked; this turn may be missing after a resume."
+                        ),
                     ),
-                ),
-                true,
-            )?;
-            return Err(format!("finished turn could not be saved: {reason}"));
+                    true,
+                )?;
+                Err(format!("finished turn could not be saved: {reason}"))
+            }
+            Err(PromptAppendFailure::Failed(error)) => {
+                self.session_persistence
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .record_shutdown_failure(error.clone());
+                Err(error)
+            }
+            Ok(()) => Ok(()),
         }
-        if let (Some(session), Some(turn_id)) = (committed_session, finished.queued_turn_id) {
-            self.confirm_queue_history_commit(&session, turn_id)?;
-        }
-        self.watch_plan_after_turn();
-        Ok(())
     }
 
     fn take_shutdown_failure(&self) -> Option<String> {

@@ -127,7 +127,7 @@ pub(super) async fn create(
     let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
-    let id = format!("sch-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let id = format!("sch_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let result = scheduler
         .create_vercel(
             &reads.board,
@@ -235,12 +235,9 @@ pub(super) async fn cancel(
 ) -> Result<Json<Value>, ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     let Path(id) = path.map_err(|_| MISSING)?;
-    let suffix = id
-        .strip_prefix("sch_")
-        .or_else(|| id.strip_prefix("sch-"))
-        .ok_or(MISSING)?;
-    let native = Ulid::from_string(suffix).map_err(|_| MISSING)?;
-    let id = format!("sch-{}", native.to_string().to_ascii_lowercase());
+    if !board_runtime::valid_schedule_id(&id) {
+        return Err(MISSING);
+    }
     let scheduler = Box::pin(Schedules::open(&reads.gateway.store))
         .await
         .map_err(|_| ReadError::UNAVAILABLE)?;
@@ -270,10 +267,6 @@ pub(super) async fn pending_for_thread(
         shown.push(view(reads, schedule).await?);
     }
     Ok(shown)
-}
-
-pub(super) fn wire_id(id: &str) -> String {
-    id.replacen("sch-", "sch_", 1)
 }
 
 #[cfg_attr(
@@ -334,7 +327,7 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
         .map(|(_, view)| view)
         .or_else(|| actor_view(&actor, workload, details));
     Ok(json!({
-        "id": wire_id(&schedule.id),
+        "id": schedule.id,
         "channel": schedule.channel,
         "re": match &schedule.spec.target {
             ScheduleTarget::Post { .. } => None,

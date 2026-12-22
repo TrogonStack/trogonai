@@ -770,8 +770,9 @@ async fn owned(
     Ok((current.clone(), revision.ok_or(())?))
 }
 
-/// Revokes a connection that can only be removed, without opening its executor.
-/// Repeating it finishes whatever an earlier attempt left undone.
+/// Revokes an owned connection without opening its executor, whether it is
+/// still active or can only be removed. Repeating it finishes whatever an
+/// earlier attempt left undone.
 #[allow(dead_code)]
 pub(crate) async fn disconnect_removal(
     js: &jetstream::Context,
@@ -782,7 +783,7 @@ pub(crate) async fn disconnect_removal(
     identity: Arc<dyn GatewayIdentity>,
 ) -> Result<(), ()> {
     identity.verify(&person).await?;
-    let found = removal(js, id, &person, provider).await?.ok_or(())?;
+    let found = removal(js, id, &person, provider).await?;
     let runtime = super::connections(js).await?;
     Control::open(js, tenant, &person, id, &runtime)
         .await?
@@ -790,7 +791,7 @@ pub(crate) async fn disconnect_removal(
         .await?;
     let (current, _) = owned(js, id, &person, provider).await?;
     // Old demos never claimed the provider account.
-    if !found.legacy && current.authorization.account_claim_id.is_set() {
+    if !found.is_some_and(|removal| removal.legacy) && current.authorization.account_claim_id.is_set() {
         Box::pin(Claim::open(js, &current).await?.release()).await?;
     }
     Ok(())

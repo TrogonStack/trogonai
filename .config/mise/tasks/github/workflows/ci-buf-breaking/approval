@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Verify maintainer approval for new non-alpha Protobuf messages"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+exec python3 .config/mise/lib/proto_approval.py

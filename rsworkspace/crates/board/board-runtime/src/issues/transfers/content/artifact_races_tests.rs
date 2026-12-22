@@ -12,10 +12,10 @@ use crate::{Family, Store, test_support::Server};
 async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> Result<()> {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
-    let board = "brd-01jd0000000000000000000060";
+    let board = "brd_01jd0000000000000000000060";
     for (issue, outputs) in [
-        ("thr-01jd0000000000000000000060", false),
-        ("thr-01jd0000000000000000000061", true),
+        ("iss_01jd0000000000000000000060", false),
+        ("iss_01jd0000000000000000000061", true),
     ] {
         let adapter = store.aggregate(board, Family::Artifacts)?;
         let stream = format!("artifacts-{issue}");
@@ -39,7 +39,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     epoch: 1,
                     actor: "actor".into(),
                     now_ms: 1,
-                    outputs: vec![("art-1".into(), value)],
+                    outputs: vec![("art_00000000000000000000000001".into(), value)],
                 };
                 match CommandExecution::new(&adapter, &cmd)
                     .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
@@ -56,7 +56,7 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                 let cmd = ArtifactCommand {
                     stream_id: stream.clone(),
                     issue_id: issue.into(),
-                    new_id: "art-1".into(),
+                    new_id: "art_00000000000000000000000001".into(),
                     actor: "actor".into(),
                     now_ms: 1,
                     request: ArtifactRequest::Create(value),

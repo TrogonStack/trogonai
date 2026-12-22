@@ -42,7 +42,7 @@ use tokio::time::{sleep, timeout};
 use trogon_decider_runtime::CommandId;
 use uuid::Uuid;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "github";
 const EXTERNAL_CHANNEL: &str = "github:acme:repository:987654321";
 
@@ -608,9 +608,9 @@ fn automation_rule() -> AutomationRule {
         repository_id: RepositoryId::new(987654321).unwrap(),
         allowed_base_branch: "main".into(),
         required_approvals: 0,
-        draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("implementing".into())),
-        review_target: WorkflowTarget::new(IssueStatus::InReview, Some("review".into())),
-        merge_target: WorkflowTarget::new(IssueStatus::Done, Some("done".into())),
+        draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("wfs_implementing".into())),
+        review_target: WorkflowTarget::new(IssueStatus::InReview, Some("wfs_review".into())),
+        merge_target: WorkflowTarget::new(IssueStatus::Done, Some("wfs_done-step".into())),
         revision: 0,
     }
 }
@@ -763,9 +763,9 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     let project_id = track_report(&fixture, &issue.id).await?;
     let mut workflow_revision = 0;
     for (id, name, base_status, position) in [
-        ("implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
-        ("review", "Review", WorkflowBaseStatus::InReview, 4),
-        ("done", "Done custom", WorkflowBaseStatus::Done, 5),
+        ("wfs_implementing", "Implementing", WorkflowBaseStatus::InProgress, 3),
+        ("wfs_review", "Review", WorkflowBaseStatus::InReview, 4),
+        ("wfs_done-step", "Done custom", WorkflowBaseStatus::Done, 5),
     ] {
         let workflow = fixture
             .store
@@ -818,7 +818,7 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     .await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
     let reviewed = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(reviewed.workflow_step_id.as_ref().unwrap().as_str(), "review");
+    assert_eq!(reviewed.workflow_step_id.as_ref().unwrap().as_str(), "wfs_review");
     assert_eq!(reviewed.started_at_ms, started_at);
 
     let mut draft: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
@@ -834,7 +834,7 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     .await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::InProgress).await?;
     let drafted = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(drafted.workflow_step_id.as_ref().unwrap().as_str(), "implementing");
+    assert_eq!(drafted.workflow_step_id.as_ref().unwrap().as_str(), "wfs_implementing");
     assert_eq!(drafted.started_at_ms, started_at);
 
     let mut ready: serde_json::Value = serde_json::from_slice(&payload("pull_request_opened")).unwrap();
@@ -849,14 +849,17 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
     .await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::InReview).await?;
     let reviewed_again = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(reviewed_again.workflow_step_id.as_ref().unwrap().as_str(), "review");
+    assert_eq!(reviewed_again.workflow_step_id.as_ref().unwrap().as_str(), "wfs_review");
     assert_eq!(reviewed_again.started_at_ms, started_at);
 
     let merged = payload("pull_request_closed_merged");
     publish(&fixture, "pull_request", "delivery-pr-merged", merged.clone()).await?;
     wait_for_issue_status(&fixture, &issue.id, IssueStatus::Done).await?;
     let merged_issue = fixture.store.get_issue(BOARD, &fixture.manager, &issue.id).await?;
-    assert_eq!(merged_issue.workflow_step_id.as_ref().unwrap().as_str(), "done");
+    assert_eq!(
+        merged_issue.workflow_step_id.as_ref().unwrap().as_str(),
+        "wfs_done-step"
+    );
     let merged_revision = merged_issue.revision;
     let audits_before_replay = fixture
         .store
@@ -909,8 +912,8 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
                 && audit.trigger == board_runtime::github_automation::AutomationTransition::Merged
         })
         .unwrap();
-    assert_eq!(merge_audit.previous_step_id.as_deref(), Some("review"));
-    assert_eq!(merge_audit.resulting_step_id.as_deref(), Some("done"));
+    assert_eq!(merge_audit.previous_step_id.as_deref(), Some("wfs_review"));
+    assert_eq!(merge_audit.resulting_step_id.as_deref(), Some("wfs_done-step"));
     let reopened = Store::open(fixture.broker.jetstream().await).await?;
     let events = Feed::new(&reopened)
         .read(BOARD, &fixture.manager.access, None, &EventFilter::default(), 128)
@@ -927,10 +930,16 @@ async fn verified_ingress_drives_ready_draft_and_deduplicates_merge_delivery() -
         })
         .collect();
     assert!(
-        steps.ends_with(&["wfs-in-progress", "review", "implementing", "review", "done"]),
+        steps.ends_with(&[
+            "wfs_in-progress",
+            "wfs_review",
+            "wfs_implementing",
+            "wfs_review",
+            "wfs_done-step"
+        ]),
         "{steps:?}"
     );
-    assert_eq!(steps.iter().filter(|step| **step == "done").count(), 1);
+    assert_eq!(steps.iter().filter(|step| **step == "wfs_done-step").count(), 1);
     let outsider = caller(
         Principal::Person("outsider".to_owned().try_into()?),
         &[Permission::Read],

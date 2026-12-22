@@ -66,15 +66,16 @@ impl WorkflowBaseStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct WorkflowStepId(String);
 
 impl WorkflowStepId {
     pub fn parse(value: impl Into<String>) -> Result<Self, WorkflowStepIdError> {
         let value = value.into();
-        if value.is_empty()
+        let suffix = value.strip_prefix("wfs_").ok_or(WorkflowStepIdError)?;
+        if suffix.is_empty()
             || value.len() > 128
-            || !value
+            || !suffix
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         {
@@ -93,11 +94,19 @@ impl WorkflowStepId {
             WorkflowBaseStatus::NotPlanned => "not-planned",
             WorkflowBaseStatus::Duplicate => "duplicate",
         };
-        Self(format!("wfs-{slug}"))
+        Self(format!("wfs_{slug}"))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl TryFrom<String> for WorkflowStepId {
+    type Error = WorkflowStepIdError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
     }
 }
 

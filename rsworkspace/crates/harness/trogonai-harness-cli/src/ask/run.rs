@@ -2008,8 +2008,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 .append_event(
                     trogonai_harness_session::Event::RecoveryCheckpointCleared,
                     now_ms,
-                    trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
                     &self.session_host(),
                 )
                 .await;

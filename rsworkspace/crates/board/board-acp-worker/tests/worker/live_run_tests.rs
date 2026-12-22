@@ -5,8 +5,8 @@ use std::time::Duration;
 use axum::{extract::Request, http::StatusCode, middleware::Next, response::IntoResponse};
 use board_acp_worker::{PermissionPolicy, Turn, run_one};
 use board_client::tasks::{self, HeldTask, RunTarget};
-use board_client::trogonai::board::v1 as api;
-use board_client::trogonai::board::v1::change_task_request::Action;
+use board_client::trogonai::board::v1alpha1 as api;
+use board_client::trogonai::board::v1alpha1::change_task_request::Action;
 use buffa::Message;
 use connectrpc::{ConnectError, ErrorCode};
 use tokio::sync::oneshot;
@@ -16,7 +16,7 @@ use super::{BoardFixture, Seen, WAIT, board, board_with_router, ready_task, sett
 
 async fn claim(fixture: &BoardFixture) -> HeldTask {
     let id = ready_task(fixture, "Report changes to this task").await;
-    let (task, _) = tasks::claim_task(&fixture.client, &fixture.board, RunTarget::Thread(id), 60_000, "report")
+    let (task, _) = tasks::claim_task(&fixture.client, &fixture.board, RunTarget::Task(id), 60_000, "report")
         .await
         .unwrap()
         .unwrap();

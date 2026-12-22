@@ -37,6 +37,10 @@ fn canonical_image(id: &str) -> bool {
     id.strip_prefix("sha256:").is_some_and(canonical_container)
 }
 
+fn identity_hex(id: &str) -> &str {
+    id.strip_prefix("sha256:").unwrap_or(id)
+}
+
 struct Fixture {
     docker: Docker,
     runtime: CommandRuntime,
@@ -137,7 +141,7 @@ impl Fixture {
             .image_reference
             .rsplit_once(':')
             .context("fixture image reference lacks its unique tag")?;
-        let image = self
+        let committed = self
             .docker
             .commit_container(
                 CommitContainerOptionsBuilder::new()
@@ -153,12 +157,22 @@ impl Fixture {
                 },
             )
             .await?;
+        let raw_id = committed.id;
+        let inspected = self.docker.inspect_image(&self.image_reference).await?;
+        let inspected_id = inspected
+            .id
+            .context("fixture commit lacks its inspected canonical image identity")?;
         ensure!(
-            canonical_image(&image.id) && image.id != self.base_id,
-            "fixture commit did not return a distinct canonical image"
+            canonical_image(&inspected_id) && inspected_id != self.base_id,
+            "fixture commit did not produce a distinct canonical image"
         );
-        self.image_id = Some(image.id.clone());
-        let inspected = self.docker.inspect_image(&image.id).await?;
+        // Podman's commit response drops the `sha256:` prefix while Docker keeps it;
+        // the raw response must still name the exact image the unique fixture tag resolves to.
+        ensure!(
+            identity_hex(&raw_id) == identity_hex(&inspected_id),
+            "fixture commit response does not match the inspected canonical image identity"
+        );
+        self.image_id = Some(inspected_id);
         ensure!(
             inspected
                 .config
@@ -189,6 +203,7 @@ impl Fixture {
             missing(&self.docker.inspect_container(&self.runtime.seed_name, None).await),
             "fixture seed writer name already exists or cannot be inspected"
         );
+        let image_id = self.image_id.clone().context("fixture image identity missing")?;
         let writer = self
             .docker
             .create_container(
@@ -198,7 +213,7 @@ impl Fixture {
                         .build(),
                 ),
                 ContainerCreateBody {
-                    image: Some(image.id),
+                    image: Some(image_id),
                     entrypoint: Some(Vec::new()),
                     cmd: Some(vec!["false".into()]),
                     labels: Some(self.owned_labels()),

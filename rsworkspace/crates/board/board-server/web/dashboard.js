@@ -22,7 +22,7 @@ export function dashboard(request, openIssue) {
   }
   async function api(path, method, data) {
     const activeSession = session;
-    const result = await request("/v1" + path, method, data);
+    const result = await request("/v1alpha1" + path, method, data);
     if (session !== activeSession) throw new DOMException("Dashboard closed","AbortError");
     return result;
   }

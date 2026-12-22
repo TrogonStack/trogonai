@@ -10,6 +10,20 @@ set -euo pipefail
 # never from text the author controls such as the title, body or branch name.
 [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::PR_NUMBER is not a number"; exit 1; }
 
+# Older queued triggers also load this task from main. Check the original
+# event against the live PR before starting another review.
+expected=$(jq -er --argjson number "$PR_NUMBER" '
+  .pull_request | select(.number == $number) | .head.sha
+' "${GITHUB_EVENT_PATH:?}")
+[[ "$expected" =~ ^[0-9a-f]{40}$ ]] || exit 1
+live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+if ! jq -e --arg sha "$expected" --arg repo "$GITHUB_REPOSITORY" '
+  .state == "open" and .draft == false and .head.repo.full_name == $repo and .head.sha == $sha
+' <<<"$live" >/dev/null; then
+  echo "Skipping an obsolete review request."
+  exit 0
+fi
+
 # The commit Pullfrog last reviewed on this pull request, if any. Only workflow
 # jobs post as github-actions[bot], and Pullfrog's reviews all carry its divider.
 # A failed lookup falls back to a full review rather than skipping the review.
@@ -18,6 +32,11 @@ reviewed_sha="$(
     --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("PULLFROG_DIVIDER_DO_NOT_REMOVE_PLZ"))) | .commit_id' |
     tail -n 1
 )" || reviewed_sha=""
+
+if [[ "$reviewed_sha" == "$expected" ]]; then
+  echo "Pullfrog already reviewed this commit."
+  exit 0
+fi
 
 if [[ "$reviewed_sha" =~ ^[0-9a-f]{40}$ ]]; then
   # A later push: send the event Pullfrog's own re-review dispatch sends. With

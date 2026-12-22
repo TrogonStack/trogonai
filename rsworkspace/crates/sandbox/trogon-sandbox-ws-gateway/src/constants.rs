@@ -32,6 +32,9 @@ pub(crate) const MAX_TERMINALS_PER_SOCKET: usize = 32;
 /// How long closing a terminal on socket drop may take.
 pub(crate) const TERMINAL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub(crate) const TERMINAL_CLAIM_RENEW: Duration = Duration::from_secs(2);
+pub(crate) const TERMINAL_CLAIM_HOLD: Duration = Duration::from_secs(8);
+
 /// How long a worker heartbeat keeps a provider counted as live.
 pub(crate) const HEARTBEAT_FRESHNESS: Duration = Duration::from_secs(30);
 
@@ -175,6 +178,7 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::Agent37,
     ProviderKind::Instabox,
     ProviderKind::Celesto,
+    ProviderKind::Virtax,
     ProviderKind::DockerSandboxes,
     ProviderKind::Wasmcloud,
     ProviderKind::Mock,

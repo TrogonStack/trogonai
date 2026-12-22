@@ -20,6 +20,7 @@
 
 ## Project Areas
 
+- [Verification platform](projects/verification-platform/README.md) - Find TLA+, Lean and Hydro checks and review their scope.
 - [`docs/`](docs/) - Documentation website and contribution workflow.
 - [`rsworkspace/`](rsworkspace/) - Rust components and crate documentation.
 - [`tsworkspace/`](tsworkspace/) - TypeScript workspace, including the console webapp.

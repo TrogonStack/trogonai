@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Load tooling from the trusted installation, even when the caller is in another checkout.
+original="$PWD"
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+inspection_action() {
+  [[ "${1:-}" == verify ]] || return 1
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --r|--re|--rep|--repo)
+        [[ $# -ge 2 ]] || return 1
+        shift 2
+        ;;
+      --r=*|--re=*|--rep=*|--repo=*) shift ;;
+      preflight|requirements|plan|atlas-origin|atlas-native-origin|github) return 0 ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+if inspection_action "$@"; then
+  export MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 MISE_OFFLINE=1
+fi
+exec mise exec -- python3 -IB projects/verification-platform/repository_cli.py "$original" "$@"

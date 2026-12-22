@@ -175,10 +175,10 @@ The Board service exposes the binding and poison actions as RPCs, and the
 
 | RPC | HTTP | Scope |
 | --- | --- | --- |
-| `BindGatewayLocation` | `POST /v1/boards/{board_id}/gateway-bindings:bind` | board |
-| `UnbindGatewayLocation` | `POST /v1/boards/{board_id}/gateway-bindings:unbind` | board |
-| `ListGatewayBindings` | `GET /v1/boards/{board_id}/gateway-bindings` | board |
-| `ListGatewayPoisonRecords` | `GET /v1/gateway-integrations/{source}/{integration_id}/poison-records` | tenant |
+| `BindGatewayLocation` | `POST /v1alpha1/boards/{board_id}/gateway-bindings:bind` | board |
+| `UnbindGatewayLocation` | `POST /v1alpha1/boards/{board_id}/gateway-bindings:unbind` | board |
+| `ListGatewayBindings` | `GET /v1alpha1/boards/{board_id}/gateway-bindings` | board |
+| `ListGatewayPoisonRecords` | `GET /v1alpha1/gateway-integrations/{source}/{integration_id}/poison-records` | tenant |
 | `DismissGatewayPoisonRecord` | `POST .../poison-records/{delivery_id}:dismiss` | tenant |
 | `ReplayGatewayPoisonRecord` | `POST .../poison-records/{delivery_id}:replay` | tenant |
 

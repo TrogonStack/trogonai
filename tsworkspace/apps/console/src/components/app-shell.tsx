@@ -5,6 +5,7 @@ import {
   FolderKanbanIcon,
   KeyRoundIcon,
   KeySquareIcon,
+  KanbanIcon,
   LayersIcon,
   MonitorIcon,
   MoonIcon,
@@ -271,6 +272,17 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
           </Link>
         </div>
         <div className="flex flex-col gap-1">
+          <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Board</p>
+          <Link
+            to="/boards"
+            title="Board"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <KanbanIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Board</span>
+          </Link>
+        </div>
+        <div className="flex flex-col gap-1">
           <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Automation</p>
           <Link
             to="/teams"
@@ -521,6 +533,10 @@ function RouteBreadcrumbs() {
       return <CredentialCrumbs secretRef={decodeURIComponent(segments[2])} />;
     }
     return <ScopedCrumbs crumbs={[{ label: 'Secrets' }]} />;
+  }
+  if (segments[0] === 'boards') {
+    if (segments.length === 1) return <Breadcrumbs crumbs={[{ label: 'Board' }]} />;
+    return <Breadcrumbs crumbs={[{ label: 'Board', to: '/boards' }, { label: decodeURIComponent(segments[1]!) }]} />;
   }
   if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
   if (segments[0] === 'schedules') {

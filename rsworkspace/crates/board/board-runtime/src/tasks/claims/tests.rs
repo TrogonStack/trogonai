@@ -10,8 +10,8 @@ use std::time::Duration;
 async fn receiver_fence_races_delayed_grant_at_the_same_thread_position() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
-    let id = "thr-01jd0000000000000000000001";
+    let board = "brd_01jd0000000000000000000000";
+    let id = "thr_01jd0000000000000000000001";
     store
         .board(&BoardCommand {
             board_id: board.into(),
@@ -74,8 +74,8 @@ async fn receiver_fence_races_delayed_grant_at_the_same_thread_position() {
 async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_grant() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
-    let thread = "thr-01jd0000000000000000000001";
+    let board = "brd_01jd0000000000000000000000";
+    let thread = "thr_01jd0000000000000000000001";
     store
         .board(&BoardCommand {
             board_id: board.into(),
@@ -149,8 +149,8 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
 async fn overflowing_lease_rejects_new_claims() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
-    let thread = "thr-01jd0000000000000000000001";
+    let board = "brd_01jd0000000000000000000000";
+    let thread = "thr_01jd0000000000000000000001";
     store
         .board(&BoardCommand {
             board_id: board.into(),
@@ -197,9 +197,9 @@ async fn overflowing_lease_rejects_new_claims() {
     assert_eq!(queue.claim_state(board, &id).await.unwrap().0, TaskClaimState::Empty);
 }
 
-const RETENTION_BOARD: &str = "brd-01jd0000000000000000000000";
-const FIRST_TASK: &str = "thr-01jd0000000000000000000001";
-const SECOND_TASK: &str = "thr-01jd0000000000000000000002";
+const RETENTION_BOARD: &str = "brd_01jd0000000000000000000000";
+const FIRST_TASK: &str = "thr_01jd0000000000000000000001";
+const SECOND_TASK: &str = "thr_01jd0000000000000000000002";
 const LONG_RETENTION: Duration = Duration::from_secs(3600);
 
 async fn board_with_tasks(store: &Store, tasks: &[&str]) -> Vec<u64> {

@@ -1,0 +1,29 @@
+apiVersion: eventmodel.atlas.trogonstack.com/v1alpha1
+kind: Event
+metadata: {namespace: checkout, name: cart.opened, version: 2}
+spec:
+  title: Cart opened
+---
+apiVersion: eventmodel.atlas.trogonstack.com/v1alpha1
+kind: CommandSlice
+metadata: {namespace: checkout, name: pay, version: 3}
+spec:
+  title: Pay for an order
+  command: pay-order
+  scenarios:
+  - id: paid
+    given: [cart.opened@2, item.added, item.added]
+    when:
+      command: pay-order
+      payload:
+        '@type': type.googleapis.com/google.protobuf.Struct
+        value: {order_id: sample-order, amount: 12}
+    emit:
+      events: [payment.authorized, order.paid]
+    metadata:
+    - '@type': type.googleapis.com/trogonatlas.annotation.v1alpha1.NoteAnnotation
+      text: Preserve this model observation
+  - id: refused
+    given: [cart.opened@2, order.cancelled]
+    when: pay-order
+    reject: {reasonCode: ORDER_CANCELLED, doc: The order is cancelled}

@@ -3,8 +3,9 @@
 <body>
 <header><strong class="brand">Board</strong><span class="divider">/</span><span id="repository">Issues</span><a id="channelInspector" href="/board/inspect">Channels</a><button id="attention" aria-label="Inbox" hidden>Inbox <span id="attentionCount" aria-hidden="true" hidden></span></button><button id="inbox" hidden>My issues</button><button id="disconnect" hidden>Disconnect</button><span id="identity" hidden></span><a id="signIn" href="/auth/login" hidden>Sign in</a><button id="signOut" type="button" hidden>Sign out</button></header>
 <main>
+<section id="browserUnavailable" role="alert" hidden><h1>Browser sign-in is not configured</h1><p>Browser sign-in is not configured on this Board deployment. Ask an operator to turn it on.</p></section>
 <section id="connect"><h1>Open a board</h1><form id="credentials">
-<label>Board ID<input name="board" required placeholder="brd-…" autocomplete="off"></label>
+<label>Board ID<input name="board" required placeholder="brd_…" autocomplete="off"></label>
 <label id="tokenField" hidden>Access token (Local development only)<input name="token" type="password" autocomplete="off"></label>
 <button class="primary">Connect</button><button id="connectInbox" type="button">Open my issues</button></form></section>
 <section id="workspace" hidden><div class="heading"><div><p class="eyebrow">Workspace</p><h1>Issues</h1></div><div class="actions"><button id="projects">Projects</button><button class="primary" id="new">New issue</button></div></div>

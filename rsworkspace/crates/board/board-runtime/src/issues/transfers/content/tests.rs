@@ -14,11 +14,11 @@ use crate::test_support;
 #[path = "../../../test_support.rs"]
 mod test_support;
 
-const A: &str = "brd-01jd0000000000000000000062";
-const B: &str = "brd-01jd0000000000000000000063";
-const ISSUE: &str = "thr-01jd0000000000000000000062";
-const RETRY_ISSUE: &str = "thr-01jd0000000000000000000063";
-const UPLOAD_ISSUE: &str = "thr-01jd0000000000000000000064";
+const A: &str = "brd_01jd0000000000000000000062";
+const B: &str = "brd_01jd0000000000000000000063";
+const ISSUE: &str = "iss_01jd0000000000000000000062";
+const RETRY_ISSUE: &str = "iss_01jd0000000000000000000063";
+const UPLOAD_ISSUE: &str = "iss_01jd0000000000000000000064";
 
 struct ResetHook;
 
@@ -45,7 +45,7 @@ async fn state_write_cas_uses_the_observed_record() -> Result<()> {
     let mut tasks = JoinSet::new();
     for (source, transfer_id) in [
         (A, "11".repeat(32)),
-        ("brd-01jd0000000000000000000065", "22".repeat(32)),
+        ("brd_01jd0000000000000000000065", "22".repeat(32)),
     ] {
         let store = store.clone();
         tasks.spawn(async move {

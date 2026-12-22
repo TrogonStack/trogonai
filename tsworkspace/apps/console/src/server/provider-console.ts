@@ -1,10 +1,13 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
+import type { Duplex } from 'node:stream';
 
-import { isDashboardPath } from '../lib/dashboard-path.ts';
+import { isBoardPath, isDashboardPath } from '../lib/dashboard-path.ts';
+import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
+import { boardTerminalPath } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
-import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
+import { checkSession, reportSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
@@ -65,7 +68,7 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
 
 // Only the static import graph of the login entry may load before sign-in.
 // Route chunks are lazy, including settings, setup and the sample backend.
-function consoleScripts(dist: string, relay: boolean) {
+function consoleScripts(dist: string, relay: boolean, board: boolean) {
   const manifest: Record<string, { file: string; imports?: string[] }> = JSON.parse(
     readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'),
   );
@@ -80,12 +83,17 @@ function consoleScripts(dist: string, relay: boolean) {
   const bootstrap = new Set(scripts);
   // The standalone relay exposes only Provider Settings after sign-in.
   if (relay) visit('src/features/provider-settings/provider-settings.tsx');
+  // A relay with a Board upstream also exposes the routed app and its Board route chunks after sign-in.
+  if (relay && board) {
+    visit('src/demo.tsx');
+    for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) visit(key);
+  }
   return { bootstrap, scripts };
 }
 
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean) {
-  const { bootstrap, scripts } = consoleScripts(dist, !local);
+function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean, board: boolean) {
+  const { bootstrap, scripts } = consoleScripts(dist, !local, board);
   const files = new Map<string, { type: string; data: Buffer; protected: boolean }>();
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   if (
@@ -116,6 +124,35 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     });
   }
   return files;
+}
+
+// The relay holds the direct sign-in session and the person's verified ID token. Only this server asks for the
+// token, over loopback, with just the browser's cookie and the Console origin. The path is on no browser allowlist.
+const boardCredentialPath = '/internal/board-credential';
+const maxCredentialBytes = 16 * 1024;
+
+function relayBoardToken(relayPort: number, origin: string) {
+  return async (req: IncomingMessage) => {
+    // A missing, duplicated or malformed session cookie is no session.
+    const cookie = sessionCookie(req.headers.cookie);
+    if (req.headersDistinct.cookie?.length !== 1 || !cookie) return undefined;
+    const reply = await fetch('http://127.0.0.1:' + relayPort + boardCredentialPath, {
+      method: 'POST',
+      headers: { Origin: origin, Cookie: cookie },
+      signal: AbortSignal.timeout(5_000),
+      redirect: 'manual',
+    });
+    if (reply.status !== 200) {
+      await reply.body?.cancel();
+      if (reply.status === 401 || reply.status === 403) return undefined;
+      throw new Error('The relay did not release a Board credential.');
+    }
+    const body = await reply.text();
+    if (body.length > maxCredentialBytes) throw new Error('The relay credential is too large.');
+    const { token } = JSON.parse(body) as { token?: unknown };
+    if (typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return token;
+    throw new Error('The relay returned an unusable Board credential.');
+  };
 }
 
 const forwarded = [
@@ -226,15 +263,23 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number, creden
 }
 
 type Backend =
-  | { relayPort: number; authMode?: ConsoleAuthMode }
+  | { relayPort: number; authMode?: ConsoleAuthMode; boardUpstream?: URL; boardTerminalUpstream?: URL }
   | {
       localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
       gateway?: string;
       composeIssuer?: unknown;
       probe?: ReturnType<typeof gatewayProbe>;
+      // Only the Compose Console renders the Board routes, so only it forwards Board calls.
+      board?: ReturnType<typeof boardGateway>;
     };
 
-export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
+export type UpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+
+// The listener also carries `upgrade`, which the server entry attaches to the HTTPS server's `upgrade` event.
+// It claims only the Board terminal WebSocket and refuses every other upgrade.
+export function providerConsole(
+  options: { dist: string; origin: string } & Backend,
+): RequestListener & { upgrade: UpgradeHandler } {
   const { origin, dist } = options;
   const url = new URL(origin);
   const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
@@ -255,7 +300,9 @@ export function providerConsole(options: { dist: string; origin: string } & Back
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const compose = local && !!options.gateway;
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
-  const files = settingsFiles(dist, local, compose, proxy);
+  // The relay serves Board pages only when it can forward Board calls.
+  const boardPages = !local && options.boardUpstream !== undefined;
+  const files = settingsFiles(dist, local, compose, proxy, boardPages);
   const session = local
     ? options.localOAuth.session
     : (req: IncomingMessage) =>
@@ -267,7 +314,18 @@ export function providerConsole(options: { dist: string; origin: string } & Back
             redirect: 'manual',
           }),
         );
-  return async (req, res) => {
+  const board = local
+    ? compose
+      ? options.board
+      : undefined
+    : boardGateway({
+        upstream: options.boardUpstream,
+        terminalUpstream: options.boardTerminalUpstream,
+        credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
+        sessionToken: proxy ? undefined : relayBoardToken(options.relayPort, origin),
+        sameOrigin: consolePageRequest(origin),
+      });
+  const listener: RequestListener = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -281,6 +339,15 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
+    if (board && isBoardRequest(target)) {
+      // The local Board token belongs to the server, so only a signed-in Console session may spend it.
+      if (local) {
+        const status = (await session(req)).status;
+        if (status !== 204) return res.writeHead(status).end();
+      }
+      board.handle(req, res);
+      return;
+    }
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
@@ -290,7 +357,9 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
     const dashboard = compose && read && isDashboardPath(path);
-    const file = read ? files.get(dashboard ? '/provider-settings' : path) : undefined;
+    // Like Provider Settings, a relay Board page signs in in place; its route chunks stay protected.
+    const boardPage = boardPages && read && isBoardPath(path);
+    const file = read ? files.get(dashboard || boardPage ? '/provider-settings' : path) : undefined;
     const listener = compose && path === gatewayPath;
     if (listener) {
       if (req.method !== 'GET') return res.writeHead(405, { Allow: 'GET' }).end();
@@ -352,4 +421,31 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };
+  const upgrade: UpgradeHandler = (req, socket, head) => {
+    const refuse = (status: string) => {
+      socket.once('error', () => socket.destroy());
+      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
+    if (
+      (req.socket.remoteAddress !== '127.0.0.1' &&
+        !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
+      req.headersDistinct.host?.length !== 1 ||
+      req.headers.host !== url.host
+    ) {
+      return refuse('403 Forbidden');
+    }
+    if (!board || req.url !== boardTerminalPath) return refuse('404 Not Found');
+    if (!local) return void board.upgrade(req, socket, head);
+    // The local Board token belongs to the server, so only a signed-in Console session may open a terminal.
+    socket.once('error', () => socket.destroy());
+    void session(req).then(
+      ({ status }) => {
+        if (socket.destroyed) return;
+        if (status !== 204) return refuse(status === 503 ? '503 Service Unavailable' : '401 Unauthorized');
+        board.upgrade(req, socket, head);
+      },
+      () => refuse('503 Service Unavailable'),
+    );
+  };
+  return Object.assign(listener, { upgrade });
 }

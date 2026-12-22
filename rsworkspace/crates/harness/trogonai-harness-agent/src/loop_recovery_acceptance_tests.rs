@@ -9,7 +9,7 @@ use trogonai_harness_host::{Clock, Entropy, Mode};
 use trogonai_harness_session::durable_state::{DurableSessionPreferences, DurableSessionState};
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted, RecoveryCheckpointSet};
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::native_writable::NativeWritableSession;
 use trogonai_harness_session::root::SessionsRoot;
@@ -159,13 +159,7 @@ impl<'a> StoredTurn<'a> {
         self.native
             .lock()
             .await
-            .append_event(
-                event,
-                trogonai_harness_types::UnixMillis::new(0),
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &Options::default(),
-                &self.host(),
-            )
+            .append_event(event, trogonai_harness_types::UnixMillis::new(0), &self.host())
             .await
             .map(|_| ())
             .map_err(|error| error.to_string())

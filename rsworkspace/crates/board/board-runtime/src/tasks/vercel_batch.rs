@@ -126,7 +126,7 @@ impl Store {
                     if let Ok(root) = crate::issues::admission::TEST_ROOT.try_with(Clone::clone) {
                         return root;
                     }
-                    format!("thr-{}", Ulid::generate().to_string().to_lowercase())
+                    format!("thr_{}", Ulid::generate().to_string().to_lowercase())
                 })
                 .collect(),
         };

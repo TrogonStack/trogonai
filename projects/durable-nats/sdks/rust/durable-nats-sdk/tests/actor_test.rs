@@ -216,6 +216,98 @@ async fn p1_helpers_submit_child_steer_suspend_and_resume() -> Result<()> {
 }
 
 #[tokio::test]
+async fn approval_resumes_the_last_attempt_without_spending_a_retry() -> Result<()> {
+    let (clock, control) = MockClock::new(0);
+    let network = Arc::new(LocalNetwork::with_clock(Arc::new(clock)));
+    let client = client(network, "one")?;
+    let actor = client.actor("counter", "alice")?;
+    actor.submit_with_max_attempts("approve", "a", 4, 1).await?;
+    let mut worker = client.actor_worker(&ObjectDefinition::new("counter", 0_i64)?)?;
+    worker.register("approve", |ctx, n: i64| {
+        Box::pin(async move {
+            if ctx.invocation().resume_value.is_none() {
+                ctx.suspend("approval").await?;
+            }
+            assert_eq!(ctx.invocation().resume_value, Some(json!(true)));
+            ctx.state += n;
+            Ok(ctx.state)
+        })
+    })?;
+    let suspended = worker.run_once().await?.unwrap();
+    assert_eq!(suspended.wait_id.as_deref(), Some("approval"));
+    control.advance_to_ms(86_400_000);
+    assert!(worker.run_once().await?.is_none());
+    let queued = actor.resume("a", "approval", true).await?;
+    assert_eq!(queued.status, ActorStatus::Queued);
+    assert_eq!(queued.resume_value, None);
+    assert_eq!(actor.get("a").await?, queued);
+    let done = worker.run_once().await?.unwrap();
+    assert_eq!((done.attempt, done.result), (1, Some(json!(4))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_requires_the_current_wait_id_and_cancellation_invalidates_it() -> Result<()> {
+    let network = Arc::new(LocalNetwork::new());
+    let transport = Transport::new(network.clone(), "one");
+    let client = client(network, "one")?;
+    let actor = client.actor("counter", "alice")?;
+    actor.submit("add", "a", 4).await?;
+    let parked = actor.suspend("a", "approval").await?;
+    let missing = json!({"action":"resume","name":"counter","key":"alice","invocationId":"a"});
+    assert!(matches!(
+        transport.send("object.invoke", &missing).await,
+        Err(ClientError::ServerError { code: 409, message }) if message == "not_suspended"
+    ));
+    assert!(matches!(
+        actor.resume("a", "stale", true).await,
+        Err(ClientError::ServerError { code: 409, message }) if message == "not_suspended"
+    ));
+    assert_eq!(actor.get("a").await?, parked);
+    let cancelled = actor.cancel("a").await?;
+    assert_eq!(cancelled.wait_id, None);
+    assert!(matches!(
+        actor.resume("a", "approval", true).await,
+        Err(ClientError::ServerError { code: 409, message }) if message == "not_suspended"
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_survives_reparking_and_lease_loss_until_checkpoint() -> Result<()> {
+    let (clock, control) = MockClock::new(0);
+    let network = Arc::new(LocalNetwork::with_clock(Arc::new(clock)));
+    let transport = Transport::new(network.clone(), "one");
+    let client = client(network, "one")?;
+    let actor = client.actor("counter", "alice")?;
+    actor.submit("add", "a", 4).await?;
+    actor.suspend("a", "approval").await?;
+    actor.resume("a", "approval", true).await?;
+    actor.suspend("a", "hold").await?;
+    assert!(matches!(
+        actor.resume("a", "hold", false).await,
+        Err(ClientError::ServerError { code: 409, message }) if message == "resume_pending"
+    ));
+    let resume = json!({"name":"counter","key":"alice","invocationId":"a","action":"resume","waitId":"hold"});
+    transport.send("object.invoke", &resume).await?;
+    let claim = json!({"action":"claim","name":"counter","method":"add","leaseMs":1000});
+    let first = transport.send("object.invoke", &claim).await?.data;
+    assert_eq!(first["resumeValue"]["data"], "dHJ1ZQ");
+    control.advance_to_ms(1_000);
+    let replacement = transport.send("object.invoke", &claim).await?.data;
+    assert_eq!(replacement["attempt"], 2);
+    assert_eq!(replacement["resumeValue"], first["resumeValue"]);
+    let checkpoint = json!({"name":"counter","key":"alice","invocationId":"a","action":"checkpoint",
+        "turnToken":replacement["turnToken"],"checkpointIndex":0,"state":{"data":"NA"},"progress":{"data":"MQ"}});
+    transport.send("object.invoke", &checkpoint).await?;
+    control.advance_to_ms(2_000);
+    let after = transport.send("object.invoke", &claim).await?.data;
+    assert_eq!(after["attempt"], 3);
+    assert!(after.get("resumeValue").is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancellation_preserves_last_checkpoint_and_invalidates_owner() -> Result<()> {
     let client = Client::local();
     let actor = client.actor("counter", "alice")?;

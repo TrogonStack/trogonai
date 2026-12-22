@@ -1,0 +1,11 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-verification:trogon-verification",
+    "t3code-scheduler:t3code-scheduler"
+  ],
+  "tools": [
+    "rust",
+    "buf"
+  ]
+}

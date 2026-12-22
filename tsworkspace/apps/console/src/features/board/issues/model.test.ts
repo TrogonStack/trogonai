@@ -1,0 +1,64 @@
+import { board } from '@trogonai/proto';
+import { describe, expect, it } from 'vitest';
+
+import { multiField } from './model';
+import { groupLanes, optionsOf, presentationOf, searchText, sortOf, withSort } from './model';
+import { issue } from './test-support';
+
+describe('sort token', () => {
+  it('is replaced, not duplicated, and stripped from the search text', () => {
+    expect(withSort('label:bug sort:created-asc', 'updated-desc')).toBe('label:bug sort:updated-desc');
+    expect(withSort('label:bug sort:updated-desc', '')).toBe('label:bug');
+    expect(sortOf('x sort:created-asc')).toBe('created-asc');
+    expect(sortOf('x sort:bogus')).toBe('');
+    expect(searchText('x sort:created-asc')).toBe('x');
+  });
+});
+
+describe('groupLanes', () => {
+  const a = issue(1n, 'a', { milestone: 'v2' });
+  const b = issue(2n, 'b', { milestone: 'v1' });
+  const c = issue(3n, 'c');
+
+  it('puts the empty group last', () => {
+    const lanes = groupLanes([a, b, c], { kind: 'milestone' });
+    expect(lanes.map((lane) => lane.title)).toEqual(['v1', 'v2', 'No milestone']);
+  });
+
+  it('shows a multi-select issue in each lane in option order', () => {
+    const multi = issue(4n, 'm', { tenantFields: { f: multiField(['o2', 'o1']) } });
+    const none = issue(5n, 'n');
+    const lanes = groupLanes(
+      [multi, none],
+      { kind: 'tenantField', id: 'f' },
+      {
+        tenantFieldOrder: ['o1', 'o2'],
+        tenantOptionNames: new Map([
+          ['o1', 'First'],
+          ['o2', 'Second'],
+        ]),
+      },
+    );
+    expect(lanes.map((lane) => [lane.title, lane.issues.length])).toEqual([
+      ['First', 1],
+      ['Second', 1],
+      ['No selection', 1],
+    ]);
+  });
+});
+
+describe('presentation', () => {
+  it('round trips the swimlane, hidden steps and card fields', () => {
+    const options = {
+      hiddenStepIds: ['s1'],
+      hiddenStatuses: [board.IssueStatus.DONE],
+      swimlane: { kind: 'boardField', id: 'f1' } as const,
+      showLabels: false,
+      showAssignees: true,
+      showMilestone: false,
+      showIssueType: true,
+    };
+    expect(optionsOf(presentationOf(options))).toEqual(options);
+    expect(optionsOf(undefined).showLabels).toBe(true);
+  });
+});

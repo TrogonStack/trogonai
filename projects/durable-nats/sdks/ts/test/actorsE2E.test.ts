@@ -11,6 +11,46 @@ import {
 import { withLiveEngine } from "./helpers/liveHarness.ts";
 
 describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("durable actor recovery", () => {
+  it("resumes only the current wait on the same attempt over Connect and NATS", async context => {
+    await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
+      const group = randomUUID();
+      const network = await NatsNetwork.connect({ url: natsUrl }, group);
+      const client = await Client.connect({ natsUrl, httpUrl, group });
+      try {
+        const native = new ActorClient(network, "orders", "a");
+        const actor = client.actor("orders", "a");
+        await actor.submit("review", null, { invocationId: "one", maxAttempts: 1 });
+        const worker = client.actorWorker("orders", 0).register("review", async ctx => {
+          if (ctx.progress === undefined) {
+            await ctx.checkpoint("submitted");
+            await ctx.suspend("approval");
+          }
+          if (ctx.progress === "submitted") {
+            await ctx.checkpoint(ctx.resumeValue);
+            await ctx.suspend("release");
+          }
+          return [ctx.progress, ctx.resumeValue];
+        });
+        expect(await worker.runOnce()).toMatchObject({ status: "suspended", waitId: "approval" });
+        const nativeConflict = { response: { head: { status: 409 }, data: { code: "not_suspended" } } };
+        await expect(native.resume("one", { waitId: "release" })).rejects.toMatchObject(nativeConflict);
+        await actor.resume("one", { waitId: "approval", value: "approved" });
+        expect(await worker.runOnce()).toMatchObject({ status: "suspended", waitId: "release" });
+        await expect(actor.resume("one", { waitId: "approval" })).rejects.toMatchObject({
+          response: { head: { status: 409 }, data: expect.stringContaining("not_suspended") },
+        });
+        await native.resume("one", { waitId: "release", value: false });
+        await expect(native.resume("one", { waitId: "release" })).rejects.toMatchObject(nativeConflict);
+        expect(await worker.runOnce()).toMatchObject({
+          status: "succeeded", result: ["approved", false], attempt: 1,
+        });
+      } finally {
+        await client.close();
+        await network.close();
+      }
+    });
+  }, 120_000);
+
   it("reconciles an external write made after checkpoint three across worker loss", async context => {
     await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
       const group = randomUUID();

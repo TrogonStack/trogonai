@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Verify Decider store laws, protocol interleavings and adapter conformance"
-#MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
@@ -8,7 +7,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 model=tlaworkspace/decider-store
 
-lean -DwarningAsError=true projects/decider-store-contract/StoreLaws.lean | tee "$work/laws"
+readonly -a lean_command=(mise exec github:leanprover/lean4@4.35.0-rc4 -- lean)
+"${lean_command[@]}" -DwarningAsError=true projects/decider-store-contract/StoreLaws.lean | tee "$work/laws"
 for law in snapshotReplay currentAppendsWholeBatch staleWritesNothing secondWriterConflicts \
   replayAfterContention timeoutIsAmbiguous noMoreCommits immutableGuardAtMostOnce exactBatchAfterLaterAppends; do
   grep -Fxq "'DeciderStore.$law' does not depend on any axioms" "$work/laws" || {
@@ -64,7 +64,11 @@ conform() {
   everystate conform -hidden 1 -trace "$work/$1.json" -config "$model/Guarded.cfg" "$model/DeciderStore.tla"
 }
 
-conform jetstream
+if [[ -n "${TROGONAI_DECIDER_STORE_EXPORT:-}" ]]; then
+  conform jetstream 2>&1 | tee "$work/conformance"
+else
+  conform jetstream
+fi
 status=0
 conform omitted > "$work/control" 2>&1 || status=$?
 if [[ "$status" != 20 ]]; then
@@ -73,3 +77,26 @@ if [[ "$status" != 20 ]]; then
   exit 1
 fi
 echo "Rejected a trace with the winning batch missing from replay."
+
+if [[ -n "${TROGONAI_DECIDER_STORE_EXPORT:-}" ]]; then
+  export_dir=$TROGONAI_DECIDER_STORE_EXPORT
+  umask 077
+  mkdir -- "$export_dir"
+  cp "$work"/{jetstream.json,omitted.json,conformance,control,laws,stores} \
+    "$model"/{DeciderStore.tla,Guarded.cfg} "$export_dir/"
+  everystate --version > "$export_dir/everystate.version"
+  "${lean_command[@]}" --version > "$export_dir/lean.version"
+  (cd rsworkspace && rustc --version && cargo --version) > "$export_dir/rust.version"
+  python3 - "$export_dir" "$status" <<'PYTHON'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
+with (directory / "manifest.json").open("x") as manifest:
+    json.dump({"schema": 1, "conform_exit": 0, "control_exit": int(sys.argv[2]), "sha256": files},
+              manifest, sort_keys=True)
+PYTHON
+fi

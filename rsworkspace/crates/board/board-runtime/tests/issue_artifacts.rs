@@ -7,7 +7,7 @@ use board_domain::{
     issue::{IssueStatus, NewIssue},
 };
 use board_runtime::{Store, access::Caller};
-const BOARD: &str = "brd-01jd0000000000000000000012";
+const BOARD: &str = "brd_01jd0000000000000000000012";
 
 fn caller(name: &str) -> Caller {
     Caller {
@@ -100,6 +100,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     }
     let (page, next) = store.list_issue_artifacts(BOARD, &owner, id, 0, 2).await.unwrap();
     assert_eq!(page.iter().map(|a| a.number).collect::<Vec<_>>(), [1, 2]);
+    assert!(page.iter().all(|artifact| artifact.id.starts_with("art_")));
     let (page, next) = store
         .list_issue_artifacts(BOARD, &owner, id, next.unwrap(), 2)
         .await
@@ -175,7 +176,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     let (versions, _) = other.artifact_versions(BOARD, &owner, id, 4, 0, 10).await.unwrap();
     assert_eq!(versions.len(), 1);
     let filter = board_domain::filter::EventFilter {
-        thread: Some(id.clone()),
+        thread: Some(issue.thread_id.clone()),
         kinds: ["issue.artifact_moved".to_owned()].into(),
         ..Default::default()
     };

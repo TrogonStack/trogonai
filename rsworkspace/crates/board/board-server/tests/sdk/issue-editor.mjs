@@ -69,7 +69,7 @@ export default async function issueEditor(page) {
     detail.getByRole("button",{name:"Save changes",exact:true}).click()
   ]);
   assert.deepEqual((await saved.json()).labels.sort(),["docs ready","needs signoff"]);
-  const base = process.env.BOARD_ENDPOINT + "/v1/boards/" + process.env.BOARD_ID;
+  const base = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + process.env.BOARD_ID;
   const grant = await page.request.post(base + ":mutate",{headers:{authorization:"Bearer "+process.env.BOARD_TOKEN},
     data:{grant:{id:"composer-reader",pattern:"*",grantee:{person:"observer"},permissions:["PERMISSION_READ"]}}});
   assert.equal(grant.status(),200);

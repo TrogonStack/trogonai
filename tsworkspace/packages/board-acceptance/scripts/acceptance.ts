@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import dgram from 'node:dgram';
 import dns from 'node:dns';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -312,7 +312,7 @@ class MockGateway {
     }
     if (path === '/attachments' && request.method === 'POST') {
       const bytes = new Uint8Array(await request.arrayBuffer());
-      const id = hash(bytes).slice(0, 22);
+      const id = `att_${randomUUID()}`;
       if (!this.files.has(id))
         await this.blob.put(
           `acceptance/${id}`,

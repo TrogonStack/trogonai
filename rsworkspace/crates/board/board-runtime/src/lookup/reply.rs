@@ -57,7 +57,7 @@ impl Lookups {
         let id = crate::requests::reply_id(&cmd.action).context("expected reply command")?;
         board_id(board)?;
         thread_id(&cmd.thread_id)?;
-        ensure!(crate::valid_id(id, "msg-"), "invalid reply id");
+        ensure!(crate::valid_reply_id(id), "invalid reply id");
         Box::pin(execute(store, board, cmd, id, connector)).await
     }
 }

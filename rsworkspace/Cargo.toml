@@ -133,6 +133,8 @@ trogon-sandbox-substrate-worker = { path = "crates/sandbox/trogon-sandbox-substr
 trogon-sandbox-v8-wasm-worker = { path = "crates/sandbox/trogon-sandbox-v8-wasm-worker" }
 trogon-sandbox-wasmcloud-worker = { path = "crates/sandbox/trogon-sandbox-wasmcloud-worker" }
 trogon-sandbox-vercel-worker = { path = "crates/sandbox/trogon-sandbox-vercel-worker" }
+trogon-sandbox-virtax-control = { path = "crates/sandbox/trogon-sandbox-virtax-control" }
+trogon-sandbox-virtax-worker = { path = "crates/sandbox/trogon-sandbox-virtax-worker" }
 trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
 trogon-sandbox-ws-gateway = { path = "crates/sandbox/trogon-sandbox-ws-gateway" }
@@ -357,6 +359,7 @@ getrandom = "=0.4.4"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
 httpmock = "=0.9.0"
 libc = "=0.2.191"
+ssh-key = { version = "=0.7.0-rc.10", default-features = false, features = ["std", "ed25519"] }
 signal-hook-registry = "=1.4.9"
 nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "term", "user"] }
 chrono = "=0.4.45"
@@ -447,8 +450,11 @@ deno_core = "=0.414.0"
 walkdir = "=3.1.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
 prost = "=0.14.6"
-prost-reflect = "=0.14.7"
+prost-build = "=0.14.3"
+prost-reflect = { version = "=0.16.5", features = ["serde"] }
+virtax-client = "=0.1.12"
 prost-types = "=0.14.6"
+protox = "=0.10.0"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
 wasmtime-wasi = "=51.0.2"

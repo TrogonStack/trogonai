@@ -4,7 +4,7 @@ import { signIn } from "./session.mjs";
 export default async function verifyDashboard(page) {
   const board = process.env.BOARD_ID;
   const other = board.slice(0,-1) + (board.endsWith("0") ? "1" : "0");
-  const base = process.env.BOARD_ENDPOINT + "/v1/boards/" + other;
+  const base = process.env.BOARD_ENDPOINT + "/v1alpha1/boards/" + other;
   const headers = {authorization:"Bearer "+process.env.BOARD_TOKEN,"content-type":"application/json"};
   for (const [path,body] of [[":mutate",{createName:"Operations"}],["/issues",{channel:"ops",title:"Trace the retry"}]]) {
     const response = await fetch(base+path,{method:"POST",headers,body:JSON.stringify(body)});
@@ -27,7 +27,7 @@ export default async function verifyDashboard(page) {
   await sourceButton.waitFor();
   assert.equal(await sourceButton.getAttribute("title"),"Retries I reported");
   assert.match(await sourceButton.textContent(),/★/);
-  const viewsUrl = process.env.BOARD_ENDPOINT + "/v1/dashboard/views";
+  const viewsUrl = process.env.BOARD_ENDPOINT + "/v1alpha1/dashboard/views";
   const all = async headers => (await (await page.request.get(viewsUrl,{headers})).json()).views || [];
   const original=(await all(headers)).find(v=>v.name==="Follow my retries");
   const source=viewsUrl+"/"+original.viewId;

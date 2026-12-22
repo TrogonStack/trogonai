@@ -34,10 +34,10 @@
         "trigger": "merged",
         "expected_issue_revision": 3,
         "previous_status": "in_progress",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "done",
-          "step_id": "done"
+          "step_id": "wfs_custom-done"
         },
         "state": "pending",
         "blocked_reason": null,
@@ -79,10 +79,10 @@
         "trigger": "review_submitted",
         "expected_issue_revision": 3,
         "previous_status": "in_progress",
-        "previous_step_id": "wfs-in-progress",
+        "previous_step_id": "wfs_in-progress",
         "target": {
           "base_status": "done",
-          "step_id": "done"
+          "step_id": "wfs_custom-done"
         },
         "state": "pending",
         "blocked_reason": null,
@@ -124,8 +124,8 @@
         "reason": "pending_verification",
         "previous_status": "in_progress",
         "resulting_status": "done",
-        "step_id": "done",
-        "previous_step_id": "wfs-in-progress",
+        "step_id": "wfs_custom-done",
+        "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "delivery-1",
         "observed_at_ms": 1796202000000,
@@ -163,8 +163,8 @@
         "reason": "pending_verification",
         "previous_status": "in_progress",
         "resulting_status": "done",
-        "step_id": "done",
-        "previous_step_id": "wfs-in-progress",
+        "step_id": "wfs_custom-done",
+        "previous_step_id": "wfs_in-progress",
         "actor": "workload:connector",
         "delivery_id": "delivery-1",
         "observed_at_ms": 1796202000000,

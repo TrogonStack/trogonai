@@ -21,7 +21,7 @@ use crate::github_automation::{
 };
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const REPOSITORY: u64 = 987654321;
 const INTEGRATION: &str = "acme";
 
@@ -86,9 +86,9 @@ impl Fixture {
             .await?;
         let mut revision = 0;
         for (id, base_status, position) in [
-            ("implementing", WorkflowBaseStatus::InProgress, 3),
-            ("review-step", WorkflowBaseStatus::InReview, 4),
-            ("done-step", WorkflowBaseStatus::Done, 5),
+            ("wfs_implementing", WorkflowBaseStatus::InProgress, 3),
+            ("wfs_review-step", WorkflowBaseStatus::InReview, 4),
+            ("wfs_done-step", WorkflowBaseStatus::Done, 5),
         ] {
             revision = store
                 .change_workflow(
@@ -152,9 +152,9 @@ impl Fixture {
             repository_id: RepositoryId::new(REPOSITORY).unwrap(),
             allowed_base_branch: "main".into(),
             required_approvals: 0,
-            draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("implementing".into())),
-            review_target: WorkflowTarget::new(IssueStatus::InReview, Some("review-step".into())),
-            merge_target: WorkflowTarget::new(IssueStatus::Done, Some("done-step".into())),
+            draft_target: WorkflowTarget::new(IssueStatus::InProgress, Some("wfs_implementing".into())),
+            review_target: WorkflowTarget::new(IssueStatus::InReview, Some("wfs_review-step".into())),
+            merge_target: WorkflowTarget::new(IssueStatus::Done, Some("wfs_done-step".into())),
             revision: 0,
         }
     }
@@ -676,7 +676,7 @@ async fn obsolete_notifications_are_suppressed_instead_of_posted() -> Result<()>
 
     let state = fixture.state().await?;
     assert!(state.notifications.values().all(|notification| notification.sent));
-    let thread = fixture.store.thread_state(BOARD, &issue.id).await?;
+    let thread = fixture.store.thread_state(BOARD, &issue.thread_id).await?;
     assert!(!thread.messages().any(|message| {
         message
             .content
@@ -701,7 +701,7 @@ async fn recovery_receipt_records_a_merge_committed_before_settlement() -> Resul
         .apply_github_automation_status(BOARD, &fixture.manager, &operation)
         .await?;
     assert_eq!(applied.data.status, IssueStatus::Done);
-    assert_eq!(applied.workflow_step_id.as_ref().unwrap().as_str(), "done-step");
+    assert_eq!(applied.workflow_step_id.as_ref().unwrap().as_str(), "wfs_done-step");
     assert_eq!(pending_operation(&fixture, &issue.id).await.id, operation.id);
     let reopened_store = Store::open(fixture.broker.jetstream().await).await?;
     reopened_store.settle_github_automation(BOARD, &fixture.manager).await?;
@@ -758,8 +758,8 @@ async fn recovery_receipt_preserves_a_later_manual_change_after_rule_disable() -
     let settled = &state.operations[&operation.id];
     assert_eq!(settled.state, OperationState::Applied, "{:?}", settled.blocked_reason);
     assert_eq!(settled.resulting_issue_revision, Some(applied.revision));
-    assert_eq!(settled.previous_step_id.as_deref(), Some("wfs-in-progress"));
-    assert_eq!(settled.resulting_step_id.as_deref(), Some("review-step"));
+    assert_eq!(settled.previous_step_id.as_deref(), Some("wfs_in-progress"));
+    assert_eq!(settled.resulting_step_id.as_deref(), Some("wfs_review-step"));
     Ok(())
 }
 

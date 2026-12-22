@@ -15,7 +15,7 @@ export function inbox(request, openIssue) {
 
   async function api(path, method = "GET", data) {
     const active = generation;
-    const result = await request("/v1/boards/" + encodeURIComponent(board) + path, method, data);
+    const result = await request("/v1alpha1/boards/" + encodeURIComponent(board) + path, method, data);
     if (active !== generation) throw new DOMException("Inbox closed", "AbortError");
     return result;
   }
@@ -51,6 +51,7 @@ export function inbox(request, openIssue) {
       const permission = item.threadId && item.reasons.some(reason =>
         reason.kind === "review_request" && reason.sourceId?.startsWith("permission:"));
       const taskOnly = item.threadId && !Number(item.issueNumber);
+      const target = taskOnly ? {threadId:item.threadId} : {issueId:item.issueId};
       const reviewTask = () => {
         const destination = new URLSearchParams({board, view: "tasks", thread: item.threadId});
         if (taskOnly && item.commentId) destination.set("message", item.commentId);
@@ -72,19 +73,19 @@ export function inbox(request, openIssue) {
       if (permission && !taskOnly) actions.append(button("Review permission", reviewTask));
       actions.append(
         button("Mark read", async () => {
-          await api("/inbox:markRead", "POST", {issueId:item.issueId, throughRevision:item.revision});
+          await api("/inbox:markRead", "POST", {...target, throughRevision:item.revision});
           await refresh();
         }),
         button("Dismiss", async () => {
-          await api("/inbox:dismiss", "POST", {issueId:item.issueId, throughRevision:item.revision});
+          await api("/inbox:dismiss", "POST", {...target, throughRevision:item.revision});
           await refresh();
         }),
         button("Snooze 1 hour", async () => {
-          await api("/inbox:snooze", "POST", {issueId:item.issueId, untilMs:Date.now() + 3600000});
+          await api("/inbox:snooze", "POST", {...target, untilMs:Date.now() + 3600000});
           await refresh();
         }),
         button("Remind me", async () => {
-          await api("/inbox:remind", "POST", {issueId:item.issueId, remindAtMs:Date.now() + 3600000});
+          await api("/inbox:remind", "POST", {...target, remindAtMs:Date.now() + 3600000});
           await refresh();
         }),
       );

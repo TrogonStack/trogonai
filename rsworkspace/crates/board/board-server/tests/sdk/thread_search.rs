@@ -15,8 +15,8 @@ async fn searches_current_replies_across_readable_channels() -> anyhow::Result<(
         auth: auth.clone(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
-    let base = format!("http://{}/v1/boards/{board}", listener.local_addr()?);
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let base = format!("http://{}/v1alpha1/boards/{board}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let http = reqwest::Client::new();
     let mutate = |data: Value| {

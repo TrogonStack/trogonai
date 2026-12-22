@@ -22,7 +22,7 @@ impl Bridge {
         let fixture = Fixture::start().await?;
         let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
         let bridge = Self {
-            native: format!("{origin}/v1/boards/{}:mutate", fixture.board),
+            native: format!("{origin}/v1alpha1/boards/{}:mutate", fixture.board),
             token: fixture.auth.machine_credential(),
             fixture,
             http: Client::new(),

@@ -6,6 +6,14 @@ use board_domain::{
 
 pub use super::{LinkRequest, LinkedWork, WorkKind, WorkState};
 
+pub(super) fn task_thread(task_id: &str) -> Result<String> {
+    board_domain::board::task_thread_id(task_id).ok_or_else(|| crate::InvalidRequest("invalid task ID").into())
+}
+
+pub(super) fn task_for_thread(thread: &str) -> Result<String> {
+    board_domain::board::thread_task_id(thread).ok_or_else(|| crate::InvalidRequest("invalid thread ID").into())
+}
+
 fn write_event(
     book: &Book,
     issue: &Issue,
@@ -72,7 +80,7 @@ impl Store {
         );
         let mut visible = Vec::new();
         for link in book.work.values().filter_map(|links| links.get(&issue.id)) {
-            let thread = self.thread_state(board, &link.task_id).await?;
+            let thread = self.thread_state(board, &task_thread(&link.task_id)?).await?;
             if let Some(channel) = thread.channel.as_deref()
                 && thread.root().is_some_and(|r| !r.is_deleted())
                 && can_read(&grants, &caller.access, &channel.parse()?)
@@ -103,7 +111,7 @@ impl Store {
                 IssueError::Missing
             );
             ensure!(can_edit(&grants, caller, issue), AccessError::Denied);
-            let thread = self.read_thread(board, caller, request.task_id).await?;
+            let thread = self.read_thread(board, caller, &task_thread(request.task_id)?).await?;
             let task = thread.task().ok_or(IssueError::Invalid("work link requires a task"))?;
             ensure!(thread.root().is_some_and(|r| !r.is_deleted()), IssueError::Missing);
             if let Some(link) = book.work.get(request.task_id).and_then(|links| links.get(&issue.id)) {
@@ -155,7 +163,7 @@ impl Store {
                     IssueError::Invalid("task already linked with another role or assignee")
                 );
             }
-            if self.thread_state(board, &issue.id).await?.conversation().locked {
+            if self.thread_state(board, &issue.thread_id).await?.conversation().locked {
                 ensure!(
                     grants
                         .resolve(&caller.access, &issue.data.channel)
@@ -205,7 +213,7 @@ impl Store {
     ) -> Result<()> {
         let book = self.issue_book(board).await?;
         let grants = self.board_state(board).await?;
-        let links = book.work.get(id);
+        let links = book.work.get(&task_for_thread(id)?);
         let review = matches!(command, TaskCommand::FinishReview { .. });
         if review {
             ensure!(
@@ -227,7 +235,7 @@ impl Store {
                 rights.contains(&Permission::Read) && rights.contains(&Permission::Post),
                 AccessError::Denied
             );
-            if self.thread_state(board, &issue.id).await?.conversation().locked {
+            if self.thread_state(board, &issue.thread_id).await?.conversation().locked {
                 ensure!(rights.contains(&Permission::Manage), AccessError::Denied);
             }
             ensure!(
@@ -249,19 +257,22 @@ impl Store {
         Ok(ids
             .iter()
             .filter(|id| {
-                book.work.get(*id).is_some_and(|items| {
-                    items.values().any(|link| {
-                        link.state == WorkState::Active
-                            && (link.assignee_actor != actor
-                                || matches!(link.assignee, Principal::Workload(_)) != workload)
+                board_domain::board::thread_task_id(id)
+                    .and_then(|task| book.work.get(&task))
+                    .is_some_and(|items| {
+                        items.values().any(|link| {
+                            link.state == WorkState::Active
+                                && (link.assignee_actor != actor
+                                    || matches!(link.assignee, Principal::Workload(_)) != workload)
+                        })
                     })
-                })
             })
             .cloned()
             .collect())
     }
 
-    pub(crate) async fn reconcile_task_work(&self, board: &str, task_id: &str, actor: &str) -> Result<()> {
+    pub(crate) async fn reconcile_task_work(&self, board: &str, thread: &str, actor: &str) -> Result<()> {
+        let task_id = &task_for_thread(thread)?;
         let initial = self.issue_book(board).await?;
         let Some(links) = initial.work.get(task_id) else {
             return Ok(());
@@ -306,7 +317,7 @@ impl Store {
             let (task, deleted) = match accepted {
                 Some(task) => (task, false),
                 None => {
-                    current = self.thread_state(board, task_id).await?;
+                    current = self.thread_state(board, &task_thread(task_id)?).await?;
                     (
                         current
                             .task()

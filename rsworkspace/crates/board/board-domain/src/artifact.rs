@@ -196,16 +196,22 @@ impl Artifacts {
     }
 
     pub fn get(&self, number: u64) -> Result<&Artifact, ArtifactError> {
-        self.0
+        let artifact = self
+            .0
             .active
             .iter()
             .find(|artifact| artifact.number == number)
-            .ok_or(ArtifactError::Missing)
+            .ok_or(ArtifactError::Missing)?;
+        validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
+        Ok(artifact)
     }
 
-    pub fn list(mut self) -> Vec<Artifact> {
+    pub fn list(mut self) -> Result<Vec<Artifact>, ArtifactError> {
+        for artifact in &self.0.active {
+            validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
+        }
         self.0.active.sort_by_key(|artifact| artifact.number);
-        self.0.active
+        Ok(self.0.active)
     }
 }
 
@@ -294,6 +300,16 @@ impl ArtifactCommand {
     }
 }
 
+pub fn validate_artifact_ids(id: &str, issue_id: &str) -> Result<(), ArtifactError> {
+    if !crate::board::valid_prefixed_ulid(id, "art_") {
+        return Err(ArtifactError::Invalid("artifact id"));
+    }
+    if !crate::board::valid_issue_id(issue_id) {
+        return Err(ArtifactError::Invalid("issue id"));
+    }
+    Ok(())
+}
+
 fn create_artifact(
     last_number: u64,
     issue_id: &str,
@@ -302,6 +318,7 @@ fn create_artifact(
     now_ms: u64,
     content: &NewArtifact,
 ) -> Result<Artifact, ArtifactError> {
+    validate_artifact_ids(new_id, issue_id)?;
     let number = last_number
         .checked_add(1)
         .ok_or(ArtifactError::Invalid("number overflow"))?;
@@ -462,6 +479,7 @@ impl Evolve<ArtifactEvent> for Artifacts {
         let (number, revision) = outcome.version().map_err(|_| ArtifactError::Invalid("outcome"))?;
         match case {
             ArtifactOutcomeCase::Saved(artifact) => {
+                validate_artifact_ids(&artifact.id, &artifact.issue_id)?;
                 self.0.last_number = self.0.last_number.max(number);
                 if artifact.revision == 1
                     && let Some(order) = self.order_numbers_mut()

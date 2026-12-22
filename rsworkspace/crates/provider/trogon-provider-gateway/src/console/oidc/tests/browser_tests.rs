@@ -354,6 +354,41 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
     send(&app, query(&active, "project-a"), StatusCode::UNAUTHORIZED).await;
 }
 
+#[tokio::test]
+async fn board_credential_is_the_signed_in_persons_own_token_until_logout() {
+    let BrowserFixture {
+        _server, issuer, app, ..
+    } = browser_fixture().await;
+    send(&app, post("/internal/board-credential", ""), StatusCode::UNAUTHORIZED).await;
+    let active = login(&app, &issuer, "other=1", "person.example").await;
+
+    let mut foreign = post("/internal/board-credential", &active);
+    foreign
+        .headers_mut()
+        .insert(header::ORIGIN, "https://other.example".parse().unwrap());
+    send(&app, foreign, StatusCode::FORBIDDEN).await;
+    let mut unmarked = post("/internal/board-credential", &active);
+    unmarked.headers_mut().remove(header::ORIGIN);
+    send(&app, unmarked, StatusCode::FORBIDDEN).await;
+
+    let reply = send(&app, post("/internal/board-credential", &active), StatusCode::OK).await;
+    let body = to_bytes(reply.into_body(), 64 * 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let token = body["token"].as_str().unwrap();
+    let payload = token.split('.').nth(1).unwrap();
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+    assert_eq!(claims["sub"], "person.example");
+    assert_eq!(claims["aud"], CLIENT);
+
+    send(&app, post("/auth/logout", &active), StatusCode::NO_CONTENT).await;
+    send(
+        &app,
+        post("/internal/board-credential", &active),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+}
+
 #[test]
 fn only_canonical_https_origins_can_be_configured() {
     assert!(public_origin(CONSOLE).is_ok());
