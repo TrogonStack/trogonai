@@ -1,0 +1,4 @@
+exports_files(
+    ["logo@500x500.png"],
+    visibility = ["//rsworkspace/crates/verification/trogon-verification:__pkg__"],
+)

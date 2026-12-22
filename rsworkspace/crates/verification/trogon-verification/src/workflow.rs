@@ -67,6 +67,8 @@ mod input;
 mod release;
 pub mod repository;
 pub mod route;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 
@@ -183,6 +185,35 @@ fn request_id(store: &JetStreamJournal, request: &Decision) -> String {
     digest(&[store.incarnation().as_bytes(), &request.encode_to_vec()].concat())
 }
 
+impl Progress {
+    fn pending(stage: &str, next: String, position: u64) -> Self {
+        Self {
+            stage: stage.into(),
+            next,
+            position,
+            role: None,
+            reviewer: None,
+            review: None,
+            build: None,
+            request_ref: None,
+        }
+    }
+
+    fn source_proof(position: u64, request: &Decision, request_ref: &str) -> Result<Self> {
+        ensure!(
+            request.position == position,
+            "review the changed project before recovering the source proof"
+        );
+        let mut stop = Self::pending(
+            "source-proof",
+            "Check the committed Harness edit and recover its Scheduler source proof.".into(),
+            position,
+        );
+        stop.request_ref = Some(request_ref.to_owned());
+        Ok(stop)
+    }
+}
+
 impl Run<'_> {
     fn actor(&self, name: &str) -> String {
         if name == "reviewer" {
@@ -235,16 +266,11 @@ impl Run<'_> {
     }
 
     async fn progress(&self, stage: &str, next: String) -> Result<Progress> {
-        Ok(Progress {
-            stage: stage.into(),
+        Ok(Progress::pending(
+            stage,
             next,
-            position: self.service.load(self.project).await?.position,
-            reviewer: None,
-            role: None,
-            review: None,
-            build: None,
-            request_ref: None,
-        })
+            self.service.load(self.project).await?.position,
+        ))
     }
 
     async fn prepare(
@@ -451,12 +477,13 @@ impl Run<'_> {
         };
         let Some(source) = &self.inputs.source else {
             ensure!(!self.done("begin-board"), "source receipt disappeared");
-            return self
-                .progress(
-                    "source-proof",
-                    "Commit the exact Harness edit, run the Scheduler source proof and supply its receipt.".into(),
-                )
-                .await;
+            return Progress::source_proof(
+                self.service.load(self.project).await?.position,
+                self.prior
+                    .get("wf-request")
+                    .context("implementation was not requested")?,
+                patch.request_ref.as_deref().context("missing implementation request")?,
+            );
         };
         self.import_submission(patch).await?;
         if let Some(stop) = self.verify("source", self.inputs.subject(), source).await? {

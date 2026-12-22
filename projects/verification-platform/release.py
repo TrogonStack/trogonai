@@ -100,12 +100,12 @@ def recover_source(session, packet):
     record(session / "source.receipt", key.encode())
 
 
-def prove(session, packet):
+def prove(session, packet, *, recover_only=False):
     evidence = session / "candidate-evidence"
     checkout = session / "candidate"
     revision = packet["revision"]
     require(git("rev-parse", "HEAD") == revision, "Trusted revision changed")
-    if checkout.exists() or checkout.is_symlink():
+    if recover_only or checkout.exists() or checkout.is_symlink():
         return recover_source(session, packet)
     git("clone", "--quiet", "--no-checkout", "--shared", str(ROOT), str(checkout))
     git("remote", "remove", "origin", cwd=checkout)
@@ -152,18 +152,26 @@ def operate(args, env, verify, incarnation, children):
             view = dashboard.request(args.port)
             require(view and view["incarnation"] == incarnation and view["project"] == args.project,
                     "Reconnect the original dashboard")
-        elif stage == "implementation" and view["receipts"][-1]["event"] == "ImplementationRequested":
-            print("Running the approved Board assignment with local Harness tools", flush=True)
-            packet = json.loads(run([sys.executable, "-B", ADAPTER / "products.py", "run", "--state",
-                                     session / "products", "--project", args.project, "--request", step["request_ref"],
-                                     "--model-file", args.model_file]))
-            require(packet["request_ref"] == step["request_ref"] and packet["provider"] == "harness",
+        elif stage in ("implementation", "source-proof") and view["receipts"][-1]["event"] == "ImplementationRequested":
+            recovering = stage == "source-proof"
+            request = step.get("request_ref")
+            require(isinstance(request, str) and re.fullmatch("[a-f0-9]{64}", request),
+                    "Missing approved implementation request")
+            command = [sys.executable, "-B", ADAPTER / "products.py", "inspect" if recovering else "run",
+                       "--state", session / "products", "--project", args.project, "--request", request]
+            if not recovering:
+                print("Running the approved Board assignment with local Harness tools", flush=True)
+                command.extend(["--model-file", args.model_file])
+            packet = json.loads(run(command), object_pairs_hook=unique)
+            require(packet["request_ref"] == request and packet["provider"] == "harness"
+                    and packet["project"] == args.project and packet["complete"] is True,
                     "Wrong implementation packet")
             current = dashboard.request(args.port)
-            require(available(current, args.project, incarnation) and current["position"] == view["position"],
+            require(available(current, args.project, incarnation) and current["position"] == view["position"]
+                    and current["progress"]["stage"] == stage and current["progress"].get("request_ref") == request,
                     "Review the changed project before proving this candidate")
             if not (session / "source.receipt").exists():
-                prove(session, packet)
+                prove(session, packet, recover_only=recovering)
         elif stage == "build":
             request = session / "request.json"
             if not request.exists():
@@ -211,9 +219,9 @@ def shared_account(environ):
             "Shared releases require TLS, a trusted CA and an operator credentials file")
     for endpoint in environ["NATS_URL"].split(","):
         url = urlsplit(endpoint)
-        require(url.scheme in ("tls", "nats") and url.hostname and url.port and url.username is None
+        require(url.scheme == "tls" and url.hostname and url.port and url.username is None
                 and not url.query and not url.fragment and not url.path,
-                "Use explicit NATS server URLs without credentials")
+                "Use tls://host:port for every NATS server without embedded credentials")
     for name in ("NATS_CREDS", "NATS_CA"):
         path = Path(environ[name])
         require(path.is_absolute() and path.is_file(), f"Set {name} to a mounted file")

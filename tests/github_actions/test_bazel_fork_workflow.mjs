@@ -93,6 +93,16 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   }
 });
 
+test('Bazel PR validation installs wasm-tools before building affected crates', () => {
+  const { steps } = bazel.jobs.validate;
+  const build = steps.findIndex((step) => step.run?.endsWith(':build-affected'));
+  const install = steps.findIndex((step) => step.uses?.startsWith('jdx/mise-action@')
+    && step.with?.install_args?.split(/\s+/).includes('github:bytecodealliance/wasm-tools'));
+  assert.ok(install >= 0 && install < build);
+  assert.equal(steps[install].if, undefined);
+  assert.notEqual(steps[install].with.install, false);
+});
+
 test('a superseded run ends without waiting for a self-hosted runner', () => {
   // Cancelling a run cancels every job whose if no longer holds, queued ones
   // included, but keeps an always() job. Bazel result must keep running so a

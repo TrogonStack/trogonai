@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use async_nats::jetstream::{message::PublishMessage, stream::Config};
+use async_nats::jetstream::{
+    message::PublishMessage,
+    stream::{Config, StorageType},
+};
 use trogon_nats::{
     NatsToken, connect_once,
     test_support::{JetStreamTestServer, TlsJetStreamCluster},
@@ -59,6 +62,106 @@ async fn a_project_withdrawal_fences_another_subject_and_replay_skips_other_proj
         .await?;
     assert!(accepted.sequence > withdrawal);
     assert!(resumed.read("demo").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn journal_rejects_direct_reads_on_open_resume_and_live_replay() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let journal = JetStreamJournal::open(server.client().await, 1).await?;
+    let incarnation = journal.incarnation();
+    let head = journal.append("demo", "claim", "design", 0, vec![1]).await?;
+    let prefix = journal.read("demo").await?;
+    let js = server.jetstream().await;
+    let mut config = js.get_stream(STREAM).await?.cached_info().config.clone();
+    assert!(!config.allow_direct && !config.mirror_direct);
+    config.allow_direct = true;
+    assert!(js.update_stream(&config).await?.config.allow_direct);
+
+    assert!(journal.read("demo").await.is_err());
+    assert!(journal.project_head("demo").await.is_err());
+    assert!(matches!(
+        journal.append("demo", "claim", "design", head, vec![2]).await,
+        Err(AppendError::Unavailable(_))
+    ));
+    assert!(JetStreamJournal::open(server.client().await, 1).await.is_err());
+    assert!(
+        JetStreamJournal::resume(server.client().await, 1, &incarnation)
+            .await
+            .is_err()
+    );
+
+    config.allow_direct = false;
+    js.update_stream(config).await?;
+    assert_eq!(journal.read("demo").await?, prefix);
+    Ok(())
+}
+
+#[tokio::test]
+async fn evidence_rejects_direct_reads_and_survives_in_place_repair() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let journal = JetStreamJournal::open(server.client().await, 1).await?;
+    let incarnation = journal.incarnation();
+    let js = server.jetstream().await;
+    let stream = js.get_stream("OBJ_VERIFICATION_EVIDENCE").await?;
+    let mut config = stream.cached_info().config.clone();
+    assert!(!config.allow_direct && !config.mirror_direct);
+    let evidence = journal.stage("demo", b"model").await?;
+    assert_eq!(journal.retrieve("demo", &evidence).await?, b"model");
+    drop(journal);
+
+    config.allow_direct = true;
+    assert!(js.update_stream(&config).await?.config.allow_direct);
+    let error = JetStreamJournal::resume(server.client().await, 1, &incarnation)
+        .await
+        .err()
+        .context("accepted direct evidence reads")?;
+    assert!(error.to_string().contains("OBJ_VERIFICATION_EVIDENCE"), "{error}");
+
+    config.allow_direct = false;
+    js.update_stream(config).await?;
+    let resumed = JetStreamJournal::resume(server.client().await, 1, &incarnation).await?;
+    assert_eq!(resumed.incarnation(), incarnation);
+    assert_eq!(resumed.retrieve("demo", &evidence).await?, b"model");
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_probe_requires_operator_migration_without_replacing_project_storage() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let journal = JetStreamJournal::open(server.client().await, 1).await?;
+    let incarnation = journal.incarnation();
+    let position = journal.append("demo", "claim", "design", 0, vec![1]).await?;
+    let evidence = journal.stage("demo", b"model").await?;
+    drop(journal);
+
+    let js = server.jetstream().await;
+    let name = "VERIFICATION_GUARD";
+    let config = js.get_stream(name).await?.cached_info().config.clone();
+    js.delete_stream(name).await?;
+    js.create_stream(Config {
+        storage: StorageType::Memory,
+        ..config.clone()
+    })
+    .await?;
+    let error = JetStreamJournal::resume(server.client().await, 1, &incarnation)
+        .await
+        .err()
+        .context("accepted a memory-backed probe")?;
+    assert!(
+        error.to_string().contains("VERIFICATION_GUARD requires file storage"),
+        "{error}"
+    );
+    assert_eq!(
+        js.get_stream(name).await?.cached_info().config.storage,
+        StorageType::Memory
+    );
+
+    js.delete_stream(name).await?;
+    js.create_stream(config).await?;
+    let resumed = JetStreamJournal::resume(server.client().await, 1, &incarnation).await?;
+    assert_eq!(resumed.project_head("demo").await?, position);
+    assert_eq!(resumed.retrieve("demo", &evidence).await?, b"model");
     Ok(())
 }
 
@@ -164,16 +267,22 @@ async fn independent_nodes_have_only_one_winner_at_a_shared_project_head() -> Re
     let cluster = TlsJetStreamCluster::start(&[(
         NatsToken::new("journal")?,
         serde_json::json!({
-            "publish": ["$JS.API.>", "trogonai.verification.v1.probe.*.*.*", "trogonai.verification.v1.journal.demo.*.*"],
+            "publish": [
+                "$JS.API.>", "trogonai.verification.v1.probe.*.*.*", "trogonai.verification.v1.journal.demo.*.*",
+                "$O.VERIFICATION_EVIDENCE.C.*", "$O.VERIFICATION_EVIDENCE.M.*"
+            ],
             "subscribe": ["_INBOX.>"]
-        })
-    )]).await;
+        }),
+    )])
+    .await;
     let first = JetStreamJournal::open(connect_node(&cluster, 0).await?, 3)
         .await
         .context("bootstrap first")?;
     let second = JetStreamJournal::resume(connect_node(&cluster, 1).await?, 3, &first.incarnation())
         .await
         .context("resume second")?;
+    let evidence = first.stage("demo", b"replicated evidence").await?;
+    assert_eq!(second.retrieve("demo", &evidence).await?, b"replicated evidence");
     let mut head = 0;
     for round in 1..=8 {
         let pair = tokio::join!(

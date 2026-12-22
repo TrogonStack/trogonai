@@ -22,6 +22,7 @@ use trogon_verification::{
 const TARGET: &str = "trogonai.report.v1.delivery.example";
 const FIXED: &[u8] = b"monthly";
 const NOW: u64 = 1_800_000_000;
+const DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn slot(sequence: u64, expired: bool) -> RecordedSlot {
     RecordedSlot {
@@ -67,11 +68,17 @@ async fn deliver(
     if slot.expired {
         headers.insert("Trogon-Schedule-Occurrence-Expired", "true");
     }
+    let mut messages = consumer
+        .batch()
+        .max_messages(1)
+        .expires(DELIVERY_TIMEOUT)
+        .messages()
+        .await?;
+    assert_eq!(consumer.get_info().await?.num_ack_pending, 0);
     js.publish_with_headers(TARGET, headers, bytes.to_vec().into())
         .await?
         .await?;
-    let mut messages = consumer.fetch().max_messages(1).messages().await?;
-    let message = tokio::time::timeout(Duration::from_secs(5), messages.next())
+    let message = tokio::time::timeout(DELIVERY_TIMEOUT, messages.next())
         .await?
         .context("expected a scheduled delivery")?
         .map_err(anyhow::Error::from_boxed)?;

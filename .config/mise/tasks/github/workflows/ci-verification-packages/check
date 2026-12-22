@@ -17,7 +17,7 @@ service=trogon-verification
 case "${VERIFY_PACKAGE:-}" in
   chart)
     # shellcheck source=.config/mise/lib/verification/package-chart.sh
-    source "$MISE_PROJECT_ROOT/.config/mise/lib/verification/package-chart.sh"
+    source ./.config/mise/lib/verification/package-chart.sh
     package_verification_chart "devops/helm/charts/$service" "$work"
     ;;
   image)

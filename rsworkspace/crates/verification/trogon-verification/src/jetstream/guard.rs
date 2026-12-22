@@ -35,7 +35,6 @@ pub(super) async fn verify(js: &jetstream::Context, replicas: usize, provision: 
     ensure!(
         cfg.name == PROBE
             && cfg.subjects == subjects
-            && cfg.storage == StorageType::File
             && cfg.num_replicas == replicas
             && cfg.max_age == Duration::from_secs(60)
             && cfg.republish.is_none()
@@ -44,6 +43,10 @@ pub(super) async fn verify(js: &jetstream::Context, replicas: usize, provision: 
             && cfg.mirror.is_none()
             && !cfg.no_ack,
         "unsafe verification guard probe configuration"
+    );
+    ensure!(
+        cfg.storage == StorageType::File,
+        "{PROBE} requires file storage. Have the storage operator migrate only the guard probe and preserve the journal and evidence."
     );
     if replicas > 1 {
         tokio::time::timeout(Duration::from_secs(15), async {

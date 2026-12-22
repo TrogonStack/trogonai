@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -125,16 +126,55 @@ class RepositoryPreflightTest(unittest.TestCase):
             binary.parent.mkdir(parents=True, exist_ok=True)
             binary.write_bytes(b"not executed")
             binary.chmod(0o700)
-        directory = self.cache / "rsworkspace/target/components"
-        directory.mkdir()
-        for name in ("trogonai-edit-tool.wasm", "trogonai-workspace-read-tool.wasm"):
-            (directory / name).write_bytes(b"\0asm" + bytes(4))
+        self.components = self.cache / "rsworkspace/target/components"
+        self.components.mkdir()
+        manifest = preflight.ev.ROOT / "rsworkspace/crates/harness/trogonai-harness-cli/tool_components/constants.rs"
+        self.file_tools = re.findall(r'"(trogonai-[a-z-]+\.wasm)"', manifest.read_text())
+        self.assertTrue(self.file_tools)
+        for name in self.file_tools:
+            (self.components / name).write_bytes(b"\0asm" + bytes(4))
         (self.cache / "model").write_bytes(b"GGUF" + bytes(20))
 
     def collect_design(self):
         name = preflight.ev.owner.JOURNAL
         with patch.object(preflight.ev, "execute", return_value=transcript(name).encode()):
             return preflight.ev.collect(self.store, name, 1)
+
+    def test_scheduler_preflight_accepts_signed_import_with_only_the_atlas_cli(self):
+        self.scheduler_inputs()
+        self.collect_design()
+        atlas = self.cache / "atlas/rsworkspace/target/debug"
+        self.assertFalse((atlas / "trogon-atlas-server").exists())
+        with (
+            patch("sys.argv", ["trogon", str(self.cache), "verify", "preflight"]),
+            patch.object(cli, "locate", return_value=(self.cache, self.repo.session.parent)),
+            patch.object(cli.Project, "load", return_value=self.repo),
+            patch("subprocess.Popen") as launch,
+        ):
+            self.assertTrue(cli.dispatch(cli.parse())["ready"])
+            scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
+            (atlas / "trogon-atlas").chmod(0o600)
+            self.assertFalse(self.inspect()["ATLAS_CHECKOUT"]["ready"])
+            launch.assert_not_called()
+        self.assertFalse(self.repo.session.parent.exists())
+
+    def test_scheduler_checks_every_component_in_the_harness_directory(self):
+        self.scheduler_inputs()
+        self.collect_design()
+        rows = self.inspect(ready=True)
+        self.assertCountEqual([name for name in rows if name.endswith(".wasm")], self.file_tools)
+        for name in self.file_tools:
+            with self.subTest(component=name):
+                component = self.components / name
+                component.unlink()
+                try:
+                    failed = [tool for tool, row in self.inspect().items() if not row["ready"]]
+                    self.assertEqual(failed, [name])
+                    with self.assertRaisesRegex(ValueError, re.escape(name)):
+                        scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
+                finally:
+                    component.write_bytes(b"\0asm" + bytes(4))
+        self.launch.assert_not_called()
 
     def test_scheduler_checks_installed_inputs_before_starting_work(self):
         self.scheduler_inputs()

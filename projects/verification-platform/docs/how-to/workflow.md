@@ -39,7 +39,7 @@ Open the [signed dashboard](http://127.0.0.1:9151/). Check the project and choos
 1. Read **Workflow** and **Event journal**. The launcher saves each pending request as `reviews/wf-<action>-<head>.json`. Use **Review request** to download the same bytes. Several decisions may share a stage.
 1. Send the original file and access to the corresponding evidence to the responsible person through the project's approved channel. The verifier handles the `verifier` role. The reviewer handles the other review roles.
 1. The recipient checks the project, journal incarnation, head, policy, actor, role and full command. Inspect the object digests, input files, expected controls and assumptions. For design, repeat [evidence inspection](evidence.md) on the journal receipt. For source, compare the committed change with the Board submission and [verify the candidate proof](build-candidate.md#verify-the-committed-source). For release, compare the artifact, build statement and Wasmtime check results.
-1. If the recipient approves, they sign the unchanged request in their own environment with their own SSH agent. Set `PUBLIC_KEY` to the matching public key file and `FILE` to the request. Do not reformat the JSON or append a newline.
+1. If the recipient approves, they sign the unchanged request in their own environment with their own SSH agent. Set `PUBLIC_KEY` to the public key file and `FILE` to the request. Run `ssh-add -T "$PUBLIC_KEY"` to confirm that the agent holds the matching signing key. Stop if this check fails. Do not reformat the JSON or append a newline.
 
 ```sh
 ssh-keygen -Y sign -n trogon-verification-review-v1 -f "$PUBLIC_KEY" "$FILE"

@@ -454,6 +454,7 @@ prost-build = "=0.14.3"
 prost-reflect = { version = "=0.16.5", features = ["serde"] }
 virtax-client = "=0.1.12"
 prost-types = "=0.14.6"
+protox = "=0.10.0"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
 wasmtime-wasi = "=51.0.2"

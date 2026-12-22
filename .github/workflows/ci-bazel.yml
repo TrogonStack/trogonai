@@ -428,7 +428,7 @@ jobs:
       - name: Install validation tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: bazel buf rust go node github:rhysd/actionlint
+          install_args: bazel buf rust go node github:bytecodealliance/wasm-tools github:rhysd/actionlint
           cache_save: false
 
       # On a self-hosted runner the validation reads the bazel-remote cache

@@ -15599,6 +15599,7 @@ dependencies = [
  "hex",
  "prost 0.14.6",
  "prost-build 0.14.3",
+ "protox",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

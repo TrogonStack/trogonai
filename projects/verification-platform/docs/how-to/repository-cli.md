@@ -25,7 +25,7 @@ export TROGON="$PWD/projects/verification-platform/bin/trogon"
 
 Use this executable from the project you want to verify. The absolute path also works if your shell already has a command named `trogon`. Inside TrogonAI, `mise run --skip-tools trogon -- verify --help` uses the same CLI. To select another checkout without changing directories, put `--repo "$CHECKOUT"` immediately after `verify`.
 
-The read-only `preflight`, `requirements`, `plan` and `atlas-origin` commands use already installed tooling. Their bootstrap disables automatic mise installation and puts mise in offline mode. Install the pinned Python tool explicitly before using these inspections; build the native service when you need submission and review. A missing inspection tool remains unavailable and requires an explicit installation.
+The read-only commands `preflight`, `requirements`, `plan`, `atlas-origin`, [`atlas-native-origin`](inspect-native-atlas-origin.md) and `github --check` use installed tools. Their launcher disables automatic mise installation and puts mise in offline mode. Install the pinned Python tool before running these inspections. Native Atlas inspection also requires a trusted inspector executable. Build the verification service for submission and review.
 
 Only run reviewed repositories. Proof files and Cargo builds can execute code. The CLI limits the environment passed to checks, but a local process can still access the workstation. Keep signing agents and protected material away from untrusted changes.
 
@@ -391,7 +391,9 @@ mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed
 
 Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before preflight. Use disposable local providers only.
 
-Preflight checks the local model header, Atlas and proof executables, Board and Harness tools, and any selected provider tools. It never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions.
+Run `verify preflight` without `--only` for Scheduler. The signed workflow uses `trogon-atlas` to verify the supplied export. The separate [local export procedure](connect-products.md#inspect-the-rule-before-work-starts) also starts `trogon-atlas-server`. The preparation command builds both binaries.
+
+Preflight checks the local model header, proof executables, Board, Harness and any selected provider tools. Harness loads the complete file tool directory before restricting this assignment to reading and editing. If a component is missing, run `mise run --skip-tools harness:file-tool-components` and repeat preflight. Preflight never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions.
 
 A first submission requires the latest `scheduler-journal` receipt to match the current inputs. If preflight reports missing or stale evidence, repeat the preparation command. Submission rechecks the prerequisites before saving the review policy. When resuming a release, restore the original journal, its pinned receipt and the matching inputs. A newer receipt cannot replace the one selected for that release.
 
@@ -406,7 +408,8 @@ To recheck the [merged source](merged-source.md), use `release --merged "$MERGED
 - Run `status` for the active commit or repeat `submit` to reconcile it. Retries reuse the saved policy and journal. A different reviewer, different trust files or a change from proposal to signed review requires a new commit.
 - Run `stop` before switching commits. It stops the managed service for this checkout and keeps the journal. To return, check out the original commit and run `submit` again with the original prerequisites.
 - If port 9152 is occupied, stop the previous dashboard in its checkout or use `submit --port 9153`. The CLI never takes over an unrelated listener.
-- If Harness started and no candidate was recorded, preserve that session. Check the Board assignment and Harness outcome before starting a new project. Replaying an unknown launch can duplicate work. If the proof finished but the operator stopped before recording its receipt, run `submit` again on the original commit. The operator rechecks the newest candidate proof, submitted bytes and toolchain before saving the receipt. If collection never finished, [inspect and verify the committed source](build-candidate.md#verify-the-committed-source) before resuming.
+- If Harness started and no candidate was recorded, preserve that session. Check the Board assignment and Harness outcome before starting a new project. Replaying an unknown launch can duplicate work.
+- If the proof finished but the operator stopped before recording its receipt, run `submit` again on the original commit. At `source-proof`, the operator reads the completed submission without launching Harness again. Recovery requires the original implementation request to remain the latest journal entry. The operator rechecks the retained checkout, proof and toolchain before saving the receipt. If the journal advanced, inspect `status` before taking further action. If collection never finished, [inspect and verify the committed source](build-candidate.md#verify-the-committed-source) before resuming.
 - Keep the private Git directory and its journal together. A fresh clone reproduces inputs but has no prior approvals. A missing journal, changed evidence, expired review window or withdrawal requires investigation. Do not clear the history to bypass it.
 
 ## Define your own checks

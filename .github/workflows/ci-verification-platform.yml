@@ -7,6 +7,7 @@ on:
       - 'projects/verification-platform/**'
       - '.config/trogon/verify.json'
       - '.config/mise/tasks/trogon'
+      - '.config/mise/tasks/tla/check'
       - '.config/mise/tasks/verification/**'
       - '.config/mise/tasks/check/verification-platform'
       - '.config/mise/tasks/check/native-atlas-inspection'
@@ -68,9 +69,10 @@ jobs:
         with:
           install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4 node pnpm
 
-      - name: Check the catalog, platform and Lean controls
+      - name: Check the catalog, platform, Lean controls and generated TLC starter
         env:
           VERIFY_REPOSITORY_LEAN: '1'
+          VERIFY_TLC_STARTER: '1'
         run: mise run --skip-tools github:workflows:ci-verification-platform:controls
 
       - name: Check the native Atlas inspector and real binary contract

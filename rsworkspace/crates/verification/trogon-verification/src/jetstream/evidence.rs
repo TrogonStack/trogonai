@@ -4,8 +4,8 @@ use std::time::Duration;
 use anyhow::{Result, ensure};
 use async_nats::jetstream::{
     self,
-    object_store::{Config, ObjectStore},
-    stream::{DiscardPolicy, PersistenceMode, RetentionPolicy, StorageType},
+    object_store::ObjectStore,
+    stream::{Config, DiscardPolicy, PersistenceMode, RetentionPolicy, StorageType},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -24,24 +24,31 @@ pub struct Evidence {
 }
 
 pub(super) async fn open(js: &jetstream::Context, replicas: usize, provision: bool) -> Result<ObjectStore> {
-    let bucket = if provision {
-        js.create_object_store(Config {
-            bucket: BUCKET.into(),
+    let name = format!("OBJ_{BUCKET}");
+    let subjects = [format!("$O.{BUCKET}.C.>"), format!("$O.{BUCKET}.M.>")];
+    if provision {
+        // async-nats create_object_store enables direct metadata reads from replicas.
+        js.create_stream(Config {
+            name: name.clone(),
+            subjects: subjects.to_vec(),
             storage: StorageType::File,
             max_bytes: 512 << 20,
             num_replicas: replicas,
+            discard: DiscardPolicy::New,
+            allow_rollup: true,
+            allow_direct: false,
+            mirror_direct: false,
             ..Config::default()
         })
-        .await?
-    } else {
-        js.get_object_store(BUCKET).await?
-    };
-    let stream = js.get_stream(format!("OBJ_{BUCKET}")).await?;
+        .await?;
+    }
+    let bucket = js.get_object_store(BUCKET).await?;
+    let stream = js.get_stream(name).await?;
     let cfg = &stream.cached_info().config;
+    super::require_leader_reads(cfg)?;
     ensure!(
-        cfg.subjects.len() == 2
-            && cfg.subjects.contains(&format!("$O.{BUCKET}.M.>"))
-            && cfg.subjects.contains(&format!("$O.{BUCKET}.C.>"))
+        cfg.subjects.len() == subjects.len()
+            && subjects.iter().all(|s| cfg.subjects.contains(s))
             && cfg.storage == StorageType::File
             && cfg.num_replicas == replicas
             && cfg.persist_mode != Some(PersistenceMode::Async)

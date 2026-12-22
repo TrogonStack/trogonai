@@ -128,8 +128,23 @@ impl JetStreamJournal {
     }
 }
 
+fn require_leader_reads(cfg: &Config) -> Result<()> {
+    ensure!(
+        !cfg.allow_direct,
+        "disable allow_direct on {} before resuming verification",
+        cfg.name
+    );
+    ensure!(
+        !cfg.mirror_direct,
+        "disable mirror_direct on {} before resuming verification",
+        cfg.name
+    );
+    Ok(())
+}
+
 fn validate(info: &Info, replicas: usize) -> Result<()> {
     let cfg = &info.config;
+    require_leader_reads(cfg)?;
     ensure!(
         cfg.name == STREAM
             && cfg.subjects == [format!("{PREFIX}.*.*.*")]
@@ -269,3 +284,6 @@ fn decode(prefix: &str, filter: &str, previous: u64, message: &StreamMessage) ->
         bytes: message.payload.to_vec(),
     })
 }
+
+#[cfg(test)]
+mod tests;

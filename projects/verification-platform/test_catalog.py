@@ -46,7 +46,7 @@ class CatalogTests(unittest.TestCase):
             matching("lean"),
             shared | {"scheduler-proof", "journal-source-proof", "durable-nats-lean"},
         )
-        self.assertEqual(matching("hydro"), {"hydro"})
+        self.assertEqual(matching("hydro"), {"hydro", "proof-orders"})
         entries = catalog.load_catalog()
         self.assertEqual(entries["durable-nats-lean"]["scopes"], ["lean-model"])
         self.assertEqual(entries["scheduler-proof"]["scopes"], ["lean-source"])
@@ -69,6 +69,19 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(json.loads(self.cli("show", "hydro", "--json"))["local_only"])
         self.by_id["hydro"]["local_only"] = False
         self.reject("expected fields")
+
+    def test_proof_orders_is_a_separate_local_hydro_check(self):
+        orders = json.loads(self.cli("show", "proof-orders", "--json"))
+        self.assertTrue(orders["local_only"])
+        self.assertEqual(orders["command"], "mise run verification:proof-orders")
+        inputs = {
+            "projects/hydro-verification/.config/mise/lib/verify-proofs",
+            "projects/hydro-verification/tests/proof_orders.rs",
+            "rsworkspace/crates/verification/trogon-verification/tests/proof_orders.rs",
+        }
+        self.assertFalse(inputs.difference(orders["sources"]))
+        scheduler = json.loads(self.cli("show", "hydro", "--json"))
+        self.assertTrue(inputs.isdisjoint(scheduler["sources"]))
 
     def test_duplicate_and_missing_ids_are_rejected(self):
         self.rows.append(self.rows[0])

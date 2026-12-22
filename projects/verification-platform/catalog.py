@@ -21,6 +21,7 @@ SCOPES = {
     "durable-nats-lean": {"lean-model"},
     "durable-nats-tlc": {"tlc-model", "rust-tests"},
     "hydro": {"hydro-scenarios"},
+    "proof-orders": {"hydro-scenarios", "rust-tests"},
 }
 FIELDS = {"id", "scopes", "sources", "guide", "requires", "controls", "limits"}
 TLA_PAIR = {
@@ -111,7 +112,7 @@ def load_catalog(path=CATALOG, root=ROOT):
             entrypoint=entrypoint,
             command=command,
             tools=tools,
-            local_only=name == "hydro",
+            local_only="hydro" in tools,
         )
     missing = SCOPES.keys() - entries.keys()
     if missing:

@@ -16,10 +16,10 @@ Set `BUNDLE` to the printed directory. Check the files before loading the archiv
 
 ```sh
 (
-  cd "$BUNDLE"
-  shasum -a 256 -c SHA256SUMS
-  cat BUILD
-  docker image load --input trogon-verification-linux-*.tar
+  cd "${BUNDLE:?Set BUNDLE to the printed directory}" &&
+    shasum -a 256 -c SHA256SUMS &&
+    cat BUILD &&
+    docker image load --input trogon-verification-linux-*.tar
 )
 ```
 
@@ -45,9 +45,9 @@ The smoke check uses a read-only filesystem and denies startup with missing auth
 
 Use a dedicated verification account on a JetStream cluster with three replicas and support for the [project guard](../reference/coordination.md#transaction-contract). Keep the Scheduler account separate. On the trusted operator host, complete [workspace preparation](workflow.md#prepare-the-operator-workspace) without `--providers`. Use a dedicated project and a new private release directory. Include a separate `publisher.pub` for the person responsible for this destination.
 
-Each participant sets `NATS_URL`, `NATS_CA` and `NATS_CREDS` for their role. Use explicit TLS URLs, an absolute CA path and an absolute credentials file path. Keep the operator, review writers, signers and runtime credentials separate. Do not pass signing agents into build or proof jobs.
+Each participant sets `NATS_URL`, `NATS_CA` and `NATS_CREDS` for their role. Use `tls://host:port` for every entry in the comma-separated `NATS_URL` list. Use absolute paths for both files. Keep the operator, review writers, signers and runtime credentials separate. Do not pass signing agents into build or proof jobs.
 
-As the storage administrator initialize a new account once. For an existing account recover the original incarnation from the enrollment record. Never initialize missing storage during recovery.
+As the storage administrator initialize a new account once. For an existing account, recover the original incarnation from the enrollment record and [check the direct read settings](run-platform.md#disable-direct-reads-on-existing-streams) before connecting. Never initialize missing storage during recovery.
 
 ```sh
 VERIFY="$PWD/rsworkspace/target/debug/trogon-verification"
@@ -95,7 +95,13 @@ verification_release prepare-route --trust "$TRUST" --target "$TARGET" \
   --expires-at "$EXPIRES_AT" --output "$REQUEST"
 ```
 
-The publisher checks the original request, the report digest and the journal head. Only the publisher signs the exact file on their own host. Submit the detached signature on the publisher grant.
+The publisher checks the original request, the report digest and the journal head. On the publisher’s host, `publisher.pub` selects the matching private key in their SSH agent. Check that the agent can sign with that key before signing the unchanged request. Keep the private key on the publisher’s host.
+
+```sh
+ssh-add -T "$TRUST/publisher.pub"
+```
+
+If the check succeeds and the publisher approves, sign the request and submit its detached signature on the publisher grant.
 
 ```sh
 ssh-keygen -Y sign -n trogon-verification-review-v1 -f "$TRUST/publisher.pub" "$REQUEST"
@@ -108,6 +114,6 @@ Expect `RouteAuthorized`. If a response is lost, resubmit the same files. A diff
 
 Supply the [chart values](../../../../devops/helm/charts/trogon-verification/README.md#prepare-the-runtime-values). A new pod must read the retained journal, verify the role signatures, obtain the component by digest and write its route before the Scheduler starts. The native Scheduler owns leadership, timers and delivery. The optional dashboard reads the pod's matching route and locked readiness marker. It has no release controls. A ready marker is a local observation. Confirm an actual delivery separately.
 
-A withdrawal, hold, unexpected project decision, lost journal access or expiry denies further use. The verifier checks the project head on each request and periodically rechecks evidence. The Scheduler leaves service on denial. In-flight effects still need reconciliation. Preserve the journal and investigate before replacing a release. A Helm rollback cannot rewind events, restore permission or make an older reader compatible with newer history.
+A withdrawal, hold, unexpected project decision, lost journal access or expiry denies further use. The verifier reads the project head on every authorization request and every two seconds in the background. A changed head requires full verification before access can continue. With an unchanged head, the verifier rechecks the evidence after 60 seconds. The Scheduler leaves service on denial. In-flight effects still need reconciliation. Preserve the journal and investigate before replacing a release. A Helm rollback cannot rewind events, restore permission or make an older reader compatible with newer history.
 
 To exercise the combined path locally, add `VERIFY_SIGNED_ROUTE=1` to the [signed integration check](workflow.md#repeat-the-integration-checks), build `t3code-scheduler` and install the TypeScript workspace first. This opt-in run uses a debug-only loopback project, disposable approvals and the locally committed candidate. It performs the merged checks, restores the component into an empty directory, renews authorization and checks delivery and withdrawal. Neither the release image nor the chart accepts that project.

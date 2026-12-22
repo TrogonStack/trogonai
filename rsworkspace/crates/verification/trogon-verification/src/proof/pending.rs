@@ -85,27 +85,33 @@ impl Proofs {
             }
         }
         for (key, grant) in &self.requests {
-            if let Some(t) = self.tasks.get(&grant.task) {
-                if grant.authorization.as_ref().is_some_and(|a| a.deadline <= now) {
-                    propose(
-                        key,
-                        t.revision,
-                        Action::ReportInterruption(ReportInterruption {
-                            timed_out: true,
-                            diagnostic: "check deadline elapsed".into(),
-                        }),
-                    );
-                } else if !self.checks.contains_key(key) {
-                    propose(
-                        key,
-                        t.revision,
-                        Action::RequestCheck(RequestCheck {
-                            task: grant.task.clone(),
-                        }),
-                    );
-                }
+            if let Some(task) = self.tasks.get(&grant.task)
+                && let Some(action) = pending_check(grant, self.checks.get(key), now)
+            {
+                propose(key, task.revision, action);
             }
         }
         out
     }
 }
+
+fn pending_check(grant: &ProofCheckGrant, check: Option<&Check>, now: u64) -> Option<Action> {
+    if check.is_some_and(|c| c.outcome.is_some()) {
+        return None;
+    }
+    if grant.authorization.as_ref().is_some_and(|a| a.deadline <= now) {
+        Some(Action::ReportInterruption(ReportInterruption {
+            timed_out: true,
+            diagnostic: "check deadline elapsed".into(),
+        }))
+    } else if check.is_none() {
+        Some(Action::RequestCheck(RequestCheck {
+            task: grant.task.clone(),
+        }))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests;

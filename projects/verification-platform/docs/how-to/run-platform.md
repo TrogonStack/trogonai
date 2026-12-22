@@ -72,7 +72,33 @@ verification --incarnation "$INCARNATION" inspect
 verification --incarnation "$INCARNATION" process --limit 32
 ```
 
-A new project has position one and no outstanding proof work. Inspection folds the retained history without issuing commands. Processing can commit work from current state. Repeat the scan as needed. This is a manual processor. New accounts use a file-backed guard stream with a 60-second probe lifetime. An earlier memory-backed probe requires an operator to provision the compatible probe stream while preserving the journal and its original incarnation. If the guard probe fails or the journal identity changes, stop and reconcile the store before resuming. Do not initialize a replacement to clear the error.
+A new project has position one and no outstanding proof work. Inspection folds the retained history without issuing commands. Processing can commit work from current state. Repeat the scan as needed. This is a manual processor.
+
+## Disable direct reads on existing streams
+
+The previous provisioning code enabled direct reads on `OBJ_VERIFICATION_EVIDENCE`, even with one replica. A replica can serve older metadata while it catches up. The verifier now requires both `allow_direct` and `mirror_direct` to be off on the evidence stream and `VERIFICATION_JOURNAL`. New accounts already use these settings.
+
+1. Stop verification writers and clients. Confirm the NATS CLI context points to the enrolled account. For a local repository session, stop the launcher and use a single loopback broker with the original session’s `data` directory. Never start two brokers on the same directory.
+1. Inspect each stream with `nats stream info "$STREAM" --json`, setting `STREAM` to its name. Match the journal creation time to the saved incarnation. Record both streams’ creation times, last sequences and message counts. Stop if storage is missing or the identity differs. Keep the original journal, bucket and incarnation.
+1. For each stream with either flag enabled, preview the edit. The CLI can exit with status 1 when it displays differences.
+
+   ```sh
+   nats stream edit "$STREAM" --no-allow-direct --no-allow-mirror-direct --dry-run
+   ```
+
+1. Check that only the direct read settings would change. Repeat the command without `--dry-run` and confirm the edit. Recheck both flags and the recorded stream values. Give trusted readers access to `$JS.API.STREAM.MSG.GET.OBJ_VERIFICATION_EVIDENCE` for metadata reads.
+1. If needed, [upgrade the guard probe](#upgrade-a-memory-backed-guard-probe). Run `verification --incarnation "$INCARNATION" inspect` with the original project and replica count. Check the project history and read back a known evidence object if the bucket contains any. Confirm its digest against the journal before restarting writers. Stop any temporary local broker before restarting the launcher.
+
+## Upgrade a memory-backed guard probe
+
+The verifier uses `VERIFICATION_GUARD` to check that JetStream rejects stale writes across subjects. A memory-backed stream can lose its definition on broker restart. New accounts use file storage with a 60-second message lifetime.
+
+If an existing account still uses memory storage for this probe, have the storage operator perform the upgrade. Leave `VERIFICATION_JOURNAL`, the `VERIFICATION_EVIDENCE` bucket and the recorded incarnation intact. Never run `init` to recover missing storage.
+
+1. Stop verification clients and writers for the account. Check the journal creation time against the enrolled incarnation and record the last sequence of `VERIFICATION_JOURNAL`. Stop if the identity differs or evidence storage is missing.
+1. Inspect `VERIFICATION_GUARD`. Confirm that its only subject is `trogonai.verification.v1.probe.*.*.*`, its storage is memory and it has no consumers, sources, mirror, transforms or republishing rules. Wait for the probe messages to expire and confirm the stream is empty. If anything differs, investigate before making changes.
+1. Replace only this empty probe with a file-backed stream of the same name and subject. Match the journal replica count. Use limits retention, a 60-second maximum age, 10,000 messages, 4 MiB, discard new and publish acknowledgements. The [probe configuration](../../../../rsworkspace/crates/verification/trogon-verification/src/jetstream/guard.rs) defines these settings.
+1. Run `verification --incarnation "$INCARNATION" inspect` with the original project and replica count. This runs the cross-subject probe on reconnect. Check the project history in the output. Compare the journal’s last sequence in JetStream with the value you recorded before restarting writers. The project’s `head` can be lower if another project wrote the last record.
 
 ## Attach evidence and deliver work
 

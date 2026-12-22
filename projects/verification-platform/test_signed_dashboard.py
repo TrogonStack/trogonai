@@ -19,8 +19,9 @@ class SignedDashboardTests(unittest.TestCase):
                 both[name] = str(directory / name)
             self.assertEqual(release.shared_account(dict(both, EXTRA="unused")), both)
             for override in ({"NATS_TLS_DISABLED": "true"}, {"NATS_URL": "tls://user@broker:4222"},
+                             {"NATS_URL": "nats://broker:4222"}, {"NATS_URL": "tls://broker:4222,nats://peer:4222"},
                              {"NATS_CREDS": ""}, {"NATS_CA": "relative"}, {"NATS_URL": ""}):
-                with self.assertRaises(SystemExit):
+                with self.subTest(override=override), self.assertRaises(SystemExit):
                     release.shared_account({**both, **override})
 
     def test_operators_cannot_continue_from_a_replaced_project_or_refusal(self):
