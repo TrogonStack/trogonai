@@ -50,7 +50,11 @@ async fn a_large_legal_promise_id_still_arms_and_delivers_its_timer() -> anyhow:
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+    let nc = {
+        let __nats_address = format!("nats://127.0.0.1:{port}");
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }?;
     let js = async_nats::jetstream::new(nc);
     ensure_stream(&js, 1).await?;
     let stream = js.get_stream(STREAM_NAME).await?;

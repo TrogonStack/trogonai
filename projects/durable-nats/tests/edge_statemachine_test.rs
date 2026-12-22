@@ -189,9 +189,12 @@ async fn start_nats() -> anyhow::Result<(
 )> {
     if let Ok(nats_url) = std::env::var("DURABLE_TEST_NATS_URL") {
         if !nats_url.is_empty() {
-            let nc = async_nats::connect(&nats_url)
-                .await
-                .map_err(|e| anyhow::anyhow!("connect external NATS: {e}"))?;
+            let nc = {
+                let __nats_address = &nats_url;
+                trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+                async_nats::connect(__nats_address).await
+            }
+            .map_err(|e| anyhow::anyhow!("connect external NATS: {e}"))?;
             let js = async_nats::jetstream::new(nc.clone());
             durable_nats::stream::ensure_stream(&js, 1).await?;
             return Ok((NatsHarness::External, nats_url, nc, js));
@@ -210,9 +213,12 @@ async fn start_nats() -> anyhow::Result<(
     let host_port = published_port(&container, 4222).await;
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
-    let nc = async_nats::connect(&nats_url)
-        .await
-        .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
+    let nc = {
+        let __nats_address = &nats_url;
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }
+    .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
     let js = async_nats::jetstream::new(nc.clone());
 
     durable_nats::stream::ensure_stream(&js, 1).await?;

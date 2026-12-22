@@ -116,7 +116,11 @@ async fn object_state_and_receipts_survive_engine_replacement_across_transports(
     })
     .await?;
     let url = format!("nats://127.0.0.1:{}", published_port(&broker, 4222).await);
-    let nc = async_nats::connect(&url).await?;
+    let nc = {
+        let __nats_address = &url;
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }?;
     let mut first = Engine::start(&url).await?;
     let lookup = json!({"origin":ORIGIN,"name":"account","key":"alice","commandId":"deposit"});
     let initial = first.post("GetObject", &lookup, 200).await?;

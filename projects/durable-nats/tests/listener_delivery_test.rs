@@ -41,7 +41,11 @@ async fn broker() -> anyhow::Result<(
             address.starts_with("nats://127.0.0.1:") || address.starts_with("nats://[::1]:"),
             "listener delivery regression requires a literal-loopback broker"
         );
-        return Ok((None, async_nats::connect(address).await?));
+        return Ok((None, {
+            let __nats_address = address;
+            trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+            async_nats::connect(__nats_address).await
+        }?));
     }
     let container = start_tied(|| {
         GenericImage::new("nats", "2.14.6")
@@ -51,7 +55,11 @@ async fn broker() -> anyhow::Result<(
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+    let nc = {
+        let __nats_address = format!("nats://127.0.0.1:{port}");
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }?;
     Ok((Some(container), nc))
 }
 

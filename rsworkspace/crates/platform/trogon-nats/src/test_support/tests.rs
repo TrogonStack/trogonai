@@ -60,7 +60,10 @@ async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own()
 
 #[tokio::test]
 async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_attempts() {
-    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(failed_start::tests::taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
 
     let container = lifeline::start_listener_container(|| {
@@ -78,7 +81,10 @@ async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_
 
 #[tokio::test]
 async fn a_tied_container_starts_past_taken_ports() {
-    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(failed_start::tests::taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
 
     let _container = start_tied(|| {

@@ -217,6 +217,17 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
     started
 }
 
+/// Waits until a started NATS fixture's published port reaches the server.
+///
+/// A container can report ready before its published port forwarder reaches the server, so a client that connects
+/// right after [`published_port`] can be refused. Waiting for the server's `INFO` greeting proves the port reaches
+/// the server before the client opens its connection.
+pub async fn wait_until_nats_ready(address: impl AsRef<str>) {
+    let address = address.as_ref();
+    let host_port = address.strip_prefix("nats://").unwrap_or(address);
+    wait_until_greeted(host_port.trim_end_matches('/')).await;
+}
+
 /// The `host:port` the host reaches `container_port` of the container on.
 async fn published_address<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> String {
     let host = container.get_host().await.expect("get NATS testcontainer host");

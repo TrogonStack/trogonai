@@ -150,7 +150,11 @@ async fn live_transports_match_pinned_vectors() -> anyhow::Result<()> {
     .await?;
     let host_port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{host_port}");
-    let nc = async_nats::connect(&nats_url).await?;
+    let nc = {
+        let __nats_address = &nats_url;
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;

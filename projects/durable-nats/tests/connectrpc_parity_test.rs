@@ -63,9 +63,12 @@ async fn task_lifecycle_over_http_carries_promise_and_preload() -> anyhow::Resul
     let host_port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 
-    let nc = async_nats::connect(&nats_url)
-        .await
-        .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
+    let nc = {
+        let __nats_address = &nats_url;
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }
+    .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;

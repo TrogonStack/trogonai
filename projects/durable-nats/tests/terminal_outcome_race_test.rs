@@ -783,7 +783,11 @@ async fn live_nats_and_connect_reads_return_the_same_winner() -> anyhow::Result<
     .await?;
     let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
-    let nc = async_nats::connect(&nats_url).await?;
+    let nc = {
+        let __nats_address = &nats_url;
+        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
+        async_nats::connect(__nats_address).await
+    }?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;
     let kv = durable_nats::stream::ensure_kv(&js).await?;
