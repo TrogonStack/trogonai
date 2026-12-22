@@ -549,6 +549,20 @@ sys.stdout.write(json.dumps(route))
                       event_status='queued', event_conclusion=None)
         self.assert_check('success', 'validate=success')
 
+    def test_delayed_requested_handler_keeps_a_completed_report_even_when_apis_lag(self):
+        # The event, attempt fetch and runs list all still say queued, but the
+        # same attempt already has a completed report next to its earlier
+        # in-progress one. The completed report wins; nothing is re-posted.
+        self.scenario(action='requested', status='queued', conclusion=None, jobs=[],
+                      event_status='queued', event_conclusion=None)
+        self.set_reports([[
+            self.report_row(100, 1, 10, status='in_progress', conclusion=None, check_id=800),
+            self.report_row(100, 1, 10, status='completed', conclusion='success', check_id=900),
+        ]])
+        result = self.run_task()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests(), [])
+
     def test_malformed_inputs_refuse_without_reporting(self):
         for change in ('action', 'repository', 'workflow', 'head'):
             self.setUp()

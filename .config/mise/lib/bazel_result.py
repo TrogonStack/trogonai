@@ -364,7 +364,9 @@ def target_state(github, binding, found):
     if row is not None:
         candidates.append(row)
     best = max((item['run_number'], item['attempt']) for item in candidates)
-    known = max(found, key=lambda report: (report['run_number'], report['attempt']), default=None)
+    known = max(found, key=lambda report: (report['run_number'], report['attempt'],
+                                             1 if report['status'] == 'completed' else 0,
+                                             report['id']), default=None)
     if known is not None and (known['run_number'], known['attempt']) >= best:
         run = github.request(f'/actions/runs/{known["run_id"]}/attempts/{known["attempt"]}')
         require(run['id'] == known['run_id'] and run['run_attempt'] == known['attempt']
