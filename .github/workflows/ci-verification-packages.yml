@@ -24,6 +24,8 @@ on:
       - '.config/mise/tasks/github/workflows/container-artifacts/image-binary'
       - '.config/mise/tasks/github/workflows/container-artifacts/image-matrices'
       - '.config/mise/tasks/github/workflows/ci-verification-packages/**'
+      - '.config/mise/lib/verification/package-chart.sh'
+      - '.config/mise/tasks/verification/package'
       - '.github/actions/setup-rust/**'
       - '.github/workflows/ci-verification-packages.yml'
   pull_request:
