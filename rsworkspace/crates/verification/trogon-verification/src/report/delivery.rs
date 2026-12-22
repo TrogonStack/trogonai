@@ -8,7 +8,7 @@ use crate::{
     wire::{RecordOccurrence, ReportCommand, ReportQuarantine, report_command::Action},
 };
 
-use super::{ReportReceipt, ReportStore, digest, occurrence_key, present, store::IdentityConflictError};
+use super::{Provider, ReportReceipt, ReportStore, digest, occurrence_key, present, store::IdentityConflictError};
 
 /// Verified Scheduler history supplied by the trusted application adapter, independently of the delivery.
 pub struct RecordedSlot {
@@ -27,6 +27,16 @@ pub enum Delivery {
     Quarantined,
 }
 
+fn policy(app: &str, destination: &str) -> Option<&'static str> {
+    if destination == format!("trogonai.report.v1.delivery.{app}") {
+        return Some("fixture_fixed_v1");
+    }
+    [Provider::Kubernetes, Provider::WasmCloud]
+        .into_iter()
+        .find(|provider| destination == provider.destination(app))
+        .map(Provider::live_policy)
+}
+
 pub(super) fn validate_record(app: &str, input: &RecordOccurrence) -> Result<()> {
     let due = DateTime::parse_from_rfc3339(&input.due_at)?.with_timezone(&Utc);
     ensure!(
@@ -34,11 +44,10 @@ pub(super) fn validate_record(app: &str, input: &RecordOccurrence) -> Result<()>
         "invalid occurrence time"
     );
     ensure!(
-        input.destination == format!("trogonai.report.v1.delivery.{app}")
+        policy(app, &input.destination) == Some(input.policy_ref.as_str())
             && present(&input.source_event)
             && input.input_digest == digest(&input.fixed_input)
-            && (1..=4096).contains(&input.fixed_input.len())
-            && input.policy_ref == "fixture_fixed_v1",
+            && (1..=4096).contains(&input.fixed_input.len()),
         "wrong report source or input"
     );
     Ok(())
@@ -88,7 +97,7 @@ impl ReportStore {
                 && slot.sequence > 0
                 && present(&slot.source_event)
                 && !slot.fixed_input_digest.is_empty()
-                && slot.destination == format!("trogonai.report.v1.delivery.{application}"),
+                && policy(application, &slot.destination).is_some(),
             "defer delivery until a verified fixed-input slot is available"
         );
         let mut raw = ReportQuarantine {
@@ -109,10 +118,11 @@ impl ReportStore {
             destination: raw.destination.clone(),
             source_event: raw.source_event.clone(),
             input_digest: raw.observed_digest.clone(),
-            policy_ref: "fixture_fixed_v1".into(),
+            policy_ref: policy(application, &slot.destination).unwrap_or_default().into(),
             fixed_input: raw.input.clone(),
         };
-        if raw.schedule_id != slot.schedule_id
+        if subject != slot.destination
+            || raw.schedule_id != slot.schedule_id
             || raw.occurrence_sequence != slot.sequence.to_string()
             || record.due_at != slot.due_at
             || record.expired != slot.expired
