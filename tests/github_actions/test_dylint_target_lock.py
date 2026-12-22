@@ -1,5 +1,6 @@
-"""Dylint runs that share a target directory take turns."""
+"""Dylint runs that share a target directory take turns and keep their own rules."""
 
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -16,6 +17,13 @@ TASKS = ROOT / ".config/mise/tasks"
 HOLD = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import sys; print(\"held\", flush=True); sys.stdin.read()'], close_fds=False)"
 
 
+def load_lock_module():
+    spec = importlib.util.spec_from_file_location("dylint_target_lock", LOCK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class DylintTargetLockTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="dylint-target-lock-")
@@ -25,9 +33,19 @@ class DylintTargetLockTest(unittest.TestCase):
         cargo.parent.mkdir()
         cargo.write_text(
             f"#!{sys.executable}\nimport json, os, sys\n"
+            "if sys.argv[1] == 'clean':\n"
+            "    target = sys.argv[sys.argv.index('--target-dir') + 1]\n"
+            "    library = os.path.join(target, 'library')\n"
+            "    if os.path.exists(library): os.unlink(library)\n"
+            "    log = os.environ.get('CLEAN_LOG')\n"
+            "    if log:\n"
+            "        with open(log, 'a') as output: output.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "    sys.exit(0)\n"
             "assert sys.argv[1] == 'metadata', sys.argv\n"
             "if os.environ.get('METADATA_FAILS'): sys.exit(101)\n"
-            "print(json.dumps({'target_directory': os.environ['CARGO_TARGET_DIR']}))\n"
+            "metadata = {'target_directory': os.environ['CARGO_TARGET_DIR']}\n"
+            "if os.environ.get('WORKSPACE_ROOT'): metadata['workspace_root'] = os.environ['WORKSPACE_ROOT']\n"
+            "print(json.dumps(metadata))\n"
         )
         cargo.chmod(0o755)
 
@@ -48,6 +66,17 @@ class DylintTargetLockTest(unittest.TestCase):
         self.addCleanup(process.__exit__, None, None, None)
         self.addCleanup(process.kill)
         return process
+
+    def workspace(self, name, rules):
+        root = self.temp / name / "rsworkspace"
+        crate = root / "dylints/trogonai_dylint"
+        (crate / "src").mkdir(parents=True)
+        (crate / "Cargo.toml").write_text('[package]\nname = "trogonai_dylint"\nversion = "0.1.0"\n')
+        (crate / "src/lib.rs").write_text(rules)
+        return root
+
+    def write_rules(self, workspace, rules):
+        (workspace / "dylints/trogonai_dylint/src/lib.rs").write_text(rules)
 
     def test_a_second_run_waits_until_every_process_of_the_first_has_exited(self):
         first = self.start("shared", HOLD)
@@ -73,6 +102,103 @@ class DylintTargetLockTest(unittest.TestCase):
         process = self.start("shared", "print('ran')", METADATA_FAILS="1")
         self.assertEqual(process.communicate()[0], "")
         self.assertEqual(process.returncode, 101)
+
+    def test_two_checkouts_with_different_rules_keep_their_rules_in_a_shared_target(self):
+        checkout_a = self.workspace("checkout-a", "rule-a\n")
+        checkout_b = self.workspace("checkout-b", "rule-b\n")
+        clean_log = self.temp / "clean.log"
+        target = self.temp / "shared"
+        toolchain = target / "dylint/libraries/nightly-2026-04-16"
+        toolchain.mkdir(parents=True)
+        library = toolchain / "library"
+        library.write_text("other-checkout\n")
+        command = (
+            "import os, pathlib\n"
+            "target = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'dylint/libraries/nightly-2026-04-16/library'\n"
+            "rules = (pathlib.Path(os.environ['WORKSPACE_ROOT']) / 'dylints/trogonai_dylint/src/lib.rs').read_text().strip()\n"
+            "if target.exists():\n"
+            "    print(f'loaded={target.read_text().strip()}', flush=True)\n"
+            "else:\n"
+            "    print(f'built={rules}', flush=True)\n"
+            "    target.write_text(rules + '\\n')\n"
+        )
+        env = {"CLEAN_LOG": str(clean_log)}
+        marker = target / "dylint/.dylints-hash"
+
+        def run(workspace):
+            process = self.start("shared", command, WORKSPACE_ROOT=str(workspace), **env)
+            stdout, stderr = process.communicate()
+            self.assertEqual(process.returncode, 0, stderr)
+            return stdout.strip()
+
+        self.assertEqual(run(checkout_a), "built=rule-a")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 1)
+        self.assertTrue(marker.exists())
+
+        self.assertEqual(run(checkout_a), "loaded=rule-a")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 1)
+
+        self.assertEqual(run(checkout_b), "built=rule-b")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 2)
+
+        self.assertEqual(run(checkout_b), "loaded=rule-b")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 2)
+
+        self.assertEqual(run(checkout_a), "built=rule-a")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 3)
+
+    def test_a_failed_build_leaves_no_hash_and_the_next_run_rebuilds(self):
+        workspace = self.workspace("checkout", "rule-a\n")
+        clean_log = self.temp / "clean.log"
+        target = self.temp / "shared"
+        toolchain = target / "dylint/libraries/nightly-2026-04-16"
+        toolchain.mkdir(parents=True)
+        library = toolchain / "library"
+        library.write_text("other-checkout\n")
+        failing = (
+            "import os, pathlib, sys\n"
+            "target = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'dylint/libraries/nightly-2026-04-16/library'\n"
+            "existing = target.read_text().strip() if target.exists() else ''\n"
+            "print(f'existing={existing}', flush=True)\n"
+            "target.write_text('partial\\n')\n"
+            "raise SystemExit(101)\n"
+        )
+        succeeding = (
+            "import os, pathlib\n"
+            "target = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'dylint/libraries/nightly-2026-04-16/library'\n"
+            "existing = target.read_text().strip() if target.exists() else ''\n"
+            "print(f'existing={existing}', flush=True)\n"
+            "target.write_text('rule-a\\n')\n"
+        )
+        env = {
+            "WORKSPACE_ROOT": str(workspace),
+            "CLEAN_LOG": str(clean_log),
+        }
+        marker = target / "dylint/.dylints-hash"
+
+        failed = self.start("shared", failing, **env)
+        stdout, stderr = failed.communicate()
+        self.assertEqual(failed.returncode, 101, stderr)
+        self.assertEqual(stdout.strip(), "existing=")
+        self.assertFalse(marker.exists())
+
+        rebuilt = self.start("shared", succeeding, **env)
+        stdout, stderr = rebuilt.communicate()
+        self.assertEqual(rebuilt.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "existing=")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 2)
+        self.assertTrue(marker.exists())
+
+    def test_the_digest_covers_rule_sources_and_ignores_build_output(self):
+        module = load_lock_module()
+        workspace = self.workspace("checkout", "rule-a\n")
+        first = module.dylints_digest(workspace)
+        self.assertIsNotNone(first)
+        (workspace / "dylints/trogonai_dylint/target").mkdir()
+        (workspace / "dylints/trogonai_dylint/target/output").write_text("ignored")
+        self.assertEqual(module.dylints_digest(workspace), first)
+        self.write_rules(workspace, "rule-b\n")
+        self.assertNotEqual(module.dylints_digest(workspace), first)
 
     def test_every_task_runs_cargo_dylint_under_the_lock(self):
         runs = []

@@ -11,25 +11,110 @@ the new library over the loaded file in place, which crashes the first run's
 driver with SIGSEGV or SIGBUS. Had it not crashed, its remaining crates would
 have been linted with the other checkout's rules.
 
-This process becomes the command, which inherits the lock, so the lock lasts
-until the command and every process it started have exited.
+The lock also covers a second problem: Cargo tracks the local lint crate's
+sources by relative path and modification time, so a checkout whose lint
+sources are older than the last build in a shared target directory counts as
+fresh and reuses the other checkout's library. We record a content hash of
+`rsworkspace/dylints` with the lock. When it differs from the last successful
+build, we remove the local lint library's Cargo artifacts before running the
+command, so Dylint rebuilds it from this checkout's rules. A failed run leaves
+no hash recorded, so the next run rebuilds instead of trusting a stale or
+partial library.
+
+This process holds the lock until the command and every process it started have
+exited. The lock descriptor is inherited by the command's process tree.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import tomllib
 
 
-def target_directory():
-    metadata = subprocess.run(
+MARKER_NAME = ".dylints-hash"
+
+
+def metadata():
+    result = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"],
         check=True,
         stdout=subprocess.PIPE,
     )
-    return Path(json.loads(metadata.stdout)["target_directory"])
+    return json.loads(result.stdout)
+
+
+def dylints_digest(workspace_root):
+    directory = workspace_root / "dylints"
+    if not directory.is_dir():
+        return None
+    digest = hashlib.sha256()
+    for root, directories, files in os.walk(directory):
+        directories[:] = sorted(name for name in directories if name not in {"target", ".git"})
+        relative_root = Path(root).relative_to(directory)
+        for name in sorted(files):
+            path = Path(root) / name
+            relative = (relative_root / name).as_posix()
+            digest.update(relative.encode("utf-8", "surrogateescape"))
+            digest.update(b"\0")
+            if path.is_symlink():
+                digest.update(b"L")
+                digest.update(os.readlink(path).encode("utf-8", "surrogateescape"))
+            else:
+                digest.update(b"F")
+                with path.open("rb") as source:
+                    for chunk in iter(lambda: source.read(65536), b""):
+                        digest.update(chunk)
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def local_dylint_packages(workspace_root):
+    directory = workspace_root / "dylints"
+    packages = []
+    if not directory.is_dir():
+        return packages
+    for root, directories, files in os.walk(directory):
+        directories[:] = sorted(name for name in directories if name not in {"target", ".git"})
+        if "Cargo.toml" not in files:
+            continue
+        manifest = Path(root) / "Cargo.toml"
+        with manifest.open("rb") as source:
+            data = tomllib.load(source)
+        package = data.get("package")
+        if isinstance(package, dict) and isinstance(package.get("name"), str):
+            packages.append((package["name"], manifest))
+    return packages
+
+
+def invalidate_local_libraries(workspace_root, directory):
+    libraries = directory / "libraries"
+    if not libraries.is_dir():
+        return
+    packages = local_dylint_packages(workspace_root)
+    if not packages:
+        return
+    for toolchain_dir in sorted(libraries.iterdir()):
+        if not toolchain_dir.is_dir():
+            continue
+        for name, manifest in packages:
+            subprocess.run(
+                [
+                    "cargo",
+                    "clean",
+                    "--release",
+                    "--package",
+                    name,
+                    "--target-dir",
+                    str(toolchain_dir),
+                ],
+                cwd=manifest.parent,
+                check=True,
+            )
 
 
 def main():
@@ -37,9 +122,15 @@ def main():
     if not command:
         sys.exit("usage: dylint-target-lock.py <command> [args...]")
     try:
-        directory = target_directory() / "dylint"
+        metadata_object = metadata()
+        target = Path(metadata_object["target_directory"])
+        workspace_root_value = metadata_object.get("workspace_root")
+        workspace_root = Path(workspace_root_value) if workspace_root_value else None
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
+    except (KeyError, TypeError) as error:
+        sys.exit(f"invalid cargo metadata: {error}")
+    directory = target / "dylint"
     directory.mkdir(parents=True, exist_ok=True)
     lock = os.open(directory / ".run-lock", os.O_RDWR | os.O_CREAT, 0o666)
     try:
@@ -47,9 +138,35 @@ def main():
     except BlockingIOError:
         print(f"Waiting for another Dylint run in {directory}", file=sys.stderr, flush=True)
         fcntl.flock(lock, fcntl.LOCK_EX)
+
+    expected_hash = dylints_digest(workspace_root) if workspace_root else None
+    marker = directory / MARKER_NAME
+    if expected_hash is not None:
+        try:
+            recorded_hash = marker.read_text().strip()
+        except FileNotFoundError:
+            recorded_hash = None
+        if recorded_hash != expected_hash:
+            marker.unlink(missing_ok=True)
+            try:
+                invalidate_local_libraries(workspace_root, directory)
+            except (OSError, subprocess.CalledProcessError) as error:
+                sys.exit(f"could not invalidate stale Dylint libraries: {error}")
+
     os.set_inheritable(lock, True)
-    os.execvp(command[0], command)
+    process = subprocess.Popen(command, pass_fds=(lock,))
+    returncode = process.wait()
+    if returncode == 0:
+        if expected_hash is not None:
+            temporary = marker.with_name(f"{MARKER_NAME}.{os.getpid()}")
+            temporary.write_text(expected_hash + "\n")
+            os.replace(temporary, marker)
+        return 0
+    if returncode < 0:
+        signal.signal(-returncode, signal.SIG_DFL)
+        os.kill(os.getpid(), -returncode)
+    return returncode
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
