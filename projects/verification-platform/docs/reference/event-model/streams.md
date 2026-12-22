@@ -89,12 +89,12 @@ Only a complete supporting packet or an independently confirmed in-scope witness
 
 ## Check
 
-Each authorized tuple of submission, required slot and round has one check key. It owns a single transition from requested to terminal. A new round starts a different stream. The verifier may record only the outcome permitted by its method profile.
+Each authorized tuple of submission, required slot and round has one check key. A requested check has one terminal outcome. If a processor stops after authorization and the grant expires before dispatch, a coordinator can record a timeout directly against the original submission, generation, slot and round. This closes the missed dispatch without inventing a verifier request or consuming another allocation. A new round starts a different stream. The verifier may record only the outcome permitted by its method profile.
 
 | Given / minimal state | When / actor and input | Then / recorded payload | Reject example |
 | --- | --- | --- | --- |
 | Absent | Dispatcher · `RequestCheck` (check grant, immutable submission, expected inventory, checker identity) | `CheckRequested` (check_key, grant_ref, submission_key, artifact_ref, manifest_digest, inventory, profile, verifier_id, deadline) | Unauthorized verifier, altered bytes or duplicate key |
-| Requested, profile, deadline and assigned verifier | Coordinator · `ReportInterruption` (timeout, cancellation or runner failure, diagnostic) | `CheckInterrupted` (reason, diagnostic_ref) | Early timeout without failure or already terminal |
+| Requested with profile, deadline and assigned verifier, or an expired undelivered authorization for the current submission | Coordinator · `ReportInterruption` (timeout, cancellation or runner failure, diagnostic) | `CheckInterrupted` (reason, diagnostic_ref) | Early timeout without failure or already terminal |
 | Requested, deadline, assigned verifier, target, inventory and controls | Verifier · `RecordSupport` (verified receipt and scope) | `ClaimSupportVerified` (receipt_ref, method, scope, obligation) | Wrong theorem, absent control, empty inventory or weaker scope |
 | Requested, deadline, assigned verifier, statement and target | Verifier · `RecordRefutation` (reproduced witness, clause and receipt) | `CounterexampleVerified` (receipt_ref, witness_ref, violated_clause, scope) | Cannot replay witness or addresses a different target |
 | Requested, deadline, assigned verifier and submission contract | Verifier · `RejectSubmission` (defect and diagnostic) | `SubmissionRejected` (reason, diagnostic_ref) | Environmental failure or unsupported allegation |

@@ -4,7 +4,10 @@
 
 ## Follow a change from Atlas to production
 
-[Run the local release and command service](how-to/run-platform.md) to test the journal, evidence, approvals, deployment and recovery.
+[Open the local dashboard](how-to/dashboard.md) to follow a release, inspect the journal and rehearse containment. [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.
+
+- [Connect Atlas, Board and Harness](how-to/connect-products.md) and [review the release with separate grants](how-to/workflow.md).
+- [Inspect evidence and input changes](how-to/diagnostics.md) and [check scheduled report execution](how-to/report-live.md).
 
 - [Understand the architecture](explanation/system-architecture.md) and the verification gates before code, after integration and on the built artifact.
 - [Walk through a late Resume](tutorial/scheduler-release.md) from the product rule to an observed deployment, a production problem and a corrective release.

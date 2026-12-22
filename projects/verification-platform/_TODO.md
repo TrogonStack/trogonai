@@ -6,7 +6,7 @@ Each ID is a reviewable deliverable. Dependencies name the items that must land 
 
 ## Implementation scope
 
-[Run the local workflow](docs/how-to/run-platform.md) before extending it. The [Rust implementation](../../rsworkspace/crates/verification/trogon-verification/src) covers project decisions, proof and lifecycle state, a guarded journal, delivery recovery, report fixtures and a local Scheduler target. An open item can have working code. Keep it open until the full acceptance criteria, including the relevant producer, failure or integration checks, are covered.
+[Run the staged dashboard rehearsal](docs/how-to/dashboard.md) or [exercise the command service](docs/how-to/run-platform.md) before extending it. The [Rust implementation](../../rsworkspace/crates/verification/trogon-verification/src) covers project decisions, proof and lifecycle state, a guarded journal, delivery recovery, scheduled provider runs and a local Scheduler target. The [release workflow](docs/how-to/workflow.md) connects local product observations and protected review commands. The [diagnostics command](docs/how-to/diagnostics.md) distinguishes local receipt drift from preflight failures. An open item can have working code. Keep it open until the full acceptance criteria, including the relevant producer, failure or integration checks, are covered.
 
 ## Ready
 

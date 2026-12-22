@@ -2,9 +2,11 @@
 
 Find a TLA+, Lean or Hydro check for a change in TrogonAI. See what it covers, how to run it, which failures are expected and what a passing result leaves open.
 
-For the complete design, start with [From an Atlas rule to a running Decider](docs/explanation/system-architecture.md). Follow a [Scheduler change through production](docs/tutorial/scheduler-release.md) or look up a decision in the [system Event Model](docs/reference/event-model/system.md). The live integrations are proposed.
+For the complete design, start with [From an Atlas rule to a running Decider](docs/explanation/system-architecture.md). Follow a [Scheduler change through production](docs/tutorial/scheduler-release.md) or look up a decision in the [system Event Model](docs/reference/event-model/system.md). The hosted deployment remains a proposal.
 
-[Run a Scheduler release locally](docs/how-to/run-platform.md) with the Rust command service, an [event-sourced JetStream journal](docs/reference/event-model/journal.md) and a compiled Decider component. The [TLA+ model and broker checks](docs/reference/event-model/validation.md#jetstream-transaction-checks) exercise the transaction boundary. Provider and product integrations use fixtures.
+[Run a Scheduler release locally](docs/how-to/run-platform.md) with the Rust command service, an [event-sourced JetStream journal](docs/reference/event-model/journal.md) and a compiled Decider component. The [TLA+ model and broker checks](docs/reference/event-model/validation.md#jetstream-transaction-checks) exercise the transaction boundary. [Open the dashboard](docs/how-to/dashboard.md) to review design and source claims, follow [Atlas, Board and Harness](docs/how-to/connect-products.md), inspect a local Wasmtime deployment and compare the Scheduler's events with [wasmCloud and Kubernetes report runs](docs/how-to/report-live.md).
+
+[Review a release with separate grants](docs/how-to/workflow.md) or [inspect evidence and input drift](docs/how-to/diagnostics.md). Rehearsals use local identities, a scripted Harness provider and disposable report workloads. The native Scheduler owns timer execution.
 
 ## Use the catalog
 
