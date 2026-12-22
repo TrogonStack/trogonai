@@ -51,7 +51,7 @@ export function Composer({
           <p role="status" className="text-muted-foreground text-sm">
             Loading channels…
           </p>
-        ) : channelsQuery.isError ? (
+        ) : channelsQuery.isError && channelsQuery.data === undefined ? (
           // Without the board channels the form would offer none and default to an empty channel.
           <div className="flex flex-col items-start gap-3">
             <FaultAlert error={channelsQuery.error} title="The board channels could not be loaded" />
@@ -60,18 +60,28 @@ export function Composer({
             </Button>
           </div>
         ) : (
-          <DraftForm
-            boardId={boardId}
-            steps={steps}
-            channels={channels}
-            initial={emptyDraft(first, channels[0] ?? '')}
-            submitLabel="Create issue"
-            pending={create.isPending}
-            onCancel={() => onOpenChange(false)}
-            onSubmit={(draft) =>
-              create.mutate(requestOf(boardId, { ...draft, stepId: draft.stepId || first }, newId('create-web')))
-            }
-          />
+          <>
+            {channelsQuery.isRefetchError ? (
+              <div className="flex flex-col items-start gap-3">
+                <FaultAlert error={channelsQuery.error} title="The board channels could not be refreshed" />
+                <Button type="button" variant="outline" size="sm" onClick={() => void channelsQuery.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+            <DraftForm
+              boardId={boardId}
+              steps={steps}
+              channels={channels}
+              initial={emptyDraft(first, channels[0] ?? '')}
+              submitLabel="Create issue"
+              pending={create.isPending}
+              onCancel={() => onOpenChange(false)}
+              onSubmit={(draft) =>
+                create.mutate(requestOf(boardId, { ...draft, stepId: draft.stepId || first }, newId('create-web')))
+              }
+            />
+          </>
         )}
       </DialogContent>
     </Dialog>

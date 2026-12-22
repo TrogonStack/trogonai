@@ -152,9 +152,100 @@ export type BoardState = 'ready' | 'not-configured' | 'credential-unavailable';
 // the terminal WebSocket with yet, so the page must not offer terminal controls there.
 export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none'; terminal: boolean };
 
+// The Board REST routes the channel inspector uses besides the RPC service: channel attachment upload and
+// download, and the Slack external delivery records of a thread. The page always POSTs, so the Console origin
+// check covers reads too, and the Console server calls the Board route with its own method.
+export const boardRestPrefix = '/board/v1alpha1/boards/';
+// Matches ATTACHMENT_LIMIT in board-runtime, so an oversized upload never leaves the Console server.
+export const boardAttachmentLimit = 4 * 1024 * 1024;
+
+export type BoardRoute = {
+  method: 'GET' | 'POST';
+  path: string;
+  // Request headers the Board call carries besides the credential.
+  headers: readonly string[];
+  // Response headers the page receives besides the status and body.
+  replies: readonly string[];
+  upload?: boolean;
+  longLived?: boolean;
+};
+
+const rpcRequestHeaders = [
+  'accept',
+  'content-type',
+  'content-length',
+  'connect-protocol-version',
+  'connect-timeout-ms',
+];
+const uploadHeaders = ['content-type', 'content-length', 'x-board-filename'];
+const fileReplies = [
+  'content-type',
+  'content-length',
+  'content-disposition',
+  'content-security-policy',
+  'x-content-type-options',
+  'cache-control',
+];
+const segment = /^[A-Za-z0-9_~:.-]{1,256}$/;
+
+// Each path segment is decoded, checked against the identifier characters Board uses, and encoded again,
+// so a page can encode IDs as usual and nothing outside an identifier reaches the Board path.
+function segments(rest: string): string[] | undefined {
+  const parts: string[] = [];
+  for (const raw of rest.split('/')) {
+    let value: string;
+    try {
+      value = decodeURIComponent(raw);
+    } catch {
+      return undefined;
+    }
+    if (!segment.test(value) || value === '.' || value === '..') return undefined;
+    parts.push(encodeURIComponent(value));
+  }
+  return parts;
+}
+
+export function boardRestRoute(target: string): BoardRoute | undefined {
+  if (!target.startsWith(boardRestPrefix)) return undefined;
+  const parts = segments(target.slice(boardRestPrefix.length));
+  if (!parts) return undefined;
+  const [boardId, kind, id, tail] = parts;
+  const base = `/v1alpha1/boards/${boardId}`;
+  if (kind === 'attachments' && parts.length === 2) {
+    return {
+      method: 'POST',
+      path: `${base}/attachments`,
+      headers: uploadHeaders,
+      replies: ['content-type'],
+      upload: true,
+    };
+  }
+  if (kind === 'attachments' && parts.length === 3) {
+    return { method: 'GET', path: `${base}/attachments/${id}`, headers: [], replies: fileReplies };
+  }
+  if (kind === 'threads' && parts.length === 4 && tail === 'external') {
+    return {
+      method: 'GET',
+      path: `${base}/threads/${id}/external`,
+      headers: [],
+      replies: ['content-type', 'cache-control'],
+    };
+  }
+  return undefined;
+}
+
+function rpcRoute(method: string): BoardRoute {
+  return {
+    method: 'POST',
+    path: `/${boardServiceName}/${method}`,
+    headers: rpcRequestHeaders,
+    replies: ['content-type'],
+    longLived: longLived.has(method),
+  };
+}
+
 const bearer = /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i;
 const sessionTag = /^[A-Za-z0-9_-]+$/;
-const forwarded = ['accept', 'content-type', 'content-length', 'connect-protocol-version', 'connect-timeout-ms'];
 
 function plaintextAllowed({ hostname }: URL) {
   return (
@@ -208,6 +299,12 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
     .end(JSON.stringify({ code, message }));
 }
 
+function tooLarge(res: ServerResponse) {
+  res
+    .writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' })
+    .end(JSON.stringify({ code: 'too_large', message: 'attachments are at most 4 MB' }));
+}
+
 export type BoardGatewayOptions = {
   upstream?: URL;
   // Serves the terminal WebSocket only. Defaults to `upstream` when unset.
@@ -240,13 +337,19 @@ export function boardGateway(options: BoardGatewayOptions) {
     terminal: state === 'ready' && terminalForwarded,
   };
 
-  function forward(req: IncomingMessage, res: ServerResponse, target: URL, method: string) {
+  function forward(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute) {
     const headers: Record<string, string> = {};
-    for (const name of forwarded) {
+    for (const name of route.headers) {
       const values = req.headersDistinct[name];
       if (!values) continue;
       if (values.length !== 1) return res.writeHead(400).end();
       headers[name] = values[0];
+    }
+    if (route.upload) {
+      const length = headers['content-length'];
+      if (length !== undefined && !(/^\d{1,10}$/.test(length) && Number(length) <= boardAttachmentLimit)) {
+        return tooLarge(res);
+      }
     }
     if (credentials === 'trusted-proxy') {
       // Only the Board gateway verifies the signature and authorizes the subject.
@@ -269,7 +372,7 @@ export function boardGateway(options: BoardGatewayOptions) {
           if (aborted.signal.aborted) return;
           if (token === undefined)
             return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
-          dispatch(req, res, target, method, { ...headers, authorization: `Bearer ${token}` });
+          dispatch(req, res, target, route, { ...headers, authorization: `Bearer ${token}` });
         },
         () => {
           if (!aborted.signal.aborted)
@@ -280,27 +383,29 @@ export function boardGateway(options: BoardGatewayOptions) {
     } else {
       headers.authorization = `Bearer ${devToken}`;
     }
-    dispatch(req, res, target, method, headers);
+    dispatch(req, res, target, route, headers);
   }
 
   function dispatch(
     req: IncomingMessage,
     res: ServerResponse,
     target: URL,
-    method: string,
+    route: BoardRoute,
     headers: Record<string, string>,
   ) {
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     const call = send({
       hostname: target.hostname.replace(/^\[|\]$/g, ''),
       port: target.port || (target.protocol === 'https:' ? 443 : 80),
-      method: 'POST',
-      path: `/${boardServiceName}/${method}`,
+      method: route.method,
+      path: route.path,
       headers,
       agent: false,
-      signal: longLived.has(method) ? undefined : AbortSignal.timeout(75_000),
+      signal: route.longLived ? undefined : AbortSignal.timeout(75_000),
     });
+    let refused = false;
     const fail = () => {
+      if (refused) return;
       if (res.headersSent) res.destroy();
       else refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
     };
@@ -310,13 +415,34 @@ export function boardGateway(options: BoardGatewayOptions) {
     call.once('response', (reply) => {
       reply.once('error', fail);
       // Board never sets a Console cookie and never redirects the browser.
-      const type = reply.headers['content-type'];
-      if (type !== undefined) res.setHeader('content-type', type);
+      for (const name of route.replies) {
+        const value = reply.headers[name];
+        if (value !== undefined) res.setHeader(name, value);
+      }
       // Relays the upstream status only; the response headers are the fixed set chosen above.
       res.statusCode = reply.statusCode ?? 502;
       reply.pipe(res);
     });
-    req.pipe(call);
+    if (route.method === 'GET') {
+      // A Board read carries no body, whatever the page sent.
+      req.resume();
+      call.end();
+    } else if (route.upload) {
+      // Count the bytes too, so an upload without a Content-Length stops at the same limit.
+      let received = 0;
+      req.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+        if (refused || received <= boardAttachmentLimit) return;
+        refused = true;
+        req.unpipe(call);
+        call.destroy();
+        if (res.headersSent) res.destroy();
+        else tooLarge(res);
+      });
+      req.pipe(call);
+    } else {
+      req.pipe(call);
+    }
   }
 
   // The browser cannot set headers on a WebSocket, so the credential comes from the same single validated
@@ -353,7 +479,16 @@ export function boardGateway(options: BoardGatewayOptions) {
         else res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status));
         return true;
       }
-      if (!boardPaths.has(target)) return false;
+      const route = boardPaths.has(target)
+        ? rpcRoute(target.slice(boardServiceName.length + 2))
+        : target.startsWith(boardRestPrefix)
+          ? boardRestRoute(target)
+          : undefined;
+      if (!route) {
+        if (!target.startsWith(boardRestPrefix)) return false;
+        res.writeHead(404).end();
+        return true;
+      }
       if (req.method !== 'POST') {
         res.writeHead(405, { Allow: 'POST' }).end();
         return true;
@@ -365,7 +500,7 @@ export function boardGateway(options: BoardGatewayOptions) {
       } else if (state === 'credential-unavailable') {
         refuse(res, 503, 'unavailable', 'This Console has no Board credential configured.', 'credential-unavailable');
       } else {
-        forward(req, res, upstream, target.slice(boardServiceName.length + 2));
+        forward(req, res, upstream, route);
       }
       return true;
     },
@@ -373,7 +508,7 @@ export function boardGateway(options: BoardGatewayOptions) {
 }
 
 export function isBoardRequest(target: string) {
-  return target === boardStatusPath || boardPaths.has(target);
+  return target === boardStatusPath || boardPaths.has(target) || target.startsWith(boardRestPrefix);
 }
 
 // A Board call must come from the Console page itself: one Origin equal to the Console origin, one Host naming

@@ -1,6 +1,7 @@
 import type { board } from '@trogonai/proto';
 
 import { newUlid } from '../ids';
+import { reactionCatalog } from './reaction-catalog';
 
 // Board accepts a schedule id only as `sch_` plus a lowercase ULID, and never mints one itself.
 export function newScheduleId(): string {
@@ -217,20 +218,17 @@ export function isNewer(position: bigint | string | undefined, seen: string | un
   return BigInt(position ?? 0) > BigInt(seen ?? 0);
 }
 
-export const reactionCatalog: ReadonlyArray<{ id: string; glyph: string; label: string }> = [
-  { id: 'thumbs_up', glyph: '\u{1F44D}', label: 'Thumbs up' },
-  { id: 'thumbs_down', glyph: '\u{1F44E}', label: 'Thumbs down' },
-  { id: 'heart', glyph: '❤️', label: 'Heart' },
-  { id: 'smile', glyph: '\u{1F604}', label: 'Smile' },
-  { id: 'laugh', glyph: '\u{1F602}', label: 'Laugh' },
-  { id: 'check', glyph: '✅', label: 'Check' },
-  { id: 'eyes', glyph: '\u{1F440}', label: 'Eyes' },
-  { id: 'clap', glyph: '\u{1F44F}', label: 'Clap' },
-  { id: 'party', glyph: '\u{1F389}', label: 'Party' },
-  { id: 'rocket', glyph: '\u{1F680}', label: 'Rocket' },
-  { id: '100', glyph: '\u{1F4AF}', label: 'Hundred' },
-];
+const reactionChoices = new Map(reactionCatalog);
 
+export const reactionIds: readonly string[] = reactionCatalog.map(([id]) => id);
+
+// The accessible name the old Board page gave a reaction.
+export function reactionName(id: string): string {
+  return id === 'party' ? 'Celebrate' : id.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+}
+
+// The catalog glyph, with the emoji presentation selector added where a bare glyph would render as text.
 export function reactionGlyph(id: string): string {
-  return reactionCatalog.find((entry) => entry.id === id)?.glyph ?? id;
+  const glyph = reactionChoices.get(id) ?? id;
+  return /^\p{Emoji}$/u.test(glyph) && !/^\p{Emoji_Presentation}$/u.test(glyph) ? `${glyph}\u{FE0F}` : glyph;
 }

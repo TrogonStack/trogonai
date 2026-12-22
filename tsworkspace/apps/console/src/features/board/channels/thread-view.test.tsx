@@ -34,8 +34,11 @@ describe('thread view', () => {
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
     expect(article.querySelector('script')).toBeNull();
     expect(within(article).getByText(/kind/)).toBeInTheDocument();
-    expect(within(article).getByText(/report\.pdf/)).toBeInTheDocument();
-    expect(within(article).getByRole('button', { name: /^.+ 2$/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(article).getByRole('button', { name: 'Download report.pdf' })).toBeInTheDocument();
+    expect(within(article).getByRole('button', { name: 'Thumbs up, 2 reactions' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 
   it('marks the deep-linked message and shows deleted messages', async () => {
@@ -171,10 +174,10 @@ describe('thread view', () => {
       }),
       open,
     );
-    await userEvent.click(await screen.findByRole('button', { name: /^.+ 1$/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Tada, 1 reaction' }));
     await waitFor(() => expect(changeMessageReaction).toHaveBeenCalledTimes(1));
     expect(changeMessageReaction.mock.calls[0]![0]).toMatchObject({ messageId: 'm-1', emoji: 'tada', remove: true });
-    await userEvent.click(screen.getAllByRole('button', { name: /^React with/ })[0]!);
+    await userEvent.click(screen.getByRole('button', { name: 'Thumbs up' }));
     await waitFor(() => expect(changeMessageReaction).toHaveBeenCalledTimes(2));
     expect(changeMessageReaction.mock.calls[1]![0]).toMatchObject({ remove: false });
   });

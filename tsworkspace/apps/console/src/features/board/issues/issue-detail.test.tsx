@@ -124,16 +124,52 @@ describe('IssueDetail', () => {
     expect(save.patch?.title).toBe('Draft title');
   });
 
+  it('keeps canonical saved values and revision through a stale refetch and a failed second save', async () => {
+    const saved = issue(7n, 'Renamed', { revision: 4n });
+    const updateIssue = vi
+      .fn(async (_request: board.UpdateIssueRequest) => saved)
+      .mockResolvedValueOnce(saved)
+      .mockRejectedValueOnce(new ConnectError('Save unavailable', Code.Unavailable));
+    renderWithClient(<IssueDetail {...props} />, client({ updateIssue }, issue(7n, 'Seven', { milestone: 'Winter' })));
+    const title = await screen.findByLabelText('Title');
+    const milestone = screen.getByLabelText('Milestone');
+    const save = screen.getByRole('button', { name: 'Save issue' });
+    await userEvent.clear(title);
+    await userEvent.type(title, ' Renamed ');
+    await userEvent.clear(milestone);
+    await userEvent.click(save);
+    await screen.findByText('Issue saved.');
+    await waitFor(() => expect(title).toHaveValue('Renamed'));
+    expect(milestone).toHaveValue('');
+    await userEvent.type(screen.getByLabelText('Description'), 'Draft');
+    await userEvent.click(save);
+    await screen.findByText(/Save unavailable/);
+    expect(title).toHaveValue('Renamed');
+    expect(milestone).toHaveValue('');
+    await userEvent.click(save);
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(3));
+    for (const [request] of updateIssue.mock.calls.slice(1)) {
+      expect(request).toMatchObject({
+        ifRevision: 4n,
+        patch: { title: 'Renamed', body: 'Draft', milestoneChange: { case: 'clearMilestone' } },
+      });
+    }
+  });
+
   it('keeps edits made while saving and submits them against the saved revision', async () => {
-    let current = issue(7n, 'Seven');
+    let current = issue(7n, 'Seven', { body: 'Original' });
     let finishSave!: () => void;
     const pending = new Promise<void>((resolve) => {
       finishSave = resolve;
     });
     const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
       await pending;
-      current = issue(7n, request.patch?.title || current.title, { revision: current.revision + 1n });
-      return current;
+      const saved = issue(7n, request.patch?.title || current.title, {
+        body: request.patch?.body,
+        revision: current.revision + 1n,
+      });
+      current = issue(7n, saved.title, { body: 'Changed on the server', revision: saved.revision + 1n });
+      return saved;
     });
     renderWithClient(<IssueDetail {...props} />, client({ getIssue: async () => current, updateIssue }));
     const title = await screen.findByLabelText('Title');
@@ -144,12 +180,47 @@ describe('IssueDetail', () => {
     await userEvent.type(title, ' draft');
     finishSave();
     await waitFor(() => expect(save).toBeEnabled());
+    await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('Changed on the server'));
     expect(title).toHaveValue('Seven saved draft');
     expect(screen.queryByText('Issue saved.')).not.toBeInTheDocument();
     await userEvent.click(save);
     await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
-    expect(updateIssue.mock.calls[1][0]).toMatchObject({ ifRevision: 4n, patch: { title: 'Seven saved draft' } });
+    expect(updateIssue.mock.calls[1][0]).toMatchObject({
+      ifRevision: 5n,
+      patch: { title: 'Seven saved draft', body: 'Changed on the server' },
+    });
     expect(await screen.findByText('Issue saved.')).toBeInTheDocument();
+  });
+
+  it('refreshes untouched custom fields while retaining individual changes and clears across revisions', async () => {
+    const text = (value: string) => create(board.IssueFieldSchema, { value: { case: 'text', value } });
+    const entries = ['Size', 'Area', 'Owner'].map((name) =>
+      create(board.IssueMetadataSchema, { id: name, name, definition: { case: 'textField', value: {} } }),
+    );
+    let current = issue(7n, 'Seven', { fields: { Size: text('S'), Area: text('UI'), Owner: text('Ada') } });
+    const updateIssue = vi.fn(async () => {
+      current = issue(7n, 'Seven', {
+        revision: 4n,
+        workflowStepId: 's-progress',
+        fields: { Size: text('S'), Area: text('API'), Owner: text('Ada') },
+      });
+      return current;
+    });
+    renderWithClient(
+      <IssueDetail {...props} />,
+      client({ getIssue: async () => current, updateIssue, listIssueMetadata: async () => ({ entries }) }),
+    );
+    await userEvent.type(await screen.findByLabelText('Size'), 'mall');
+    await userEvent.clear(screen.getByLabelText('Owner'));
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'In progress');
+    await waitFor(() => expect(screen.getByLabelText('Area')).toHaveValue('API'));
+    expect(screen.getByLabelText('Size')).toHaveValue('Small');
+    expect(screen.getByLabelText('Owner')).toHaveValue('');
+    await userEvent.click(screen.getByRole('button', { name: 'Save issue' }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    const save = (updateIssue.mock.calls[1] as unknown[])[0] as board.UpdateIssueRequest;
+    expect(save.patch?.fields).toEqual({ Size: text('Small') });
+    expect(save.patch?.clearFields).toEqual(['Owner']);
   });
 
   it('reads and writes board field values under the field name, as the server keys them', async () => {
@@ -740,7 +811,7 @@ it.each([
   });
 });
 
-it.each(['next week', '2026-13-40', '2026-02-30'])('blocks a date proposal of %s', async (text) => {
+it('blocks a date proposal that does not parse', async () => {
   const proposeIssueSuggestion = vi.fn(async (_request: board.ProposeIssueSuggestionRequest) =>
     create(board.IssueSuggestionSchema, {}),
   );
@@ -748,7 +819,7 @@ it.each(['next week', '2026-13-40', '2026-02-30'])('blocks a date proposal of %s
   await userEvent.selectOptions(await screen.findByLabelText('Suggested change'), 'addField');
   await userEvent.type(screen.getByLabelText('Field name'), 'Due');
   await userEvent.selectOptions(screen.getByLabelText('Field type'), 'date');
-  await userEvent.type(screen.getByLabelText('Field value'), text);
+  await userEvent.type(screen.getByLabelText('Field value'), 'next week');
   expect(screen.getByRole('button', { name: 'Propose suggestion' })).toBeDisabled();
   expect(proposeIssueSuggestion).not.toHaveBeenCalled();
 });

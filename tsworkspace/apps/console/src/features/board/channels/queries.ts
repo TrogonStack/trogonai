@@ -4,6 +4,8 @@ import { useEffect, useRef } from 'react';
 
 import { useBoardClient } from '../context';
 import { boardKeys, invalidateBoardIssues } from '../query-keys';
+import { boardRestPath, useBoardRest } from '../rest';
+import { readExternalDelivery, type ExternalDelivery } from './external';
 import { activityKinds, workspaceKinds, type TaskStateFilter } from './model';
 
 export interface ThreadFilters {
@@ -71,6 +73,25 @@ export function useThreadQuery(boardId: string, threadId: string | undefined) {
     queryKey: key(boardId, 'thread', threadId),
     enabled: Boolean(threadId),
     queryFn: ({ signal }) => client.getThread({ boardId, threadId: threadId!, includeTaskAccess: true }, { signal }),
+  });
+}
+
+// Slack delivery records for one thread. A failed read or a reply for another thread is unavailable,
+// never an error, so the thread itself still renders.
+export function useExternalDeliveryQuery(boardId: string, threadId: string | undefined) {
+  const rest = useBoardRest();
+  return useQuery<ExternalDelivery>({
+    queryKey: key(boardId, 'external', threadId),
+    enabled: Boolean(threadId),
+    queryFn: async ({ signal }) => {
+      try {
+        const response = await rest(boardRestPath(boardId, 'threads', threadId!, 'external'), { signal });
+        return readExternalDelivery(threadId!, await response.json());
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { kind: 'unavailable' };
+      }
+    },
   });
 }
 

@@ -9,8 +9,8 @@ import { definitions, issue, renderWithClient, repositoryBoard, workflow, type F
 
 function client(overrides: FakeClient = {}, issues = [issue(1n, 'Fix login'), issue(2n, 'Write docs')]): FakeClient {
   return {
-    getBoardWorkflow: vi.fn(async () => workflow()),
     getBoard: vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main' })),
+    getBoardWorkflow: vi.fn(async () => workflow()),
     listIssueViews: vi.fn(async () => create(board.IssueViewsSchema, {})),
     getRepositoryBoard: vi.fn(async () => repositoryBoard(issues)),
     searchIssues: vi.fn(async () => create(board.IssuePageSchema, { issues })),

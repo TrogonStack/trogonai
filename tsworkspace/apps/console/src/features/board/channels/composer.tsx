@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
+import { AttachmentPicker, pasteFiles, useComposerFiles } from './attachments';
 import { DeliveryFields, deliveryTiming, sendNow, type DeliveryValues } from './delivery';
 import { labelMap, newScheduleId, taskIds } from './model';
 import { useNotify } from './notice';
@@ -45,6 +46,8 @@ export function PostComposer({
   const schedule = useCreateSchedule(boardId);
   const idempotency = useIdempotencyKey();
   const notify = useNotify();
+  const files = useComposerFiles(boardId);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>();
   const form = useForm({
     defaultValues: {
@@ -58,12 +61,14 @@ export function PostComposer({
     } as ComposerValues,
     onSubmit: async ({ value, formApi }) => {
       setError(undefined);
+      setSending(true);
       try {
         const channel = value.channel.trim();
         if (!channel) throw new Error('Enter a channel.');
-        if (!value.markdown.trim()) throw new Error('Enter a message.');
+        if (!value.markdown.trim() && files.files.length === 0) throw new Error('Enter a message.');
         const labels = labelMap(value.labels);
-        const content = { markdown: value.markdown };
+        const attachmentIds = await files.upload();
+        const content = { markdown: value.markdown, attachmentIds };
         const timing = value.asTask ? undefined : deliveryTiming(value.delivery);
         let threadId = '';
         if (timing) {
@@ -76,7 +81,7 @@ export function PostComposer({
         } else if (value.asTask) {
           const receipt = await changeTask.mutateAsync({
             boardId,
-            idempotencyKey: idempotency.take(JSON.stringify(['task', value])),
+            idempotencyKey: idempotency.take(JSON.stringify(['task', value, attachmentIds])),
             action: {
               case: 'create',
               value: {
@@ -92,26 +97,30 @@ export function PostComposer({
           const receipt = await write.mutateAsync({
             boardId,
             threadId: '',
-            idempotencyKey: idempotency.take(JSON.stringify(['post', value])),
+            idempotencyKey: idempotency.take(JSON.stringify(['post', value, attachmentIds])),
             action: { case: 'post', value: { channel, content, labels } },
           });
           threadId = receipt.threadId;
           notify('Message posted.');
         }
         idempotency.release();
+        files.clear();
         formApi.reset({ ...value, markdown: '', labels: '', needs: '', assignee: '', delivery: sendNow });
         if (threadId) onOpenThread(threadId);
       } catch (failure) {
         setError(failure);
+      } finally {
+        setSending(false);
       }
     },
   });
-  const busy = write.isPending || changeTask.isPending || schedule.isPending;
+  const busy = sending || write.isPending || changeTask.isPending || schedule.isPending;
   return (
     <form
       aria-label="New message"
       className="flex flex-col gap-3"
       noValidate
+      onPaste={pasteFiles(files, busy)}
       onSubmit={(event) => {
         event.preventDefault();
         void form.handleSubmit();
@@ -142,6 +151,7 @@ export function PostComposer({
           </Field>
         )}
       </form.Field>
+      <AttachmentPicker idPrefix="post" files={files} disabled={busy} />
       <form.Field name="asTask">
         {(field) => (
           <label className="flex items-center gap-2 text-[13px]">
@@ -229,6 +239,8 @@ export function ReplyForm({ boardId, threadId }: { boardId: string; threadId: st
   const schedule = useCreateSchedule(boardId);
   const idempotency = useIdempotencyKey();
   const notify = useNotify();
+  const files = useComposerFiles(boardId);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>();
   const form = useForm({
     defaultValues: { markdown: '', labels: '', delivery: sendNow } as Omit<
@@ -237,10 +249,12 @@ export function ReplyForm({ boardId, threadId }: { boardId: string; threadId: st
     >,
     onSubmit: async ({ value, formApi }) => {
       setError(undefined);
+      setSending(true);
       try {
-        if (!value.markdown.trim()) throw new Error('Enter a reply.');
+        if (!value.markdown.trim() && files.files.length === 0) throw new Error('Enter a reply.');
         const labels = labelMap(value.labels);
-        const content = { markdown: value.markdown };
+        const attachmentIds = await files.upload();
+        const content = { markdown: value.markdown, attachmentIds };
         const timing = deliveryTiming(value.delivery);
         if (timing) {
           await schedule.mutateAsync({
@@ -253,23 +267,28 @@ export function ReplyForm({ boardId, threadId }: { boardId: string; threadId: st
           await write.mutateAsync({
             boardId,
             threadId,
-            idempotencyKey: idempotency.take(JSON.stringify(['reply', threadId, value])),
+            idempotencyKey: idempotency.take(JSON.stringify(['reply', threadId, value, attachmentIds])),
             action: { case: 'reply', value: { content, labels } },
           });
           notify('Reply sent.');
         }
         idempotency.release();
+        files.clear();
         formApi.reset({ markdown: '', labels: '', delivery: sendNow });
       } catch (failure) {
         setError(failure);
+      } finally {
+        setSending(false);
       }
     },
   });
+  const busy = sending || write.isPending || schedule.isPending;
   return (
     <form
       aria-label="Reply"
       className="flex flex-col gap-3"
       noValidate
+      onPaste={pasteFiles(files, busy)}
       onSubmit={(event) => {
         event.preventDefault();
         void form.handleSubmit();
@@ -287,6 +306,7 @@ export function ReplyForm({ boardId, threadId }: { boardId: string; threadId: st
           </Field>
         )}
       </form.Field>
+      <AttachmentPicker idPrefix="reply" files={files} disabled={busy} />
       <form.Field name="labels">
         {(field) => (
           <Field id="reply-labels" label="Reply labels">
@@ -311,7 +331,7 @@ export function ReplyForm({ boardId, threadId }: { boardId: string; threadId: st
         )}
       </form.Field>
       {error ? <FaultAlert error={error} title="Could not send" /> : null}
-      <Button type="submit" disabled={write.isPending || schedule.isPending}>
+      <Button type="submit" disabled={busy}>
         Send reply
       </Button>
     </form>

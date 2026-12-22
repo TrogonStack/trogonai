@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf';
+import { focusManager } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
@@ -7,12 +8,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { Composer } from './composer';
 import { renderWithClient, workflow } from './test-support';
 
-function setup() {
+function setup(
+  getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] })),
+) {
   const listTenantIssueDefinitions = vi.fn(async (_request: board.ListTenantIssueDefinitionsRequest) =>
     create(board.TenantIssueDefinitionsSchema, {}),
   );
   const createIssue = vi.fn(async (_request: board.CreateIssueRequest) => create(board.IssueSchema, {}));
-  const getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] }));
   renderWithClient(
     <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />,
     { getBoard, listTenantIssueDefinitions, createIssue },
@@ -53,29 +55,34 @@ describe('Composer', () => {
     expect(dialog.getByLabelText('Title')).toHaveValue('Release');
   });
 
-  it('announces the channel load and shows its failure instead of a form with no channels', async () => {
-    let fail: (reason: Error) => void = () => {};
+  it('offers a retry after a channel lookup failure and accepts an empty channel list', async () => {
     const getBoard = vi
-      .fn()
-      .mockImplementationOnce(() => new Promise<board.Board>((_done, reject) => (fail = reject)))
-      .mockImplementationOnce(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng'] }));
-    renderWithClient(
-      <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />,
-      {
-        getBoard,
-        listTenantIssueDefinitions: vi.fn(async () => create(board.TenantIssueDefinitionsSchema, {})),
-        createIssue: vi.fn(async () => create(board.IssueSchema, {})),
-      },
-    );
+      .fn(async () => create(board.BoardSchema, { id: 'brd', channels: [] }))
+      .mockRejectedValueOnce(new Error('Board unavailable'));
+    setup(getBoard);
     const dialog = within(await screen.findByRole('dialog'));
-    expect(await dialog.findByRole('status')).toHaveTextContent('Loading channels…');
-    fail(new Error('board unavailable'));
-    const alert = await dialog.findByRole('alert');
-    expect(alert).toHaveTextContent('The board channels could not be loaded');
-    expect(alert).toHaveTextContent('board unavailable');
+    await dialog.findByText('Board unavailable');
     expect(dialog.queryByLabelText('Title')).toBeNull();
     await userEvent.click(dialog.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(dialog.getByLabelText('Channel')).toHaveValue('eng'));
+    expect(await dialog.findByLabelText('Channel')).toHaveValue('');
+    expect(dialog.queryByText('Board unavailable')).toBeNull();
+  });
+
+  it('keeps a draft when refreshing the channels fails', async () => {
+    const getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', channels: ['eng'] }));
+    setup(getBoard);
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.type(await dialog.findByLabelText('Title'), 'Release');
+    getBoard.mockRejectedValueOnce(new Error('Board unavailable'));
+    try {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => expect(getBoard).toHaveBeenCalledTimes(2));
+      expect(dialog.getByLabelText('Title')).toHaveValue('Release');
+      expect(dialog.getByLabelText('Channel')).toHaveValue('eng');
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it('reloads shared definitions for the chosen channel', async () => {

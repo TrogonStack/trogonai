@@ -7,6 +7,7 @@ import { usePublicAuthConfig, useExternalSession } from '@/features/provider-set
 
 import { createBoardClient, type BoardClient } from './client';
 import { BoardClientProvider } from './context';
+import { BoardRestProvider, createBoardRest } from './rest';
 import { useBoardStatus } from './status';
 
 const messages = {
@@ -47,7 +48,12 @@ export function BoardNotice({ state }: { state: Notice }) {
 
 function ClientScope({ sessionTag, children }: { sessionTag?: string; children: ReactNode }) {
   const client: BoardClient = useMemo(() => createBoardClient({ sessionTag }), [sessionTag]);
-  return <BoardClientProvider client={client}>{children}</BoardClientProvider>;
+  const rest = useMemo(() => createBoardRest({ sessionTag }), [sessionTag]);
+  return (
+    <BoardClientProvider client={client}>
+      <BoardRestProvider rest={rest}>{children}</BoardRestProvider>
+    </BoardClientProvider>
+  );
 }
 
 function ProxyScope({ issuer, children }: { issuer: string; children: ReactNode }) {
