@@ -1,6 +1,7 @@
 use crate::guest_link::{GUEST_ADDR, GUEST_MAC, guest_ip_boot_arg};
 use trogon_sandbox_contract::{DomainPattern, DomainRule, DomainRuleAction};
 use trogon_sandbox_egress_proxy::credential_source::UnconfiguredCredentialSource;
+use trogon_sandbox_egress_proxy::start_budget::{CpuUse, READY_CEILING, READY_TIMEOUT};
 
 use super::*;
 
@@ -128,5 +129,168 @@ async fn a_policy_rewrite_replaces_the_whole_file() -> Result<(), Box<dyn std::e
     let read: NetworkPolicy = serde_json::from_slice(&std::fs::read(&path)?)?;
     assert_eq!(read, NetworkPolicy::DenyAll);
     assert!(!path.with_extension("json.next").exists());
+    Ok(())
+}
+
+/// The clock is paused, so it jumps ahead whenever the test waits and the limit passes in an instant.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_hung_proxy_fails_at_the_ready_timeout() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let state = crate::config::StateDir::new(tmp.path());
+    let lease = LeaseId::new("lease1");
+    let dir = VmDir::for_lease(&state, &lease)?;
+    dir.create().await?;
+    let hung = tmp.path().join("proxyd");
+    std::fs::write(&hung, "#!/bin/sh\nexec sleep 300\n")?;
+    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
+
+    let started = tokio::time::Instant::now();
+    let Err(error) = LeaseProxy::spawn(
+        &EgressProxyBinary::new(hung.clone()),
+        &dir,
+        &NetworkPolicy::DenyAll,
+        &SystemEnv,
+    )
+    .await
+    else {
+        return Err("a proxy that only sleeps was taken as serving".into());
+    };
+    let message = error.to_string();
+    assert!(message.contains("did not start serving"), "{message}");
+    assert!(message.contains("for a CPU"), "{message}");
+    // The real moments its few instructions waited for a CPU are excused; the rest of the ceiling is not.
+    assert!(started.elapsed() < READY_TIMEOUT * 2, "{:?}", started.elapsed());
+    Ok(())
+}
+
+/// The clock is paused; a blocking wait for the child's pid keeps it from advancing until the child has run.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_failed_proxy_start_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let state = crate::config::StateDir::new(tmp.path());
+    let lease = LeaseId::new("lease1");
+    let dir = VmDir::for_lease(&state, &lease)?;
+    dir.create().await?;
+    let hung = tmp.path().join("proxyd");
+    std::fs::write(
+        &hung,
+        "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$$\" > \"$d/pid\"\nexec sleep 300\n",
+    )?;
+    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
+
+    let pidfile = tmp.path().join("pid");
+    let waiting = {
+        let pidfile = pidfile.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            for _ in 0..1000 {
+                if pidfile.is_file() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err("the hung proxy did not write its pid".to_string())
+        })
+    };
+    let spawn = tokio::spawn({
+        let hung = hung.clone();
+        let dir = dir.clone();
+        async move {
+            LeaseProxy::spawn(
+                &EgressProxyBinary::new(hung.clone()),
+                &dir,
+                &NetworkPolicy::DenyAll,
+                &SystemEnv,
+            )
+            .await
+        }
+    });
+    waiting.await??;
+    let pid: u32 = std::fs::read_to_string(&pidfile)?.trim().parse()?;
+    let Err(error) = spawn.await? else {
+        return Err("a proxy that only sleeps was taken as serving".into());
+    };
+    assert!(error.to_string().contains("did not start serving"), "{error}");
+    assert!(
+        // SAFETY: signal 0 checks for the process without touching its memory.
+        unsafe { libc::kill(pid as libc::pid_t, 0) } != 0,
+        "the failed proxy process {pid} is still alive"
+    );
+    Ok(())
+}
+
+/// A proxy whose threads waited longer than the ready timeout for a CPU is not failed at that timeout.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_proxy_waiting_for_a_cpu_is_not_failed_at_the_ready_timeout() -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir()?;
+    let socket = tmp.path().join(PROXY_SOCKET);
+    let child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 300"])
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut proxy = LeaseProxy {
+        child,
+        token: ProxyToken::generate()?,
+        policy_file: tmp.path().join(POLICY_FILE),
+        cpu_use: |_| CpuUse::new(std::time::Duration::ZERO, READY_CEILING, false),
+    };
+    let serve = tokio::spawn({
+        let socket = socket.clone();
+        async move {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            std::os::unix::net::UnixListener::bind(&socket)
+        }
+    });
+    let started = tokio::time::Instant::now();
+    let result = proxy.wait_until_serving(&socket).await;
+    let listener = serve.await??;
+    result?;
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(listener);
+    proxy.stop().await;
+    Ok(())
+}
+
+/// Without scheduler evidence the wall timeout still applies, and the error says what the threads did.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn missing_scheduler_evidence_keeps_the_wall_timeout() -> Result<(), Box<dyn std::error::Error>> {
+    let tmp = tempfile::tempdir()?;
+    let socket = tmp.path().join(PROXY_SOCKET);
+    let child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "exec sleep 300"])
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut proxy = LeaseProxy {
+        child,
+        token: ProxyToken::generate()?,
+        policy_file: tmp.path().join(POLICY_FILE),
+        cpu_use: |_| CpuUse::default(),
+    };
+    let started = tokio::time::Instant::now();
+    let error = proxy
+        .wait_until_serving(&socket)
+        .await
+        .err()
+        .ok_or("a proxy without scheduler evidence was taken as serving")?;
+    let message = error.to_string();
+    assert!(message.contains("did not start serving"), "{message}");
+    assert!(message.contains("for a CPU"), "{message}");
+    assert!(
+        started.elapsed() >= READY_TIMEOUT && started.elapsed() < READY_TIMEOUT * 2,
+        "{:?}",
+        started.elapsed()
+    );
+    proxy.stop().await;
     Ok(())
 }

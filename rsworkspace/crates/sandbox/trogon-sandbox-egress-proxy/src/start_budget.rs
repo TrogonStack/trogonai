@@ -6,12 +6,15 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::constants::{READY_CEILING, READY_TIMEOUT};
+/// How long a lease proxy may take to serve, not counting the time it waits for a CPU.
+pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most a lease proxy may take to serve, however long it waits for a CPU.
+pub const READY_CEILING: Duration = Duration::from_secs(60);
 
 /// What the threads of a process have done with the CPU, added up. All zero where the kernel does not say, as outside
 /// Linux, which leaves a proxy with [`READY_TIMEOUT`] of wall time.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct CpuUse {
+pub struct CpuUse {
     ran: Duration,
     /// Finished waits only: the kernel counts a wait when the thread gets its CPU.
     waited: Duration,
@@ -20,8 +23,14 @@ pub(super) struct CpuUse {
 }
 
 impl CpuUse {
-    pub(super) fn of(pid: u32) -> Self {
+    /// What the threads of process `pid` have done with the CPU.
+    pub fn of(pid: u32) -> Self {
         Self::in_dir(&Path::new("/proc").join(pid.to_string()).join("task"))
+    }
+
+    /// A known CPU use, for a caller that already has the thread evidence.
+    pub fn new(ran: Duration, waited: Duration, runnable: bool) -> Self {
+        Self { ran, waited, runnable }
     }
 
     /// Reads every thread directory under `tasks`, adding up what each reports. A thread that exits while it is read
@@ -67,7 +76,7 @@ impl CpuUse {
 }
 
 /// Fails once a start has been charged [`READY_TIMEOUT`], or has taken [`READY_CEILING`] whatever it was charged.
-pub(super) fn check(elapsed: Duration, cpu_use: impl FnOnce() -> CpuUse) -> anyhow::Result<()> {
+pub fn check(elapsed: Duration, cpu_use: impl FnOnce() -> CpuUse) -> anyhow::Result<()> {
     if elapsed < READY_TIMEOUT {
         return Ok(());
     }

@@ -32,6 +32,7 @@ use nix::libc;
 use tokio::process::{Child, Command};
 use trogon_sandbox_contract::{NetworkPolicy, TenantId};
 use trogon_sandbox_egress_proxy::ingress::ListenAddress;
+use trogon_sandbox_egress_proxy::start_budget::{self, CpuUse};
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -43,10 +44,6 @@ use crate::isolation::relay::RelayEgress;
 use crate::network_policy_needs::NetworkPolicyNeeds;
 pub use crate::proxy_env::LeaseProxyToken;
 use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvironment};
-
-use self::start_budget::CpuUse;
-
-mod start_budget;
 
 /// The broker a `Transform` rule in the proxy fetches its credentials from.
 #[derive(Debug, Clone)]
@@ -94,6 +91,7 @@ pub struct LeaseProxy {
     token: LeaseProxyToken,
     ca_file: Option<PathBuf>,
     child: Child,
+    cpu_use: fn(u32) -> CpuUse,
 }
 
 impl LeaseProxy {
@@ -191,14 +189,26 @@ impl LeaseProxy {
             token,
             ca_file: expose_ca.then_some(paths.ca_file),
             child,
+            cpu_use: CpuUse::of,
         };
-        proxy.wait_until_serving().await?;
+        if let Err(error) = proxy.wait_until_serving().await {
+            proxy.stop().await;
+            #[cfg(unix)]
+            if let Some(written) = handoff_written {
+                let _ = written.await;
+            }
+            return Err(error);
+        }
         #[cfg(unix)]
         if let Some(written) = handoff_written {
-            written
+            let handoff = written
                 .await
-                .context("the secret handoff task failed")?
-                .context("handing the secrets to the lease proxy")?;
+                .context("the secret handoff task failed")
+                .and_then(|result| result.context("handing the secrets to the lease proxy"));
+            if let Err(error) = handoff {
+                proxy.stop().await;
+                return Err(error);
+            }
         }
         Ok(proxy)
     }
@@ -252,6 +262,16 @@ impl LeaseProxy {
         self.child.wait().await
     }
 
+    /// Kills the proxy and waits for it to be reaped, so a failed start leaves no process behind.
+    async fn stop(&mut self) {
+        if let Err(error) = self.child.start_kill() {
+            tracing::warn!(%error, "stopping the lease proxy failed");
+        }
+        if let Err(error) = self.child.wait().await {
+            tracing::warn!(%error, "waiting for the lease proxy to exit failed");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn is_serving(&self) -> bool {
         socket_is_owner_only(&self.socket)
@@ -272,7 +292,7 @@ impl LeaseProxy {
                 return Ok(());
             }
             start_budget::check(started.elapsed(), || {
-                self.child.id().map(CpuUse::of).unwrap_or_default()
+                self.child.id().map(self.cpu_use).unwrap_or_default()
             })?;
             tokio::time::sleep(READY_POLL).await;
         }
