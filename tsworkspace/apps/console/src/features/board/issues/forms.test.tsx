@@ -192,6 +192,21 @@ describe('FormsDialog', () => {
 describe('form answers', () => {
   const question = (value: object) => fromJson(board.IssueFormQuestionSchema, value as JsonValue);
 
+  it('rejects a stale select default until it is cleared or replaced with a current option', async () => {
+    const audience = question({
+      id: 'audience',
+      label: 'Audience',
+      select: { values: ['support'] },
+      defaultAnswer: { choice: 'engineering' },
+    });
+    const draft = initialDraft(audience);
+    await expect(readAnswer(audience, draft)).rejects.toThrow('Choose a valid option for Audience');
+    await expect(readAnswer(audience, { ...draft, choice: '' })).resolves.toBeUndefined();
+    await expect(readAnswer(audience, { ...draft, choice: 'support' })).resolves.toMatchObject({
+      value: { case: 'choice', value: 'support' },
+    });
+  });
+
   it('parses artifact references like the Board page', () => {
     expect(parseArtifactRefs('E', '  ')).toBeUndefined();
     expect(parseArtifactRefs('E', 'a 1\r\nb 20')?.map((ref) => [ref.issueId, ref.number])).toEqual([
