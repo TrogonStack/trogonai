@@ -4,6 +4,7 @@ use async_nats::jetstream::{
     consumer::{AckPolicy, PullConsumer},
 };
 use futures_util::StreamExt;
+use std::io::Write;
 use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, HEADER_CLAIM_CHECK, NatsObjectStore, is_claim};
 
 use crate::activation::{Connector, Event};
@@ -71,7 +72,7 @@ pub async fn consume(
                         AckKind::Ack
                     }
                     Ok(None) => AckKind::Ack,
-                    Err(_) => AckKind::Term,
+                    Err(error) => terminal_decode_error(&mut std::io::stderr(), id, &error),
                 }
             }
             None => AckKind::Term,
@@ -92,4 +93,31 @@ fn delivery_headers(headers: Option<&async_nats::HeaderMap>) -> Option<(&str, &a
     let mut ids = headers.get_all(async_nats::header::NATS_MESSAGE_ID);
     let id = ids.next()?.as_str();
     (ids.next().is_none() && !id.trim().is_empty() && id != "unknown").then_some((id, headers))
+}
+
+fn report_decode_error(output: &mut impl Write, id: &str, error: &dyn std::fmt::Display) -> std::io::Result<()> {
+    writeln!(output, "terminating invalid workflow delivery {id}: {error}")
+}
+
+fn terminal_decode_error(output: &mut impl Write, id: &str, error: &dyn std::fmt::Display) -> AckKind {
+    let _ = report_decode_error(output, id, error);
+    AckKind::Term
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AckKind, terminal_decode_error};
+
+    #[test]
+    fn reports_permanently_rejected_delivery_without_payload() {
+        let mut output = Vec::new();
+        assert!(matches!(
+            terminal_decode_error(&mut output, "delivery-1", &"missing repository name"),
+            AckKind::Term
+        ));
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "terminating invalid workflow delivery delivery-1: missing repository name\n"
+        );
+    }
 }
