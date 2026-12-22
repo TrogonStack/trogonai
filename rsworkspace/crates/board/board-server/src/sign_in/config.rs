@@ -1,5 +1,6 @@
 use std::{env::VarError, fmt, path::PathBuf, time::Duration};
 
+use trogon_dashboard_auth::features::{DashboardFeature, DashboardFeatures};
 use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, SecretRef};
 use trogon_std::env::{ReadEnv, non_blank_var};
 
@@ -286,6 +287,17 @@ pub enum BrowserAccess {
 }
 
 impl BrowserAccess {
+    /// A disabled dashboard must not start an OIDC client or accept old Board cookies. Trusted proxy mode also
+    /// governs how the service authenticates HTTP requests, so it must survive disabling the dashboard.
+    pub fn deployment(env: &impl ReadEnv, features: &DashboardFeatures) -> Result<Self, SignInConfigError> {
+        Ok(match Self::from_env(env)? {
+            Self::SignIn(_) | Self::WithoutSignIn(_) if !features.enabled(DashboardFeature::Board) => {
+                Self::WithoutSignIn(TokenEntry::Off)
+            }
+            access => access,
+        })
+    }
+
     /// Sign-in wins over token entry. A gateway with OIDC configured never offers the token field, so turning sign-in
     /// on cannot leave a second browser credential path open behind it. The token entry value is still checked
     /// either way, so a bad one stops startup.

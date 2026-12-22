@@ -1,7 +1,9 @@
 // Run only under check:provider-demo. The isolated test image supplies the issuer.
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { get } from 'node:http';
+import { connect } from 'node:http2';
 import { request } from 'node:https';
 import { join } from 'node:path';
 
@@ -750,9 +752,57 @@ async function resumeSavedAccount(owner, history, account, turn) {
   return signedBackIn;
 }
 
+async function verifyHealth() {
+  const client = connect(origin, { ca, family: 4 });
+  client.setTimeout(5000, () => client.destroy());
+  try {
+    await once(client, 'connect');
+    check(client.alpnProtocol === 'h2', 'Expected Console HTTP/2 negotiation');
+    for (const path of ['/-/liveness', '/-/readiness']) {
+      const req = client.request({ ':path': path });
+      req.end();
+      const [headers] = await once(req, 'response');
+      let bytes = 0;
+      for await (const chunk of req) bytes += chunk.length;
+      check(headers[':status'] === 200 && !headers['set-cookie'] && !headers.location && bytes === 0,
+        'Expected a status-only HTTP/2 health response');
+      const reply = await call(path, '', undefined, 200, 'text/plain');
+      check(!reply.binding && !reply.location && reply.data === '', 'Expected a status-only HTTP/1.1 health response');
+    }
+  } finally {
+    client.destroy();
+  }
+}
+
+// Change only the web container. The backend keeps the owner's active session.
+async function verifyBoardOnly(owner) {
+  const file = '../../../../tsworkspace/apps/console/src/server/testing/board-only.toml';
+  const web = [...ready, '--no-deps', '--force-recreate', 'console'];
+  run(['-f', '-', ...web], JSON.stringify({ configs: { dashboard: { file } } }));
+  await verifyHealth();
+  for (const path of ['/', '/provider-settings', '/gateway', '/api/capabilities', '/.well-known/trogonai-authentication']) {
+    await call(path, owner, undefined, 404);
+  }
+  await call('/auth/session', owner, {}, 404);
+  await call('/auth/chatgpt/workers', owner, personal, 404);
+  run(web);
+  await call('/auth/session', owner, {}, 204);
+  console.log('Verified Board-only mode disables Console routes and re-enabling them preserves the session.');
+}
+
 // Check the actual production chunks, including dynamically split sample pages.
 async function verifyDashboard(owner) {
   const manifest = JSON.parse(run(['exec', '-T', 'console', 'cat', 'dist/.vite/manifest.json']));
+  const discovery = (await call('/.well-known/trogonai-authentication')).data;
+  const alias = (await call('/auth/config')).data;
+  check(discovery.kind === 'DashboardAuthentication' && discovery.spec.publicOrigin === origin &&
+    discovery.spec.methods[0].spec.issuer === 'https://login.localhost:' + env.PROVIDER_SIGN_IN_PORT + '/realms/trogonai' &&
+    JSON.stringify(discovery) === JSON.stringify(alias), 'Expected matching public Keycloak sign-in discovery');
+  await call('/api/capabilities', '', undefined, 401);
+  const capabilities = (await call('/api/capabilities', owner)).data;
+  check(capabilities.kind === 'DashboardFeatures' &&
+    capabilities.spec.enabled.join(',') === 'provider-settings,request-history,gateway,worker-access,setup,sample-dashboard',
+    'Expected only opted-in Console modules');
   const entry = '/' + manifest['index.html'].file;
   const chunks = Object.values(manifest).filter((chunk) => chunk.isDynamicEntry);
   check(chunks.some((chunk) => chunk.src === 'src/demo.tsx'), 'Missing sample dashboard entry');
@@ -775,6 +825,7 @@ async function exercise() {
   startIssuer();
   const pins = () => consolePins(origin + '/provider-settings?view=personal', ca, 'local', env.PROVIDER_SIGN_IN_PORT);
   run(ready);
+  await verifyHealth();
   const initialPins = await pins();
   check(new Set(initialPins.split(',')).size === 2, 'Expected different verified Console and Keycloak certificates');
   startIssuer();
@@ -786,6 +837,7 @@ async function exercise() {
   await verifySingleSignOn(call, ca, origin);
   console.log('Verified Keycloak SSO after Console logout, denied non-owner SSO and explicit account switching.');
   let owner = await login();
+  await verifyBoardOnly(owner);
   await verifyDashboard(owner);
   console.log('Verified signed-in dashboards, private route chunks and gateway checks.');
   await plan(owner);

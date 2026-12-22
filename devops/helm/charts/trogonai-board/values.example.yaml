@@ -49,3 +49,7 @@ ingress:
   className: nginx
   host: board.example.invalid
   tlsSecretName: board-tls
+  notFoundBackend:
+    # Existing Service that returns HTTP 404 for both operational prefixes.
+    name: edge-not-found
+    port: 80

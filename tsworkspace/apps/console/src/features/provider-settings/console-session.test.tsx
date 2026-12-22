@@ -1,15 +1,13 @@
 // @vitest-environment-options { "url": "https://localhost:8444/provider-settings" }
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
+import { capabilities } from '@/test/dashboard-capabilities';
 
 import ProviderSettings from './provider-settings';
 import { pending } from './test-support';
 
-const markers = [['trogonai-worker-access', 'enabled']].map(([name, content]) =>
-  Object.assign(document.createElement('meta'), { name, content }),
-);
 const plan = {
   state: 'active',
   deployment: { organization: 'example', environment: 'dev', displayName: 'Local account' },
@@ -25,7 +23,11 @@ const failed = () => new Response('private upstream detail', { status: 503 });
 
 function open(session: Response | Promise<Response>) {
   const request = vi.fn<typeof fetch>().mockReturnValueOnce(Promise.resolve(session));
-  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('fetch', (path: RequestInfo | URL, init?: RequestInit) =>
+    path === '/api/capabilities'
+      ? Promise.resolve(capabilities('worker-access', 'sample-dashboard', 'request-history'))
+      : request(path, init),
+  );
   render(
     <ConsoleSession>
       <ProviderSettings local />
@@ -73,12 +75,7 @@ function expectHidden() {
   expect(screen.queryByRole('button', { name: 'Check OpenRouter access' })).toBeNull();
 }
 
-beforeEach(() => {
-  document.head.append(...markers);
-});
-
 afterEach(() => {
-  markers.forEach((marker) => marker.remove());
   vi.useRealTimers();
   sessionStorage.clear();
   vi.unstubAllGlobals();
@@ -296,9 +293,43 @@ it.each(['//other.test/projects', 'https://other.test', '/\\other.test', 'javasc
     expect(request).toHaveBeenCalledTimes(2);
   },
 );
+it('discards a saved destination after the deployment disables that page', async () => {
+  window.history.replaceState(null, '', '/provider-settings?view=personal');
+  sessionStorage.setItem('trogonai.console.return-path', '/gateway');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  open(auth()).mockResolvedValueOnce(Response.json(plan));
+  expect(await screen.findByRole('button', { name: 'Manage workers' })).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Gateway dashboard' })).toBeNull();
+});
+
+it('does not extend the session while waiting for capabilities', async () => {
+  vi.useFakeTimers();
+  const lookup = pending();
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(auth('2')).mockReturnValueOnce(lookup.response);
+  vi.stubGlobal('fetch', request);
+  await act(async () => {
+    render(
+      <ConsoleSession>
+        <ProviderSettings local />
+      </ConsoleSession>,
+    );
+  });
+  expectHidden();
+  await act(async () => vi.advanceTimersByTimeAsync(2_001));
+  await act(async () => lookup.resolve(capabilities()));
+  expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
+  expect(screen.getByRole('status')).toHaveTextContent(/session expired/i);
+  expectHidden();
+});
 
 function openHosted(session: Response) {
-  const request = vi.fn<typeof fetch>().mockReturnValueOnce(Promise.resolve(session));
+  const request = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(Promise.resolve(session))
+    .mockResolvedValueOnce(capabilities('board'));
   vi.stubGlobal('fetch', request);
   render(
     <ConsoleSession hosted>

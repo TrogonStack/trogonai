@@ -63,7 +63,7 @@ trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-secrets-client = { workspace = true }
 trogon-semconv = { workspace = true }
-trogon-std = { workspace = true, features = ["signal", "tls"] }
+trogon-std = { workspace = true, features = ["rpc-health", "signal", "tls"] }
 trogon-telemetry = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }

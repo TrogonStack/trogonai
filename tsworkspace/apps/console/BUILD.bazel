@@ -37,6 +37,7 @@ filegroup(
     name = "app_config",
     srcs = [
         "components.json",
+        "dashboard.toml",
         "index.html",
         "package.json",
         "tsconfig.json",

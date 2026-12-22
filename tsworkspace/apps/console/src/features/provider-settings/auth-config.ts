@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 
+import { readConsoleCapabilities } from '@/components/dashboard-capabilities';
+
 export const PUBLIC_AUTHENTICATION_PATH = '/.well-known/trogonai-authentication';
 
 const metadataSchema = z.object({ name: z.string().min(1) }).strict();
@@ -192,6 +194,9 @@ export function useExternalSession(issuer: string) {
           window.location.assign('/oauth/logout');
           return;
         }
+        await readConsoleCapabilities(AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]));
+        if (request.signal.aborted) return;
+        if (session.expiresAtMs <= Date.now()) return unavailable();
         current = session;
         window.clearTimeout(expiry);
         scheduleExpiry();

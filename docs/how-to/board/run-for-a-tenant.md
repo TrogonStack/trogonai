@@ -45,7 +45,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
 | `BOARD_OIDC_ACCEPTED_AUDIENCES` | Optional comma separated further audiences, such as the Console OIDC client id. In Helm, `board.oidc.acceptedAudiences` |
 | `BOARD_AUTH_MODE` | Set `trusted-proxy` for ingress login or `oidc` for Board login. Unset keeps automatic detection of Board login from its client settings. |
-| `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
+| `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`. Sign-in also requires the `board` dashboard opt-in. |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
 | `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
 | `BOARD_OIDC_TOKEN_AUTH_METHOD` | Optional `client_secret_basic` or `client_secret_post`, to match how the client is registered. The gateway checks it against the issuer during background sign-in discovery: when the issuer does not advertise it, the gateway logs an error and browser sign-in stays unavailable (`503`) until the setting is fixed and the gateway restarts, while bearer requests keep being served. Unset uses `client_secret_basic` when the issuer advertises it, otherwise `client_secret_post` |
@@ -100,6 +100,39 @@ Disabling writes does not remove records already committed. A build that
 predates the event types cannot safely replay a stream containing them.
 
 ### Sign in from a browser
+
+To serve only Board, save the following as `dashboard.toml`. It enables the
+issue UI, inspector and their assets. The separate Console stays off with
+this same file or its default configuration.
+
+```toml
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["board"]
+```
+
+Pass `--dashboard-config dashboard.toml` to `board-server`. Omitting the
+flag or setting `enabled = []` keeps the browser routes off.
+An unreadable file, unknown name, duplicate entry or malformed configuration
+stops startup.
+Restart after changing the list. Authenticated service APIs and operational
+checks remain available with the dashboard off.
+
+Probe the listener directly over HTTP/1.1 or HTTP/2. `GET /-/liveness`
+returns `200` once the process can serve probes. `GET /-/readiness` returns
+`503` until the API is ready, `200` while serving and `503` when shutdown
+begins. Neither requires a login or returns a body. On the same port,
+`grpc.health.v1.Health` supports `Check` and `Watch` for `liveness` and
+`readiness`. The empty service name checks readiness. Configure the edge
+to return 404 for `/-/` and `/grpc.health.v1.Health/` before forwarding
+application requests.
+
+After signing in, request `GET /api/capabilities` on the Board origin to
+verify the enabled modules. This response lists only Board. Disabling Board
+removes its session and login endpoints and stops accepting Board session
+cookies. An ingress configured to verify proxy credentials still protects
+the service API.
 
 Choose which service runs the OIDC flow. Both modes use the issuer, subject
 and tenant to identify the person. SpiceDB checks their permissions on each
@@ -172,10 +205,9 @@ derived from issuer, subject, and tenant, as a bearer for the same subject,
 so the same SpiceDB relationships apply.
 
 Missing or invalid sign-in settings and an unreadable client secret file stop
-the gateway at startup. NATS and bearer issuer discovery stay startup
-dependencies: the gateway connects to NATS and reads the discovery document
-of `BOARD_OIDC_ISSUER` for bearer verification before it listens, and exits
-when either fails. Browser sign-in does not hold the listener back. Once the
+the gateway at startup. The gateway starts answering probes while it connects
+to NATS and reads the discovery document of `BOARD_OIDC_ISSUER` for bearer
+verification. It exits if either step fails. Once the
 gateway serves bearer requests, it reaches the issuer for sign-in discovery
 and its key set, and opens the session buckets, in the background, retrying
 with backoff up to a minute between attempts. Until setup completes,
@@ -188,7 +220,7 @@ and its alias `GET /auth/config` serve public configuration even during setup.
 A `200` from either endpoint only confirms that the configuration is available.
 While setup is pending, `scopeSource` is `required` and `scopes` lists `openid`.
 Once setup completes, `scopeSource` is `effective` and `scopes` lists the
-scopes Board requests at login. To check readiness without signing in, send
+scopes Board requests at login. To check browser sign-in without logging in, send
 `GET /auth/session` without cookies. A ready gateway returns `401` for this
 anonymous request. A gateway with browser sign-in disabled returns `404`.
 
@@ -218,13 +250,14 @@ bounds this exception; do not set it on a deployed gateway.
 Inbox routes for connector workloads accept only bearer tokens, never the
 session cookie, because claiming inbox work changes state on a `GET`.
 
-Board serves these routes for direct login.
+With the Board dashboard enabled, direct login uses these routes.
 
 | Route | Purpose |
 | --- | --- |
 | `GET /auth/login` | Starts sign-in; `return_to` names a same-origin path to land on, default `/board` |
 | `GET /auth/callback` | Redirect URI the issuer returns to |
 | `GET /auth/session` | Signed-in identity, or `401` without a session. Without browser sign-in, `404` with `{"tokenEntry": true}` or `false` |
+| `GET /api/capabilities` | Enabled Board modules for an authenticated browser session. Also available with a verified proxy token in trusted proxy mode. |
 | `POST /auth/logout` | Ends the session |
 
 From the repository root, build and run with the managed Rust toolchain and
@@ -369,8 +402,11 @@ external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
 accept the older `K:C` channel or `K:C:ts` thread form, so a binding
 without the team id does not route Slack events.
 
+To serve the [browser UI](#sign-in-from-a-browser), run the gateway with
+your dashboard file. For API-only operation, omit `-- --dashboard-config dashboard.toml`.
+
 ```sh
-mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
+mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server -- --dashboard-config dashboard.toml
 ```
 
 The gateway starts the task and delivery workers and provisions starter issue

@@ -2,6 +2,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { capabilities } from '@/test/dashboard-capabilities';
+
 import { PUBLIC_AUTHENTICATION_PATH } from './auth-config';
 import ProviderSettings from './provider-settings';
 import { failure, pending, proxyAuthConfig as discovery, proxyIdentity as identity } from './test-support';
@@ -10,7 +12,9 @@ const method = discovery.spec.methods[0];
 
 function setup() {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(discovery));
-  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('fetch', (path: RequestInfo | URL, init?: RequestInit) =>
+    path === '/api/capabilities' ? Promise.resolve(capabilities()) : request(path, init),
+  );
   return request;
 }
 
@@ -236,4 +240,29 @@ it('keeps a project permission denial distinct from an expired proxy session', a
   expect(screen.getByText('Console Viewer')).toBeVisible();
   expectNoDirectLogin();
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('keeps the directory closed if the proxy session expires while loading capabilities', async () => {
+  vi.useFakeTimers();
+  const lookup = pending();
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(discovery))
+    .mockResolvedValueOnce(Response.json(identity()))
+    .mockReturnValueOnce(lookup.response);
+  vi.stubGlobal('fetch', request);
+  await act(async () => {
+    render(<ProviderSettings />);
+  });
+  expect(screen.queryByRole('textbox', { name: 'Project ID' })).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(60_001));
+  await act(async () => lookup.resolve(capabilities()));
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    PUBLIC_AUTHENTICATION_PATH,
+    '/auth/session',
+    '/api/capabilities',
+  ]);
+  expect(screen.queryByText('Console Viewer')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent(/could not verify your session/i);
+  expectNoDirectLogin();
 });

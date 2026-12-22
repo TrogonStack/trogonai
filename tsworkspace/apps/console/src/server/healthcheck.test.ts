@@ -110,6 +110,7 @@ describe('probe', () => {
         }),
       );
       const handler = providerConsole({
+        features: new Set(['provider-settings', 'board']),
         dist: dir,
         origin: deployed.VITE_PROVIDER_CONSOLE_ORIGIN,
         relayPort: Number(deployed.TROGONAI_PROVIDER_RELAY_PORT),

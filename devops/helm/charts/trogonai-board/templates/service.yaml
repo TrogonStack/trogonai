@@ -1,3 +1,4 @@
+{{- $audience := include "trogonai-board.audience" . -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -9,7 +10,8 @@ spec:
   selector:
     {{- include "trogonai-board.selectorLabels" . | nindent 4 }}
   ports:
-    - name: http
+    - name: {{ $audience }}
       port: {{ .Values.service.port }}
-      targetPort: http
+      targetPort: {{ $audience }}
       protocol: TCP
+      appProtocol: kubernetes.io/h2c

@@ -19,7 +19,7 @@ import { providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
 const jwt = 'Bearer aaa.bbb.ccc';
-const key = 'dGhlIHNhbXBsZSBub25jZQ==';
+const key = Buffer.from('board-terminal-test').toString('base64');
 const handshake: OutgoingHttpHeaders = {
   host: new URL(origin).host,
   origin,
@@ -93,6 +93,7 @@ async function upstreamServer(refuse?: number) {
 async function consoleServer(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, terminal?: URL) {
   const relayPort = 65000;
   const handler = providerConsole({
+    features: new Set(['provider-settings', 'board'] as const),
     dist,
     origin,
     relayPort,
@@ -119,7 +120,14 @@ async function composeServer(upstream: URL, signedIn = true, terminal?: URL) {
     },
     origin,
   );
-  const handler = providerConsole({ dist, origin, localOAuth, gateway: '172.16.0.1', board });
+  const handler = providerConsole({
+    features: new Set(['provider-settings', 'board'] as const),
+    dist,
+    origin,
+    localOAuth,
+    gateway: '172.16.0.1',
+    board,
+  });
   const server = createServer(handler);
   server.on('upgrade', handler.upgrade);
   return listen(server);
