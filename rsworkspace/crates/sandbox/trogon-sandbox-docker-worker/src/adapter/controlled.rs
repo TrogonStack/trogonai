@@ -33,12 +33,25 @@ fn incompatible_capability(capability: &str) -> bool {
     )
 }
 
-/// Whether a container's isolation supports a cancellable launch, judged from what its processes can
-/// actually hold. The bounding mask is the ceiling for every process in the container — no exec, file
-/// capability or uid transition can add to it — so a mask outside the worker's retained set there
-/// covers every process, and the other masks cover the reporting process itself.
+/// Whether a container's isolation supports a cancellable launch, judged from the capability state
+/// the engine gave the supervisor's probe process.
+///
+/// The engine derives that state from the same container configuration that governs every process
+/// it starts in the container, so the probe's masks witness that configuration for any user: the
+/// bounding set is per-process and inherited unchanged by every fork, thread and exec below it, and
+/// no exec or file capability can grant a process more than it. The inheritable set is separate
+/// from the bounding set and can add capabilities again on an exec whose file inheritable mask
+/// names them, so it is judged on its own. A non-root probe user empties the process's own
+/// effective and permitted masks but changes neither ceiling, so the judgment does not weaken with
+/// the user; the worker still probes as an explicit root user so the evidence never depends on the
+/// launch's user at all. Every mask must stay inside the worker's retained set for the launch to
+/// be cancellable.
 fn strong_isolation_holds(capabilities: &sandbox_command_supervisor::ProcessCapabilities) -> bool {
-    (capabilities.effective | capabilities.permitted | capabilities.bounding | capabilities.ambient)
+    (capabilities.effective
+        | capabilities.permitted
+        | capabilities.inheritable
+        | capabilities.bounding
+        | capabilities.ambient)
         & !super::constants::STRONG_LAUNCH_CAPABILITIES
         == 0
 }
@@ -312,11 +325,12 @@ impl DockerWorkerProvider {
             }
             // The supervisor reports the container's capability state from inside it, the same way on
             // every engine. Evidence that is missing or wider than expected is a custody error, never
-            // a launch: an unproven container cannot support a cancellable launch.
+            // a launch: an unproven container cannot support a cancellable launch. The report is read
+            // as an explicit root user so the evidence does not depend on the launch's user.
             let output = Self::exec_collect_capped(
                 &self.docker, &owner.container_id, vec![mount.executable(), "--capabilities".into()],
                 None, &BTreeMap::new(), ExecStdin::None,
-                request.run_as_user.as_ref().map(|user| user.as_str()),
+                Some(super::constants::CAPABILITY_PROBE_USER),
                 None, None, OutputRetention::Buffer, Some(256), None,
                 &trogon_sandbox_protocol::RedactionSet::default(),
             ).await.map_err(|_| custody_error())?;

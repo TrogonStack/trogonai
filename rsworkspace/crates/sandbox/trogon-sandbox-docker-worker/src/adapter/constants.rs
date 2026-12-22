@@ -140,3 +140,7 @@ const CAP_SETUID: u64 = 1 << 7;
 /// numbers follow the Linux capability ABI.
 pub(crate) const STRONG_LAUNCH_CAPABILITIES: u64 =
     CAP_CHOWN | CAP_DAC_OVERRIDE | CAP_FOWNER | CAP_FSETID | CAP_KILL | CAP_SETGID | CAP_SETUID;
+
+/// The user the capability probe runs as: an explicit numeric root, so the reported masks witness
+/// the container's configuration and never depend on the launch's user.
+pub(crate) const CAPABILITY_PROBE_USER: &str = "0";

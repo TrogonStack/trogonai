@@ -28,10 +28,11 @@ const SYS_PTRACE: u64 = 1 << 19;
 const SYS_ADMIN: u64 = 1 << 21;
 const EVERY_CAPABILITY: u64 = 0x1ff_ffff_ffff;
 
-fn masks(effective: u64, permitted: u64, bounding: u64, ambient: u64) -> ProcessCapabilities {
+fn masks(effective: u64, permitted: u64, inheritable: u64, bounding: u64, ambient: u64) -> ProcessCapabilities {
     ProcessCapabilities {
         effective,
         permitted,
+        inheritable,
         bounding,
         ambient,
     }
@@ -66,11 +67,19 @@ fn a_container_that_dropped_every_capability_or_kept_only_the_retained_set_suppo
             DROPPED_EVERYTHING,
             DROPPED_EVERYTHING,
             DROPPED_EVERYTHING,
+            DROPPED_EVERYTHING,
         ),
-        masks(PRODUCT_BASELINE, PRODUCT_BASELINE, PRODUCT_BASELINE, DROPPED_EVERYTHING),
+        masks(
+            PRODUCT_BASELINE,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+        ),
         // A launch that runs as a non-root user: its own masks are empty while the container's
         // ceiling stays the retained set.
         masks(
+            DROPPED_EVERYTHING,
             DROPPED_EVERYTHING,
             DROPPED_EVERYTHING,
             PRODUCT_BASELINE,
@@ -85,7 +94,13 @@ fn a_container_that_dropped_every_capability_or_kept_only_the_retained_set_suppo
 fn a_container_that_kept_or_added_a_capability_refuses_strong_launches() {
     // Kept: the default sets Docker and rootless Podman hand out when nothing was dropped.
     for engine_default in [DOCKER_DEFAULT, ROOTLESS_PODMAN_DEFAULT] {
-        let caps = masks(engine_default, engine_default, engine_default, DROPPED_EVERYTHING);
+        let caps = masks(
+            engine_default,
+            engine_default,
+            DROPPED_EVERYTHING,
+            engine_default,
+            DROPPED_EVERYTHING,
+        );
         assert!(
             !strong_isolation_holds(&caps),
             "accepted an undropped default set {caps:?}"
@@ -96,17 +111,51 @@ fn a_container_that_kept_or_added_a_capability_refuses_strong_launches() {
         let caps = masks(
             PRODUCT_BASELINE,
             PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
             PRODUCT_BASELINE | added,
             DROPPED_EVERYTHING,
         );
         assert!(!strong_isolation_holds(&caps), "accepted added capability {added:#x}");
     }
     // Each mask is judged on its own: a capability outside the retained set in any of them refuses
-    // the launch, whatever the container's ceiling says.
+    // the launch, whatever the other masks say. The inheritable set is separate from the bounding
+    // set, so an out-of-policy inheritable bit refuses the launch on its own.
     for field in [
-        masks(SYS_PTRACE, PRODUCT_BASELINE, PRODUCT_BASELINE, DROPPED_EVERYTHING),
-        masks(PRODUCT_BASELINE, SYS_ADMIN, PRODUCT_BASELINE, DROPPED_EVERYTHING),
-        masks(PRODUCT_BASELINE, PRODUCT_BASELINE, PRODUCT_BASELINE, SYS_PTRACE),
+        masks(
+            SYS_PTRACE,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+        ),
+        masks(
+            PRODUCT_BASELINE,
+            SYS_ADMIN,
+            DROPPED_EVERYTHING,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+        ),
+        masks(
+            PRODUCT_BASELINE,
+            PRODUCT_BASELINE,
+            SYS_PTRACE,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+        ),
+        masks(
+            PRODUCT_BASELINE,
+            PRODUCT_BASELINE,
+            SYS_ADMIN,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+        ),
+        masks(
+            PRODUCT_BASELINE,
+            PRODUCT_BASELINE,
+            DROPPED_EVERYTHING,
+            PRODUCT_BASELINE,
+            SYS_PTRACE,
+        ),
     ] {
         assert!(!strong_isolation_holds(&field), "accepted {field:?}");
     }
@@ -114,14 +163,18 @@ fn a_container_that_kept_or_added_a_capability_refuses_strong_launches() {
 
 #[test]
 fn a_missing_or_malformed_capability_report_is_never_a_launch() {
-    let held = br#"{"effective":251,"permitted":251,"bounding":251,"ambient":0}"#;
+    let held = br#"{"effective":251,"permitted":251,"inheritable":0,"bounding":251,"ambient":0}"#;
     assert!(matches!(strong_isolation_evidence(held), Ok(StrongIsolation::Holds)));
-    // A retained ptrace bit in any mask refuses the launch without an error.
-    let retained_ptrace = br#"{"effective":524539,"permitted":251,"bounding":251,"ambient":0}"#;
-    assert!(matches!(
-        strong_isolation_evidence(retained_ptrace),
-        Ok(StrongIsolation::Incompatible)
-    ));
+    // A retained ptrace bit in any mask, inheritable included, refuses the launch without an error.
+    for out_of_policy in [
+        br#"{"effective":524539,"permitted":251,"inheritable":0,"bounding":251,"ambient":0}"#.as_slice(),
+        br#"{"effective":251,"permitted":251,"inheritable":524288,"bounding":251,"ambient":0}"#.as_slice(),
+    ] {
+        assert!(matches!(
+            strong_isolation_evidence(out_of_policy),
+            Ok(StrongIsolation::Incompatible)
+        ));
+    }
     // A report that is missing, malformed, incomplete or carries unknown fields is a custody error,
     // so an unproven container never supports a cancellable launch.
     for report in [
@@ -129,8 +182,9 @@ fn a_missing_or_malformed_capability_report_is_never_a_launch() {
         b" \t\n",
         br#"{"effective":251}"#,
         b"not json",
-        br#"{"effective":251,"permitted":251,"bounding":251,"ambient":0,"extra":1}"#,
-        br#"{"effective":"251","permitted":251,"bounding":251,"ambient":0}"#,
+        br#"{"effective":251,"permitted":251,"inheritable":0,"bounding":251,"ambient":0,"extra":1}"#,
+        br#"{"effective":"251","permitted":251,"inheritable":0,"bounding":251,"ambient":0}"#,
+        br#"{"effective":251,"permitted":251,"bounding":251,"ambient":0}"#,
         b"null",
     ] {
         let refused = matches!(strong_isolation_evidence(report), Err(LeaseError::Backend { .. }));
