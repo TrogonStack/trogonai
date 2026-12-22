@@ -130,6 +130,7 @@ it('serves only Provider Settings and production assets on the configured host',
 });
 
 it('serves Board pages from a relay with a Board upstream and keeps their code behind the session', async () => {
+  writeFileSync(join(dist, 'assets', 'board-entry-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'board-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'providers-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'board-shared-test.js'), 'export {}');
@@ -138,8 +139,9 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
     JSON.stringify({
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
-      'src/demo.tsx': {
-        file: 'assets/demo-test.js',
+      'src/demo.tsx': { file: 'assets/demo-test.js' },
+      'src/board-console.tsx': {
+        file: 'assets/board-entry-test.js',
         dynamicImports: ['src/routes/boards.$boardId.tsx?tsr-split=component', 'src/routes/providers.index.tsx'],
       },
       'src/routes/boards.$boardId.tsx?tsr-split=component': {
@@ -182,7 +184,7 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
   expect((await call('POST', '/boards/brd-1', { origin })).status).toBe(404);
   expect((await call('GET', '/boards', { host: 'other.example' })).status).toBe(403);
   // A chunk a Board route imports statically is served with it.
-  const boardScripts = ['/assets/demo-test.js', '/assets/board-test.js', '/assets/board-shared-test.js'];
+  const boardScripts = ['/assets/board-entry-test.js', '/assets/board-test.js', '/assets/board-shared-test.js'];
   for (const script of boardScripts) {
     expect((await call('GET', script, { cookie })).status).toBe(401);
   }
@@ -190,6 +192,7 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
   for (const script of boardScripts) {
     expect((await call('GET', script, { cookie })).status).toBe(200);
   }
+  expect((await call('GET', '/assets/demo-test.js', { cookie })).status).toBe(404);
   expect((await call('GET', '/assets/providers-test.js', { cookie })).status).toBe(404);
 });
 
@@ -431,6 +434,40 @@ const proxyOrigin = 'https://console.example';
 const authorization = 'Bearer header.payload.signature';
 const callbackCookie = '__Host-trogon_connector_oauth=callback';
 const rpc = '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
+
+it('redirects the trusted proxy root only when Board is enabled', async () => {
+  const relay = vi.fn();
+  const relayPort = await listen(relay);
+  const settingsOnly = await consoleClient(relayPort, 'trusted-proxy', proxyOrigin);
+  writeFileSync(
+    join(dist, '.vite', 'manifest.json'),
+    JSON.stringify({
+      'index.html': { file: 'assets/index-test.js' },
+      'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/board-console.tsx': { file: 'assets/board-console-test.js' },
+      'src/demo.tsx': { file: 'assets/demo-test.js' },
+    }),
+  );
+  const port = await listen(
+    providerConsole({
+      dist,
+      origin: proxyOrigin,
+      relayPort,
+      authMode: 'trusted-proxy',
+      boardUpstream: new URL('http://127.0.0.1:1'),
+    }),
+  );
+  const call = client(port, proxyOrigin);
+  for (const method of ['GET', 'HEAD']) {
+    expect((await settingsOnly(method, '/')).status).toBe(404);
+    expect(await call(method, '/')).toMatchObject({ status: 303, headers: { location: '/boards' }, text: '' });
+    expect((await call(method, '/boards')).status).toBe(200);
+  }
+  expect((await call('GET', '/?return_to=https://other.example')).headers.location).toBe('/boards');
+  expect((await call('GET', '/', { host: 'other.example' })).status).toBe(403);
+  expect((await call('POST', '/')).status).toBe(404);
+  expect(relay).not.toHaveBeenCalled();
+});
 
 it('checks proxy sessions at the Rust relay before serving private settings code', async () => {
   const seen = vi.fn();

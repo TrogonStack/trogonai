@@ -45,9 +45,10 @@ setup from `sdks/ts` with Docker running.
 
 | Run | What to watch |
 | --- | --- |
+| [`pnpm run demo:refund`](sdks/ts/examples/pi/refund.md) | Steer Pi while it works. Bob gets an answer while Alice waits for approval. Authorize the refund offline, kill the payment worker and watch the receipt wake Alice. Requires a model gateway. |
 | [`pnpm run demo:approval`](sdks/ts/docs/offline-approval.md) | Approve or deny a refund after the worker exits. A replacement finishes the review before the next message. |
 | [`pnpm run demo:pi`](sdks/ts/examples/pi/README.md) | Ask a model for a tracking code. Kill Pi after a tool call and recover the answer without repeating the lookup. Requires a model gateway and the example dependencies. |
-| [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Dispatch two jobs to isolated containers. Kill one, let its peer report and recover the missing result in an empty workspace. |
+| [`pnpm run demo:sandboxes`](sdks/ts/docs/sandbox-workers.md) | Replace an isolated container with an empty workspace, then repeat with a private Docker volume. Check which results came from JetStream and which files survived. |
 
 ## Recover an order on a replacement worker
 

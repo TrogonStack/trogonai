@@ -609,8 +609,14 @@ export const OBJECT_TURN_CAPABILITY = "object.turn.v1";
 
 export const OBJECT_TURN_FIFO_CAPABILITY = "object.turn.fifo.v1";
 export const OBJECT_INVOKE_CAPABILITY = "object.invoke.v1";
+export const OBJECT_COORDINATION_CAPABILITY = "object.coordination.v1";
 
-type InvocationId = { name: string; key: string; invocationId: string };
+export type ActorAddress = { name: string; key: string; invocationId: string };
+export interface ActorInstruction<T = unknown> {
+  sequence: number;
+  instructionId: string;
+  instruction: T;
+}
 export interface ActorMessage {
   messageId: string;
   targetName: string;
@@ -619,21 +625,25 @@ export interface ActorMessage {
 }
 export type ActorRequest =
   | { name: string; action: "claim"; method: string; leaseMs: number }
-  | (InvocationId & (
+  | { name: string; key: string; action: "inspect"; afterSequence?: number; limit?: number }
+  | (ActorAddress & (
     | { action: "submit"; method: string; input: Value; maxAttempts?: number }
     | { action: "get" | "cancel" }
     | { action: "suspend"; turnToken?: string; waitId: string }
     | { action: "resume"; waitId: string; value?: Value }
     | { action: "steer"; turnToken?: string; instruction: Value }
+    | { action: "enqueueinstruction"; turnToken?: string; instructionId: string; instruction: Value }
+    | { action: "readsteering"; turnToken: string }
+    | { action: "waitchild"; turnToken: string; targetName: string; targetKey: string; childInvocationId: string }
     | { action: "send"; turnToken?: string; messageId: string; targetName: string; targetKey: string; payload: Value }
     | { action: "renew"; turnToken: string; leaseMs: number }
     | { action: "fail"; turnToken: string; retryable: boolean }
-    | { action: "checkpoint"; turnToken: string; checkpointIndex: number; state: Value; progress: Value; messages?: ActorMessage[] }
-    | { action: "complete"; turnToken: string; checkpointIndex: number; state: Value; result: Value; messages?: ActorMessage[] }
+    | { action: "checkpoint"; turnToken: string; checkpointIndex: number; state: Value; progress: Value; messages?: ActorMessage[]; ackSteeringThrough?: number }
+    | { action: "complete"; turnToken: string; checkpointIndex: number; state: Value; result: Value; messages?: ActorMessage[]; ackSteeringThrough?: number }
   ));
 
 export type ActorStatus = "queued" | "running" | "suspended" | "succeeded" | "failed" | "cancelled";
-export interface ActorRecord extends InvocationId {
+export interface ActorRecord extends ActorAddress {
   method: string;
   status: ActorStatus;
   sequence: number;
@@ -646,9 +656,24 @@ export interface ActorRecord extends InvocationId {
   turnToken?: string;
   state?: Value;
   steering?: Value;
+  instructions?: ActorInstruction<Value>[];
+  child?: ActorAddress;
   waitId?: string;
   /** Only visible to a claimant. A lost lease before checkpoint redelivers this value. */
   resumeValue?: Value;
+}
+
+export interface ActorInspectionEntry extends Pick<ActorRecord,
+  "invocationId" | "method" | "sequence" | "status" | "attempt" | "maxAttempts" | "checkpointIndex" | "waitId" | "child"> {
+  pendingInstructions: number;
+  leaseExpirations: number;
+}
+
+export interface ActorInspection {
+  name: string;
+  key: string;
+  entries: ActorInspectionEntry[];
+  nextSequence?: number;
 }
 
 export type ObjectTurnData = { name: string; key: string } & (

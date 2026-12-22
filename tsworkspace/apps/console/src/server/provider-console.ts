@@ -85,7 +85,7 @@ function consoleScripts(dist: string, relay: boolean, board: boolean) {
   if (relay) visit('src/features/provider-settings/provider-settings.tsx');
   // A relay with a Board upstream also exposes the routed app and its Board route chunks after sign-in.
   if (relay && board) {
-    visit('src/demo.tsx');
+    visit('src/board-console.tsx');
     for (const key of Object.keys(manifest)) if (key.startsWith('src/routes/boards')) visit(key);
   }
   return { bootstrap, scripts };
@@ -360,11 +360,10 @@ export function providerConsole(
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
     }
-    // Keep the local entry point on the same authenticated Console. Never forward a return URL.
-    if (compose && path === '/' && (req.method === 'GET' || req.method === 'HEAD')) {
-      return res.writeHead(303, { Location: '/provider-settings?view=personal' }).end();
-    }
     const read = req.method === 'GET' || req.method === 'HEAD';
+    if (read && path === '/' && (compose || boardPages)) {
+      return res.writeHead(303, { Location: compose ? '/provider-settings?view=personal' : '/boards' }).end();
+    }
     const dashboard = compose && read && isDashboardPath(path);
     // Like Provider Settings, a relay Board page signs in in place; its route chunks stay protected.
     const boardPage = boardPages && read && isBoardPath(path);
