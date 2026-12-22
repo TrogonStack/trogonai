@@ -10,16 +10,9 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-/// Largest marker environment entry accepted, in bytes.
-const MAX_MARKER_BYTES: usize = 4096;
-/// Largest number of family tokens a census accepts, matching the supervisor's family bound.
-const MAX_TOKENS: usize = crate::constants::MAX_CHILDREN + 16;
-/// Rounds the descendant walk and the SIGSTOP freeze may take before the census is unproven.
-const MAX_ROUNDS: usize = 32;
-/// SIGKILL passes over the family before survivors make the census unconfirmed.
-const MAX_PASSES: usize = 20;
-/// Pause between kill passes.
-const PASS_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+use crate::constants::{
+    RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES, RETIRE_MAX_ROUNDS, RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE,
+};
 
 /// One process pinned by its PID and `/proc` stat start time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -141,7 +134,11 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
     if hide_report().is_err() || signal != libc::SIGKILL {
         return 64;
     }
-    if marker.is_empty() || marker.len() > MAX_MARKER_BYTES || marker.contains('\0') || tokens.len() > MAX_TOKENS {
+    if marker.is_empty()
+        || marker.len() > RETIRE_MAX_MARKER_BYTES
+        || marker.contains('\0')
+        || tokens.len() > RETIRE_MAX_TOKENS
+    {
         return 64;
     }
     let mut known: BTreeSet<Token> = BTreeSet::new();
@@ -157,7 +154,7 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
 
     // SIGSTOP the family until the census stops growing, so no member can fork between the walk and the kill.
     let mut converged = false;
-    for _ in 0..MAX_ROUNDS {
+    for _ in 0..RETIRE_MAX_ROUNDS {
         let family = match find_family(&known, marker.as_bytes(), self_pid) {
             Ok(family) => family,
             Err(()) => {
@@ -201,7 +198,7 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
     let mut found = false;
     let mut alive: Vec<Token> = Vec::new();
     let mut converged = false;
-    for _ in 0..MAX_PASSES {
+    for _ in 0..RETIRE_MAX_PASSES {
         let family = match find_family(&known, marker.as_bytes(), self_pid) {
             Ok(family) => family,
             Err(()) => {
@@ -252,7 +249,7 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
             converged = true;
             break;
         }
-        std::thread::sleep(PASS_PAUSE);
+        std::thread::sleep(RETIRE_PASS_PAUSE);
     }
     // Loop exhaustion without a confirming pass certifies nothing, even when the last pass found
     // nothing alive: report it unconfirmed instead of claiming complete retirement.
@@ -369,7 +366,7 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
             });
         }
     }
-    for _ in 0..MAX_ROUNDS {
+    for _ in 0..RETIRE_MAX_ROUNDS {
         let mut added = false;
         for entry in std::fs::read_dir("/proc").map_err(|_| ())? {
             let Ok(entry) = entry else { continue };
@@ -408,30 +405,4 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[expect(
-        clippy::panic,
-        reason = "A failed unit assertion must terminate the test immediately"
-    )]
-    fn tokens_and_stats_are_validated() {
-        assert!(Token::parse("12:34").is_some());
-        assert!(Token::parse("1:34").is_none());
-        assert!(Token::parse("12:0").is_none());
-        assert!(Token::parse("12").is_none());
-        assert!(Token::parse("a:b").is_none());
-        let Ok(stat) = parse_stat(b"12 (sh) S 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 99 0 0") else {
-            panic!("valid stat was refused");
-        };
-        assert_eq!((stat.state, stat.parent, stat.start_time), (b'S', 7, 99));
-        assert!(matches!(
-            parse_stat(b"12 (sh) Z 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 99 0 0"),
-            Ok(stat) if !live(&stat)
-        ));
-        assert!(parse_stat(b"12 (sh) S 7").is_err());
-        assert!(parse_stat(b"no boundary").is_err());
-        assert!(parse_stat(b"12 (sh) S 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0").is_err());
-    }
-}
+mod tests;
