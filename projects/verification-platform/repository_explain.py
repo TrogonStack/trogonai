@@ -71,6 +71,27 @@ def explain(repo: Project, only: str | None, submission: bool) -> dict:
     }
 
 
+def markdown(report: dict) -> str:
+    require(report["stage"] == "checked" and report["checks"], "Expected a successful full check")
+    lines = [
+        "## Verification checks passed",
+        "",
+        f"Commit `{report['commit']}`",
+        "",
+        "| Check | Method | Results | Controls | Evidence digest |",
+        "| --- | --- | ---: | ---: | --- |",
+    ]
+    # Use only validated identifiers and counts. Project prose and producer output stay private.
+    for check in report["checks"]:
+        lines.append(
+            f"| `{check['id']}` | {check['method']} | {len(check['inventory'])} | "
+            f"{len(check['controls'])} | `{check['digest']}` |"
+        )
+    lines.extend(["", "Run `trogon verify check --json` on this commit to compare the evidence digests."])
+    lines.append("Publication and deployment require separate review.")
+    return "\n".join(lines)
+
+
 def show(report: dict):
     print("Report from", report["source"])
     print("Tree", report["tree"])
