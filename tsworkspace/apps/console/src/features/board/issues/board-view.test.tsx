@@ -11,6 +11,7 @@ function client(overrides: FakeClient = {}, issues = [issue(1n, 'Fix login'), is
   return {
     getBoard: vi.fn(async () => create(board.BoardSchema, { id: 'brd', channels: [] })),
     getBoardWorkflow: vi.fn(async () => workflow()),
+    getBoard: vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main' })),
     listIssueViews: vi.fn(async () => create(board.IssueViewsSchema, {})),
     getRepositoryBoard: vi.fn(async () => repositoryBoard(issues)),
     searchIssues: vi.fn(async () => create(board.IssuePageSchema, { issues })),
