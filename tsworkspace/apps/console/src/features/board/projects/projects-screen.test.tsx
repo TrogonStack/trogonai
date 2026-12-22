@@ -132,7 +132,7 @@ describe('Projects', () => {
       outcome: 'No missed invoices',
       startDate: '2026-01-01',
     });
-    expect(request.projectId).toMatch(/^bpr-[0-9a-f]{26}$/);
+    expect(request.projectId).toMatch(/^bpr_[0-7][0-9a-hjkmnp-tv-z]{25}$/);
     expect(request.targetDate).toBeUndefined();
   });
 

@@ -1,6 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import type { board } from '@trogonai/proto';
 
+import { newUlid } from '../ids';
+
 export const healthLabels = { on_track: 'On track', at_risk: 'At risk', off_track: 'Off track' } as const;
 export const lifecycleLabels = { active: 'Active', completed: 'Completed', archived: 'Archived' } as const;
 
@@ -20,7 +22,7 @@ export function newIdentifier(): string {
 }
 
 export function newProjectId(): string {
-  return `bpr-${newIdentifier()}`;
+  return `bpr_${newUlid()}`;
 }
 
 export function today(): string {

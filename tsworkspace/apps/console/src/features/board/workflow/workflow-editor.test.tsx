@@ -91,7 +91,7 @@ describe('Workflow editor', () => {
       position: 3,
       makeDefault: true,
     });
-    expect(request(createStep).stepId).toMatch(/^wfs-[0-9a-f]{32}$/);
+    expect(request(createStep).stepId).toMatch(/^wfs_[0-7][0-9a-hjkmnp-tv-z]{25}$/);
     expect(within(form).getByLabelText('Step name')).toHaveValue('');
   });
 

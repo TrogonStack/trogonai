@@ -1,6 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { board } from '@trogonai/proto';
 
+import { newUlid } from '../ids';
+
 export const baseStatusLabels: Record<number, string> = {
   [board.IssueStatus.BACKLOG]: 'Backlog',
   [board.IssueStatus.TODO]: 'Todo',
@@ -26,7 +28,7 @@ export function retiredSteps(steps: readonly board.BoardWorkflowStep[]) {
 }
 
 export function newStepId(): string {
-  return `wfs-${crypto.randomUUID().replaceAll('-', '')}`;
+  return `wfs_${newUlid()}`;
 }
 
 // Mirrors Board's retire rule: a step that holds issues or rule references, is its base status's default,
