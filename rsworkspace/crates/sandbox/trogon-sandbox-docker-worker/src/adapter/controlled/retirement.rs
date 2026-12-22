@@ -137,6 +137,12 @@ impl DockerWorkerProvider {
                 SignalScan::Signaled { survivors } if survivors.is_empty() => {}
                 _ => return DestroyedCustody::Intact,
             }
+            // The collector may still be draining buffered family frames from the dead supervisor's
+            // stream: take the final snapshot only once the stream has ended, so a member reported in
+            // those last frames is never missed. An incomplete stream keeps the cancellation pending.
+            if !self.wait_collector_finished(execution_id, &owner.lease_id).await {
+                return DestroyedCustody::Intact;
+            }
             let (latest, capped) = controller.family_report();
             if capped {
                 return DestroyedCustody::Intact;
@@ -171,6 +177,32 @@ impl DockerWorkerProvider {
             return self.settle_destroyed_custody(stored, execution_id, &container_id).await;
         }
         DestroyedCustody::Intact
+    }
+
+    /// Waits until the launch's collector has finished consuming the supervisor stream, so the family report
+    /// it feeds the controller is final. An execution that never finishes draining is not proven.
+    async fn wait_collector_finished(&self, execution_id: &ExecutionId, lease_id: &LeaseId) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            {
+                let executions = self.executions.lock().await;
+                match executions.get(execution_id) {
+                    Some(ExecutionState::Completed { lease_id: owner, .. }) if owner == lease_id => return true,
+                    Some(ExecutionState::Running {
+                        lease_id: owner, task, ..
+                    }) if owner == lease_id => {
+                        if task.as_ref().is_some_and(|task| task.is_finished()) {
+                            return true;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Writes the canceled settlement for a launch whose family was proven absent. A concurrent custody change

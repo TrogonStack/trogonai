@@ -56,17 +56,6 @@ impl DockerWorkerProvider {
         let Some(scope) = scope.filter(|scope| scope.matches(subject, payload)) else {
             return denied(CommandReadinessDeniedReason::InvalidRequest);
         };
-        // The fence the worker's own dispatch admission recorded: only the exact live assignment may be probed.
-        if global_verifier()
-            .recheck_command_readiness_scope(scope, SystemTime::now())
-            .is_err()
-        {
-            return denied(if scope.scope().tenant != *binding.tenant() {
-                CommandReadinessDeniedReason::ForeignBinding
-            } else {
-                CommandReadinessDeniedReason::UnknownBinding
-            });
-        }
         // The payload must name the same tenant, attempt and epoch the signed envelope did, so a payload
         // older than the header can never answer for the assignment the fence has superseded.
         let signed = scope.scope();
@@ -75,6 +64,13 @@ impl DockerWorkerProvider {
             || signed.epoch != Some(binding.target().epoch)
         {
             return denied(CommandReadinessDeniedReason::InvalidBinding);
+        }
+        // The fence the worker's own dispatch admission recorded: only the exact live assignment may be probed.
+        if global_verifier()
+            .recheck_command_readiness_scope(scope, SystemTime::now())
+            .is_err()
+        {
+            return denied(CommandReadinessDeniedReason::UnknownBinding);
         }
         let held = self.active.lock().await.get(binding.lease_id().as_str()).cloned();
         let Some(held) = held else {
