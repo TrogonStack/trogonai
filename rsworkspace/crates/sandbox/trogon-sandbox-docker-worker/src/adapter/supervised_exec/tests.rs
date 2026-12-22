@@ -24,6 +24,8 @@ enum Tail {
     EndsWithoutAbsence,
     /// A single family report names more members than the worker can pin.
     OversizedFamily,
+    /// The transport itself fails: the connection is reset mid-read after a family report.
+    TransportError,
 }
 
 struct Api {
@@ -115,6 +117,12 @@ async fn control(stream: &mut TcpStream) -> anyhow::Result<CommandWire> {
         );
         bytes.push(byte);
     }
+}
+
+/// Abruptly resets the connection — a zero linger sends RST on close — so the reader fails with a
+/// transport error instead of seeing the stream end.
+fn reset(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_zero_linger()
 }
 
 fn absence(id: &ExecutionId) -> EventWire {
@@ -214,6 +222,35 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
         ],
     )
     .await?;
+    if matches!(tail, Tail::TransportError) {
+        // A family report and an answered signal prove the collector is reading, then the transport
+        // fails mid-read: the collector's read errors instead of reaching the stream's end, so nothing
+        // may record a clean, frame-aligned end.
+        events(
+            stream,
+            &[EventWire::Family {
+                execution_id: id.clone(),
+                members: vec![Identity {
+                    pid: 44,
+                    start_time: 103,
+                }],
+            }],
+        )
+        .await?;
+        let (request_id, signal) = signal_request(stream, &id).await?;
+        events(
+            stream,
+            &[EventWire::SignalResult {
+                execution_id: id.clone(),
+                request_id,
+                signal,
+                delivered: Delivery::Delivered,
+            }],
+        )
+        .await?;
+        reset(stream)?;
+        return Ok(());
+    }
     if matches!(tail, Tail::OversizedFamily) {
         // A full report at the pinning bound, then a growth report naming new members: the pins must stop
         // at the bound so the sealed census's argument list stays within its limit, and the family is
@@ -497,6 +534,20 @@ async fn an_oversized_family_report_pins_only_up_to_the_bound() -> anyhow::Resul
         family.len() == MAX_FAMILY_MEMBERS,
         "the pins ({}) must stop at the bound {MAX_FAMILY_MEMBERS}",
         family.len()
+    );
+    Ok(())
+}
+
+/// A transport failure of the supervisor stream itself — the connection resets mid-read after a family
+/// report — must not record a clean end: the family report it fed the controller is incomplete, so a
+/// destroyed-custody takeover cannot settle on it.
+#[tokio::test]
+async fn a_transport_error_does_not_record_a_clean_stream_end() -> anyhow::Result<()> {
+    let (output, _, controller) = case(Tail::TransportError).await?;
+    ensure!(output.is_err(), "a reset supervisor stream earned completed output");
+    ensure!(
+        !controller.stream_ended_cleanly(),
+        "a reset supervisor stream recorded a clean end, so its family report would look final"
     );
     Ok(())
 }
