@@ -84,7 +84,6 @@ impl DockerWorkerProvider {
             .get(owner.lease_id.as_str())
             .and_then(|held| held.runtime_mount.clone());
         let Some(mount) = mount else {
-            eprintln!("takeover: no runtime mount");
             return DestroyedCustody::Intact;
         };
         // The supervisor must be affirmatively gone: an alive, unreadable or unproven helper keeps the
@@ -94,10 +93,7 @@ impl DockerWorkerProvider {
             .await
         {
             PinnedIdentity::Gone => {}
-            PinnedIdentity::Alive | PinnedIdentity::Unknown => {
-                eprintln!("takeover: helper probe not gone");
-                return DestroyedCustody::Intact;
-            }
+            PinnedIdentity::Alive | PinnedIdentity::Unknown => return DestroyedCustody::Intact,
         }
         let (reported, capped) = controller.family_report();
         // Only an artifact that affirmed family reporting, with every report within the pinning bound, can
@@ -111,7 +107,6 @@ impl DockerWorkerProvider {
             .seed_destroyed_family(execution_id, &owner.lease_id, native, &reported)
             .await
         {
-            eprintln!("takeover: seed failed");
             return DestroyedCustody::Intact;
         }
         // The command must be affirmatively alive: its live subtree is part of the census. When it is not —
@@ -121,10 +116,8 @@ impl DockerWorkerProvider {
             .pinned_identity(&container_id, &mount, native.root_pid, native.root_start_time)
             .await
             == PinnedIdentity::Alive;
-        eprintln!("takeover: rooted={rooted} provable={provable}");
         // The report can keep arriving while the census runs: a new adopted member or an overflow observed
         // during the scan makes this pass stale, so the pins are re-read and the census repeated.
-        let mut unprovable = false;
         for _ in 0..3 {
             let tokens = {
                 let executions = self.executions.lock().await;
@@ -136,7 +129,9 @@ impl DockerWorkerProvider {
                 }
                 state.family().to_vec()
             };
-            match self
+            // The scan's answer carries whether the family it retired is provable: the gate below
+            // reads this iteration's census, so a clean re-scan after an unprovable one can settle.
+            let unprovable = match self
                 .sealed_retirement_scan(&container_id, &mount, execution_id, native.root_start_time, &tokens)
                 .await
             {
@@ -151,6 +146,7 @@ impl DockerWorkerProvider {
                     if rooted && provable {
                         controller.mark_family_retired();
                     }
+                    false
                 }
                 // The visible family was retired, but a process the launch could have created hides
                 // its environment: absence cannot be proven, so the settlement stays pending — a
@@ -159,10 +155,10 @@ impl DockerWorkerProvider {
                     if rooted && provable {
                         controller.mark_family_retired();
                     }
-                    unprovable = true;
+                    true
                 }
                 _ => return DestroyedCustody::Intact,
-            }
+            };
             // The collector may still be draining buffered family frames from the dead supervisor's
             // stream: take the final snapshot only once the stream has ended, so a member reported in
             // those last frames is never missed. An incomplete stream keeps the cancellation pending.
@@ -170,7 +166,6 @@ impl DockerWorkerProvider {
                 .wait_collector_finished(execution_id, &owner.lease_id, controller)
                 .await
             {
-                eprintln!("takeover: collector drain unproven");
                 return DestroyedCustody::Intact;
             }
             let (latest, capped) = controller.family_report();

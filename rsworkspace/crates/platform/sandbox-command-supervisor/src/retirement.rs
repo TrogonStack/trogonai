@@ -167,10 +167,7 @@ pub(crate) fn retire_family(signal: i32, marker: &str, root_start: u64, tokens: 
     let mut unprovable = false;
     for _ in 0..RETIRE_MAX_ROUNDS {
         let family = match find_family(&known, marker.as_bytes(), self_pid, root_start) {
-            Ok((family, hidden)) => {
-                unprovable |= hidden;
-                family
-            }
+            Ok((family, _hidden)) => family,
             Err(()) => {
                 resume(&stopped);
                 return finish(3, &[]);
@@ -190,10 +187,7 @@ pub(crate) fn retire_family(signal: i32, marker: &str, root_start: u64, tokens: 
             }
         }
         let next = match find_family(&known, marker.as_bytes(), self_pid, root_start) {
-            Ok((family, hidden)) => {
-                unprovable |= hidden;
-                family
-            }
+            Ok((family, _hidden)) => family,
             Err(()) => {
                 resume(&stopped);
                 return finish(3, &[]);
@@ -218,7 +212,10 @@ pub(crate) fn retire_family(signal: i32, marker: &str, root_start: u64, tokens: 
     for _ in 0..RETIRE_MAX_PASSES {
         let family = match find_family(&known, marker.as_bytes(), self_pid, root_start) {
             Ok((family, hidden)) => {
-                unprovable |= hidden;
+                // The flag reflects the final walk: a hidden process that ended before the last
+                // pass does not keep the census's answer unprovable, and one that appears in it
+                // does. The freeze rounds' views are superseded by this pass.
+                unprovable = hidden;
                 family
             }
             Err(()) => {
