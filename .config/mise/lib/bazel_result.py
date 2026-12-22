@@ -97,6 +97,15 @@ def parse_report_id(value):
     return run_number, attempt, run_id
 
 
+class ApiError(ValueError):
+    """`gh api` exited non-zero; keeps its stderr to tell a missing resource
+    from a transient API or network failure."""
+
+    def __init__(self, detail):
+        super().__init__('GitHub API request failed')
+        self.detail = detail
+
+
 class GitHub:
     def __init__(self):
         self.repo = os.environ['GITHUB_REPOSITORY'].lower()
@@ -112,7 +121,9 @@ class GitHub:
         environment = {key: os.environ[key] for key in ('PATH', 'HOME', 'SYSTEMROOT', 'GH_TOKEN') if key in os.environ}
         result = subprocess.run(command, input=None if body is None else json.dumps(body).encode(),
                                 env=environment, capture_output=True, timeout=120)
-        require(result.returncode == 0 and len(result.stdout) <= limit)
+        if result.returncode != 0:
+            raise ApiError(result.stderr.decode('utf-8', 'replace'))
+        require(len(result.stdout) <= limit)
         return unique_json(result.stdout)
 
     def pages(self, endpoint, field):
@@ -364,8 +375,12 @@ def scoped_reports(github, binding, found):
     for report in found:
         try:
             run = github.request(f'/actions/runs/{report["run_id"]}/attempts/{report["attempt"]}')
-        except ValueError:
-            continue
+        except ApiError as error:
+            # Only a report whose run no longer exists is out of scope; any
+            # other API or network failure must refuse instead of dropping it.
+            if re.search(r'HTTP 404|Not Found', error.detail):
+                continue
+            raise
         require(run['id'] == report['run_id'] and run['run_attempt'] == report['attempt']
                 and run['workflow_id'] == binding['workflow_id'])
         require(run['path'] == WORKFLOW and repository(run['repository']) == (github.repo_id, github.repo))
