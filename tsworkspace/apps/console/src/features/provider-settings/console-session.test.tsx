@@ -308,26 +308,33 @@ function openHosted(session: Response) {
   return request;
 }
 
-it('remembers a Board path on hosted sign-in and restores it once after sign-in', async () => {
-  window.history.replaceState(null, '', '/boards/brd-1/issues/ISS-1');
+it.each([
+  '/boards/brd-1/issues/ISS-1',
+  '/boards/brd-1/channels?view=tasks&thread=thr-2&message=m-2#comment',
+  '/boards/brd-1/issues/ISS-1#comment?detail',
+])('restores the hosted Board destination %s once after sign-in', async (path) => {
+  window.history.replaceState(null, '', path);
   openHosted(expired());
   fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
-  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe('/boards/brd-1/issues/ISS-1');
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(path);
   cleanup();
 
   window.history.replaceState(null, '', '/provider-settings');
   const replace = vi.fn();
   vi.stubGlobal('location', { ...window.location, replace });
   openHosted(auth());
-  await waitFor(() =>
-    expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/boards/brd-1/issues/ISS-1'),
-  );
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`https://localhost:8444${path}`));
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });
 
-it('does not restore a non-Board dashboard path in hosted mode', async () => {
+it.each([
+  '/keys/backends/new',
+  '//other.test/boards?view=tasks',
+  '/boards/../boards#comment',
+  '/boards/%2e%2e/boards?view=tasks',
+])('discards invalid hosted destinations such as %s', async (path) => {
   window.history.replaceState(null, '', '/provider-settings');
-  sessionStorage.setItem('trogonai.console.return-path', '/keys/backends/new');
+  sessionStorage.setItem('trogonai.console.return-path', path);
   const replace = vi.fn();
   vi.stubGlobal('location', { ...window.location, replace });
   openHosted(auth());
