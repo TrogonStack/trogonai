@@ -94,6 +94,7 @@ fn the_proof_fails_closed_when_a_live_process_cannot_be_read() -> TestResult {
 fn the_proof_handles_a_process_that_exits_during_enumeration() -> TestResult {
     let proc = proc_root()?;
     add_process(proc.path(), "4242", LIVE, None)?;
+    add_process(proc.path(), "4243", LIVE, Some(b"sleep\0"))?;
     let directory = temp_dir("trogon-marker-")?;
     let marker = directory.path().join("exec");
     let exiting = proc.path().join("4242");
