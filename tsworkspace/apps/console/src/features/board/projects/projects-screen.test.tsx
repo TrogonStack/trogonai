@@ -515,6 +515,27 @@ describe('Projects', () => {
     expect(screen.getByText('Billing', { selector: 'h2' })).toBeInTheDocument();
   });
 
+  it('links each issue to its page and names steps only for issues of this board', async () => {
+    const steps = [{ id: 'wfs_x', name: 'Investigating', baseStatus: board.IssueStatus.IN_PROGRESS }];
+    const members = [
+      member(1n, 'Fix billing', { issueId: 'iss_1', workflowStepId: 'wfs_x' }),
+      member(2n, 'Elsewhere', { boardId: 'brd-2', issueId: 'iss_2', workflowStepId: 'wfs_x' }),
+    ];
+    const client = fakes([project({ members })], {
+      getBoardWorkflow: vi.fn(async () => create(board.BoardWorkflowSchema, { steps })),
+    });
+    await renderScreen(client);
+    const issues = await screen.findByRole('region', { name: 'Linked issues' });
+    expect(await within(issues).findByText('Investigating')).toBeInTheDocument();
+    expect(within(issues).getByRole('link', { name: '#1 Fix billing' })).toHaveAttribute(
+      'href',
+      '/boards/brd-1/issues/iss_1',
+    );
+    const other = within(issues).getByRole('link', { name: '#2 Elsewhere' });
+    expect(other).toHaveAttribute('href', '/boards/brd-2/issues/iss_2');
+    expect(within(other.closest('li')!).getByText('Todo')).toBeInTheDocument();
+  });
+
   it('tells the operator to refresh when the project changed underneath them', async () => {
     const change = vi.fn().mockRejectedValue(new ConnectError('revision', Code.Aborted));
     await renderScreen(fakes([project()], { changeBoardProject: change }));

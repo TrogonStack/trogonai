@@ -77,7 +77,16 @@ export const statusLabels: Record<number, string> = {
   7: 'Duplicate',
 };
 
-export function memberStatus(member: board.ProjectMember, steps: readonly board.BoardWorkflowStep[]): string {
-  const step = member.workflowStepId ? steps.find((item) => item.id === member.workflowStepId) : undefined;
+// Step ids repeat across boards, so only a member of the board whose steps are loaded takes a step name; a
+// member from another board shows its base status.
+export function memberStatus(
+  member: board.ProjectMember,
+  boardId: string,
+  steps: readonly board.BoardWorkflowStep[],
+): string {
+  const step =
+    member.workflowStepId && member.boardId === boardId
+      ? steps.find((item) => item.id === member.workflowStepId)
+      : undefined;
   return step?.name ?? statusLabels[member.status] ?? 'Unknown';
 }

@@ -192,13 +192,13 @@ export function ProjectPanel({
             {project.members.map((member) => (
               <li key={`${member.boardId}/${member.issueId}`} className="flex flex-wrap items-center gap-3 text-[13px]">
                 <Link
-                  to="/boards/$boardId/issues"
-                  params={{ boardId: member.boardId }}
+                  to="/boards/$boardId/issues/$issueId"
+                  params={{ boardId: member.boardId, issueId: member.issueId }}
                   className="member-link text-primary-ink font-medium underline-offset-4 hover:underline"
                 >
                   {`#${member.number} ${member.title}`}
                 </Link>
-                <span>{memberStatus(member, steps)}</span>
+                <span>{memberStatus(member, boardId, steps)}</span>
                 <small className="text-muted-foreground">{member.boardId}</small>
                 {project.canEdit ? (
                   <Button
