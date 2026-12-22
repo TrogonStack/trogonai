@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "trogonai-console.fullname" . }}
+  labels:
+    {{- include "trogonai-console.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "trogonai-console.selectorLabels" . | nindent 4 }}
+  ports:
+    # Only the auth proxy is reachable from outside the pod.
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP

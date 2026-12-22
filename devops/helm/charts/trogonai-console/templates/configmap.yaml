@@ -1,0 +1,29 @@
+{{- include "trogonai-console.ports" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trogonai-console.fullname" . }}
+  labels:
+    {{- include "trogonai-console.labels" . | nindent 4 }}
+data:
+  VITE_PROVIDER_CONSOLE_ORIGIN: {{ include "trogonai-console.publicUrl" . | quote }}
+  TROGONAI_CONSOLE_LISTEN_PORT: {{ .Values.console.listenPort | quote }}
+  TROGONAI_PROVIDER_RELAY_PORT: {{ .Values.relay.port | quote }}
+  TROGONAI_PROVIDER_TLS_CERT_FILE: /var/run/console/tls/tls.crt
+  TROGONAI_PROVIDER_TLS_KEY_FILE: /var/run/console/tls/tls.key
+  {{- with .Values.console.board.upstreamUrl }}
+  TROGONAI_BOARD_UPSTREAM_URL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.console.board.terminalUpstreamUrl }}
+  TROGONAI_BOARD_TERMINAL_UPSTREAM_URL: {{ . | quote }}
+  {{- end }}
+  NATS_URL: {{ required "relay.nats.url is required" .Values.relay.nats.url | quote }}
+  {{- if eq (include "trogonai-console.natsIdentity" .) "credentials" }}
+  NATS_CREDS: /var/run/console/nats/credentials.creds
+  {{- else }}
+  {{- $tls := trimSuffix "/" .Values.natsTLS.mountPath }}
+  NATS_CERT: {{ printf "%s/tls.crt" $tls | quote }}
+  NATS_KEY: {{ printf "%s/tls.key" $tls | quote }}
+  NATS_CA: {{ printf "%s/ca.crt" $tls | quote }}
+  {{- end }}
+  RUST_LOG: {{ .Values.relay.logFilter | quote }}

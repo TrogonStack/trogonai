@@ -73,23 +73,50 @@ function uint(value: unknown, min = 0, max = 0xffffffff): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
-export function isActorReply(data: unknown): boolean {
-  if (!isRecord(data)) return false;
-  if (data.status === "idle") return Object.keys(data).length === 1;
-  const id = (v: unknown) => typeof v === "string" && v.length > 0 && !v.includes("\0");
-  const payload = (v: unknown) => isRecord(v) && isObjectValue(v) && id(v.data);
-  return [data.name, data.key, data.invocationId, data.method].every(id) &&
+function actorId(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0 && !v.includes("\0");
+}
+
+function actorFields(data: Record<string, unknown>): data is Record<string, unknown> & { sequence: number } {
+  const { child, waitId } = data;
+  return [data.invocationId, data.method].every(actorId) &&
     typeof data.status === "string" && ["queued", "running", "suspended", "succeeded", "failed", "cancelled"].includes(data.status) &&
     uint(data.sequence, 1) && uint(data.maxAttempts, 1, 100) &&
     uint(data.attempt, data.status === "running" ? 1 : 0, data.maxAttempts) &&
-    uint(data.checkpointIndex) && payload(data.input) &&
+    uint(data.checkpointIndex) &&
+    (waitId === undefined || (data.status === "suspended" && actorId(waitId))) &&
+    (child === undefined || (data.status === "suspended" && waitId === undefined && isRecord(child) &&
+      Object.keys(child).length === 3 && [child.name, child.key, child.invocationId].every(actorId)));
+}
+
+const inspectionFields = new Set([
+  "invocationId", "method", "sequence", "status", "attempt", "maxAttempts", "checkpointIndex",
+  "waitId", "child", "pendingInstructions", "leaseExpirations",
+]);
+
+export function isActorReply(data: unknown): boolean {
+  if (!isRecord(data)) return false;
+  if (data.status === "idle") return Object.keys(data).length === 1;
+  if (!actorId(data.name) || !actorId(data.key)) return false;
+  if (data.status === "inspected") {
+    return Array.isArray(data.entries) && data.entries.length <= 100 &&
+      data.entries.every((entry, i, entries) => isRecord(entry) && actorFields(entry) &&
+        Object.keys(entry).every(key => inspectionFields.has(key)) &&
+        uint(entry.pendingInstructions, 0, 100) && uint(entry.leaseExpirations) &&
+        (i === 0 || entries[i - 1].sequence < entry.sequence)) &&
+      (data.nextSequence === undefined || (uint(data.nextSequence, 1) && data.nextSequence === data.entries.at(-1)?.sequence));
+  }
+  const payload = (v: unknown) => isRecord(v) && isObjectValue(v) && actorId(v.data);
+  return actorFields(data) && payload(data.input) &&
     (data.checkpointIndex === 0 ? data.progress === undefined : payload(data.progress)) &&
     (data.status === "succeeded" ? payload(data.result) : data.result === undefined) &&
-    (data.waitId === undefined || id(data.waitId)) &&
+    (data.instructions === undefined || (data.status === "running" && Array.isArray(data.instructions) && data.instructions.length <= 100 &&
+      data.instructions.every((item, i, items) => isRecord(item) && uint(item.sequence, 1) &&
+        (i === 0 || items[i - 1].sequence + 1 === item.sequence) && actorId(item.instructionId) && payload(item.instruction)))) &&
     (data.steering === undefined || payload(data.steering)) &&
     (data.resumeValue === undefined || payload(data.resumeValue)) &&
     (data.turnToken === undefined ? data.state === undefined :
-      data.status === "running" && id(data.turnToken) && (data.state === undefined || payload(data.state)));
+      data.status === "running" && actorId(data.turnToken) && (data.state === undefined || payload(data.state)));
 }
 
 function isObjectResponse(kind: string, data: Record<string, unknown>): boolean {
