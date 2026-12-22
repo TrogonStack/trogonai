@@ -129,3 +129,40 @@ async fn a_container_reports_how_long_it_has_been_idle() -> TestResult {
     assert_eq!(c.idle_for(), Duration::from_secs(90));
     Ok(())
 }
+
+#[test]
+fn a_full_pool_does_not_need_a_refill_until_a_claim_frees_a_slot() -> TestResult {
+    let d = digest("1")?;
+    let mut pool = WarmPool::new(WarmPoolConfig {
+        max_pool_size_per_digest: 1,
+        max_total_warm: 1,
+        ..WarmPoolConfig::default()
+    });
+    assert!(pool.needs_refill(&d));
+    pool.insert(container("c1", &d));
+    assert!(!pool.needs_refill(&d));
+    assert!(pool.take(&d).is_some());
+    assert!(pool.needs_refill(&d));
+    Ok(())
+}
+
+#[test]
+fn a_disabled_or_total_capped_pool_needs_no_refill() -> TestResult {
+    let d = digest("2")?;
+    let other = digest("3")?;
+    let disabled = WarmPool::new(WarmPoolConfig {
+        enabled: false,
+        ..WarmPoolConfig::default()
+    });
+    assert!(!disabled.needs_refill(&d));
+    let mut capped = WarmPool::new(WarmPoolConfig {
+        max_pool_size_per_digest: 2,
+        max_total_warm: 1,
+        ..WarmPoolConfig::default()
+    });
+    capped.insert(container("other", &other));
+    assert!(!capped.needs_refill(&d));
+    assert!(capped.take(&other).is_some());
+    assert!(capped.needs_refill(&d));
+    Ok(())
+}
