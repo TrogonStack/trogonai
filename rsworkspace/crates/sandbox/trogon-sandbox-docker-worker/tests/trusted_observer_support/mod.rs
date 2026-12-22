@@ -65,6 +65,7 @@ const pids = fs.readdirSync('/proc').filter((value) => /^\d+$/.test(value));
 if (pids.length > 4096) throw Error('native_process_census_exceeded');
 const members = [];
 let observerInit = null;
+const selfMount = fs.statSync('/proc/self/ns/mnt', {bigint:true});
 for (const pid of pids) {
   let environment;
   try {
@@ -77,12 +78,21 @@ for (const pid of pids) {
     const identity = readStat(pid);
     if (identity) members.push(identity);
   }
-  if (Number(pid) !== process.pid && environment.includes(`SANDBOX_TEST_OBSERVER_OWNER=${request.observerOwner}`)) {
-    const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
-    const tgid = /^Tgid:\s*(\d+)$/m.exec(status);
-    if (tgid && Number(tgid[1]) === Number(pid)) {
-      if (observerInit !== null) throw Error('native_observer_init_ambiguous');
-      observerInit = pid;
+  if (Number(pid) !== process.pid) {
+    let mount;
+    try {
+      mount = fs.statSync(`/proc/${pid}/ns/mnt`, {bigint:true});
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ESRCH') continue;
+      throw error;
+    }
+    if (mount.dev === selfMount.dev && mount.ino === selfMount.ino) {
+      const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      const tgid = /^Tgid:\s*(\d+)$/m.exec(status);
+      if (tgid && Number(tgid[1]) === Number(pid)) {
+        if (observerInit !== null) throw Error('native_observer_init_ambiguous');
+        observerInit = pid;
+      }
     }
   }
 }
@@ -97,12 +107,13 @@ const caps = capEff('/proc/self/status');
 const initCaps = capEff('/proc/1/status');
 if (observerInit === null) throw Error('native_observer_init_absent');
 const observerInitCaps = capEff(`/proc/${observerInit}/status`);
+const capLastCap = Number(fs.readFileSync('/proc/sys/kernel/cap_last_cap', 'utf8').trim());
 const root = records[0] && readKernel(records[0].pid);
 const child = records[1] && readKernel(records[1].pid);
 const rootChildLinked = Boolean(root && child && root.startTime === records[0].startTime && child.startTime === records[1].startTime && child.ppid === root.pid);
 process.stdout.write(JSON.stringify({
   native: { ready, records, members, tracked, starts },
-  proof: { observer: readStat(process.pid), init: readStat(1), uid: process.getuid(), ptrace: (caps & (1n << 19n)) !== 0n, probeCapEff: caps.toString(), observerInitCapEff: observerInitCaps.toString(), initCapEff: initCaps.toString(), rootChildLinked },
+  proof: { observer: readStat(process.pid), init: readStat(1), uid: process.getuid(), ptrace: (caps & (1n << 19n)) !== 0n, probeCapEff: caps.toString(), observerInitCapEff: observerInitCaps.toString(), initCapEff: initCaps.toString(), capLastCap, rootChildLinked },
 }));
 "#;
 pub const STREAM_LIMIT: usize = 1024 * 1024;
@@ -113,7 +124,6 @@ const OBSERVER_PIDS: i64 = 64;
 const OWNER: &str = "sandbox.trogon.live/owner";
 const LEASE: &str = "sandbox.trogon.live/lease-id";
 const OBSERVER_OWNER: &str = "sandbox.test.observer/owner";
-const OBSERVER_ENV: &str = "SANDBOX_TEST_OBSERVER_OWNER";
 
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
@@ -186,6 +196,7 @@ pub struct Proof {
     pub probe_cap_eff: String,
     pub observer_init_cap_eff: String,
     pub init_cap_eff: String,
+    pub cap_last_cap: u32,
     pub root_child_linked: bool,
 }
 
@@ -506,7 +517,6 @@ impl Observer {
                     user: Some("0".into()),
                     entrypoint: Some(vec!["node".into()]),
                     cmd: Some(vec!["-e".into(), "setInterval(()=>{},1000)".into()]),
-                    env: Some(vec![format!("{OBSERVER_ENV}={}", self.fixture_owner)]),
                     labels: Some(HashMap::from([
                         (OBSERVER_OWNER.into(), self.fixture_owner.clone()),
                         ("sandbox.test.observer/workload".into(), self.binding.container.clone()),
@@ -558,15 +568,9 @@ impl Observer {
             .as_ref()
             .and_then(|config| config.labels.as_ref())
             .ok_or(Refusal::ObserverChanged)?;
-        let expected_env = format!("{OBSERVER_ENV}={}", self.fixture_owner);
         if found.id.as_deref() != Some(container)
             || found.image.as_deref() != Some(&self.image)
             || found.state.as_ref().and_then(|state| state.running) != Some(true)
-            || !found
-                .config
-                .as_ref()
-                .and_then(|config| config.env.as_ref())
-                .is_some_and(|env| env.contains(&expected_env))
             || labels.get(OBSERVER_OWNER) != Some(&self.fixture_owner)
             || labels.get("sandbox.test.observer/workload") != Some(&self.binding.container)
             || labels.get("sandbox.test.observer/lease") != Some(&self.binding.lease)
@@ -644,7 +648,7 @@ impl Observer {
             };
         }
         self.executions.fetch_add(1, Ordering::AcqRel);
-        let input = serde_json::json!({"paths":request.paths,"marker":request.marker,"tracked":request.tracked,"observerOwner":self.fixture_owner});
+        let input = serde_json::json!({"paths":request.paths,"marker":request.marker,"tracked":request.tracked});
         let result = capture(
             &self.docker,
             container,
@@ -800,7 +804,9 @@ fn valid_output(envelope: &Envelope, marker: &str, retained_mask: u64) -> bool {
             .parse::<u64>()
             .ok()
             .zip(envelope.proof.observer_init_cap_eff.parse::<u64>().ok())
-            .is_some_and(|(probe, observer_init)| probe_capability_masks_hold(probe, observer_init))
+            .is_some_and(|(probe, observer_init)| {
+                probe_capability_masks_hold(probe, observer_init, envelope.proof.cap_last_cap)
+            })
         && envelope.proof.init_cap_eff.parse::<u64>().ok() == Some(retained_mask)
 }
 

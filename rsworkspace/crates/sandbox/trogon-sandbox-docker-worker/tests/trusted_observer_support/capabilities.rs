@@ -40,12 +40,14 @@ const STANDARD_DEFAULT_CAPABILITIES: [&str; 14] = [
     "AUDIT_WRITE",
 ];
 
-pub(super) const PRIVILEGED_EXEC_CAPABILITY_MASK: u64 = (1u64 << 41) - 1;
-
-/// The observer container init must hold no capabilities; the privileged probe exec must hold exactly every Linux
-/// capability bit (0..=40), so an unexpected extra or missing bit is refused.
-pub(super) fn probe_capability_masks_hold(probe: u64, observer_init: u64) -> bool {
-    probe == PRIVILEGED_EXEC_CAPABILITY_MASK && observer_init == 0
+/// The observer container init must hold no capabilities; the privileged probe exec must hold exactly every
+/// capability bit the kernel supports (0..=cap_last_cap), so an unexpected extra or missing bit is refused.
+pub(super) fn probe_capability_masks_hold(probe: u64, observer_init: u64, cap_last_cap: u32) -> bool {
+    if !(19..=40).contains(&cap_last_cap) {
+        return false;
+    }
+    let full = (1u64 << (cap_last_cap + 1)) - 1;
+    probe == full && observer_init == 0
 }
 
 /// Accepts both the Docker representation (`CapDrop: [ALL]`, `CapAdd: retained`) and Podman's normalization of it

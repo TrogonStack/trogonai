@@ -31,14 +31,12 @@ fn normalized_profile_rejects_missing_retained_add_and_extra_default() {
 
 #[test]
 fn probe_capability_masks_reject_unexpected_extra_and_missing_bits() {
-    assert!(probe_capability_masks_hold(PRIVILEGED_EXEC_CAPABILITY_MASK, 0));
-    assert!(!probe_capability_masks_hold(
-        PRIVILEGED_EXEC_CAPABILITY_MASK | (1u64 << 41),
-        0
-    ));
-    assert!(!probe_capability_masks_hold(
-        PRIVILEGED_EXEC_CAPABILITY_MASK & !(1u64 << 19),
-        0
-    ));
-    assert!(!probe_capability_masks_hold(PRIVILEGED_EXEC_CAPABILITY_MASK, 1));
+    let full = (1u64 << 41) - 1;
+    assert!(probe_capability_masks_hold(full, 0, 40));
+    assert!(!probe_capability_masks_hold(full | (1u64 << 41), 0, 40));
+    assert!(!probe_capability_masks_hold(full & !(1u64 << 19), 0, 40));
+    assert!(!probe_capability_masks_hold(full, 1, 40));
+    assert!(probe_capability_masks_hold((1u64 << 38) - 1, 0, 37));
+    assert!(!probe_capability_masks_hold((1u64 << 38) - 1, 0, 40));
+    assert!(!probe_capability_masks_hold(full, 0, 41));
 }
