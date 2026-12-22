@@ -891,6 +891,29 @@ async fn a_preparing_write_that_lands_after_its_error_is_still_ended() -> TestRe
     Ok(())
 }
 
+/// A preparing write whose reply is lost on the last custody attempt is still ended by the launcher that made it.
+#[tokio::test]
+async fn a_preparing_write_that_loses_its_reply_on_the_last_attempt_is_still_ended() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.store.script(
+        Op::Replace,
+        (0..MAX_CUSTODY_ATTEMPTS - 1)
+            .map(|_| Fault::Fail)
+            .chain(std::iter::once(Fault::LoseReply)),
+    );
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "lost its reply"), "{failed:?}");
+    assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+    assert!(says(&c.launch_failed().await?, "failed before its command started"));
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
 /// A second launcher that finds the preparing record of a launcher whose lost reply could not be ended leaves it alone.
 #[tokio::test]
 async fn a_second_launcher_leaves_a_preparing_record_it_found_alone() -> TestResult {
