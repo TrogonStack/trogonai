@@ -927,7 +927,8 @@ fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guar
     stream
         .set_nonblocking(false)
         .expect("accepted fixture streams use bounded blocking I/O");
-    stream.set_read_timeout(Some(idle)).expect("bounded idle reads");
+    let mut read_timeout = idle;
+    stream.set_read_timeout(Some(read_timeout)).expect("bounded idle reads");
     stream.set_write_timeout(Some(hang_guard)).expect("bounded writes");
     let mut header = Vec::new();
     let mut byte = [0_u8; 1];
@@ -945,12 +946,13 @@ fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guar
             }
             Ok(1) => {
                 if header.is_empty() {
+                    read_timeout = hang_guard;
                     stream
-                        .set_read_timeout(Some(hang_guard))
+                        .set_read_timeout(Some(read_timeout))
                         .expect("a started request gets the hang guard");
                 }
             }
-            other => panic!("fixture request headers: {other:?}"),
+            other => panic!("fixture request headers after {read_timeout:?}: {other:?}"),
         }
         header.push(byte[0]);
         assert!(header.len() < 64 * 1024, "bounded request headers");
@@ -1027,20 +1029,26 @@ fn a_request_that_started_that_never_finishes_ends_at_the_hang_guard() {
     });
     let idle = Duration::from_millis(50);
     let hang_guard = Duration::from_millis(300);
-    let started = Instant::now();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         read_request_with_deadlines(&mut accepted, idle, hang_guard)
     }));
-    let elapsed = started.elapsed();
     let _ = release_tx.send(());
     client.join().expect("the client holder finishes");
+    let panic = outcome.expect_err("a started request that never finishes must fail at the hang guard");
+    let panic = if let Some(message) = panic.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = panic.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else {
+        "a non-string panic payload".to_owned()
+    };
     assert!(
-        outcome.is_err(),
-        "a started request that never finishes must fail at the hang guard"
+        panic.contains("WouldBlock") || panic.contains("TimedOut"),
+        "the started request must fail on a read timeout, not EOF or another error: {panic}"
     );
     assert!(
-        elapsed >= Duration::from_millis(200),
-        "the request was dropped at the idle timeout instead of the hang guard: {elapsed:?}"
+        panic.contains(&format!("after {hang_guard:?}")),
+        "the started request used the idle timeout instead of the hang guard: {panic}"
     );
 }
 
