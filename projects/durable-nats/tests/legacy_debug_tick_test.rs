@@ -23,11 +23,8 @@ async fn corrupt_long_legacy_origin_tick_fails_without_disconnecting_or_writing(
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = {
-        let __nats_address = format!("nats://127.0.0.1:{port}");
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?;
+    let nc =
+        trogon_nats::test_support::connect_nats_when_ready!(format!("nats://127.0.0.1:{port}"))?;
     let js = async_nats::jetstream::new(nc.clone());
     let kv = durable_nats::stream::ensure_kv(&js).await?;
     let stream_name = format!("KV_{}", durable_nats::constants::KV_BUCKET);

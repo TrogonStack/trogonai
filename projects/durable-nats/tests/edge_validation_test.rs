@@ -42,12 +42,8 @@ async fn start_server() -> anyhow::Result<(Server, testcontainers::ContainerAsyn
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 
-    let nc = {
-        let __nats_address = &nats_url;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }
-    .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)
+        .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
     let js = async_nats::jetstream::new(nc.clone());
 
     durable_nats::stream::ensure_stream(&js, 1).await?;

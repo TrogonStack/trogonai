@@ -42,11 +42,7 @@ impl LiveBroker {
         .await?;
         let port = published_port(&container, 4222).await;
         let nats_url = format!("nats://127.0.0.1:{port}");
-        let nc = {
-            let __nats_address = &nats_url;
-            trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-            async_nats::connect(__nats_address).await
-        }?;
+        let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)?;
         let js = async_nats::jetstream::new(nc.clone());
         durable_nats::stream::ensure_stream(&js, 1).await?;
         let kv = durable_nats::stream::ensure_kv(&js).await?;

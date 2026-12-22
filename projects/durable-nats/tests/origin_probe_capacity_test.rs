@@ -25,11 +25,10 @@ async fn broker_for_capacity(
             address.starts_with("nats://127.0.0.1:") || address.starts_with("nats://[::1]:"),
             "origin capacity regression requires a literal-loopback broker"
         );
-        return Ok((None, {
-            let __nats_address = address;
-            trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-            async_nats::connect(__nats_address).await
-        }?));
+        return Ok((
+            None,
+            trogon_nats::test_support::connect_nats_when_ready!(address)?,
+        ));
     }
 
     let container = start_tied(|| {
@@ -47,11 +46,8 @@ async fn broker_for_capacity(
     })
     .await?;
     let port = published_port(&container, 4222).await;
-    let nc = {
-        let __nats_address = format!("nats://127.0.0.1:{port}");
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?;
+    let nc =
+        trogon_nats::test_support::connect_nats_when_ready!(format!("nats://127.0.0.1:{port}"))?;
     Ok((Some(container), nc))
 }
 

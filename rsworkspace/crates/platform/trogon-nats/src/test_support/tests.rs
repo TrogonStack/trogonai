@@ -106,6 +106,27 @@ fn default_jetstream_request_enables_failure_diagnostics() {
     assert!(FixtureDiagnostics::for_request(&request).is_some());
 }
 
+#[test]
+fn readiness_probe_uses_client_defaults_and_strips_url_metadata() {
+    assert_eq!(
+        nats_probe_address("nats://127.0.0.1"),
+        Some("127.0.0.1:4222".to_owned())
+    );
+    assert_eq!(
+        nats_probe_address("nats://user:secret@[::1]:4333/#local"),
+        Some("[::1]:4333".to_owned())
+    );
+    assert_eq!(
+        nats_probe_address("127.0.0.1:4334?name=fixture"),
+        Some("127.0.0.1:4334".to_owned())
+    );
+}
+
+#[test]
+fn readiness_probe_rejects_addresses_without_a_host() {
+    assert_eq!(nats_probe_address("nats:///4222"), None);
+}
+
 #[tokio::test]
 async fn a_config_file_server_reads_the_files_its_configuration_names() {
     let server = ConfigFileTestServer::start(

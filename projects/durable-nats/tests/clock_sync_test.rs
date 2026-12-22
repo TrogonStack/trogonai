@@ -57,11 +57,7 @@ async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, Strin
 async fn startup_probe_syncs_a_server_that_has_received_no_deliveries() -> anyhow::Result<()> {
     let _guard = test_lock().lock().await;
     let (_container, address) = broker().await?;
-    let nc = {
-        let __nats_address = address;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(address)?;
     let js = async_nats::jetstream::new(nc);
     let kv = durable_nats::stream::ensure_kv(&js).await?;
 
@@ -111,11 +107,9 @@ async fn a_recreated_stream_requires_a_new_deadline_sample() -> anyhow::Result<(
 
     let _guard = test_lock().lock().await;
     let (_container, address) = broker().await?;
-    let js = async_nats::jetstream::new({
-        let __nats_address = address;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?);
+    let js = async_nats::jetstream::new(trogon_nats::test_support::connect_nats_when_ready!(
+        address
+    )?);
     // Only replace a bucket owned by this test, including on a loopback broker.
     let config = async_nats::jetstream::kv::Config {
         bucket: format!("clock_test_{:016x}", rand::random::<u64>()),
@@ -174,11 +168,7 @@ async fn a_recreated_stream_requires_a_new_deadline_sample() -> anyhow::Result<(
 async fn a_clock_shared_by_both_transports_is_probed_by_one_loop() -> anyhow::Result<()> {
     let _guard = test_lock().lock().await;
     let (_container, address) = broker().await?;
-    let nc = {
-        let __nats_address = address;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(address)?;
     let js = async_nats::jetstream::new(nc);
     let kv = durable_nats::stream::ensure_kv(&js).await?;
 
@@ -194,11 +184,7 @@ async fn a_clock_shared_by_both_transports_is_probed_by_one_loop() -> anyhow::Re
 async fn startup_sweeps_purge_markers_left_by_earlier_probes() -> anyhow::Result<()> {
     let _guard = test_lock().lock().await;
     let (_container, address) = broker().await?;
-    let nc = {
-        let __nats_address = address;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(address)?;
     let js = async_nats::jetstream::new(nc);
     let kv = durable_nats::stream::ensure_kv(&js).await?;
 

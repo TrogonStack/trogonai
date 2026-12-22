@@ -223,9 +223,41 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
 /// right after [`published_port`] can be refused. Waiting for the server's `INFO` greeting proves the port reaches
 /// the server before the client opens its connection.
 pub async fn wait_until_nats_ready(address: impl AsRef<str>) {
-    let address = address.as_ref();
-    let host_port = address.strip_prefix("nats://").unwrap_or(address);
-    wait_until_greeted(host_port.trim_end_matches('/')).await;
+    let host_port =
+        nats_probe_address(address.as_ref()).unwrap_or_else(|| panic!("invalid NATS address for readiness probe"));
+    wait_until_greeted(&host_port).await;
+}
+
+/// Waits until a started NATS fixture's published port reaches the server, then connects with the caller's
+/// `async_nats` client.
+///
+/// This is a macro because `trogon-nats` and its callers can link different `async-nats` versions, so a client
+/// returned from this crate could not be used by them; the expansion uses the caller's `async_nats`.
+#[macro_export]
+macro_rules! connect_nats_when_ready {
+    ($address:expr) => {{
+        let __address = $address;
+        $crate::test_support::wait_until_nats_ready(&__address).await;
+        async_nats::connect(__address).await
+    }};
+}
+
+pub use crate::connect_nats_when_ready;
+
+/// Converts the address forms accepted by `async_nats` into a credential-free TCP endpoint for the greeting probe.
+fn nats_probe_address(address: &str) -> Option<String> {
+    let parsed = address.parse::<async_nats::ServerAddr>().ok()?;
+    let host = parsed.host();
+    if host.is_empty() {
+        return None;
+    }
+    let port = parsed.port();
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    Some(format!("{host}:{port}"))
 }
 
 /// The `host:port` the host reaches `container_port` of the container on.

@@ -118,12 +118,7 @@ async fn real_cron_schedule_fires_promise_on_debug_tick() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // 2. Connect and bootstrap the JetStream stream.
-    let nc = {
-        let __nats_address = &nats_url;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }
-    .expect("connect NATS");
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url).expect("connect NATS");
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1)
         .await

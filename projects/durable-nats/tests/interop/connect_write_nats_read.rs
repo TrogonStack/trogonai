@@ -44,12 +44,8 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 
-    let nc = {
-        let __nats_address = &nats_url;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }
-    .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&nats_url)
+        .map_err(|e| anyhow::anyhow!("connect: {e}"))?;
     let mut engine = start_engine(&nats_url).await?;
     let origin = format!("interop-{}", random_hex(4));
     let promise_id = format!("interop-1-{}", random_hex(6));
@@ -484,11 +480,7 @@ async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives
     .await?;
     let port = published_port(&container, 4222).await;
     let url = format!("nats://127.0.0.1:{port}");
-    let nc = {
-        let __nats_address = &url;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?;
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&url)?;
     let js = async_nats::jetstream::new(nc.clone());
     stream::ensure_stream(&js, 1).await?;
     let kv = stream::ensure_kv(&js).await?;

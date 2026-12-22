@@ -37,17 +37,13 @@ async fn servers_sharing_a_bucket_take_turns_sweeping_it() -> anyhow::Result<()>
         let port = published_port(&container, 4222).await;
         (Some(container), format!("nats://127.0.0.1:{port}"))
     };
-    let first = durable_nats::stream::ensure_kv(&async_nats::jetstream::new({
-        let __nats_address = &url;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?))
+    let first = durable_nats::stream::ensure_kv(&async_nats::jetstream::new(
+        trogon_nats::test_support::connect_nats_when_ready!(&url)?,
+    ))
     .await?;
-    let second = durable_nats::stream::ensure_kv(&async_nats::jetstream::new({
-        let __nats_address = &url;
-        trogon_nats::test_support::wait_until_nats_ready(&__nats_address).await;
-        async_nats::connect(__nats_address).await
-    }?))
+    let second = durable_nats::stream::ensure_kv(&async_nats::jetstream::new(
+        trogon_nats::test_support::connect_nats_when_ready!(&url)?,
+    ))
     .await?;
     let now = clock_ahead_by(0);
 
