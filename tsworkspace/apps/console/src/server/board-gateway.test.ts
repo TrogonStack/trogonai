@@ -214,6 +214,21 @@ describe('Board forwarding in trusted-proxy mode', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('rejects a cross-site or same-site fetch even when it names the Console origin', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    for (const site of ['cross-site', 'same-site', 'none']) {
+      expect((await call('POST', listMethod, { ...post, 'sec-fetch-site': site, authorization: jwt })).status).toBe(
+        403,
+      );
+    }
+    expect(calls).toHaveLength(0);
+    expect(
+      (await call('POST', listMethod, { ...post, 'sec-fetch-site': 'same-origin', authorization: jwt })).status,
+    ).toBe(200);
+    expect(calls).toHaveLength(1);
+  });
+
   it('rejects a malformed or repeated session tag', async () => {
     const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
     const call = await consoleFor('trusted-proxy', upstream);
@@ -320,6 +335,8 @@ describe('local Compose Console', () => {
     expect((await call('POST', path, { ...json, authorization: 'Bearer page.minted.token' }, '{}')).status).toBe(200);
     expect(calls[0].headers.authorization).toBe('Bearer dev-0123456789abcdef');
     expect((await call('POST', path, { ...json, origin: 'https://evil.example' }, '{}')).status).toBe(403);
+    expect((await call('POST', path, { ...json, 'sec-fetch-site': 'cross-site' }, '{}')).status).toBe(403);
+    expect((await call('POST', path, { ...json, 'sec-fetch-site': 'same-site' }, '{}')).status).toBe(403);
     expect(calls).toHaveLength(1);
   });
 

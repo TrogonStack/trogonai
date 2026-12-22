@@ -300,6 +300,24 @@ export function isBoardRequest(target: string) {
   return target === boardStatusPath || boardPaths.has(target);
 }
 
+// A Board call must come from the Console page itself: one Origin equal to the Console origin, one Host naming
+// the Console, and no Sec-Fetch-Site other than same-origin, so a cross-site page and a same-site page on
+// another origin are both refused. The Console server also checks the loopback peer and Host before a request
+// reaches the gateway; this guard repeats the Host check so it holds on its own.
+export function consolePageRequest(origin: string) {
+  const { host } = new URL(origin);
+  return (req: IncomingMessage) => {
+    const site = req.headersDistinct['sec-fetch-site'];
+    return (
+      req.headersDistinct.origin?.length === 1 &&
+      req.headers.origin === origin &&
+      req.headersDistinct.host?.length === 1 &&
+      req.headers.host === host &&
+      (site === undefined || (site.length === 1 && site[0] === 'same-origin'))
+    );
+  };
+}
+
 // The local Compose Console forwards with one static token from its own environment. The token never reaches
 // the page, and the Console only calls this after its own session check and for same-origin requests.
 export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
@@ -311,6 +329,6 @@ export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
     upstream: boardUpstream(env.TROGONAI_BOARD_UPSTREAM_URL),
     credentials: 'dev-token',
     devToken,
-    sameOrigin: (req) => req.headersDistinct.origin?.length === 1 && req.headers.origin === origin,
+    sameOrigin: consolePageRequest(origin),
   });
 }

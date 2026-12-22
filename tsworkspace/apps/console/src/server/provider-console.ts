@@ -3,7 +3,7 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 
 import { isDashboardPath } from '../lib/dashboard-path.ts';
-import { boardGateway, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
+import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
 import { composeAuthentication } from './compose-authentication.ts';
 import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
@@ -277,7 +277,7 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     : boardGateway({
         upstream: options.boardUpstream,
         credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
-        sameOrigin: (req) => req.headersDistinct.origin?.length === 1 && req.headers.origin === origin,
+        sameOrigin: consolePageRequest(origin),
       });
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
