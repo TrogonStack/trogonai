@@ -115,4 +115,4 @@ future implementation work.
 - [ADR#0115: Rex Terminal Server NATS Binding (Draft)](./0115-rex-nats-binding.md)
 - [ADR#0116: A Team owns membership and refers to Agents by identity (Draft)](./0116-team-membership-and-agent-identity.md)
 - [ADR#0117: The Board Browser UI Becomes a Console Feature Area and the Bundled Board Page Is Retired (Draft)](./0117-board-ui-is-a-console-feature-area.md)
-- [ADR#0118: A Device Session Is a Sandbox Lease, Driven by a Signed Verb and Watched over Core NATS (Draft)](./0118-device-sessions-as-sandbox-leases.md)
+- [ADR#0118: A Device Session Is a Sandbox Lease, Driven by a Signed Verb, with Live Viewing Gated on Measurement (Draft)](./0118-device-sessions-as-sandbox-leases.md)
