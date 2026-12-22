@@ -126,6 +126,28 @@ Both transports require `OBJECT_INVOKE_CAPABILITY`. See the
   and `leaseMs` is 30,000. Stopping a worker lets its lease expire.
   Use multiple workers for parallel keys.
 
+Child waits, ordered steering and inspection additionally require
+`OBJECT_COORDINATION_CAPABILITY` on every engine writer. See the
+[Pi refund example](../examples/pi/refund.md) for a complete turn.
+
+- `await ctx.callActor({ targetName, targetKey, childInvocationId, method, input })`
+  submits or recovers a child. `await ctx.waitForChild(child)` returns its
+  terminal record, including failure or cancellation. A pending child
+  suspends the current invocation. Repeat the same calls on re-entry.
+  A waiting record exposes `child` with `name`, `key` and `invocationId`.
+- `await actor.steer(id, instruction, { instructionId })` enqueues a durable
+  instruction once per ID. `ctx.steer(instruction, { instructionId })`
+  requires the current lease. Without the options argument, both use the
+  replaceable `ctx.steering` slot consumed at the next claim.
+- `await ctx.readSteering()` returns new `{ sequence, instructionId, instruction }`
+  items for this lease. The next checkpoint or successful completion commits
+  their acknowledgement. A lost lease can redeliver uncommitted items.
+  If an instruction races completion, `runOnce` returns `queued` and the
+  next claim continues the same attempt from its last checkpoint.
+- `await actor.inspect({ afterSequence, limit })` returns `name`, `key`,
+  `entries` and an optional `nextSequence`. Both options are optional.
+  See [inspect an actor queue](../../../docs/inspect-a-run.md#inspect-an-actor-queue).
+
 After building, run `node docs/samples/durable-actor.ts`.
 The [example](samples/durable-actor.ts) retries after publishing a checkpoint
 and applies the addition once.
