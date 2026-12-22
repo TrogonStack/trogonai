@@ -334,6 +334,9 @@ async fn openrouter_disconnect_finishes_on_retry_after_the_credential_store_fail
         assert_eq!(failed.status(), Code::SERVICE_UNAVAILABLE);
         assert_eq!(demo.destroyed(), destroyed);
         demo.break_vault(false);
+        let refused = demo.post("provider/connect", &cookie, "slot=default").await;
+        assert_eq!(refused.status(), Code::CONFLICT);
+        assert_eq!(demo.destroyed(), destroyed);
         let retried = demo.post("provider/disconnect", &cookie, &form(&status)).await;
         assert_eq!(retried.status(), Code::NO_CONTENT, "restart {restart}");
         assert_eq!(demo.destroyed(), destroyed + 1);
