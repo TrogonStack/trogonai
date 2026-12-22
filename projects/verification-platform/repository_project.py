@@ -103,7 +103,7 @@ def validate_project(project):
     )
 
 
-def initialize(root, project, profile, example, github=False):
+def initialize(root, project, profile, example, github=False, *, requirements=False):
     validate_project(project)
     config = root / CONFIG
     require(not config.exists(), "This checkout already has a verification configuration")
@@ -112,6 +112,10 @@ def initialize(root, project, profile, example, github=False):
     examples = [example] if isinstance(example, str) else example or []
     require(not examples or profile == "checks", "The example is for the checks profile")
     require(len(set(examples)) == len(examples), "Duplicate example. Select each method once")
+    require(
+        not requirements or profile == "checks" and "lean" in examples,
+        "Requirements starter needs the checks profile and a Lean example",
+    )
     inputs = {"version": 1, "project": project, "profile": profile}
     if profile == "checks":
         inputs["checks"] = []
@@ -147,6 +151,14 @@ def initialize(root, project, profile, example, github=False):
             for path, data in model.items():
                 require(root / path not in files, "Conflicting verification examples")
                 files[root / path] = data
+    if requirements:
+        spec = next(check for check in inputs["checks"] if check["method"] == "lean")
+        manifest = repository_starter.requirements(spec)
+        files[root / CONFIG.with_name("requirements.json")] = (json.dumps(manifest, indent=2) + "\n").encode()
+        next_step = (
+            "Commit your inputs, then run trogon verify requirements, "
+            "trogon verify plan and trogon verify check"
+        )
     files[config] = (json.dumps(inputs, indent=2) + "\n").encode()
     for path in files:
         require(
@@ -188,17 +200,21 @@ class Project:
         return self.state / self.commit
 
     @classmethod
-    def load(cls, root, state):
+    def load(cls, root, state, *, allow_empty_checks=False):
         head = git(root, "rev-parse", "HEAD").decode().strip()
         require(COMMIT.fullmatch(head), "Expected a SHA-1 Git commit")
         path = root / CONFIG
         require(path.is_file() and path.resolve() == path, "Run trogon verify init in this repository first")
         raw = read(path, 128 << 10)
         require(git(root, "show", f"{head}:{CONFIG}") == raw, "Commit the verification configuration first")
-        return cls.from_config(root, state, head, raw)
+        repo = cls.from_config(root, state, head, raw, allow_empty_checks=allow_empty_checks)
+        from repository_requirements import enforce_bindings
+
+        enforce_bindings(repo)
+        return repo
 
     @classmethod
-    def from_config(cls, root, state, head, raw):
+    def from_config(cls, root, state, head, raw, *, allow_empty_checks=False):
         require(len(raw) <= 128 << 10, "Invalid verification configuration size")
         inputs = json.loads(raw, object_pairs_hook=unique)
         require(
@@ -220,10 +236,12 @@ class Project:
             import repository_checks
 
             require(
-                isinstance(inputs["checks"], list) and 1 <= len(inputs["checks"]) <= 32,
+                isinstance(inputs["checks"], list)
+                and (0 if allow_empty_checks else 1) <= len(inputs["checks"]) <= 32,
                 "Define 1 to 32 checks in the repository configuration",
             )
-            repository_checks.validate(inputs["checks"])
+            if inputs["checks"]:
+                repository_checks.validate(inputs["checks"])
         from repository_dependencies import Graph
 
         checks = inputs.get("checks", [])
@@ -293,8 +311,10 @@ class Project:
 
     def collect(self, directory):
         import repository_checks
+        from repository_requirements import enforce_bindings
 
         self.clean()
+        enforce_bindings(self)
         with TemporaryDirectory(dir=self.state) as temp:
             root = Path(temp)
             self.snapshot(root)

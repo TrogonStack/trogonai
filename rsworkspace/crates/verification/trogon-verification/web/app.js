@@ -112,6 +112,12 @@ const counts = () => ({
 
 const repositoryRun = () =>
   events.some((event) => event.id === "repo-register" && event.event === "ProjectRegistered");
+const methodNames = new Map([
+  ["lean", "Lean"],
+  ["tlc", "TLC"],
+  ["hydro", "Hydro"],
+]);
+const methodLabel = (method) => methodNames.get(method) ?? method;
 
 function navigation() {
   const totals = counts();
@@ -142,13 +148,11 @@ function actions() {
 
 function metrics() {
   const total = counts();
+  const reusable = Object.values(view.proof.claims).filter((claim) => claim.reusable).length;
   const data = [
-    [
-      "claims",
-      "Claims",
-      total.claims,
-      Object.values(view.proof.claims).filter((c) => c.reusable).length + " reusable",
-    ],
+    repositoryRun()
+      ? ["claims", "Reusable claims", reusable, "of " + total.claims]
+      : ["claims", "Claims", total.claims, reusable + " reusable"],
     [
       "tasks",
       "Tasks",
@@ -172,7 +176,7 @@ function metrics() {
   return `<div class="metrics">${data
     .map(
       ([id, label, value, detail]) => `<a class="metric" href="#${id}">
-    <span>${icon(id)}${label}</span><div class="row"><b>${value}</b><em>${detail}</em></div></a>`,
+    <span>${icon(id)}${escape(label)}</span><div class="row"><b>${escape(value)}</b> <em>${escape(detail)}</em></div></a>`,
     )
     .join("")}</div>`;
 }
@@ -417,7 +421,7 @@ function repositoryView() {
   const message = held
     ? "Review the journal before using these results."
     : published
-      ? "All claims have published guarantees. Export the receipt with trogon verify release."
+      ? "Export with trogon verify release --output FILE. Check it with trogon verify confirm FILE."
       : "Use trogon verify status in this checkout to see the next decision. Passing a local check alone cannot publish a guarantee.";
   const details = fields([
     ["Repository project", name],
@@ -432,7 +436,7 @@ function repositoryView() {
       ${panel("Repository checks", rows(proofRows("claims")), link("evidence", "Inspect evidence"))}
       ${panel("Recent decisions", activity(events.slice(0, 7)), link("journal", "View journal"))}
     </div>
-    ${panel("Git revision", `<div class="body"><p>${message}</p>${details}</div>`, badge(held ? "blocked" : published ? "published" : "submitted"))}
+    ${panel("Git revision", `<div class="body"><p>${escape(message)}</p>${details}</div>`, badge(held ? "blocked" : published ? "published" : "submitted"))}
     </div>`
   );
 }
@@ -459,14 +463,17 @@ function rows(entries) {
   );
 }
 function proofRows(kind) {
+  const repository = kind === "claims" && repositoryRun();
   return Object.entries(view.proof[kind]).map(([id, row]) => {
-    if (kind === "claims")
+    if (kind === "claims") {
+      const method = repository && view.claims[id]?.requirements?.[0]?.method;
       return [
         id,
         view.claims[id]?.objective || id,
-        `${id} · revision ${row.revision}`,
+        [method && methodLabel(method), id, `revision ${row.revision}`].filter(Boolean).join(" · "),
         row.reusable ? "reusable" : row.status,
       ];
+    }
     if (kind === "tasks")
       return [id, row.obligation, `${id} · ${row.claim} · attempt ${row.generation}`, row.status];
     return [id, id, `${row.task} · ${row.slot} · round ${row.round}`, row.status];
@@ -682,7 +689,7 @@ function requirement(id) {
         (r) =>
           fields([
             ["Obligation", r.obligation],
-            ["Method", r.method],
+            ["Method", repositoryRun() ? methodLabel(r.method) : r.method],
             ["Task", r.task],
             ["Evidence", r.package],
           ]) +
@@ -781,7 +788,7 @@ function rowDetail(id) {
         ["Expires", r.expires_at && date(r.expires_at)],
         ["Deadline", r.deadline && date(r.deadline)],
         ["Decision", r.decision],
-        ["Publication", r.publication],
+        [repositoryRun() && r.reusable ? "Guarantee reference" : "Publication", r.publication],
         ["Reusable", r.reusable == null ? null : r.reusable ? "Yes" : "No"],
       ]) +
       list("Issues", r.issues) +

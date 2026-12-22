@@ -62,6 +62,9 @@ def impact(repo: Project, revision: str):
 
 
 def check(repo: Project, since: str | None, only: str | None = None):
+    from repository_requirements import enforce_bindings
+
+    enforce_bindings(repo)
     if since is None and only is None:
         # Only full runs can supply a baseline. The report is replaced after every check succeeds.
         directory = private(private(repo.state / "checks") / repo.commit)

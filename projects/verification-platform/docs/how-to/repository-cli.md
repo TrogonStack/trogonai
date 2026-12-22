@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-recheck-request https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/fix-verification-inspection-bootstrap https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -24,6 +24,8 @@ export TROGON="$PWD/projects/verification-platform/bin/trogon"
 ```
 
 Use this executable from the project you want to verify. The absolute path also works if your shell already has a command named `trogon`. Inside TrogonAI, `mise run --skip-tools trogon -- verify --help` uses the same CLI. To select another checkout without changing directories, put `--repo "$CHECKOUT"` immediately after `verify`.
+
+The read-only `preflight`, `requirements`, `plan` and `atlas-origin` commands use already installed tooling. Their bootstrap disables automatic mise installation and puts mise in offline mode. Install the pinned Python tool explicitly before using these inspections; build the native service when you need submission and review. A missing inspection tool remains unavailable and requires an explicit installation.
 
 Only run reviewed repositories. Proof files and Cargo builds can execute code. The CLI limits the environment passed to checks, but a local process can still access the workstation. Keep signing agents and protected material away from untrusted changes.
 
@@ -71,6 +73,27 @@ The starter records the expected statements alongside the theorem names in `.con
 Use the proposition that the pinned Lean version prints after the theorem name, including all hypotheses. Supply one single-line statement per theorem. The checker compares the rendered propositions as text and requires each theorem to be axiom-free. The first theorem must also have a matching negative control. A placeholder, an unrelated compilation error or a different statement fails verification. A change to Lean's rendering may require a reviewed update.
 
 Older configurations without `statements` still check names, axiom reports and the first theorem's negative control. Add the map to detect a weaker statement under the same name. This example describes a hand-written model. Use the [Scheduler source proof](../../../scheduler-proof/README.md) to check a property of the Rust implementation.
+
+### Keep the requirement behind a check
+
+When creating a fresh Lean checks project, add `--requirements` to generate
+version 3 Given/When/Then rules bound to the starter's exact pinned Lean
+statements:
+
+```sh
+"$TROGON" verify init --project orders --example lean --requirements
+```
+
+Review and commit `.config/trogon/requirements.json` with the generated check
+configuration and model before running `check`. The rules leave production
+implementation links empty and record that discovery as unknown. Other
+selected examples remain independent checks; the option generates bindings
+only for the known Lean rules. It requires a Lean example and the checks
+profile. Follow the [statement binding guide](bind-formal-statements.md) to
+inspect the requirements and remaining work.
+
+[Add a committed requirements manifest](trace-requirements.md) to an existing
+checks project and use `trogon verify requirements` to inspect its Given/When/Then rules, declared implementation references, assumptions and unanswered questions. This read-only view validates current retained evidence when present and never turns a passing model into an implementation guarantee.
 
 ### Inspect a retained result
 
@@ -239,7 +262,7 @@ For a publishable run, use the following first submission instead. Set `TRUST` t
 "$TROGON" verify status --json
 ```
 
-Open the printed URL, normally [the local dashboard](http://127.0.0.1:9152/). **Overview** shows the Git commit and claims. Select a claim to see the obligation and control. **Evidence** shows the pinned inputs. **Event journal** shows the decisions and their sequence. The dashboard refreshes automatically. Leave the operator checkout on this commit while the workflow runs.
+Open the printed URL, normally [the local dashboard](http://127.0.0.1:9152/). **Overview** shows the commit, each check's method and how many claims are reusable. Select a claim to inspect the obligation and control. For a published claim, compare **Guarantee reference** with the identifier from `verify confirm`. **Evidence** shows the pinned inputs. **Event journal** shows the decisions and their sequence. The dashboard refreshes automatically. Leave the operator checkout on this commit while the workflow runs.
 
 The CLI runs the checks on first submission. It stores the evidence, public inputs and file-backed JetStream data in the worktree's private Git directory. To find the session, run the following command from the checkout root.
 

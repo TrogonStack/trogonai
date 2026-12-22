@@ -13,12 +13,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dashboard
+import repository_atlas_origin
+import repository_atlas_native_origin
 import repository_explain
+import repository_gap_plan
 import repository_impact
 import repository_preflight
 import repository_receipt
 import repository_recheck
 import repository_reproduce
+import repository_requirements
 import repository_service as service
 from release import ROLES as SCHEDULER_ROLES
 from repository_project import (
@@ -68,6 +72,11 @@ def parse():
         help="Repeat to combine Lean (default), TLA+ and local Hydro checks with mutation controls",
     )
     init.add_argument(
+        "--requirements",
+        action="store_true",
+        help="Generate the known Lean model rules with exact requirement statement bindings",
+    )
+    init.add_argument(
         "--github",
         action="store_true",
         help="Add a read-only GitHub Actions check pinned to this tool revision",
@@ -88,6 +97,37 @@ def parse():
     explain.add_argument(
         "--submission", action="store_true", help="Read the submission's evidence for this commit"
     )
+    requirements = command(
+        "requirements", "Trace agreed behavior to source, checks, assumptions and unknowns without running checks"
+    )
+    requirements.add_argument("--only", metavar="ID", help="Show one declared requirement")
+    plan = command("plan", "Preview unresolved questions and engineering work without running checks")
+    plan.add_argument("--only", metavar="ID", help="Plan work for one declared requirement")
+    origin = command("atlas-origin", "Inspect an authenticated supported Atlas scenario origin without approval")
+    origin.add_argument("--design", type=Path, required=True, help="Retained supported Atlas design directory")
+    origin.add_argument("--issuer-digest", required=True, help="Independent issuer public-key DER SHA-256")
+    origin.add_argument("--requirement", required=True, help="Declared requirement ID")
+    origin.add_argument("--scenario", choices=repository_atlas_origin.SCENARIOS, required=True)
+    native = command("atlas-native-origin", "Inspect exact native Atlas Decision and scenario identities without approval")
+    native.add_argument("--inspector", type=Path, required=True, help="Explicit trusted native inspector executable")
+    native.add_argument("--bundle", type=Path, required=True, help="Retained native signed Atlas bundle")
+    native.add_argument("--issuer", type=Path, required=True, help="Issuer SPKI public PEM")
+    native.add_argument("--issuer-digest", required=True, help="Independent issuer public-key DER SHA-256")
+    native.add_argument("--requirement", required=True, help="Declared requirement ID")
+    native.add_argument("--model", required=True, help="Exact namespace/slug@positive-version")
+    native.add_argument("--decision", required=True, help="Exact native Decision namespace/slug@positive-version")
+    native.add_argument("--slice", required=True, dest="command_slice", help="Exact CommandSlice namespace/slug@positive-version")
+    native.add_argument("--scenario", required=True, help="Scenario ID local to the selected CommandSlice")
+    native.add_argument(
+        "--analyze", action="store_true",
+        help="Run bounded native model and scenario analysis with a feature-enabled inspector",
+    )
+    native.add_argument(
+        "--check-storage-keys", action="store_true",
+        help="Check exported entry keys with the native owner's canonical storage codec",
+    )
+    native.add_argument("--snapshot", type=Path, help="Owner GetSnapshotIdResponse for the supplied full view")
+    native.add_argument("--snapshot-manifests", type=Path, help="Owner-native manifests for every full snapshot entry")
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -127,7 +167,7 @@ def parse():
             internal = command(action, "Internal service process")
             internal.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
-    for field in ("repo", "trust", "signature", "merged", "output", "receipt", "request"):
+    for field in ("repo", "trust", "signature", "merged", "output", "receipt", "request", "design", "inspector", "bundle", "issuer"):
         if value := getattr(args, field, None):
             setattr(args, field, (args.cwd / value).absolute())
     if args.action == "check" and args.markdown and (args.only is not None or args.affected_since is not None):
@@ -295,7 +335,10 @@ def dispatch(args):
     root, state = locate(args.repo or args.cwd)
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
-        result = initialize(root, args.project or default, args.profile, args.example, args.github)
+        result = initialize(
+            root, args.project or default, args.profile, args.example, args.github,
+            requirements=args.requirements,
+        )
         for example in args.example:
             result["next"] += (
                 f"\nFor setup and a deliberate failure run trogon verify reproduce --example {example}"
@@ -303,6 +346,22 @@ def dispatch(args):
         return result
     if args.action == "explain":
         return repository_explain.explain(Project.load(root, state), args.only, args.submission)
+    if args.action == "requirements":
+        return repository_requirements.describe(Project.load(root, state, allow_empty_checks=True), args.only)
+    if args.action == "plan":
+        return repository_gap_plan.describe(Project.load(root, state, allow_empty_checks=True), args.only)
+    if args.action == "atlas-origin":
+        return repository_atlas_origin.describe(
+            Project.load(root, state, allow_empty_checks=True),
+            args.design, args.issuer_digest, args.requirement, args.scenario,
+        )
+    if args.action == "atlas-native-origin":
+        return repository_atlas_native_origin.describe(
+            Project.load(root, state, allow_empty_checks=True), args.inspector, args.bundle, args.issuer,
+            args.issuer_digest, args.requirement, args.model, args.decision, args.command_slice, args.scenario,
+            analyze=args.analyze, check_storage_keys=args.check_storage_keys,
+            snapshot=args.snapshot, snapshot_manifests=args.snapshot_manifests,
+        )
     if args.action == "graph":
         repo = Project.load(root, state)
         require(repo.profile == "checks", "The dependency graph requires the checks profile")
@@ -415,6 +474,18 @@ def show(result, machine):
         print("Receipt matches the live journal at head", result["head"])
         for name, publication in result["guarantees"].items():
             print("Published", name, publication)
+        return
+    if result.get("stage") == "atlas-origin":
+        repository_atlas_origin.show(result)
+        return
+    if result.get("stage") == "atlas-native-origin":
+        repository_atlas_native_origin.show(result)
+        return
+    if result.get("stage") == "requirements":
+        repository_requirements.show(result)
+        return
+    if result.get("stage") == "requirement-plan":
+        repository_gap_plan.show(result)
         return
     if result.get("stage") == "evidence":
         repository_explain.show(result)

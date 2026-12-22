@@ -4,6 +4,20 @@
 
 [Verify a GitHub repository](how-to/repository-cli.md) from its checkout. Set up checks, submit a commit, follow reviews and export a receipt.
 
+[Trace Given/When/Then requirements](how-to/trace-requirements.md) to committed source and retained evidence, or [review what the tooling must deliver](explanation/verification-delivery.md).
+
+[Record unanswered domain questions and reviewed answers](how-to/record-domain-decisions.md) with stable IDs linked to the affected requirements. These authoring records carry no approval authority.
+
+[Bind a requirement to a formal statement](how-to/bind-formal-statements.md) with an exact pinned Lean proposition and its hypotheses.
+
+[Plan the remaining verification work](how-to/plan-verification-work.md) with separate domain questions, engineering gaps and reusable check references. The preview executes and assigns nothing.
+
+[Inspect an authenticated Atlas scenario origin](how-to/inspect-atlas-origin.md) while retaining the separate approval and implementation-correspondence boundaries.
+
+[Inspect raw native Atlas manifests](how-to/inspect-native-atlas.md) with the pinned owner parser while retaining file order, repeated inputs and typed entity data. This offline inspection is unattested.
+
+[Inspect a trusted native Atlas origin](how-to/inspect-native-atlas-origin.md) to retain an exact native Decision and scenario beside a declared requirement, with an independently pinned issuer and checked entity-to-SnapshotEntry correspondence. Opt in to bounded native model analysis with `--analyze`; the report preserves findings and exact examined scenario subjects. Use `--check-storage-keys` to check exported keys with the owner's canonical codec while keeping full stored-snapshot identity separate. Paired `--snapshot` and `--snapshot-manifests` inputs can bind a supplied full catalog-entity view to the signed CURRENT root while leaving operational rows, etags, transport, durability and implementation correctness outside that match.
+
 ## Follow a change from Atlas to production
 
 [Run a signed Scheduler release](how-to/workflow.md) and [follow it on the dashboard](how-to/dashboard.md#start-a-signed-release). [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.
@@ -26,6 +40,8 @@
 | Atomic decision records, withdrawal race, delivery attempts and object retirement | [Project journal](reference/event-model/journal.md) |
 | Run the TLA+ guard model and interpret the control traces | [Transaction checks](reference/event-model/validation.md#jetstream-transaction-checks) |
 | Field origins, rejection tests, negative controls and operational limits | [System acceptance review](reference/event-model/validation.md) |
+
+[Inspect exact verification targets](reference/check-targets.md) to compare a requirement with the configured proposition, model control or scenario inventory.
 
 ## Use the existing checks
 

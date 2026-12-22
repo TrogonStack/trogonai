@@ -1,0 +1,42 @@
+[package]
+name = "trogon-native-atlas-inspector"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "2"
+
+[[bin]]
+name = "trogon-atlas-inspect"
+path = "src/main.rs"
+
+[features]
+default = []
+native-storage = ["dep:trogon-atlas-store", "dep:trogon-atlas-proto"]
+native-analysis = ["dep:trogon-atlas-server", "dep:trogon-atlas-store", "dep:trogon-atlas-proto"]
+
+[dependencies]
+hex = "=0.4.3"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
+sha2 = "=0.11.3"
+trogon-atlas-client = { git = "https://github.com/TrogonStack/atlas", rev = "1b65d3f694d4d68b4152a72921da60752d1e6aed" }
+
+trogon-atlas-core = { git = "https://github.com/TrogonStack/atlas", rev = "1b65d3f694d4d68b4152a72921da60752d1e6aed" }
+
+trogon-atlas-server = { git = "https://github.com/TrogonStack/atlas", rev = "1b65d3f694d4d68b4152a72921da60752d1e6aed", optional = true }
+trogon-atlas-store = { git = "https://github.com/TrogonStack/atlas", rev = "1b65d3f694d4d68b4152a72921da60752d1e6aed", optional = true }
+trogon-atlas-proto = { git = "https://github.com/TrogonStack/atlas", rev = "1b65d3f694d4d68b4152a72921da60752d1e6aed", optional = true }
+
+[dev-dependencies]
+ed25519-dalek = { version = "=3.0.0", features = ["pem", "pkcs8"] }
+getrandom = "=0.4.4"
+anyhow = "=1.0.105"
+tempfile = "=3.27.0"
+
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+all = "deny"
