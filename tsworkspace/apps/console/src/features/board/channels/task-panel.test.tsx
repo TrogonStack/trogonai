@@ -1,6 +1,6 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -564,7 +564,97 @@ describe('task leases held in this tab', () => {
     expect(screen.getByRole('button', { name: /Allow once/ })).toBeDisabled();
   });
 
-  it('drops a status choice once the action is no longer available', async () => {
+  it.each(['access revoked', 'lease released', 'lease expired', 'epoch changed'])(
+    'keeps an unsent failure reason and blocks submission after %s',
+    async (change) => {
+      claimedHere();
+      const { push, tail } = pushes();
+      const access = { canManageLease: true };
+      let current = taskThread(held(), access);
+      const client = withThread(current, { tail, getThread: vi.fn(async () => current) });
+      renderInspector(client, open);
+      await click('Fail task');
+      await userEvent.type(screen.getByLabelText('Failure reason'), 'Build failed');
+      if (change === 'access revoked') current = taskThread(held());
+      if (change === 'lease released') current = taskThread({}, access);
+      if (change === 'lease expired')
+        current = taskThread(held({ lease: { holder: viewer, epoch: 7n, expiresAtMs: 1n } }), access);
+      if (change === 'epoch changed') {
+        claimedHere(8n);
+        current = taskThread(held({ lease: { holder: viewer, epoch: 8n, expiresAtMs: future() } }), access);
+      }
+      push();
+      expect(await screen.findByText(/This status change is unavailable/)).toBeVisible();
+      expect(screen.getByLabelText('Failure reason')).toHaveValue('Build failed');
+      expect(screen.getByRole('button', { name: 'Confirm failure' })).toBeDisabled();
+      await click('Dismiss');
+      expect(screen.queryByLabelText('Failure reason')).toBeNull();
+      expect(client.changeTask).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['access revoked', 'epoch changed'])('rejects a frozen retry after %s', async (change) => {
+    claimedHere();
+    const access = { canManageLease: true };
+    let current = taskThread(held(), access);
+    const changeTask = vi.fn(async () => {
+      if (change === 'access revoked') current = taskThread(held());
+      else {
+        claimedHere(8n);
+        current = taskThread(held({ lease: { holder: viewer, epoch: 8n, expiresAtMs: future() } }), access);
+      }
+      throw new Error('Lost acknowledgement');
+    });
+    renderInspector(withThread(current, { getThread: vi.fn(async () => current), changeTask }), open);
+    await click('Fail task');
+    await userEvent.type(screen.getByLabelText('Failure reason'), 'Build failed');
+    await click('Confirm failure');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Lost acknowledgement');
+    await screen.findByText(/This status change is unavailable/);
+    const retry = await screen.findByRole('button', { name: 'Retry failure' });
+    fireEvent.submit(screen.getByRole('form', { name: 'Confirm task status' }));
+    expect(changeTask).toHaveBeenCalledTimes(1);
+    expect(retry).toBeDisabled();
+    expect(screen.getByLabelText('Failure reason')).toHaveValue('Build failed');
+    await click('Dismiss');
+    expect(screen.queryByLabelText('Failure reason')).toBeNull();
+  });
+
+  it('keeps other status controls when the lease expires just before an immediate action', async () => {
+    claimedHere();
+    const client = withThread(taskThread(held(), { canComplete: true, canCancel: true }));
+    renderInspector(client, open);
+    const complete = await screen.findByRole('button', { name: 'Complete task' });
+    const expired = Date.now() + 700_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(expired);
+    try {
+      fireEvent.click(complete);
+      expect(client.changeTask).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Cancel task' })).toBeEnabled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('checks the clock again when retrying before the lease timer renders', async () => {
+    claimedHere();
+    const changeTask = vi.fn().mockRejectedValueOnce(new Error('Lost acknowledgement'));
+    renderInspector(withThread(taskThread(held(), { canComplete: true }), { changeTask }), open);
+    await click('Complete task');
+    const retry = await screen.findByRole('button', { name: 'Retry completion' });
+    await waitFor(() => expect(retry).toBeEnabled());
+    const expired = Date.now() + 700_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(expired);
+    try {
+      fireEvent.click(retry);
+      expect(changeTask).toHaveBeenCalledTimes(1);
+      expect(retry).toBeDisabled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('disables a status choice once the action is no longer available', async () => {
     const { push, tail } = pushes();
     let current = taskThread({}, { canCancel: true });
     const client = withThread(current, { tail, getThread: vi.fn(async () => current) });
@@ -573,7 +663,7 @@ describe('task leases held in this tab', () => {
     expect(screen.getByRole('button', { name: 'Confirm cancellation' })).toBeVisible();
     current = taskThread({}, {});
     push();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm cancellation' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm cancellation' })).toBeDisabled());
     expect(client.changeTask).not.toHaveBeenCalled();
   });
 

@@ -74,14 +74,27 @@ function changedFields(before: FieldValues, after: FieldValues) {
 
 const sameField = (a: board.IssueField, b: board.IssueField) => JSON.stringify(a.value) === JSON.stringify(b.value);
 
-const sameValues = (a: EditValues, b: EditValues) =>
-  JSON.stringify(a, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value)) ===
-  JSON.stringify(b, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value));
+function mergeFields(base: FieldValues, draft: FieldValues, incoming: FieldValues) {
+  const { set, clear } = changedFields(base, draft);
+  const merged = { ...incoming, ...set };
+  for (const id of clear) delete merged[id];
+  return merged;
+}
+
+function mergeDraft(base: EditValues, draft: EditValues, incoming: EditValues): EditValues {
+  const merged = { ...incoming };
+  for (const key of ['title', 'body', 'labels', 'assignees', 'milestone', 'tenantTypeId'] as const) {
+    if (draft[key] !== base[key]) merged[key] = draft[key];
+  }
+  merged.fields = mergeFields(base.fields, draft.fields, incoming.fields);
+  merged.tenantFields = mergeFields(base.tenantFields, draft.tenantFields, incoming.tenantFields);
+  return merged;
+}
 
 function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   const update = useUpdateIssue(boardId);
-  // The values the form last started from, and the newest issue revision to save against.
-  const base = useRef(valuesOf(issue));
+  const [initial] = useState(() => valuesOf(issue));
+  const base = useRef(initial);
   const latest = useRef(issue);
   const definitions = useDefinitionsQuery(boardId, issue.channel);
   const metadata = useMetadataQuery(boardId);
@@ -89,7 +102,7 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   const boardFields = boardFieldDefinitions(metadata.data ?? []);
   const [saved, setSaved] = useState(false);
   const form = useForm({
-    defaultValues: valuesOf(issue),
+    defaultValues: initial,
     onSubmit: ({ value }) => {
       const issue = latest.current;
       const before = valuesOf(issue);
@@ -118,23 +131,23 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
         },
         {
           onSuccess: () => {
-            if (form.state.values !== value) return;
-            // The saved values become the new baseline, so the refetched issue replaces them.
+            // Only changes since submission are still drafts when the refetch arrives.
             base.current = value;
-            form.reset(value);
-            setSaved(true);
+            setSaved(form.state.values === value);
           },
         },
       );
     },
   });
-  // A newer revision, such as a status change, refreshes an untouched form but keeps unsaved edits.
   useEffect(() => {
-    latest.current = issue;
-    const next = valuesOf(issue);
-    if (sameValues(form.state.values, base.current)) form.reset(next);
+    // Invalidation can refetch before onSuccess establishes the submitted baseline.
+    if (update.isPending) return;
+    const current = update.data && update.data.revision > issue.revision ? update.data : issue;
+    latest.current = current;
+    const next = valuesOf(current);
+    form.reset(mergeDraft(base.current, form.state.values, next), { keepDefaultValues: true });
     base.current = next;
-  }, [form, issue]);
+  }, [form, issue, update.data, update.isPending]);
   return (
     <form
       aria-label="Edit issue"
