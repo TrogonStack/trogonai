@@ -7,6 +7,7 @@ mod launch_scope_support;
 mod native_command_support;
 mod test_support;
 
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -195,6 +196,53 @@ async fn an_abandoned_preparing_launch_settles_failed_and_blocks_the_late_bootst
             failed_with(&replayed, "failed before its command started"),
             "{replayed:?}"
         );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }
+    .await;
+    held.shutdown().await;
+    plain(guest.cleanup())?;
+    observed
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_untrusted_marker_keeps_retry_and_cancellation_pending_until_the_guest_clears() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let guest = plain(Guest::create())?;
+    let (captured, held) = abandoned_preparing(Arc::clone(&guest), &broker).await?;
+    let observed = async {
+        let record = custody_record(&broker.client).await?;
+        let execution_id = record["execution_id"]
+            .as_str()
+            .ok_or("the record has no execution identity")?;
+        let marker = format!("/tmp/.trogon-exec-{execution_id}");
+        std::fs::write(&marker, b"")?;
+        std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o644))?;
+        let successor = configured(async_nats::jetstream::new(broker.client.clone()))?;
+        let sandbox = lease_sandbox(&held.envd.url, LEASE)?;
+        let retried = run_signed(&successor, &sandbox, &request(&guest)?).await?;
+        assert!(
+            failed_with(&retried, "pending its original native bootstrap"),
+            "{retried:?}"
+        );
+        let cancel = CancelCommandLaunchRequest {
+            lease_id: LeaseId::new(LEASE),
+            launch_key: LaunchKey::new(KEY)?,
+        };
+        let response = cancel_signed(&successor, &sandbox, &cancel).await?;
+        assert!(
+            matches!(response, CancelCommandLaunchResponse::Pending { .. }),
+            "{response:?}"
+        );
+        let pending = custody_record(&broker.client).await?;
+        assert_eq!(pending["phase"], "preparing");
+        assert_eq!(pending["cancel_requested"], true);
+        assert_eq!(std::fs::metadata(&marker)?.permissions().mode() & 0o777, 0o644);
+
+        std::fs::remove_file(&marker)?;
+        let response = cancel_signed(&successor, &sandbox, &cancel).await?;
+        assert_eq!(response, CancelCommandLaunchResponse::Canceled { execution_id: None });
+        assert_eq!(custody_record(&broker.client).await?["phase"], "canceled");
+        late_bootstrap_is_blocked(&guest, &captured).await?;
         Ok::<_, Box<dyn std::error::Error>>(())
     }
     .await;

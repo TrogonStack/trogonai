@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod abandoned_preparing_script_tests;
 mod abandoned_preparing_tests;
 mod command_scope_tests;
 mod control_tests;
