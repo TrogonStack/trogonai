@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 /// Largest marker environment entry accepted, in bytes.
 const MAX_MARKER_BYTES: usize = 4096;
@@ -168,12 +169,13 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
             if stopped.contains(token) {
                 continue;
             }
-            if let Ok(stat) = read_stat(token.pid)
-                && stat.start_time == token.start_time
-                && live(&stat)
-                && unsafe { libc::kill(token.pid as i32, libc::SIGSTOP) } == 0
-            {
-                stopped.push(*token);
+            match signal_pinned(token, libc::SIGSTOP) {
+                Ok(true) => stopped.push(*token),
+                Ok(false) => {}
+                Err(()) => {
+                    resume(&stopped);
+                    return finish(3, &[]);
+                }
             }
         }
         let next = match find_family(&known, marker.as_bytes(), self_pid) {
@@ -217,27 +219,29 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
             if signaled.contains(token) {
                 continue;
             }
-            let Ok(stat) = read_stat(token.pid) else {
-                continue;
-            };
-            if stat.start_time != token.start_time || !live(&stat) {
-                continue;
-            }
-            if unsafe { libc::kill(token.pid as i32, libc::SIGKILL) } == 0 {
-                found = true;
-                signaled.push(*token);
-                new_this_pass = true;
-            } else if read_stat(token.pid).is_ok_and(|stat| stat.start_time == token.start_time && live(&stat)) {
-                failed = true;
+            match signal_pinned(token, libc::SIGKILL) {
+                Ok(true) => {
+                    found = true;
+                    signaled.push(*token);
+                    new_this_pass = true;
+                }
+                Ok(false) => {}
+                Err(()) => {
+                    failed = true;
+                    break;
+                }
             }
         }
         alive.clear();
         for token in &family {
-            if let Ok(stat) = read_stat(token.pid)
-                && stat.start_time == token.start_time
-                && live(&stat)
-            {
-                alive.push(*token);
+            match read_stat(token.pid) {
+                Ok(stat) if stat.start_time == token.start_time && live(&stat) => alive.push(*token),
+                // An unreadable member could still be alive: the census cannot confirm anything.
+                Err(StatError::Unproven) => {
+                    failed = true;
+                    break;
+                }
+                _ => {}
             }
         }
         if failed {
@@ -264,14 +268,55 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
 
 fn resume(stopped: &[Token]) {
     for token in stopped {
-        if let Ok(stat) = read_stat(token.pid)
-            && stat.start_time == token.start_time
-        {
-            unsafe {
-                libc::kill(token.pid as i32, libc::SIGCONT);
-            }
-        }
+        // Best effort: a member that ended on its own needs no continuation.
+        let _ = signal_pinned(token, libc::SIGCONT);
     }
+}
+
+/// Opens a descriptor for the exact process the token pins. The descriptor is taken before the identity
+/// check, so a PID reused between the census and the signal can never stand in for the pinned process:
+/// the kernel's own stat, read afterwards, must still match the pin, and the signal then goes through
+/// the descriptor that refers to that process alone.
+fn pinned_process(token: &Token) -> Result<Option<OwnedFd>, ()> {
+    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, token.pid as i32, 0) };
+    if descriptor < 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ESRCH) => Ok(None),
+            _ => Err(()),
+        };
+    }
+    let descriptor = unsafe { OwnedFd::from_raw_fd(descriptor as i32) };
+    match read_stat(token.pid) {
+        Err(StatError::Absent) => Ok(None),
+        Err(StatError::Unproven) => Err(()),
+        Ok(stat) if stat.start_time == token.start_time && live(&stat) => Ok(Some(descriptor)),
+        Ok(_) => Ok(None),
+    }
+}
+
+/// Signals the exact process the token pins through its descriptor. `Ok(false)` is a process that ended
+/// before the signal could reach it; `Err(())` is an identity that could not be proven or a signal the
+/// kernel refused — neither may certify absence.
+fn signal_pinned(token: &Token, signal: i32) -> Result<bool, ()> {
+    let Some(descriptor) = pinned_process(token)? else {
+        return Ok(false);
+    };
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            descriptor.as_raw_fd(),
+            signal,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    if result < 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ESRCH) => Ok(false),
+            _ => Err(()),
+        };
+    }
+    Ok(true)
 }
 
 fn finish(code: i32, survivors: &[Token]) -> i32 {
@@ -291,11 +336,14 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
         if token.pid == self_pid {
             continue;
         }
-        if let Ok(stat) = read_stat(token.pid)
-            && stat.start_time == token.start_time
-            && live(&stat)
-        {
-            family.insert(*token);
+        match read_stat(token.pid) {
+            // A pinned member whose identity cannot be read is not absent: the census cannot prove
+            // anything about it, so it fails closed instead of certifying the family gone.
+            Err(StatError::Unproven) => return Err(()),
+            Ok(stat) if stat.start_time == token.start_time && live(&stat) => {
+                family.insert(*token);
+            }
+            _ => {}
         }
     }
     for entry in std::fs::read_dir("/proc").map_err(|_| ())? {

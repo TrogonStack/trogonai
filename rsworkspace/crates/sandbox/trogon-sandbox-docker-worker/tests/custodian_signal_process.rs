@@ -558,6 +558,14 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         report["public_kill"]=killed.as_ref().map(kill_class).unwrap_or("transport_or_contract_failure").into();
         let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone()}).await;
         report["poll_after_public_kill"]=polled.as_ref().map(poll_class).unwrap_or("transport_or_contract_failure").into();
+        // The destroyed settlement answers as a hard-canceled execution whose retained output is gone:
+        // exit 137, output marked incomplete, and an explicit unavailability note instead of an
+        // authoritative-looking empty result.
+        ensure!(matches!(polled.as_ref(),Ok(PollCommandResponse::Completed(output)) if output.exit_code==137
+            &&output.truncated.is_truncated()
+            &&output.stderr==b"command canceled after its supervisor was destroyed; retained output is unavailable"),
+            "destroyed settlement lost its hard-canceled output contract");
+        report["poll_after_public_kill_exit_137_truncated"]=true.into();
         let replay:CancelCommandLaunchResponse=rpc(&nats,&signer,lease,"cancel_command_launch",
             &CancelCommandLaunchRequest { lease_id:lease.dispatch.lease_id.clone(), launch_key:LaunchKey::new("guest-custodian-signal")? }).await?;
         ensure!(matches!(replay,CancelCommandLaunchResponse::Canceled { execution_id: Some(ref id) } if *id==execution_id),

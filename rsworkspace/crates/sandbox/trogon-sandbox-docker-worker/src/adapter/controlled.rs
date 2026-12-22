@@ -808,6 +808,16 @@ impl DockerWorkerProvider {
                 return pending("command registration or native container changed");
             }
             if matches!(stored.record.phase, Phase::Canceled | Phase::Preserved) {
+                // A destroyed settlement's streamed exit marker may have failed to publish when the
+                // settlement was written: the replay retries it before answering, so a durable cancellation
+                // never stands without its log termination signal.
+                if stored.record.destroyed {
+                    let owner = &stored.record.owner;
+                    if let Some(execution_id) = &stored.record.execution_id {
+                        self.record_destroyed_completion(execution_id, &owner.lease_id, &owner.container_id)
+                            .await;
+                    }
+                }
                 return settled(&stored.record);
             }
             if !stored.record.cancel_requested {

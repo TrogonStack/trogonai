@@ -133,8 +133,14 @@ impl DockerWorkerProvider {
                 .await
             {
                 // The sealed census converged over the pinned family with no survivor — whether this scan
-                // signaled it or the guest already killed it.
-                SignalScan::Signaled { survivors } if survivors.is_empty() => {}
+                // signaled it or the guest already killed it. The kill consumes the proof (the root is dead
+                // now), so record the checkpoint before any later step can fail: a retry after it settles
+                // the reconciliation instead of failing the root-alive check forever.
+                SignalScan::Signaled { survivors } if survivors.is_empty() => {
+                    if rooted && provable {
+                        controller.mark_family_retired();
+                    }
+                }
                 _ => return DestroyedCustody::Intact,
             }
             // The collector may still be draining buffered family frames from the dead supervisor's
@@ -177,8 +183,10 @@ impl DockerWorkerProvider {
                 continue;
             }
             // Settling needs the whole proof — the live root's anchored subtree and a provable family —
-            // while the observable members above were retired either way.
-            if !rooted || !provable {
+            // while the observable members above were retired either way. The checkpoint carries the proof
+            // a converged census already consumed, so a retry after a drain timeout or a failed write still
+            // settles once the collector's final report reconciles.
+            if !controller.family_retired() {
                 return DestroyedCustody::Intact;
             }
             controller.mark_family_proven_absent();
@@ -370,7 +378,12 @@ impl DockerWorkerProvider {
     /// Records the completion of a launch the takeover retired: its family is absent, so the command answers as a
     /// hard-canceled execution, the same exit convention the supervisor's own absence receipt produces. A
     /// streamed launch also gets its terminal exit marker, which its abandoned collector never published.
-    async fn record_destroyed_completion(&self, execution_id: &ExecutionId, lease_id: &LeaseId, container_id: &str) {
+    pub(super) async fn record_destroyed_completion(
+        &self,
+        execution_id: &ExecutionId,
+        lease_id: &LeaseId,
+        container_id: &str,
+    ) {
         let streamed = {
             let launches = self.launches.lock().await;
             launches.get(execution_id).is_some_and(|launch| launch.stream_output)
@@ -393,9 +406,14 @@ impl DockerWorkerProvider {
                 output: CommandOutput {
                     exit_code,
                     stdout: Vec::new(),
-                    stderr: Vec::new(),
+                    // The retired family's collector ended with its supervisor, so any output it had
+                    // buffered is unavailable: say so, and mark the result incomplete, instead of
+                    // presenting an authoritative-looking empty result for a launch that had retained
+                    // output.
+                    stderr: b"command canceled after its supervisor was destroyed; retained output is unavailable"
+                        .to_vec(),
                     timed_out: CommandTimeoutStatus::WithinDeadline,
-                    truncated: OutputTruncation::Complete,
+                    truncated: OutputTruncation::Truncated,
                 },
             };
         }

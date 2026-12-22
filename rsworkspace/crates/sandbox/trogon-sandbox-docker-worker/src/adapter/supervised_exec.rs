@@ -65,6 +65,10 @@ struct State {
     /// A destroyed-custody takeover already proved this launch's family absent; only settling the custody
     /// record remained, so a later retry finishes the settlement without re-proving what the kill consumed.
     family_proven_absent: bool,
+    /// A destroyed-custody takeover's census converged over the family while its proof held. The kill
+    /// consumed the proof (the root is dead now), so a later attempt completes the reconciliation and
+    /// settlement from this checkpoint instead of failing the root-alive check forever.
+    family_retired: bool,
     /// The collector consumed the supervisor stream to a clean, frame-aligned end. Recorded separately from
     /// the collector's outcome: a stream that ends cleanly without the supervisor's terminal absence still
     /// proves every family frame it wrote was read, while a stream error or a partial frame proves nothing.
@@ -276,6 +280,17 @@ impl Controller {
     /// report it fed this controller is final.
     pub fn stream_ended_cleanly(&self) -> bool {
         self.state.borrow().stream_ended_cleanly
+    }
+
+    /// Records that a takeover's census converged over the family while its proof held, so a later attempt
+    /// settles from the checkpoint after the kill consumed the proof.
+    pub fn mark_family_retired(&self) {
+        self.state.send_modify(|state| state.family_retired = true);
+    }
+
+    /// Whether a takeover's census already converged over this launch's family while its proof held.
+    pub fn family_retired(&self) -> bool {
+        self.state.borrow().family_retired
     }
 
     fn fail(&self) {
