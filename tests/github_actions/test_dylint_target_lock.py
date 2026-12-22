@@ -222,10 +222,18 @@ class DylintTargetLockTest(unittest.TestCase):
         }
         marker = target / "dylint/.dylints-hash"
 
+        first = self.start("shared", succeeding, **env)
+        stdout, stderr = first.communicate()
+        self.assertEqual(first.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "existing=")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 1)
+        self.assertTrue(marker.exists())
+
         failed = self.start("shared", failing, **env)
         stdout, stderr = failed.communicate()
         self.assertEqual(failed.returncode, 101, stderr)
-        self.assertEqual(stdout.strip(), "existing=")
+        self.assertEqual(stdout.strip(), "existing=rule-a")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 1)
         self.assertFalse(marker.exists())
 
         rebuilt = self.start("shared", succeeding, **env)
@@ -234,6 +242,83 @@ class DylintTargetLockTest(unittest.TestCase):
         self.assertEqual(stdout.strip(), "existing=")
         self.assertEqual(len(clean_log.read_text().splitlines()), 2)
         self.assertTrue(marker.exists())
+
+    def test_an_artifact_rebuilt_after_the_marker_invalidates_the_marker(self):
+        workspace = self.workspace("checkout", "rule-a\n")
+        clean_log = self.temp / "clean.log"
+        target = self.temp / "shared"
+        release = target / "dylint/libraries/nightly-2026-04-16/release"
+        release.mkdir(parents=True)
+        artifact = release / "libtrogonai_dylint@nightly-2026-04-16.so"
+        command = (
+            "import os, pathlib\n"
+            "artifact = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'dylint/libraries/nightly-2026-04-16/release/libtrogonai_dylint@nightly-2026-04-16.so'\n"
+            "print('ran', flush=True)\n"
+            "artifact.write_text('rule-a\\n')\n"
+        )
+        env = {"WORKSPACE_ROOT": str(workspace), "CLEAN_LOG": str(clean_log)}
+        marker = target / "dylint/.dylints-hash"
+
+        first = self.start("shared", command, **env)
+        stdout, stderr = first.communicate()
+        self.assertEqual(first.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "ran")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 1)
+        self.assertTrue(marker.exists())
+
+        # Simulate an older wrapper rebuilding the shared library without updating the marker.
+        marker_mtime = marker.stat().st_mtime_ns
+        artifact.write_text("rule-b\n")
+        new_mtime = max(time.time_ns(), marker_mtime + 1_000_000)
+        os.utime(artifact, ns=(new_mtime, new_mtime))
+
+        second = self.start("shared", command, **env)
+        stdout, stderr = second.communicate()
+        self.assertEqual(second.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "ran")
+        self.assertEqual(len(clean_log.read_text().splitlines()), 2)
+
+    def test_sigterm_to_wrapper_forwards_to_command_and_releases_the_lock(self):
+        ready = self.temp / "ready"
+        process = self.start(
+            "shared",
+            "import os, pathlib, time; pathlib.Path(os.environ['READY_PATH']).write_text('ready'); time.sleep(60)",
+            READY_PATH=str(ready),
+        )
+        deadline = time.time() + 5
+        while not ready.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(ready.exists())
+        process.terminate()
+        self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+        second = self.start("shared", "print('ran')")
+        stdout, stderr = second.communicate(timeout=10)
+        self.assertEqual(stdout, "ran\n")
+        self.assertEqual(second.returncode, 0, stderr)
+
+    def test_sigterm_to_wrapper_during_cleanup_stops_cleanup_and_releases_the_lock(self):
+        workspace = self.workspace("checkout", "rule-a\n")
+        target = self.temp / "shared"
+        (target / "dylint/libraries/nightly-2026-04-16").mkdir(parents=True)
+        started = self.temp / "clean-started"
+        release = self.temp / "clean-release"
+        self.addCleanup(release.write_text, "")
+        env = {
+            "WORKSPACE_ROOT": str(workspace),
+            "CLEAN_STARTED": str(started),
+            "CLEAN_RELEASE": str(release),
+        }
+        process = self.start("shared", "print('first ran')", **env)
+        deadline = time.time() + 5
+        while not started.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(started.exists())
+        process.terminate()
+        self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+        second = self.start("shared", "print('second ran')", WORKSPACE_ROOT=str(workspace))
+        stdout, stderr = second.communicate(timeout=10)
+        self.assertEqual(stdout, "second ran\n")
+        self.assertEqual(second.returncode, 0, stderr)
 
     def test_the_digest_covers_rule_sources_and_ignores_build_output(self):
         module = load_lock_module()

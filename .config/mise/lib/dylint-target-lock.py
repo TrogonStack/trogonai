@@ -15,16 +15,19 @@ The lock also covers a second problem: Cargo tracks the local lint crate's
 sources by relative path and modification time, so a checkout whose lint
 sources are older than the last build in a shared target directory counts as
 fresh and reuses the other checkout's library. We record a content hash of
-`rsworkspace/dylints` with the lock. When it differs from the last successful
-build, we remove the local lint library's Cargo artifacts before running the
-command, so Dylint rebuilds it from this checkout's rules. A failed run leaves
-no hash recorded, so the next run rebuilds instead of trusting a stale or
+`rsworkspace/dylints`, plus the local library artifacts it produced, with the
+lock. When the hash or artifacts differ from the last successful build, we
+remove the local lint library's Cargo artifacts before running the command, so
+Dylint rebuilds it from this checkout's rules. The marker is removed before
+every command and written only after success, so a failed or interrupted run
+leaves no marker and the next run rebuilds instead of trusting a stale or
 partial library.
 
 This process holds the lock until the command and every process it started have
 exited. The lock descriptor is inherited by the command's process tree and by
 the cleanup subprocess, so a killed wrapper does not release the lock while
-Cargo is still cleaning the shared library directory.
+Cargo is still cleaning the shared library directory. Catchable termination
+signals sent to the wrapper are forwarded to the active subprocess.
 """
 
 import fcntl
@@ -39,6 +42,9 @@ import tomllib
 
 
 MARKER_NAME = ".dylints-hash"
+FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+active_child = None
+pending_signal = None
 
 
 def metadata():
@@ -88,9 +94,45 @@ def local_dylint_packages(workspace_root):
         with manifest.open("rb") as source:
             data = tomllib.load(source)
         package = data.get("package")
-        if isinstance(package, dict) and isinstance(package.get("name"), str):
-            packages.append((package["name"], manifest))
+        if not isinstance(package, dict) or not isinstance(package.get("name"), str):
+            continue
+        name = package["name"]
+        lib = data.get("lib")
+        lib_name = (
+            lib["name"]
+            if isinstance(lib, dict) and isinstance(lib.get("name"), str)
+            else name.replace("-", "_")
+        )
+        packages.append((name, lib_name, manifest))
     return packages
+
+
+def local_library_artifacts(workspace_root, directory):
+    libraries = directory / "libraries"
+    if not libraries.is_dir():
+        return {}
+    packages = local_dylint_packages(workspace_root)
+    if not packages:
+        return {}
+    prefixes = [f"lib{lib_name}" for _, lib_name, _ in packages]
+    artifacts = {}
+    for toolchain_dir in sorted(libraries.iterdir()):
+        release = toolchain_dir / "release"
+        if not release.is_dir():
+            continue
+        for path in sorted(release.iterdir()):
+            if not path.is_file():
+                continue
+            if not any(
+                path.name == prefix
+                or path.name.startswith(prefix + "@")
+                or path.name.startswith(prefix + ".")
+                for prefix in prefixes
+            ):
+                continue
+            stat = path.stat()
+            artifacts[path.relative_to(directory).as_posix()] = [stat.st_size, stat.st_mtime_ns]
+    return artifacts
 
 
 def invalidate_local_libraries(workspace_root, directory, lock):
@@ -103,8 +145,8 @@ def invalidate_local_libraries(workspace_root, directory, lock):
     for toolchain_dir in sorted(libraries.iterdir()):
         if not toolchain_dir.is_dir():
             continue
-        for name, manifest in packages:
-            subprocess.run(
+        for name, _, manifest in packages:
+            returncode = run_forwarding(
                 [
                     "cargo",
                     "clean",
@@ -115,9 +157,61 @@ def invalidate_local_libraries(workspace_root, directory, lock):
                     str(toolchain_dir),
                 ],
                 cwd=manifest.parent,
-                check=True,
                 pass_fds=(lock,),
             )
+            if returncode != 0:
+                raise subprocess.CalledProcessError(returncode, ["cargo", "clean", name])
+
+
+def forward_signal(signum, _frame):
+    global pending_signal
+    child = active_child
+    if child is None:
+        pending_signal = signum
+        return
+    try:
+        child.send_signal(signum)
+    except ProcessLookupError:
+        pass
+
+
+def run_forwarding(command, **kwargs):
+    global active_child, pending_signal
+    child = subprocess.Popen(command, **kwargs)
+    active_child = child
+    if pending_signal is not None:
+        signum = pending_signal
+        pending_signal = None
+        try:
+            child.send_signal(signum)
+        except ProcessLookupError:
+            pass
+    try:
+        return child.wait()
+    finally:
+        active_child = None
+
+
+def terminate_with_signal(signum):
+    try:
+        signal.signal(signum, signal.SIG_DFL)
+    except (OSError, ValueError):
+        pass
+    os.kill(os.getpid(), signum)
+    return 128 + signum
+
+
+def read_marker(marker):
+    try:
+        data = json.loads(marker.read_text())
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(data, dict) or not isinstance(data.get("hash"), str):
+        return None, None
+    artifacts = data.get("artifacts")
+    if not isinstance(artifacts, dict):
+        return data["hash"], None
+    return data["hash"], artifacts
 
 
 def main():
@@ -143,36 +237,41 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
     os.set_inheritable(lock, True)
 
+    for signum in FORWARDED_SIGNALS:
+        signal.signal(signum, forward_signal)
+
     expected_hash = dylints_digest(workspace_root) if workspace_root else None
     marker = directory / MARKER_NAME
     if expected_hash is not None:
-        try:
-            recorded_hash = marker.read_text().strip()
-        except FileNotFoundError:
-            recorded_hash = None
-        if recorded_hash != expected_hash:
+        recorded_hash, recorded_artifacts = read_marker(marker)
+        stale = recorded_hash != expected_hash
+        if not stale:
+            stale = local_library_artifacts(workspace_root, directory) != recorded_artifacts
+        if stale:
             marker.unlink(missing_ok=True)
             try:
                 invalidate_local_libraries(workspace_root, directory, lock)
-            except (OSError, subprocess.CalledProcessError) as error:
+            except subprocess.CalledProcessError as error:
+                if error.returncode < 0:
+                    return terminate_with_signal(-error.returncode)
                 sys.exit(f"could not invalidate stale Dylint libraries: {error}")
+            except OSError as error:
+                sys.exit(f"could not invalidate stale Dylint libraries: {error}")
+        marker.unlink(missing_ok=True)
 
-    process = subprocess.Popen(command, pass_fds=(lock,))
-    returncode = process.wait()
+    returncode = run_forwarding(command, pass_fds=(lock,))
     if returncode == 0:
         if expected_hash is not None:
+            payload = {
+                "hash": expected_hash,
+                "artifacts": local_library_artifacts(workspace_root, directory),
+            }
             temporary = marker.with_name(f"{MARKER_NAME}.{os.getpid()}")
-            temporary.write_text(expected_hash + "\n")
+            temporary.write_text(json.dumps(payload, sort_keys=True) + "\n")
             os.replace(temporary, marker)
         return 0
     if returncode < 0:
-        signum = -returncode
-        try:
-            signal.signal(signum, signal.SIG_DFL)
-        except (OSError, ValueError):
-            pass
-        os.kill(os.getpid(), signum)
-        return 128 + signum
+        return terminate_with_signal(-returncode)
     return returncode
 
 
