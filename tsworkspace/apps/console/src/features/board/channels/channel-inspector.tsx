@@ -131,26 +131,38 @@ export function ChannelInspector({
   // A channel counts as read once the viewer has looked at it without a search or another view in
   // the way. A first visit counts everything already posted as read, and tabs share the newest reads.
   const storeKey = viewer ? unreadKey(boardId, viewer) : undefined;
-  const [seen, setSeen] = useState<Record<string, string>>({});
+  const [snapshot, setSnapshot] = useState<{ key: string; positions: Record<string, string> }>();
+  // Wait for this board and viewer's initial positions before marking the selected channel.
+  const seen = snapshot && snapshot.key === storeKey ? snapshot.positions : undefined;
   const activity = info?.channelActivity;
   const activityLoaded = activity !== undefined;
   useEffect(() => {
-    if (!storeKey || !activity) return;
+    if (!storeKey || !activity) {
+      setSnapshot(undefined);
+      return;
+    }
     const initial =
       readPositions(storeKey) ??
       Object.fromEntries(Object.entries(activity).map(([name, position]) => [name, String(position)]));
-    setSeen(savePositions(storeKey, initial));
+    setSnapshot({ key: storeKey, positions: savePositions(storeKey, initial) });
     const merge = (event: StorageEvent) => {
-      if (event.key === storeKey) setSeen((current) => mergePositions(current, readPositions(storeKey)));
+      if (event.key !== storeKey) return;
+      const positions = readPositions(storeKey);
+      setSnapshot((current) =>
+        current?.key === storeKey
+          ? { key: storeKey, positions: mergePositions(current.positions, positions) }
+          : current,
+      );
     };
     window.addEventListener('storage', merge);
     return () => window.removeEventListener('storage', merge);
   }, [storeKey, activityLoaded]);
   const position = activity?.[channel];
   useEffect(() => {
-    if (!storeKey || !restored || view !== 'threads' || hasSearch || !channel || position === undefined) return;
+    if (!storeKey || !seen || !restored || view !== 'threads' || hasSearch || !channel || position === undefined)
+      return;
     if (!isNewer(position, seen[channel])) return;
-    setSeen(savePositions(storeKey, { ...seen, [channel]: String(position) }));
+    setSnapshot({ key: storeKey, positions: savePositions(storeKey, { ...seen, [channel]: String(position) }) });
   }, [storeKey, restored, view, hasSearch, channel, position, seen]);
 
   const [notifications, setNotifications] = useState(() => window.Notification?.permission);
@@ -216,7 +228,7 @@ export function ChannelInspector({
             ) : null}
             <ul className="flex flex-col gap-0.5">
               {channels.map((name) => {
-                const unread = isNewer(info?.channelActivity[name], seen[name]);
+                const unread = seen && isNewer(info?.channelActivity[name], seen[name]);
                 const current = view === 'threads' && name === channel;
                 return (
                   <li key={name}>

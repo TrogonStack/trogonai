@@ -54,9 +54,12 @@ export function PostComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>();
   const tasks = Boolean(taskView);
+  // A file selection alone doesn't mark the form touched. Keep defaults stable across navigation.
+  const [initialChannel] = useState(channel);
+  const nextChannel = useRef<string | undefined>(undefined);
   const form = useForm({
     defaultValues: {
-      channel,
+      channel: initialChannel,
       markdown: '',
       asTask: false,
       needs: '',
@@ -68,6 +71,27 @@ export function PostComposer({
       setError(undefined);
       setSending(true);
       try {
+        const clearPost = () => {
+          files.clear();
+          const current = formApi.state.values;
+          const edited = (['channel', 'markdown', 'labels', 'needs', 'assignee'] as const).some(
+            (field) => current[field] !== value[field],
+          );
+          formApi.reset(
+            {
+              ...current,
+              channel: edited ? current.channel : (nextChannel.current ?? current.channel),
+              markdown: current.markdown === value.markdown ? '' : current.markdown,
+              labels: current.labels === value.labels ? '' : current.labels,
+              needs: current.needs === value.needs ? '' : current.needs,
+              assignee: current.assignee === value.assignee ? '' : current.assignee,
+              asTask: false,
+              delivery: sendNow,
+            },
+            { keepDefaultValues: true },
+          );
+          nextChannel.current = undefined;
+        };
         const asTask = tasks || value.asTask;
         const target = value.channel.trim();
         if (!target || (!value.markdown.trim() && files.files.length === 0)) {
@@ -86,8 +110,7 @@ export function PostComposer({
           pendingSchedule.current = prepared.pending;
           await schedule.mutateAsync({ boardId, scheduleId: prepared.pending.id, spec: prepared.spec });
           pendingSchedule.current = undefined;
-          files.clear();
-          formApi.reset({ ...value, markdown: '', labels: '', delivery: sendNow });
+          clearPost();
           notify('Message scheduled.');
           return;
         }
@@ -118,16 +141,7 @@ export function PostComposer({
           threadId = receipt.threadId;
         }
         idempotency.release();
-        files.clear();
-        formApi.reset({
-          ...value,
-          markdown: '',
-          labels: '',
-          needs: '',
-          assignee: '',
-          asTask: false,
-          delivery: sendNow,
-        });
+        clearPost();
         notify(asTask ? 'Task created.' : 'Message posted.');
         if (threadId) onOpenThread(threadId);
       } catch (failure) {
@@ -138,19 +152,18 @@ export function PostComposer({
     },
   });
 
-  // The channel follows the channel or thread being read, except while the Tasks view keeps its own
-  // destination. Entering the Tasks view fills in its channel filter when the composer is empty.
+  // Navigation selects the next empty composer. Only editing Channel moves an existing draft.
   const taskChannel = taskView?.channel ?? '';
   useEffect(() => {
-    if (!tasks) form.setFieldValue('channel', channel);
-    // Selecting a channel moves the destination; the Tasks view keeps its own.
-  }, [channel, tasks]);
-  useEffect(() => {
-    if (!tasks) return;
+    const destination = tasks ? taskChannel : channel;
+    if (tasks && (!destination || destination.endsWith('/'))) return;
     const values = form.state.values;
-    const drafted = [values.markdown, values.labels, values.needs, values.assignee].some((text) => text.trim());
-    if (!drafted && taskChannel && !taskChannel.endsWith('/')) form.setFieldValue('channel', taskChannel);
-  }, [tasks]);
+    const drafted =
+      files.files.length > 0 ||
+      [values.markdown, values.labels, values.needs, values.assignee].some((text) => text.trim());
+    nextChannel.current = drafted ? destination : undefined;
+    if (!drafted) form.setFieldValue('channel', destination);
+  }, [channel, tasks]);
 
   const busy = sending || write.isPending || changeTask.isPending || schedule.isPending;
   return (

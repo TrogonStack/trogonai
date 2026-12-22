@@ -142,7 +142,7 @@ describe('the Tasks view composer', () => {
 });
 
 describe('scheduling retries', () => {
-  it('reuses the schedule ID and exact payload after a lost acknowledgement, even once the time passed', async () => {
+  it('reuses the schedule ID and exact payload after a lost acknowledgement before the send time', async () => {
     const createSchedule = vi
       .fn()
       .mockRejectedValueOnce(new Error('No acknowledgement'))
@@ -155,13 +155,57 @@ describe('scheduling retries', () => {
     await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
     expect(await form.findByRole('alert')).toHaveTextContent('No acknowledgement');
 
-    const now = Date.now.bind(Date);
-    vi.spyOn(Date, 'now').mockImplementation(() => now() + 7_200_000);
     await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
     expect(await screen.findByText('Message scheduled.')).toBeVisible();
     const [first, retry] = createSchedule.mock.calls.map(([request]) => request as board.CreateScheduleRequest);
     expect(retry!.scheduleId).toBe(first!.scheduleId);
     expect(retry!.spec).toEqual(first!.spec);
+  });
+
+  it('never creates an elapsed schedule when the original request did not arrive', async () => {
+    const createSchedule = vi.fn().mockRejectedValue(new Error('No acknowledgement'));
+    const getSchedule = vi.fn().mockRejectedValue(new Error('Schedule not found'));
+    renderInspector(fakeClient({ createSchedule, getSchedule }), { channel: 'general' });
+    const form = within(await screen.findByRole('form', { name: 'New message' }));
+    await userEvent.type(form.getByLabelText('Message'), 'Later');
+    await userEvent.selectOptions(form.getByLabelText('Post delivery'), 'once');
+    await userEvent.type(form.getByLabelText('Send at'), localTime(Date.now() + 3_600_000));
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('No acknowledgement');
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 7_200_000);
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('Schedule not found');
+    const { scheduleId, spec } = createSchedule.mock.calls[0]![0] as board.CreateScheduleRequest;
+    getSchedule.mockResolvedValueOnce(
+      create(board.ScheduleSchema, {
+        id: scheduleId,
+        state: board.Schedule_State.PENDING,
+        spec: { firstAtMs: spec!.firstAtMs, target: spec!.target, content: { markdown: 'Different message' } },
+      }),
+    );
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('Could not confirm the original schedule');
+    expect(createSchedule).toHaveBeenCalledTimes(1);
+    expect(form.getByLabelText('Message')).toHaveValue('Later');
+  });
+
+  it('keeps the draft when another tab canceled the schedule before retry', async () => {
+    const createSchedule = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('No acknowledgement'))
+      .mockResolvedValue(create(board.ScheduleSchema, { state: board.Schedule_State.CANCELED }));
+    renderInspector(fakeClient({ createSchedule }), { channel: 'general' });
+    const form = within(await screen.findByRole('form', { name: 'New message' }));
+    await userEvent.type(form.getByLabelText('Message'), 'Later');
+    await userEvent.selectOptions(form.getByLabelText('Post delivery'), 'once');
+    await userEvent.type(form.getByLabelText('Send at'), localTime(Date.now() + 3_600_000));
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('No acknowledgement');
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('Schedule was canceled');
+    expect(form.getByLabelText('Message')).toHaveValue('Later');
+    expect(screen.queryByText('Message scheduled.')).toBeNull();
   });
 
   it('refuses a changed draft once the time passed and uses a new ID for the next schedule', async () => {

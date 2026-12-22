@@ -155,13 +155,48 @@ describe('composer attachments', () => {
     });
   });
 
+  it('rechecks the send time after uploading files', async () => {
+    const now = Date.now.bind(Date);
+    const rest = fakeRest(async (path) => {
+      if (path.endsWith('/attachments')) {
+        vi.spyOn(Date, 'now').mockImplementation(() => now() + 7_200_000);
+        return json({ attachment: { id: 'att-1' } }, 201);
+      }
+      throw new Error('Unavailable');
+    });
+    const createSchedule = vi.fn().mockResolvedValue({});
+    renderInspector(fakeClient({ createSchedule }), { channel: 'general' }, rest);
+    const form = within(await screen.findByRole('form', { name: 'New message' }));
+    await userEvent.upload(form.getByLabelText('Attach files'), file('later.txt', 'text/plain'));
+    await userEvent.selectOptions(form.getByLabelText('Post delivery'), 'once');
+    const at = new Date(Date.now() + 3_600_000);
+    const local = new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    await userEvent.type(form.getByLabelText('Send at'), local);
+    await userEvent.click(form.getByRole('button', { name: 'Schedule message' }));
+    expect(await form.findByRole('alert')).toHaveTextContent('Choose a future send time.');
+    expect(createSchedule).not.toHaveBeenCalled();
+    expect(uploads(rest)).toHaveLength(1);
+  });
+
   it('retries a scheduled reply whose time passed with the files it already uploaded', async () => {
     const rest = attachmentRest();
     const createSchedule = vi
       .fn()
       .mockRejectedValueOnce(new Error('No acknowledgement'))
       .mockResolvedValue(create(board.ScheduleSchema, {}));
-    renderInspector(fakeClient({ createSchedule }), open, rest);
+    const getSchedule = vi.fn(async () => {
+      const { scheduleId, spec } = createSchedule.mock.calls[0]![0] as board.CreateScheduleRequest;
+      return create(board.ScheduleSchema, {
+        id: scheduleId,
+        spec: {
+          firstAtMs: spec!.firstAtMs,
+          target: spec!.target,
+          content: { attachments: [{ id: 'att-1', name: 'later.txt' }] },
+        },
+        state: board.Schedule_State.DELIVERING,
+      });
+    });
+    renderInspector(fakeClient({ createSchedule, getSchedule }), open, rest);
     const form = await screen.findByRole('form', { name: 'Reply' });
     await userEvent.upload(within(form).getByLabelText('Attach files'), file('later.txt', 'text/plain'));
     await userEvent.selectOptions(within(form).getByLabelText('Reply delivery'), 'once');
@@ -180,9 +215,10 @@ describe('composer attachments', () => {
       clock.mockRestore();
     }
     expect(uploads(rest)).toHaveLength(1);
-    const [first, retry] = createSchedule.mock.calls.map(([request]) => request as board.CreateScheduleRequest);
-    expect(retry).toEqual(first);
-    expect(retry!.spec?.content?.attachmentIds).toEqual(['att-1']);
+    expect(createSchedule).toHaveBeenCalledTimes(1);
+    const first = createSchedule.mock.calls[0]![0] as board.CreateScheduleRequest;
+    expect(getSchedule).toHaveBeenCalledWith({ boardId: first.boardId, scheduleId: first.scheduleId });
+    expect(first.spec?.content?.attachmentIds).toEqual(['att-1']);
   });
 });
 
