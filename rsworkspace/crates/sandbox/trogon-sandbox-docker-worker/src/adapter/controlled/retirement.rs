@@ -29,8 +29,9 @@
 
 use super::*;
 
-use crate::adapter::constants::{KILL_APPEAR_LIMIT, PINNED_IDENTITY_SCRIPT, SIGNAL_EXEC_USER};
-use crate::adapter::exec_outcome::{FamilyMember, SignalOutcome};
+use crate::adapter::constants::{EXECUTION_ID_ENV, SIGNAL_EXEC_USER};
+use crate::adapter::exec_outcome::{FamilyMember, SignalScan, classify_signal_scan};
+use crate::adapter::streaming_context::StreamingContext;
 use trogon_sandbox_contract::{CommandOutput, CommandTimeoutStatus, LeaseId, OutputTruncation};
 
 /// The outcome of an owner-side retirement of a destroyed custody.
@@ -72,10 +73,22 @@ impl DockerWorkerProvider {
         if controller.family_proven_absent() {
             return self.settle_destroyed_custody(stored, execution_id, &container_id).await;
         }
+        // Every probe and the family census run from the sealed, read-only supervisor artifact, never from
+        // an interpreter in the guest's writable rootfs: a root guest can replace `sh`, so its output could
+        // not prove anything about custody.
+        let mount = self
+            .active
+            .lock()
+            .await
+            .get(owner.lease_id.as_str())
+            .and_then(|held| held.runtime_mount.clone());
+        let Some(mount) = mount else {
+            return DestroyedCustody::Intact;
+        };
         // The supervisor must be affirmatively gone: an alive, unreadable or unproven helper keeps the
         // supervisor's own retirement the only authority.
         match self
-            .pinned_identity(&container_id, native.helper_pid, native.helper_start_time)
+            .pinned_identity(&container_id, &mount, native.helper_pid, native.helper_start_time)
             .await
         {
             PinnedIdentity::Gone => {}
@@ -89,37 +102,75 @@ impl DockerWorkerProvider {
             .as_ref()
             .is_some_and(|runtime| runtime.reports_family())
             && !capped;
-        let Some(exec_id) = self
+        if !self
             .seed_destroyed_family(execution_id, &owner.lease_id, native, &reported)
             .await
-        else {
+        {
             return DestroyedCustody::Intact;
-        };
+        }
         // The command must be affirmatively alive: its live subtree is part of the census.
         let rooted = self
-            .pinned_identity(&container_id, native.root_pid, native.root_start_time)
+            .pinned_identity(&container_id, &mount, native.root_pid, native.root_start_time)
             .await
             == PinnedIdentity::Alive;
-        match Self::signal_exec(
-            &self.docker,
-            &container_id,
-            &exec_id,
-            &self.executions,
-            execution_id,
-            UnixSignal::Kill,
-            KILL_APPEAR_LIMIT,
-        )
-        .await
-        {
-            // The census converged: it signaled the family and no member survived. Only the reported family,
-            // the live command's subtree and the marker family together prove the launch's family absent.
-            SignalOutcome::Signaled if rooted && provable => {}
-            // A survivor, an unconverged census, an unproven family, or a family that vanished before the
-            // command could be censused: nothing is proven, and the custody stays unsettled.
-            _ => return DestroyedCustody::Intact,
+        if !rooted || !provable {
+            return DestroyedCustody::Intact;
         }
-        controller.mark_family_proven_absent();
-        self.settle_destroyed_custody(stored, execution_id, &container_id).await
+        // The report can keep arriving while the census runs: a new adopted member or an overflow observed
+        // during the scan makes this pass stale, so the pins are re-read and the census repeated.
+        for _ in 0..3 {
+            let tokens = {
+                let executions = self.executions.lock().await;
+                let Some(state) = executions.get(execution_id) else {
+                    return DestroyedCustody::Intact;
+                };
+                if state.lease_id() != &owner.lease_id {
+                    return DestroyedCustody::Intact;
+                }
+                state.family().to_vec()
+            };
+            match self
+                .sealed_retirement_scan(&container_id, &mount, execution_id, &tokens)
+                .await
+            {
+                // The sealed census converged: it signaled the family and no member survived.
+                SignalScan::Signaled { survivors } if survivors.is_empty() => {}
+                _ => return DestroyedCustody::Intact,
+            }
+            let (latest, capped) = controller.family_report();
+            if capped {
+                return DestroyedCustody::Intact;
+            }
+            let pinned: Vec<FamilyMember> = tokens;
+            let unseen = latest.iter().any(|member| {
+                !pinned.contains(&FamilyMember {
+                    pid: member.pid,
+                    start_time: member.start_time,
+                })
+            });
+            if unseen {
+                // A member was reported after the scan began: pin it and scan again.
+                let mut executions = self.executions.lock().await;
+                let Some(state) = executions.get_mut(execution_id) else {
+                    return DestroyedCustody::Intact;
+                };
+                let mut family = state.family().to_vec();
+                for member in &latest {
+                    let pin = FamilyMember {
+                        pid: member.pid,
+                        start_time: member.start_time,
+                    };
+                    if !family.contains(&pin) {
+                        family.push(pin);
+                    }
+                }
+                state.set_family(family);
+                continue;
+            }
+            controller.mark_family_proven_absent();
+            return self.settle_destroyed_custody(stored, execution_id, &container_id).await;
+        }
+        DestroyedCustody::Intact
     }
 
     /// Writes the canceled settlement for a launch whose family was proven absent. A concurrent custody change
@@ -159,20 +210,21 @@ impl DockerWorkerProvider {
 
     /// Pins the command's root identity and every member the supervisor reported holding into the execution's
     /// tracked family, so the census reaches exactly the processes the custody record named and a reused PID
-    /// can never redirect the kill. Returns the engine exec that carries the command.
+    /// can never redirect the kill.
     async fn seed_destroyed_family(
         &self,
         execution_id: &ExecutionId,
         lease_id: &LeaseId,
         native: &NativeIdentity,
         reported: &[sandbox_command_supervisor::protocol::Identity],
-    ) -> Option<String> {
+    ) -> bool {
         let mut executions = self.executions.lock().await;
-        let state = executions.get_mut(execution_id)?;
+        let Some(state) = executions.get_mut(execution_id) else {
+            return false;
+        };
         if state.lease_id() != lease_id {
-            return None;
+            return false;
         }
-        let exec_id = state.exec_id().map(str::to_owned)?;
         let mut family = state.family().to_vec();
         let mut pin = |pid: u32, start_time: u64| {
             let member = FamilyMember { pid, start_time };
@@ -185,23 +237,28 @@ impl DockerWorkerProvider {
             pin(member.pid, member.start_time);
         }
         state.set_family(family);
-        Some(exec_id)
+        true
     }
 
-    /// Reads one pinned identity inside the container. The probe's own failure to run is unproven, never gone.
-    async fn pinned_identity(&self, container_id: &str, pid: u32, start_time: u64) -> PinnedIdentity {
-        let script = vec![
-            "sh".to_owned(),
-            "-c".to_owned(),
-            PINNED_IDENTITY_SCRIPT.to_owned(),
-            "sh".to_owned(),
+    /// Reads one pinned identity inside the container from the sealed artifact. The probe's own failure to run
+    /// is unproven, never gone.
+    async fn pinned_identity(
+        &self,
+        container_id: &str,
+        mount: &RuntimeMount,
+        pid: u32,
+        start_time: u64,
+    ) -> PinnedIdentity {
+        let command = vec![
+            mount.executable(),
+            "--pinned-identity".to_owned(),
             pid.to_string(),
             start_time.to_string(),
         ];
         match Self::exec_collect(
             &self.docker,
             container_id,
-            script,
+            command,
             None,
             &BTreeMap::new(),
             ExecStdin::None,
@@ -217,30 +274,81 @@ impl DockerWorkerProvider {
         }
     }
 
-    /// Records the completion of a launch the takeover retired: its family is absent, so the command answers as a
-    /// hard-canceled execution, the same exit convention the supervisor's own absence receipt produces.
-    async fn record_destroyed_completion(&self, execution_id: &ExecutionId, lease_id: &LeaseId, container_id: &str) {
-        let mut executions = self.executions.lock().await;
-        let Some(state) = executions.get_mut(execution_id) else {
-            return;
-        };
-        if state.lease_id() != lease_id {
-            return;
-        }
-        let exec_id = state.exec_id().map(str::to_owned);
-        *state = ExecutionState::Completed {
-            lease_id: lease_id.clone(),
-            exec_id,
-            container_id: container_id.to_owned(),
-            family: Vec::new(),
-            output: CommandOutput {
-                exit_code: 128 + 9,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-                timed_out: CommandTimeoutStatus::WithinDeadline,
-                truncated: OutputTruncation::Complete,
+    /// Retires the execution's exact family with the sealed artifact's census: the pinned tokens, every process
+    /// carrying the execution marker, and every descendant of those, frozen and killed until none remains. The
+    /// artifact comes from the sealed read-only mount, so the guest cannot replace the code that answers.
+    async fn sealed_retirement_scan(
+        &self,
+        container_id: &str,
+        mount: &RuntimeMount,
+        execution_id: &ExecutionId,
+        tokens: &[FamilyMember],
+    ) -> SignalScan {
+        let mut command = vec![
+            mount.executable(),
+            "--retire-family".to_owned(),
+            signal_number(UnixSignal::Kill).to_string(),
+            format!("{EXECUTION_ID_ENV}={}", execution_id.as_str()),
+        ];
+        command.extend(tokens.iter().copied().map(FamilyMember::token));
+        match Self::exec_collect(
+            &self.docker,
+            container_id,
+            command,
+            None,
+            &BTreeMap::new(),
+            ExecStdin::None,
+            Some(SIGNAL_EXEC_USER),
+            None,
+            None,
+            OutputRetention::Buffer,
+        )
+        .await
+        {
+            Ok(output) => classify_signal_scan(UnixSignal::Kill, output.exit_code, &output.stdout),
+            Err(error) => SignalScan::Unconfirmed {
+                message: format!("sealed retirement census could not run: {error}"),
+                survivors: Vec::new(),
             },
+        }
+    }
+
+    /// Records the completion of a launch the takeover retired: its family is absent, so the command answers as a
+    /// hard-canceled execution, the same exit convention the supervisor's own absence receipt produces. A
+    /// streamed launch also gets its terminal exit marker, which its abandoned collector never published.
+    async fn record_destroyed_completion(&self, execution_id: &ExecutionId, lease_id: &LeaseId, container_id: &str) {
+        let streamed = {
+            let launches = self.launches.lock().await;
+            launches.get(execution_id).is_some_and(|launch| launch.stream_output)
         };
+        let exit_code = 128 + 9;
+        {
+            let mut executions = self.executions.lock().await;
+            let Some(state) = executions.get_mut(execution_id) else {
+                return;
+            };
+            if state.lease_id() != lease_id {
+                return;
+            }
+            let exec_id = state.exec_id().map(str::to_owned);
+            *state = ExecutionState::Completed {
+                lease_id: lease_id.clone(),
+                exec_id,
+                container_id: container_id.to_owned(),
+                family: Vec::new(),
+                output: CommandOutput {
+                    exit_code,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    timed_out: CommandTimeoutStatus::WithinDeadline,
+                    truncated: OutputTruncation::Complete,
+                },
+            };
+        }
+        if streamed {
+            let context = StreamingContext::new(self.js.clone(), lease_id, execution_id);
+            Self::publish_exit_marker(&context, exit_code).await;
+        }
     }
 }
 

@@ -474,6 +474,74 @@ fn held_cancellation_and_release_deadline_never_execute_user_work() {
     }
 }
 
+/// The sealed artifact's guest-independent retirement probes: a pinned identity is proven only from the
+/// kernel's own stat, and the family census retires exactly the marked processes it names.
+#[test]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "A failed native fixture or contract assertion must terminate the test immediately"
+)]
+fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows() {
+    fn run(args: &[&str]) -> std::process::Output {
+        Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"))
+            .args(args)
+            .env_clear()
+            .envs(coverage_environment())
+            .output()
+            .expect("run sealed retirement probe")
+    }
+    let start_of = |pid: u32| -> String {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        stat[stat.rfind(')').unwrap() + 1..]
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .to_owned()
+    };
+    let mut child = Process::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = child.id();
+    let start = start_of(pid);
+    let alive = run(&["--pinned-identity", &pid.to_string(), &start]);
+    assert_eq!(alive.status.code(), Some(0));
+    assert_eq!(alive.stdout, b"alive");
+    let replaced = run(&["--pinned-identity", &pid.to_string(), "1"]);
+    assert_eq!(replaced.stdout, b"gone");
+    let missing = run(&["--pinned-identity", "4194303", "1"]);
+    assert_eq!(missing.stdout, b"gone");
+    let malformed = run(&["--pinned-identity", "0", "1"]);
+    assert_eq!(malformed.status.code(), Some(43));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let ended = run(&["--pinned-identity", &pid.to_string(), &start]);
+    assert_eq!(ended.stdout, b"gone");
+
+    let mut marked = Process::new("/bin/sleep")
+        .arg("30")
+        .env("TROGON_RETIRE_TEST", "marked-1")
+        .spawn()
+        .unwrap();
+    let mut sentinel = Process::new("/bin/sleep").arg("30").spawn().unwrap();
+    let retired = run(&["--retire-family", "9", "TROGON_RETIRE_TEST=marked-1"]);
+    assert_eq!(
+        retired.status.code(),
+        Some(0),
+        "retirement: {:?}",
+        String::from_utf8_lossy(&retired.stderr)
+    );
+    assert!(retired.stdout.is_empty());
+    assert!(
+        marked.try_wait().unwrap().is_some(),
+        "marked process survived the sealed census"
+    );
+    assert!(
+        sentinel.try_wait().unwrap().is_none(),
+        "unmarked sentinel was killed by the sealed census"
+    );
+    sentinel.kill().unwrap();
+    sentinel.wait().unwrap();
+}
+
 #[test]
 #[expect(
     clippy::unwrap_used,

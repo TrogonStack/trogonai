@@ -67,6 +67,15 @@ impl DockerWorkerProvider {
                 CommandReadinessDeniedReason::UnknownBinding
             });
         }
+        // The payload must name the same tenant, attempt and epoch the signed envelope did, so a payload
+        // older than the header can never answer for the assignment the fence has superseded.
+        let signed = scope.scope();
+        if signed.tenant != *binding.tenant()
+            || signed.attempt_id.as_ref() != Some(&binding.target().attempt_id)
+            || signed.epoch != Some(binding.target().epoch)
+        {
+            return denied(CommandReadinessDeniedReason::InvalidBinding);
+        }
         let held = self.active.lock().await.get(binding.lease_id().as_str()).cloned();
         let Some(held) = held else {
             return denied(CommandReadinessDeniedReason::UnknownBinding);

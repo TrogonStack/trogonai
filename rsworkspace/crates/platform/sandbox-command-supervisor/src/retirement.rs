@@ -1,0 +1,380 @@
+//! Guest-independent probes the worker runs for destroyed-custody retirement.
+//!
+//! These run from the sealed, read-only supervisor artifact rather than an interpreter from the guest's
+//! writable rootfs: a root guest can replace `/bin/sh`, so a shell script's output could not prove anything
+//! about custody. Both modes make the reporting process non-dumpable first, so a same-uid guest process
+//! cannot read or change its answer through ptrace, and both print bounded, exact evidence the worker
+//! validates instead of trusting an exit code alone.
+
+use std::collections::BTreeSet;
+use std::io::Write;
+
+/// Largest marker environment entry accepted, in bytes.
+const MAX_MARKER_BYTES: usize = 4096;
+/// Largest number of family tokens a census accepts, matching the supervisor's family bound.
+const MAX_TOKENS: usize = crate::constants::MAX_CHILDREN + 16;
+/// Rounds the descendant walk and the SIGSTOP freeze may take before the census is unproven.
+const MAX_ROUNDS: usize = 32;
+/// SIGKILL passes over the family before survivors make the census unconfirmed.
+const MAX_PASSES: usize = 20;
+/// Pause between kill passes.
+const PASS_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// One process pinned by its PID and `/proc` stat start time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct Token {
+    pid: u32,
+    start_time: u64,
+}
+
+impl Token {
+    fn parse(text: &str) -> Option<Self> {
+        let (pid, start) = text.split_once(':')?;
+        let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 1)?;
+        let start = start.parse::<u64>().ok().filter(|start| *start > 0)?;
+        Some(Self { pid, start_time: start })
+    }
+}
+
+/// One live `/proc/<pid>/stat` snapshot.
+struct Stat {
+    state: u8,
+    parent: u32,
+    start_time: u64,
+}
+
+#[derive(Debug)]
+enum StatError {
+    Absent,
+    Unproven,
+}
+
+fn read_stat(pid: u32) -> Result<Stat, StatError> {
+    let bytes = match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(StatError::Absent),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Err(StatError::Absent),
+        Err(_) => return Err(StatError::Unproven),
+    };
+    parse_stat(&bytes)
+}
+
+fn parse_stat(bytes: &[u8]) -> Result<Stat, StatError> {
+    let end = bytes
+        .iter()
+        .rposition(|byte| *byte == b')')
+        .ok_or(StatError::Unproven)?;
+    let fields: Vec<&[u8]> = bytes[end + 1..]
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty())
+        .collect();
+    let field = |index: usize| fields.get(index).ok_or(StatError::Unproven);
+    let state = *field(0)?.first().ok_or(StatError::Unproven)?;
+    let parent = std::str::from_utf8(field(1)?)
+        .map_err(|_| StatError::Unproven)?
+        .parse::<u32>()
+        .map_err(|_| StatError::Unproven)?;
+    let start_time = std::str::from_utf8(field(19)?)
+        .map_err(|_| StatError::Unproven)?
+        .parse::<u64>()
+        .map_err(|_| StatError::Unproven)?;
+    if start_time == 0 {
+        return Err(StatError::Unproven);
+    }
+    Ok(Stat {
+        state,
+        parent,
+        start_time,
+    })
+}
+
+fn live(stat: &Stat) -> bool {
+    !matches!(stat.state, b'Z' | b'X')
+}
+
+fn hide_report() -> Result<(), ()> {
+    crate::linux::hide_capability_report().map_err(|_| ())
+}
+
+fn print(word: &str) -> i32 {
+    let _ = std::io::stdout().write_all(word.as_bytes());
+    let _ = std::io::stdout().flush();
+    0
+}
+
+fn refuse(reason: &str) -> i32 {
+    let _ = std::io::stderr().write_all(reason.as_bytes());
+    43
+}
+
+/// `--pinned-identity <pid> <start>`: reports `alive` when that exact process is still live, `gone` only
+/// with affirmative evidence (no such PID, a different process at that PID, or a zombie), and any other
+/// outcome as an abnormal exit with a reason on stderr.
+pub(crate) fn pinned_identity(pid: u32, start_time: u64) -> i32 {
+    if hide_report().is_err() {
+        return refuse("untrusted");
+    }
+    // Without a readable /proc nothing is provable; the guest cannot be allowed to make absence look true.
+    if read_stat(unsafe { libc::getpid() } as u32).is_err() {
+        return refuse("untrusted");
+    }
+    if pid <= 1 || start_time == 0 {
+        return refuse("malformed");
+    }
+    match read_stat(pid) {
+        Err(StatError::Absent) => print("gone"),
+        Err(StatError::Unproven) => refuse("unreadable"),
+        Ok(stat) if stat.start_time != start_time => print("gone"),
+        Ok(stat) if !live(&stat) => print("gone"),
+        Ok(_) => print("alive"),
+    }
+}
+
+/// `--retire-family <signal> <marker> [pid:start ...]`: retires the exact family — the pinned tokens, every
+/// process carrying the exact `<marker>` environment entry, and every descendant of those — with SIGSTOP
+/// freeze rounds and SIGKILL passes until none remains. Prints each survivor as `PID START` on stdout, and
+/// exits 0 when at least one process was signaled, 1 when nothing matched, and 3 when a live member could
+/// not be signaled or the census did not converge.
+pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32 {
+    if hide_report().is_err() || signal != libc::SIGKILL {
+        return 64;
+    }
+    if marker.is_empty() || marker.len() > MAX_MARKER_BYTES || marker.contains('\0') || tokens.len() > MAX_TOKENS {
+        return 64;
+    }
+    let mut known: BTreeSet<Token> = BTreeSet::new();
+    for token in tokens {
+        let Some(parsed) = Token::parse(token) else {
+            return 64;
+        };
+        known.insert(parsed);
+    }
+    let self_pid = unsafe { libc::getpid() } as u32;
+    let mut failed = false;
+    let mut stopped: Vec<Token> = Vec::new();
+
+    // SIGSTOP the family until the census stops growing, so no member can fork between the walk and the kill.
+    let mut converged = false;
+    for _ in 0..MAX_ROUNDS {
+        let family = match find_family(&known, marker.as_bytes(), self_pid) {
+            Ok(family) => family,
+            Err(()) => {
+                resume(&stopped);
+                return finish(3, &[]);
+            }
+        };
+        for token in &family {
+            if stopped.contains(token) {
+                continue;
+            }
+            if let Ok(stat) = read_stat(token.pid)
+                && stat.start_time == token.start_time
+                && live(&stat)
+                && unsafe { libc::kill(token.pid as i32, libc::SIGSTOP) } == 0
+            {
+                stopped.push(*token);
+            }
+        }
+        let next = match find_family(&known, marker.as_bytes(), self_pid) {
+            Ok(family) => family,
+            Err(()) => {
+                resume(&stopped);
+                return finish(3, &[]);
+            }
+        };
+        let new_members = next.iter().any(|token| !known.contains(token));
+        known.extend(next);
+        if !new_members {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        resume(&stopped);
+        return finish(3, &[]);
+    }
+
+    let mut signaled: Vec<Token> = Vec::new();
+    let mut found = false;
+    let mut alive: Vec<Token> = Vec::new();
+    for _ in 0..MAX_PASSES {
+        let family = match find_family(&known, marker.as_bytes(), self_pid) {
+            Ok(family) => family,
+            Err(()) => {
+                failed = true;
+                break;
+            }
+        };
+        let mut new_this_pass = false;
+        for token in &family {
+            if known.insert(*token) {
+                new_this_pass = true;
+            }
+        }
+        for token in &family {
+            if signaled.contains(token) {
+                continue;
+            }
+            let Ok(stat) = read_stat(token.pid) else {
+                continue;
+            };
+            if stat.start_time != token.start_time || !live(&stat) {
+                continue;
+            }
+            if unsafe { libc::kill(token.pid as i32, libc::SIGKILL) } == 0 {
+                found = true;
+                signaled.push(*token);
+                new_this_pass = true;
+            } else if read_stat(token.pid).is_ok_and(|stat| stat.start_time == token.start_time && live(&stat)) {
+                failed = true;
+            }
+        }
+        alive.clear();
+        for token in &family {
+            if let Ok(stat) = read_stat(token.pid)
+                && stat.start_time == token.start_time
+                && live(&stat)
+            {
+                alive.push(*token);
+            }
+        }
+        if failed || (alive.is_empty() && !new_this_pass) {
+            break;
+        }
+        std::thread::sleep(PASS_PAUSE);
+    }
+    if failed {
+        resume(&stopped);
+        return finish(3, &[]);
+    }
+    if !alive.is_empty() {
+        return finish(3, &alive);
+    }
+    finish(if found { 0 } else { 1 }, &[])
+}
+
+fn resume(stopped: &[Token]) {
+    for token in stopped {
+        if let Ok(stat) = read_stat(token.pid)
+            && stat.start_time == token.start_time
+        {
+            unsafe {
+                libc::kill(token.pid as i32, libc::SIGCONT);
+            }
+        }
+    }
+}
+
+fn finish(code: i32, survivors: &[Token]) -> i32 {
+    let mut out = Vec::new();
+    for token in survivors {
+        out.extend_from_slice(format!("{} {}\n", token.pid, token.start_time).as_bytes());
+    }
+    let _ = std::io::stdout().write_all(&out);
+    let _ = std::io::stdout().flush();
+    code
+}
+
+/// The family the marker and the pinned tokens name, including every descendant of those processes.
+fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<BTreeSet<Token>, ()> {
+    let mut family: BTreeSet<Token> = BTreeSet::new();
+    for token in known {
+        if token.pid == self_pid {
+            continue;
+        }
+        if let Ok(stat) = read_stat(token.pid)
+            && stat.start_time == token.start_time
+            && live(&stat)
+        {
+            family.insert(*token);
+        }
+    }
+    for entry in std::fs::read_dir("/proc").map_err(|_| ())? {
+        let Ok(entry) = entry else { continue };
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid <= 1 || pid == self_pid {
+            continue;
+        }
+        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
+            continue;
+        };
+        if !environ.split(|byte| *byte == 0).any(|entry| entry == marker) {
+            continue;
+        }
+        if let Ok(stat) = read_stat(pid)
+            && live(&stat)
+        {
+            family.insert(Token {
+                pid,
+                start_time: stat.start_time,
+            });
+        }
+    }
+    for _ in 0..MAX_ROUNDS {
+        let mut added = false;
+        for entry in std::fs::read_dir("/proc").map_err(|_| ())? {
+            let Ok(entry) = entry else { continue };
+            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid <= 1 || pid == self_pid {
+                continue;
+            }
+            let Ok(stat) = read_stat(pid) else { continue };
+            if !live(&stat) {
+                continue;
+            }
+            let token = Token {
+                pid,
+                start_time: stat.start_time,
+            };
+            if family.contains(&token) {
+                continue;
+            }
+            let parent_live = family
+                .iter()
+                .find(|member| member.pid == stat.parent)
+                .is_some_and(|member| {
+                    read_stat(stat.parent).is_ok_and(|parent| parent.start_time == member.start_time)
+                });
+            if parent_live && family.insert(token) {
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    Ok(family)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(
+        clippy::panic,
+        reason = "A failed unit assertion must terminate the test immediately"
+    )]
+    fn tokens_and_stats_are_validated() {
+        assert!(Token::parse("12:34").is_some());
+        assert!(Token::parse("1:34").is_none());
+        assert!(Token::parse("12:0").is_none());
+        assert!(Token::parse("12").is_none());
+        assert!(Token::parse("a:b").is_none());
+        let Ok(stat) = parse_stat(b"12 (sh) S 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 99 0 0") else {
+            panic!("valid stat was refused");
+        };
+        assert_eq!((stat.state, stat.parent, stat.start_time), (b'S', 7, 99));
+        assert!(matches!(
+            parse_stat(b"12 (sh) Z 7 12 12 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 99 0 0"),
+            Ok(stat) if !live(&stat)
+        ));
+        assert!(parse_stat(b"12 (sh) S 7").is_err());
+        assert!(parse_stat(b"no boundary").is_err());
+        assert!(parse_stat(b"12 (sh) S 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0").is_err());
+    }
+}

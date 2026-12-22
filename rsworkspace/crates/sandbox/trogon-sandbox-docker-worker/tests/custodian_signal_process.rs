@@ -568,7 +568,7 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
             }
         }).await.context("post-kill native evidence deadline")??;
         ensure!(after.root.as_ref()==Some(root)&&after.child.as_ref()==Some(child)
-            &&after.ghost.as_ref()==Some(ghost)
+            &&after.ghost.as_ref().is_some_and(|found|found.pid==ghost.pid&&found.start==ghost.start)
             &&after.sentinel.as_ref()==Some(sentinel),"post-kill observer changed pinned evidence");
         report["root_alive_after_public_kill"]=after.root_alive.into();
         report["child_alive_after_public_kill"]=after.child_alive.into();

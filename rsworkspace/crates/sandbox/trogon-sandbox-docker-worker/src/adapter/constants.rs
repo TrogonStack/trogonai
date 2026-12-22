@@ -21,26 +21,6 @@ pub(crate) const MAX_FAMILY_MEMBERS: usize = 4096;
 pub(crate) const TCP_LISTEN_SCRIPT: &str =
     r#"grep -qiE "^ *[0-9]+: [0-9A-F]+:$1 [0-9A-F]+:[0-9A-F]+ 0A " /proc/net/tcp /proc/net/tcp6 2>/dev/null"#;
 
-/// Reports `gone` (exit 0) only with affirmative evidence that the PID named as `"$1"` is no longer the live
-/// process whose `/proc` stat start time (field 22) is `"$2"`: no such PID exists, the PID now belongs to a
-/// different process, or the pinned process is a zombie. It reports `alive` (exit 0) when the pinned process is
-/// still that exact live process. Every other outcome — `/proc` not visible, the stat unreadable or malformed,
-/// a missing reader — is an abnormal exit with a reason on stderr, which the caller must treat as unproven.
-/// This is the pinned-identity check an owner-side retirement of a destroyed command custody runs before it
-/// may take a family away from its supervisor, and before it may settle on a census rooted at the command.
-pub(crate) const PINNED_IDENTITY_SCRIPT: &str = r#"pid="$1"; start="$2"
-[ -e /proc/self/stat ] || { printf untrusted >&2; exit 43; }
-stat_file="/proc/$pid/stat"
-if [ ! -e "$stat_file" ]; then printf gone; exit 0; fi
-stat=$(cat "$stat_file" 2>/dev/null) || { printf unreadable >&2; exit 43; }
-case $stat in *")"*) ;; *) printf malformed >&2; exit 43 ;; esac
-rest=${stat##*)}
-set -- $rest
-case "${20}" in ""|*[!0-9]*) printf malformed >&2; exit 43 ;; esac
-if [ "${20}" != "$start" ]; then printf gone; exit 0; fi
-if [ "$1" = "Z" ]; then printf gone; exit 0; fi
-printf alive; exit 0"#;
-
 /// How long a stdin write waits for the process to accept it before the
 /// caller is told to retry with the same sequence number.
 pub(crate) const STDIN_WRITE_DEADLINE: Duration = Duration::from_secs(5);
