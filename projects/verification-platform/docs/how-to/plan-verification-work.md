@@ -13,6 +13,12 @@ The preview reads the same committed rules and validated local evidence as
 the requirements report. It starts no proof, service, task assignment or
 approval. The project journal remains the authority for work and decisions.
 
+After `trogon verify submit`, use `trogon verify plan --submission` to plan
+from the submitted evidence. This includes prerequisites of the selected
+checks. The command validates the entire submission even with `--only`.
+It stops if that report is missing or damaged. Omit the flag to plan from
+a full local `check` or to discover work before running any checks.
+
 ## Find the question that needs an expert
 
 The human-question group retains legacy unknowns and named open decisions.

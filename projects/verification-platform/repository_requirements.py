@@ -4,7 +4,8 @@ import json
 import re
 from pathlib import Path
 
-from repository_explain import _LIMIT as CHECK_SCOPE, _summarize, show_target, target
+from repository_explain import _LIMIT as CHECK_SCOPE
+from repository_explain import _summarize, retained, show_target, target
 from repository_project import Project, digest, git, read, require, unique
 
 MANIFEST = Path(".config/trogon/requirements.json")
@@ -223,7 +224,13 @@ def _requirements(repo, raw):
     return version, facts, list(decisions.values())
 
 
-def describe(repo: Project, only: str | None) -> dict:
+def describe(repo: Project, only: str | None, *, submission=False) -> dict:
+    report, _ = trace(repo, only, submission=submission)
+    return report
+
+
+def trace(repo: Project, only: str | None, *, submission: bool) -> tuple[dict, set[str]]:
+    """Keep the complete validated check inventory for planning, even when filtering requirements."""
     require(repo.profile == "checks", "Requirement traceability requires the checks profile")
     repo.clean()
     path = repo.root / MANIFEST
@@ -238,14 +245,7 @@ def describe(repo: Project, only: str | None) -> dict:
     )
     version, facts, decisions = _requirements(repo, raw)
     require(only is None or any(row["id"] == only for row in facts), "Select an existing requirement ID")
-    folder = repo.state / "checks" / repo.commit
-    report = folder / "report.json"
-    evidence = {}
-    packets = {}
-    if report.exists() or report.is_symlink():
-        require(folder.resolve() == folder, "Use the original worktree's private evidence directory")
-        retained, packets = repo.evidence(folder)
-        evidence = {row["id"]: row for row in retained["checks"]}
+    evidence = retained(repo, submission, allow_missing_check=True)
     requirements = []
     for fact in facts:
         if only is not None and fact["id"] != only:
@@ -258,15 +258,15 @@ def describe(repo: Project, only: str | None) -> dict:
                 "method": spec["method"],
                 "objective": spec["objective"],
                 "scope": CHECK_SCOPE[spec["method"]],
-                "status": "retained" if name in evidence else "not-run",
+                "status": "retained" if name in evidence.checks else "not-run",
                 "target": target(spec),
             }
-            if name in evidence:
-                packet = packets[name]
+            if name in evidence.checks:
+                packet = evidence.packets[name]
                 result, control = _summarize(packet["check"], packet["observation"])
                 item.update(
                     {
-                        **{key: evidence[name][key] for key in ("digest", "inventory", "controls")},
+                        **{key: evidence.checks[name][key] for key in ("digest", "inventory", "controls")},
                         "target": target(packet["check"]),
                         "observation": packet["observation"],
                         "toolchain": packet["tools"]["toolchain"],
@@ -297,6 +297,7 @@ def describe(repo: Project, only: str | None) -> dict:
     result = {
         "schema": version,
         "stage": "requirements",
+        "source": evidence.source,
         "project": repo.name,
         "commit": repo.commit,
         "tree": repo.tree,
@@ -316,10 +317,12 @@ def describe(repo: Project, only: str | None) -> dict:
                 "decision_scope": DECISION_SCOPE,
             }
         )
-    return result
+    return result, set(evidence.checks)
 
 
 def show(report: dict):
+    if report["source"]:
+        print("Report from", report["source"])
     print("Tree", report["tree"])
     print("Configuration", report["config"])
     print("Manifest", report["manifest"]["path"], report["manifest"]["sha256"])

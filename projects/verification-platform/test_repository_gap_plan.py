@@ -1,10 +1,10 @@
 """Proposed work preserves evidence gaps without assigning or executing work."""
 
+import json
 from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
-import json
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import repository_checks as checks
 import repository_cli as cli
@@ -43,7 +43,7 @@ class GapPlanTests(RepositoryCase):
         with patch("sys.argv", ["trogon", str(self.root), "verify", "plan", *flags]):
             return cli.dispatch(cli.parse())
 
-    def collect(self, repo):
+    def collect(self, repo, *, submission=False):
         def lean(spec, _inputs):
             return (
                 spec["theorems"], [spec["control"]],
@@ -51,6 +51,8 @@ class GapPlanTests(RepositoryCase):
             )
 
         with patch.object(checks, "_lean", side_effect=lean):
+            if submission:
+                return repo.collect(project.private(project.private(repo.session) / "submission"))
             return repository_impact.check(repo, None)
 
     def graph(self):
@@ -87,6 +89,7 @@ class GapPlanTests(RepositoryCase):
         self.assertFalse(self.state.exists())
         self.assertEqual(report["schema"], 1)
         self.assertEqual(report["stage"], "requirement-plan")
+        self.assertIsNone(report["source"])
         self.assertEqual(report["commit"], repo.commit)
         self.assertEqual(report["tree"], repo.tree)
         self.assertEqual(report["config"], repo.config)
@@ -142,6 +145,7 @@ class GapPlanTests(RepositoryCase):
         self.collect(repo)
         with patch.object(checks, "run", side_effect=AssertionError("executed checks")):
             report = self.command()
+        self.assertEqual(report["source"], "check")
         self.assertNotIn("run-check", {item["kind"] for item in report["engineering_work"]})
         self.assertIn("supply-implication", {item["kind"] for item in report["engineering_work"]})
         self.assertIn("establish-assumption", {item["kind"] for item in report["engineering_work"]})
@@ -151,6 +155,50 @@ class GapPlanTests(RepositoryCase):
         self.assertEqual(report["guarantee"], "unproved")
         self.assertFalse(report["mathematical_verification"])
         self.assertEqual(len(report["human_questions"]), 1)
+
+    def test_offline_submission_covers_all_dependencies_in_one_read(self):
+        repo = self.graph()
+        self.collect(repo, submission=True)
+        with (
+            patch.object(project.Project, "evidence", autospec=True, side_effect=project.Project.evidence) as read,
+            patch.object(cli.service, "active", side_effect=AssertionError("queried service")),
+            patch.object(checks, "run", side_effect=AssertionError("executed checks")),
+        ):
+            report = self.command("--only", self.rule["id"], "--submission", "--json")
+        read.assert_called_once_with(ANY, repo.session / "submission")
+        self.assertEqual(report["source"], "submit")
+        self.assertEqual(report["requirements"], [self.rule["id"]])
+        kinds = {item["kind"] for item in report["engineering_work"]}
+        self.assertNotIn("run-check", kinds)
+        self.assertIn("supply-implication", kinds)
+        self.assertIn("prove-correspondence", kinds)
+        self.assertTrue(report["advisory"])
+        self.assertEqual(report["guarantee"], "unproved")
+        self.assertFalse(report["mathematical_verification"])
+        text = StringIO()
+        with redirect_stdout(text):
+            cli.show(report, False)
+        self.assertIn("Report from submit", text.getvalue())
+        self.assertIn("run-check", {item["kind"] for item in self.command()["engineering_work"]})
+
+    def test_submission_rejects_incomplete_or_changed_unselected_evidence_despite_valid_check(self):
+        repo = self.graph()
+        self.collect(repo)
+        folder = repo.session / "submission"
+        report = self.collect(repo, submission=True)
+        background = next(row for row in report["checks"] if row["id"] == "background")
+        path = folder / "report.json"
+        path.write_bytes(project.encode({**report, "checks": report["checks"][:-1]}))
+        with self.assertRaisesRegex(ValueError, "another revision"):
+            self.command("--submission", "--only", self.rule["id"])
+        path.write_bytes(project.encode(report))
+        (folder / "evidence" / background["digest"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.command("--submission", "--only", self.rule["id"])
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "No retained submit"):
+            self.command("--submission")
+        self.assertEqual(self.command()["source"], "check")
 
     def test_repeated_and_filtered_plans_keep_stable_work_ids(self):
         self.graph()
@@ -234,36 +282,29 @@ class GapPlanTests(RepositoryCase):
             self.command()
 
     def test_decision_v2_report_consumer_keeps_open_and_unlinked_questions(self):
-        repo = self.graph()
-        validated = requirements.describe(repo, None)
+        self.graph()
         shared = {
             "id": "retention", "question": "What retention period is required?",
-            "state": "open", "responsible": "storage-domain-expert", "authority": "declared-only",
+            "state": "open", "responsible": "storage-domain-expert",
         }
         unlinked = {
             "id": "restore", "question": "Who can restore the journal?",
-            "state": "open", "responsible": None, "authority": "declared-only",
+            "state": "open", "responsible": None,
         }
         answered = {
             "id": "retry", "question": "Should retries preserve the original guard?",
             "state": "answered", "responsible": "storage-domain-expert",
             "answer": "Yes", "rationale": "A fresh guard changes the original request.",
-            "authority": "declared-only",
         }
-        validated["schema"] = 2
-        validated["decision_records"] = [shared, unlinked, answered]
-        for row in validated["requirements"]:
-            row["decisions"] = [shared, answered]
-
-        def report(_repo, only):
-            result = deepcopy(validated)
-            if only is not None:
-                result["requirements"] = [row for row in result["requirements"] if row["id"] == only]
-            return result
-
-        with patch.object(requirements, "describe", side_effect=report):
-            full = plans.describe(repo, None)
-            filtered = plans.describe(repo, self.rule["id"])
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest.update(version=2, decisions=[shared, unlinked, answered])
+        for row in manifest["requirements"]:
+            row["decisions"] = [shared["id"], answered["id"]]
+        self.manifest.write_text(json.dumps(manifest))
+        self.commit()
+        repo = self.load()
+        full = plans.describe(repo, None)
+        filtered = plans.describe(repo, self.rule["id"])
         decisions = {item["decision"]: item for item in full["human_questions"] if "decision" in item}
         self.assertEqual(set(decisions), {"retention", "restore"})
         self.assertEqual(decisions["retention"]["requirements"], ["late-client", self.rule["id"]])

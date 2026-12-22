@@ -1,12 +1,13 @@
 """Preview unresolved requirement work without executing or assigning it."""
 
 import repository_requirements as requirements
-from repository_explain import _LIMIT as CHECK_SCOPE, show_target, target
+from repository_explain import _LIMIT as CHECK_SCOPE
+from repository_explain import show_target, target
 from repository_project import Project, digest, encode
 
 SCOPE = (
     "Advisory proposed work only. This preview does not execute checks, assign work or approve decisions. "
-    "The database-backed project journal remains authoritative. Suggested check commands are "
+    "The JetStream project journal remains authoritative. Suggested check commands are "
     "independent recipes and can repeat shared dependencies. Retained observations and answered "
     "decisions do not prove assumptions or implementation correspondence."
 )
@@ -34,18 +35,8 @@ def _ordered(entries):
     return rows
 
 
-def _retained(repo):
-    folder = repo.state / "checks" / repo.commit
-    path = folder / "report.json"
-    if path.exists() or path.is_symlink():
-        report, _ = repo.evidence(folder)
-        return {row["id"] for row in report["checks"]}
-    return set()
-
-
-def describe(repo: Project, only: str | None) -> dict:
-    report = requirements.describe(repo, only)
-    retained = _retained(repo)
+def describe(repo: Project, only: str | None, *, submission=False) -> dict:
+    report, retained = requirements.trace(repo, only, submission=submission)
     human = {}
     engineering = {}
     for row in report["requirements"]:
@@ -131,7 +122,7 @@ def describe(repo: Project, only: str | None) -> dict:
     return {
         "schema": 1,
         "stage": "requirement-plan",
-        **{key: report[key] for key in ("project", "commit", "tree", "config", "manifest")},
+        **{key: report[key] for key in ("source", "project", "commit", "tree", "config", "manifest")},
         "advisory": True,
         "requirements": sorted(row["id"] for row in report["requirements"]),
         "human_questions": _ordered(human),
@@ -144,6 +135,8 @@ def describe(repo: Project, only: str | None) -> dict:
 
 
 def show(report: dict):
+    if report["source"]:
+        print("Report from", report["source"])
     print("Tree", report["tree"])
     print("Configuration", report["config"])
     print("Manifest", report["manifest"]["path"], report["manifest"]["sha256"])

@@ -110,6 +110,11 @@ A failed or focused run does not replace the last successful full report. The re
 
 After a [submission](#open-the-dashboard-for-a-commit), run `"$TROGON" verify explain --submission` to read the separate evidence sent for review. This works with the service stopped. The CLI verifies the stored digests before displaying either report. It never falls back from a missing submission to a local check. Use `release` for current publication status.
 
+If you committed a requirements manifest, inspect the same submission with
+`"$TROGON" verify requirements --submission` and `"$TROGON" verify plan --submission`.
+The default views use the separate full `check` report. A submitted check
+can satisfy a proposed run while its implementation correspondence stays open.
+
 ### Start with a bounded TLA+ model
 
 For a new checks project, choose the TLA+ example during initialization. Start Docker first.

@@ -263,7 +263,9 @@ class MixedRepositoryTest(Checkout):
         )
 
     def test_publish_all(self):
-        self.clone_examples("--example", "lean", "--example", "tlc", "--example", "hydro")
+        self.clone_examples("--example", "lean", "--example", "tlc", "--example", "hydro", "--requirements")
+        for command in ("requirements", "plan"):
+            self.assertIn(b"No retained submit report", self.invoke(command, "--submission", fail=True))
         options = ("--trust", self.trust, "--port", self.number)
         state = self.invoke("submit", *options)
         claims = ["removal", "journal", "scheduler-interleavings"]
@@ -279,12 +281,31 @@ class MixedRepositoryTest(Checkout):
             facts["scheduler-interleavings"]["executions"],
             {"removal_stays_terminal": 6, "resurrection_is_detected": 6},
         )
+        trace = self.invoke("requirements", "--submission")
+        self.assertEqual(trace["source"], "submit")
+        self.assertEqual(trace["commit"], state["commit"])
+        self.assertEqual(len(trace["requirements"]), 2)
+        for rule in trace["requirements"]:
+            (check,) = rule["checks"]
+            self.assertEqual(check["id"], "removal")
+            self.assertEqual(check["status"], "retained")
+            self.assertEqual(check["digest"], evidence["observations"][0]["digest"])
+            self.assertEqual(rule["status"], "unproved")
+        plan = self.invoke("plan", "--submission")
+        self.assertEqual(plan["source"], "submit")
+        self.assertEqual(plan["manifest"], trace["manifest"])
+        work = {item["kind"] for item in plan["engineering_work"]}
+        self.assertIn("prove-correspondence", work)
+        self.assertNotIn("run-check", work)
+        self.assertIn("run-check", {item["kind"] for item in self.invoke("plan")["engineering_work"]})
         for index, claim in enumerate(claims):
             if index == 1:
                 self.dashboard(state, "partial")
             if index:
                 self.invoke("release", fail=True)
                 self.invoke("stop")
+                self.assertEqual(self.invoke("requirements", "--submission"), trace)
+                self.assertEqual(self.invoke("plan", "--submission"), plan)
                 self.assertEqual(self.invoke("submit", *options), state)
             for stage in ("admission", "support", "acceptance", "publication"):
                 role = "verifier" if stage == "support" else "reviewer"
@@ -307,6 +328,13 @@ class MixedRepositoryTest(Checkout):
         self.assertEqual(released["commit"], evidence["commit"])
         verified = self.invoke("confirm", self.home / "receipt.json")
         self.assertEqual(verified["guarantees"], released["guarantees"])
+        self.assertEqual(self.invoke("requirements", "--submission"), trace)
+        self.invoke("stop")
+        # Even an unlinked Hydro packet belongs to the same full submission.
+        artifact = self.repo / ".git" / evidence["observations"][-1]["artifact"]
+        artifact.write_bytes(b"changed")
+        for command in ("requirements", "plan"):
+            self.assertIn(b"evidence changed", self.invoke(command, "--submission", fail=True))
         self.assertFalse(self.cmd(["git", "status", "--porcelain"]))
 
 

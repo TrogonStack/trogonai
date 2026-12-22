@@ -1,10 +1,10 @@
 """Requirement reports preserve the distinction between declarations and implementation proof."""
 
+import json
+import os
 from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
-import json
-import os
 from unittest.mock import patch
 
 import repository_checks as checks
@@ -62,6 +62,7 @@ class RequirementsTests(RepositoryCase):
             report = self.command("--only", self.requirement["id"], "--json")
         self.assertFalse(self.state.exists())
         self.assertEqual(report["schema"], 1)
+        self.assertIsNone(report["source"])
         self.assertEqual(report["commit"], repo.commit)
         self.assertEqual(report["tree"], repo.tree)
         self.assertEqual(report["config"], repo.config)
@@ -212,12 +213,15 @@ class RequirementsTests(RepositoryCase):
         self.assertEqual(report["requirements"][0]["gaps"], ["missing-checks", "missing-implementation"])
         self.assertEqual(report["requirements"][0]["status"], "unproved")
         with patch.object(checks, "run", side_effect=AssertionError("ran a check")):
-            for action in ("check", "submit", "release"):
-                with self.subTest(action=action), patch(
-                    "sys.argv", ["trogon", str(self.root), "verify", action]
+            for flags in (
+                ["check"], ["submit"], ["release"], ["requirements", "--submission"], ["plan", "--submission"]
+            ):
+                with (
+                    self.subTest(flags=flags),
+                    patch("sys.argv", ["trogon", str(self.root), "verify", *flags]),
+                    self.assertRaisesRegex(ValueError, "Define 1 to 32 checks"),
                 ):
-                    with self.assertRaisesRegex(ValueError, "Define 1 to 32 checks"):
-                        cli.dispatch(cli.parse())
+                    cli.dispatch(cli.parse())
 
     def test_unanswered_discovery_rule_does_not_halt_an_independent_requirement(self):
         self.prepare()
@@ -271,9 +275,46 @@ class RequirementsTests(RepositoryCase):
         current = self.load()
         self.assertNotEqual(current.commit, repo.commit)
         self.assertEqual(self.command()["requirements"][0]["checks"][0]["status"], "not-run")
+        with self.assertRaisesRegex(ValueError, "No retained submit"):
+            self.command("--submission")
         with patch.object(checks, "_lean", return_value=self.lean_result(current.checks[0])):
-            current.collect(project.private(project.private(current.session) / "submission"))
+            submitted = current.collect(project.private(project.private(current.session) / "submission"))
         self.assertEqual(self.command()["requirements"][0]["checks"][0]["status"], "not-run")
+        with (
+            patch.object(cli.service, "active", side_effect=AssertionError("queried service")),
+            patch.object(checks, "run", side_effect=AssertionError("executed checks")),
+        ):
+            report = self.command("--submission", "--only", self.requirement["id"], "--json")
+        self.assertEqual(report["source"], "submit")
+        (row,) = report["requirements"]
+        (check,) = row["checks"]
+        self.assertEqual(check["status"], "retained")
+        self.assertEqual(check["digest"], submitted["checks"][0]["digest"])
+        self.assertEqual(row["source_correspondence"], "unproved")
+        self.assertFalse(report["mathematical_verification"])
+        text = StringIO()
+        with redirect_stdout(text):
+            cli.show(report, False)
+        self.assertIn("Report from submit", text.getvalue())
+
+    def test_submission_rejects_linked_or_changed_files_despite_valid_check(self):
+        repo = self.prepare()
+        folder = project.private(project.private(repo.session) / "submission")
+        with patch.object(checks, "_lean", return_value=self.lean_result(repo.checks[0])):
+            repository_impact.check(repo, None)
+            submitted = repo.collect(folder)
+        for path in (folder, folder / "report.json", folder / "evidence"):
+            with self.subTest(path=path.name):
+                moved = path.rename(self.home / path.name)
+                path.symlink_to(moved)
+                with self.assertRaisesRegex(ValueError, "original worktree|invalid report"):
+                    self.command("--submission")
+                path.unlink()
+                moved.rename(path)
+        (folder / "evidence" / submitted["checks"][0]["digest"]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.command("--submission")
+        self.assertEqual(self.command()["source"], "check")
 
     def test_missing_or_invalid_manifest_does_not_change_legacy_configuration(self):
         repo = self.example()
