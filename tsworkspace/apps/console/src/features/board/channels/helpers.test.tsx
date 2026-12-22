@@ -49,7 +49,19 @@ describe('model helpers', () => {
   });
 
   it('parses task ids without duplicates', () => {
-    expect(taskIds('#a, b\n a')).toEqual(['a', 'b']);
+    const id = '01arz3ndektsv4rrffq69g5fav';
+    expect(taskIds(`#${id}, tsk_${id}\n #tsk_${id} ${id}`)).toEqual([`tsk_${id}`]);
+    expect(taskIds(' , ')).toEqual([]);
+  });
+
+  it.each([
+    '#',
+    'tsk_',
+    'tsk_81arz3ndektsv4rrffq69g5fav',
+    '01arz3ndektsv4rrffq69g5fai',
+    'thr_01arz3ndektsv4rrffq69g5fav',
+  ])('rejects malformed dependency %s', (id) => {
+    expect(() => taskIds(`tsk_01arz3ndektsv4rrffq69g5fav, ${id}`)).toThrow('task ID');
   });
 
   it('parses terminal refs strictly', () => {

@@ -287,13 +287,22 @@ describe('posting', () => {
     const form = await screen.findByRole('form', { name: 'New message' });
     await userEvent.type(within(form).getByLabelText('Message'), 'Do the thing');
     await userEvent.click(within(form).getByLabelText('Create as task'));
-    await userEvent.type(within(form).getByLabelText('Task dependencies'), '#a, b  a');
+    const needs = within(form).getByLabelText('Task dependencies');
+    await userEvent.type(needs, 'invalid');
+    await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent('task ID');
+    expect(changeTask).not.toHaveBeenCalled();
+    await userEvent.clear(needs);
+    await userEvent.type(needs, '01arz3ndektsv4rrffq69g5fav #tsk_01arz3ndektsv4rrffq69g5fav');
     await userEvent.type(within(form).getByLabelText('Assign task to'), 'bob');
     await userEvent.click(within(form).getByRole('button', { name: 'Post message' }));
     await waitFor(() => expect(changeTask).toHaveBeenCalledTimes(1));
     expect(changeTask.mock.calls[0]![0]).toMatchObject({
       boardId: 'brd-1',
-      action: { case: 'create', value: { needs: ['a', 'b'], assignee: 'bob', post: { channel: 'general' } } },
+      action: {
+        case: 'create',
+        value: { needs: ['tsk_01arz3ndektsv4rrffq69g5fav'], assignee: 'bob', post: { channel: 'general' } },
+      },
     });
     expect(await screen.findByText('Task created.')).toBeInTheDocument();
   });

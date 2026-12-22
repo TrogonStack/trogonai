@@ -78,14 +78,14 @@ export function labelMap(text: string): Record<string, string> {
 }
 
 export function taskIds(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(/[\s,]+/)
-        .map((id) => id.replace(/^#/, ''))
-        .filter(Boolean),
-    ),
-  ];
+  const ids = new Set<string>();
+  for (const token of value.split(/[\s,]+/)) {
+    if (!token) continue;
+    const id = /^#?(?:tsk_)?([0-7][0-9a-hjkmnp-tv-z]{25})$/.exec(token)?.[1];
+    if (!id) throw new Error('Enter a valid task ID for each dependency.');
+    ids.add(`tsk_${id}`);
+  }
+  return [...ids];
 }
 
 export function firstLine(message: board.Message | undefined): string {

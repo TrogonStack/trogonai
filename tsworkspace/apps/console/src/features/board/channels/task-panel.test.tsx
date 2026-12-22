@@ -77,7 +77,12 @@ describe('task panel', () => {
   });
 
   it('assigns, unassigns and edits dependencies', async () => {
-    const client = withThread(taskThread({ assignee: 'bob', needs: ['a'] }, { canAssign: true, canEditNeeds: true }));
+    const client = withThread(
+      taskThread(
+        { assignee: 'bob', needs: ['tsk_01arz3ndektsv4rrffq69g5fav'] },
+        { canAssign: true, canEditNeeds: true },
+      ),
+    );
     renderInspector(client, open);
     await userEvent.click(await screen.findByRole('button', { name: 'Change assignment' }));
     const editor = screen.getByRole('form', { name: 'Assignment' });
@@ -95,10 +100,18 @@ describe('task panel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Edit dependencies' }));
     const needs = within(screen.getByRole('form', { name: 'Dependencies' })).getByRole('textbox');
     await userEvent.clear(needs);
-    await userEvent.type(needs, 'x, y');
+    await userEvent.type(needs, 'invalid');
+    await userEvent.click(screen.getByRole('button', { name: 'Save dependencies' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('task ID');
+    expect(client.changeTask).toHaveBeenCalledTimes(2);
+    await userEvent.clear(needs);
+    await userEvent.type(needs, '#01arz3ndektsv4rrffq69g5faw, tsk_01arz3ndektsv4rrffq69g5fax');
     await userEvent.click(screen.getByRole('button', { name: 'Save dependencies' }));
     await waitFor(() => expect(client.changeTask).toHaveBeenCalledTimes(3));
-    expect(client.changeTask.mock.calls[2]![0].action).toMatchObject({ case: 'needs', value: { needs: ['x', 'y'] } });
+    expect(client.changeTask.mock.calls[2]![0].action).toMatchObject({
+      case: 'needs',
+      value: { needs: ['tsk_01arz3ndektsv4rrffq69g5faw', 'tsk_01arz3ndektsv4rrffq69g5fax'] },
+    });
   });
 
   it('offers only the status actions the viewer may take', async () => {

@@ -96,7 +96,13 @@ export function TaskPanel({ boardId, thread, viewer }: { boardId: string; thread
         setEditor('none');
       }
     } else if (editor === 'needs') {
-      const needs = taskIds(editorValue);
+      let needs: string[];
+      try {
+        needs = taskIds(editorValue);
+      } catch (error) {
+        notify(failure(error), true);
+        return;
+      }
       if ([...needs].sort().join(' ') === [...task.needs].sort().join(' ')) return setEditor('none');
       if (await perform({ case: 'needs', value: { needs } }, 'Dependencies saved.')) setEditor('none');
     }
