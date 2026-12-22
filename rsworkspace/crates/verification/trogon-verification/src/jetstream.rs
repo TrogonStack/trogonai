@@ -96,6 +96,19 @@ impl JetStreamJournal {
         }
     }
 
+    /// Confirm one append against an already verified project prefix.
+    #[cfg(feature = "scheduler-target")]
+    pub(crate) async fn confirm_append(&self, project: &str, previous: u64, sequence: u64) -> Result<Stored> {
+        ensure!(valid_token(project) && sequence > previous, "invalid project receipt");
+        let prefix = format!("{PREFIX}.{project}.");
+        let filter = format!("{prefix}*.*");
+        let message = self.stream.get_last_raw_message_by_subject(&filter).await?;
+        ensure!(message.sequence == sequence, "project changed during submission");
+        self.observed.fetch_max(sequence, Ordering::Relaxed);
+        self.verify().await?;
+        decode(&prefix, &filter, previous, &message)
+    }
+
     async fn verify(&self) -> Result<()> {
         let previous = self.observed.load(Ordering::Relaxed);
         let raw: serde_json::Value = self.js.request(format!("STREAM.INFO.{STREAM}"), &()).await?;

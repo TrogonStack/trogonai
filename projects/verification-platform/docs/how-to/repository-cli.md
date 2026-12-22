@@ -1,0 +1,161 @@
+# Verify a GitHub repository
+
+Run `trogon verify` in a trusted Git checkout. Commit the rules and their controls so another contributor can reproduce the checks. Use the dashboard URL from `submit` to follow the same JetStream journal through review and publication.
+
+| What you want to do | Profile | What `release` gives you |
+| --- | --- | --- |
+| Check Lean theorems, TLA+ models or Hydro scenarios in your repository | `checks` | A receipt for the published guarantees at one Git commit |
+| Take the supported Scheduler change through Atlas, Board, Harness, source proof, signed build and Wasmtime | `scheduler` | A receipt for the reviewed component on the active local route |
+
+Neither profile creates a GitHub release, publishes an image or deploys to a cluster. GitHub hosts the inputs. The journal, review requests, signatures and build outputs stay on the operator's workstation.
+
+## Set up the CLI once
+
+Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
+
+```sh
+git clone --branch yordis/feat-verification-cli https://github.com/TrogonStack/trogonai.git
+cd trogonai
+mise trust
+mise install python rust github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
+(cd rsworkspace && mise exec -- cargo build --locked -p trogon-verification --features scheduler-target)
+export TROGON="$PWD/projects/verification-platform/bin/trogon"
+"$TROGON" verify --help
+```
+
+Use this executable from the project you want to verify. The absolute path also works if your shell already has a command named `trogon`. Inside TrogonAI, `mise run --skip-tools trogon -- verify --help` uses the same CLI. To select another checkout without changing directories, put `--repo "$CHECKOUT"` immediately after `verify`.
+
+Only run reviewed repositories. Proof files and Cargo builds can execute code. The CLI limits the environment passed to checks, but a local process can still access the workstation. Keep signing agents and protected material away from untrusted changes.
+
+## Check a first commit
+
+In your GitHub project's checkout, create an example with a working Lean theorem and a deliberately broken control. Choose a lowercase project slug of up to 44 characters. Skip initialization if the repository already has the configuration.
+
+```sh
+"$TROGON" verify init --project orders --example --github
+git add .config/trogon/verify.json verification/Removal.lean verification/BrokenRemoval.lean .github/workflows/trogon-verify.yml
+git commit -s -m "test: check that a removed schedule stays removed"
+"$TROGON" verify check
+```
+
+The example proves that a deleted schedule cannot resume in a small model. The broken version allows it to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
+
+`check` runs the committed inputs without starting a service. It returns a nonzero exit code on a failed proof, missing control or dirty checkout. Use `check --json` to compare the commit, tree, configuration digest and check digests on a second machine. The CLI reads regular Git blobs from the current SHA-1 commit. Symlinks, submodule contents and ignored files cannot supply inputs.
+
+### Run checks on GitHub
+
+`--github` adds [a workflow](../../examples/repository/verify.yml) to your project. Omit the flag and the workflow path in `git add` for local use only. Review the generated file before pushing it. It pins TrogonAI to the CLI checkout's commit, which must be available from GitHub. Update that pin when you adopt a new tool revision. Change the `main` branch filter if needed.
+
+The job runs `check --json` on pushes to `main` and manual runs. It uses read-only repository access, separate tool and project checkouts, and no signing credentials. Inspect the result under **Actions → Verify committed proofs**. Only run it on trusted revisions. It does not submit claims or grant approvals. Keep Hydro in a local-only project because the adapter rejects CI.
+
+## Open the dashboard for a commit
+
+Choose the review policy **before the first submission**. For a proposal that cannot be approved, use the following commands.
+
+```sh
+"$TROGON" verify submit
+"$TROGON" verify status
+```
+
+For a publishable run, use the following first submission instead. Set `TRUST` to a private directory outside the checkout containing `reviewer.pub` and `verifier.pub` for two independently enrolled Ed25519 identities. Set `REVIEWER` to the reviewer's account name. Use public files only.
+
+```sh
+"$TROGON" verify submit --trust "$TRUST" --reviewer "$REVIEWER"
+"$TROGON" verify status --json
+```
+
+Open the printed URL, normally [the local dashboard](http://127.0.0.1:9152/). **Overview** shows the Git commit and claims. Select a claim to see the obligation and control. **Evidence** shows the pinned inputs. **Event journal** shows the decisions and their sequence. The dashboard refreshes automatically. Leave the operator checkout on this commit while the workflow runs.
+
+The CLI runs the checks on first submission. It stores the evidence, public inputs and file-backed JetStream data in the worktree's private Git directory. To find the session, run the following command from the checkout root.
+
+```sh
+SESSION="$(git rev-parse --absolute-git-dir)/trogon-verification/$(git rev-parse HEAD)"
+```
+
+For the checks profile, inspect `$SESSION/submission/report.json` and the corresponding files in `$SESSION/submission/evidence/`. Compare the digests with an independent `check --json` from another clone of the same revision. Share only the material needed for a review. Keep the operator's session private.
+
+## Approve one decision
+
+1. Read `status` for the claim, stage, role and full request digest. The reviewer admits the claim. The verifier checks the proof, controls and limits and decides whether to support it. The reviewer then decides on acceptance and publication separately. Each additional claim gets its own decisions.
+1. Save the exact request outside the repository. Inspect the command, actor, project, journal incarnation, head, policy and evidence. Compare its SHA-256 with the digest from `status`. Leave the JSON bytes unchanged, including the absence of a final newline.
+1. If the named role approves, have that person sign the file through their SSH agent. Return only the detached signature to the operator.
+
+```sh
+"$TROGON" verify review > "$REQUEST"
+shasum -a 256 "$REQUEST"
+ssh-keygen -Y sign -n trogon-verification-review-v1 -f "$PUBLIC_KEY" "$REQUEST"
+```
+
+Set `DIGEST` to the inspected request's full SHA-256. Submit the returned signature from the operator's checkout.
+
+```sh
+"$TROGON" verify approve "$DIGEST" --signature "$REQUEST.sig"
+"$TROGON" verify status
+```
+
+If the approving person operates the CLI directly with their own enrolled agent, they can use `approve "$DIGEST"` after inspection. A stale digest or a signature for a different role cannot advance the workflow. If a reviewer disagrees, leave the decision pending and resolve it with the project owner.
+
+Once every claim has a reusable publication, export a receipt to a new file outside the checkout.
+
+```sh
+"$TROGON" verify release --output "$RECEIPT"
+"$TROGON" verify stop
+```
+
+The CLI rechecks the journal, signed decisions and retained evidence. The receipt records the commit, tree, report, journal head and publication references. It describes the decision at that head. Check the current journal again before relying on an older export.
+
+## Run the signed Scheduler path
+
+Use a dedicated trusted TrogonAI clone and its own CLI. Build the native service in that clone. It resolves the verification scripts from the checkout where it was compiled. This profile supports the [specific ResumeSchedule assignment](workflow.md). Prepare [the Atlas export, offline model and proof tools](workflow.md#require-separate-reviewers). Set `PROJECT` to the approved Atlas project slug. Put the signed `atlas.json`, public `issuer.pem`, independently confirmed `issuer.sha256`, `reviewer.pub`, `verifier.pub` and `builder.pub` in `TRUST` outside the clone. The three SSH identities must be distinct.
+
+```sh
+export TROGON="$PWD/projects/verification-platform/bin/trogon"
+export ATLAS_CHECKOUT AENEAS_DIR VERIFY_MODEL_FILE
+"$TROGON" verify init --project "$PROJECT" --profile scheduler
+git add .config/trogon/verify.json
+git commit -s -m "test: bind Scheduler reviews to the Atlas project"
+mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed
+"$TROGON" verify submit --trust "$TRUST" --reviewer "$REVIEWER"
+"$TROGON" verify status
+```
+
+Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before submission. Use disposable local providers only.
+
+Follow [the same signature procedure](#approve-one-decision) for each decision. The verifier signs the evidence checks. The reviewer handles the remaining review roles, including design, code and release. After design approval, Board assigns work and Harness proposes a change. The operator commits the candidate separately and checks it against the Scheduler proof and controls. Use `status` to follow processing. Review the actual change and source evidence before approving the build.
+
+At `build`, the enrolled builder inspects `$SESSION/request.json` and runs `"$TROGON" verify build` with the builder's SSH agent. The operator verifies the signed component and asks for the release decision. **Approving that decision enables local installation, probes and routing.** Once the dashboard reports completion, run `"$TROGON" verify release` to confirm the live route and save the receipt. The receipt names the built candidate and its base commit.
+
+To recheck the [merged source](merged-source.md), use `release --merged "$MERGED_CHECKOUT"` with a separate clean checkout matching the signed build tree. [Packaging and shared storage](package-scheduler.md) have separate requirements. A local receipt grants no production authority.
+
+## Resume or switch commits
+
+- Run `status` for the active commit or repeat `submit` to reconcile it. Retries reuse the saved policy and journal. A different reviewer, different trust files or a change from proposal to signed review requires a new commit.
+- Run `stop` before switching commits. It stops the managed service for this checkout and keeps the journal. To return, check out the original commit and run `submit` again with the original prerequisites.
+- If port 9152 is occupied, stop the previous dashboard in its checkout or use `submit --port 9153`. The CLI never takes over an unrelated listener.
+- If Harness started and no candidate was recorded, preserve that session. Check the Board assignment and Harness outcome before starting a new project. Replaying an unknown launch can duplicate work. A candidate without a source receipt still needs investigation and proof.
+- Keep the private Git directory and its journal together. A fresh clone reproduces inputs but has no prior approvals. A missing journal, changed evidence, expired review window or withdrawal requires investigation. Do not clear the history to bypass it.
+
+## Define your own checks
+
+Use version `1`, profile `checks` and 1 to 32 entries in `.config/trogon/verify.json`. Each entry has a distinct lowercase `id`, a one-line `objective`, a `method` and the fields below. Paths are relative to the repository root. The CLI accepts no shell command in this configuration.
+
+| Method | Required fields | Expected result |
+| --- | --- | --- |
+| `lean` | `file`, `theorems`, `control` | A self-contained Lean file with the named axiom-free theorems. The control must refute the first theorem's identical statement using `by decide`. |
+| `tlc` | `file`, `control`, `violation` | Two `.cfg` files for the same TLA+ module. Start them with `\* expect: pass` and `\* expect: violation AtMostOnce` respectively, substituting the named invariant. Select the model with `\* spec: Model.tla` on line two if needed. Requires Docker. |
+| `hydro` | `manifest`, `target`, `tests`, `controls` | A Cargo package with a direct `hydro_lang` dependency and adjacent `Cargo.lock`. Each named test and control must pass and report multiple Hydro executions. Runs locally only. |
+
+For TLC, a check object can look like this.
+
+```json
+{
+  "id": "journal",
+  "objective": "A retry cannot append a second decision",
+  "method": "tlc",
+  "file": "spec/Guarded.cfg",
+  "control": "spec/RefreshGuard.cfg",
+  "violation": "AtMostOnce"
+}
+```
+
+Keep the model's scope visible in the objective. Model checking covers the configured bounds. A Lean model theorem describes the stated model. Hydro reports the executions explored by the tests.

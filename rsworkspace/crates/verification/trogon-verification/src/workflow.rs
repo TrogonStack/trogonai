@@ -65,6 +65,7 @@ mod constants;
 mod evidence;
 mod input;
 mod release;
+pub mod repository;
 pub mod route;
 
 use std::collections::BTreeMap;
