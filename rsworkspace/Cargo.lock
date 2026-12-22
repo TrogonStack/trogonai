@@ -15595,6 +15595,7 @@ dependencies = [
  "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
+ "trogon-decider-test",
  "trogon-nats",
  "uuid",
 ]

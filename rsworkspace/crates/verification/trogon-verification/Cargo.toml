@@ -7,7 +7,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+scheduler-target = ["dep:trogon-decider-test"]
+
 [dependencies]
+trogon-decider-test = { workspace = true, optional = true }
 chrono.workspace = true
 prost.workspace = true
 anyhow.workspace = true
