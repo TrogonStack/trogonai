@@ -285,7 +285,9 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
     }
     if matches!(tail, Tail::EndsWithoutAbsence) {
         // A family report, then the stream ends on a frame boundary with no terminal absence — what a
-        // collector sees when the guest destroys the supervisor before it reports absence.
+        // collector sees when the guest destroys the supervisor before it reports absence. The concurrent
+        // signal is drained first: closing with unread input would send RST and turn the clean end into a
+        // transport error.
         events(
             stream,
             &[EventWire::Family {
@@ -297,6 +299,7 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
             }],
         )
         .await?;
+        let _ = signal_request(stream, &id).await?;
         return Ok(());
     }
     let (mut request_id, mut signal) = signal_request(stream, &id).await?;
