@@ -23,6 +23,17 @@ TLC = {
     "RefreshAfterLoss": "violation OneResultPerCommand",
     "SplitIntent": "violation IntentMatchesDecision",
     "WitnessRecovery": "violation NoRecoveredApproval",
+    "WorkGuard": "pass",
+    "SlotOnly": "violation WithinAllowance",
+    "HolderOnly": "violation ExclusiveLease",
+    "ObsoleteTimer": "violation CurrentTimer",
+    "InclusiveEnd": "violation CurrentSubmission",
+    "IgnoreGeneration": "violation CurrentSubmission",
+    "IdOnly": "violation OriginalReceipt",
+    "RecheckExpiry": "violation OriginalReceipt",
+    "ClaimOnly": "violation NoWithdrawnPublication",
+    "DispatchOnReplay": "violation ReplayHasNoEffects",
+    "WitnessTakeover": "violation NoRecoveredTakeover",
 }
 LAWS = (
     "stale",
@@ -80,8 +91,15 @@ def programs():
         "journal-tlc": Program(
             "tlc",
             ("mise", "run", "--skip-tools", "tla:check", *cfg),
-            (*cfg, f"{MODEL}/VerificationJournal.tla", ".config/mise/tasks/tla/check"),
-            "One withdrawal and one approval with at most one lost response.",
+            (
+                *cfg,
+                f"{MODEL}/VerificationJournal.tla",
+                f"{MODEL}/VerificationWork.tla",
+                ".config/mise/tasks/tla/check",
+            ),
+            "One release approval with a possible lost reply. Separately, one claim, "
+            "two slots, two holders, two lease attempts and one submission retry. "
+            "The journal assumes atomic append and a complete retained prefix.",
         ),
         "journal-lean": Program(
             "lean",
@@ -162,8 +180,8 @@ def observe(method, text, files=None):
         ) != len(TLC):
             raise ValueError("unexpected TLC inventory")
         return {
-            "inventory": ["ProjectGuard"],
-            "controls": list(TLC)[1:],
+            "inventory": [case for case, expected in TLC.items() if expected == "pass"],
+            "controls": [case for case, expected in TLC.items() if expected != "pass"],
             "counts": counts,
         }
     if method == "lean":

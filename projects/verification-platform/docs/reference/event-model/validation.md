@@ -38,6 +38,21 @@ mise run --skip-tools tla:check tlaworkspace/verification-journal/*.cfg
 
 The model starts with one eligible release. It explores one approval command, an independent withdrawal and at most one lost publish reply. The length of the abstract journal represents equality of matching heads. It assumes a complete retained prefix and atomic conditional append. It does not model JetStream internals, broker deduplication, provider calls or the rest of the release workflow.
 
+### Work and publication races
+
+The [work model](../../../../../tlaworkspace/verification-journal/VerificationWork.tla) starts with an admitted claim. Two 40-minute requests compete for 60 minutes. Two contributors can take the funded task over at most two lease generations. The clock ranges from 0 through 3. A writer can pause before submitting a decision. The model combines independent verification and acceptance in one event.
+
+Run `python3 projects/verification-platform/evidence.py run journal-tlc` locally. The receipt records both guarded configurations, the named controls and each state count. Check the control name before interpreting a counterexample.
+
+| Configuration | Expected observation |
+| --- | --- |
+| `WorkGuard` | The funded work fits the allowance. Only the current lease permits a submission. Rebuilding the queue dispatches nothing. |
+| `SlotOnly`, `HolderOnly` | A narrower comparison permits overspending or simultaneous holders. |
+| `ObsoleteTimer`, `InclusiveEnd`, `IgnoreGeneration` | An old timer expires a renewed lease, a submission arrives at expiry, or a former generation submits work. |
+| `IdOnly`, `RecheckExpiry` | A changed request receives an old receipt, or an identical late retry loses it. |
+| `ClaimOnly`, `DispatchOnReplay` | A stale approval survives withdrawal, or replay dispatches pending work. |
+| `WitnessTakeover` | The correct protocol can renew a lease, expire it, accept a replacement, publish, withdraw and recover the original submission receipt. This is a reachability witness. |
+
 ### Journal transition laws
 
 Run `python3 projects/verification-platform/evidence.py run journal-lean` to check the [Lean model](../../../Journal.lean) and retain its axiom reports. A matching retry must recover its original receipt even after later writes. Reusing a command ID with different intent must produce a conflict. A second reservation must fit the remaining allowance. A submission must arrive before expiry, and a timer must match both the generation and the current deadline. A withdrawal blocks publication for the required pin even after unrelated appends.
