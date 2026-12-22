@@ -132,7 +132,11 @@ async fn a_hung_proxy_fails_at_the_ready_timeout() -> Result<(), Box<dyn std::er
         return Err("a proxy that only sleeps was taken as serving".into());
     };
     // The real moments its few instructions waited for a CPU are excused; the rest of the ceiling is not.
-    assert!(started.elapsed() < READY_TIMEOUT * 2, "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() >= READY_TIMEOUT && started.elapsed() < READY_TIMEOUT * 2,
+        "{:?}",
+        started.elapsed()
+    );
     Ok(())
 }
 
@@ -166,6 +170,7 @@ async fn a_failed_start_kills_the_proxy_and_removes_its_directory() -> Result<()
             Err("the hung proxy did not write its pid and policy path".to_string())
         })
     };
+    let started = tokio::time::Instant::now();
     let spawn = tokio::spawn({
         let hung = hung.clone();
         async move { LeaseProxy::spawn(&hung, &NetworkPolicy::DenyAll).await }
@@ -176,6 +181,11 @@ async fn a_failed_start_kills_the_proxy_and_removes_its_directory() -> Result<()
     let Err(_error) = spawn.await? else {
         return Err("a proxy that only sleeps was taken as serving".into());
     };
+    assert!(
+        started.elapsed() >= READY_TIMEOUT && started.elapsed() < READY_TIMEOUT * 2,
+        "{:?}",
+        started.elapsed()
+    );
     assert!(
         // SAFETY: signal 0 checks for the process without touching its memory.
         unsafe { libc::kill(pid as libc::pid_t, 0) } != 0,
