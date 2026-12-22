@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import repository_requirements
 from repository_project import HEX, Project, encode, read, require
 
 
@@ -9,7 +10,7 @@ def export(release: dict) -> bytes:
     return encode(release) + b"\n"
 
 
-def compare(repo: Project, receipt_path: Path, current: dict) -> dict:
+def compare(repo: Project, receipt_path: Path, current: dict, *, requirements=False) -> dict:
     require(repo.profile == "checks", "Receipt confirmation requires the checks profile")
     require(
         isinstance(current, dict)
@@ -72,10 +73,67 @@ def compare(repo: Project, receipt_path: Path, current: dict) -> dict:
         read(receipt_path, 4 << 20) == export(current),
         "Receipt differs from the current release. Recheck the commit and journal head",
     )
-    return {
+    result = {
         "stage": "verified",
         "commit": repo.commit,
         "position": position,
         "head": head,
         "guarantees": guarantees,
     }
+    if requirements:
+        result["trace"] = _trace(repo, report, guarantees)
+    return result
+
+
+def _trace(repo: Project, report: dict, guarantees: dict) -> dict:
+    declared = repository_requirements.describe(repo, None, submission=True)
+    require(
+        declared["source"] == "submit"
+        and declared["project"] == repo.name
+        and all(declared[key] == report[key] for key in ("commit", "tree", "config")),
+        "Requirements belong to a different submission",
+    )
+    published = {row["id"]: row for row in report["checks"]}
+    fields = ("id", "method", "objective", "inventory", "controls", "digest")
+    rules = []
+    for rule in declared["requirements"]:
+        checks = []
+        for check in rule["checks"]:
+            name = check["id"]
+            require(
+                check["status"] == "retained"
+                and name in guarantees
+                and published[name] == {key: check.get(key) for key in fields},
+                "Requirement check differs from the published submission",
+            )
+            checks.append(
+                {
+                    "id": name,
+                    "method": check["method"],
+                    "digest": check["digest"],
+                    "publication": guarantees[name],
+                }
+            )
+        rules.append({"id": rule["id"], "gaps": rule["gaps"], "status": "unproved", "checks": checks})
+    return {
+        "source": declared["source"],
+        "manifest": declared["manifest"],
+        "requirements": rules,
+        "guarantee": "unproved",
+        "mathematical_verification": False,
+        "source_correspondence": "unproved",
+    }
+
+
+def show_trace(trace: dict):
+    print("Manifest", trace["manifest"]["path"], trace["manifest"]["sha256"])
+    for rule in trace["requirements"]:
+        print("Requirement", rule["id"], rule["status"])
+        for gap in rule["gaps"]:
+            print("  Gap", gap)
+        for check in rule["checks"]:
+            print("  Check", check["id"], check["method"])
+            print("    Evidence", check["digest"])
+            print("    Publication", check["publication"])
+    print("Source correspondence", trace["source_correspondence"])
+    print("Mathematical verification", trace["mathematical_verification"])

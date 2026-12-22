@@ -323,6 +323,20 @@ Once every claim has a reusable publication, export a receipt to a new file outs
 
 The CLI rechecks the journal, signed decisions and retained evidence. The receipt records the commit, tree, report, journal head and publication references. It describes the decision at that head.
 
+If this revision has a committed requirements manifest, follow the
+published checks back to their rules with the same receipt.
+
+```sh
+"$TROGON" verify confirm "$RECEIPT" --requirements --json
+```
+
+The optional `trace` includes the manifest digest, each requirement ID and
+its open gaps. Match each linked check's `digest` to the submitted evidence
+and `publication` to **Guarantee reference** in the dashboard. A rule without
+a linked check has an empty list. A single check can appear under several
+rules. Publication applies to the check. Each rule's implementation
+correspondence stays unproved. The command leaves the exported file unchanged.
+
 Before relying on an older checks receipt, return to the original clean checkout and commit. Run `submit` if the dashboard is stopped, then `confirm "$RECEIPT"`. The command compares the original file byte for byte with a fresh reading of the release. A changed publication, stale journal head or reformatted file fails confirmation. A receipt alone cannot establish current approval from another clone. For the Scheduler profile, use `release` to check the active route.
 
 ## Run the signed Scheduler path

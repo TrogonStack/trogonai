@@ -3,13 +3,20 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
+import repository_checks
+import repository_project as project
+import repository_requirements
 from repository_project import encode
-from repository_receipt import compare
+from repository_receipt import compare, export, show_trace
 from repository_service import Repository
+from test_repository_project import RepositoryCase
 
 
 class ReceiptTests(unittest.TestCase):
@@ -134,3 +141,113 @@ class ReceiptTests(unittest.TestCase):
         self.repo.profile = "scheduler"
         with self.assertRaisesRegex(ValueError, "checks profile"):
             compare(self.repo, self.path, self.live)
+
+
+class ReceiptTraceTests(RepositoryCase):
+    def setUp(self):
+        super().setUp()
+        project.initialize(self.root, "sample", "checks", "lean", requirements=True)
+        manifest = self.root / repository_requirements.MANIFEST
+        rules = json.loads(manifest.read_bytes())
+        rules["requirements"][1].update(checks=[], obligations=[])
+        manifest.write_bytes(encode(rules))
+        self.commit()
+        self.repo = self.load()
+        spec = self.repo.checks[0]
+        result = (
+            spec["theorems"],
+            [spec["control"]],
+            {"toolchain": repository_checks.ev.TOOLCHAIN, "refuted": spec["theorems"][0]},
+        )
+        with patch.object(repository_checks, "_lean", return_value=result):
+            report = self.repo.collect(project.private(project.private(self.repo.session) / "submission"))
+        self.live = {
+            "stage": "complete",
+            "scope": "published-guarantees",
+            "project": self.repo.project,
+            "commit": self.repo.commit,
+            "tree": self.repo.tree,
+            "position": 25,
+            "head": 41,
+            "incarnation": "first",
+            "policy": "f" * 64,
+            "guarantees": {"removal": "1" * 64},
+            "report": report,
+        }
+        self.path = self.home / "receipt.json"
+        self.path.write_bytes(export(self.live))
+
+    def test_trace_limits_publication_to_linked_check_and_omits_manifest_prose(self):
+        result = compare(self.repo, self.path, self.live, requirements=True)
+        trace = result.pop("trace")
+        self.assertEqual(result, compare(self.repo, self.path, self.live))
+        self.assertEqual(trace["source"], "submit")
+        self.assertEqual(trace["guarantee"], "unproved")
+        self.assertEqual(trace["source_correspondence"], "unproved")
+        self.assertFalse(trace["mathematical_verification"])
+        linked, unlinked = trace["requirements"]
+        self.assertEqual(linked["status"], "unproved")
+        self.assertEqual(unlinked["status"], "unproved")
+        self.assertEqual(unlinked["checks"], [])
+        self.assertIn("missing-checks", unlinked["gaps"])
+        digest = self.live["report"]["checks"][0]["digest"]
+        self.assertEqual(
+            linked["checks"],
+            [{"id": "removal", "method": "lean", "digest": digest, "publication": "1" * 64}],
+        )
+        self.assertEqual(
+            trace["manifest"]["sha256"], project.digest((self.root / repository_requirements.MANIFEST).read_bytes())
+        )
+        output = StringIO()
+        with redirect_stdout(output):
+            show_trace(trace)
+        for expected in (trace["manifest"]["sha256"], digest, "1" * 64, "unproved", "missing-checks"):
+            self.assertIn(expected, output.getvalue())
+        for private in ("given", "unknowns", "implementation should", self.repo.checks[0]["objective"]):
+            self.assertNotIn(private, json.dumps(trace) + output.getvalue())
+        self.assertEqual(self.path.read_bytes(), export(self.live))
+
+    def test_confirmation_requires_the_manifest_only_when_requested(self):
+        (self.root / repository_requirements.MANIFEST).unlink()
+        self.assertNotIn("trace", compare(self.repo, self.path, self.live))
+        with self.assertRaisesRegex(ValueError, "Commit or set aside"):
+            compare(self.repo, self.path, self.live, requirements=True)
+
+    def test_invalid_receipt_stops_before_trace_lookup(self):
+        self.path.write_bytes(b"{}")
+        with patch.object(repository_requirements, "describe") as describe:
+            with self.assertRaisesRegex(ValueError, "Receipt differs"):
+                compare(self.repo, self.path, self.live, requirements=True)
+            describe.assert_not_called()
+
+    def test_trace_refuses_different_source_revision_or_retained_evidence(self):
+        original = repository_requirements.describe(self.repo, None, submission=True)
+        for change in (
+            {"source": "check"},
+            {"project": "other"},
+            {"commit": "0" * 40},
+            {"tree": "0" * 40},
+            {"config": "0" * 64},
+        ):
+            with (
+                self.subTest(change=change),
+                patch.object(repository_requirements, "describe", return_value={**original, **change}),
+                self.assertRaisesRegex(ValueError, "submission"),
+            ):
+                compare(self.repo, self.path, self.live, requirements=True)
+        for change in (
+            {"status": "not-run"},
+            {"id": "absent"},
+            {"method": "tlc"},
+            {"digest": "0" * 64},
+            {"controls": []},
+            {"inventory": []},
+        ):
+            changed = deepcopy(original)
+            changed["requirements"][0]["checks"][0].update(change)
+            with (
+                self.subTest(change=change),
+                patch.object(repository_requirements, "describe", return_value=changed),
+                self.assertRaisesRegex(ValueError, "check"),
+            ):
+                compare(self.repo, self.path, self.live, requirements=True)

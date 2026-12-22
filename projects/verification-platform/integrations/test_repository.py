@@ -126,7 +126,7 @@ class Checkout(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("VERIFY_REPOSITORY") == "1", "requires the native service, Lean and NATS")
 class RepositoryTest(Checkout):
     def setUp(self):
-        self.clone_examples("--example")
+        self.clone_examples("--example", "--requirements", "--github")
 
     def test_publish(self):
         options = ("--trust", self.trust, "--port", self.number)
@@ -208,9 +208,20 @@ class RepositoryTest(Checkout):
         self.assertEqual(verified["stage"], "verified")
         self.assertEqual(verified["guarantees"], released["guarantees"])
         self.assertEqual(verified["head"], state["head"])
+        self.assertNotIn("trace", verified)
+        confirmed = self.invoke("confirm", output, "--requirements")
+        trace = confirmed.pop("trace")
+        self.assertEqual(confirmed, verified)
+        self.assertEqual(len(trace["requirements"]), 2)
+        for rule in trace["requirements"]:
+            (check,) = rule["checks"]
+            self.assertEqual(check["publication"], released["guarantees"]["removal"])
+            self.assertEqual(check["digest"], evidence["observations"][0]["digest"])
+            self.assertEqual(rule["status"], "unproved")
         self.assertEqual(self.invoke("status"), state)
         output.write_bytes(original.replace(b'"schema":1', b'"schema":true'))
         self.assertIn(b"Receipt differs", self.invoke("confirm", output, fail=True))
+        self.assertIn(b"Receipt differs", self.invoke("confirm", output, "--requirements", fail=True))
         self.assertEqual(Path(released["release_file"]).read_bytes(), original)
         output.write_bytes(original)
         self.invoke("stop")
@@ -328,6 +339,21 @@ class MixedRepositoryTest(Checkout):
         self.assertEqual(released["commit"], evidence["commit"])
         verified = self.invoke("confirm", self.home / "receipt.json")
         self.assertEqual(verified["guarantees"], released["guarantees"])
+        confirmed = self.invoke("confirm", self.home / "receipt.json", "--requirements")
+        publications = confirmed.pop("trace")
+        self.assertEqual(confirmed, verified)
+        self.assertEqual(publications["manifest"], trace["manifest"])
+        self.assertFalse(publications["mathematical_verification"])
+        self.assertEqual(publications["source_correspondence"], "unproved")
+        for row, rule in zip(publications["requirements"], trace["requirements"], strict=True):
+            self.assertEqual(row["id"], rule["id"])
+            self.assertEqual(row["status"], "unproved")
+            self.assertIn("missing-implementation", row["gaps"])
+            (check,) = row["checks"]
+            self.assertEqual(check["id"], "removal")
+            self.assertEqual(check["publication"], self.view()["proof"]["claims"]["removal"]["publication"])
+            self.assertEqual(check["digest"], rule["checks"][0]["digest"])
+        self.assertEqual(self.invoke("status"), state)
         self.assertEqual(self.invoke("requirements", "--submission"), trace)
         self.invoke("stop")
         # Even an unlinked Hydro packet belongs to the same full submission.
