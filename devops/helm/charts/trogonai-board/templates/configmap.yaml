@@ -18,6 +18,9 @@ data:
   {{- end }}
   BOARD_OIDC_ISSUER: {{ required "board.oidc.issuer is required" .Values.board.oidc.issuer | quote }}
   BOARD_OIDC_AUDIENCE: {{ required "board.oidc.audience is required" .Values.board.oidc.audience | quote }}
+  {{- with .Values.board.oidc.acceptedAudiences }}
+  BOARD_OIDC_ACCEPTED_AUDIENCES: {{ join "," . | quote }}
+  {{- end }}
   {{- $mode := include "trogonai-board.signIn" . }}
   {{- $signIn := .Values.board.signIn | default dict }}
   {{- with $signIn.mode }}

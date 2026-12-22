@@ -148,7 +148,9 @@ export const boardPaths: ReadonlySet<string> = new Set(boardMethods.map((method)
 
 export type BoardCredentials = 'trusted-proxy' | 'oidc' | 'dev-token';
 export type BoardState = 'ready' | 'not-configured' | 'credential-unavailable';
-export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none' };
+// `terminal` is a separate capability: direct sign-in forwards Board calls, but has no sandbox credential to open
+// the terminal WebSocket with yet, so the page must not offer terminal controls there.
+export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none'; terminal: boolean };
 
 const bearer = /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i;
 const sessionTag = /^[A-Za-z0-9_-]+$/;
@@ -213,21 +215,29 @@ export type BoardGatewayOptions = {
   credentials: BoardCredentials;
   // Only the local development server holds a static Board token. A deployment never sets it.
   devToken?: string;
+  // Direct sign-in holds the session in the relay, not in this server. This asks the relay for the signed-in
+  // person's token, with only the browser's own cookie, or resolves undefined when there is no live session.
+  // It rejects when the relay cannot answer. The token is attached to the Board call and never reaches the page.
+  sessionToken?: (req: IncomingMessage) => Promise<string | undefined>;
   // The caller proves the request came from the Console page. Board calls are POST only.
   sameOrigin: (req: IncomingMessage) => boolean;
 };
 
 export function boardGateway(options: BoardGatewayOptions) {
-  const { upstream, credentials, devToken, sameOrigin } = options;
+  const { upstream, credentials, devToken, sessionToken, sameOrigin } = options;
   const terminalUpstream = options.terminalUpstream ?? upstream;
   const state: BoardState = !upstream
     ? 'not-configured'
-    : credentials === 'oidc' || (credentials === 'dev-token' && !devToken)
+    : (credentials === 'oidc' && !sessionToken) || (credentials === 'dev-token' && !devToken)
       ? 'credential-unavailable'
       : 'ready';
+  // Matches the upgrade refusal below, so the page only offers a terminal this server can open.
+  const terminalForwarded =
+    credentials !== 'oidc' && !(credentials === 'dev-token' && !devToken) && terminalUpstream !== undefined;
   const status: BoardStatus = {
     state,
     credentials: state !== 'ready' ? 'none' : credentials === 'trusted-proxy' ? 'proxy' : 'server',
+    terminal: state === 'ready' && terminalForwarded,
   };
 
   function forward(req: IncomingMessage, res: ServerResponse, target: URL, method: string) {
@@ -250,9 +260,36 @@ export function boardGateway(options: BoardGatewayOptions) {
         if (tags.length !== 1 || !sessionTag.test(tags[0])) return res.writeHead(409).end();
         headers['board-session'] = tags[0];
       }
+    } else if (credentials === 'oidc') {
+      if (!sessionToken) return refuse(res, 503, 'unavailable', 'Board is not available.', 'credential-unavailable');
+      const aborted = new AbortController();
+      res.once('close', () => aborted.abort());
+      sessionToken(req).then(
+        (token) => {
+          if (aborted.signal.aborted) return;
+          if (token === undefined)
+            return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
+          dispatch(req, res, target, method, { ...headers, authorization: `Bearer ${token}` });
+        },
+        () => {
+          if (!aborted.signal.aborted)
+            refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
+        },
+      );
+      return;
     } else {
       headers.authorization = `Bearer ${devToken}`;
     }
+    dispatch(req, res, target, method, headers);
+  }
+
+  function dispatch(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target: URL,
+    method: string,
+    headers: Record<string, string>,
+  ) {
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     const call = send({
       hostname: target.hostname.replace(/^\[|\]$/g, ''),
@@ -296,7 +333,7 @@ export function boardGateway(options: BoardGatewayOptions) {
     // its own upgrade handling, for example the Vite reload socket.
     upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
       if (req.url !== boardTerminalPath) return false;
-      if (credentials === 'oidc' || (credentials === 'dev-token' && !devToken) || !terminalUpstream) {
+      if (!terminalForwarded || !terminalUpstream) {
         socket.once('error', () => socket.destroy());
         socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         return true;

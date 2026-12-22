@@ -7,7 +7,7 @@ import { isBoardPath, isDashboardPath } from '../lib/dashboard-path.ts';
 import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
 import { boardTerminalPath } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
-import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
+import { checkSession, reportSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import type { ConsoleAuthMode } from './provider-relay.ts';
@@ -124,6 +124,35 @@ function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: bo
     });
   }
   return files;
+}
+
+// The relay holds the direct sign-in session and the person's verified ID token. Only this server asks for the
+// token, over loopback, with just the browser's cookie and the Console origin. The path is on no browser allowlist.
+const boardCredentialPath = '/internal/board-credential';
+const maxCredentialBytes = 16 * 1024;
+
+function relayBoardToken(relayPort: number, origin: string) {
+  return async (req: IncomingMessage) => {
+    // A missing, duplicated or malformed session cookie is no session.
+    const cookie = sessionCookie(req.headers.cookie);
+    if (req.headersDistinct.cookie?.length !== 1 || !cookie) return undefined;
+    const reply = await fetch('http://127.0.0.1:' + relayPort + boardCredentialPath, {
+      method: 'POST',
+      headers: { Origin: origin, Cookie: cookie },
+      signal: AbortSignal.timeout(5_000),
+      redirect: 'manual',
+    });
+    if (reply.status !== 200) {
+      await reply.body?.cancel();
+      if (reply.status === 401 || reply.status === 403) return undefined;
+      throw new Error('The relay did not release a Board credential.');
+    }
+    const body = await reply.text();
+    if (body.length > maxCredentialBytes) throw new Error('The relay credential is too large.');
+    const { token } = JSON.parse(body) as { token?: unknown };
+    if (typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return token;
+    throw new Error('The relay returned an unusable Board credential.');
+  };
 }
 
 const forwarded = [
@@ -293,6 +322,7 @@ export function providerConsole(
         upstream: options.boardUpstream,
         terminalUpstream: options.boardTerminalUpstream,
         credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
+        sessionToken: proxy ? undefined : relayBoardToken(options.relayPort, origin),
         sameOrigin: consolePageRequest(origin),
       });
   const listener: RequestListener = async (req, res) => {

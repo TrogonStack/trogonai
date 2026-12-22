@@ -13,7 +13,7 @@ const messages = {
   loading: 'Checking the Board connection…',
   'not-configured': 'Board is not configured for this Console. Set TROGONAI_BOARD_UPSTREAM_URL on the Console server.',
   'credential-unavailable':
-    'This Console has no Board credential configured. Board access needs a trusted proxy in front of the Console.',
+    'This Console has no Board credential configured. Sign-in at the Console or a trusted proxy supplies one; for local development set TROGONAI_BOARD_DEV_TOKEN.',
   error: 'The Board connection could not be checked. The Console server may still be starting.',
   signin: 'The proxy could not verify your session. Reload to sign in again.',
 } as const;

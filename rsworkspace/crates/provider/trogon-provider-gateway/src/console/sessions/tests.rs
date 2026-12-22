@@ -1,5 +1,9 @@
 use super::*;
 
+fn credential() -> Credential {
+    Credential::new("id-token".into())
+}
+
 fn person() -> SubjectPrincipal {
     SubjectPrincipal::from_tokens("person", "alice").unwrap()
 }
@@ -29,7 +33,7 @@ fn exchange(sessions: &Sessions) -> (HeaderMap, Pending) {
 
 fn establish(sessions: &Sessions, pending: Pending) -> HeaderValue {
     sessions
-        .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+        .establish(pending, person(), SystemTime::now() + SESSION_TTL, credential())
         .unwrap()
 }
 
@@ -70,14 +74,14 @@ fn logout_or_relogin_cancels_an_in_flight_exchange_and_invalidates_prior_session
     let _ = sessions.logout(&browser);
     assert!(
         sessions
-            .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+            .establish(pending, person(), SystemTime::now() + SESSION_TTL, credential())
             .is_none()
     );
     let (browser, pending) = exchange(&sessions);
     let replacement = sessions.begin(&browser).unwrap();
     assert!(
         sessions
-            .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+            .establish(pending, person(), SystemTime::now() + SESSION_TTL, credential())
             .is_none()
     );
     let pending = sessions
@@ -125,17 +129,21 @@ fn duplicate_or_malformed_cookies_do_not_authorize_login_or_session_use() {
 fn only_unexpired_person_grants_establish_a_session() {
     let sessions = Sessions::default();
     let (_, pending) = exchange(&sessions);
-    assert!(sessions.establish(pending, person(), SystemTime::UNIX_EPOCH).is_none());
+    assert!(
+        sessions
+            .establish(pending, person(), SystemTime::UNIX_EPOCH, credential())
+            .is_none()
+    );
     let (_, pending) = exchange(&sessions);
     let service = SubjectPrincipal::from_tokens("service", "worker").unwrap();
     assert!(
         sessions
-            .establish(pending, service, SystemTime::now() + SESSION_TTL)
+            .establish(pending, service, SystemTime::now() + SESSION_TTL, credential())
             .is_none()
     );
     let (_, pending) = exchange(&sessions);
     let expires = SystemTime::now() + Duration::from_secs(45);
-    let cookie = sessions.establish(pending, person(), expires).unwrap();
+    let cookie = sessions.establish(pending, person(), expires, credential()).unwrap();
     assert!(sessions.remaining(&headers(&cookie)).unwrap() <= Duration::from_secs(45));
     let seconds: u64 = cookie
         .to_str()
@@ -152,7 +160,7 @@ fn only_unexpired_person_grants_establish_a_session() {
     assert_eq!(sessions.entries.lock().unwrap()[&id].expires, expires);
     let (_, pending) = exchange(&sessions);
     let cookie = sessions
-        .establish(pending, person(), SystemTime::now() + SESSION_TTL * 2)
+        .establish(pending, person(), SystemTime::now() + SESSION_TTL * 2, credential())
         .unwrap();
     assert!(sessions.remaining(&headers(&cookie)).unwrap() <= SESSION_TTL);
     assert!(
@@ -176,7 +184,7 @@ fn expiry_is_checked_at_consumption_exchange_completion_and_each_use() {
     assert!(sessions.consume(&headers(&login.cookie), &login.state).is_none());
     assert!(
         sessions
-            .establish(pending, person(), SystemTime::now() + SESSION_TTL)
+            .establish(pending, person(), SystemTime::now() + SESSION_TTL, credential())
             .is_none()
     );
     assert!(sessions.authenticate(&browser).is_none());
@@ -200,4 +208,117 @@ fn capacity_rejects_new_logins_without_evicting_live_entries_and_reclaims_expire
     assert!(sessions.authenticate(&active).is_none());
     assert!(sessions.begin(&HeaderMap::new()).is_some());
     assert_eq!(sessions.entries.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_credential_follows_the_active_session_and_nothing_else() {
+    let sessions = Sessions::default();
+    let (waiting, pending) = exchange(&sessions);
+    assert!(
+        sessions.credential(&waiting).is_none(),
+        "an unfinished login has no credential"
+    );
+    assert!(sessions.credential(&HeaderMap::new()).is_none());
+
+    let cookie = sessions
+        .establish(
+            pending,
+            person(),
+            SystemTime::now() + SESSION_TTL,
+            Credential::new("token-a".into()),
+        )
+        .unwrap();
+    let active = headers(&cookie);
+    assert_eq!(sessions.credential(&active).unwrap().expose(), "token-a");
+    assert_eq!(format!("{:?}", sessions.credential(&active).unwrap()), "Credential(..)");
+
+    let (_, other) = exchange(&sessions);
+    let other = headers(&establish(&sessions, other));
+    assert_eq!(sessions.credential(&other).unwrap().expose(), "id-token");
+    assert_eq!(sessions.credential(&active).unwrap().expose(), "token-a");
+
+    sessions.logout(&active);
+    assert!(sessions.credential(&active).is_none());
+}
+
+#[test]
+fn an_expired_session_releases_no_credential() {
+    let sessions = Sessions::default();
+    let (_, pending) = exchange(&sessions);
+    let active = headers(&establish(&sessions, pending));
+    assert!(sessions.credential(&active).is_some());
+    for entry in sessions.entries.lock().unwrap().values_mut() {
+        entry.deadline = Instant::now();
+    }
+    assert!(sessions.credential(&active).is_none());
+}
+
+fn id(browser: &HeaderMap) -> SessionId {
+    let known = |browser| match browser {
+        Browser::Known(id) => Some(id),
+        Browser::New => None,
+    };
+    Browser::parse(browser).and_then(known).unwrap()
+}
+
+/// Two signed-in browsers: the first stays live, the second is abandoned and expires.
+fn live_and_abandoned(sessions: &Sessions) -> (HeaderMap, SessionId) {
+    let (_, pending) = exchange(sessions);
+    let live = headers(&establish(sessions, pending));
+    let (_, pending) = exchange(sessions);
+    let abandoned = id(&headers(&establish(sessions, pending)));
+    sessions.entries.lock().unwrap().get_mut(&abandoned).unwrap().deadline = Instant::now();
+    (live, abandoned)
+}
+
+fn held(sessions: &Sessions) -> Vec<SessionId> {
+    sessions.entries.lock().unwrap().keys().copied().collect()
+}
+
+#[test]
+fn any_session_operation_drops_other_expired_sessions_and_their_credentials() {
+    type Operation = fn(&Sessions, &HeaderMap);
+    let operations: [(&str, Operation); 6] = [
+        ("authenticate", |sessions, browser| drop(sessions.authenticate(browser))),
+        ("remaining", |sessions, browser| {
+            let _ = sessions.remaining(browser);
+        }),
+        ("binding", |sessions, browser| {
+            let _ = sessions.binding(browser);
+        }),
+        ("credential", |sessions, browser| drop(sessions.credential(browser))),
+        ("consume", |sessions, browser| drop(sessions.consume(browser, "state"))),
+        ("begin", |sessions, _| drop(sessions.begin(&HeaderMap::new()))),
+    ];
+    for (name, operation) in operations {
+        let sessions = Sessions::default();
+        let (live, abandoned) = live_and_abandoned(&sessions);
+        operation(&sessions, &live);
+        let held = held(&sessions);
+        assert!(!held.contains(&abandoned), "{name} kept an expired session");
+        assert!(held.contains(&id(&live)), "{name} dropped a live session");
+    }
+    let sessions = Sessions::default();
+    let (live, _) = live_and_abandoned(&sessions);
+    sessions.logout(&live);
+    assert!(held(&sessions).is_empty(), "logout kept an expired session");
+}
+
+#[tokio::test]
+async fn the_sweep_drops_expired_sessions_without_any_session_operation() {
+    let sessions = Sessions::swept_every(Duration::from_millis(5));
+    let (live, abandoned) = live_and_abandoned(&sessions);
+    let live = id(&live);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while held(&sessions).contains(&abandoned) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(held(&sessions) == [live], "the sweep removed only the expired session");
+
+    let entries = Arc::downgrade(&sessions.entries);
+    drop(sessions);
+    while entries.strong_count() != 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!sweep(&entries), "the sweep ends once the sessions are gone");
 }

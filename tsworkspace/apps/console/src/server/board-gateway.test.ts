@@ -91,9 +91,9 @@ function client(port: number) {
   };
 }
 
-async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined) {
-  // The relay port is never reached by Board calls.
-  const relayPort = await listen((_req, res) => res.writeHead(500).end());
+async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, relay?: RequestListener) {
+  // In trusted-proxy mode the relay port is never reached by Board calls. Direct sign-in asks it for the token.
+  const relayPort = await listen(relay ?? ((_req, res) => res.writeHead(500).end()));
   return client(await listen(providerConsole({ dist, origin, relayPort, authMode: mode, boardUpstream: upstream })));
 }
 
@@ -252,6 +252,110 @@ describe('Board forwarding in trusted-proxy mode', () => {
   });
 });
 
+const consoleCookie = '__Host-trogon_console=' + 'A'.repeat(43);
+const idToken = 'header.payload.signature';
+
+type RelaySeen = { method?: string; url?: string; headers: IncomingHttpHeaders };
+
+function credentialRelay(reply: (seen: RelaySeen) => { status: number; body?: string }) {
+  const calls: RelaySeen[] = [];
+  const listener: RequestListener = (req, res) => {
+    const seen = { method: req.method, url: req.url, headers: req.headers };
+    calls.push(seen);
+    const { status, body } = reply(seen);
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(body);
+  };
+  return { calls, listener };
+}
+
+describe('Board forwarding in direct sign-in mode', () => {
+  it('attaches the signed-in persons own token, fetched from the relay with only the Console cookie', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{"issues":[]}' }));
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const result = await call(
+      'POST',
+      listMethod,
+      {
+        ...post,
+        authorization: 'Bearer forged.page.token',
+        cookie: `other=1; ${consoleCookie}; __Host-trogon_connector_oauth=x`,
+        'trogonai-session': 'tag_1',
+      },
+      '{"boardId":"brd-1"}',
+    );
+    expect(result.status).toBe(200);
+    expect(result.text).toBe('{"issues":[]}');
+    expect(relay.calls).toHaveLength(1);
+    expect(relay.calls[0].method).toBe('POST');
+    expect(relay.calls[0].url).toBe('/internal/board-credential');
+    expect(relay.calls[0].headers.origin).toBe(origin);
+    expect(relay.calls[0].headers.cookie).toBe(consoleCookie);
+    expect(relay.calls[0].headers.authorization).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(listMethod);
+    expect(calls[0].body).toBe('{"boardId":"brd-1"}');
+    expect(calls[0].headers.authorization).toBe(`Bearer ${idToken}`);
+    expect(calls[0].headers.cookie).toBeUndefined();
+    expect(calls[0].headers.origin).toBeUndefined();
+    expect(calls[0].headers['board-session']).toBeUndefined();
+  });
+
+  it('asks to sign in without calling the relay or Board when there is no Console cookie', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    for (const headers of [{}, { cookie: 'console_session=abc' }, { cookie: `${consoleCookie}; ${consoleCookie}` }]) {
+      const result = await call('POST', listMethod, { ...post, ...headers });
+      expect(result.status).toBe(401);
+      expect(result.headers['trogonai-board-state']).toBe('sign-in-required');
+    }
+    expect(relay.calls).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('asks to sign in when the relay has no live session', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    for (const status of [401, 403]) {
+      const relay = credentialRelay(() => ({ status }));
+      const call = await consoleFor('oidc', upstream, relay.listener);
+      const result = await call('POST', listMethod, { ...post, cookie: consoleCookie });
+      expect(result.status).toBe(401);
+      expect(result.headers['trogonai-board-state']).toBe('sign-in-required');
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reports the Board gateway as unavailable when the relay cannot release a usable token', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    for (const answer of [
+      { status: 500 },
+      { status: 200, body: 'not json' },
+      { status: 200, body: JSON.stringify({ token: 'not a jwt' }) },
+      { status: 200, body: JSON.stringify({}) },
+    ]) {
+      const relay = credentialRelay(() => answer);
+      const call = await consoleFor('oidc', upstream, relay.listener);
+      const result = await call('POST', listMethod, { ...post, cookie: consoleCookie });
+      expect(result.status).toBe(502);
+      expect(result.headers['trogonai-board-state']).toBe('unavailable');
+      expect(result.text).not.toContain(idToken);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('never lets the browser reach the relay credential endpoint', async () => {
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
+    const call = await consoleFor('oidc', undefined, relay.listener);
+    for (const method of ['GET', 'POST']) {
+      const result = await call(method, '/internal/board-credential', { origin, cookie: consoleCookie });
+      expect(result.status).toBe(404);
+      expect(result.text).not.toContain(idToken);
+    }
+    expect(relay.calls).toHaveLength(0);
+  });
+});
+
 describe('Board states', () => {
   it('says plainly that Board is not configured when no upstream is set', async () => {
     const { calls } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
@@ -265,22 +369,19 @@ describe('Board states', () => {
         message: 'Board is not configured for this Console.',
       });
       const status = await call('GET', '/board/status');
-      expect(JSON.parse(status.text)).toEqual({ state: 'not-configured', credentials: 'none' });
+      expect(JSON.parse(status.text)).toEqual({ state: 'not-configured', credentials: 'none', terminal: false });
     }
     expect(calls).toHaveLength(0);
   });
 
-  it('reports a missing Board credential in direct sign-in mode and never forwards the session cookie', async () => {
-    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+  it('reports ready, with a server-held credential and no terminal, in direct sign-in mode', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
     const call = await consoleFor('oidc', upstream);
-    const result = await call('POST', listMethod, { ...post, cookie: 'console_session=abc' });
-    expect(result.status).toBe(503);
-    expect(result.headers['trogonai-board-state']).toBe('credential-unavailable');
     expect(JSON.parse((await call('GET', '/board/status')).text)).toEqual({
-      state: 'credential-unavailable',
-      credentials: 'none',
+      state: 'ready',
+      credentials: 'server',
+      terminal: false,
     });
-    expect(calls).toHaveLength(0);
   });
 
   it('reports ready and the credential source in trusted-proxy mode', async () => {
@@ -288,7 +389,7 @@ describe('Board states', () => {
     const call = await consoleFor('trusted-proxy', upstream);
     const status = await call('GET', '/board/status');
     expect(status.status).toBe(200);
-    expect(JSON.parse(status.text)).toEqual({ state: 'ready', credentials: 'proxy' });
+    expect(JSON.parse(status.text)).toEqual({ state: 'ready', credentials: 'proxy', terminal: true });
     expect((await call('POST', '/board/status', post)).status).toBe(405);
   });
 });
@@ -358,6 +459,7 @@ describe('local Compose Console', () => {
     expect(JSON.parse((await call('GET', '/board/status')).text)).toEqual({
       state: 'credential-unavailable',
       credentials: 'none',
+      terminal: false,
     });
     expect(() => localBoardGateway({ TROGONAI_BOARD_DEV_TOKEN: 'short' }, origin)).toThrow(/TROGONAI_BOARD_DEV_TOKEN/);
   });

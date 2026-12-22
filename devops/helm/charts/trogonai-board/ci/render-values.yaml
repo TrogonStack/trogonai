@@ -11,6 +11,8 @@ board:
   oidc:
     issuer: https://id.example.invalid
     audience: board-render
+    acceptedAudiences:
+      - console-render
   spicedb:
     endpoint: https://permissions.example.invalid
     tokenSecret:

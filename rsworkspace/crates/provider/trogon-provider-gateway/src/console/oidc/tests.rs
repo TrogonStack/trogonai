@@ -153,6 +153,7 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
     .unwrap();
     let headers = cookie_headers(&active);
     let person = console.authenticate(&headers).unwrap();
+    assert!(console.credential(&headers).is_some());
     assert_eq!(person.kind(), PrincipalKind::Person);
     assert_eq!(person.id().as_str().len(), 32);
     assert!(format!("_INBOX.{tenant}.{person}").len() <= 128);
@@ -187,7 +188,9 @@ async fn local_sign_in_allows_issuer_sso_and_requires_the_configured_subject() {
     assert_eq!(console.authenticate(&headers).as_ref(), Some(expected.principal()));
     assert!(console.binding(&headers).is_some());
     assert!(console.remaining(&headers).is_some());
+    assert!(console.credential(&headers).is_some());
     let _ = console.logout(&headers);
+    assert!(console.credential(&headers).is_none());
     assert!(console.authenticate(&headers).is_none());
     assert!(console.binding(&headers).is_none());
     assert!(console.remaining(&headers).is_none());
