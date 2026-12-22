@@ -11,7 +11,7 @@ concurrency:
   # Real runs serialize per pull request branch as before. A no-op run gets its
   # own group, so it cannot cancel the fork coverage comparison of a run in
   # flight.
-  group: bazel-fork-coverage-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}${{ github.event.workflow_run.display_title == 'Bazel event ignored' && format('-ignored-{0}', github.event.workflow_run.id) || '' }}
+  group: bazel-fork-coverage-${{ github.event.workflow_run.display_title == 'Bazel event ignored' && format('ignored-{0}-{1}', github.event.workflow_run.head_repository.id, github.event.workflow_run.id) || format('branch-{0}-{1}', github.event.workflow_run.head_repository.id, github.event.workflow_run.head_branch) }}
   cancel-in-progress: true
 
 jobs:

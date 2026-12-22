@@ -305,13 +305,17 @@ test('the fork continuation separates read-only comparison from comment authorit
   assert.deepEqual(workflow.on.workflow_run.types, ['completed']);
   // Real runs serialize per pull request branch; a no-op run gets its own
   // group so it cannot cancel a comparison in flight.
-  const forkGroup = (title, run_id) => workflow.concurrency.group.replace(/\$\{\{.*?\}\}/g, (expr) => evaluate(expr, {
-    github: { event: { workflow_run: { head_repository: { id: 2 }, head_branch: 'change', display_title: title, id: run_id } } },
+  const forkGroup = (title, run_id, branch = 'change') => workflow.concurrency.group.replace(/\$\{\{.*?\}\}/g, (expr) => evaluate(expr, {
+    github: { event: { workflow_run: { head_repository: { id: 2 }, head_branch: branch, display_title: title, id: run_id } } },
   }));
-  assert.equal(forkGroup('Full Bazel verification', '100'), 'bazel-fork-coverage-2-change');
-  assert.equal(forkGroup('Bazel PR validation', '101'), 'bazel-fork-coverage-2-change');
-  assert.equal(forkGroup('Bazel event ignored', '102'), 'bazel-fork-coverage-2-change-ignored-102');
-  assert.notEqual(forkGroup('Bazel event ignored', '103'), forkGroup('Bazel event ignored', '102'));
+  assert.equal(forkGroup('Full Bazel verification', '100'), 'bazel-fork-coverage-branch-2-change');
+  assert.equal(forkGroup('Bazel PR validation', '101'), 'bazel-fork-coverage-branch-2-change');
+  const ignoredGroup = forkGroup('Bazel event ignored', '102');
+  assert.equal(ignoredGroup, 'bazel-fork-coverage-ignored-2-102');
+  assert.notEqual(forkGroup('Bazel event ignored', '103'), ignoredGroup);
+  // Real and ignored runs use disjoint key namespaces: a branch name that looks
+  // like an ignored suffix cannot collide with one.
+  assert.notEqual(forkGroup('Full Bazel verification', '100', 'ignored-2-102'), ignoredGroup);
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(workflow.jobs.compare.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'read' });
   assert.deepEqual(workflow.jobs.publish.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'write' });

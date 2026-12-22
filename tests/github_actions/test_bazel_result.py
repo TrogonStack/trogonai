@@ -563,6 +563,16 @@ sys.stdout.write(json.dumps(route))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests(), [])
 
+    def test_report_from_another_branch_on_the_same_commit_is_ignored(self):
+        # Two branches can point at the same commit; a newer report from the
+        # other branch must not refuse this branch's own reconciliation.
+        self.scenario(jobs=fast_jobs())
+        self.add_run(101, 1, title='Full Bazel verification', jobs=full_jobs(), run_number=11,
+                     conclusion='failure', head_branch='other')
+        self.set_rows()
+        self.set_reports([[self.report_row(101, 1, 11, conclusion='failure')]])
+        self.assert_check('success', 'validate=success', run_id=100, attempt=1)
+
     def test_malformed_inputs_refuse_without_reporting(self):
         for change in ('action', 'repository', 'workflow', 'head'):
             self.setUp()

@@ -356,6 +356,26 @@ def reports(github, binding):
     return found
 
 
+def scoped_reports(github, binding, found):
+    """Keep reports whose run is in this binding's event and branch scope. Two
+    branches can point at the same commit, and a report from the other branch
+    must not shadow or refuse this one's reconciliation."""
+    kept = []
+    for report in found:
+        try:
+            run = github.request(f'/actions/runs/{report["run_id"]}/attempts/{report["attempt"]}')
+        except ValueError:
+            continue
+        require(run['id'] == report['run_id'] and run['run_attempt'] == report['attempt']
+                and run['workflow_id'] == binding['workflow_id'])
+        require(run['path'] == WORKFLOW and repository(run['repository']) == (github.repo_id, github.repo))
+        if (run['event'] == binding['event'] and sha(run['head_sha']) == binding['head_sha']
+                and run['head_branch'] == binding['head_branch']
+                and repository(run['head_repository']) == binding['head_repository']):
+            kept.append(report)
+    return kept
+
+
 def target_state(github, binding, found):
     """The newest run and attempt for the commit, and whether it is completed.
     On a tie for the same run and attempt the completed state wins, so a
@@ -423,7 +443,7 @@ def matches(report, target):
 def step(github, binding):
     """Reconcile the commit's check with the newest run for it. Returns True when
     the check is left in the state the newest run calls for."""
-    found = reports(github, binding)
+    found = scoped_reports(github, binding, reports(github, binding))
     target = target_state(github, binding, found)
     latest = max(found, key=lambda report: report['id'], default=None)
     completed = target['status'] == 'completed'
@@ -437,7 +457,7 @@ def step(github, binding):
         post(github, binding, target)
     # A newer run or report may have appeared while this one was being posted;
     # reconcile again so the newest state is the one left as the check.
-    found = reports(github, binding)
+    found = scoped_reports(github, binding, reports(github, binding))
     target = target_state(github, binding, found)
     latest = max(found, key=lambda report: report['id'], default=None)
     completed = target['status'] == 'completed'

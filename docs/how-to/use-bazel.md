@@ -6,9 +6,12 @@ manifests changed. The required `Bazel result` check is reported by the
 `CI Bazel Result` continuation from the run's job results: it passes only when
 `Bazel PR validation`, Dylint, the journal source proof and the sandbox file
 size and ignored-test ratchets succeed. It is pending while a newer CI Bazel run
-for the same commit is queued or running, and a cancelled or superseded run
-reports failure. Other source compilation, workspace tests, Rust lint and
-coverage run on pushes to `main`.
+for the same commit is queued or running. A cancelled run reports failure, and a
+superseded run's handler reports the newest eligible run's state, which may be
+success. If the continuation could not report (for example its runner failed),
+re-run the `CI Bazel Result` workflow run or the CI Bazel run to reconcile the
+check. Other source compilation, workspace tests, Rust lint and coverage run on
+pushes to `main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it
 starts full verification of the current PR merge commit. Opening a PR that
