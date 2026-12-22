@@ -159,13 +159,7 @@ fn a_conversation_tool_turn_commits_once_its_results_are_filed() {
     let mut native = NativeWritableSession::from_conversation(loaded);
     let mut turn = tool_result_turn("TROGONAI_TOOL_OUTPUT");
 
-    let unprepared = block_on(native.append_event(
-        committed(turn.clone()),
-        UnixMillis::new(110),
-        FailedTailDisposition::RollbackBeforeAdapterContinue,
-        &options,
-        &harness.host(),
-    ));
+    let unprepared = block_on(native.append_event(committed(turn.clone()), UnixMillis::new(110), &harness.host()));
     assert!(
         unprepared.is_err(),
         "the conversation log refuses a result no artifact holds"
@@ -182,14 +176,8 @@ fn a_conversation_tool_turn_commits_once_its_results_are_filed() {
             .handle()
             .is_some()
     );
-    block_on(native.append_event(
-        committed(turn),
-        UnixMillis::new(120),
-        FailedTailDisposition::RetryExpectedTail,
-        &options,
-        &harness.host(),
-    ))
-    .expect("a prepared tool turn commits");
+    block_on(native.append_event(committed(turn), UnixMillis::new(120), &harness.host()))
+        .expect("a prepared tool turn commits");
 }
 
 #[test]

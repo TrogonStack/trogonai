@@ -1020,7 +1020,6 @@ fn history_is_visible_and_titled_without_a_durable_backend() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::Strict,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("memory-only append");
@@ -1054,7 +1053,6 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a definite durability refusal is an outcome");
@@ -1072,7 +1070,6 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("the retained turn retries");
@@ -1112,7 +1109,6 @@ fn a_refused_finished_prompt_stays_live_and_later_prompts_are_saved() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a definite refusal degrades after rendering");
@@ -1138,7 +1134,6 @@ fn a_refused_finished_prompt_stays_live_and_later_prompts_are_saved() {
         None,
         UnixMillis::new(10),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a later clean turn is saved");
@@ -1195,7 +1190,6 @@ fn a_refused_turn_is_written_in_order_when_the_session_closes() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a definite refusal degrades after rendering");
@@ -1256,7 +1250,6 @@ fn an_unrelated_shutdown_failure_survives_a_recovered_refusal() {
                 None,
                 UnixMillis::new(timestamp),
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &harness.host(),
             ))
         };
@@ -1308,7 +1301,6 @@ fn a_recoverable_refusal_never_replaces_an_unrecoverable_failure() {
                 None,
                 UnixMillis::new(timestamp),
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &harness.host(),
             ))
         };
@@ -1368,7 +1360,6 @@ fn refused_turns_are_retried_in_order_across_later_appends() {
                 None,
                 UnixMillis::new(timestamp),
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &harness.host(),
             ))
         };
@@ -1439,7 +1430,6 @@ fn an_uncertain_write_is_not_saved_twice() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("an uncertain refusal still keeps the rendered turn");
@@ -1472,7 +1462,6 @@ fn an_uncertain_write_is_not_saved_twice() {
         None,
         UnixMillis::new(10),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("the writer stays usable as an outcome, though its writes are refused");
@@ -1512,7 +1501,6 @@ fn an_uncertain_flush_of_a_refused_turn_neither_duplicates_nor_hands_off() {
                 None,
                 UnixMillis::new(timestamp),
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &harness.host(),
             ))
         };
@@ -1603,7 +1591,6 @@ fn close_refuses_handoff_when_a_refused_turn_cannot_be_written() {
                 None,
                 UnixMillis::new(timestamp),
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &harness.host(),
             ))
         };
@@ -1650,7 +1637,6 @@ fn close_refuses_handoff_when_a_refused_turn_write_is_uncertain() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::FinishedPrompt,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a definite refusal degrades after rendering");
@@ -1705,7 +1691,6 @@ fn a_later_uncertain_write_after_a_recovered_refusal_is_not_retried() {
                 None,
                 UnixMillis::new(timestamp),
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &harness.host(),
             ))
         };
@@ -1782,7 +1767,6 @@ fn strict_persistence_failure_does_not_mutate_live_history() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::Strict,
-        &SessionLogOptions::default(),
         &harness.host(),
     ));
 
@@ -1811,7 +1795,6 @@ fn host_commit_failure_rolls_back_staged_state_and_live_history() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("host refusal is observable as uncommitted");
@@ -1842,7 +1825,6 @@ fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
             None,
             UnixMillis::new(2),
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .is_err()
@@ -1851,7 +1833,6 @@ fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
     start_native(&mut persistence, durable_session("new"), &host);
 
     let gate = home.faults().hold_file_sync();
-    let options = SessionLogOptions::default();
     let mut append = Box::pin(persistence.append_history_turn(
         &mut live,
         turn(),
@@ -1860,7 +1841,6 @@ fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
         None,
         UnixMillis::new(3),
         HistoryAppendMode::Strict,
-        &options,
         &host,
     ));
     assert!(

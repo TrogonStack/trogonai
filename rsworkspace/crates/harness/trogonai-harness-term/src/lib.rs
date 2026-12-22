@@ -77,7 +77,6 @@ use trogonai_harness_session::durable_state_codec::decode_state;
 #[cfg(test)]
 use trogonai_harness_session::durable_state_codec::encode_state;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::Options as SessionLogOptions;
 use trogonai_harness_session::prompt_history::{
     AppendOutcome as PromptAppendOutcome, PromptHistoryError, PromptHistoryProvider,
 };
@@ -1502,7 +1501,6 @@ impl Runtime {
             None,
             now,
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map(|_| ())
@@ -1535,7 +1533,6 @@ impl Runtime {
             None,
             now,
             HistoryAppendMode::Strict,
-            &SessionLogOptions::default(),
             &host,
         ))
         .map(|_| ())

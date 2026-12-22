@@ -8127,7 +8127,6 @@ impl NativeAppRuntimeComposition<'_> {
                 None,
                 timestamp,
                 HistoryAppendMode::FinishedPrompt,
-                &SessionLogOptions::default(),
                 &host,
             ))
             .map_err(|error| PromptAppendFailure::Failed(error.to_string()))?

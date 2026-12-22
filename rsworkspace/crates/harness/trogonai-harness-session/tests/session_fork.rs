@@ -21,7 +21,7 @@ use trogonai_harness_session::durable_state::{DurableSessionPreferences, Durable
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted};
 use trogonai_harness_session::fork::{ForkTurn, SessionForkError};
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::{EVENTS_FILE, MANIFEST_FILE, OpenMode};
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::native_writable::NativeWritableSession;
@@ -210,8 +210,6 @@ impl Conversation {
                 turn,
             }),
             UnixMillis::new(120),
-            FailedTailDisposition::RollbackBeforeAdapterContinue,
-            &Options::default(),
             &harness.host(),
         ))
         .expect("turn committed");
