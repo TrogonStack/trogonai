@@ -10,6 +10,7 @@ use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
 use trogonai_harness_session::layout::WorkspaceRoot;
+use trogonai_harness_session::log::Options as SessionLogOptions;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
@@ -533,8 +534,7 @@ fn native_close_hands_off_the_session_it_released() {
     start_native(&mut persistence, durable_session("resume-me"), &harness.host());
     persistence.request_upgrade_resume_handoff();
 
-    let handoff =
-        futures_executor::block_on(persistence.close_native_session(&SessionLogOptions::default(), &harness.host()));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
 
     assert_eq!(
         handoff.as_ref().map(|handoff| handoff.session_id()),
@@ -1207,8 +1207,7 @@ fn a_refused_turn_is_written_in_order_when_the_session_closes() {
     );
 
     persistence.request_upgrade_resume_handoff();
-    let handoff =
-        futures_executor::block_on(persistence.close_native_session(&SessionLogOptions::default(), &harness.host()));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
 
     assert_eq!(
         handoff.as_ref().map(|handoff| handoff.session_id()),
@@ -1554,8 +1553,7 @@ fn an_uncertain_flush_of_a_refused_turn_neither_duplicates_nor_hands_off() {
 
     // Closing cannot hand off a session whose log may be missing turns.
     persistence.request_upgrade_resume_handoff();
-    let handoff =
-        futures_executor::block_on(persistence.close_native_session(&SessionLogOptions::default(), &harness.host()));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
     assert!(handoff.is_none());
     assert!(persistence.writable().is_none());
     assert!(persistence.take_shutdown_failure().is_some());
@@ -1607,8 +1605,7 @@ fn close_refuses_handoff_when_a_refused_turn_cannot_be_written() {
     // Closing writes the first turn, then storage refuses the second: no handoff is promised.
     home.faults().fail_file_sync_at(2);
     persistence.request_upgrade_resume_handoff();
-    let handoff =
-        futures_executor::block_on(persistence.close_native_session(&SessionLogOptions::default(), &harness.host()));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
     assert!(handoff.is_none());
     assert!(persistence.writable().is_none());
     assert!(persistence.take_shutdown_failure().is_some());
@@ -1650,8 +1647,7 @@ fn close_refuses_handoff_when_a_refused_turn_write_is_uncertain() {
     // or not, so no handoff is promised and the session is not written again.
     home.faults().fail_file_sync();
     persistence.request_upgrade_resume_handoff();
-    let handoff =
-        futures_executor::block_on(persistence.close_native_session(&SessionLogOptions::default(), &harness.host()));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
     assert!(handoff.is_none());
     assert!(persistence.writable().is_none());
     assert!(persistence.take_shutdown_failure().is_some());
@@ -1706,7 +1702,7 @@ fn a_later_uncertain_write_after_a_recovered_refusal_is_not_retried() {
         persistence
             .writable_mut()
             .expect("an open session")
-            .flush_refused_history_turns(&SessionLogOptions::default(), &harness.host()),
+            .flush_refused_history_turns(&harness.host()),
     )
     .expect("the kept turn is written");
     assert_eq!(saved_prompts(&persistence, &harness.host()), ["first"]);
@@ -1737,8 +1733,7 @@ fn a_later_uncertain_write_after_a_recovered_refusal_is_not_retried() {
     assert_eq!(runtime.history().len(), 3);
     assert_eq!(saved_prompts(&persistence, &harness.host()), ["first"]);
     persistence.request_upgrade_resume_handoff();
-    let handoff =
-        futures_executor::block_on(persistence.close_native_session(&SessionLogOptions::default(), &harness.host()));
+    let handoff = futures_executor::block_on(persistence.close_native_session(&harness.host()));
     assert!(handoff.is_none());
     assert!(persistence.take_shutdown_failure().is_some());
     let saved = saved_state(
