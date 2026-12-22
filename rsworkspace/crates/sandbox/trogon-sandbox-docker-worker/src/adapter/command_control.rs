@@ -279,14 +279,17 @@ impl DockerWorkerProvider {
                         state.exit_code(),
                         state.container_id().to_string(),
                         state.family().to_vec(),
+                        state.family_overflow(),
                     )
                 })
             };
-            let Some((exit_code, container_id, family)) = snapshot else {
+            let Some((exit_code, container_id, family, overflow)) = snapshot else {
                 return Ok(true);
             };
             if exit_code.is_some() {
-                if family.is_empty() {
+                // A family that overflowed the tracking bound may have an untracked survivor: an
+                // empty tracked family certifies nothing, so the stop escalates instead of settling.
+                if family.is_empty() && !overflow {
                     return Ok(true);
                 }
                 let discovered = match tokio::time::timeout_at(
@@ -303,7 +306,7 @@ impl DockerWorkerProvider {
                     Err(_) => return Ok(false),
                 };
                 let current = Self::commit_family(&self.executions, execution_id, &family, discovered).await;
-                if current.is_empty() {
+                if current.is_empty() && !overflow {
                     return Ok(true);
                 }
             }
@@ -335,9 +338,22 @@ impl DockerWorkerProvider {
             .copied()
             .filter(|member| !checked.contains(member))
             .collect();
+        let mut overflow = false;
         for survivor in survivors {
-            if !current.contains(&survivor) && current.len() < MAX_FAMILY_MEMBERS {
-                current.push(survivor);
+            if current.contains(&survivor) {
+                continue;
+            }
+            if current.len() >= MAX_FAMILY_MEMBERS {
+                // A live survivor cannot be tracked: record the overflow, so an empty tracked
+                // family is never read as the whole tree ending while the survivor may still run.
+                overflow = true;
+                break;
+            }
+            current.push(survivor);
+        }
+        if overflow {
+            if let ExecutionState::Running { family_overflow, .. } = state {
+                *family_overflow = true;
             }
         }
         state.set_family(current.clone());

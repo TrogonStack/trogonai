@@ -21,6 +21,9 @@ pub(super) enum ExecutionState {
         collector_error: Option<String>,
         /// Set once the engine confirms the exec exited while the collector still owns its output.
         exit: Option<ConfirmedExit>,
+        /// A family scan discovered more live members than the execution can track: a survivor may be
+        /// untracked, so an empty tracked family must not be read as the whole tree ending.
+        family_overflow: bool,
     },
     Completed {
         lease_id: LeaseId,
@@ -64,6 +67,15 @@ impl ExecutionState {
     pub(super) fn exec_id(&self) -> Option<&str> {
         match self {
             Self::Running { exec_id, .. } | Self::Completed { exec_id, .. } => exec_id.as_deref(),
+        }
+    }
+
+    /// Whether a family scan discovered more live members than the execution can track, so an
+    /// empty tracked family must not be read as the whole tree ending.
+    pub(super) fn family_overflow(&self) -> bool {
+        match self {
+            Self::Running { family_overflow, .. } => *family_overflow,
+            Self::Completed { .. } => false,
         }
     }
 
