@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Pinned Rex release used by the ignored rex-nats recovery test.
 #
 # Rex is Superlogical's terminal server. The public Linux release archive is
@@ -82,9 +83,11 @@ rex_binary_path() {
   cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/trogonai/rex/$REX_RELEASE_VERSION-$REX_RELEASE_COMMIT/$arch"
   binary="$cache_root/rex"
   if rex_sha256_matches "$binary" "$REX_RELEASE_BINARY_SHA256"; then
-    rex_verify_binary "$binary" "$arch" || return 1
-    printf '%s\n' "$binary"
-    return 0
+    if rex_verify_binary "$binary" "$arch"; then
+      printf '%s\n' "$binary"
+      return 0
+    fi
+    echo "Cached Rex binary failed verification; downloading it again" >&2
   fi
 
   mkdir -p "$cache_root"

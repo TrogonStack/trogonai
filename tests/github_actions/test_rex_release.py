@@ -60,7 +60,12 @@ class RexReleaseTest(unittest.TestCase):
             self.root / "fixture" / "rex",
             "#!/usr/bin/env python3\n"
             "import json, os\n"
-            "print(os.environ.get('FAKE_REX_JSON', " + repr(json.dumps(VALID_REX_JSON)) + "))\n",
+            "marker = os.environ.get('FAKE_REX_FAIL_ONCE')\n"
+            "if marker and os.path.exists(marker):\n"
+            "    os.remove(marker)\n"
+            "    print(json.dumps({**" + repr(VALID_REX_JSON) + ", 'api_revision': 30}))\n"
+            "else:\n"
+            "    print(os.environ.get('FAKE_REX_JSON', " + repr(json.dumps(VALID_REX_JSON)) + "))\n",
         )
         self.archive = self.root / "fixture" / "rex.tar.gz"
         with tarfile.open(self.archive, "w:gz") as tar:
@@ -138,6 +143,20 @@ class RexReleaseTest(unittest.TestCase):
         self.assertEqual(Path(second.stdout.strip()), binary)
         self.assertEqual(binary.read_bytes(), self.rex_script.read_bytes())
         self.assertEqual(len(self.calls.read_text().splitlines()), 2)
+
+    def test_cached_binary_that_fails_metadata_check_is_redownloaded(self):
+        first = self.provision()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        binary = Path(first.stdout.strip())
+        marker = self.root / "fail-once"
+        marker.write_text("1")
+
+        second = self.provision(extra_env={"FAKE_REX_FAIL_ONCE": str(marker)})
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(Path(second.stdout.strip()), binary)
+        self.assertEqual(binary.read_bytes(), self.rex_script.read_bytes())
+        self.assertEqual(len(self.calls.read_text().splitlines()), 2)
+        self.assertIn("Cached Rex binary failed verification", second.stderr)
 
     def test_corrupt_download_is_rejected_before_use(self):
         result = self.provision(extra_env={"REX_TEST_CURL_CORRUPT": "1"})
