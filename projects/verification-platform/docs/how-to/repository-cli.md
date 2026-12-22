@@ -389,7 +389,7 @@ mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed
 "$TROGON" verify status
 ```
 
-Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before preflight. Use disposable local providers only.
+Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before preflight. Use disposable local providers only. Preflight checks the default Docker context and inspects the cached registry, kind and Alpine images on the local Unix socket. It never pulls an image or starts a container.
 
 Run `verify preflight` without `--only` for Scheduler. The signed workflow uses `trogon-atlas` to verify the supplied export. The separate [local export procedure](connect-products.md#inspect-the-rule-before-work-starts) also starts `trogon-atlas-server`. The preparation command builds both binaries.
 
