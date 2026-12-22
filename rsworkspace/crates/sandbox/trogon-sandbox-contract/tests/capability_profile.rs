@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use serde_json::error::Category::Data;
 use serde_json::json;
 use trogon_sandbox_contract::{
-    ArtifactType, CapabilityProfile, CapabilitySupport, Digest, DigestError, DormancyCapability, EgressCapability,
+    ArtifactType, CapabilityProfile, CapabilitySupport, DeviceCapability, DeviceModel, DevicePlatform,
+    DevicePlatformCapability, DeviceRuntime, Digest, DigestError, DormancyCapability, EgressCapability,
     EgressEnforcementLevel, EnvDigest, ImageKind, IngressCapability, IsolationCapability, IsolationTier,
     LifecycleCapability, ListCapabilitiesRequest, ListCapabilitiesResponse, PerformanceProfile, PlacementCapability,
     ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange,
@@ -114,7 +115,22 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
         ingress: IngressCapability {
             max_exposed_ports: Some(4),
         },
+        device: Default::default(),
     })
+}
+
+#[test]
+fn an_older_profile_without_device_deserializes_and_defaults_to_unsupported() -> TestResult {
+    let mut value = serde_json::to_value(profile()?)?;
+    value
+        .as_object_mut()
+        .ok_or("profile was not an object")?
+        .remove("device");
+    let profile: ProviderCapabilityProfile = serde_json::from_value(value)?;
+
+    assert!(!profile.device.is_supported());
+    assert!(!profile.sdk_features().contains(&SdkFeature::Device));
+    Ok(())
 }
 
 fn fully_capable() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
@@ -145,6 +161,17 @@ fn fully_capable() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Erro
     p.isolation.supports_browser = CapabilitySupport::Supported;
     p.isolation.supports_network_policy_update = CapabilitySupport::Supported;
     p.isolation.supports_sandbox_groups = CapabilitySupport::Supported;
+    p.device = DeviceCapability::new(
+        vec![DevicePlatformCapability::new(
+            DevicePlatform::Ios,
+            vec![DeviceRuntime::new("18.0")?],
+            vec![DeviceModel::new("iPhone")?],
+        )?],
+        CapabilitySupport::Supported,
+        CapabilitySupport::Supported,
+        CapabilitySupport::Supported,
+        1,
+    )?;
     p.volume.supported_modes = vec![VolumeMode::ReadWrite];
     p.volume.supports_s3_backend = CapabilitySupport::Supported;
     p.volume.supports_fuse_mounts = CapabilitySupport::Supported;
@@ -283,6 +310,7 @@ fn sdk_features_preserve_their_wire_spellings() -> TestResult {
         "graceful_stop",
         "persistent_runtime",
         "browser",
+        "device",
         "output_streaming",
         "usage_gauges",
         "cpu_time_limit",
@@ -323,6 +351,7 @@ fn tenant_profile_flattens_the_provider_profile() -> TestResult {
         summary.supports_command_launch_cancellation,
         CapabilitySupport::Supported
     );
+    assert!(summary.supports_device.is_supported());
     assert_eq!(summary.resource_limits, ResourceLimitMechanism::CgroupV2);
     assert_eq!(summary.supported_volume_modes, vec![VolumeMode::ReadWrite]);
     assert_eq!(summary.max_warm_pool_size, Some(8));
@@ -812,6 +841,7 @@ fn tenant_profile_accepts_a_minimal_peer_and_omits_absent_limits() -> TestResult
         "supports_fuse_mounts": false,
         "supports_port_preview": true,
         "supports_browser": false,
+        "supports_device": false,
         "supported_volume_modes": ["read_write"],
         "supports_warm_pool": false,
         "supports_named_tags": false,

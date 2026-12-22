@@ -294,6 +294,7 @@ async fn snapshot_without_restore_worker_returns_typed_error() -> TestResult {
         resources: Default::default(),
         placement: Default::default(),
         ingress: Default::default(),
+        device: Default::default(),
     };
 
     let ttl = Duration::from_secs(30);

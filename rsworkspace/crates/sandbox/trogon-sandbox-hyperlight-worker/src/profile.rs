@@ -92,5 +92,6 @@ pub fn capability_profile(max_warm_sandboxes: u32, max_concurrent_leases: u32) -
         resources: ResourceCapability::default(),
         placement: PlacementCapability::wasm_component_only(),
         ingress: IngressCapability::default(),
+        device: Default::default(),
     }
 }

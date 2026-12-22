@@ -101,5 +101,6 @@ pub fn capability_profile(cpus: u32, memory_mib: u32, image: &str, max_leases: u
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
+        device: Default::default(),
     }
 }

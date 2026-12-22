@@ -126,6 +126,7 @@ pub(crate) fn base_profile() -> ProviderCapabilityProfile {
         resources: machine_resources(),
         placement: PlacementCapability::provider_image_only(),
         ingress: IngressCapability::default(),
+        device: Default::default(),
     }
 }
 

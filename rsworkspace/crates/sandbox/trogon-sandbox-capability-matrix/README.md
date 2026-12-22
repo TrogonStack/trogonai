@@ -32,6 +32,16 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 
 <!-- BEGIN GENERATED: capability-matrix -->
 
+### `device`
+
+| Field | docker | docker-sandboxes | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | wasmcloud | modal | e2b | vercel | virtax | fly | agent37 | instabox | celesto | proxmox | space | firecracker | firecracker (networked) | memory |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `max_concurrent_devices` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` | `0` |
+| `platforms` | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none | none |
+| `supports_recording` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
+| `supports_screen_stream` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
+| `supports_vendor_viewer` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
+
 ### `ingress`
 
 | Field | docker | docker-sandboxes | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | wasmcloud | modal | e2b | vercel | virtax | fly | agent37 | instabox | celesto | proxmox | space | firecracker | firecracker (networked) | memory |

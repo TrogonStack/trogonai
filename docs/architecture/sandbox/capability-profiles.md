@@ -29,6 +29,7 @@ The profile is the source of truth. Each worker builds one for its provider and 
 | `PerformanceProfile` | `max_concurrent_sandboxes` |
 | `ResourceCapability` | `vcpu_millis`, `memory_mib`, `disk_mib`, `reports_usage_gauges` |
 | `PlacementCapability` | `guest`, `guest_boot`, `regions`, `supports_native_passthrough`, `env_digest`, `template`, `image_kinds` |
+| `DeviceCapability` | Device platforms, installed runtimes and offered models, screen stream, recording, vendor viewer and concurrent device capacity. Absent in older profiles, which means no device support. |
 
 Inspect a provider's profile with the admin tool:
 
@@ -85,7 +86,9 @@ Each feature that varies by provider has a profile flag and a matching `needs_*`
 - `reports_usage_gauges` (on `ResourceCapability`) says the worker can answer a usage query with cpu and memory gauges it measured itself. The per-lease counters are kept by the broker and need no worker support. A worker that does not answer leaves `gauges` absent rather than reporting zeros.
 - `supports_network_policy_update` says the worker applies `update_network_policy` to a running lease in place. `supports_sandbox_groups` says the worker serves `create_group` and group membership changes. When the worker registry is enforced, the broker checks each verb against the owning provider's profile and refuses it with `NoWorkerSatisfiesCapabilities` before touching the lease record or the worker.
 - `supports_native_auto_stop` (on `LifecycleCapability`) says the provider stops an idle sandbox on its own and the worker maps `SandboxSpec.idle_timeout_seconds` onto that setting. The broker's idle reaper enforces the idle timeout for all leases regardless of the flag.
-- A `SandboxSpec.device` always sets `CapabilityRequirements.needs_device`. No profile can declare device support yet, so `satisfies` refuses that requirement for every profile.
+- A `SandboxSpec.device` always sets `CapabilityRequirements.needs_device`. Until a provider advertises device support, `satisfies` refuses that requirement for every profile.
+- Device placement currently checks only that the provider advertises supported device capacity. Matching the lease platform, runtime and model against the advertised lists remains an open question.
+- A worker refuses a device spec its own profile cannot serve.
 
 There is no profile flag for durable logs: `read_logs` is served by the broker from its own JetStream stream, so it depends on the broker deployment. See [Stream command output](../../how-to/sandbox/stream-command-output.md).
 

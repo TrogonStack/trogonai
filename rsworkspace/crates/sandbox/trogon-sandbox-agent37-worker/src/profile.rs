@@ -99,5 +99,6 @@ pub fn capability_profile(config: &Agent37Config) -> ProviderCapabilityProfile {
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),
         },
+        device: Default::default(),
     }
 }

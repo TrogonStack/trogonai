@@ -57,6 +57,7 @@ describe('SandboxCapabilities', () => {
       'graceful_stop',
       'persistent_runtime',
       'browser',
+      'device',
       'output_streaming',
       'usage_gauges',
       'native_auto_stop',

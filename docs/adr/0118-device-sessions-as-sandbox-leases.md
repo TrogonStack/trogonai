@@ -877,6 +877,9 @@ candidate under the controller choice in Open Questions.
 - Encoders. Whether hardware H.264 encoding is available on Linux device
   hosts, and whether Safari holds frames back when the parameter sets
   declare no reorder window.
+- Placement matching. Whether a lease's platform, runtime and model must match
+  the provider's advertised lists is deferred. The initial capability predicate
+  checks only that the provider advertises device support and capacity.
 
 ### The measurement that decides the screen transport
 

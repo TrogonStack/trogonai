@@ -110,6 +110,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
+        device: Default::default(),
     }
 });
 

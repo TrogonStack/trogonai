@@ -20,13 +20,14 @@ use serde_json::Value;
 use trogon_sandbox_contract::{
     Base64Data, CommandExitMarker, CommandExitReport, CommandOutput, CommandOutputChunk, CommandTimeoutStatus,
     DeviceAccessibilityNode, DeviceAccessibilityText, DeviceAppIdentifier, DeviceAppSource, DeviceButton,
-    DeviceDuration, DeviceElementReference, DeviceError, DeviceImageFormat, DeviceModel, DeviceOp, DevicePlatform,
-    DevicePoint, DeviceRequest, DeviceResponse, DeviceRuntime, DeviceScreenSize, DeviceScreenshot, DeviceSequence,
-    DeviceState, DeviceSwipePath, DeviceTapTarget, DeviceTypedText, DeviceUrl, ExecutionId, KillCommandRequest,
-    KillCommandResponse, LeaseError, LeaseId, LogChunk, LogsContinuation, OutputStream, OutputTruncation,
-    PollCommandRequest, PollCommandResponse, ReadLogsRequest, ReadLogsResponse, StdinChunk, StdinEof, StdinSeq,
-    TerminalArgument, TerminalDimension, TerminalError, TerminalId, TerminalInput, TerminalOp, TerminalOutput,
-    TerminalRequest, TerminalResponse, UnixSignal, WriteStdinRequest,
+    DeviceCapability, DeviceDuration, DeviceElementReference, DeviceError, DeviceImageFormat, DeviceModel, DeviceOp,
+    DevicePlatform, DevicePlatformCapability, DevicePoint, DeviceRequest, DeviceResponse, DeviceRuntime,
+    DeviceScreenSize, DeviceScreenshot, DeviceSequence, DeviceState, DeviceSwipePath, DeviceTapTarget, DeviceTypedText,
+    DeviceUrl, ExecutionId, KillCommandRequest, KillCommandResponse, LeaseError, LeaseId, LogChunk, LogsContinuation,
+    OutputStream, OutputTruncation, PollCommandRequest, PollCommandResponse, ProviderCapabilityProfile,
+    ReadLogsRequest, ReadLogsResponse, SandboxSpec, StdinChunk, StdinEof, StdinSeq, TerminalArgument,
+    TerminalDimension, TerminalError, TerminalId, TerminalInput, TerminalOp, TerminalOutput, TerminalRequest,
+    TerminalResponse, UnixSignal, WriteStdinRequest,
 };
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
@@ -103,6 +104,80 @@ fn terminal_request(op: TerminalOp) -> Result<TerminalRequest, Box<dyn std::erro
         terminal_id: TerminalId::new("term-1")?,
         op,
     })
+}
+
+fn device_spec() -> Result<SandboxSpec, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_value(serde_json::json!({
+        "image": { "kind": "registry", "reference": { "registry": "ghcr.io", "repository": "acme/app" } },
+        "workspace": { "empty": {} },
+        "cpu_seconds": 10,
+        "memory_mib": 512,
+        "env": {},
+        "privileged": false,
+        "boot_mode": "entrypoint_default",
+        "device": {
+            "platform": "ios",
+            "model": "iPhone",
+            "runtime": "18.0"
+        }
+    }))?)
+}
+
+fn device_profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
+    let mut profile: ProviderCapabilityProfile = serde_json::from_value(serde_json::json!({
+        "provider": "mock",
+        "snapshot": {
+            "can_snapshot": false,
+            "can_checkpoint_running": false,
+            "can_restore": false,
+            "supported_artifact_types": [],
+            "layered_deltas": false
+        },
+        "volume": {
+            "supported_modes": [],
+            "supports_s3_backend": false
+        },
+        "isolation": {
+            "default_tier": "container",
+            "supported_tiers": ["container"],
+            "egress_enforcement": "mandatory"
+        },
+        "lifecycle": {
+            "supports_warm_pool": false,
+            "supports_named_tags": false,
+            "supports_prewarm_per_tenant": false
+        },
+        "performance": {
+            "cold_start_p50_ms": 1,
+            "cold_restore_p50_ms": 1
+        }
+    }))?;
+    profile.device = DeviceCapability::new(
+        vec![DevicePlatformCapability::new(
+            DevicePlatform::Ios,
+            vec![DeviceRuntime::new("18.0")?],
+            vec![DeviceModel::new("iPhone")?],
+        )?],
+        true.into(),
+        false.into(),
+        false.into(),
+        2,
+    )?;
+    Ok(profile)
+}
+
+#[test]
+fn sandbox_specs_are_frozen() -> TestResult {
+    let mut f = Fixture::new("sandbox.json");
+    f.case("with_device", device_spec()?)?;
+    f.check()
+}
+
+#[test]
+fn capability_profiles_are_frozen() -> TestResult {
+    let mut f = Fixture::new("capability_profile.json");
+    f.case("with_device", device_profile()?)?;
+    f.check()
 }
 
 #[test]

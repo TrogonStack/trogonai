@@ -87,5 +87,6 @@ pub fn mock_profile(supports_privileged: CapabilitySupport) -> ProviderCapabilit
         resources: ResourceCapability::default(),
         placement: PlacementCapability::default(),
         ingress: IngressCapability::default(),
+        device: Default::default(),
     }
 }

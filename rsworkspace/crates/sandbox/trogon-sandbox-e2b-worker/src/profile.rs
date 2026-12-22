@@ -105,4 +105,5 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         ..PlacementCapability::container_only()
     },
     ingress: Default::default(),
+    device: Default::default(),
 });

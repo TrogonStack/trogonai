@@ -109,5 +109,6 @@ pub fn capability_profile(template: &SpaceTemplate, max_leases: MaxLeases) -> Pr
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
+        device: Default::default(),
     }
 }

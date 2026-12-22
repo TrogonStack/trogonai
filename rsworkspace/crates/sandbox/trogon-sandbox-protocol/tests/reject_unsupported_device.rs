@@ -3,7 +3,10 @@
 mod provider_profile_fixture;
 
 use serde_json::json;
-use trogon_sandbox_contract::{ProviderKind, SandboxSpec};
+use trogon_sandbox_contract::{
+    CapabilitySupport, DeviceCapability, DeviceModel, DevicePlatform, DevicePlatformCapability, DeviceRuntime,
+    ProviderKind, SandboxSpec,
+};
 use trogon_sandbox_protocol::reject_unsupported_device;
 
 use provider_profile_fixture::mock_profile;
@@ -42,5 +45,24 @@ fn rejects_device_and_names_the_provider() -> TestResult {
 #[test]
 fn allows_specs_without_a_device() -> TestResult {
     reject_unsupported_device(&spec(false)?, &mock_profile(Default::default()))?;
+    Ok(())
+}
+
+#[test]
+fn allows_a_device_for_a_supported_profile() -> TestResult {
+    let mut profile = mock_profile(Default::default());
+    profile.device = DeviceCapability::new(
+        vec![DevicePlatformCapability::new(
+            DevicePlatform::Ios,
+            vec![DeviceRuntime::new("18.0")?],
+            vec![DeviceModel::new("iPhone")?],
+        )?],
+        CapabilitySupport::Supported,
+        CapabilitySupport::Supported,
+        CapabilitySupport::Unsupported,
+        1,
+    )?;
+
+    reject_unsupported_device(&spec(true)?, &profile)?;
     Ok(())
 }

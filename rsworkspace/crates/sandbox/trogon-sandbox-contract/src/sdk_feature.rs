@@ -32,6 +32,7 @@ pub enum SdkFeature {
     GracefulStop,
     PersistentRuntime,
     Browser,
+    Device,
     OutputStreaming,
     UsageGauges,
     CpuTimeLimit,
@@ -40,7 +41,7 @@ pub enum SdkFeature {
 }
 
 impl SdkFeature {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::PauseResume,
         Self::WriteStdin,
         Self::RestartCommand,
@@ -69,6 +70,7 @@ impl SdkFeature {
         Self::GracefulStop,
         Self::PersistentRuntime,
         Self::Browser,
+        Self::Device,
         Self::OutputStreaming,
         Self::UsageGauges,
         Self::CpuTimeLimit,
@@ -106,6 +108,7 @@ impl SdkFeature {
             Self::GracefulStop => "graceful_stop",
             Self::PersistentRuntime => "persistent_runtime",
             Self::Browser => "browser",
+            Self::Device => "device",
             Self::OutputStreaming => "output_streaming",
             Self::UsageGauges => "usage_gauges",
             Self::CpuTimeLimit => "cpu_time_limit",

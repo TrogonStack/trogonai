@@ -79,7 +79,7 @@ impl ProfileSatisfies for ProviderCapabilityProfile {
             met(req.needs_persistent_runtime, iso.supports_persistent_runtime),
             met(req.needs_dir_transfer, iso.supports_dir_transfer),
             met(req.needs_browser, iso.supports_browser),
-            !req.needs_device.is_required(),
+            met(req.needs_device, self.device.is_supported().into()),
         ];
         checks.into_iter().all(|ok| ok)
     }

@@ -378,6 +378,7 @@ pub(super) fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabil
         resources: Default::default(),
         placement: Default::default(),
         ingress: Default::default(),
+        device: Default::default(),
     }
 }
 

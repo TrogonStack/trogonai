@@ -88,4 +88,5 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
     resources: Default::default(),
     placement: PlacementCapability::wasm_component_only(),
     ingress: Default::default(),
+    device: Default::default(),
 });
