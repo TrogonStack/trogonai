@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf';
+import { focusManager } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
@@ -7,12 +8,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { Composer } from './composer';
 import { renderWithClient, workflow } from './test-support';
 
-function setup() {
+function setup(
+  getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] })),
+) {
   const listTenantIssueDefinitions = vi.fn(async (_request: board.ListTenantIssueDefinitionsRequest) =>
     create(board.TenantIssueDefinitionsSchema, {}),
   );
   const createIssue = vi.fn(async (_request: board.CreateIssueRequest) => create(board.IssueSchema, {}));
-  const getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng', 'ops'] }));
   renderWithClient(
     <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />,
     { getBoard, listTenantIssueDefinitions, createIssue },
@@ -51,6 +53,36 @@ describe('Composer', () => {
     await userEvent.type(await dialog.findByLabelText('Title'), 'Release');
     expect(dialog.getByLabelText('Channel')).toHaveValue('eng');
     expect(dialog.getByLabelText('Title')).toHaveValue('Release');
+  });
+
+  it('offers a retry after a channel lookup failure and accepts an empty channel list', async () => {
+    const getBoard = vi
+      .fn(async () => create(board.BoardSchema, { id: 'brd', channels: [] }))
+      .mockRejectedValueOnce(new Error('Board unavailable'));
+    setup(getBoard);
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('Board unavailable');
+    expect(dialog.queryByLabelText('Title')).toBeNull();
+    await userEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+    expect(await dialog.findByLabelText('Channel')).toHaveValue('');
+    expect(dialog.queryByText('Board unavailable')).toBeNull();
+  });
+
+  it('keeps a draft when refreshing the channels fails', async () => {
+    const getBoard = vi.fn(async () => create(board.BoardSchema, { id: 'brd', channels: ['eng'] }));
+    setup(getBoard);
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.type(await dialog.findByLabelText('Title'), 'Release');
+    getBoard.mockRejectedValueOnce(new Error('Board unavailable'));
+    try {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => expect(getBoard).toHaveBeenCalledTimes(2));
+      expect(dialog.getByLabelText('Title')).toHaveValue('Release');
+      expect(dialog.getByLabelText('Channel')).toHaveValue('eng');
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it('reloads shared definitions for the chosen channel', async () => {
