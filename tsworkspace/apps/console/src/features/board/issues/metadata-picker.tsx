@@ -20,9 +20,10 @@ const kindOf = (entry: board.IssueMetadata): Kind | undefined =>
 // Board stores a label color as six hex digits with no leading '#'.
 export const defaultLabelColor = '6b7280';
 
-function entryFor(kind: Kind, name: string): board.IssueMetadata {
+// Board refuses an entry whose id differs from the request's resource id.
+function entryFor(kind: Kind, id: string, name: string): board.IssueMetadata {
   return create(board.IssueMetadataSchema, {
-    id: newId(kind),
+    id,
     name,
     definition:
       kind === 'label'
@@ -62,12 +63,8 @@ export function MetadataPicker({
       return;
     }
     try {
-      const saved = await client.saveIssueMetadata({
-        boardId,
-        id: newId(kind),
-        ifRevision: 0n,
-        entry: entryFor(kind, wanted),
-      });
+      const id = newId(kind);
+      const saved = await client.saveIssueMetadata({ boardId, id, ifRevision: 0n, entry: entryFor(kind, id, wanted) });
       await queryClient.invalidateQueries({ queryKey: issueKeys.metadata(boardId) });
       onChoose(saved.name);
       setName('');
