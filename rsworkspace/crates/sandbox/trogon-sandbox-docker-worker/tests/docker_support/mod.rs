@@ -133,6 +133,7 @@ fn lease_request_full(tenant: &str, boot_mode: BootMode, image: &str, ports: &[u
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,

@@ -6,11 +6,13 @@ use crate::InstaboxProvider;
 use crate::InstaboxProviderError;
 use crate::check::ensure;
 use crate::machine_size::MachineSize;
+use trogon_sandbox_protocol::reject_unsupported_device;
 
 impl InstaboxProvider {
     /// Refuses everything this worker cannot honor, so a lease never starts with options it would ignore.
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<(), InstaboxProviderError> {
         let spec = &request.spec;
+        reject_unsupported_device(spec, &self.profile())?;
         self.check_image(spec.image())?;
         ensure(
             !request

@@ -72,6 +72,7 @@ fn spec_parts(image: SandboxImage) -> Result<SandboxSpecParts, Box<dyn std::erro
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })
 }
 

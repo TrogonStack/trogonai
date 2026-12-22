@@ -2,7 +2,7 @@ use trogon_sandbox_contract::{
     DriveMountMode, LeasePersistence, LeasePrewarm, LeaseRequest, NetworkPolicy, ProviderKind, SandboxImage,
     WorkspaceSource,
 };
-use trogon_sandbox_protocol::reject_unsupported_privileged;
+use trogon_sandbox_protocol::{reject_unsupported_device, reject_unsupported_privileged};
 
 use crate::check::ensure;
 use crate::{FlyProvider, FlyProviderError, FlySnapshotRef, FlyVolumeBinding};
@@ -14,6 +14,7 @@ impl FlyProvider {
         self.restore_source(spec.image())?;
         let profile = self.profile();
         reject_unsupported_privileged(spec, &profile)?;
+        reject_unsupported_device(spec, &profile)?;
         trogon_sandbox_protocol::reject_unsupported_resources(spec, &profile)?;
         trogon_sandbox_protocol::reject_unsupported_guest(spec, profile.placement.guest)?;
         ensure(

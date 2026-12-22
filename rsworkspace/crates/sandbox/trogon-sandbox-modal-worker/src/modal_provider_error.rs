@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{ProviderKind, SandboxIdError, WorkerId};
-use trogon_sandbox_protocol::{AuthorityResourceIdError, PrivilegedUnsupportedError};
+use trogon_sandbox_protocol::{AuthorityResourceIdError, DeviceUnsupportedError, PrivilegedUnsupportedError};
 
 use crate::{CpuCoresError, ModalApiError, WorkspaceError};
 
@@ -14,6 +14,8 @@ pub enum ModalProviderError {
     SnapshotUnsupported { provider: ProviderKind, reason: String },
     #[error(transparent)]
     Privileged(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Api(#[from] ModalApiError),
     #[error(transparent)]

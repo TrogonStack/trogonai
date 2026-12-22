@@ -82,6 +82,7 @@ impl DockerWorkerProvider {
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<ProviderLease> {
         trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &self.profile)?;
+        reject_unsupported_device(&req.spec, &self.profile)?;
         trogon_sandbox_protocol::reject_unsupported_resources(&req.spec, &self.profile)?;
         trogon_sandbox_protocol::reject_unsupported_guest(&req.spec, self.profile.placement.guest)?;
         #[cfg(unix)]

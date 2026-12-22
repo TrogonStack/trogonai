@@ -44,6 +44,7 @@ fn new_entity(tenant_name: &str, name: Option<&str>) -> anyhow::Result<NewSandbo
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         })?,
         metadata: SandboxTags::default(),
         drives: vec![],

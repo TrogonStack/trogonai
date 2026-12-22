@@ -361,6 +361,14 @@ export interface SandboxSpec {
   idle_policy?: IdlePolicy;
   /** Per-lease data retention. Omitted means both toggles on. */
   retention?: RetentionToggles;
+  device?: DeviceSpec;
+}
+
+export interface DeviceSpec {
+  platform: 'ios' | 'android';
+  model: string;
+  runtime: string;
+  app_source?: string;
 }
 
 /**
@@ -436,6 +444,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_persistent_runtime: z.boolean().optional(),
   needs_dir_transfer: z.boolean().optional(),
   needs_browser: z.boolean().optional(),
+  needs_device: z.boolean().optional(),
   lease_lifetime_seconds: capabilityU32.optional(),
 });
 

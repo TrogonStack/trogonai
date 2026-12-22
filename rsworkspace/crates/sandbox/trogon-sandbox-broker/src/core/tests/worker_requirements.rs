@@ -1,8 +1,9 @@
 use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
-    GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, InjectHosts,
-    IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, ResourceRange, SecretBinding,
-    SecretBindingParts, SecretBindings, SecretMode, WorkerId,
+    CapabilityNeed, CapabilityRequirements, DeviceModel, DevicePlatform, DeviceRuntime, DeviceSpec,
+    EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy, GuestAccelerator, GuestArchitecture,
+    GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, InjectHosts, IsolationTier, LeaseTtl, LiteralPath,
+    NetworkPolicy, Port, PrivilegedAccess, ResourceRange, SecretBinding, SecretBindingParts, SecretBindings,
+    SecretMode, WorkerId,
 };
 
 use super::*;
@@ -759,6 +760,25 @@ fn a_persistent_runtime_env_infers_the_persistent_runtime_requirement() -> TestR
     assert!(inferred.needs_persistent_runtime.is_required());
     let cleared = edit_request_spec(req, |parts| parts.env.clear())?;
     assert_eq!(infer_capability_requirements(&cleared), None);
+    Ok(())
+}
+
+#[test]
+fn a_device_spec_infers_the_device_requirement() -> TestResult {
+    let device = DeviceSpec {
+        platform: DevicePlatform::Ios,
+        model: DeviceModel::new("iPhone")?,
+        runtime: DeviceRuntime::new("18.0")?,
+        app_source: None,
+    };
+    let req = edit_request_spec(make_request(vec![ProviderKind::V8Wasm])?, |parts| {
+        parts.device = Some(device);
+    })?;
+    let inferred = infer_capability_requirements(&req).ok_or("requirement inferred")?;
+    assert!(inferred.needs_device.is_required());
+
+    let plain = edit_request_spec(req, |parts| parts.device = None)?;
+    assert_eq!(infer_capability_requirements(&plain), None);
     Ok(())
 }
 

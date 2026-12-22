@@ -81,6 +81,7 @@ impl Harness {
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         };
         edit(&mut parts);
         Ok(LeaseRequest {

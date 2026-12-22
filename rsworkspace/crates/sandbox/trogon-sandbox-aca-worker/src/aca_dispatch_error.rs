@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::SandboxIdError;
-use trogon_sandbox_protocol::{AttemptLedgerError, GuestUnsupportedError, PrivilegedUnsupportedError};
+use trogon_sandbox_protocol::{
+    AttemptLedgerError, DeviceUnsupportedError, GuestUnsupportedError, PrivilegedUnsupportedError,
+};
 
 use crate::{AcaError, WorkerBindingError};
 
@@ -24,6 +26,8 @@ pub enum AcaDispatchError {
     Ledger(#[from] AttemptLedgerError),
     #[error(transparent)]
     Refused(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]

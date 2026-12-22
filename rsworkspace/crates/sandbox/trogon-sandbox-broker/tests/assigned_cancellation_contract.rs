@@ -490,6 +490,7 @@ fn spec() -> TestResult<trogon_sandbox_contract::SandboxSpec> {
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         },
     )?)
 }

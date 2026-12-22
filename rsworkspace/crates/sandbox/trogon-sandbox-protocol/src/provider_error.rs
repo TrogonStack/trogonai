@@ -1,3 +1,4 @@
+use crate::device_unsupported_error::DeviceUnsupportedError;
 use crate::guest_unsupported_error::GuestUnsupportedError;
 use crate::native_options_error::NativeOptionsError;
 use crate::privileged_unsupported_error::PrivilegedUnsupportedError;
@@ -13,6 +14,9 @@ pub enum ProviderError {
     /// The lease asked for elevated capabilities the provider cannot grant.
     #[error(transparent)]
     PrivilegedUnsupported(#[from] PrivilegedUnsupportedError),
+    /// The lease asked for a device the provider cannot serve.
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     /// The lease named a guest platform the worker does not run.
     #[error(transparent)]
     GuestUnsupported(#[from] GuestUnsupportedError),

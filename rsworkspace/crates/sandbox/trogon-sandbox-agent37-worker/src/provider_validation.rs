@@ -5,12 +5,14 @@ use trogon_sandbox_contract::{
 use crate::Agent37Provider;
 use crate::Agent37ProviderError;
 use crate::check::ensure;
+use trogon_sandbox_protocol::reject_unsupported_device;
 
 impl Agent37Provider {
     /// Refuses everything this worker cannot honor, so a lease never starts with options it would ignore. It
     /// returns the `network` value the instance is created with, when the policy is not the default.
     pub(crate) fn validate_lease(&self, request: &LeaseRequest) -> Result<Option<&'static str>, Agent37ProviderError> {
         let spec = &request.spec;
+        reject_unsupported_device(spec, &self.profile())?;
         self.check_image(spec.image())?;
         ensure(
             spec.privileged() == PrivilegedAccess::Denied,

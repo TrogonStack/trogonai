@@ -194,6 +194,7 @@ fn dispatch(
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(ProviderDispatchPayload {
         lease_id: lease.clone(),

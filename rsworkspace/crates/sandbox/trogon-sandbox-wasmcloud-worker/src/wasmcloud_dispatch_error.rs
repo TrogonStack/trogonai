@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::SandboxIdError;
 use trogon_sandbox_protocol::{
-    AttemptLedgerError, LedgerFailure, NativeOptionsError, PrivilegedUnsupportedError, ResourceUnsupportedError,
+    AttemptLedgerError, DeviceUnsupportedError, LedgerFailure, NativeOptionsError, PrivilegedUnsupportedError,
+    ResourceUnsupportedError,
 };
 
 use crate::WasmcloudLeaseError;
@@ -16,6 +17,8 @@ pub enum WasmcloudDispatchError {
     Ledger(#[from] AttemptLedgerError),
     #[error(transparent)]
     Refused(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     ResourceUnsupported(#[from] ResourceUnsupportedError),
     #[error(transparent)]

@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
 use trogon_sandbox_protocol::{
-    AttemptLedgerError, GuestCaptureError, GuestUnsupportedError, PrivilegedUnsupportedError, ResourceUnsupportedError,
+    AttemptLedgerError, DeviceUnsupportedError, GuestCaptureError, GuestUnsupportedError, PrivilegedUnsupportedError,
+    ResourceUnsupportedError,
 };
 
 use crate::{FlyApiError, FlyConfigError, FlySnapshotRefError, FlyVolumeIdError, MachineIdError, MachineSizeError};
@@ -36,6 +37,8 @@ pub enum FlyProviderError {
     Capture(#[from] GuestCaptureError),
     #[error(transparent)]
     Privileged(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Resource(#[from] ResourceUnsupportedError),
     #[error(transparent)]

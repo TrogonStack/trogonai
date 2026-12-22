@@ -47,6 +47,7 @@ pub(crate) fn sample_spec() -> Result<SandboxSpec, Box<dyn Error>> {
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?)
 }
 

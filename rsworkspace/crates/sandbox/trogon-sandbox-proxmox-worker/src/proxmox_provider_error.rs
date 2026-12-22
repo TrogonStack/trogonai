@@ -1,11 +1,13 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
-use trogon_sandbox_protocol::{AttemptLedgerError, GuestCaptureError};
+use trogon_sandbox_protocol::{AttemptLedgerError, DeviceUnsupportedError, GuestCaptureError};
 
 use crate::{LeaseProxyError, NetworkSetupError, ProxmoxApiError, ProxmoxConfigError, VmIdError};
 
 /// A lease or lease operation could not be carried out on Proxmox.
 #[derive(Debug, thiserror::Error)]
 pub enum ProxmoxProviderError {
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error(transparent)]
     Api(#[from] ProxmoxApiError),
     #[error(transparent)]

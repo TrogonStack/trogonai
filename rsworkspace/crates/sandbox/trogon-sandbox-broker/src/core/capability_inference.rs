@@ -152,6 +152,7 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
         && !wants_persistent_runtime(spec)
         && !spec.no_ttl().is_unbounded()
         && !wants_named_tags(req)
+        && spec.device().is_none()
     {
         return req
             .required_capabilities
@@ -172,6 +173,7 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
     );
     effective.needs_persistent_runtime = any(effective.needs_persistent_runtime, wants_persistent_runtime(spec));
     effective.needs_named_tags = any(effective.needs_named_tags, wants_named_tags(req));
+    effective.needs_device = any(effective.needs_device, spec.device().is_some());
     if !spec.mounts().is_empty() {
         effective.needs_fuse_mounts = CapabilityNeed::Required;
     }

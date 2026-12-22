@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
-use trogon_sandbox_protocol::AttemptLedgerError;
+use trogon_sandbox_protocol::{AttemptLedgerError, DeviceUnsupportedError};
 
 use crate::{InstaboxApiError, MachineIdError};
 
@@ -22,6 +22,8 @@ pub enum InstaboxProviderError {
     MachineId(#[from] MachineIdError),
     #[error("the machine id is not a sandbox id: {0}")]
     SandboxId(#[from] SandboxIdError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
     #[error("lease already active or worker full")]

@@ -374,6 +374,7 @@ fn dispatch(worker_id: &trogon_sandbox_contract::WorkerId) -> anyhow::Result<Pro
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(ProviderDispatchPayload {
         lease_id: lease_id.clone(),

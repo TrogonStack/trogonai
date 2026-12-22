@@ -65,6 +65,7 @@ pub(crate) fn spec_parts() -> Result<SandboxSpecParts, Box<dyn Error>> {
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })
 }
 

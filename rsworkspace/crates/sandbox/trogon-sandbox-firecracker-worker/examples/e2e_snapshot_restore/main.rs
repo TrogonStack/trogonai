@@ -108,6 +108,7 @@ fn request(image: SandboxImage, env: BTreeMap<String, String>) -> anyhow::Result
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         })?,
         ttl_seconds: 120,
         idempotency_key: LeaseRequestKey::new("snapshot-e2e")?,

@@ -87,6 +87,7 @@ fn lease_request(tenant: TenantId) -> Result<LeaseRequest> {
         vcpu_millis: None,
         disk_mib: None,
         retention: RetentionToggles::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,

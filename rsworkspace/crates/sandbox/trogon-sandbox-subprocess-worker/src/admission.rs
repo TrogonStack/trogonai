@@ -29,6 +29,7 @@ pub fn admit(req: &LeaseRequest, profile: &ProviderCapabilityProfile) -> anyhow:
 
 pub fn admit_with(req: &LeaseRequest, profile: &ProviderCapabilityProfile, egress: Egress) -> anyhow::Result<()> {
     let spec = &req.spec;
+    trogon_sandbox_protocol::reject_unsupported_device(spec, profile)?;
     ensure!(
         !spec.privileged().is_granted(),
         "privileged workloads need an isolation tier this worker does not provide"

@@ -128,6 +128,7 @@ async fn run() -> anyhow::Result<()> {
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         })?,
         ttl_seconds: 300,
         idempotency_key: LeaseRequestKey::new("e2e")?,

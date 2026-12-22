@@ -7,11 +7,21 @@ use super::native::{Provisioning, valid_env};
 use crate::PROVIDER;
 use crate::provider::Provider;
 use crate::provider_error::ProviderError;
+use trogon_sandbox_protocol::reject_unsupported_device;
 
 impl Provider {
     pub(super) fn validate(&self, dispatch: &ProviderDispatchPayload) -> Result<Provisioning, ProviderError> {
         let request = &dispatch.request;
         let spec = &request.spec;
+        reject_unsupported_device(
+            spec,
+            &crate::capability_profile(
+                self.config.cpus,
+                self.config.memory_mib,
+                &self.config.image,
+                self.config.max_leases,
+            ),
+        )?;
         if !matches!(
             spec.image(),
             SandboxImage::Registry { reference, pull_secret: None }

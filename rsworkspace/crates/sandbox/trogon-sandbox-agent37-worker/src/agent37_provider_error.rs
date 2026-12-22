@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
-use trogon_sandbox_protocol::AttemptLedgerError;
+use trogon_sandbox_protocol::{AttemptLedgerError, DeviceUnsupportedError};
 
 use crate::{Agent37ApiError, GuestCommandError, InstanceIdError, InstanceShapeError};
 
@@ -26,6 +26,8 @@ pub enum Agent37ProviderError {
     InstanceId(#[from] InstanceIdError),
     #[error("the instance id is not a sandbox id: {0}")]
     SandboxId(#[from] SandboxIdError),
+    #[error(transparent)]
+    DeviceUnsupported(#[from] DeviceUnsupportedError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
     #[error("the guest capture wrapper exited with code {0}")]

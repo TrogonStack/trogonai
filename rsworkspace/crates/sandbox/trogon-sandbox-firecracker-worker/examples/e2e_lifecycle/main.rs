@@ -116,6 +116,7 @@ fn request() -> anyhow::Result<LeaseRequest> {
             vcpu_millis: None,
             disk_mib: None,
             retention: Default::default(),
+            device: None,
         })?,
         ttl_seconds: 60,
         idempotency_key: LeaseRequestKey::new("lifecycle")?,

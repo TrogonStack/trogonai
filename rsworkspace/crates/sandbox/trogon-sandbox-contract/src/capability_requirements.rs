@@ -151,6 +151,9 @@ pub struct CapabilityRequirements {
     /// The caller wants a headless browser inside the sandbox.
     #[serde(default)]
     pub needs_browser: CapabilityNeed,
+    /// The caller wants a device lease.
+    #[serde(default)]
+    pub needs_device: CapabilityNeed,
     /// How long the lease must be able to live, in seconds. A worker whose
     /// lifecycle `max_lease_lifetime_seconds` is lower cannot take it.
     /// [`Self::NO_TTL_LIFETIME`] stands for a `no_ttl` lease.

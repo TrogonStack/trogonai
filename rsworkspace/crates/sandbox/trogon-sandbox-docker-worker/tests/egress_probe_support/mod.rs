@@ -287,6 +287,7 @@ fn control_request(image: &str, policy: NetworkPolicy) -> anyhow::Result<LeaseRe
         vcpu_millis: None,
         disk_mib: None,
         retention: Default::default(),
+        device: None,
     })?;
     Ok(LeaseRequest {
         operation_id: None,
