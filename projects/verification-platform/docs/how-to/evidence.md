@@ -61,7 +61,7 @@ Run `python3 -B projects/verification-platform/evidence.py run hydro --timeout 1
 | Duplicate creation | 3 and 3 | 20 |
 | Missing schedule | 2 and 3 | 10 |
 
-Each ordering preserves both clients’ command order. The count distinguishes which client sent a command even if both clients supplied identical commands. A filtered run, missing case or changed total fails the check. The evidence retains the flow, build script, Rust toolchain pin, Scheduler domain and command sources. Use the separate [JetStream test](#race-a-resume-against-removal) for contention at append time.
+Each ordering preserves both clients’ command order. The count distinguishes which client sent a command even if both clients supplied identical commands. The runner executes one scenario at a time to keep each test name, exhaustive input count and execution count together. A filtered run, missing case or count assigned to the wrong scenario fails the check. The evidence retains the flow, build script, Rust toolchain pin, Scheduler domain and command sources. Use the separate [JetStream test](#race-a-resume-against-removal) for contention at append time.
 
 ## Check a Scheduler journal
 

@@ -133,7 +133,7 @@ def programs():
         ),
         "hydro": Program(
             "hydro",
-            ("mise", "run", "verification:hydro"),
+            ("mise", "run", "verification:hydro", "--", "--test-threads=1"),
             (
                 *hydro["sources"],
                 hydro["entrypoint"],
@@ -220,18 +220,31 @@ def observe(method, text, files=None):
         raise ValueError("unrecognized method")
     counts = {}
     for label, test in SCENARIOS.items():
-        single(rf"^test {test} \.\.\. ok$", text)
-        counts[label] = int(
-            single(rf"^{label}: (\d+) Hydro executions of production deciders$", text)
+        # Serial libtest output can include a cold build after the test name.
+        # Older runs put the test name after the two adjacent Hydro lines.
+        name = rf"test {re.escape(test)} \.\.\."
+        block = (
+            rf"test <unknown> \.\.\.[^\n]*exhaustive inputs: ([0-9]+)\n"
+            rf"{re.escape(label)}: ([0-9]+) Hydro executions of production deciders"
         )
+        single(rf"^{name} ", text)
+        if re.search(rf"^{name} ok$", text, re.MULTILINE):
+            exhaustive, reported = single(rf"^{block}\n{name} ok$", text)
+        else:
+            section = single(rf"^{name} ((?s:.*?))\nok$", text)
+            if re.search(r"^test (?!<unknown>)", section, re.MULTILINE):
+                raise ValueError("ambiguous Hydro scenario")
+            exhaustive, reported = single(rf"^{block}\Z", section)
+        if int(exhaustive) != int(reported):
+            raise ValueError("Hydro scenario count mismatch")
+        counts[label] = int(reported)
     single(
         r"^test result: ok\. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;.*$",
         text,
     )
-    exhaustive = re.findall(r"exhaustive inputs: ([0-9]+)$", text, re.MULTILINE)
     if (
         counts != ORDERS
-        or sorted(map(int, exhaustive)) != sorted(ORDERS.values())
+        or text.count("exhaustive inputs:") != len(ORDERS)
         or text.count(" Hydro executions of production deciders") != len(ORDERS)
         or len(re.findall(r"^test result:", text, re.MULTILINE)) != 1
     ):
