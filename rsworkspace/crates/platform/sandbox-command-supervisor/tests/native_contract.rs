@@ -1377,6 +1377,27 @@ fn native_probe_and_cli_argument_statuses_match_the_wire_contract() -> Result<()
     Ok(())
 }
 
+#[test]
+fn native_capabilities_report_matches_the_proc_status_of_the_reporting_process()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _custody = TestCustody::enter();
+    let output = Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"))
+        .arg("--capabilities")
+        .env_clear()
+        .envs(coverage_environment())
+        .output()?;
+    assert!(output.status.success(), "capability report exited with failure");
+    assert!(output.stderr.is_empty(), "capability report wrote to stderr");
+    let reported: sandbox_command_supervisor::ProcessCapabilities = serde_json::from_slice(output.stdout.trim_ascii())?;
+    // The child is a plain fork and exec of this process, so it holds the same capability state
+    // procfs reports here.
+    let expected =
+        sandbox_command_supervisor::capabilities::parse_status(&std::fs::read_to_string("/proc/self/status")?)
+            .ok_or("test process capability masks are missing or wider than expected")?;
+    assert_eq!(reported, expected);
+    Ok(())
+}
+
 fn deny_syscall(command: &mut Process, blocked: libc::c_long) {
     unsafe {
         command.pre_exec(move || {

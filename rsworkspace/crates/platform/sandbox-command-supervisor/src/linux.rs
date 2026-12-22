@@ -254,6 +254,19 @@ fn nondumpable_child_visible(read: impl FnOnce(i32) -> Result<(), ErrorCode>) ->
     }
 }
 
+/// Makes the capability-reporting process non-dumpable, the same protection `probe` gives itself,
+/// so a same-uid process in the container cannot read or change its report through ptrace while
+/// it runs. The window between exec and this call cannot be closed by the report itself; the
+/// worker treats every other inconsistency as a failure to prove the container safe.
+pub fn hide_capability_report() -> Result<(), ErrorCode> {
+    unsafe {
+        if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) < 0 {
+            return Err(ErrorCode::KernelPrerequisite);
+        }
+    }
+    Ok(())
+}
+
 pub fn probe() -> Result<(), ErrorCode> {
     unsafe {
         if libc::getpid() <= 1

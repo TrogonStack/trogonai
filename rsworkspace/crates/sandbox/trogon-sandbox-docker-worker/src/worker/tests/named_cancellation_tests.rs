@@ -214,7 +214,7 @@ const ESCAPED_FAMILY: &str = r#"import fs from 'node:fs';import cp from 'node:ch
 /// Reads the escaped child identity for a marker and whether that exact process is still alive.
 const ESCAPED_IDENTITY: &str = r#"import fs from 'node:fs';const d='/tmp/'+process.argv[1]+'.escaped';if(!fs.existsSync(d)){process.stdout.write('null');process.exit(0);}const identity=JSON.parse(fs.readFileSync(d,'utf8'));let alive=false;try{const v=fs.readFileSync('/proc/'+identity.pid+'/stat','utf8');alive=v.slice(v.lastIndexOf(')')+1).trim().split(/\s+/)[19]===identity.start;}catch(e){if(e.code!=='ENOENT'&&e.code!=='ESRCH')throw e;}process.stdout.write(JSON.stringify([identity,alive]));"#;
 /// Reports the uid and whether CAP_SYS_PTRACE is effective.
-const CAPABILITY_PROBE: &str = "import fs from 'node:fs';const status=fs.readFileSync('/proc/self/status','utf8');process.stdout.write(JSON.stringify({uid:process.getuid(),ptrace:(BigInt('0x'+status.match(/^CapEff:\\s*([0-9a-f]+)/m)[1])&(1n<<19n))!==0n}));";
+const CAPABILITY_PROBE: &str = "import fs from 'node:fs';const status=fs.readFileSync('/proc/self/status','utf8');const effective=BigInt('0x'+status.match(/^CapEff:\\s*([0-9a-f]+)/m)[1]);process.stdout.write(JSON.stringify({uid:process.getuid(),effective:Number(effective),ptrace:(effective&(1n<<19n))!==0n}));";
 /// Reports, for each pinned identity, whether that exact process is still alive.
 const ALIVE_PROBE: &str = "import fs from 'node:fs';const values=JSON.parse(process.argv[1]);const alive=value=>{try{const stat=fs.readFileSync('/proc/'+value.pid+'/stat','utf8');return stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===value.start;}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return false;throw error;}};process.stdout.write(JSON.stringify(values.map(alive)));";
 
@@ -697,10 +697,7 @@ async fn signed_ordinary_detached_elevated_command_preserves_execution_without_s
             inspected.id.as_deref() == Some(container_id)
                 && host
                     .and_then(|host| host.cap_add.as_ref())
-                    .is_some_and(|caps| caps.iter().any(|cap| cap == "SYS_PTRACE"))
-                && host
-                    .and_then(|host| host.cap_drop.as_ref())
-                    .is_some_and(|caps| caps.iter().any(|cap| cap == "ALL")),
+                    .is_some_and(|caps| caps.iter().any(|cap| cap == "SYS_PTRACE")),
             "ordinary detached fixture lacks actual secure elevated configuration"
         );
         let root = SandboxUserName::new("root")?;
@@ -723,8 +720,10 @@ async fn signed_ordinary_detached_elevated_command_preserves_execution_without_s
         );
         let capabilities: Value = serde_json::from_slice(&capabilities.stdout)?;
         ensure!(
-            capabilities["uid"] == 0 && capabilities["ptrace"] == true,
-            "ordinary detached fixture did not establish actual root ptrace authority"
+            capabilities["uid"] == 0
+                && capabilities["ptrace"] == true
+                && capabilities["effective"] == (0xfb | (1 << 19)),
+            "ordinary detached fixture did not establish actual root ptrace authority over exactly the retained set"
         );
         let denied_marker = format!("refused-strong-{}", fresh_id());
         let mut strong = fixture.request("refused-strong", "refused-strong", &denied_marker)?;

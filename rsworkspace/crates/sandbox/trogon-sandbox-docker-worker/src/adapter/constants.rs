@@ -126,3 +126,21 @@ pub(crate) const THAW_ATTEMPTS: u32 = 3;
 
 /// How long a failed command launch waits for its supervisor to end before its outcome stays unproven.
 pub(crate) const WITHDRAW_LIMIT: Duration = Duration::from_secs(10);
+
+const CAP_CHOWN: u64 = 1 << 0;
+const CAP_DAC_OVERRIDE: u64 = 1 << 1;
+const CAP_FOWNER: u64 = 1 << 3;
+const CAP_FSETID: u64 = 1 << 4;
+const CAP_KILL: u64 = 1 << 5;
+const CAP_SETGID: u64 = 1 << 6;
+const CAP_SETUID: u64 = 1 << 7;
+
+/// The capabilities a container's processes may still hold for a cancellable launch: the worker's
+/// own drop-all baseline, `ContainerHardening::RETAINED_CAPABILITIES`, and nothing more. The bit
+/// numbers follow the Linux capability ABI.
+pub(crate) const STRONG_LAUNCH_CAPABILITIES: u64 =
+    CAP_CHOWN | CAP_DAC_OVERRIDE | CAP_FOWNER | CAP_FSETID | CAP_KILL | CAP_SETGID | CAP_SETUID;
+
+/// The user the capability probe runs as: an explicit numeric root, so the reported masks witness
+/// the container's configuration and never depend on the launch's user.
+pub(crate) const CAPABILITY_PROBE_USER: &str = "0";
