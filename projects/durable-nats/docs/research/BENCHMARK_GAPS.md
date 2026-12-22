@@ -38,7 +38,7 @@ Nothing here has been measured on the benchmark hardware.
 | [G7. No production configuration guidance](#g7-no-production-configuration-guidance) | The configuration cannot be derived from the docs | Medium |
 | [G8. No published server image or SDK package](#g8-no-published-server-image-or-sdk-package) | Weakens reproducibility | Medium |
 | [G9. Result waits rely on polling](#g9-result-waits-rely-on-polling) | Latency tail and collector load | Medium |
-| [G10. Recovery time follows lease and retry timeouts](#g10-recovery-time-follows-lease-and-retry-timeouts) | Sets the F1 tail latency | Low to medium |
+| [G10. Recovery time follows the lease TTL](#g10-recovery-time-follows-the-lease-ttl) | Sets the F1 tail latency | Low to medium |
 | [G11. No scale-out procedure](#g11-no-scale-out-procedure) | S4 has no documented path | Medium |
 | [G12. No global pending-work signal](#g12-no-global-pending-work-signal) | Idle and verify checks rely on consumer counters | Low |
 | [G13. `ctx.rpc` cannot target another worker group](#g13-ctxrpc-cannot-target-another-worker-group) | W2 and W4 need a routing workaround | Medium |
@@ -94,7 +94,10 @@ transaction.
 
 [Durable actors](../durable-actors.md) now provide the primitive. State belongs to
 (origin, name, key), calls to one key run in FIFO order, and `submit` deduplicates
-by invocation ID, which gives A1 its exactly-once increment. What remains is scale:
+by invocation ID. That makes a submission exactly-once, but not every retry: a
+replacement worker starts at handler entry with the last checkpointed state, so the
+A1 handler must read its checkpoint to skip an increment it already applied
+([recovery](../durable-actors.md)). What remains is scale:
 
 - The engine retains actor records, including inputs and results, with no expiry
   or pruning, and they share the [origin payload budget](../payload-limits.md). A
@@ -161,8 +164,12 @@ Options:
 
 Each partition processes one request at a time. A request loads the origin's state,
 writes it back conditionally, and publishes the outbox. On a three-replica stream
-across zones, each of those writes waits for a quorum. Throughput is therefore
-roughly the partition count divided by the time a request takes.
+across zones, each of those writes waits for a quorum. With one engine per
+partition, throughput is therefore roughly the partition count divided by the time
+a request takes. When several engines share a partition's consumer, two requests
+can be pending at once ([G3](#g3-no-partition-ownership-across-engine-instances)),
+so this is not a ceiling there, but the extra concurrency comes with contention on
+the origin's revision.
 
 Options:
 - **Accept the ceiling and report it.**
@@ -203,7 +210,11 @@ either already exists, the engine uses it as it is ([self-hosting](../self-hosti
 
 Options:
 - **Pre-create both with three replicas** and the settings listed in the self-hosting
-  guide before the first engine starts. The benchmark setup does this today.
+  guide before the first engine starts. The benchmark setup does this today. Three
+  replicas meet the two-zone requirement only when the NATS servers are spread
+  across zones and the placement is zone-aware, for example with server tags. The
+  operator checks it by reading the replica placement of `WORKFLOW` and
+  `WORKFLOW_STATE`, and neither the engine nor the self-hosting guide does this.
 - **Add a replicas setting to `serve` and `connect-serve`,** so the documented setup
   becomes one command.
 
@@ -243,8 +254,10 @@ Options:
 
 `Handle.result()` races a `register_listener` push against a poll every 500 ms. The
 poll is authoritative because unblock is delivered fire-and-forget, with no
-redelivery ([client.ts](../../sdks/ts/src/client.ts)). A lost push therefore adds up
-to one poll interval to the observed latency. Under a large backlog, many waiting
+redelivery ([client.ts](../../sdks/ts/src/client.ts)). After a lost push, the caller
+waits for the next poll, which runs every 500 ms. The poll itself is a
+`promises.get` request and retries after a transport error, so the added latency
+can exceed one interval. Under a large backlog, many waiting
 callers add polling load to the engine.
 
 Options:
@@ -253,14 +266,16 @@ Options:
   watch, so polling becomes a slow fallback.
 - **Make the poll interval configurable and document a value.**
 
-## G10. Recovery time follows lease and retry timeouts
+## G10. Recovery time follows the lease TTL
 
 F1 kills app containers. The benchmark keeps failure-detection timeouts at their
 defaults. Each worker sets its lease TTL when it acquires a task
-([lease limits](../lease-limits.md)), and `--retry-ttl` controls how soon a timed-out
-task is offered again. The F1 tail latency is therefore close to the lease TTL plus
-the retry TTL. The documented defaults for both are the values the benchmark will
-use.
+([lease limits](../lease-limits.md)). When a lease expires, the engine offers the
+task again at once, unless the task carries a later retry time from a delayed retry,
+in which case that time applies. `--retry-ttl` only arms the timer for an offer that
+no worker picks up. The F1 tail latency is therefore close to the lease TTL plus the
+time a surviving worker takes to claim the task. The documented defaults are the
+values the benchmark will use.
 
 Options:
 - **Document the defaults and their reasons,** as part of
@@ -269,9 +284,12 @@ Options:
 ## G11. No scale-out procedure
 
 A NATS node joins a JetStream cluster without trouble, but existing three-replica
-streams do not move to it without an operator step. Engine processes can only be
-added by reassigning `--subscribe` ([G2](#g2-partitions-are-fixed-at-bootstrap),
-[G3](#g3-no-partition-ownership-across-engine-instances)). The self-hosting guide
+streams do not move to it without an operator step. An engine process can be
+added either by reassigning `--subscribe` ([G2](#g2-partitions-are-fixed-at-bootstrap))
+or by starting it without `--subscribe`, so it selects every partition and shares
+each consumer with the engines already running. The shared-consumer path needs no
+reassignment, but its safety is untested
+([G3](#g3-no-partition-ownership-across-engine-instances)). The self-hosting guide
 does not describe either procedure.
 
 ## G12. No global pending-work signal
