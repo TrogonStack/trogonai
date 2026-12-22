@@ -418,8 +418,11 @@ fn find_family_with(
         }
         let identity = match read(pid) {
             Ok(stat) => stat,
-            Err(StatError::Absent) => continue,
+            // A process whose identity cannot be read inside the marker walk is not absent: the
+            // census cannot prove anything about it, so it fails closed instead of omitting it.
             Err(StatError::Unproven) => return Err(()),
+            // The process ended (or was replaced before the read): nothing to inspect here.
+            _ => continue,
         };
         // A kernel thread or an ended process holds no marker environment.
         if identity.start_time == 0 || !live(&identity) {

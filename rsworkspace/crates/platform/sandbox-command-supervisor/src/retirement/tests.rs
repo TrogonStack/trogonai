@@ -71,12 +71,18 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
         .spawn()
         .expect("marked sleep fixture");
     let marked_pid = marked_child.id();
+    // Only the first read of the marked child refuses: that is the marker walk's identity read,
+    // so removing the marker arm makes the walk skip the child and the later descendant discovery
+    // sees a readable stat instead — the assertion then fails, proving the marker arm itself.
+    let marked_reads = std::cell::Cell::new(0);
     let unreadable_marked = move |pid: u32| {
         if pid == marked_pid {
-            Err(StatError::Unproven)
-        } else {
-            read_stat(pid)
+            marked_reads.set(marked_reads.get() + 1);
+            if marked_reads.get() == 1 {
+                return Err(StatError::Unproven);
+            }
         }
+        read_stat(pid)
     };
     // The root predates every other process in the view, so a concurrent test's hidden environment
     // is skipped as a sidecar and only the marked child's unreadable stat can fail the walk.
