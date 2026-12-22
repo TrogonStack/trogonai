@@ -5,7 +5,7 @@ status: draft
 date: 2026-12-22
 ---
 
-# ADR#0118: A Device Session Is a Sandbox Lease, Driven by a Signed Verb and Watched over Core NATS
+# ADR#0118: A Device Session Is a Sandbox Lease, Driven by a Signed Verb, with Live Viewing Gated on Measurement
 
 ## Context
 
@@ -37,11 +37,29 @@ that shaped the decision.
 - The terminal is the closest precedent for a live stream. Each input is a
   signed request on `sandbox.lease.terminal.<lease_id>`. Output is published
   on Core NATS to `sandbox.terminal.out.<terminal_id>` as JSON with base64
-  data, in chunks of at most 16 KiB, and is never stored.
+  data, in chunks of at most 16 KiB, and is never written to a store. The
+  worker keeps a bounded replay ring in memory for a client that reattaches.
 - The terminal output subject carries no tenant or lease token.
   [Client NATS permissions](../reference/sandbox/client-nats-permissions.md)
   records that the terminal id is a bearer capability and that NATS
   permissions, not the broker, are the isolation boundary between tenants.
+- The broker forwards a terminal request to
+  `sandbox.provider.<kind>.terminal.<lease_id>`. Every worker of that kind
+  receives it, and only the worker that holds the lease replies. Checkpoint
+  and reset requests are addressed to one worker, on
+  `sandbox.provider.<kind>.worker.<worker_id>.checkpoint.<lease_id>`.
+- Interactive stdin carries a sequence number, and the worker delivers it in
+  order and at most once.
+- A worker binary verifies dispatch signatures in `warn` mode unless it is
+  configured otherwise, and `warn` accepts an unsigned dispatch. The shipped
+  deployments set `require`, as
+  [Sign worker dispatches](../how-to/sandbox/sign-worker-dispatches.md)
+  records.
+- The gateway opens one NATS connection for every socket and tenant. For
+  each socket, one loop both sends frames and reads input, and it waits for
+  each send to finish.
+- The principal the broker records for a request is the API key's service
+  account, not a person.
 - The WebSocket gateway relays terminal output as JSON text frames and
   ignores binary frames. It binds a terminal to a tenant, account, and lease
   in a KV record, and allows one writer per terminal.
@@ -182,7 +200,18 @@ enrolled phones to agents on machines the operator owns:
   target a remote controller by URL and token.
 - [Expo Device Hub](https://github.com/expo/expo-device-hub) streams the iOS
   Simulator as MJPEG or H.264 and the Android Emulator as H.264 decoded with
-  WebCodecs, and takes touch input from the browser.
+  WebCodecs, and takes touch input from the browser. It also offers WebRTC
+  video as an opt-in, with the server as the peer. Its
+  [WebRTC design note](https://github.com/expo/expo-device-hub/blob/main/llp/0002-serve-sim-webrtc-architecture.explainer.md)
+  gives congestion control, bandwidth estimation, and loss recovery as the
+  reasons, and keeps input on one ordered WebSocket because two channels
+  have no combined order.
+- Its
+  [video pipeline note](https://github.com/expo/expo-device-hub/blob/main/llp/0001-serve-sim-video-pipeline.explainer.md)
+  records that when the H.264 parameter sets do not declare
+  `max_num_reorder_frames = 0`, Chromium holds about 14 frames before
+  output, which is about 3 seconds on a still screen. It also records that
+  one constrained viewer lowers the shared canvas for every viewer.
 - Tools that stream the iOS Simulator with low latency read its framebuffer
   through private Xcode frameworks and encode it with the hardware H.264
   encoder. `simctl io recordVideo` writes a file and is not a stream. `idb
@@ -195,15 +224,35 @@ enrolled phones to agents on machines the operator owns:
 
 - NATS `max_payload` defaults to 1 MiB. Values above 8 MiB are not
   recommended, and exceeding the limit closes the connection.
-- A Core NATS subscriber that falls behind drops messages or is disconnected.
-  Nothing is redelivered.
-- At 8 Mbps and 30 frames a second an average frame is about 33 KB. Keyframes
-  are larger, and no source gives a size for a phone screen.
+- A Core NATS subscriber that falls behind loses messages, and nothing is
+  redelivered. The client library drops messages when a subscription's
+  buffer is full. The server
+  [closes the whole connection](https://docs.nats.io/running-a-nats-service/nats_admin/slow_consumers),
+  not one subscription, when it cannot write to a client within its write
+  deadline.
+- The Rust NATS client queues 2,048 outbound commands and buffers 65,536
+  messages for each subscription by default. When a subscription's buffer is
+  full it drops the newest message, which for live video is the wrong end.
+- At 4 Mbps and 30 frames a second an average frame is about 17 KB. Keyframes
+  are larger, and no source gives a size for a phone screen. A viewer that
+  watches for an hour at that rate receives about 1.8 GB.
 - WebCodecs `VideoDecoder` needs a secure context and is not available in
   every browser.
-- No published precedent was found for carrying video frames over NATS or
-  for using NATS as WebRTC signaling, so the transport choice below rests on
-  measurement that has not been done yet.
+- A [published deployment](https://blog.helix.ml/p/we-mass-deployed-15-year-old-screen)
+  that sent H.264 over a WebSocket reports video 30 to 45 seconds behind on
+  a congested link, because frames queued in TCP, and a lower bitrate did
+  not fix it. The same deployment abandoned WebRTC after a customer network
+  blocked outbound UDP and its TURN server, and it falls back to polling
+  screenshots.
+- Browsers must support ICE-TCP candidates and TURN over TCP and TLS
+  ([RFC 8835, section 3.4](https://www.rfc-editor.org/rfc/rfc8835.html#section-3.4)).
+  A WebRTC peer with a public address can therefore be reached through a
+  firewall that blocks UDP without a TURN server.
+- NATS already carries WebRTC signaling between backend services, for
+  example in [ION](https://pionion.github.io/docs/develop/arch/), where the
+  media itself still flows over WebRTC. No published performance data was
+  found for carrying video frames over NATS, so the transport choice below
+  rests on measurement that has not been done yet.
 
 ## Decision
 
@@ -256,6 +305,18 @@ constraint: a worker's enrollment names its tenant, the heartbeat carries
 it, and the broker rejects a mismatch before dispatch. A worker credential
 is issued for that enrollment under
 [ADR#0081](./0081-nats-tls-by-default-and-operator-mode-admission.md).
+
+A device host runs on a machine the tenant controls, so its NATS credential
+is held outside the platform. Placement alone does not keep tenants apart on
+the bus:
+
+- The credential may subscribe only to subjects that carry the host's own
+  worker id and to its own reply inbox prefix. It may publish screen frames
+  only under its tenant's token.
+- The credential has no permission on the subjects other provider kinds
+  use, and no permission on `sandbox.provider.>` as a whole.
+- A device host worker verifies dispatch signatures in `require` mode and
+  refuses to start in any other mode.
 
 A platform-operated Mac pool shared between tenants is out of scope until a
 license review settles whether per-session use qualifies under the leasing
@@ -344,10 +405,22 @@ vendor call and reports the vendor's answer.
 
 Callers send device operations to `sandbox.lease.device.<lease_id>`. The
 broker authenticates the caller, checks that the lease is running and was
-admitted with `needs_device`, records activity, and forwards a signed
-dispatch to `sandbox.provider.<kind>.device.<lease_id>`. The payload is a
-tagged `DeviceOp`, the shape `TerminalOp` and the file operations already
-use.
+admitted with `needs_device`, and forwards a signed dispatch to the worker
+that holds the lease:
+
+```text
+sandbox.provider.<kind>.worker.<worker_id>.device.<lease_id>
+```
+
+The payload is a tagged `DeviceOp`, the shape `TerminalOp` and the file
+operations already use.
+
+The dispatch is addressed to one worker, as checkpoint and reset requests
+are. The terminal's subject has no worker token, so every worker of a kind
+receives every request. Device hosts of one kind belong to different
+tenants, and on that pattern one tenant's host would receive the text
+another tenant types. A signature proves who sent a request and does not
+hide it.
 
 The first version defines these operations:
 
@@ -359,9 +432,14 @@ The first version defines these operations:
 | `open_url`, `install_app`, `launch_app`, `terminate_app` | Manage the app under test |
 | `screenshot` | Return one still image |
 | `start_recording`, `stop_recording` | Record the screen to an artifact |
+| `take_control`, `release_control` | Move input authority between principals |
+
+Live viewing adds these operations when it ships:
+
+| Operation | Purpose |
+| --- | --- |
 | `attach_viewer`, `renew_viewer`, `detach_viewer` | Start, keep, and stop a screen stream |
 | `request_keyframe` | Ask the encoder for a keyframe |
-| `take_control`, `release_control` | Move input authority between principals |
 
 Rules for the verb:
 
@@ -369,6 +447,17 @@ Rules for the verb:
 - An operation that changes the device is never retried automatically. A
   timeout has an unknown outcome, and the caller inspects state before
   acting again. Read operations may be retried.
+- An operation that changes the device records lease activity. Read
+  operations and viewer operations do not, so a device that is only watched
+  or polled reaches its idle limit, the rule Expo and Simlock apply.
+- An input operation is a whole gesture. `swipe` carries its path and
+  duration, and no operation holds a touch down across requests. Requests
+  through the broker are handled concurrently, so a gesture split across
+  them could arrive out of order.
+- An operation that changes the device carries a sequence number within the
+  control holder's term. The worker applies operations in order and at most
+  once, and rejects one that arrives out of order, the delivery rule
+  interactive stdin already follows.
 - `screenshot` replies use the chunked transfer, so the device verb joins the
   subjects that transfer applies to. A screenshot is capped at the harness
   image limit of 5 MiB.
@@ -381,7 +470,35 @@ Adding the verb touches the lease verb list and filter, the subject
 builders, the broker's client verb table and lease routes, the broker and
 worker handlers, the gateway tools, and the Rust and TypeScript clients.
 
-### Screen frames travel on Core NATS and are never stored
+### Live viewing ships after the device verb
+
+The first version has no screen stream on a device host. It delivers the
+lease, the device verb, events, and `screenshot`. A person watches a host
+device in Console through `screenshot`, polled at no more than 2 frames a
+second, and Console says that the picture is not live.
+
+Agents read the screen through `snapshot` and do not need video. Live
+viewing serves people, and it carries most of this design's unmeasured risk,
+so it does not hold back the parts agents depend on. It ships when the
+measurement under Open Questions passes, on the transport that measurement
+selects.
+
+A vendor session is the exception. Its screen never crosses the platform's
+transport, so viewing it does not wait for the measurement.
+
+### The screen transport is provisional, and frames are never stored
+
+The stream has a hop on each side of the gateway, and each hop has a default
+and a named fallback:
+
+| Hop | Default | Fallback |
+| --- | --- | --- |
+| Host worker to gateway | Core NATS | A direct outbound stream from the worker to the gateway |
+| Gateway to browser | WebSocket on port 443 | WebRTC that terminates at the gateway |
+
+Both defaults are provisional. The measurement under Open Questions names
+the results that move a hop to its fallback. The rules below hold for either
+choice unless they name NATS.
 
 A host worker publishes the screen to:
 
@@ -389,31 +506,55 @@ A host worker publishes the screen to:
 sandbox.device.screen.<tenant_id>.<lease_id>
 ```
 
-The tenant token lets a tenant credential be limited to its own screens by
+The tenant token lets a credential be limited to one tenant's screens by
 subject permission. The terminal output subject has no such token, and this
 ADR does not repeat that.
 
 - The worker encodes and publishes only while a viewer is attached.
-  `attach_viewer` returns a viewer lease that `renew_viewer` extends, and
-  the worker stops the encoder when the last viewer lease expires.
-- Each message is one H.264 access unit in Annex B form as raw bytes, with
-  no B-frames. Sequence number, presentation time, and a keyframe flag
-  travel in `Sandbox-Device-*` headers. Keyframes carry the parameter sets
-  inline.
-- An access unit larger than 64 KiB is split into ordered fragments that
-  share a sequence number, which keeps every message far below the default
-  `max_payload`.
-- A viewer that sees a sequence gap discards frames until the next keyframe
-  and sends `request_keyframe`. Nothing is replayed, and an attach always
-  starts at a keyframe. A capture path that cannot produce a keyframe on
-  demand is not eligible.
-- Publishing a frame is not lease activity. Device operations are. A device
-  that is only watched reaches its idle limit, the rule Expo and Simlock
-  apply.
+  `attach_viewer` returns a viewer attachment that expires unless
+  `renew_viewer` extends it, and the worker stops the encoder when the last
+  attachment expires.
+- Frames travel on a NATS connection of their own, on the worker and on the
+  gateway. The server closes a whole connection that falls behind, so video
+  on a shared connection could take heartbeats, dispatches, and every
+  tenant's terminal down with it. The worker's media connection has a short
+  send queue, and the gateway's screen subscriptions have a buffer counted
+  in frames.
+- The worker never queues frames behind a slow link. While its send queue is
+  not empty it skips captured frames before it encodes them, and it lowers
+  the bitrate and frame rate when the queue backs up or when the gateway
+  reports loss in `renew_viewer`. A host whose uplink is slower than the
+  stream would otherwise fall further behind every second.
+- Each message carries H.264 in Annex B form as raw bytes. The parameter
+  sets declare `max_num_reorder_frames = 0`, because a stream that only
+  leaves out B-frames can still be held back by the decoder. Keyframes carry
+  the parameter sets inline.
+- `Sandbox-Device-*` headers carry the stream epoch, sequence number,
+  fragment index, fragment count, presentation time, and keyframe flag. The
+  epoch changes when the encoder restarts or the screen changes size or
+  rotation. An epoch starts with a keyframe whose headers also carry the
+  codec string, dimensions, and rotation.
+- An access unit larger than 64 KiB is split into fragments that share a
+  sequence number, which keeps every message far below the default
+  `max_payload`. A receiver that misses a fragment discards the whole
+  access unit.
+- While a viewer is attached, the worker publishes the latest sequence
+  number at a fixed interval, even when the screen is still. A receiver that
+  learns of a sequence it never received treats it as a gap. Without this,
+  losing the last frame before the screen goes still would leave a stale
+  picture and no error.
+- A receiver that sees a gap discards frames until the next keyframe and
+  asks for one. Nothing is replayed, and an attach always starts at a
+  keyframe. A capture path that cannot produce a keyframe on demand is not
+  eligible.
+- The worker produces at most one keyframe for a lease in an interval set by
+  the measurement, however many viewers ask. Keyframes are the largest
+  frames, and a burst of them causes the loss that triggers more requests.
+- Publishing a frame is not lease activity.
 - No JetStream stream captures `sandbox.device.screen.>`.
 - The encoder starts at 30 frames a second, a 4 Mbps ceiling, and a longest
   side of 1,280 pixels. These are starting values and are replaced by the
-  measurement described under Open Questions.
+  measurement.
 
 A client that cannot decode the stream polls `screenshot` instead.
 
@@ -421,24 +562,51 @@ A client that cannot decode the stream polls `screenshot` instead.
 
 A browser never connects to NATS, as
 [ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md)
-requires. The sandbox WebSocket gateway subscribes to one lease's screen
-subject after it checks the caller's tenant and the lease binding, and relays
-each fragment as a binary WebSocket frame. The gateway gains binary frames
-for this, since it sends only JSON text today.
+requires. The sandbox WebSocket gateway checks the caller's tenant and the
+lease binding, subscribes to the lease's screen subject, and only then sends
+`attach_viewer`, so the stream's opening keyframe is not missed.
 
-The gateway keeps a bounded queue for each viewer. When a viewer falls
-behind, the gateway drops queued frames, forwards from the next keyframe, and
-requests one. It never buffers without bound and never slows the publisher.
+- A gateway holds one subscription for a lease however many viewers watch
+  it, and gives each viewer a bounded queue counted in frames.
+- The gateway reassembles fragments and sends each whole access unit as one
+  binary WebSocket frame. It gains binary frames for this, since it sends
+  only JSON text today.
+- The screen has a WebSocket of its own, apart from the socket that carries
+  requests and terminal traffic. One loop serves each socket today, so
+  video on that socket would hold back the viewer's own input.
+- The browser reports the last sequence it decoded and the length of its
+  decode queue, and the gateway limits the frames it has sent and not seen
+  decoded. The Console proxy and the TCP buffers on the way to the browser
+  cannot drop a frame, so without the report stale frames would pile up
+  where the gateway cannot see them.
+- When a viewer falls behind, the gateway drops that viewer's queued frames,
+  forwards from the next keyframe, and requests one. A slow viewer does not
+  slow another viewer or the publisher.
+- The gateway rechecks the caller's session, grant, and lease each time it
+  renews a viewer attachment, and closes the stream when a check fails. A
+  viewer whose access ends stops receiving frames within one renewal
+  interval.
+- A lease has a viewer limit and a gateway has a stream limit. The
+  measurement sets both.
+- The gateway's media connection uses a credential that can do nothing
+  except subscribe to `sandbox.device.screen.>`.
+
+The viewer attachment that `attach_viewer` returns is typed and names its
+transport. The gateway stream and the vendor preview are the variants
+defined here, and a later transport is another variant, not another API.
+Until live viewing ships, `attach_viewer` on a host device fails with a
+typed error.
 
 Console shows the device through its server-side WebSocket proxy, the path
 the Board terminal panel already uses, so the sandbox credential stays on
-the server. The browser decodes with WebCodecs.
+the server. The proxy's allowlist gains the screen socket's path. The
+browser decodes with WebCodecs, configured for latency over smoothness.
 
-A vendor session's screen does not cross NATS in the first version. The Expo
-worker creates the session with `frameAncestors` and `corsOrigins` set to the
-configured Console origin, and `attach_viewer` returns a viewer grant that
-holds the vendor's preview URL and token. That token lets its holder control
-the device, so a vendor viewer grant is issued only to a principal allowed to
+A vendor session's screen does not cross NATS. The Expo worker creates the
+session with `frameAncestors` and `corsOrigins` set to the configured
+Console origin, and the vendor variant of the viewer attachment holds the
+vendor's preview URL and token. That token lets its holder control the
+device, so the vendor variant is issued only to a principal allowed to
 control, expires with the lease, and is never logged or written to evidence.
 
 ### One principal controls a device at a time
@@ -533,11 +701,53 @@ typed, and retention would cost storage for data nobody replays.
 Rejected. Base64 adds a third to every frame and JSON parsing adds work for
 each one. Terminal chunks are small and bursty, and video is neither.
 
-### Use WebRTC for media and NATS for signaling
+### Use WebRTC between the gateway and the browser
 
-Deferred. WebRTC adds TURN servers, open UDP paths, and a media route that
-bypasses the gateway's authorization. It becomes the transport if the
-measurement shows the NATS relay cannot meet the latency or cost target.
+Deferred as the named fallback for the hop to the browser. With the gateway
+as the peer, media still passes the gateway's authorization, and ICE-TCP
+reaches a gateway with a public address through a firewall that blocks UDP.
+WebRTC brings the congestion control and loss recovery a WebSocket lacks.
+
+It is not the default. It adds an ICE, DTLS, and SRTP stack to the gateway.
+A network that allows only TLS on port 443 still needs TURN over TLS, and a
+published deployment lost a customer network that way. It also does nothing
+for a slow host uplink, which is the hop before the gateway.
+
+### Use WebRTC between the device host and the browser
+
+Rejected. The media route would bypass the gateway's authorization, a host
+behind NAT would need TURN servers, and every viewer would learn the address
+of a tenant's host.
+
+### Send frames from the worker to the gateway on a direct stream
+
+Deferred as the named fallback for the hop from the host. An outbound stream
+from the worker to the gateway has backpressure of its own and cannot
+disturb other traffic on NATS.
+
+It is not the default. The worker would need a second credential and a route
+to the gateway, and every viewer of a lease would have to reach the gateway
+instance that the worker dialed. NATS fan-out reaches any gateway instance
+without that coordination.
+
+### Ship live viewing with the first version
+
+Rejected. Agents do not need video, and the screen transport is the least
+measured part of this design. Shipping them together would hold the lease,
+tenancy, and input decisions until a measurement that only human viewing
+depends on.
+
+### Carry a live drag as one signed request for each touch event
+
+Rejected for the first version. Each request is authenticated and authorized
+on its own and handled concurrently, so a drag sampled 60 times a second
+costs 60 checks a second and arrives in no guaranteed order. Whole gestures
+avoid both. A control session for live drags is an open question below.
+
+### Forward device operations on the provider kind's subject
+
+Rejected. Every worker of a kind receives a request sent that way, and
+device hosts of one kind belong to different tenants.
 
 ### Stream MJPEG
 
@@ -591,13 +801,24 @@ candidate under the controller choice in Open Questions.
 - Sandbox gains its first tenant-bound worker, its first tenant-owned vendor
   credential, and its first limit scoped to a resource below the tenant.
   Each is a broker change that other features can reuse.
-- The gateway carries binary frames and a drop policy, and its NATS
-  credential can read every tenant's screens. That credential is as
-  sensitive as the one that reads terminal output.
-- Live video uses broker-independent Core NATS fan-out, so NATS server and
-  gateway egress grow with viewers and bitrate. The cost is unmeasured.
+- In the first version a person sees a polled still image of a host device,
+  not live video, and cannot drag, pinch, or steer a gesture by what the
+  screen shows while it runs.
+- Live viewing adds binary frames, reassembly, a drop policy, a second
+  socket, and a second NATS connection to the gateway. The media credential
+  can read every tenant's screens and is as sensitive as the one that reads
+  terminal output.
+- On the default transport, live video fans out on Core NATS without
+  passing the broker, so NATS server and gateway egress grow with viewers
+  and bitrate. At the starting bitrate that is about 1.8 GB for each
+  viewer-hour on each hop that carries the stream. The cost is unmeasured.
+- The device verb is addressed to one worker to keep tenants apart.
+  Terminal and stdin requests keep a subject that every worker of a kind
+  receives, which is safe only while the platform operates every worker of
+  that kind.
+- A device host does not start without dispatch verification keys.
 - A person watching a vendor session can also control it.
-- A watched but idle device is released at its idle limit.
+- A device that is only watched or polled is released at its idle limit.
 - Capture on iOS depends on private Xcode frameworks, so an Xcode release
   can break a host worker until the capture path is updated.
 - Extending a lease past a vendor's session cap fails, where today the
@@ -607,11 +828,23 @@ candidate under the controller choice in Open Questions.
 
 ## Open Questions
 
-- Measurement. Before this ADR is accepted, a controlled experiment under
-  the [run controlled experiments skill](https://github.com/TrogonStack/trogonai/blob/main/.agents/skills/run-controlled-experiments/SKILL.md)
-  compares the NATS relay with a WebRTC baseline on glass-to-glass latency,
-  frame loss, keyframe size, and server and gateway load as viewers increase.
-  Its results replace the starting encoder values.
+- Measurement. The experiment that decides the screen transport is described
+  under
+  [The measurement that decides the screen transport](#the-measurement-that-decides-the-screen-transport).
+- NATS limits and accounts. Which write deadline and pending limits the
+  production servers run, and whether each enrolled host gets a NATS account
+  of its own, which would separate tenants more strongly than subject
+  permissions do.
+- Gateway media credential. Whether the gateway can hold a credential for
+  each tenant, or a short-lived one for each stream, in place of one that
+  reads every tenant's screens.
+- Late viewers. Whether a viewer that attaches to a running stream waits for
+  a rate-limited keyframe or starts from frames the gateway keeps in memory,
+  given that an encoder that sends keyframes only on request puts no bound
+  on the frames since the last one.
+- Control holder. Whether the control holder should be a person. The
+  principal today is the API key's service account, so two people who share
+  a credential count as one holder.
 - License review. Whether a tenant-owned Mac driven by an agent and watched
   by its owner needs anything beyond the tenant's own macOS license, and
   whether any shared pool is possible.
@@ -637,9 +870,65 @@ candidate under the controller choice in Open Questions.
   given that Google's documents disagree about emulators inside VMs.
 - Usage unit. How device minutes on a vendor source are reported, since
   Sandbox accounts in CPU and wall seconds and carries no price.
-- Input rate. Whether a live drag sent as signed requests through the broker
-  is responsive enough, or whether input needs a signed session with a
-  direct stream to the worker.
+- Live drag. Which control session carries a held touch: one that the broker
+  authorizes once and fences to the lease and the control holder, with moves
+  batched, coalesced, sequenced, and cancellable, and whether it runs
+  through the broker or on a direct stream to the worker.
+- Encoders. Whether hardware H.264 encoding is available on Linux device
+  hosts, and whether Safari holds frames back when the parameter sets
+  declare no reorder window.
+
+### The measurement that decides the screen transport
+
+Before live viewing ships, a controlled experiment under the
+[run controlled experiments skill](https://github.com/TrogonStack/trogonai/blob/main/.agents/skills/run-controlled-experiments/SKILL.md)
+decides each hop. Nothing in this ADR has been measured. The thresholds
+below are proposals, and they are fixed before the first run.
+
+The arms:
+
+- The defaults as this ADR specifies them.
+- The default hop from the host, with WebRTC that terminates at the gateway.
+- A direct stream from the worker to the gateway, with the WebSocket hop to
+  the browser.
+- `screenshot` polled at 2 frames a second.
+
+The conditions, on a real Mac host with the production gateway and the
+Console proxy, and with terminal and control traffic running throughout:
+
+- Round-trip times of 20, 80, and 150 ms, and loss of 0, 1, and 3 percent.
+- Host uplinks of 20, 6, 3, and 2 Mbps.
+- A lease watched by 1, 3, and 10 viewers, one of them on an impaired link,
+  and a gateway serving 1, 10, and 50 leases.
+- Still, scrolling, and full-motion content.
+- Hardware and software encoding.
+- Chromium, Safari, and Firefox.
+
+The metrics are glass-to-glass and tap-to-photon latency at the median, p95,
+and p99, frame age at each hop, time to the first frame, recovery time after
+a lost fragment and after a reconnect, keyframe size, processor load and
+egress on the NATS server and the gateway, control request latency, and
+gaps between heartbeats.
+
+| Result | Outcome |
+| --- | --- |
+| Tap-to-photon p95 above 250 ms at 80 ms round trip and 1 percent loss, while the WebRTC arm passes | The hop to the browser moves to WebRTC |
+| The WebRTC arm is better by more than 100 ms or 30 percent at p95 under the same conditions | The hop to the browser moves to WebRTC |
+| Frame age above 1 second after 5 seconds of congestion, with adaptation on | The hop where the age builds up moves to its fallback |
+| Frame age on the hop from the host more than 100 ms above the round-trip time at p95, while the direct stream passes | The hop from the host moves to the direct stream |
+| Control request p99 rises by more than 20 percent, a heartbeat is missed, or the server disconnects a slow consumer | The hop from the host moves to the direct stream |
+| Recovery from a lost fragment or a reconnect takes more than 500 ms | The framing rules change before any arm ships |
+| Gateway or NATS egress above 1.25 times the encoded bitrate for each viewer | The relay changes before any arm ships |
+| A screen that went still shows a stale frame | The arm fails, whichever transport it uses |
+
+A result is the default arm's unless its row names another arm.
+
+The polled arm is the baseline, and its outcome is a product judgment, not a
+threshold: if the people who watch devices in Console can do their work with
+polled screenshots, live viewing does not ship yet.
+
+The results also replace the starting encoder values and set the limits this
+ADR leaves to the measurement.
 
 ## References
 
@@ -664,6 +953,8 @@ candidate under the controller choice in Open Questions.
 - [Expo Simulators limitations](https://docs.expo.dev/eas/simulators/limitations/)
 - [Expo Simulators: hand off a session](https://docs.expo.dev/eas/simulators/how-to/hand-off-a-session/)
 - [Expo Device Hub](https://github.com/expo/expo-device-hub)
+- [Expo Device Hub video pipeline note](https://github.com/expo/expo-device-hub/blob/main/llp/0001-serve-sim-video-pipeline.explainer.md)
+- [Expo Device Hub WebRTC design note](https://github.com/expo/expo-device-hub/blob/main/llp/0002-serve-sim-webrtc-architecture.explainer.md)
 - [agent-device](https://github.com/callstack/agent-device)
 - [Simlock](https://github.com/callstackincubator/simlock)
 - [Simlock workers and gateways](https://incubator.callstack.com/simlock/docs/concepts/workers-and-gateways)
@@ -680,4 +971,9 @@ candidate under the controller choice in Open Questions.
 - [scrcpy video](https://github.com/Genymobile/scrcpy/blob/master/doc/video.md)
 - [NATS max_payload](https://docs.nats.io/reference/config/max_payload)
 - [NATS leaf nodes](https://docs.nats.io/running-a-nats-service/configuration/leafnodes)
+- [NATS slow consumers](https://docs.nats.io/running-a-nats-service/nats_admin/slow_consumers)
 - [WebCodecs VideoDecoder](https://developer.mozilla.org/en-US/docs/Web/API/VideoDecoder)
+- [RFC 8835: Transports for WebRTC](https://www.rfc-editor.org/rfc/rfc8835.html)
+- [ION architecture](https://pionion.github.io/docs/develop/arch/)
+- [We mass-deployed 15-year-old screen sharing technology](https://blog.helix.ml/p/we-mass-deployed-15-year-old-screen)
+- [Sign worker dispatches](../how-to/sandbox/sign-worker-dispatches.md)
