@@ -29,7 +29,7 @@ function evaluate(value, context) {
   return new Evaluator(expression, convert(context)).evaluate().coerceString();
 }
 
-const labelGuard = "github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset'";
+const labelGuard = "!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))";
 
 function bazelContext(event, labels = [], { action, label, fork = false } = {}) {
   const context = {
@@ -74,8 +74,6 @@ test('Bazel PR validation runs by default and full suites run on request or push
     ['push', [], undefined, undefined, 'full', true],
     ['merge_group', [], undefined, undefined, 'full', true],
     ['pull_request', [], 'opened', undefined, 'fast', false],
-    ['pull_request', ['ci:full'], 'opened', undefined, 'fast', false],
-    ['pull_request', ['ci:full', 'dependencies'], 'opened', undefined, 'fast', false],
     ['pull_request', [], 'synchronize', undefined, 'fast', false],
     ['pull_request', ['ci:full'], 'synchronize', undefined, 'full', true],
     ['pull_request', ['ci:full'], 'reopened', undefined, 'full', true],
@@ -134,13 +132,21 @@ test('Bazel PR validation runs by default and full suites run on request or push
     [[], 'labeled', 'dependencies'],
     [['ci:full'], 'labeled', 'dependencies'],
     [['dependencies'], 'labeled', 'preview'],
+    [['ci:full'], 'opened', undefined],
+    [['ci:full', 'dependencies'], 'opened', undefined],
   ]) {
     const context = bazelContext('pull_request', labels, { action, label });
     for (const [id, job] of Object.entries(bazel.jobs)) {
-      assert.equal(evaluate(job.if, context), 'false', `${id} must skip ignored label ${label}`);
+      assert.equal(evaluate(job.if, context), 'false', `${id} must skip no-op event ${action} ${label}`);
     }
-    assert.equal(evaluate(bazel['run-name'], context), 'Bazel label ignored');
+    assert.equal(evaluate(bazel['run-name'], context), 'Bazel event ignored');
   }
+  // Opening a pull request with ci:full does not start a second full run: the
+  // opened event is a no-op and the labeled event runs full verification.
+  const labeled = bazelContext('pull_request', ['ci:full'], { action: 'labeled', label: 'ci:full' });
+  assert.equal(evaluate(bazel.jobs.verify.if, labeled), 'true');
+  assert.equal(evaluate(bazel.jobs.validate.if, labeled), 'false');
+  assert.equal(evaluate(bazel['run-name'], labeled), 'Full Bazel verification');
   // Fork pull requests run validation hosted and select fork-coverage on full runs.
   for (const [labels, action, label, fullRun] of [
     [[], 'opened', undefined, false],
@@ -297,6 +303,10 @@ test('the fork continuation separates read-only comparison from comment authorit
   assert.equal(forkCoverage.on.workflow_run.workflows.length, 1);
   const workflow = forkCoverage;
   assert.deepEqual(workflow.on.workflow_run.types, ['completed']);
+  // No-op and fast-path runs get their own group so they cannot cancel the
+  // comparison of a full run in flight.
+  assert.equal(workflow.concurrency.group,
+    'bazel-fork-coverage-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.display_title }}');
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(workflow.jobs.compare.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'read' });
   assert.deepEqual(workflow.jobs.publish.permissions, { actions: 'read', contents: 'read', 'pull-requests': 'write' });
@@ -388,17 +398,24 @@ test('workflows isolate pull request reruns even when their ref is main', () => 
   // A labeled event for a label CI Bazel ignores gets its own group, so it
   // cannot cancel the verification in flight for the pull request.
   const bazelConcurrency = bazel.concurrency.group;
-  function ignoredGroup(label, run_id) {
-    const context = { github: { event_name: 'pull_request', ref: 'refs/pull/7/merge', run_id,
-      event: { number: 7, action: 'labeled', label: { name: label } } } };
+  function bazelGroup(event_name, run_id, action, label, labels = []) {
+    const context = { github: { event_name, ref: 'refs/pull/7/merge', run_id,
+      event: { number: 7, action, label: { name: label ?? '' },
+        pull_request: { labels: labels.map((name) => ({ name })) } } } };
     return bazelConcurrency.replace(/\$\{\{.*?\}\}/g, (expr) => evaluate(expr, context));
   }
-  const original = ignoredGroup('ci:full', '100');
+  const original = bazelGroup('pull_request', '100', 'labeled', 'ci:full', ['ci:full']);
   assert.equal(original, 'ci-bazel-refs/pull/7/merge');
-  assert.equal(ignoredGroup('rust:coverage-baseline-reset', '100'), original);
-  const ignored = ignoredGroup('dependencies', '100');
-  assert.notEqual(ignored, original);
-  assert.notEqual(ignored, ignoredGroup('dependencies', '101'));
+  assert.equal(bazelGroup('pull_request', '100', 'labeled', 'rust:coverage-baseline-reset'), original);
+  assert.equal(bazelGroup('pull_request', '100', 'synchronize', undefined, ['ci:full']), original);
+  for (const [action, label, labels] of [
+    ['labeled', 'dependencies', []],
+    ['opened', undefined, ['ci:full']],
+  ]) {
+    const ignored = bazelGroup('pull_request', '100', action, label, labels);
+    assert.notEqual(ignored, original, `${action} ${label}`);
+    assert.notEqual(ignored, bazelGroup('pull_request', '101', action, label, labels));
+  }
 });
 
 test('a merge queue entry runs the full verification and skips coverage', () => {

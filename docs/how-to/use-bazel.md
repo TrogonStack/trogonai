@@ -12,11 +12,11 @@ coverage run on pushes to `main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it
 starts full verification of the current PR merge commit. Opening a PR that
-already carries `ci:full` runs validation first and starts full verification
-from the label event, so it does not start two full runs. Later pushes also get
-full verification while the label is present. A labeled event for any other
-label starts no work (adding `rust:coverage-baseline-reset` re-runs to apply the
-coverage waiver). The full run covers Bazel coverage and lint, Cargo, Dylint,
+already carries `ci:full` leaves the opened event a no-op and starts full
+verification from the label event, so it does not start two full runs. Later
+pushes also get full verification while the label is present. A labeled event
+for any other label starts no work (adding `rust:coverage-baseline-reset`
+re-runs to apply the coverage waiver). The full run covers Bazel coverage and lint, Cargo, Dylint,
 sandbox conformance, Windows and the substrate bindings check in parallel where
 their dependencies allow. `Bazel result` requires all selected jobs to pass.
 CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.

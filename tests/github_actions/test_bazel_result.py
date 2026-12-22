@@ -482,19 +482,19 @@ sys.stdout.write(json.dumps(route))
     def test_ignored_label_run_does_not_replace_the_result(self):
         # An ignored-label run skips every job; it must not report or mark the
         # check pending, and its presence must not make the real run stale.
-        self.scenario(jobs=fast_jobs(), title='Bazel label ignored')
+        self.scenario(jobs=fast_jobs(), title='Bazel event ignored')
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests(), [])
         self.assertIn('Not reporting Bazel result', result.stdout)
         self.setUp()
-        self.scenario(action='requested', status='queued', conclusion=None, jobs=[], title='Bazel label ignored')
+        self.scenario(action='requested', status='queued', conclusion=None, jobs=[], title='Bazel event ignored')
         result = self.run_task()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests(), [])
         self.setUp()
         self.scenario(jobs=fast_jobs())
-        self.add_run(101, 1, title='Bazel label ignored', jobs=[], run_number=11)
+        self.add_run(101, 1, title='Bazel event ignored', jobs=[], run_number=11)
         self.set_rows()
         self.assert_check('success', 'validate=success')
 

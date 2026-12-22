@@ -8,7 +8,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: bazel-fork-coverage-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  # No-op and fast-path runs have their own group, so they cannot cancel the
+  # fork coverage comparison of a full run in flight.
+  group: bazel-fork-coverage-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.display_title }}
   cancel-in-progress: true
 
 jobs:

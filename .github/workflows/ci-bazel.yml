@@ -1,8 +1,10 @@
 name: CI Bazel
-# Titles the CI Bazel Result continuation keys on: a real run is either
-# fast validation or full verification; a labeled event for a label this
-# workflow ignores is a no-op that reports nothing.
-run-name: ${{ github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset' && 'Bazel label ignored' || (github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.action == 'opened') && 'Bazel PR validation' || 'Full Bazel verification') }}
+# Titles the CI Bazel Result continuation keys on: a real run is either fast
+# validation or full verification. A labeled event for a label this workflow
+# ignores, and an opened event whose pull request already carries ci:full (the
+# labeled event that follows starts full verification), are no-ops that report
+# nothing.
+run-name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full'))) && 'Bazel event ignored' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && 'Bazel PR validation' || 'Full Bazel verification') }}
 
 on:
   push:
@@ -19,9 +21,9 @@ on:
 
 concurrency:
   # A rerun after merge can have the main ref. Keep the original PR group.
-  # A labeled event for a label this workflow ignores gets its own group, so it
-  # cannot cancel the verification already in flight for the pull request.
-  group: ci-bazel-${{ github.event_name != 'pull_request' && github.ref || (github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset' && format('ignored-{0}', github.run_id) || format('refs/pull/{0}/merge', github.event.number || github.run_id)) }}
+  # A no-op event gets its own group, so it cannot cancel the verification
+  # already in flight for the pull request whichever event arrives first.
+  group: ci-bazel-${{ github.event_name != 'pull_request' && github.ref || (((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full'))) && format('ignored-{0}', github.run_id) || format('refs/pull/{0}/merge', github.event.number || github.run_id)) }}
   # A newer push supersedes a pull request's verify, but main runs finish:
   # merges land faster than a full run, so cancelling there left main with no
   # completed verification. Pushes waiting behind it still collapse into one.
@@ -32,13 +34,13 @@ permissions:
 
 env:
   # Full verification runs for a push, a merge queue entry, and a pull request
-  # carrying ci:full. An opened event runs validation even when the label is
-  # already set: the labeled event that follows starts full verification,
-  # so opening a pull request with ci:full does not start two full runs.
-  # A labeled event only does work for a label this workflow checks; any
-  # other label skips every job and leaves the pull request's verification
-  # and check alone.
-  FULL_BAZEL: &full-bazel ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.action != 'opened')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset') }}
+  # carrying ci:full. An opened event whose pull request already carries
+  # ci:full is a no-op: the labeled event that follows starts full verification,
+  # so opening a pull request with ci:full does not start two full runs and
+  # cannot cancel the full run whichever event arrives first. A labeled event
+  # only does work for a label this workflow checks; any other label skips
+  # every job and leaves the pull request's verification and check alone.
+  FULL_BAZEL: &full-bazel ${{ (github.event_name == 'push' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full'))) && (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
   # Runs that may write the Bazel remote cache: a push to main, and a merge
   # queue entry, which is main plus changes branch rules already approved.
   CACHE_WRITER: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) }}
@@ -235,7 +237,7 @@ jobs:
   # exists for a queue entry. The merge then reaches main, which records it.
   coverage:
     needs: verify
-    if: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset') }}
+    if: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -328,7 +330,7 @@ jobs:
 
   fork-coverage:
     needs: verify
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset') }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -379,7 +381,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   cargo:
-    if: &full-pr ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.action != 'opened')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset') }}
+    if: &full-pr ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.action != 'opened')) && (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
     uses: ./.github/workflows/ci-cargo.yml
     # ci-cargo.yml's release binary job needs id-token, which a called
     # workflow cannot get unless its caller grants it.
@@ -392,7 +394,7 @@ jobs:
   # unless ci:full selects the whole workspace. A merge queue entry lints the
   # whole workspace, as a push to main does.
   dylint:
-    if: &any-pr ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset') }}
+    if: &any-pr ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
     uses: ./.github/workflows/ci-dylint.yml
     permissions:
       actions: write
@@ -416,7 +418,7 @@ jobs:
     uses: ./.github/workflows/ci-sandbox-ratchets.yml
 
   journal-source-proof:
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset' }}
+    if: ${{ (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
     uses: ./.github/workflows/ci-journal-source-proof.yml
 
   # A pull request without ci:full loads every Bazel package, runs actionlint
@@ -427,7 +429,7 @@ jobs:
   # outcome.
   validate:
     name: Bazel PR validation
-    if: ${{ github.event_name == 'pull_request' && (!contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.action == 'opened') && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'rust:coverage-baseline-reset') }}
+    if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && (!((github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.event.label.name != 'rust:coverage-baseline-reset') || (github.event.action == 'opened' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) }}
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     # Building what a lockfile change reaches can take most of a cold build.
     timeout-minutes: 90

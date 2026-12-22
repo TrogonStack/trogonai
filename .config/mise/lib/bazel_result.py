@@ -24,9 +24,11 @@ WORKFLOW = '.github/workflows/ci-bazel.yml'
 CHECK_NAME = 'Bazel result'
 FAST_TITLE = 'Bazel PR validation'
 FULL_TITLE = 'Full Bazel verification'
-# The title the workflow sets on a labeled event for a label it ignores. Such a
-# run skips every job and must not replace the result of a run that did work.
-IGNORED_TITLE = 'Bazel label ignored'
+# The title the workflow sets on a no-op event: a labeled event for a label it
+# ignores, or an opened event whose pull request already carries ci:full (the
+# labeled event that follows runs full verification). Such a run skips every
+# job and must not replace the result of a run that did work.
+IGNORED_TITLE = 'Bazel event ignored'
 TITLES = (FAST_TITLE, FULL_TITLE)
 EVENTS = ('push', 'pull_request', 'merge_group')
 CONCLUSIONS = ('success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out',
@@ -297,7 +299,7 @@ def bind(github):
     title = run.get('display_title')
     require(isinstance(title, str))
     if title == IGNORED_TITLE:
-        return None, f'run {run_id} skipped every job for a label it ignores'
+        return None, f'run {run_id} was a no-op event and skipped every job'
     require(title in TITLES)
     require(run['event'] == 'pull_request' or title == FULL_TITLE)
     fork = head_repository != (github.repo_id, github.repo)
