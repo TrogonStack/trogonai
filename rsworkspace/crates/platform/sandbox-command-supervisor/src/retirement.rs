@@ -72,9 +72,8 @@ fn parse_stat(bytes: &[u8]) -> Result<Stat, StatError> {
         .map_err(|_| StatError::Unproven)?
         .parse::<u64>()
         .map_err(|_| StatError::Unproven)?;
-    if start_time == 0 {
-        return Err(StatError::Unproven);
-    }
+    // A zero start time is a valid kernel-thread stat (kthreadd and its early children), not an
+    // unreadable one: the walks skip such processes by identity instead of failing the census.
     Ok(Stat {
         state,
         parent,
@@ -364,7 +363,7 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
             continue;
         }
         match read_stat(pid) {
-            Ok(stat) if live(&stat) => {
+            Ok(stat) if live(&stat) && stat.start_time > 0 => {
                 family.insert(Token {
                     pid,
                     start_time: stat.start_time,
@@ -393,7 +392,9 @@ fn find_family(known: &BTreeSet<Token>, marker: &[u8], self_pid: u32) -> Result<
                 // census cannot prove anything about it, so it fails closed instead of skipping it.
                 Err(StatError::Unproven) => return Err(()),
             };
-            if !live(&stat) {
+            // A kernel thread (its start time is zero in the initial pid namespace) is never a
+            // descendant of the family: skip it by identity rather than failing the census on it.
+            if !live(&stat) || stat.start_time == 0 {
                 continue;
             }
             let token = Token {
