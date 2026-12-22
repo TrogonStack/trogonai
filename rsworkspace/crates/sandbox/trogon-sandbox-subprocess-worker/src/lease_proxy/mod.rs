@@ -38,7 +38,7 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[cfg(target_os = "linux")]
 use crate::constants::SOCKET_NAME;
-use crate::constants::{CA_FILE_NAME, POLICY_FILE_NAME, READY_POLL};
+use crate::constants::{CA_FILE_NAME, HANDOFF_CLEANUP_TIMEOUT, POLICY_FILE_NAME, READY_POLL};
 #[cfg(target_os = "linux")]
 use crate::isolation::relay::RelayEgress;
 use crate::network_policy_needs::NetworkPolicyNeeds;
@@ -194,8 +194,12 @@ impl LeaseProxy {
         if let Err(error) = proxy.wait_until_serving().await {
             proxy.stop().await;
             #[cfg(unix)]
-            if let Some(written) = handoff_written {
-                let _ = written.await;
+            if let Some(written) = handoff_written
+                && tokio::time::timeout(HANDOFF_CLEANUP_TIMEOUT, written).await.is_err()
+            {
+                tracing::warn!(
+                    "the secret handoff writer is still blocked after the lease proxy failed to start; leaving it to finish on its own"
+                );
             }
             return Err(error);
         }

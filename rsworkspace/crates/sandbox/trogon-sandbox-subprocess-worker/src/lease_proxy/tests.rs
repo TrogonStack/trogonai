@@ -12,6 +12,8 @@ use trogon_std::env::SystemEnv;
 #[cfg(unix)]
 use super::LeaseProxy;
 use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+#[cfg(unix)]
+use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
 
 fn paths() -> ProxyPaths {
     ProxyPaths {
@@ -246,5 +248,99 @@ async fn missing_scheduler_evidence_keeps_the_wall_timeout() -> Result<(), Box<d
         started.elapsed()
     );
     proxy.stop().await;
+    Ok(())
+}
+
+/// The supported proxy reads its handoff before serving and never forks, but `spawn_with` takes any binary: a
+/// descendant that keeps the read end must not hold the worker past the cleanup timeout when the start failed.
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn a_descendant_holding_the_secret_pipe_cannot_block_a_failed_start() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir()?;
+    let hung = dir.path().join("proxyd");
+    std::fs::write(
+        &hung,
+        "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$$\" > \"$d/pid\"\nsleep 300 &\nprintf '%s\\n' \"$!\" > \"$d/descendant\"\nexit 0\n",
+    )?;
+    std::fs::set_permissions(&hung, std::fs::Permissions::from_mode(0o700))?;
+
+    // The shell's background `sleep` inherits the secret pipe's read end, which arrives without FD_CLOEXEC.
+    let pidfile = dir.path().join("pid");
+    let descendant_file = dir.path().join("descendant");
+    let waiting = {
+        let pidfile = pidfile.clone();
+        let descendant_file = descendant_file.clone();
+        tokio::task::spawn_blocking(move || -> Result<u32, String> {
+            let exited = |pid: u32| {
+                match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                    // A zombie is gone for this purpose: nothing running can hold the read end open.
+                    Ok(stat) => stat
+                        .rsplit_once(')')
+                        .is_some_and(|(_, after)| after.trim_start().starts_with('Z')),
+                    Err(_) => true,
+                }
+            };
+            for _ in 0..2000 {
+                let (Ok(main), Ok(descendant)) = (
+                    std::fs::read_to_string(&pidfile),
+                    std::fs::read_to_string(&descendant_file),
+                ) else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                let Ok(main) = main.trim().parse::<u32>() else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                let Ok(descendant) = descendant.trim().parse::<u32>() else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                if exited(main) {
+                    return Ok(descendant);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err("the proxy never exited after handing its secret pipe to a descendant".to_string())
+        })
+    };
+    let extras = LeaseProxyExtras {
+        secrets: Some(RegistryHandoff::from_wire("x".repeat(256 * 1024))),
+        ..LeaseProxyExtras::default()
+    };
+    let (settled, mut result) = tokio::sync::oneshot::channel();
+    tokio::spawn({
+        let hung = hung.clone();
+        async move {
+            let _ = settled.send(LeaseProxy::spawn_with(&hung, &NetworkPolicy::DenyAll, extras).await);
+        }
+    });
+    let descendant = waiting.await??;
+    // The blocked writer keeps the paused clock from advancing on its own, so the test moves it by hand.
+    let started = tokio::time::Instant::now();
+    let mut outcome = None;
+    for _ in 0..(HANDOFF_CLEANUP_TIMEOUT.as_millis() / 100) * 4 {
+        tokio::time::advance(std::time::Duration::from_millis(100)).await;
+        if let Ok(result) = result.try_recv() {
+            outcome = Some(result);
+            break;
+        }
+    }
+    let Err(error) = outcome.ok_or("the failed start did not settle within the cleanup timeout")? else {
+        return Err("a proxy that exited before serving was taken as serving".into());
+    };
+    assert!(error.to_string().contains("exited before serving"), "{error:#}");
+    assert!(
+        started.elapsed() >= HANDOFF_CLEANUP_TIMEOUT && started.elapsed() < HANDOFF_CLEANUP_TIMEOUT * 2,
+        "{:?}",
+        started.elapsed()
+    );
+    // The writer is still blocked on the read end the descendant kept, so the start stopped waiting for it.
+    // SAFETY: signal 0 checks for the process without touching its memory.
+    assert_eq!(unsafe { libc::kill(descendant as libc::pid_t, 0) }, 0);
+    // SAFETY: the descendant is this test's own leftover; killing it lets the detached writer finish.
+    unsafe { libc::kill(descendant as libc::pid_t, libc::SIGKILL) };
     Ok(())
 }
