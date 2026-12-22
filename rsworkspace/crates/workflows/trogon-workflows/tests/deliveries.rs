@@ -1,0 +1,376 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use anyhow::{Context, Result, ensure};
+use async_nats::jetstream::{consumer::pull, stream::Config};
+use serde_json::json;
+use tempfile::tempdir;
+use trogon_nats::jetstream::{
+    ClaimBucket, ClaimCheckPublisher, ClaimRetention, MaxPayload, NatsJetStreamClient, NatsObjectStore,
+};
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_workflows::{
+    activation::{Approval, Connector, Envelope, Event},
+    journal::{Journal, QueueDecision, Start},
+    recipe,
+    runtime::{Request, Runner},
+    stream,
+};
+
+const RECIPE: &str = r#"
+name: review
+inputs: {title: prompt}
+on:
+  source: tracker.issue
+  filters: {state: [new, reopened]}
+  inputs: {title: issue.title}
+steps:
+  - {type: step, id: review, agent: reviewer, prompt: "Review {{title}}", modelId: fast, effortLevel: high}
+  - {type: step, id: draft, agent: editor, prompt: "Draft {{previous.output}}"}
+"#;
+
+fn delivery() -> Event {
+    Event {
+        source: "tracker.issue".into(),
+        id: "delivery".into(),
+        payload: json!({"state":"new","issue":{"title":"test"}}),
+        approval: None,
+    }
+}
+
+#[derive(Default)]
+struct Agent {
+    calls: AtomicUsize,
+    interrupt: bool,
+}
+
+impl Runner for Agent {
+    fn run(&self, r: &Request) -> Result<String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        match r.agent.as_str() {
+            "reviewer" => {
+                ensure!(
+                    r.prompt == "Review test"
+                        && r.model.as_deref() == Some("fast")
+                        && r.effort.as_deref() == Some("high")
+                );
+                Ok("findings".into())
+            }
+            "editor" => {
+                ensure!(r.prompt == "Draft findings");
+                ensure!(!self.interrupt, "lost response");
+                Ok("private draft".into())
+            }
+            _ => anyhow::bail!("unknown agent"),
+        }
+    }
+}
+
+fn start(event: &Event) -> Start<'_> {
+    Start::Delivery {
+        event,
+        approved_revision: None,
+    }
+}
+
+#[test]
+fn lost_response_requires_evidence_and_never_dispatches_twice() -> Result<()> {
+    let dir = tempdir()?;
+    let file = dir.path().join("review.yaml");
+    std::fs::write(
+        &file,
+        RECIPE.replace("inputs: {title: issue.title}", "context: {title: summary}"),
+    )?;
+    let connector = ContextSource::default();
+    let recipe = recipe::load(&file)?;
+    let path = dir.path().join("journal");
+    let agent = Agent {
+        interrupt: true,
+        ..Default::default()
+    };
+    let event = delivery();
+    let journal = Journal::open(&path)?;
+    let error = journal
+        .start(&recipe, start(&event), "v1", &agent, &connector)
+        .err()
+        .context("expected interruption")?;
+    let message = error.to_string();
+    let id = message.split_whitespace().nth(1).context("run id")?;
+    drop(journal);
+    let journal = Journal::open(&path)?;
+    assert!(journal.start(&recipe, start(&event), "v1", &agent, &connector).is_err());
+    journal.reconcile(id, "/draft", "confirmed draft")?;
+    assert!(journal.reconcile(id, "/draft", "replacement").is_err());
+    let outcome = journal
+        .start(&recipe, start(&event), "v1", &agent, &connector)?
+        .context("missing run")?;
+    assert_eq!(outcome.output, "confirmed draft");
+    assert!(journal.start(&recipe, start(&event), "v2", &agent, &connector).is_err());
+    let mut changed = event.clone();
+    changed.payload["issue"]["title"] = json!("different");
+    assert!(
+        journal
+            .start(&recipe, start(&changed), "v1", &agent, &connector)
+            .is_err()
+    );
+    assert_eq!(agent.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(connector.0.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn normalized_delivery_starts_one_run_and_is_acknowledged() -> Result<()> {
+    check_delivery(None).await
+}
+
+#[tokio::test]
+async fn claim_check_is_resolved_before_decode_and_acknowledgment() -> Result<()> {
+    check_delivery(Some(ClaimBucket::new("workflow-claims")?)).await
+}
+
+async fn check_delivery(claim_bucket: Option<ClaimBucket>) -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let subject = "verified.tracker.events";
+    let source = js
+        .create_stream(Config {
+            name: "TRACKER".into(),
+            subjects: vec![subject.into()],
+            ..Default::default()
+        })
+        .await?;
+    let mut consumer = source
+        .create_consumer(pull::Config {
+            durable_name: Some("reviews".into()),
+            filter_subject: subject.into(),
+            ..Default::default()
+        })
+        .await?;
+    let event = delivery();
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(async_nats::header::NATS_MESSAGE_ID, event.id.as_str());
+    let body = serde_json::to_vec(&event)?.into();
+    if let Some(bucket) = &claim_bucket {
+        let binding =
+            NatsObjectStore::provision_claim_bucket(&js, bucket.clone(), ClaimRetention::EventSourced).await?;
+        let publisher = ClaimCheckPublisher::new(
+            NatsJetStreamClient::new(js.clone()),
+            binding,
+            MaxPayload::from_server_limit(1),
+        );
+        let result = publisher
+            .publish_event(subject.into(), headers, body, std::time::Duration::from_secs(5))
+            .await;
+        ensure!(result.is_ok(), "claim publication failed");
+    } else {
+        js.publish_with_headers(subject, headers, body).await?.await?;
+    }
+    let dir = tempdir()?;
+    let file = dir.path().join("review.yml");
+    std::fs::write(&file, RECIPE)?;
+    let recipe = recipe::load(&file)?;
+    let journal = Journal::open(&dir.path().join("journal"))?;
+    let agent = Agent::default();
+    let handle = |delivery: Event| -> Result<()> {
+        let outcome = journal
+            .start(&recipe, start(&delivery), "v1", &agent, &Envelope)?
+            .context("missing run")?;
+        ensure!(outcome.output == "private draft");
+        Ok(())
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        stream::consume(
+            &js,
+            stream::Subscription {
+                stream: "TRACKER",
+                consumer: "reviews",
+                subject,
+                claim_bucket,
+            },
+            &Envelope,
+            handle,
+            true,
+        ),
+    )
+    .await??;
+    assert_eq!(consumer.info().await?.num_ack_pending, 0);
+    handle(event)?;
+    assert_eq!(agent.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[derive(Default)]
+struct ContextSource(AtomicUsize);
+
+impl Connector for ContextSource {
+    fn identity(&self) -> serde_json::Value {
+        json!("tracker")
+    }
+    fn decode(&self, id: &str, headers: &async_nats::HeaderMap, body: &[u8]) -> Result<Option<Event>> {
+        Envelope.decode(id, headers, body)
+    }
+    fn resolve(&self, _: &Event, key: &str) -> Result<serde_json::Value> {
+        ensure!(key == "summary");
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(json!("test"))
+    }
+}
+
+#[test]
+fn approval_and_replay_precede_context_resolution() -> Result<()> {
+    let dir = tempdir()?;
+    let file = dir.path().join("review.yaml");
+    std::fs::write(
+        &file,
+        RECIPE.replace("inputs: {title: issue.title}", "context: {title: summary}"),
+    )?;
+    let recipe = recipe::load(&file)?;
+    let path = dir.path().join("runs");
+    let journal = Journal::open(&path)?;
+    let mut event = delivery();
+    event.approval = Some(Approval {
+        revision: "rev-1".into(),
+        subject: "Project report".into(),
+    });
+    let agent = Agent::default();
+    let connector = ContextSource::default();
+    let QueueDecision::Pending { id, revision } = journal.queue_if_needed(&recipe, &event, "v1")? else {
+        anyhow::bail!("missing approval")
+    };
+    let journal = Journal::open(&path)?;
+    let open = journal.approvals()?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].subject, "Project report");
+    assert_eq!(open[0].revision, revision);
+    assert_eq!(open[0].run_id, id);
+    assert!(journal.pending(&id, &recipe, "changed").is_err());
+    assert!(journal.start(&recipe, start(&event), "v1", &agent, &connector).is_err());
+    let mut downgraded = event.clone();
+    downgraded.approval = None;
+    assert!(
+        journal
+            .start(&recipe, start(&downgraded), "v1", &agent, &connector)
+            .is_err()
+    );
+    let saved = journal.pending(&id, &recipe, "v1")?;
+    let approved = |rev: &str| {
+        journal.start(
+            &recipe,
+            Start::Delivery {
+                event: &saved,
+                approved_revision: Some(rev),
+            },
+            "v1",
+            &agent,
+            &connector,
+        )
+    };
+    assert!(approved("rev-2").is_err());
+    assert_eq!(connector.0.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.calls.load(Ordering::SeqCst), 0);
+    event.payload["state"] = json!("reopened");
+    assert!(journal.queue_if_needed(&recipe, &event, "v1").is_err());
+    for _ in 0..2 {
+        let output = approved("rev-1")?.context("expected approval to execute")?;
+        assert_eq!(id, output.run_id);
+    }
+    assert!(journal.approvals()?.is_empty());
+    assert!(matches!(
+        journal.queue_if_needed(&recipe, &saved, "v1")?,
+        QueueDecision::Completed
+    ));
+    assert_eq!(connector.0.load(Ordering::SeqCst), 1);
+    assert_eq!(agent.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[test]
+fn releasing_an_unstarted_reservation_requires_matching_attempt_and_evidence() -> Result<()> {
+    let dir = tempdir()?;
+    let file = dir.path().join("review.yaml");
+    std::fs::write(&file, RECIPE)?;
+    let recipe = recipe::load(&file)?;
+    let journal = Journal::open(&dir.path().join("runs"))?;
+    let event = delivery();
+    let agent = Agent {
+        interrupt: true,
+        ..Default::default()
+    };
+    let interrupted = || {
+        journal
+            .start(&recipe, start(&event), "v1", &agent, &Envelope)
+            .err()
+            .context("expected interruption")
+    };
+    let message = interrupted()?.to_string();
+    let id = message.split_whitespace().nth(1).context("run id")?;
+    let evidence = "verified no agent process launched";
+    assert!(journal.release(id, "/review", 1, evidence).is_err());
+    assert!(journal.release(id, "/draft", 2, " ").is_err());
+    journal.release(id, "/draft", 2, evidence)?;
+    interrupted()?;
+    assert!(journal.release(id, "/draft", 2, evidence).is_err());
+    interrupted()?;
+    assert_eq!(agent.calls.load(Ordering::SeqCst), 3);
+    journal.reconcile(id, "/draft", "result")?;
+    let output = journal
+        .start(&recipe, start(&event), "v1", &agent, &Envelope)?
+        .context("expected run")?;
+    assert_eq!(output.output, "result");
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_delivery_is_terminal_but_handler_failure_remains_pending() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let subject = "verified.tracker.events";
+    let source = js
+        .create_stream(Config {
+            name: "TRACKER".into(),
+            subjects: vec![subject.into()],
+            ..Default::default()
+        })
+        .await?;
+    let mut consumer = source
+        .create_consumer(pull::Config {
+            durable_name: Some("reviews".into()),
+            filter_subject: subject.into(),
+            max_ack_pending: 1,
+            ..Default::default()
+        })
+        .await?;
+    let event = delivery();
+    for (id, body) in [("bad", b"{".to_vec()), (event.id.as_str(), serde_json::to_vec(&event)?)] {
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert(async_nats::header::NATS_MESSAGE_ID, id);
+        js.publish_with_headers(subject, headers, body.into()).await?.await?;
+    }
+    let mut handled = Vec::new();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream::consume(
+            &js,
+            stream::Subscription {
+                stream: "TRACKER",
+                consumer: "reviews",
+                subject,
+                claim_bucket: None,
+            },
+            &Envelope,
+            |event| {
+                handled.push(event);
+                anyhow::bail!("temporary handler failure")
+            },
+            false,
+        ),
+    )
+    .await?;
+    assert_eq!(handled, [event]);
+    assert_eq!(
+        result.err().context("expected handler failure")?.to_string(),
+        "temporary handler failure"
+    );
+    assert_eq!(consumer.info().await?.num_ack_pending, 1);
+    Ok(())
+}

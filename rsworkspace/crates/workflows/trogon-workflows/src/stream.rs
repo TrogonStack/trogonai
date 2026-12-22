@@ -1,0 +1,128 @@
+use anyhow::{Context, Result, ensure};
+use async_nats::jetstream::{
+    self, AckKind,
+    consumer::{AckPolicy, PullConsumer},
+};
+use futures_util::StreamExt;
+use std::io::Write;
+use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, HEADER_CLAIM_CHECK, NatsObjectStore, is_claim};
+
+use crate::activation::{Connector, Event};
+
+#[cfg(test)]
+mod tests;
+
+pub struct Subscription<'a> {
+    pub stream: &'a str,
+    pub consumer: &'a str,
+    pub subject: &'a str,
+    pub claim_bucket: Option<ClaimBucket>,
+}
+
+pub async fn consume(
+    js: &jetstream::Context,
+    subscription: Subscription<'_>,
+    connector: &dyn Connector,
+    mut handle: impl FnMut(Event) -> Result<()>,
+    once: bool,
+) -> Result<()> {
+    let Subscription {
+        stream,
+        consumer,
+        subject,
+        claim_bucket,
+    } = subscription;
+    ensure!(
+        !subject.trim().is_empty() && !subject.contains(['*', '>']),
+        "expected one exact event subject"
+    );
+    let subscription: PullConsumer = js
+        .get_stream(stream)
+        .await?
+        .get_consumer(consumer)
+        .await
+        .map_err(anyhow::Error::from_boxed)?;
+    let config = &subscription.cached_info().config;
+    ensure!(
+        config.ack_policy == AckPolicy::Explicit
+            && config.durable_name.as_deref() == Some(consumer)
+            && config.filter_subject == subject
+            && config.filter_subjects.is_empty(),
+        "expected a dedicated durable pull consumer with explicit acknowledgments and one exact filter"
+    );
+    let resolver = match claim_bucket {
+        Some(bucket) => Some(ClaimResolver::new(
+            NatsObjectStore::bind_claim_bucket(js, bucket).await?,
+        )),
+        None => None,
+    };
+    let mut messages = subscription.stream().max_messages_per_batch(1).messages().await?;
+    while let Some(item) = messages.next().await {
+        let message = item?;
+        ensure!(message.subject.as_str() == subject, "delivery on unexpected subject");
+        let outcome = match delivery_headers(message.headers.as_ref()) {
+            Some((id, headers)) => {
+                let mut body = message.payload.clone();
+                if headers.get(HEADER_CLAIM_CHECK).is_some() {
+                    if !is_claim(headers) || !body.is_empty() {
+                        terminal_claim_error(&mut std::io::stderr(), id)
+                    } else {
+                        let resolver = resolver.as_ref().context("claim check requires --claim-bucket")?;
+                        body = resolver.resolve(Some(headers), body).await?;
+                        decode_delivery(connector, id, headers, &body, &mut handle)?
+                    }
+                } else {
+                    decode_delivery(connector, id, headers, &body, &mut handle)?
+                }
+            }
+            None => AckKind::Term,
+        };
+        message
+            .double_ack_with(outcome)
+            .await
+            .map_err(|e| anyhow::anyhow!("acknowledgement failed: {e}"))?;
+        if once {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("consumer ended")
+}
+
+fn delivery_headers(headers: Option<&async_nats::HeaderMap>) -> Option<(&str, &async_nats::HeaderMap)> {
+    let headers = headers?;
+    let mut ids = headers.get_all(async_nats::header::NATS_MESSAGE_ID);
+    let id = ids.next()?.as_str();
+    (ids.next().is_none() && !id.trim().is_empty() && id != "unknown").then_some((id, headers))
+}
+
+fn decode_delivery(
+    connector: &dyn Connector,
+    id: &str,
+    headers: &async_nats::HeaderMap,
+    body: &[u8],
+    handle: &mut impl FnMut(Event) -> Result<()>,
+) -> Result<AckKind> {
+    match connector.decode(id, headers, body) {
+        Ok(Some(event)) => {
+            ensure!(event.id == id, "connector changed the delivery ID");
+            handle(event)?;
+            Ok(AckKind::Ack)
+        }
+        Ok(None) => Ok(AckKind::Ack),
+        Err(_) => Ok(terminal_decode_error(&mut std::io::stderr(), id)),
+    }
+}
+
+fn terminal_claim_error(output: &mut impl Write, id: &str) -> AckKind {
+    report_rejection(output, id, "malformed claim check");
+    AckKind::Term
+}
+
+fn terminal_decode_error(output: &mut impl Write, id: &str) -> AckKind {
+    report_rejection(output, id, "connector rejected delivery");
+    AckKind::Term
+}
+
+fn report_rejection(output: &mut impl Write, id: &str, reason: &str) {
+    let _ = writeln!(output, "terminating invalid workflow delivery {id}: {reason}");
+}

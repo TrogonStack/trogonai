@@ -1,0 +1,25 @@
+name: review
+inputs:
+  title: prompt
+  diff: prompt
+on:
+  source: github.pull_request
+  filters:
+    action: [opened, ready_for_review]
+    pull_request.draft: false
+  inputs:
+    title: pull_request.title
+  context:
+    diff: diff
+steps:
+  - type: include
+    id: analysis
+    path: findings.workflow.json
+  - type: step
+    id: draft
+    agent: reviewer
+    effortLevel: medium
+    prompt: |
+      Prepare a private review from the findings below. Keep actionable findings
+      with file and line references. State explicitly if no findings remain.
+      {{findings.output}}
