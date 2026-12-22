@@ -110,6 +110,10 @@ pub(super) struct Record {
     pub absence: Option<Absence>,
     pub phase: Phase,
     pub cancel_requested: bool,
+    /// The launch actually started and was settled after its supervisor was destroyed, so its canceled reply
+    /// keeps the exact execution identity it started with even though its native binding is gone.
+    #[serde(default)]
+    pub destroyed: bool,
 }
 
 impl Record {
@@ -135,6 +139,7 @@ impl Record {
             absence: None,
             phase: if reused { Phase::Preserved } else { Phase::Reserved },
             cancel_requested: false,
+            destroyed: false,
         }
     }
 
@@ -150,6 +155,7 @@ impl Record {
             absence: None,
             phase: Phase::Canceled,
             cancel_requested: true,
+            destroyed: false,
         }
     }
 
@@ -163,6 +169,7 @@ impl Record {
         );
         self.native = None;
         self.phase = Phase::Canceled;
+        self.destroyed = true;
         self.validate()?;
         Ok(self)
     }
@@ -239,6 +246,10 @@ impl Record {
         ensure!(
             valid && (self.phase != Phase::Canceled || self.native.is_some() == self.absence.is_some()),
             "command custody phase lacks immutable authority"
+        );
+        ensure!(
+            !self.destroyed || (self.phase == Phase::Canceled && self.native.is_none() && self.cancel_requested),
+            "only a canceled launch whose supervisor is destroyed can carry a destroyed receipt"
         );
         Ok(())
     }

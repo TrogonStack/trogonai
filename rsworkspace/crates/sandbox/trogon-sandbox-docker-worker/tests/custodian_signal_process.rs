@@ -12,11 +12,12 @@ use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
-    BootMode, CancelIntent, DispatchAttemptId, DispatchTarget, ExecutionId, KillCommandRequest, KillCommandResponse,
-    LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeaseRequest, LeaseRequestKey, NetworkPolicy, PollCommandRequest,
-    PollCommandResponse, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderDispatchReply, ProviderKind, ProviderLease, RunCommandRequest, RunCommandResponse, SandboxSpec,
-    SandboxSpecParts, SandboxTags, TenantId, UnixSignal, WorkerDispatchProtocol, WorkerHeartbeat, WorkspaceSource,
+    BootMode, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelIntent, DispatchAttemptId, DispatchTarget,
+    ExecutionId, KillCommandRequest, KillCommandResponse, LaunchKey, LeaseAttemptIdentity, LeaseEpoch, LeaseId,
+    LeaseRequest, LeaseRequestKey, NetworkPolicy, PollCommandRequest, PollCommandResponse, ProviderCleanupRequest,
+    ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, ProviderLease,
+    RunCommandRequest, RunCommandResponse, SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, UnixSignal,
+    WorkerDispatchProtocol, WorkerHeartbeat, WorkspaceSource,
 };
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
 
@@ -551,8 +552,13 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         report["poll_before_public_kill"]=polled.as_ref().map(poll_class).unwrap_or("transport_or_contract_failure").into();
         let killed=rpc::<_,KillCommandResponse>(&nats,&signer,lease,"kill_command",&KillCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone(),signal:UnixSignal::Kill}).await;
         report["public_kill"]=killed.as_ref().map(kill_class).unwrap_or("transport_or_contract_failure").into();
-        let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id}).await;
+        let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone()}).await;
         report["poll_after_public_kill"]=polled.as_ref().map(poll_class).unwrap_or("transport_or_contract_failure").into();
+        let replay:CancelCommandLaunchResponse=rpc(&nats,&signer,lease,"cancel_command_launch",
+            &CancelCommandLaunchRequest { lease_id:lease.dispatch.lease_id.clone(), launch_key:LaunchKey::new("guest-custodian-signal")? }).await?;
+        ensure!(matches!(replay,CancelCommandLaunchResponse::Canceled { execution_id: Some(ref id) } if *id==execution_id),
+            "destroyed custody cancellation lost its exact execution identity");
+        report["destroyed_cancel_replay_keeps_execution_id"]=true.into();
         barrier(&docker,lease,Barrier::Effect).await?;
         let after=tokio::time::timeout(Duration::from_secs(2),async {
             loop {

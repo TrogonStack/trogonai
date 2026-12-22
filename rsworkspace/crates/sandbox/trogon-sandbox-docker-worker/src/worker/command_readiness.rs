@@ -19,6 +19,8 @@ use super::constants::MAX_READINESS_REPLY_BYTES;
 
 /// Subscribes to this worker's `command_readiness` subjects and answers them until `cancel` fires. The
 /// subscription is established before the call returns, so it is in place before the worker reports ready.
+/// Each probe is answered in its own task: a probe can hold its container for its whole bounded window, and
+/// one slow or unhealthy container must not delay the answers other leases are waiting on.
 pub(super) async fn serve(
     client: &Client,
     provider: Arc<DockerWorkerProvider>,
@@ -39,7 +41,8 @@ pub(super) async fn serve(
                 () = cancel.cancelled() => break,
                 message = readiness.next() => {
                     let Some(message) = message else { break };
-                    answer(&client, &provider, &worker, message).await;
+                    let answer = answer(client.clone(), Arc::clone(&provider), worker.clone(), message);
+                    tokio::spawn(answer);
                 }
             }
         }
@@ -47,7 +50,7 @@ pub(super) async fn serve(
     Ok(())
 }
 
-async fn answer(client: &Client, provider: &DockerWorkerProvider, worker: &WorkerId, message: async_nats::Message) {
+async fn answer(client: Client, provider: Arc<DockerWorkerProvider>, worker: WorkerId, message: async_nats::Message) {
     let Some(reply) = message.reply.clone() else {
         return;
     };
@@ -58,7 +61,7 @@ async fn answer(client: &Client, provider: &DockerWorkerProvider, worker: &Worke
     ) {
         Ok(scope) => {
             provider
-                .answer_command_readiness(worker, message.subject.as_str(), &message.payload, scope.as_ref())
+                .answer_command_readiness(&worker, message.subject.as_str(), &message.payload, scope.as_ref())
                 .await
         }
         Err(_) => CommandReadinessResponse::Denied {

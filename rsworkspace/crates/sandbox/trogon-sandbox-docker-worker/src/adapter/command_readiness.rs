@@ -101,12 +101,36 @@ impl DockerWorkerProvider {
                 reason: CommandReadinessUnavailableReason::RuntimeUnavailable,
             };
         };
+        // A readiness answer must not rest on an unhealthy launch-fence journal: strong launches refuse their
+        // verbs when the journal cannot prove freshness, and the probe holds its answer to the same bar.
+        if global_verifier().fresh_command_launch_fence().is_err() {
+            return CommandReadinessResponse::Unavailable {
+                binding,
+                reason: CommandReadinessUnavailableReason::AuthorityUnavailable,
+            };
+        }
         let user = binding.run_as_user().cloned();
         match self
             .probe_native_isolation(&held.container_id, &mount, user.as_ref())
             .await
         {
             NativeProbeOutcome::Ready(mount) => {
+                // The probe ran up to its 15 s bound, so the world may have moved: recheck that the fence
+                // journal is still healthy, that the assignment is still the exact live one the probe was
+                // signed for, and that the lease is still held with the same binding, before claiming ready.
+                if global_verifier().fresh_command_launch_fence().is_err() {
+                    return CommandReadinessResponse::Unavailable {
+                        binding,
+                        reason: CommandReadinessUnavailableReason::AuthorityUnavailable,
+                    };
+                }
+                if global_verifier()
+                    .recheck_command_readiness_scope(scope, SystemTime::now())
+                    .is_err()
+                    || !self.holds_readiness_binding(&binding, worker_id).await
+                {
+                    return denied(CommandReadinessDeniedReason::UnknownBinding);
+                }
                 let Some(protocol) = NonZeroU32::new(sandbox_command_supervisor::protocol::VERSION)
                     .filter(|protocol| *protocol == CommandReadinessRuntime::PROTOCOL)
                 else {
@@ -132,6 +156,22 @@ impl DockerWorkerProvider {
             },
             NativeProbeOutcome::Unavailable(reason) => CommandReadinessResponse::Unavailable { binding, reason },
         }
+    }
+
+    /// Whether the worker still holds exactly the lease the binding names, with the same live assignment and
+    /// native sandbox. The recheck a ready answer makes after its probe, so a lease reassigned or released
+    /// while the probe ran never answers ready for the binding it was signed for.
+    async fn holds_readiness_binding(&self, binding: &CommandReadinessRequest, worker_id: &WorkerId) -> bool {
+        let held = self.active.lock().await.get(binding.lease_id().as_str()).cloned();
+        let Some(held) = held else {
+            return false;
+        };
+        held.request.tenant == *binding.tenant()
+            && binding.sandbox_id().as_str() == held.container_id
+            && held.bound_target().is_some_and(|target| {
+                binding.target().attempt_id == target.attempt_id && Some(binding.target().epoch) == target.epoch
+            })
+            && binding.target().worker_id == *worker_id
     }
 }
 

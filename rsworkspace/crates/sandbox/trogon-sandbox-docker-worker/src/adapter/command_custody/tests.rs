@@ -52,6 +52,21 @@ fn a_destroyed_custody_settles_canceled_without_a_native_binding() -> anyhow::Re
     assert!(destroyed.native.is_none());
     assert!(destroyed.absence.is_none());
     assert!(destroyed.cancel_requested);
+    assert!(destroyed.destroyed);
+    // A launch that failed before starting ends canceled too, but without a destroyed receipt: its canceled
+    // reply must not claim an execution identity it never had.
+    let key = LaunchKey::new("failed-custody-key")?;
+    let mut failed = Record::reserved(
+        owner()?,
+        &key,
+        "b".repeat(64),
+        ExecutionId::new(crate::fresh_id::fresh_id()),
+        false,
+    );
+    failed.cancel_requested = true;
+    failed.phase = Phase::Canceled;
+    failed.validate()?;
+    assert!(!failed.destroyed);
     Ok(())
 }
 

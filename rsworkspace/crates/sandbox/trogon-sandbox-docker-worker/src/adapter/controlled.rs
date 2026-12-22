@@ -174,9 +174,14 @@ fn settled(record: &Record) -> CancelCommandLaunchResponse {
             None => pending("preserved command has no execution identity"),
         }
     } else {
-        CancelCommandLaunchResponse::Canceled {
-            execution_id: record.native.as_ref().and(record.execution_id.clone()),
-        }
+        // A launch whose supervisor was destroyed dropped its native binding, but it did start: its canceled
+        // reply, and every replay of it, keeps the exact execution identity the record still holds.
+        let execution_id = if record.destroyed {
+            record.execution_id.clone()
+        } else {
+            record.native.as_ref().and(record.execution_id.clone())
+        };
+        CancelCommandLaunchResponse::Canceled { execution_id }
     }
 }
 
