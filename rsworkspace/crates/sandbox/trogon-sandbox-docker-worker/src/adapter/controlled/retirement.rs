@@ -135,7 +135,10 @@ impl DockerWorkerProvider {
                 // The sealed census converged over the pinned family with no survivor — whether this scan
                 // signaled it or the guest already killed it. The kill consumes the proof (the root is dead
                 // now), so record the checkpoint before any later step can fail: a retry after it settles
-                // the reconciliation instead of failing the root-alive check forever.
+                // the reconciliation instead of failing the root-alive check forever. The checkpoint records
+                // the consumed proof, not the snapshot: the gate below is reachable only after this
+                // iteration's converged scan covered the whole report, because an unseen member re-pins and
+                // re-scans before the loop can settle.
                 SignalScan::Signaled { survivors } if survivors.is_empty() => {
                     if rooted && provable {
                         controller.mark_family_retired();
