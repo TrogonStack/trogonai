@@ -56,6 +56,26 @@ const ROLE_LABEL: &str = "sandbox.trogon.live/role";
 /// counts native allocations. It is not an allocation.
 const PROBE_ROLE: &str = "checkpoint-probe";
 
+fn format_container_listing(containers: &[ContainerSummary]) -> String {
+    containers
+        .iter()
+        .map(|container| {
+            let labels = container.labels.as_ref();
+            format!(
+                "id={:?} state={:?} status={:?} names={:?} role={:?} lease={:?} owner={:?}",
+                container.id,
+                container.state,
+                container.status,
+                container.names,
+                labels.and_then(|labels| labels.get(ROLE_LABEL)),
+                labels.and_then(|labels| labels.get(LEASE_LABEL)),
+                labels.and_then(|labels| labels.get(OWNER_LABEL)),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -610,8 +630,23 @@ impl Native {
     pub async fn wait_owned_exactly(&self, expected: &[String], limit: Duration) -> anyhow::Result<()> {
         let wanted: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
         let deadline = tokio::time::Instant::now() + limit;
+        let mut last_listing: Vec<ContainerSummary> = Vec::new();
         loop {
-            let containers = self.owned_summaries(|_| true).await?;
+            let containers = match tokio::time::timeout_at(deadline, self.owned_summaries(|_| true)).await {
+                Ok(containers) => containers?,
+                Err(_) => {
+                    let listed: BTreeSet<&str> = last_listing
+                        .iter()
+                        .filter_map(|container| container.id.as_deref())
+                        .collect();
+                    anyhow::bail!(
+                        "owned native listing did not settle to the exact expected set within {limit:?}: \
+                         expected={expected:?} listed={listed:?} listing=[{}]",
+                        format_container_listing(&last_listing),
+                    );
+                }
+            };
+            last_listing = containers.clone();
             let listed: BTreeSet<&str> = containers
                 .iter()
                 .filter_map(|container| container.id.as_deref())
@@ -620,29 +655,14 @@ impl Native {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
-                let listing = containers
-                    .iter()
-                    .map(|container| {
-                        let labels = container.labels.as_ref();
-                        format!(
-                            "id={:?} state={:?} status={:?} names={:?} role={:?} lease={:?} owner={:?}",
-                            container.id,
-                            container.state,
-                            container.status,
-                            container.names,
-                            labels.and_then(|labels| labels.get(ROLE_LABEL)),
-                            labels.and_then(|labels| labels.get(LEASE_LABEL)),
-                            labels.and_then(|labels| labels.get(OWNER_LABEL)),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
                 anyhow::bail!(
                     "owned native listing did not settle to the exact expected set within {limit:?}: \
-                     expected={expected:?} listed={listed:?} listing=[{listing}]"
+                     expected={expected:?} listed={listed:?} listing=[{}]",
+                    format_container_listing(&last_listing),
                 );
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
         }
     }
 
