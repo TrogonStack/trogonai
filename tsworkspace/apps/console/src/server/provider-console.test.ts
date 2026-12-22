@@ -132,6 +132,7 @@ it('serves only Provider Settings and production assets on the configured host',
 it('serves Board pages from a relay with a Board upstream and keeps their code behind the session', async () => {
   writeFileSync(join(dist, 'assets', 'board-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'providers-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'board-shared-test.js'), 'export {}');
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
     JSON.stringify({
@@ -141,7 +142,11 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
         file: 'assets/demo-test.js',
         dynamicImports: ['src/routes/boards.$boardId.tsx?tsr-split=component', 'src/routes/providers.index.tsx'],
       },
-      'src/routes/boards.$boardId.tsx?tsr-split=component': { file: 'assets/board-test.js' },
+      'src/routes/boards.$boardId.tsx?tsr-split=component': {
+        file: 'assets/board-test.js',
+        imports: ['_board-shared-test.js'],
+      },
+      '_board-shared-test.js': { file: 'assets/board-shared-test.js' },
       'src/routes/providers.index.tsx': { file: 'assets/providers-test.js' },
     }),
   );
@@ -175,11 +180,13 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
   }
   expect((await call('POST', '/boards/brd-1', { origin })).status).toBe(404);
   expect((await call('GET', '/boards', { host: 'other.example' })).status).toBe(403);
-  for (const script of ['/assets/demo-test.js', '/assets/board-test.js']) {
+  // A chunk a Board route imports statically is served with it.
+  const boardScripts = ['/assets/demo-test.js', '/assets/board-test.js', '/assets/board-shared-test.js'];
+  for (const script of boardScripts) {
     expect((await call('GET', script, { cookie })).status).toBe(401);
   }
   active = true;
-  for (const script of ['/assets/demo-test.js', '/assets/board-test.js']) {
+  for (const script of boardScripts) {
     expect((await call('GET', script, { cookie })).status).toBe(200);
   }
   expect((await call('GET', '/assets/providers-test.js', { cookie })).status).toBe(404);
