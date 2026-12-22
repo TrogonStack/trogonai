@@ -1,9 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-import { PageHeader } from '@/components/page-header';
+import { WorkflowEditor } from '@/features/board/workflow/workflow-editor';
 
-export const Route = createFileRoute('/boards/$boardId/workflow')({
-  component: () => (
-    <PageHeader eyebrow="Board" title="Workflow" description="This part of the Board is moving into the Console." />
-  ),
-});
+export const Route = createFileRoute('/boards/$boardId/workflow')({ component: WorkflowRoute });
+
+function WorkflowRoute() {
+  const { boardId } = Route.useParams();
+  return <WorkflowEditor boardId={boardId} />;
+}
