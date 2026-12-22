@@ -486,6 +486,7 @@ export function boardGateway(options: BoardGatewayOptions) {
   // to sign in again instead of surfacing as an error.
   const expired: BoardState | undefined =
     credentials === 'token-entry' ? 'token-required' : credentials === 'dev-token' ? undefined : 'sign-in-required';
+  let refusedToken: string | undefined;
 
   async function status(req: IncomingMessage): Promise<BoardStatus> {
     if (state !== 'ready') return fixed;
@@ -500,6 +501,9 @@ export function boardGateway(options: BoardGatewayOptions) {
     if (credentials !== 'oidc') return fixed;
     const token = await sessionToken!(req);
     if (token === undefined) return { state: 'sign-in-required', credentials: 'session', terminal: false };
+    if (refusedToken !== undefined && refusedToken !== token)
+      refusedToken = undefined;
+    if (refusedToken === token) return { state: 'sign-in-required', credentials: 'session', terminal: false };
     const { identity, expiresAtMs } = tokenClaims(token);
     if (expiresAtMs !== undefined && expiresAtMs <= Date.now())
       return { state: 'sign-in-required', credentials: 'session', terminal: false };
@@ -597,6 +601,7 @@ export function boardGateway(options: BoardGatewayOptions) {
       }
       if (reply.statusCode === 401 && expired !== undefined) {
         res.setHeader('TrogonAI-Board-State', expired);
+        if (credentials === 'oidc') refusedToken = headers.authorization?.slice('Bearer '.length);
         // A pasted token Board refuses is useless; drop it so the page asks for a new one.
         if (credentials === 'token-entry') res.setHeader('Set-Cookie', tokens!.forget(req));
       }
