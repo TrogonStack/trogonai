@@ -1,0 +1,85 @@
+name: CI verification packages
+
+on:
+  push:
+    branches: [main]
+    paths: &package-paths
+      - 'devops/docker/images/trogon-verification/**'
+      - 'devops/helm/charts/trogon-verification/**'
+      - 'projects/verification-platform/merged.py'
+      - 'brand/logo@500x500.png'
+      - 'proto/trogonai/verification/**'
+      - 'proto/trogonai/scheduler/**'
+      - 'proto/buf.yaml'
+      - 'proto/buf.lock'
+      - 'rsworkspace/crates/verification/**'
+      - 'rsworkspace/crates/scheduler/**'
+      - 'rsworkspace/crates/platform/trogon-nats/**'
+      - 'rsworkspace/cli/trogon-decider-test/**'
+      - 'rsworkspace/Cargo.toml'
+      - 'rsworkspace/Cargo.lock'
+      - 'rsworkspace/rust-toolchain.toml'
+      - '.config/mise/config.toml'
+      - '.config/mise/mise.lock'
+      - '.config/mise/tasks/github/workflows/container-artifacts/image-binary'
+      - '.config/mise/tasks/github/workflows/container-artifacts/image-matrices'
+      - '.config/mise/tasks/github/workflows/ci-verification-packages/**'
+      - '.github/actions/setup-rust/**'
+      - '.github/workflows/ci-verification-packages.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: *package-paths
+
+concurrency:
+  group: ci-verification-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+
+jobs:
+  chart:
+    name: Verification Helm package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: aqua:helm/helm aqua:mikefarah/yq kubeconform
+          cache: false
+
+      - name: Check refusals and compare packaged and source manifests
+        env:
+          VERIFY_PACKAGE: chart
+        run: mise run --skip-tools github:workflows:ci-verification-packages:check
+
+  image:
+    name: Verification Docker image (linux/amd64)
+    # Match the native release builder's glibc baseline.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_NET_RETRY: '10'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust buf
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build release binaries and run the image smoke test with networking disabled
+        env:
+          VERIFY_PACKAGE: image
+        run: mise run --skip-tools github:workflows:ci-verification-packages:check
