@@ -83,6 +83,31 @@ describe('IssueDetail drafts', () => {
   });
 });
 
+describe('IssueDetail save baseline', () => {
+  it('refreshes a form that was edited during the save and ends on the saved values', async () => {
+    let source = issue(7n, 'Seven', { body: 'Old body' });
+    let finishSave!: () => void;
+    const pending = new Promise<void>((resolve) => (finishSave = resolve));
+    const updateIssue = vi.fn(async (request: board.UpdateIssueRequest) => {
+      await pending;
+      const saved = issue(7n, request.patch!.title!, { body: 'Old body', revision: 4n });
+      // Someone else changes the description before the refetch reads the issue.
+      source = issue(7n, saved.title, { body: 'Body from elsewhere', revision: 5n });
+      return saved;
+    });
+    renderWithClient(<IssueDetail {...props} />, client({ getIssue: async () => source, updateIssue }));
+    const title = await screen.findByLabelText('Title');
+    const save = screen.getByRole('button', { name: 'Save issue' });
+    await userEvent.type(title, ' saved');
+    await userEvent.click(save);
+    await waitFor(() => expect(save).toBeDisabled());
+    await userEvent.type(title, '!{Backspace}');
+    finishSave();
+    await waitFor(() => expect(screen.getByLabelText('Description')).toHaveValue('Body from elsewhere'));
+    expect(title).toHaveValue('Seven saved');
+  });
+});
+
 describe('IssueDetail worker', () => {
   it('shows manual planning and offers the queue when no task is linked', async () => {
     let linked = false;
