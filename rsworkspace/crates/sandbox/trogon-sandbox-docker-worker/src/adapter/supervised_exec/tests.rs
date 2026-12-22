@@ -119,9 +119,9 @@ async fn control(stream: &mut TcpStream) -> anyhow::Result<CommandWire> {
     }
 }
 
-/// Abruptly resets the connection — a zero linger sends RST on close — so the reader fails with a
-/// transport error instead of seeing the stream end.
-fn reset(stream: &TcpStream) -> std::io::Result<()> {
+/// Arms an abortive close: a zero linger sends RST when the socket is dropped, so the reader fails
+/// with a transport error instead of seeing the stream end. The reset takes effect on drop.
+fn reset_on_close(stream: &TcpStream) -> std::io::Result<()> {
     stream.set_zero_linger()
 }
 
@@ -248,7 +248,7 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
             }],
         )
         .await?;
-        reset(stream)?;
+        reset_on_close(stream)?;
         return Ok(());
     }
     if matches!(tail, Tail::OversizedFamily) {
