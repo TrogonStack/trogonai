@@ -15,8 +15,9 @@ The lock also covers a second problem: Cargo tracks the local lint crate's
 sources by relative path and modification time, so a checkout whose lint
 sources are older than the last build in a shared target directory counts as
 fresh and reuses the other checkout's library. We record a content hash of
-`rsworkspace/dylints`, plus the local library artifacts it produced, with the
-lock. When the hash or artifacts differ from the last successful build, we
+`rsworkspace/dylints`, plus content hashes of the local library artifacts it
+produced, with the lock. When the hash or artifacts differ from the last
+successful build, we
 remove the local lint library's Cargo artifacts before running the command, so
 Dylint rebuilds it from this checkout's rules. The marker is removed before
 every command and written only after success, so a failed or interrupted run
@@ -129,8 +130,11 @@ def local_library_artifacts(workspace_root, directory):
                 for prefix in prefixes
             ):
                 continue
-            stat = path.stat()
-            artifacts[path.relative_to(directory).as_posix()] = [stat.st_size, stat.st_mtime_ns]
+            digest = hashlib.sha256()
+            with path.open("rb") as source:
+                for chunk in iter(lambda: source.read(65536), b""):
+                    digest.update(chunk)
+            artifacts[path.relative_to(directory).as_posix()] = digest.hexdigest()
     return artifacts
 
 
@@ -175,8 +179,16 @@ def forward_signal(signum, _frame):
 
 def run_forwarding(command, **kwargs):
     global active_child
-    child = subprocess.Popen(command, **kwargs)
-    active_child = child
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, FORWARDED_SIGNALS)
+
+    def restore_child_mask():
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+    try:
+        child = subprocess.Popen(command, preexec_fn=restore_child_mask, **kwargs)
+        active_child = child
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
     try:
         return child.wait()
     finally:

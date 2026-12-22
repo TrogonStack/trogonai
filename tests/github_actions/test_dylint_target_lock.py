@@ -266,11 +266,11 @@ class DylintTargetLockTest(unittest.TestCase):
         self.assertEqual(len(clean_log.read_text().splitlines()), 1)
         self.assertTrue(marker.exists())
 
-        # Simulate an older wrapper rebuilding the shared library without updating the marker.
-        marker_mtime = marker.stat().st_mtime_ns
+        # Simulate an older wrapper rebuilding the shared library without updating the
+        # marker, with the same size and timestamp so only content identifies it.
+        original = artifact.stat()
         artifact.write_text("rule-b\n")
-        new_mtime = max(time.time_ns(), marker_mtime + 1_000_000)
-        os.utime(artifact, ns=(new_mtime, new_mtime))
+        os.utime(artifact, ns=(original.st_atime_ns, original.st_mtime_ns))
 
         second = self.start("shared", command, **env)
         stdout, stderr = second.communicate()
