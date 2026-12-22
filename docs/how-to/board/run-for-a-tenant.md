@@ -506,3 +506,41 @@ mount](/how-to/board/protocol-compatibility) can connect external clients.
 For SDK connector callbacks, run the
 [TypeScript mount and worker](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
 alongside the gateway.
+
+## Upgrade an unused starter catalog
+
+Use this procedure only for a single store that has never held user data.
+The server requires `def_` IDs for tenant issue types and fields and `opt_`
+IDs for their select options. A tenant with edits, issues, saved views,
+peer stores or other Board history needs a coordinated migration of its
+events, references and snapshots. Stop here for those tenants.
+
+1. Prepare the upgraded image and retain the previous image and configuration.
+   Use a named NATS CLI context for the tenant account with permission to list
+   every stream. Run the read-only check with NATS CLI 0.5.2 and Python 3.
+
+   ```sh
+   mise run board:migrate-starter-catalog -- --context "$CONTEXT"
+   ```
+
+2. Confirm the target account, the absence of peer stores and the reported
+   stream creation time. Stop all Board gateways and workers. Keep other
+   writers and automatic restarts disabled until verification completes.
+   Choose a fresh directory on protected persistent storage for the backup.
+
+   ```sh
+   mise run board:migrate-starter-catalog -- --context "$CONTEXT" \
+     --apply "$CREATED" --offline-single-store --backup "$BACKUP"
+   ```
+
+   The task checks the original starter batch, backs up `BOARD_EVENTS`,
+   and checks again before purging only the catalog subject through sequence
+   8. It retains the stream and consumers. If a check fails, inspect the
+   stream and backup before proceeding. Never retry a purge blindly.
+
+3. Start one upgraded server with client traffic blocked. Run
+   `board issues definitions list` as an authenticated administrator. Verify
+   seven definitions, seven select options, and the field pins. Restart and
+   verify the same IDs and a single initialization batch before restoring
+   traffic. If verification fails, stop writers, restore the backup into an
+   isolated account with the previous image and verify it before switching back.

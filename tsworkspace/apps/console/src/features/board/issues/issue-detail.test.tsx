@@ -6,7 +6,7 @@ import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IssueDetail } from './issue-detail';
-import { definitions, issue, renderWithClient, workflow, type FakeClient } from './test-support';
+import { defId, optId, definitions, issue, renderWithClient, workflow, type FakeClient } from './test-support';
 
 const hier = (boardId: string, issueId: string, number: bigint, title: string, closed = false) =>
   create(board.HierarchyIssueSchema, { boardId, issueId, number, title, closed });
@@ -589,10 +589,10 @@ it('reuses a concurrently created milestone and keeps existing labels when a new
 it('clears a saved multi-select without erasing untouched fields', async () => {
   const updateIssue = vi.fn();
   const source = issue(7n, 'Seven', {
-    tenantTypeId: 'defect',
+    tenantTypeId: defId.defect,
     tenantFields: {
-      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'mac'] } } },
-      urgency: { value: { case: 'singleSelect', value: 'urgent' } },
+      [defId.platforms]: { value: { case: 'multiSelect', value: { values: [optId.linux, optId.mac] } } },
+      [defId.urgency]: { value: { case: 'singleSelect', value: optId.urgent } },
     },
   });
   renderWithClient(
@@ -605,7 +605,7 @@ it('clears a saved multi-select without erasing untouched fields', async () => {
   expect(screen.getByLabelText('macOS')).not.toBeChecked();
   await userEvent.click(screen.getByText('Save issue'));
   await waitFor(() => expect(updateIssue).toHaveBeenCalled());
-  expect(updateIssue.mock.calls[0]![0].patch.clearTenantFields).toEqual(['platforms']);
+  expect(updateIssue.mock.calls[0]![0].patch.clearTenantFields).toEqual([defId.platforms]);
   expect(updateIssue.mock.calls[0]![0].patch.tenantFields).toEqual({});
 });
 
@@ -664,8 +664,10 @@ it('downloads the issue attachment by number with the original bytes and Unicode
 
 it('drops a clone draft on close and reopens from the new revision with editable shared fields', async () => {
   let source = issue(7n, 'Seven', {
-    tenantTypeId: 'defect',
-    tenantFields: { platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'mac'] } } } },
+    tenantTypeId: defId.defect,
+    tenantFields: {
+      [defId.platforms]: { value: { case: 'multiSelect', value: { values: [optId.linux, optId.mac] } } },
+    },
   });
   const updateIssue = async ({ patch }: board.UpdateIssueRequest) => {
     const closed = patch?.workflowStepId === 's-done';
@@ -717,7 +719,10 @@ it('drops a clone draft on close and reopens from the new revision with editable
   await waitFor(() => expect(cloneIssue).toHaveBeenCalled());
   expect(cloneIssue.mock.calls[0]![0]).toMatchObject({
     sourceRevision: 5n,
-    draft: { title: 'Edited clone', tenantFields: { platforms: { value: { value: { values: ['mac'] } } } } },
+    draft: {
+      title: 'Edited clone',
+      tenantFields: { [defId.platforms]: { value: { value: { values: [optId.mac] } } } },
+    },
   });
   expect(screen.getByRole('heading', { name: 'Seven' })).toBeVisible();
 });
@@ -876,17 +881,17 @@ it('edits shared text and numeric fields while preserving selected retired optio
     ...create(board.TenantIssueDefinitionsSchema, {
       entries: [
         {
-          id: 'note',
+          id: defId.note,
           name: 'Notes',
           definition: { case: 'field', value: { pinUntyped: true, kind: { case: 'text', value: {} } } },
         },
         {
-          id: 'points',
+          id: defId.points,
           name: 'Points',
           definition: { case: 'field', value: { pinUntyped: true, kind: { case: 'number', value: {} } } },
         },
         {
-          id: 'area',
+          id: defId.area,
           name: 'Area',
           definition: {
             case: 'field',
@@ -896,8 +901,8 @@ it('edits shared text and numeric fields while preserving selected retired optio
                 case: 'multiSelect',
                 value: {
                   options: [
-                    { id: 'w', name: 'Web', retired: true },
-                    { id: 'm', name: 'Mobile', retired: true },
+                    { id: optId.web, name: 'Web', retired: true },
+                    { id: optId.ios, name: 'Mobile', retired: true },
                   ],
                 },
               },
@@ -909,7 +914,7 @@ it('edits shared text and numeric fields while preserving selected retired optio
   );
   const updateIssue = vi.fn();
   const source = issue(7n, 'Seven', {
-    tenantFields: { area: { value: { case: 'multiSelect', value: { values: ['w'] } } } },
+    tenantFields: { [defId.area]: { value: { case: 'multiSelect', value: { values: [optId.web] } } } },
   });
   renderWithClient(
     <IssueDetail {...props} />,
@@ -923,29 +928,29 @@ it('edits shared text and numeric fields while preserving selected retired optio
   await waitFor(() => expect(updateIssue).toHaveBeenCalled());
   const patch = updateIssue.mock.calls[0]![0].patch;
   expect(patch.tenantFields).toMatchObject({
-    note: { value: { case: 'text', value: 'ready' } },
-    points: { value: { case: 'number', value: 3 } },
+    [defId.note]: { value: { case: 'text', value: 'ready' } },
+    [defId.points]: { value: { case: 'number', value: 3 } },
   });
-  expect(patch.tenantFields.area).toBeUndefined();
+  expect(patch.tenantFields[defId.area]).toBeUndefined();
   expect(patch.clearTenantFields).toEqual([]);
 });
 
 it('keeps unavailable type and option names and shows populated fields outside More fields', async () => {
   const updateIssue = vi.fn(async (_request: board.UpdateIssueRequest) => source);
   const source = issue(7n, 'Seven', {
-    tenantTypeId: 'legacy',
+    tenantTypeId: defId.incident,
     tenantTypeName: 'Incident',
     tenantFields: {
-      urgency: { value: { case: 'singleSelect', value: 'gone' } },
-      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'old', 'bsd'] } } },
+      [defId.urgency]: { value: { case: 'singleSelect', value: optId.unavailable } },
+      [defId.platforms]: { value: { case: 'multiSelect', value: { values: [optId.linux, optId.retired, optId.bsd] } } },
     },
-    tenantOptionNames: { urgency: 'Critical' },
+    tenantOptionNames: { [defId.urgency]: 'Critical' },
     tenantSelectedOptions: {
-      platforms: {
+      [defId.platforms]: {
         options: [
-          { id: 'linux', name: 'Linux' },
-          { id: 'old', name: 'Solaris', retired: true },
-          { id: 'bsd', name: 'FreeBSD' },
+          { id: optId.linux, name: 'Linux' },
+          { id: optId.retired, name: 'Solaris', retired: true },
+          { id: optId.bsd, name: 'FreeBSD' },
         ],
       },
     },
@@ -966,7 +971,7 @@ it('keeps unavailable type and option names and shows populated fields outside M
   await userEvent.click(screen.getByText('Save issue'));
   await waitFor(() => expect(updateIssue).toHaveBeenCalled());
   const patch = updateIssue.mock.calls[0]![0].patch!;
-  expect(patch.tenantTypeChange).toEqual({ case: 'tenantTypeId', value: 'legacy' });
+  expect(patch.tenantTypeChange).toEqual({ case: 'tenantTypeId', value: defId.incident });
   expect(patch.tenantFields).toEqual({});
   expect(patch.clearTenantFields).toEqual([]);
   await userEvent.click(solaris);

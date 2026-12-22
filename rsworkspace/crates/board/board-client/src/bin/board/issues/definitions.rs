@@ -1,5 +1,5 @@
 use anyhow::Result;
-use board_client::{BoardClient, trogonai::board::v1alpha1 as api};
+use board_client::{BoardClient, new_tenant_definition_id, new_tenant_option_id, trogonai::board::v1alpha1 as api};
 use clap::Subcommand;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -14,6 +14,8 @@ pub(crate) enum Operation {
         #[arg(long)]
         channel: Option<String>,
     },
+    /// Create a tenant definition, assigning IDs to the definition and options that omit them.
+    Create { file: PathBuf },
     /// Publish a protobuf JSON TenantIssueDefinition. Revision zero creates a new identity.
     Save {
         id: String,
@@ -27,6 +29,29 @@ pub(crate) enum Operation {
         if_revision: u64,
     },
 }
+
+fn create_request(mut definition: api::TenantIssueDefinition) -> api::SaveTenantIssueDefinitionRequest {
+    use api::{tenant_issue_definition::Definition, tenant_issue_field_definition::Kind};
+
+    if definition.id.is_empty() {
+        definition.id = new_tenant_definition_id();
+    }
+    if let Some(Definition::Field(field)) = &mut definition.definition
+        && let Some(Kind::SingleSelect(list) | Kind::MultiSelect(list)) = &mut field.kind
+    {
+        for option in &mut list.options {
+            if option.id.is_empty() {
+                option.id = new_tenant_option_id();
+            }
+        }
+    }
+    api::SaveTenantIssueDefinitionRequest {
+        id: definition.id.clone(),
+        definition: buffa::MessageField::some(definition),
+        ..Default::default()
+    }
+}
+
 impl Operation {
     pub(super) async fn run(self, rpc: &BoardClient, board: &str) -> Result<Value> {
         Ok(match self {
@@ -48,6 +73,10 @@ impl Operation {
                 .await?
                 .into_owned(),
             )?,
+            Self::Create { file } => {
+                let request = create_request(serde_json::from_reader(std::fs::File::open(file)?)?);
+                serde_json::to_value(rpc.save_tenant_issue_definition(request).await?.into_owned())?
+            }
             Self::Save { id, file, if_revision } => serde_json::to_value(
                 rpc.save_tenant_issue_definition(api::SaveTenantIssueDefinitionRequest {
                     id,
@@ -70,3 +99,6 @@ impl Operation {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -65,39 +65,70 @@ export function repositoryBoard(issues: readonly board.Issue[], next?: string) {
   });
 }
 
+export const defId = {
+  defect: 'def_00000000000000000000000001',
+  feature: 'def_00000000000000000000000002',
+  platforms: 'def_00000000000000000000000003',
+  target: 'def_00000000000000000000000004',
+  urgency: 'def_00000000000000000000000005',
+  tags: 'def_00000000000000000000000006',
+  releaseTargets: 'def_00000000000000000000000007',
+  owner: 'def_00000000000000000000000008',
+  estimate: 'def_00000000000000000000000009',
+  severity: 'def_00000000000000000000000010',
+  task: 'def_00000000000000000000000011',
+  area: 'def_00000000000000000000000012',
+  points: 'def_00000000000000000000000013',
+  note: 'def_00000000000000000000000014',
+  incident: 'def_00000000000000000000000015',
+} as const;
+
+export const optId = {
+  linux: 'opt_00000000000000000000000001',
+  mac: 'opt_00000000000000000000000002',
+  unused: 'opt_00000000000000000000000003',
+  urgent: 'opt_00000000000000000000000004',
+  web: 'opt_00000000000000000000000005',
+  ios: 'opt_00000000000000000000000006',
+  retired: 'opt_00000000000000000000000007',
+  bsd: 'opt_00000000000000000000000008',
+  unavailable: 'opt_00000000000000000000000009',
+  ui: 'opt_00000000000000000000000010',
+} as const;
+
 export const definitions = () =>
   create(board.TenantIssueDefinitionsSchema, {
     entries: [
-      { id: 'defect', name: 'Bug', definition: { case: 'issueType', value: {} } },
-      { id: 'feature', name: 'Feature', definition: { case: 'issueType', value: {} } },
+      { id: defId.defect, name: 'Bug', definition: { case: 'issueType', value: {} } },
+      { id: defId.feature, name: 'Feature', definition: { case: 'issueType', value: {} } },
       {
-        id: 'urgency',
+        id: defId.urgency,
         name: 'Urgency',
         definition: {
           case: 'field',
           value: {
-            pinnedTypeIds: ['defect'],
+            pinnedTypeIds: [defId.defect],
             kind: {
               case: 'singleSelect',
-              value: { options: [{ id: 'urgent', name: 'High', description: 'Act today' }] },
+              value: { options: [{ id: optId.urgent, name: 'High', description: 'Act today' }] },
             },
           },
         },
       },
       {
-        id: 'platforms',
+        id: defId.platforms,
         name: 'Platforms',
         definition: {
           case: 'field',
           value: {
-            pinnedTypeIds: ['defect'],
+            pinnedTypeIds: [defId.defect],
             kind: {
               case: 'multiSelect',
               value: {
                 options: [
-                  { id: 'linux', name: 'Linux' },
-                  { id: 'mac', name: 'macOS' },
-                  { id: 'unused', name: 'Private platform' },
+                  { id: optId.linux, name: 'Linux' },
+                  { id: optId.mac, name: 'macOS' },
+                  { id: optId.unused, name: 'Private platform' },
                 ],
               },
             },
@@ -105,9 +136,9 @@ export const definitions = () =>
         },
       },
       {
-        id: 'target',
+        id: defId.target,
         name: 'Target date',
-        definition: { case: 'field', value: { pinnedTypeIds: ['feature'], kind: { case: 'date', value: {} } } },
+        definition: { case: 'field', value: { pinnedTypeIds: [defId.feature], kind: { case: 'date', value: {} } } },
       },
     ],
   });

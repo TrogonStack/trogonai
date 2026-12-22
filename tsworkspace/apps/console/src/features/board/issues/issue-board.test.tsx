@@ -5,7 +5,16 @@ import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IssuesBoard } from './board-view';
-import { definitions, issue, renderWithClient, repositoryBoard, workflow, type FakeClient } from './test-support';
+import {
+  defId,
+  optId,
+  definitions,
+  issue,
+  renderWithClient,
+  repositoryBoard,
+  workflow,
+  type FakeClient,
+} from './test-support';
 
 function client(overrides: FakeClient = {}, issues = [issue(1n, 'Fix login'), issue(2n, 'Write docs')]): FakeClient {
   return {
@@ -75,7 +84,9 @@ describe('dragging cards', () => {
 describe('issue totals', () => {
   it('counts an issue in two lanes once and leaves hidden steps out of the total', async () => {
     const shared = issue(1n, 'Release', {
-      tenantFields: { platforms: { value: { case: 'multiSelect', value: { values: ['mac', 'linux'] } } } },
+      tenantFields: {
+        [defId.platforms]: { value: { case: 'multiSelect', value: { values: [optId.mac, optId.linux] } } },
+      },
     });
     renderWithClient(
       <IssuesBoard boardId="brd" onOpenIssue={open} />,

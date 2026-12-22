@@ -5,7 +5,16 @@ import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IssuesBoard } from './board-view';
-import { definitions, issue, renderWithClient, repositoryBoard, workflow, type FakeClient } from './test-support';
+import {
+  defId,
+  optId,
+  definitions,
+  issue,
+  renderWithClient,
+  repositoryBoard,
+  workflow,
+  type FakeClient,
+} from './test-support';
 
 function client(overrides: FakeClient = {}, issues = [issue(1n, 'Fix login'), issue(2n, 'Write docs')]): FakeClient {
   return {
@@ -76,7 +85,7 @@ describe('IssuesBoard', () => {
   it('applies a shared field in bulk as soon as it is edited', async () => {
     const updateIssue = vi.fn(async () => issue(1n, 'Fix login'));
     const owner = create(board.TenantIssueDefinitionSchema, {
-      id: 'f-owner',
+      id: defId.owner,
       name: 'Owner',
       definition: { case: 'field', value: { kind: { case: 'text', value: {} } } },
     });
@@ -96,7 +105,7 @@ describe('IssuesBoard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
     await waitFor(() => expect(updateIssue).toHaveBeenCalled());
     const request = (updateIssue.mock.calls[0] as unknown[])[0] as board.UpdateIssueRequest;
-    expect(request.patch?.tenantFields['f-owner']?.value).toEqual({ case: 'text', value: 'platform' });
+    expect(request.patch?.tenantFields[defId.owner]?.value).toEqual({ case: 'text', value: 'platform' });
   });
 
   it('asks for a value or a shared field before a bulk change', async () => {
@@ -390,7 +399,9 @@ describe('repository views', () => {
 
   it('keeps one column visible and synchronizes selection across shared multi-select lanes', async () => {
     const row = issue(1n, 'Release', {
-      tenantFields: { platforms: { value: { case: 'multiSelect', value: { values: ['mac', 'linux'] } } } },
+      tenantFields: {
+        [defId.platforms]: { value: { case: 'multiSelect', value: { values: [optId.mac, optId.linux] } } },
+      },
     });
     renderWithClient(
       <IssuesBoard boardId="brd" onOpenIssue={open} />,
@@ -480,9 +491,9 @@ describe('bulk updates', () => {
     await userEvent.click(screen.getByText('Apply to selected'));
     await screen.findByText('1 of 1 issues updated.');
     const patch = updateIssue.mock.calls[0]![0].patch;
-    expect(patch.tenantTypeChange).toEqual({ case: 'tenantTypeId', value: 'defect' });
-    expect(Object.keys(patch.tenantFields)).toEqual(['platforms']);
-    expect(patch.tenantFields.platforms.value.value.values).toEqual(['mac']);
+    expect(patch.tenantTypeChange).toEqual({ case: 'tenantTypeId', value: defId.defect });
+    expect(Object.keys(patch.tenantFields)).toEqual([defId.platforms]);
+    expect(patch.tenantFields[defId.platforms].value.value.values).toEqual([optId.mac]);
     expect(patch.clearTenantFields).toEqual([]);
   });
 });
@@ -514,11 +525,11 @@ it('creates a typed issue with pinned dates, choice hints and multiple shared op
   await waitFor(() => expect(createIssue).toHaveBeenCalled());
   expect(createIssue.mock.calls[0]![0]).toMatchObject({
     channel: 'eng',
-    tenantTypeId: 'defect',
+    tenantTypeId: defId.defect,
     tenantFields: {
-      target: { value: { case: 'date', value: '2026-12-11' } },
-      urgency: { value: { case: 'singleSelect', value: 'urgent' } },
-      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'mac'] } } },
+      [defId.target]: { value: { case: 'date', value: '2026-12-11' } },
+      [defId.urgency]: { value: { case: 'singleSelect', value: optId.urgent } },
+      [defId.platforms]: { value: { case: 'multiSelect', value: { values: [optId.linux, optId.mac] } } },
     },
   });
 });
@@ -572,10 +583,10 @@ describe('saved field swimlanes', () => {
     const rows = [
       issue(1n, 'Rview first', {
         tenantSelectedOptions: {
-          'release-targets': {
+          [defId.releaseTargets]: {
             options: [
-              { id: 'web', name: 'Browser' },
-              { id: 'ios', name: 'Mobile' },
+              { id: optId.web, name: 'Browser' },
+              { id: optId.ios, name: 'Mobile' },
             ],
           },
         },
@@ -587,7 +598,9 @@ describe('saved field swimlanes', () => {
       client(
         {
           listIssueViews: async () =>
-            create(board.IssueViewsSchema, { views: [savedView({ case: 'tenantFieldId', value: 'release-targets' })] }),
+            create(board.IssueViewsSchema, {
+              views: [savedView({ case: 'tenantFieldId', value: defId.releaseTargets })],
+            }),
         },
         rows,
       ),

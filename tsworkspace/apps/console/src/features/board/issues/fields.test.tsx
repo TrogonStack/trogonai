@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { TenantFields, type FieldDef, type TypeDef } from './fields';
 import { singleField, textField } from './model';
-import { issue } from './test-support';
+import { defId, optId, issue } from './test-support';
 
 const field = (id: string, name: string, rest: Partial<FieldDef> = {}): FieldDef => ({
   id,
@@ -19,14 +19,14 @@ const field = (id: string, name: string, rest: Partial<FieldDef> = {}): FieldDef
 });
 
 const types: TypeDef[] = [
-  { id: 'type-bug', name: 'Bug', retired: false },
-  { id: 'type-task', name: 'Task', retired: false },
+  { id: defId.defect, name: 'Bug', retired: false },
+  { id: defId.task, name: 'Task', retired: false },
 ];
 
 const fields = [
-  field('f-severity', 'Severity', { pinnedTypeIds: ['type-bug'] }),
-  field('f-estimate', 'Estimate', { pinnedTypeIds: ['type-task'] }),
-  field('f-owner', 'Owner'),
+  field(defId.severity, 'Severity', { pinnedTypeIds: [defId.defect] }),
+  field(defId.estimate, 'Estimate', { pinnedTypeIds: [defId.task] }),
+  field(defId.owner, 'Owner'),
 ];
 
 const outside = (name: string) => screen.getByLabelText(name).closest('details') === null;
@@ -34,16 +34,16 @@ const outside = (name: string) => screen.getByLabelText(name).closest('details')
 describe('TenantFields', () => {
   it('keeps the server pins and the fields an issue holds in view until the type changes', async () => {
     const saved = issue(1n, 'One', {
-      tenantTypeId: 'type-bug',
-      pinnedTenantFieldIds: ['f-estimate'],
-      tenantFields: { 'f-owner': textField('platform') },
+      tenantTypeId: defId.defect,
+      pinnedTenantFieldIds: [defId.estimate],
+      tenantFields: { [defId.owner]: textField('platform') },
     });
     const { rerender } = render(
       <TenantFields
         issue={saved}
         types={types}
         fields={fields}
-        typeId="type-bug"
+        typeId={defId.defect}
         onType={vi.fn()}
         values={saved.tenantFields}
         onField={vi.fn()}
@@ -57,7 +57,7 @@ describe('TenantFields', () => {
         issue={saved}
         types={types}
         fields={fields}
-        typeId="type-task"
+        typeId={defId.task}
         onType={vi.fn()}
         values={saved.tenantFields}
         onField={vi.fn()}
@@ -70,7 +70,14 @@ describe('TenantFields', () => {
 
   it('pins by the chosen type for a new issue', () => {
     render(
-      <TenantFields types={types} fields={fields} typeId="type-bug" onType={vi.fn()} values={{}} onField={vi.fn()} />,
+      <TenantFields
+        types={types}
+        fields={fields}
+        typeId={defId.defect}
+        onType={vi.fn()}
+        values={{}}
+        onField={vi.fn()}
+      />,
     );
     expect(outside('Severity')).toBe(true);
     expect(outside('Estimate')).toBe(false);
@@ -79,30 +86,30 @@ describe('TenantFields', () => {
   it('names a stored type and option the definitions no longer list', async () => {
     const onType = vi.fn();
     const saved = issue(1n, 'One', {
-      tenantTypeId: 'type-gone',
+      tenantTypeId: defId.incident,
       tenantTypeName: 'Incident',
-      tenantFields: { 'f-area': singleField('opt-gone') },
-      tenantOptionNames: { 'f-area': 'Legacy area' },
+      tenantFields: { [defId.area]: singleField(optId.unavailable) },
+      tenantOptionNames: { [defId.area]: 'Legacy area' },
     });
-    const area = field('f-area', 'Area', { kind: 'singleSelect', options: [{ id: 'opt-ui', name: 'UI' }] });
+    const area = field(defId.area, 'Area', { kind: 'singleSelect', options: [{ id: optId.ui, name: 'UI' }] });
     render(
       <TenantFields
         issue={saved}
         types={types}
         fields={[area]}
-        typeId="type-gone"
+        typeId={defId.incident}
         onType={onType}
         values={saved.tenantFields}
         onField={vi.fn()}
       />,
     );
     const type = screen.getByLabelText('Shared issue type');
-    expect(type).toHaveValue('type-gone');
+    expect(type).toHaveValue(defId.incident);
     expect(within(type).getByRole('option', { name: 'Incident (unavailable)' })).toBeInTheDocument();
     const select = screen.getByLabelText('Area');
-    expect(select).toHaveValue('opt-gone');
+    expect(select).toHaveValue(optId.unavailable);
     expect(within(select).getByRole('option', { name: 'Legacy area (unavailable)' })).toBeInTheDocument();
     await userEvent.selectOptions(type, 'Bug');
-    expect(onType).toHaveBeenCalledWith('type-bug');
+    expect(onType).toHaveBeenCalledWith(defId.defect);
   });
 });

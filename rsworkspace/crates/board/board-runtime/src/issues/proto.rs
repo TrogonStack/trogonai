@@ -178,7 +178,7 @@ fn assignments_to_proto(value: &Assignments) -> v1::Assignments {
 }
 
 fn assignments_from_proto(value: &v1::Assignments) -> Result<Assignments, IssueCodecError> {
-    Ok(Assignments {
+    let assignments = Assignments {
         issue_type: value.issue_type.clone(),
         fields: value
             .fields
@@ -191,7 +191,11 @@ fn assignments_from_proto(value: &v1::Assignments) -> Result<Assignments, IssueC
             })
             .collect::<Result<_, IssueCodecError>>()?,
         ..Default::default()
-    })
+    };
+    if !assignments.valid_ids() {
+        return Err(IssueCodecError::Invalid("tenant assignment ID"));
+    }
+    Ok(assignments)
 }
 
 fn issue_data_to_proto(value: &NewIssue) -> v1::IssueData {
