@@ -1,0 +1,42 @@
+name: Verify committed proofs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TrogonStack/trogonai
+          ref: "c02a6291934a5f93707d08edd367ebfafd303040"
+          path: tools
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install: false
+          cache: false
+      - name: Prepare the pinned verification tools
+        working-directory: tools
+        run: |
+          mise trust
+          mise install python github:leanprover/lean4@4.35.0-rc4
+      - name: Check committed Lean and TLA+ inputs
+        env:
+          MISE_AUTO_INSTALL: "false"
+        run: |
+          if ! tools/projects/verification-platform/bin/trogon verify --repo project check --markdown >> "$GITHUB_STEP_SUMMARY"; then
+            echo 'Verification failed. Run trogon verify check on this commit to diagnose the failure.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
