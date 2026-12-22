@@ -196,7 +196,8 @@ def stopped_message(repo):
     if repo.profile == "scheduler" and (repo.session / "candidate").exists():
         if not (repo.session / "source.receipt").exists():
             return (
-                "The candidate has no source proof receipt. Inspect the retained checkout and proof controls."
+                "The candidate has no source proof receipt. Run trogon verify submit to recover a completed proof. "
+                "If proof collection was interrupted, inspect the retained checkout and controls."
             )
     elif problem := launch_problem(repo):
         return problem
