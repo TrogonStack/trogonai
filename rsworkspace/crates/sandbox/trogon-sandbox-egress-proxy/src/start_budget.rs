@@ -6,10 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-/// How long a lease proxy may take to serve, not counting the time it waits for a CPU.
-pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
-/// The most a lease proxy may take to serve, however long it waits for a CPU.
-pub const READY_CEILING: Duration = Duration::from_secs(60);
+pub use crate::constants::{READY_CEILING, READY_TIMEOUT};
 
 /// What the threads of a process have done with the CPU, added up. All zero where the kernel does not say, as outside
 /// Linux, which leaves a proxy with [`READY_TIMEOUT`] of wall time.

@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+/// How long a lease proxy may take to serve, not counting the time it waits for a CPU.
+pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most a lease proxy may take to serve, however long it waits for a CPU.
+pub const READY_CEILING: Duration = Duration::from_secs(60);
+
 /// The idle gap between requests that a kept-alive connection advertises.
 pub const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 
