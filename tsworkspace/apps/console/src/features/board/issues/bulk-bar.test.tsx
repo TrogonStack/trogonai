@@ -5,7 +5,15 @@ import { board } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IssuesBoard } from './board-view';
-import { definitions, issue, renderWithClient, repositoryBoard, workflow, type FakeClient } from './test-support';
+import {
+  defId,
+  definitions,
+  issue,
+  renderWithClient,
+  repositoryBoard,
+  workflow,
+  type FakeClient,
+} from './test-support';
 
 function client(overrides: FakeClient = {}): FakeClient {
   const issues = [issue(1n, 'Fix login'), issue(2n, 'Write docs')];
@@ -69,6 +77,6 @@ describe('bulk selection', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Apply to selected' }));
     expect(await screen.findByText('1 of 1 issues updated.')).toBeVisible();
-    expect(updateIssue.mock.calls[0]![0].patch).toMatchObject({ clearTenantFields: ['platforms'] });
+    expect(updateIssue.mock.calls[0]![0].patch).toMatchObject({ clearTenantFields: [defId.platforms] });
   });
 });

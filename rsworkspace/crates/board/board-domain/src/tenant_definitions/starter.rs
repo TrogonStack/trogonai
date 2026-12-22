@@ -1,3 +1,4 @@
+use super::constants;
 use super::{
     Catalog, Definition, DefinitionEvent, DefinitionKind, FieldKind, IssueError, OptionDefinition, Visibility,
 };
@@ -10,9 +11,9 @@ impl Catalog {
         let mut types = BTreeSet::new();
         let mut feature = BTreeSet::new();
         for (id, name, color) in [
-            ("bug", "Bug", "d73a4a"),
-            ("task", "Task", "1a7f37"),
-            ("feature", "Feature", "8250df"),
+            (constants::BUG_ID, "Bug", "d73a4a"),
+            (constants::TASK_ID, "Task", "1a7f37"),
+            (constants::FEATURE_ID, "Feature", "8250df"),
         ] {
             catalog.add_starter(id, name, DefinitionKind::IssueType { color: color.into() }, &mut events)?;
             if let Some(found) = catalog.entries.values().find(|entry| {
@@ -21,27 +22,33 @@ impl Catalog {
                     && entry.name.eq_ignore_ascii_case(name)
             }) {
                 types.insert(found.id.clone());
-                if id == "feature" {
+                if id == constants::FEATURE_ID {
                     feature.insert(found.id.clone());
                 }
             }
         }
         let priority = options(&[
-            ("p0", "Urgent", "b60205"),
-            ("p1", "High", "ff6600"),
-            ("p2", "Medium", "bf8700"),
-            ("p3", "Low", "2da44e"),
+            (constants::URGENT_ID, "Urgent", "b60205"),
+            (constants::HIGH_PRIORITY_ID, "High", "ff6600"),
+            (constants::MEDIUM_PRIORITY_ID, "Medium", "bf8700"),
+            (constants::LOW_PRIORITY_ID, "Low", "2da44e"),
         ]);
         let effort = options(&[
-            ("high", "High", "8250df"),
-            ("medium", "Medium", "0969da"),
-            ("low", "Low", "1a7f37"),
+            (constants::HIGH_EFFORT_ID, "High", "8250df"),
+            (constants::MEDIUM_EFFORT_ID, "Medium", "0969da"),
+            (constants::LOW_EFFORT_ID, "Low", "1a7f37"),
         ]);
         for (id, name, kind, pinned_types, pin_untyped) in [
-            ("priority", "Priority", priority, &types, true),
-            ("effort", "Effort", effort, &types, false),
-            ("start-date", "Start date", FieldKind::Date, &feature, false),
-            ("target-date", "Target date", FieldKind::Date, &feature, false),
+            (constants::PRIORITY_ID, "Priority", priority, &types, true),
+            (constants::EFFORT_ID, "Effort", effort, &types, false),
+            (constants::START_DATE_ID, "Start date", FieldKind::Date, &feature, false),
+            (
+                constants::TARGET_DATE_ID,
+                "Target date",
+                FieldKind::Date,
+                &feature,
+                false,
+            ),
         ] {
             catalog.add_starter(
                 id,

@@ -30,6 +30,14 @@ pub fn new_board_id() -> String {
     new_id("brd")
 }
 
+pub fn new_tenant_definition_id() -> String {
+    new_id("def")
+}
+
+pub fn new_tenant_option_id() -> String {
+    new_id("opt")
+}
+
 pub fn new_thread_id() -> String {
     new_id("thr")
 }

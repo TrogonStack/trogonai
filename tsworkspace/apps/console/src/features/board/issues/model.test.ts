@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { multiField } from './model';
 import { groupLanes, optionsOf, presentationOf, searchText, sortOf, withSort } from './model';
-import { issue } from './test-support';
+import { defId, optId, issue } from './test-support';
 
 describe('sort token', () => {
   it('is replaced, not duplicated, and stripped from the search text', () => {
@@ -26,16 +26,16 @@ describe('groupLanes', () => {
   });
 
   it('shows a multi-select issue in each lane in option order', () => {
-    const multi = issue(4n, 'm', { tenantFields: { f: multiField(['o2', 'o1']) } });
+    const multi = issue(4n, 'm', { tenantFields: { [defId.platforms]: multiField([optId.mac, optId.linux]) } });
     const none = issue(5n, 'n');
     const lanes = groupLanes(
       [multi, none],
-      { kind: 'tenantField', id: 'f' },
+      { kind: 'tenantField', id: defId.platforms },
       {
-        tenantFieldOrder: ['o1', 'o2'],
+        tenantFieldOrder: [optId.linux, optId.mac],
         tenantOptionNames: new Map([
-          ['o1', 'First'],
-          ['o2', 'Second'],
+          [optId.linux, 'First'],
+          [optId.mac, 'Second'],
         ]),
       },
     );

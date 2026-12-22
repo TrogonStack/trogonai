@@ -6,20 +6,23 @@ import { expect, it, vi } from 'vitest';
 
 import { CloneSection } from './issue-actions';
 import { multiField, singleField } from './model';
-import { defaultSteps, issue, renderWithClient, type FakeClient } from './test-support';
+import { defId, optId, defaultSteps, issue, renderWithClient, type FakeClient } from './test-support';
 
 const source = issue(7n, 'Seven', { channel: 'general' });
 
 // The destination channel defines one shared type and a Tags field without the source's "legacy" tag.
 const destination = create(board.TenantIssueDefinitionsSchema, {
   entries: [
-    { id: 'feature', name: 'Feature', definition: { case: 'issueType', value: {} } },
+    { id: defId.feature, name: 'Feature', definition: { case: 'issueType', value: {} } },
     {
-      id: 'tags',
+      id: defId.tags,
       name: 'Tags',
       definition: {
         case: 'field',
-        value: { pinUntyped: true, kind: { case: 'multiSelect', value: { options: [{ id: 'web', name: 'Web' }] } } },
+        value: {
+          pinUntyped: true,
+          kind: { case: 'multiSelect', value: { options: [{ id: optId.web, name: 'Web' }] } },
+        },
       },
     },
   ],
@@ -34,10 +37,10 @@ function prepared() {
       boardId: 'other',
       title: 'Copy of Seven',
       channel: 'ops',
-      tenantTypeId: 'defect',
+      tenantTypeId: defId.defect,
       tenantFields: {
-        tags: multiField(['web', 'legacy']),
-        platforms: multiField(['linux', 'mac']),
+        [defId.tags]: multiField([optId.web, optId.unavailable]),
+        [defId.platforms]: multiField([optId.linux, optId.mac]),
       },
       fields: { Severity: singleField('high') },
     },
@@ -70,25 +73,28 @@ it('keeps clone values the destination does not define as editable choices', asy
       expect.anything(),
     ),
   );
-  expect(await within(draft).findByLabelText('Shared issue type')).toHaveDisplayValue('defect (unavailable)');
-  expect(within(draft).getByRole('checkbox', { name: 'legacy (unavailable)' })).toBeChecked();
+  expect(await within(draft).findByLabelText('Shared issue type')).toHaveDisplayValue(`${defId.defect} (unavailable)`);
+  expect(within(draft).getByRole('checkbox', { name: `${optId.unavailable} (unavailable)` })).toBeChecked();
   expect(within(draft).getByRole('checkbox', { name: 'Web' })).toBeChecked();
-  const platforms = within(draft).getByRole('listbox', { name: 'platforms' });
-  expect(within(platforms).getByRole('checkbox', { name: 'linux (unavailable)' })).toBeChecked();
+  const platforms = within(draft).getByRole('listbox', { name: defId.platforms });
+  expect(within(platforms).getByRole('checkbox', { name: `${optId.linux} (unavailable)` })).toBeChecked();
   expect(within(draft).getByLabelText('Severity')).toHaveDisplayValue('high (unavailable)');
 
-  await userEvent.click(within(platforms).getByRole('checkbox', { name: 'linux (unavailable)' }));
-  await userEvent.click(within(draft).getByRole('checkbox', { name: 'legacy (unavailable)' }));
+  await userEvent.click(within(platforms).getByRole('checkbox', { name: `${optId.linux} (unavailable)` }));
+  await userEvent.click(within(draft).getByRole('checkbox', { name: `${optId.unavailable} (unavailable)` }));
   await userEvent.click(within(draft).getByRole('button', { name: 'Create clone' }));
 
   await waitFor(() => expect(client.cloneIssue).toHaveBeenCalled());
   const request = vi.mocked(client.cloneIssue!).mock.calls[0]![0] as board.CloneIssueRequest;
-  expect(request.draft).toMatchObject({ boardId: 'other', channel: 'ops', tenantTypeId: 'defect' });
-  expect(request.draft?.tenantFields.platforms?.value).toMatchObject({
+  expect(request.draft).toMatchObject({ boardId: 'other', channel: 'ops', tenantTypeId: defId.defect });
+  expect(request.draft?.tenantFields[defId.platforms]?.value).toMatchObject({
     case: 'multiSelect',
-    value: { values: ['mac'] },
+    value: { values: [optId.mac] },
   });
-  expect(request.draft?.tenantFields.tags?.value).toMatchObject({ case: 'multiSelect', value: { values: ['web'] } });
+  expect(request.draft?.tenantFields[defId.tags]?.value).toMatchObject({
+    case: 'multiSelect',
+    value: { values: [optId.web] },
+  });
   expect(request.draft?.fields.Severity?.value).toEqual({ case: 'singleSelect', value: 'high' });
   await waitFor(() => expect(onOpenIssue).toHaveBeenCalledWith('other', 'iss-11'));
 });

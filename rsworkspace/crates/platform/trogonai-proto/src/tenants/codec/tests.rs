@@ -20,12 +20,15 @@ fn definition() -> v1::Definition {
     let field_kind = v1::FieldKind {
         kind: Some(v1::__buffa::oneof::field_kind::Kind::SingleSelect(Box::new(
             v1::OptionsField {
-                options: vec![option("p1", "High"), option("p2", "Normal")],
+                options: vec![
+                    option("opt_00000000000000000000000005", "High"),
+                    option("opt_00000000000000000000000006", "Normal"),
+                ],
             },
         ))),
     };
     v1::Definition {
-        id: "impact".into(),
+        id: "def_00000000000000000000000002".into(),
         name: "Priority".into(),
         description: "Tenant priority".into(),
         revision: 2,
@@ -34,7 +37,7 @@ fn definition() -> v1::Definition {
             v1::FieldDefinition {
                 kind: field_kind.into(),
                 visibility: v1::Visibility::VISIBILITY_RESTRICTED.into(),
-                pinned_type_ids: vec!["problem".into()],
+                pinned_type_ids: vec!["def_00000000000000000000000001".into()],
                 pin_untyped: true,
             },
         ))),
@@ -45,7 +48,7 @@ fn event() -> v1::TenantDefinitionsEvent {
     v1::TenantDefinitionsEvent {
         event: Some(TenantDefinitionsEventCase::DefinitionChanged(Box::new(
             v1::DefinitionChanged {
-                id: "impact".into(),
+                id: "def_00000000000000000000000002".into(),
                 revision: 2,
                 definition: definition().into(),
             },
@@ -137,22 +140,22 @@ fn event_decode_rejects_malformed_payload() {
 fn state() -> state_v1::TenantDefinitionsStateSnapshot {
     state_v1::TenantDefinitionsStateSnapshot {
         entries: vec![state_v1::DefinitionEntry {
-            id: "impact".into(),
+            id: "def_00000000000000000000000002".into(),
             definition: definition().into(),
         }],
         revisions: vec![
             state_v1::RevisionEntry {
-                id: "impact".into(),
+                id: "def_00000000000000000000000002".into(),
                 revision: 2,
             },
             state_v1::RevisionEntry {
-                id: "removed".into(),
+                id: "def_00000000000000000000000003".into(),
                 revision: 3,
             },
         ],
         removed_options: vec![state_v1::RemovedOptionsEntry {
-            id: "impact".into(),
-            option_ids: vec!["p0".into()],
+            id: "def_00000000000000000000000002".into(),
+            option_ids: vec!["opt_00000000000000000000000004".into()],
         }],
         starter_initialized: true,
     }

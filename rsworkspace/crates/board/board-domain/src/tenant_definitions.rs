@@ -15,7 +15,10 @@ use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
 use v1::__buffa::oneof::definition::Kind as DefinitionKindProto;
 use v1::__buffa::oneof::field_kind::Kind as FieldKindProto;
 
-mod constants;
+pub mod constants;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -260,9 +263,14 @@ impl Decider for InitializeTenantDefinitions {
     }
 }
 
-fn valid_id(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+pub fn valid_definition_id(id: &str) -> bool {
+    crate::board::valid_prefixed_ulid(id, "def_")
 }
+
+pub fn valid_option_id(id: &str) -> bool {
+    crate::board::valid_prefixed_ulid(id, "opt_")
+}
+
 fn name(s: &str) -> bool {
     s == s.trim() && !s.is_empty() && s.len() <= 256
 }
@@ -270,6 +278,17 @@ fn color(s: &str) -> bool {
     s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Definition {
+    fn validate_ids(&self, id: &str) -> Result<(), IssueError> {
+        if self.id != id
+            || !valid_definition_id(id)
+            || self.options().iter().any(|option| !valid_option_id(&option.id))
+            || matches!(&self.kind, DefinitionKind::Field { pinned_types, .. } if pinned_types.iter().any(|id| !valid_definition_id(id)))
+        {
+            return Err(IssueError::Invalid("tenant definition or option ID"));
+        }
+        Ok(())
+    }
+
     fn options(&self) -> &[OptionDefinition] {
         match &self.kind {
             DefinitionKind::Field {
@@ -293,7 +312,7 @@ impl Definition {
 
 impl Catalog {
     pub fn edit(&self, id: &str, expected: u64, definition: Option<Definition>) -> Result<DefinitionEvent, IssueError> {
-        if !valid_id(id) {
+        if !valid_definition_id(id) {
             return Err(IssueError::Invalid("tenant definition ID"));
         }
         let revision = self.revisions.get(id).copied().unwrap_or_default();
@@ -343,7 +362,7 @@ impl Catalog {
                         if options.is_empty()
                             || options.len() > 100
                             || options.iter().any(|o| {
-                                !valid_id(&o.id)
+                                !valid_option_id(&o.id)
                                     || !name(&o.name)
                                     || !color(&o.color)
                                     || o.description.len() > 4096
@@ -368,6 +387,12 @@ impl Catalog {
     }
 
     pub fn apply(&mut self, event: &DefinitionEvent) -> Result<(), IssueError> {
+        if !valid_definition_id(&event.id) {
+            return Err(IssueError::Invalid("tenant definition ID"));
+        }
+        if let Some(value) = &event.definition {
+            value.validate_ids(&event.id)?;
+        }
         let old = self.entries.remove(&event.id);
         if let Some(value) = &event.definition {
             if let Some(old) = old {
@@ -704,15 +729,22 @@ impl TryFrom<&state_v1::TenantDefinitionsStateSnapshot> for Catalog {
     fn try_from(value: &state_v1::TenantDefinitionsStateSnapshot) -> Result<Self, Self::Error> {
         let mut entries = BTreeMap::new();
         for entry in &value.entries {
-            entries.insert(
-                entry.id.clone(),
-                Definition::try_from(
-                    entry
-                        .definition
-                        .as_option()
-                        .ok_or(IssueError::Invalid("tenant definition state entry"))?,
-                )?,
-            );
+            let definition = Definition::try_from(
+                entry
+                    .definition
+                    .as_option()
+                    .ok_or(IssueError::Invalid("tenant definition state entry"))?,
+            )?;
+            definition.validate_ids(&entry.id)?;
+            entries.insert(entry.id.clone(), definition);
+        }
+        if value.revisions.iter().any(|entry| !valid_definition_id(&entry.id))
+            || value
+                .removed_options
+                .iter()
+                .any(|entry| !valid_definition_id(&entry.id) || entry.option_ids.iter().any(|id| !valid_option_id(id)))
+        {
+            return Err(IssueError::Invalid("tenant definition snapshot IDs"));
         }
         Ok(Self {
             entries,

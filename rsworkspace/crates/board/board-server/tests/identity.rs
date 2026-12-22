@@ -1384,8 +1384,9 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let link: api::ChangeIssueRelationshipsRequest = serde_json::from_value(
         json!({"boardId":partner,"issueId":"1","setParent":{"parentIssueId":format!("{board}/1")}}),
     )?;
+    const INTERNAL_NOTES_ID: &str = "def_00000000000000000000000001";
     let tenant_field: api::SaveTenantIssueDefinitionRequest = serde_json::from_value(
-        json!({"id":"internal-notes","definition":{"name":"Internal notes","field":{"visibility":"restricted","text":{}}}}),
+        json!({"id":INTERNAL_NOTES_ID,"definition":{"name":"Internal notes","field":{"visibility":"restricted","text":{}}}}),
     )?;
     sdk.save_tenant_issue_definition(tenant_field.clone()).await?;
     let scoped_definitions = api::ListTenantIssueDefinitionsRequest {
@@ -1400,7 +1401,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             .into_owned()
             .entries[0]
             .id,
-        "internal-notes"
+        INTERNAL_NOTES_ID
     );
     assert!(scoped.list_tenant_issue_definitions(Default::default()).await.is_err());
     assert!(scoped.save_tenant_issue_definition(tenant_field).await.is_err());
@@ -1414,7 +1415,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             .await
             .is_err()
     );
-    sdk.update_issue(serde_json::from_value(json!({"boardId":board,"issueId":"1","patch":{"tenantFields":{"internal-notes":{"text":"visible to tenant members"}}}}))?).await?;
+    sdk.update_issue(serde_json::from_value(json!({"boardId":board,"issueId":"1","patch":{"tenantFields":{INTERNAL_NOTES_ID:{"text":"visible to tenant members"}}}}))?).await?;
     let with_field = scoped
         .get_issue(api::GetIssueRequest {
             board_id: board.clone(),
@@ -1423,7 +1424,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         })
         .await?
         .into_owned();
-    assert!(with_field.tenant_fields.contains_key("internal-notes"));
+    assert!(with_field.tenant_fields.contains_key(INTERNAL_NOTES_ID));
     sdk.change_issue_relationships(link).await?;
     let read_edges = api::GetIssueRelationshipsRequest {
         board_id: board.clone(),

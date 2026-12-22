@@ -19,6 +19,32 @@ import workflow from "./workflow.mjs";
 
 const { chromium } = await loadPlaywright();
 
+async function tenantCatalog(page) {
+  const response = await page.request.get(process.env.BOARD_ENDPOINT + "/v1alpha1/issue-definitions", {
+    headers: {Authorization: "Bearer " + process.env.BOARD_TOKEN},
+  });
+  assert.equal(response.status(), 200);
+  const { entries } = await response.json();
+  const definitions = Object.fromEntries(entries.map(item => [item.name, item]));
+  for (const item of entries) {
+    assert.match(item.id, /^def_[0-7][0-9a-hjkmnp-tv-z]{25}$/);
+    const select = item.field?.singleSelect ?? item.field?.multiSelect;
+    for (const option of select?.options ?? []) assert.match(option.id, /^opt_[0-7][0-9a-hjkmnp-tv-z]{25}$/);
+  }
+  const option = (field, name) => {
+    const {singleSelect, multiSelect} = definitions[field].field;
+    return (singleSelect ?? multiSelect).options.find(item => item.name === name).id;
+  };
+  return {
+    defect: definitions.Defect.id, feature: definitions.Feature.id,
+    priority: definitions.Priority.id, effort: definitions.Effort.id,
+    startDate: definitions["Start date"].id, targetDate: definitions["Target date"].id,
+    urgency: definitions.Urgency.id, platforms: definitions.Platforms.id,
+    highPriority: option("Priority", "High"), mediumEffort: option("Effort", "Medium"),
+    urgent: option("Urgency", "High"), linux: option("Platforms", "Linux"), mac: option("Platforms", "macOS"),
+  };
+}
+
 async function verify() {
   const browser = await chromium.launch({headless:true,executablePath:process.env.BOARD_TEST_CHROMIUM});
   try {
@@ -32,6 +58,7 @@ async function verify() {
       await page.getByRole("button",{name:"Connect",exact:true}).click();
       await page.getByRole("heading",{name:"Issues",exact:true}).waitFor();
     };
+    const ids = await tenantCatalog(page);
     await connect();
     assert.equal(await page.locator(".column").count(),7);
     await page.getByRole("button",{name:"New issue",exact:true}).click();
@@ -52,16 +79,16 @@ async function verify() {
     await working.locator(".card").dragTo(review);
     await review.locator(".card").waitFor();
     await review.getByRole("button",{name:"Handle cache invalidation"}).click();
-    await page.getByLabel("Shared issue type").selectOption("defect");
-    await page.getByLabel(/^Urgency/).selectOption("urgent");
-    await page.getByRole("listbox",{name:"Platforms",exact:true}).selectOption(["linux","mac"]);
+    await page.getByLabel("Shared issue type").selectOption(ids.defect);
+    await page.getByLabel(/^Urgency/).selectOption(ids.urgent);
+    await page.getByRole("listbox",{name:"Platforms",exact:true}).selectOption([ids.linux,ids.mac]);
     await page.getByText("Act today",{exact:true}).waitFor();
     await Promise.all([
       page.waitForResponse(response => response.request().method() === "GET" && response.url().includes("/issue-definitions?")),
       page.getByRole("button",{name:"Save shared fields"}).click()
     ]);
-    assert.equal(await page.getByLabel("Shared issue type").inputValue(),"defect");
-    assert.equal(await page.getByLabel(/^Urgency/).inputValue(),"urgent");
+    assert.equal(await page.getByLabel("Shared issue type").inputValue(),ids.defect);
+    assert.equal(await page.getByLabel(/^Urgency/).inputValue(),ids.urgent);
     const platforms = page.getByRole("listbox",{name:"Platforms",exact:true});
     assert.deepEqual(await platforms.locator("option:checked").allTextContents(), ["Linux","macOS"]);
     await page.getByRole("button",{name:"Clear Platforms"}).click();
@@ -97,11 +124,11 @@ async function verify() {
     await repositoryViews(page);
     await verifyDashboard(page);
     await verifyInbox(page);
-    await transfer(page);
+    await transfer(page, ids);
     await hierarchy(page);
     await issueStatus(page);
-    await issueEditor(page);
-    await clone(page);
+    await issueEditor(page, ids);
+    await clone(page, ids);
     await verifyDeletion(browser);
     await workflow(page);
     await verifyTriageInbox(page);
