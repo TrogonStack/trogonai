@@ -197,8 +197,9 @@ def inspect(repo, only: str | None = None) -> dict:
     if not methods or not methods <= {"lean", "tlc", "hydro"}:
         raise ValueError("Select an existing repository check ID")
     try:
-        pins = diagnostics.pins()
-        for key in ("lean", "hydro-rust", "tlc"):
+        pins = diagnostics.pins(methods=methods)
+        for method in methods:
+            key = "hydro-rust" if method == "hydro" else method
             if not re.fullmatch(diagnostics.VERSION, pins[key]):
                 raise ValueError
         if "tlc" in methods:

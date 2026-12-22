@@ -120,22 +120,30 @@ def version(tool, text):
     return None
 
 
-def pins():
+def pins(*, methods: set[str] | None = None):
+    """Read just the selected repository pins, or the full inventory for diagnostics."""
     root = catalog.ROOT
+    selected = {}
+    if methods is None or "lean" in methods:
+        _, selected["lean"] = ev.TOOLCHAIN.rsplit("@", 1)
+    if methods is None or "tlc" in methods:
+        tlc = (root / ".config/mise/tasks/tla/check").read_text()
+        selected["tlc"] = ev.single(r"^readonly TLA_TOOLS_VERSION=([0-9.]+)$", tlc)
+    if methods is None or "hydro" in methods:
+        hydro = tomllib.loads(
+            (root / "projects/hydro-verification/.config/mise/config.toml").read_text()
+        )
+        selected["hydro-rust"] = hydro["tools"]["rust"]["version"]
+    if methods is not None:
+        return selected
+
     source = json.loads((root / "projects/scheduler-proof/toolchain.json").read_text())
-    hydro = tomllib.loads(
-        (root / "projects/hydro-verification/.config/mise/config.toml").read_text()
-    )
     tools = tomllib.loads((root / ".config/mise/config.toml").read_text())["tools"]
-    tlc = (root / ".config/mise/tasks/tla/check").read_text()
-    release = ev.single(r"^readonly TLA_TOOLS_VERSION=([0-9.]+)$", tlc)
     return {
-        "lean": ev.TOOLCHAIN.rsplit("@", 1)[1],
-        "tlc": release,
+        **selected,
         "rustc": tools["rust"]["version"],
         "cargo": tools["rust"]["version"],
         "everystate": tools["github:mattzcarey/everystate"]["version"],
-        "hydro-rust": hydro["tools"]["rust"]["version"],
         "proof-rust": source["rust_toolchain"],
         "charon": source["charon_revision"],
     }
