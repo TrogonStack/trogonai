@@ -97,6 +97,14 @@ async fn only_preparing_a_reservation_replaces_its_execution_identity() -> TestR
         .create(reserved.clone())
         .await?
         .ok_or("the record must be created")?;
+    // A preparing write must name the identity of the bootstrap it starts, not drop the reservation's one.
+    let mut identityless = reserved.clone();
+    identityless.phase = CommandPhase::Preparing;
+    identityless.execution_id = None;
+    assert!(matches!(
+        custody.replace(&stored, identityless).await,
+        Err(CommandCustodyError::Immutable)
+    ));
     let mut preparing = reserved;
     preparing.phase = CommandPhase::Preparing;
     preparing.execution_id = Some(Execution::fresh_id());

@@ -125,7 +125,9 @@ impl CommandStore for CommandCustody {
     ) -> Result<Option<StoredCommand>, CommandCustodyError> {
         // The execution identity is fixed once a launch leaves `Reserved`. Only the launcher that moves a reservation
         // to `Preparing` replaces its placeholder identity with the one its bootstrap starts.
-        let prepares = expected.record.phase == CommandPhase::Reserved && next.phase == CommandPhase::Preparing;
+        let prepares = expected.record.phase == CommandPhase::Reserved
+            && next.phase == CommandPhase::Preparing
+            && next.execution_id.is_some();
         if expected.record.owner != next.owner
             || expected.record.launch_key != next.launch_key
             || (!prepares && expected.record.execution_id != next.execution_id)
