@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import dashboard
 import diagnostics
+from repository_project import read, unique
 
 HERE = Path(__file__).resolve().parent
 ADAPTER = HERE / "integrations"
@@ -185,14 +186,43 @@ def shared_account(environ):
     return {name: environ[name] for name in names}
 
 
+class DesignUnavailable(ValueError):
+    """Safe recovery guidance for the operator and repository CLI."""
+
+
+def journal_config(session, project, store):
+    manifest = session / "journal.json"
+    advice = "Restore the original journal, pinned scheduler-journal receipt and matching inputs before resuming."
+    try:
+        if session.is_symlink():
+            raise ValueError
+        try:
+            manifest.lstat()
+        except FileNotFoundError:
+            if any((session / path).exists() for path in ("data", "target", "reviews")):
+                raise ValueError
+            advice = ('Collect current scheduler-journal evidence with '
+                      'mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed')
+            return {"project": project, "design": diagnostics.current_scheduler_design(store, None)}
+        config = json.loads(read(manifest, 16384), object_pairs_hook=unique)
+        if config["project"] != project or not isinstance(config["incarnation"], str) or not config["incarnation"]:
+            raise ValueError
+        diagnostics.current_scheduler_design(store, config)
+        return config
+    except diagnostics.INVALID:
+        raise DesignUnavailable(advice) from None
+
+
 def launch(args):
+    session = args.release_dir
+    config = journal_config(session, args.project, args.evidence)
+    restarting = "incarnation" in config
     shared = args.shared_incarnation
     transport = shared_account(os.environ) if shared else {}
     # Only the trusted journal clients receive the operator connection settings.
     for name in list(os.environ):
         if name.startswith(("NATS_", "SSH_")):
             os.environ.pop(name)
-    session = args.release_dir
     script = [sys.executable, "-B", ADAPTER / "products.py"]
     design = json.loads(run([*script, "design", "--state", session / "products", "--project", args.project,
                              "--atlas", args.atlas, "--model-file", args.model_file, "--bundle",
@@ -201,18 +231,13 @@ def launch(args):
             "The Atlas export does not match the approved issuer")
     manifest = session / "journal.json"
     data = session / "data"
-    if manifest.exists():
-        config = json.loads(manifest.read_bytes())
+    if restarting:
         require(config.get("shared") == shared and (not shared or config["incarnation"] == shared)
                 and config["project"] == args.project and (not shared) == data.is_dir()
                 and (session / "target").is_dir(),
                 "Restore the previous session and original project")
     else:
         require(not data.exists() and not (session / "target").exists(), "Missing original journal pin")
-        receipts = diagnostics.report(args.evidence)["producers"]
-        current = [r["receipt"] for r in receipts if r["producer"] == "scheduler-journal" and r["status"] == "current"]
-        require(len(current) == 1, "Collect the Scheduler journal evidence first")
-        config = {"project": args.project, "design": current[0]}
         if shared:
             config.update(shared=shared, incarnation=shared)
         else:
@@ -233,14 +258,14 @@ def launch(args):
             env.update(transport)
             verify.extend(["--replicas", "3"])
             prior = json.loads(run([*verify, "--incarnation", shared, "inspect"], env=env))
-            require(manifest.exists() or prior["position"] == 0, "Shared release project already exists")
+            require(restarting or prior["position"] == 0, "Shared release project already exists")
         else:
             broker = start(["nats-server", "-js", "-a", "127.0.0.1", "-p", "-1", "-sd", data,
                             "--ports_file_dir", ports])
             env.update(NATS_URL=dashboard.broker_url(broker, Path(ports)), NATS_TLS_DISABLED="true")
-            if not manifest.exists():
+            if not restarting:
                 config.update(json.loads(run([*verify, "init"], env=env)))
-        if not manifest.exists():
+        if not restarting:
             record(manifest, json.dumps(config).encode())
         verify.extend(["--incarnation", config["incarnation"]])
         for role in (() if shared else ROLES):
@@ -300,5 +325,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
+    except DesignUnavailable as error:
+        sys.exit(str(error))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"Release paused ({type(error).__name__}). Preserve this directory for inspection.")

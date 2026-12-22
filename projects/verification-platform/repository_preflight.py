@@ -7,6 +7,7 @@ from pathlib import Path
 
 import diagnostics
 import evidence as ev
+import release
 from repository_inputs import HYDRO, TLC
 
 
@@ -107,7 +108,7 @@ def _header(path, magic, size):
     return False
 
 
-def scheduler_tools(root):
+def scheduler_tools(root, session, project):
     """Inspect the operator's inputs without launching a provider or loading the model."""
 
     def check(name, required, ready, advice):
@@ -174,6 +175,12 @@ def scheduler_tools(root):
         yield check(name, "executable", _executable(target / "debug" / name), prepare)
     for name in components:
         yield check(name, "WebAssembly", _header(target / "components" / name, b"\0asm", 8), prepare)
+    try:
+        release.journal_config(session, project, root / ".trogonai/verification/evidence")
+    except release.DesignUnavailable as error:
+        yield check("scheduler-journal", "current receipt", False, str(error))
+    else:
+        yield check("scheduler-journal", "current receipt", True, "")
 
 
 def _report(tools):
@@ -185,7 +192,7 @@ def inspect(repo, only: str | None = None) -> dict:
     if repo.profile == "scheduler":
         if only is not None:
             raise ValueError("Selecting a check ID requires the checks profile")
-        return _report(list(scheduler_tools(repo.root)))
+        return _report(list(scheduler_tools(repo.root, repo.session, repo.project)))
     methods = {check["method"] for check in repo.checks if only is None or only == check["id"]}
     if not methods or not methods <= {"lean", "tlc", "hydro"}:
         raise ValueError("Select an existing repository check ID")

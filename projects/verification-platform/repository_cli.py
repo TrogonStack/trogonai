@@ -192,8 +192,6 @@ def check_native(profile):
 
 def prepare(repo, args):
     repo.clean()
-    if repo.profile == "scheduler":
-        check_scheduler_inputs()
     reviewer = args.reviewer or "reviewer"
     require(
         re.fullmatch("[a-z0-9_][a-z0-9_-]{0,95}", reviewer)
@@ -302,6 +300,9 @@ def dispatch(args):
         return {"stage": "graph", "commit": repo.commit, "advisory": True, **repo.graph.describe(args.only)}
     if args.action == "preflight":
         return repository_preflight.inspect(Project.load(root, state), args.only)
+    submission = Project.load(root, state) if args.action == "submit" else None
+    if submission and submission.profile == "scheduler":
+        check_scheduler_inputs(submission.session, submission.project)
     private(state)
     if args.action in ("_serve", "_operator"):
         signal.signal(signal.SIGTERM, dashboard.stop)
@@ -314,7 +315,7 @@ def dispatch(args):
         if args.action == "stop":
             service.stop(state)
             return {"stage": "stopped"}
-        repo = Project.load(root, state)
+        repo = submission or Project.load(root, state)
         if args.action in ("impact", "check"):
             require(repo.profile == "checks", "For the Scheduler use verification:prepare-dashboard --signed")
             if args.action == "impact":

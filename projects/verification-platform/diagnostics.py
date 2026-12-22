@@ -345,6 +345,23 @@ def diagnose(store, row, key):
             pass
 
 
+def current_scheduler_design(store, journal):
+    """Only a first submission can select the newest design receipt."""
+    name = ev.owner.JOURNAL
+    if journal is None:
+        latest, truncated = newest(store)
+        if truncated or name not in latest:
+            raise ValueError("missing or incomplete design history")
+        key = latest[name][1]
+    else:
+        key = journal["design"]
+    row = describe(name, ev.programs()[name], catalog.load_catalog(), set())
+    diagnose(store, row, key)
+    if row["status"] != "current":
+        raise ValueError("missing or invalid Scheduler design")
+    return key
+
+
 def report(store, changed=(), preflight=False):
     if len(changed) > 64 or not all(safe_path(value) for value in changed):
         raise ValueError("invalid change selection")
