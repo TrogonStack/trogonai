@@ -50,6 +50,16 @@ impl Proxy {
                 .context("this actual Docker API fault fixture requires a Unix Docker endpoint")?,
         );
         drop(tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(&upstream)).await??);
+        Self::start_with_upstream(owner, control_lease, fault_lease, upstream).await
+    }
+
+    /// Starts the proxy against an explicit upstream socket. The caller owns the upstream's lifecycle.
+    pub async fn start_with_upstream(
+        owner: &str,
+        control_lease: &str,
+        fault_lease: &str,
+        upstream: PathBuf,
+    ) -> anyhow::Result<Self> {
         let directory = tempfile::Builder::new().prefix("docker-fault-").tempdir_in("/tmp")?;
         let socket = directory.path().join("api.sock");
         let listener = UnixListener::bind(&socket)?;
@@ -431,20 +441,42 @@ async fn forward(
             .join("\r\n");
         header.push_str("\r\nConnection: close\r\n\r\n");
     }
-    upstream.write_all(header.as_bytes()).await?;
-    upstream.write_all(&request.body).await?;
+    let write_error = match upstream.write_all(header.as_bytes()).await {
+        Ok(()) => upstream.write_all(&request.body).await.err(),
+        Err(error) => Some(error),
+    };
     if request.upgraded {
+        if let Some(error) = write_error {
+            return Err(error.into());
+        }
         tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await?;
     } else {
         let mut bytes = Vec::new();
-        (&mut upstream)
-            .take((MAX_HTTP_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .await?;
-        ensure!(
-            bytes.len() <= MAX_HTTP_BYTES,
-            "Docker proxy response exceeded its bound"
-        );
+        let mut buffer = [0u8; 8192];
+        let mut read_error = None;
+        loop {
+            match upstream.read(&mut buffer).await {
+                Ok(0) => break,
+                Ok(count) => {
+                    ensure!(
+                        bytes.len() + count <= MAX_HTTP_BYTES,
+                        "Docker proxy response exceeded its bound"
+                    );
+                    bytes.extend_from_slice(&buffer[..count]);
+                }
+                Err(error) => {
+                    read_error = Some(error);
+                    break;
+                }
+            }
+        }
+        let clean_eof = read_error.is_none();
+        if let Some(error) = write_error.or(read_error) {
+            ensure!(
+                complete_response(&bytes, clean_eof),
+                "Docker proxy upstream closed before a complete response: {error}"
+            );
+        }
         observe(
             request,
             &bytes,
@@ -454,6 +486,96 @@ async fn forward(
         downstream.shutdown().await?;
     }
     Ok(())
+}
+
+/// Whether `bytes` holds a complete HTTP/1 response. Used only when a request write or response read failed:
+/// an engine that rejects a route may answer and close before reading the request body, so the reply is still
+/// the engine's answer; anything short of a complete response remains a transport failure.
+fn complete_response(bytes: &[u8], clean_eof: bool) -> bool {
+    let Some(header_end) = bytes
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
+    else {
+        return false;
+    };
+    let Ok(header) = std::str::from_utf8(&bytes[..header_end]) else {
+        return false;
+    };
+    let mut lines = header.lines();
+    let Some(status_line) = lines.next() else {
+        return false;
+    };
+    let mut parts = status_line.split_whitespace();
+    let Some(version) = parts.next() else {
+        return false;
+    };
+    if !version.starts_with("HTTP/1.") {
+        return false;
+    }
+    let Some(status) = parts.next().and_then(|value| value.parse::<u16>().ok()) else {
+        return false;
+    };
+    let mut content_length = None;
+    let mut chunked = false;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("content-length") {
+            let Ok(length) = value.trim().parse::<usize>() else {
+                return false;
+            };
+            if content_length.replace(length).is_some() {
+                return false;
+            }
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding")
+            && value
+                .split(',')
+                .any(|coding| coding.trim().eq_ignore_ascii_case("chunked"))
+        {
+            chunked = true;
+        }
+    }
+    let body = &bytes[header_end..];
+    if chunked {
+        let mut rest = body;
+        loop {
+            let Some(line_end) = rest.windows(2).position(|window| window == b"\r\n") else {
+                return false;
+            };
+            let Ok(line) = std::str::from_utf8(&rest[..line_end]) else {
+                return false;
+            };
+            let Ok(length) = usize::from_str_radix(line.split(';').next().unwrap_or_default().trim(), 16) else {
+                return false;
+            };
+            rest = &rest[line_end + 2..];
+            if length == 0 {
+                loop {
+                    let Some(trailer_end) = rest.windows(2).position(|window| window == b"\r\n") else {
+                        return false;
+                    };
+                    if trailer_end == 0 {
+                        return true;
+                    }
+                    rest = &rest[trailer_end + 2..];
+                }
+            }
+            if length > rest.len().saturating_sub(2) || &rest[length..length + 2] != b"\r\n" {
+                return false;
+            }
+            rest = &rest[length + 2..];
+        }
+    }
+    if (100..200).contains(&status) || matches!(status, 204 | 304) {
+        return true;
+    }
+    match content_length {
+        Some(length) => body.len() == length,
+        None => clean_eof,
+    }
 }
 
 pub struct Worker(Option<Child>);
