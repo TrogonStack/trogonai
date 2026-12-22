@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 
 import { FaultAlert } from '@/components/fault-alert';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 import { useBoardClient } from '../context';
@@ -47,7 +48,17 @@ export function Composer({
         {channelsQuery.isPending ? (
           // The first board channel is the default, so the form waits for the channels instead of
           // starting over when they arrive and dropping what was already typed.
-          <p className="text-muted-foreground text-sm">Loading channels…</p>
+          <p role="status" className="text-muted-foreground text-sm">
+            Loading channels…
+          </p>
+        ) : channelsQuery.isError ? (
+          // Without the board channels the form would offer none and default to an empty channel.
+          <div className="flex flex-col items-start gap-3">
+            <FaultAlert error={channelsQuery.error} title="The board channels could not be loaded" />
+            <Button type="button" variant="outline" size="sm" onClick={() => void channelsQuery.refetch()}>
+              Retry
+            </Button>
+          </div>
         ) : (
           <DraftForm
             boardId={boardId}

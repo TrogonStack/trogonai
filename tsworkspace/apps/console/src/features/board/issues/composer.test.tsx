@@ -53,6 +53,31 @@ describe('Composer', () => {
     expect(dialog.getByLabelText('Title')).toHaveValue('Release');
   });
 
+  it('announces the channel load and shows its failure instead of a form with no channels', async () => {
+    let fail: (reason: Error) => void = () => {};
+    const getBoard = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<board.Board>((_done, reject) => (fail = reject)))
+      .mockImplementationOnce(async () => create(board.BoardSchema, { id: 'brd', name: 'Main', channels: ['eng'] }));
+    renderWithClient(
+      <Composer boardId="brd" steps={workflow().steps} open onOpenChange={() => {}} onCreated={() => {}} />,
+      {
+        getBoard,
+        listTenantIssueDefinitions: vi.fn(async () => create(board.TenantIssueDefinitionsSchema, {})),
+        createIssue: vi.fn(async () => create(board.IssueSchema, {})),
+      },
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByRole('status')).toHaveTextContent('Loading channels…');
+    fail(new Error('board unavailable'));
+    const alert = await dialog.findByRole('alert');
+    expect(alert).toHaveTextContent('The board channels could not be loaded');
+    expect(alert).toHaveTextContent('board unavailable');
+    expect(dialog.queryByLabelText('Title')).toBeNull();
+    await userEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(dialog.getByLabelText('Channel')).toHaveValue('eng'));
+  });
+
   it('reloads shared definitions for the chosen channel', async () => {
     const { listTenantIssueDefinitions } = setup();
     const dialog = within(await screen.findByRole('dialog'));
