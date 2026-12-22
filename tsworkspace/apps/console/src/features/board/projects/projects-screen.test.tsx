@@ -462,12 +462,21 @@ describe('Projects', () => {
     const change = vi.fn(async (request: board.ChangeBoardProjectRequest) => {
       if (!recorded) {
         const value = request.action.value as board.PostProjectHealth;
-        recorded = create(board.ProjectHealthUpdateSchema, { ...value, author: 'owner', createdAtMs: 2n });
+        const { id, health, explanation, occurredOn } = value;
+        recorded = create(board.ProjectHealthUpdateSchema, {
+          id,
+          health,
+          explanation,
+          occurredOn,
+          author: 'owner',
+          createdAtMs: 2n,
+        });
         throw new ConnectError('network down', Code.Unavailable);
       }
       return project({ revision: 5n });
     });
-    const current = () => (recorded ? project({ revision: 4n, healthUpdates: [recorded], latestHealthUpdateId: recorded.id }) : project());
+    const current = () =>
+      recorded ? project({ revision: 4n, healthUpdates: [recorded], latestHealthUpdateId: recorded.id }) : project();
     const client = fakes([project()], {
       changeBoardProject: change,
       listBoardProjects: vi.fn(async () => create(board.BoardProjectsSchema, { projects: [current()] })),
