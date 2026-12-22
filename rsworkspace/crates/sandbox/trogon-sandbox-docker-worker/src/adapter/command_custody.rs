@@ -111,8 +111,10 @@ pub(super) struct Record {
     pub phase: Phase,
     pub cancel_requested: bool,
     /// The launch actually started and was settled after its supervisor was destroyed, so its canceled reply
-    /// keeps the exact execution identity it started with even though its native binding is gone.
-    #[serde(default)]
+    /// keeps the exact execution identity it started with even though its native binding is gone. Only a
+    /// destroyed settlement writes the field: every other record stays byte-identical to the format an
+    /// older worker reads, so an ordinary reservation or cancellation intent never blocks a rollback.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub destroyed: bool,
 }
 
