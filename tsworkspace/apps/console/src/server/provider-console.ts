@@ -1,9 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
+import type { Duplex } from 'node:stream';
 
 import { isDashboardPath } from '../lib/dashboard-path.ts';
 import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
+import { boardTerminalPath } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
 import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
@@ -237,7 +239,13 @@ type Backend =
       board?: ReturnType<typeof boardGateway>;
     };
 
-export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
+export type UpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+
+// The listener also carries `upgrade`, which the server entry attaches to the HTTPS server's `upgrade` event.
+// It claims only the Board terminal WebSocket and refuses every other upgrade.
+export function providerConsole(
+  options: { dist: string; origin: string } & Backend,
+): RequestListener & { upgrade: UpgradeHandler } {
   const { origin, dist } = options;
   const url = new URL(origin);
   const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
@@ -279,7 +287,7 @@ export function providerConsole(options: { dist: string; origin: string } & Back
         credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
         sameOrigin: consolePageRequest(origin),
       });
-  return async (req, res) => {
+  const listener: RequestListener = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -373,4 +381,31 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };
+  const upgrade: UpgradeHandler = (req, socket, head) => {
+    const refuse = (status: string) => {
+      socket.once('error', () => socket.destroy());
+      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
+    if (
+      (req.socket.remoteAddress !== '127.0.0.1' &&
+        !(local && options.gateway && req.socket.remoteAddress === options.gateway)) ||
+      req.headersDistinct.host?.length !== 1 ||
+      req.headers.host !== url.host
+    ) {
+      return refuse('403 Forbidden');
+    }
+    if (!board || req.url !== boardTerminalPath) return refuse('404 Not Found');
+    if (!local) return void board.upgrade(req, socket, head);
+    // The local Board token belongs to the server, so only a signed-in Console session may open a terminal.
+    socket.once('error', () => socket.destroy());
+    void session(req).then(
+      ({ status }) => {
+        if (socket.destroyed) return;
+        if (status !== 204) return refuse(status === 503 ? '503 Service Unavailable' : '401 Unauthorized');
+        board.upgrade(req, socket, head);
+      },
+      () => refuse('503 Service Unavailable'),
+    );
+  };
+  return Object.assign(listener, { upgrade });
 }

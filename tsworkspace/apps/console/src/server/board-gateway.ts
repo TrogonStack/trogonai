@@ -1,6 +1,8 @@
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import type { Duplex } from 'node:stream';
 
+import { boardTerminalPath, forwardTerminalUpgrade } from './board-terminal.ts';
 import { RelayStartupError } from './provider-relay.ts';
 
 export const boardServiceName = 'trogonai.board.v1alpha1.BoardService';
@@ -267,8 +269,27 @@ export function boardGateway(options: BoardGatewayOptions) {
     req.pipe(call);
   }
 
+  // The browser cannot set headers on a WebSocket, so the credential comes from the same single validated
+  // bearer (trusted-proxy) or the server-held token (local development) as the HTTP calls.
+  function terminalAuthorization(req: IncomingMessage): string | undefined {
+    if (credentials !== 'trusted-proxy') return devToken === undefined ? undefined : `Bearer ${devToken}`;
+    const authorization = req.headersDistinct.authorization;
+    return authorization?.length === 1 && bearer.test(authorization[0]) ? authorization[0] : undefined;
+  }
+
   return {
     status,
+    // Forwards only the terminal WebSocket upgrade. Returns false for any other path so the caller keeps
+    // its own upgrade handling, for example the Vite reload socket.
+    upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+      if (req.url !== boardTerminalPath) return false;
+      if (state !== 'ready' || !upstream) {
+        socket.once('error', () => socket.destroy());
+        socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        return true;
+      }
+      return forwardTerminalUpgrade({ upstream, authorization: terminalAuthorization, sameOrigin }, req, socket, head);
+    },
     // Returns false for any request that is not a Board path so the caller can keep its own routing.
     handle(req: IncomingMessage, res: ServerResponse): boolean {
       const target = req.url ?? '';
