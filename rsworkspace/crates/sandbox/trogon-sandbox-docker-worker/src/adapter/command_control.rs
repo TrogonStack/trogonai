@@ -253,6 +253,15 @@ impl DockerWorkerProvider {
             }
             SignalOutcome::Gone(exit_code) => {
                 Self::record_confirmed_exit(&self.executions, execution_id, exit_code).await;
+                // The exec ended, but a family that overflowed the tracking bound may have an
+                // untracked survivor: an empty tracked family certifies nothing, so completion is
+                // not confirmed while the overflow stands.
+                if self.family_overflowed(execution_id).await {
+                    return KillCommandResponse::Denied(LeaseError::Backend {
+                        message: "the command's family exceeded the tracking bound; an untracked process may remain"
+                            .into(),
+                    });
+                }
                 KillCommandResponse::AlreadyCompleted
             }
             SignalOutcome::Uncertain(message) => {
