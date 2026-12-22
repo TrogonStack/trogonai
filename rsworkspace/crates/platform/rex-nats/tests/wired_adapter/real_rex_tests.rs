@@ -171,7 +171,7 @@ async fn verify_creates(client: &async_nats::Client, session: &str) -> Vec<Strin
 }
 
 #[tokio::test]
-#[ignore = "requires REX_TEST_BIN pointing to a local Rex API revision 31 binary"]
+#[ignore = "requires a Rex API revision 31 binary; run with `mise run rex:recovery-test`"]
 async fn isolated_rex_replays_keyed_creates_and_recovers_after_restart() {
     let broker = startup_server().await;
     let rex = IsolatedRex::new();
