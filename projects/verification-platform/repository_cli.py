@@ -17,6 +17,7 @@ import repository_explain
 import repository_impact
 import repository_preflight
 import repository_receipt
+import repository_recheck
 import repository_reproduce
 import repository_service as service
 from release import ROLES as SCHEDULER_ROLES
@@ -104,6 +105,9 @@ def parse():
     submit.add_argument("--port", type=int, help="Loopback dashboard port (default 9152)")
     command("status", "Read the current journal position and pending decision")
     command("review", "Write the exact pending decision to stdout")
+    recheck = command("recheck", "Reproduce a verifier's support request from this clean Git checkout")
+    recheck.add_argument("request", type=Path, help="Unmodified file from verify review")
+    recheck.add_argument("--digest", required=True, help="Full request SHA-256 from the operator's status")
     approve = command("approve", "Approve one inspected request by its full SHA-256")
     approve.add_argument("digest")
     approve.add_argument(
@@ -123,7 +127,7 @@ def parse():
             internal = command(action, "Internal service process")
             internal.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
-    for field in ("repo", "trust", "signature", "merged", "output", "receipt"):
+    for field in ("repo", "trust", "signature", "merged", "output", "receipt", "request"):
         if value := getattr(args, field, None):
             setattr(args, field, (args.cwd / value).absolute())
     if args.action == "check" and args.markdown and (args.only is not None or args.affected_since is not None):
@@ -321,6 +325,8 @@ def dispatch(args):
             service.stop(state)
             return {"stage": "stopped"}
         repo = submission or Project.load(root, state)
+        if args.action == "recheck":
+            return repository_recheck.recheck(repo, args.request, args.digest)
         if args.action in ("impact", "check"):
             require(repo.profile == "checks", "For the Scheduler use verification:prepare-dashboard --signed")
             if args.action == "impact":
@@ -448,7 +454,9 @@ def show(result, machine):
     if isinstance(result.get("checks"), list):
         for item in result["checks"]:
             print("Passed", item["id"], item["method"], item["digest"])
-    if result.get("request_digest"):
+    if result.get("stage") == "reproduced":
+        print("Reproduced report", result["report_digest"])
+    elif result.get("request_digest"):
         print("Inspect with trogon verify review before approving the full request digest")
     elif result.get("stage") == "build":
         print("The enrolled builder can now run trogon verify build")

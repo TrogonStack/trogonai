@@ -32,13 +32,19 @@ class Checkout(unittest.TestCase):
         }
         if role:
             env["SSH_AUTH_SOCK"] = self.agents[role]
+        timeout = 240
+        if args[0] == CLI:
+            if "submit" in args or "recheck" in args:
+                timeout = self.submit_timeout
+            elif "build" in args:
+                timeout = 3300
         p = subprocess.run(
             args,
             cwd=self.repo,
             env=env,
             capture_output=True,
             check=False,
-            timeout={"build": 3300, "submit": self.submit_timeout}.get(args[2], 240) if args[0] == CLI else 240,
+            timeout=timeout,
         )
         if fail:
             self.assertNotEqual(p.returncode, 0)
@@ -94,6 +100,28 @@ class Checkout(unittest.TestCase):
         self.repo = self.home / "checkout"
         self.enroll("reviewer", "verifier")
 
+    def independent_recheck(self, state, request, claim):
+        clone = self.home / "independent"
+        if not clone.exists():
+            self.cmd(["git", "clone", "-q", "--no-local", self.repo, clone])
+        path = self.home / "request.json"
+        path.write_bytes(request)
+        command = [CLI, "verify", "--repo", clone, "recheck", path, "--digest"]
+        self.assertIn(b"digest", self.cmd([*command, "0" * 64], fail=True))
+        result = json.loads(self.cmd([*command, state["request_digest"], "--json"]))
+        self.assertEqual(result["stage"], "reproduced")
+        self.assertEqual(result["commit"], state["commit"])
+        self.assertEqual(result["claim"], claim)
+        self.assertEqual(result["request_digest"], state["request_digest"])
+        private = Path(".git/trogon-verification") / state["commit"]
+        report = (self.repo / private / "submission/report.json").read_bytes()
+        self.assertEqual(result["report_digest"], digest(report))
+        self.assertEqual(result["checks"], json.loads(report)["checks"])
+        self.assertFalse((clone / private).exists())
+        self.assertFalse((clone / ".git/trogon-verification/checks").exists())
+        self.assertEqual(self.invoke("status"), state)
+        self.assertEqual(path.read_bytes(), request)
+
 
 @unittest.skipUnless(os.environ.get("VERIFY_REPOSITORY") == "1", "requires the native service, Lean and NATS")
 class RepositoryTest(Checkout):
@@ -129,6 +157,16 @@ class RepositoryTest(Checkout):
             request = self.cmd([CLI, "verify", "review"])
             self.assertEqual(digest(request), state["request_digest"])
             if stage == "support":
+                self.independent_recheck(state, request, "removal")
+                changed = json.loads(request)
+                support = changed["command"]["action"]["proof"]["action"]["record_support"]
+                support["controls"] = []
+                path = self.home / "changed.json"
+                path.write_bytes(json.dumps(changed, indent=2).encode())
+                self.assertIn(
+                    b"Fresh evidence",
+                    self.invoke("recheck", path, "--digest", digest(path.read_bytes()), fail=True),
+                )
                 self.invoke("approve", first, role="reviewer", fail=True)
                 self.invoke("stop")
                 self.assertEqual(self.invoke("submit", *options), state)
@@ -242,6 +280,8 @@ class MixedRepositoryTest(Checkout):
                 request = self.cmd([CLI, "verify", "review"])
                 self.assertEqual(digest(request), state["request_digest"])
                 self.assertEqual(json.loads(request)["head"], state["head"])
+                if stage == "support" and claim == "scheduler-interleavings":
+                    self.independent_recheck(state, request, claim)
                 state = self.invoke("approve", state["request_digest"], role=role)
             rows = self.view()["proof"]["claims"]
             self.assertEqual({name for name, row in rows.items() if row["reusable"]}, set(claims[: index + 1]))
