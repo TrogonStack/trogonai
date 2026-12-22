@@ -149,6 +149,12 @@ pub(crate) fn retire_family(signal: i32, marker: &str, tokens: &[String]) -> i32
         known.insert(parsed);
     }
     let self_pid = unsafe { libc::getpid() } as u32;
+    // The census certifies absence from /proc alone, so it proves /proc is readable at all by reading its
+    // own stat first: an unreadable or missing procfs certifies nothing, and the census reports itself
+    // unconfirmed instead of converging over an empty view.
+    if read_stat(self_pid).is_err() {
+        return finish(3, &[]);
+    }
     let mut failed = false;
     let mut stopped: Vec<Token> = Vec::new();
 
