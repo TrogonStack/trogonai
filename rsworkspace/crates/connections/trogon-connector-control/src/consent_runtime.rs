@@ -11,6 +11,7 @@
 mod constants;
 use async_nats::jetstream::{self, kv, stream};
 use async_trait::async_trait;
+use std::sync::Arc;
 use trogon_decider_nats::{
     EnsureBucketError, EnsureStreamError, ProtectedHistoryError, SubjectScope, SubjectScopeError, ensure_bucket,
     ensure_stream, require_protected_history,
@@ -255,6 +256,24 @@ impl ConsentRuntime {
         V: CallbackStateVerifier + Clone + Send + Sync + 'static,
         R: XkeyRegistration + Send + Sync + 'static,
     {
+        self.callback_ingress_with_continuation(metadata, state, bindings, sealer, exchange, None)
+    }
+
+    /// Builds callback ingress and optionally continues setup after the callback
+    /// claim and credential stage have been durably recorded.
+    pub fn callback_ingress_with_continuation<V, R>(
+        &self,
+        metadata: PinnedAuthorizationMetadata,
+        state: &SharedStateAuthority<V>,
+        bindings: HmacCallbackBindings,
+        sealer: XkeyCallbackSealer<R>,
+        exchange: NatsAuthorizationCodeExchanger,
+        continuation: Option<Arc<dyn crate::authorization_attempts::callback_gateway::StagedCallbackContinuation>>,
+    ) -> Result<CallbackIngress<SingleTenantStateAuthority<V>, KvAttemptProjectDirectory>, ConsentRuntimeError>
+    where
+        V: CallbackStateVerifier + Clone + Send + Sync + 'static,
+        R: XkeyRegistration + Send + Sync + 'static,
+    {
         let routing = self
             .callback_routing
             .as_ref()
@@ -270,6 +289,9 @@ impl ConsentRuntime {
             sealer,
             GuardedAuthorizationCodeExchanger::new(self.attempts.clone(), self.parent.clone(), exchange),
         ))?;
+        if let Some(continuation) = continuation {
+            services = services.with_continuation(&self.parent, continuation)?;
+        }
         Ok(CallbackIngress::new(
             state.tenant_verifier(routing.tenant_account_id.clone()),
             routing.directory.clone(),
