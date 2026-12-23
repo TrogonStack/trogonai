@@ -1141,6 +1141,9 @@ pub fn handle_task_fulfill(
     now: i64,
 ) -> Vec<u8> {
     let task = match state.tasks.get(&data.id) {
+        None if state.receipts.contains_key(&data.id) => {
+            return crate::protocol::response("task.fulfill", &head.corr_id, 409, "conflict")
+        }
         None => return crate::protocol::response("task.fulfill", &head.corr_id, 404, "not found"),
         Some(t) => t.clone(),
     };

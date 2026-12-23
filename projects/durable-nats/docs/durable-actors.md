@@ -260,7 +260,7 @@ Preserve number representations across SDKs, since `1` and `1.0` can differ.
 Use JSON null for an empty input or result. Protected codecs are unsupported.
 
 The engine retains records, including inputs, progress and terminal results,
-without an expiry or pruning API. Budget for [origin payload limits](payload-limits.md).
+without an expiry or pruning API. [Settled run retention](settled-run-retention.md) does not cover them. Budget for [origin payload limits](payload-limits.md).
 Restrict both transports to trusted clients. A caller with origin access can
 also claim or cancel work. Run the [mixed-SDK crash tests](../conformance/interop.md#durable-actors)
 to exercise the [engine implementation](../src/invocations.rs).

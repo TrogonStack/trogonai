@@ -17,6 +17,45 @@ pub mod wasm_capture;
 
 use clap::{Parser, Subcommand};
 
+/// Retention of settled runs, shared by every subcommand that serves requests.
+#[derive(clap::Args, Debug, Clone)]
+pub struct RetentionArgs {
+    /// How long a settled root run stays in origin state before it is evicted
+    /// (0s keeps settled runs forever)
+    #[arg(long, default_value = "5m")]
+    pub settled_run_retention: String,
+
+    /// How long an evicted run's receipt keeps answering repeated requests
+    /// (0s keeps receipts until the count limit drops them)
+    #[arg(long, default_value = "24h")]
+    pub receipt_ttl: String,
+
+    /// Most receipts one origin keeps
+    #[arg(long, default_value_t = durable_nats::retention::DEFAULT_MAX_RECEIPTS)]
+    pub max_receipts: usize,
+}
+
+impl RetentionArgs {
+    pub fn install(&self) -> anyhow::Result<()> {
+        let millis = |flag: &str, value: &str| -> anyhow::Result<i64> {
+            let parsed =
+                humantime::parse_duration(value).map_err(|e| anyhow::anyhow!("--{flag}: {e}"))?;
+            i64::try_from(parsed.as_millis()).map_err(|_| anyhow::anyhow!("--{flag}: too large"))
+        };
+        let installed =
+            durable_nats::retention::configure(durable_nats::retention::RetentionPolicy {
+                window_ms: millis("settled-run-retention", &self.settled_run_retention)?,
+                receipt_ttl_ms: millis("receipt-ttl", &self.receipt_ttl)?,
+                max_receipts: self.max_receipts,
+                ..Default::default()
+            });
+        if !installed {
+            anyhow::bail!("the settled run retention policy was already installed");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "durable-nats", about = "durable-nats server on NATS")]
 struct Cli {

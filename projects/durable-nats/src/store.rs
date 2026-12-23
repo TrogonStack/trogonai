@@ -722,6 +722,9 @@ pub struct OriginState {
     pub promises: HashMap<String, StoredPromise>,
     #[serde(default)]
     pub tasks: HashMap<String, StoredTask>,
+    /// Compact outcomes of settled root runs evicted by retention.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub receipts: HashMap<String, crate::retention::SettledReceipt>,
     /// Last settlement sequence assigned in this origin. Zero means no
     /// settlement has been numbered yet, and is not stored, so a record
     /// written before this field existed does not grow when it is saved again.
@@ -795,6 +798,7 @@ impl OriginState {
             timeout_namespace: crate::timer_migration::TimeoutNamespace::Scoped,
             promises: HashMap::new(),
             tasks: HashMap::new(),
+            receipts: HashMap::new(),
             last_settlement_seq: 0,
             task_acquired_at: HashMap::new(),
             schedules: HashMap::new(),

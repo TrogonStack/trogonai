@@ -19,6 +19,7 @@ pub mod pipeline;
 pub mod promises;
 pub mod protocol;
 pub mod recovery;
+pub mod retention;
 pub mod schedules;
 pub mod server;
 pub mod signals;

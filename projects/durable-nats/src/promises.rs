@@ -321,7 +321,10 @@ pub(crate) fn get_with_journal(
     limit: u32,
 ) -> Vec<u8> {
     let Some(first) = state.promises.get(&data.id) else {
-        return crate::protocol::response("promise.get", &head.corr_id, 404, "not found");
+        return crate::retention::receipt_response(state, "promise.get", &head.corr_id, &data.id)
+            .unwrap_or_else(|| {
+                crate::protocol::response("promise.get", &head.corr_id, 404, "not found")
+            });
     };
     let mut body = serde_json::json!({"promise": first.to_promise()});
     let ordinary = crate::protocol::response("promise.get", &head.corr_id, 200, &body);
@@ -670,6 +673,20 @@ pub fn handle_promise_create(
         return crate::protocol::response("promise.create", &head.corr_id, 400, "bad request");
     }
     if !state.promises.contains_key(&data.id) {
+        if let Some(resp) =
+            crate::retention::receipt_response(state, "promise.create", &head.corr_id, &data.id)
+        {
+            return resp;
+        }
+        if let Some(resp) = crate::retention::evicted_owner_response(
+            state,
+            "promise.create",
+            &head.corr_id,
+            &data.id,
+            &data.tags,
+        ) {
+            return resp;
+        }
         if let Some(parent) = crate::cancellation::canceled_parent(state, &data.id, &data.tags) {
             return crate::cancellation::parent_canceled_response(
                 "promise.create",
@@ -722,6 +739,11 @@ pub fn handle_promise_settle(
 ) -> Vec<u8> {
     let (status, promise_id) = apply_promise_settle(state, data, now);
     if status == 404 {
+        if let Some(resp) =
+            crate::retention::receipt_response(state, "promise.settle", &head.corr_id, &data.id)
+        {
+            return resp;
+        }
         return crate::protocol::response("promise.settle", &head.corr_id, 404, "not found");
     }
     if status == 409 {

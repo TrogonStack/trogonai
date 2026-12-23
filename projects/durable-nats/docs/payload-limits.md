@@ -232,6 +232,12 @@ The HTTP 4 MiB body limit is independent of the broker setting and is not
 currently an engine CLI option. Changing `max_payload` does not change it. It
 also does not help a value that the lower state budget rejects.
 
+## Settled runs and the state budget
+
+Settled runs count against the state budget until they are evicted. See
+[settled run retention](settled-run-retention.md) for the window, the receipts
+that replace evicted runs, and the options that control both.
+
 ## What to do with a larger value today
 
 Use an external object store, database, or application-owned blob store and

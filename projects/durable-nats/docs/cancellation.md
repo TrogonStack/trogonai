@@ -245,6 +245,11 @@ receipt expiry and no separate cleanup pass. Origin removal and deployment
 KV retention remain the outer boundary, exactly as for promises and tasks.
 Unresolved effect evidence is never silently discarded.
 
+[Settled run retention](settled-run-retention.md) leaves a run alone when any
+promise in its family has a cancellation or compensation record. Those runs
+stay in origin state with their records, and the retention window never evicts
+them.
+
 ## Authority
 
 Every request goes to one broker subject, `workflow.requests.<origin>`, and
