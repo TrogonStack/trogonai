@@ -138,7 +138,7 @@ The tenant comes from `--tenant`. A request may still carry `tenant` when it equ
 
 | Omitted | Default |
 | --- | --- |
-| `provider_pref` | every provider with a live worker, in the broker's listing order (the call fails when none is live) |
+| `provider_pref` | every provider with a live worker, in the broker's listing order (the call fails when none is live). Without an enforced worker registry, the broker passes over listed providers whose live workers are known unable to run the lease (lifetime, capacity, inferred requirements) and falls back to the first listed only when none fits; an enforced registry tries providers with a likely worker first. Name a provider when the image needs a particular one |
 | `ttl_seconds` | 600 |
 | `cpu_seconds` | 300 |
 | `memory_mib` | 512 |
