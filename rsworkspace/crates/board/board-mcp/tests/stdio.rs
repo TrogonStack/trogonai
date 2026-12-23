@@ -357,7 +357,10 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
             }),
         )
         .await?;
-    assert_eq!(updated["structuredContent"]["tenantFieldNames"][ESTIMATE_ID], "Estimate");
+    assert_eq!(
+        updated["structuredContent"]["tenantFieldNames"][ESTIMATE_ID],
+        "Estimate"
+    );
     let schema = authorized
         .request(
             30,
