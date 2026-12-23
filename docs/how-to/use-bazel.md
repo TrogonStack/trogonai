@@ -85,8 +85,8 @@ each tool pinned there from mise's installs into its own Bazel repository, fetch
 only when a target uses it, and provides Go and Rust as native toolchains. Their compiler, standard-library, and
 executable files become hashed build inputs, so cached results follow the
 installed versions rather than an arbitrary `buf` or `go` on `PATH`. Missing tools
-fail with an installation hint. The Rust toolchain supports macOS ARM64 and Linux
-x86-64 execution hosts.
+fail with an installation hint. The Rust toolchain supports macOS ARM64, Linux
+ARM64, and Linux x86-64 execution hosts.
 
 Only rule sets remain Bazel dependencies. Buf compiles the scheduler schema into
 its descriptor set and runs the WIT plugin, so Bazel builds no protobuf compiler.
