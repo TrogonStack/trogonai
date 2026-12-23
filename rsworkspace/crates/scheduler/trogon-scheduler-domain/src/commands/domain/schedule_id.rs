@@ -1,17 +1,20 @@
 use trogon_object_id::{ObjectId, ParseError};
 use uuid::Uuid;
 
-/// A schedule's object id, written `schedule_<uuid>`.
+/// A schedule's object id, written `sch_<uuid>`.
+///
+/// Prefixes are scoped to a bounded context. Board schedules are also `sch_`, but
+/// followed by a ULID, so neither context accepts the other's ids.
 ///
 /// `FromStr` accepts only that form. [`ScheduleId::parse`] also accepts a bare
 /// UUID, the form recorded before schedule ids carried their resource type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, ObjectId)]
-#[object_id(prefix = "schedule")]
+#[object_id(prefix = "sch")]
 #[repr(transparent)]
 pub struct ScheduleId(Uuid);
 
 #[derive(Debug, thiserror::Error)]
-#[error("schedule id '{raw}' is invalid: must be 'schedule_<uuid>' or a UUID")]
+#[error("schedule id '{raw}' is invalid: must be 'sch_<uuid>' or a UUID")]
 pub struct ScheduleIdError {
     raw: String,
     #[source]

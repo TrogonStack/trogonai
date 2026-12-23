@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule_occurrence_scheduled.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule_occurrence_scheduled: GenFile = /*@__PURE__*/
-  fileDesc("CkN0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX29jY3VycmVuY2Vfc2NoZWR1bGVkLnByb3RvEh90cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxItkBChtTY2hlZHVsZU9jY3VycmVuY2VTY2hlZHVsZWQSKgoLc2NoZWR1bGVfaWQYASABKAlCFaoBAggDukgNcgs6CXNjaGVkdWxlXxIbChNvY2N1cnJlbmNlX3NlcXVlbmNlGAIgASgEEjgKDW9jY3VycmVuY2VfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxI3CgxzY2hlZHVsZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIA2IIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_google_protobuf_timestamp]);
+  fileDesc("CkN0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX29jY3VycmVuY2Vfc2NoZWR1bGVkLnByb3RvEh90cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxItQBChtTY2hlZHVsZU9jY3VycmVuY2VTY2hlZHVsZWQSJQoLc2NoZWR1bGVfaWQYASABKAlCEKoBAggDukgIcgY6BHNjaF8SGwoTb2NjdXJyZW5jZV9zZXF1ZW5jZRgCIAEoBBI4Cg1vY2N1cnJlbmNlX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIFqgECCAMSNwoMc2NoZWR1bGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIFqgECCANiCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_google_protobuf_timestamp]);
 
 /**
  * ScheduleOccurrenceScheduled records the next occurrence the schedule aggregate planned for execution.
@@ -25,7 +25,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_occurrence_scheduled:
  */
 export type ScheduleOccurrenceScheduled = Message<"trogonai.scheduler.schedules.v1.ScheduleOccurrenceScheduled"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+   * Object id of the schedule, `sch_<uuid>`. Older events hold the bare
    * UUID, so do not reject a stored event for breaking this rule.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

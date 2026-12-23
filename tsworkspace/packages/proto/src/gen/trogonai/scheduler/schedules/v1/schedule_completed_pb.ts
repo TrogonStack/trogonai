@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule_completed.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule_completed: GenFile = /*@__PURE__*/
-  fileDesc("Cjh0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX2NvbXBsZXRlZC5wcm90bxIfdHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MSJhChFTY2hlZHVsZUNvbXBsZXRlZBIqCgtzY2hlZHVsZV9pZBgBIAEoCUIVqgECCAO6SA1yCzoJc2NoZWR1bGVfEiAKGGxhc3Rfb2NjdXJyZW5jZV9zZXF1ZW5jZRgCIAEoBGIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate]);
+  fileDesc("Cjh0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX2NvbXBsZXRlZC5wcm90bxIfdHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MSJcChFTY2hlZHVsZUNvbXBsZXRlZBIlCgtzY2hlZHVsZV9pZBgBIAEoCUIQqgECCAO6SAhyBjoEc2NoXxIgChhsYXN0X29jY3VycmVuY2Vfc2VxdWVuY2UYAiABKARiCGVkaXRpb25zcOkH", [file_buf_validate_validate]);
 
 /**
  * ScheduleCompleted records that a schedule exhausted its recurrence and will not plan further occurrences.
@@ -20,7 +20,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_completed: GenFile = 
  */
 export type ScheduleCompleted = Message<"trogonai.scheduler.schedules.v1.ScheduleCompleted"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+   * Object id of the schedule, `sch_<uuid>`. Older events hold the bare
    * UUID, so do not reject a stored event for breaking this rule.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

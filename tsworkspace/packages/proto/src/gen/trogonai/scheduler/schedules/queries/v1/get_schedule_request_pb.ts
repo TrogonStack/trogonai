@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/queries/v1/get_schedule_request.proto.
  */
 export const file_trogonai_scheduler_schedules_queries_v1_get_schedule_request: GenFile = /*@__PURE__*/
-  fileDesc("CkJ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvZ2V0X3NjaGVkdWxlX3JlcXVlc3QucHJvdG8SJ3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMucXVlcmllcy52MSJAChJHZXRTY2hlZHVsZVJlcXVlc3QSKgoLc2NoZWR1bGVfaWQYASABKAlCFaoBAggDukgNcgs6CXNjaGVkdWxlX2IIZWRpdGlvbnNw6Qc", [file_buf_validate_validate]);
+  fileDesc("CkJ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvZ2V0X3NjaGVkdWxlX3JlcXVlc3QucHJvdG8SJ3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMucXVlcmllcy52MSI7ChJHZXRTY2hlZHVsZVJlcXVlc3QSJQoLc2NoZWR1bGVfaWQYASABKAlCEKoBAggDukgIcgY6BHNjaF9iCGVkaXRpb25zcOkH", [file_buf_validate_validate]);
 
 /**
  * Lookup within the caller's schedule namespace.
@@ -20,7 +20,7 @@ export const file_trogonai_scheduler_schedules_queries_v1_get_schedule_request: 
  */
 export type GetScheduleRequest = Message<"trogonai.scheduler.schedules.queries.v1.GetScheduleRequest"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. The scheduler still accepts the
+   * Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
    * bare UUID from older callers.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

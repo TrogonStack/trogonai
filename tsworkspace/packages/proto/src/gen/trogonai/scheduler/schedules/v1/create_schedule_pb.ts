@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/create_schedule.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_create_schedule: GenFile = /*@__PURE__*/
-  fileDesc("CjV0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL2NyZWF0ZV9zY2hlZHVsZS5wcm90bxIfdHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MSLOAgoOQ3JlYXRlU2NoZWR1bGUSKgoLc2NoZWR1bGVfaWQYASABKAlCFaoBAggDukgNcgs6CXNjaGVkdWxlXxJGCgZzdGF0dXMYAiABKAsyLy50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlU3RhdHVzQgWqAQIIAxJCCghzY2hlZHVsZRgDIAEoCzIpLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGVCBaoBAggDEkIKCGRlbGl2ZXJ5GAQgASgLMikudHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5EZWxpdmVyeUIFqgECCAMSQAoHbWVzc2FnZRgFIAEoCzIoLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuTWVzc2FnZUIFqgECCANiCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_trogonai_scheduler_schedules_v1_delivery, file_trogonai_scheduler_schedules_v1_message, file_trogonai_scheduler_schedules_v1_schedule, file_trogonai_scheduler_schedules_v1_schedule_status]);
+  fileDesc("CjV0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL2NyZWF0ZV9zY2hlZHVsZS5wcm90bxIfdHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MSLJAgoOQ3JlYXRlU2NoZWR1bGUSJQoLc2NoZWR1bGVfaWQYASABKAlCEKoBAggDukgIcgY6BHNjaF8SRgoGc3RhdHVzGAIgASgLMi8udHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5TY2hlZHVsZVN0YXR1c0IFqgECCAMSQgoIc2NoZWR1bGUYAyABKAsyKS50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlQgWqAQIIAxJCCghkZWxpdmVyeRgEIAEoCzIpLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuRGVsaXZlcnlCBaoBAggDEkAKB21lc3NhZ2UYBSABKAsyKC50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLk1lc3NhZ2VCBaoBAggDYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_scheduler_schedules_v1_delivery, file_trogonai_scheduler_schedules_v1_message, file_trogonai_scheduler_schedules_v1_schedule, file_trogonai_scheduler_schedules_v1_schedule_status]);
 
 /**
  * Wire command to create a schedule stream.
@@ -28,7 +28,7 @@ export const file_trogonai_scheduler_schedules_v1_create_schedule: GenFile = /*@
  */
 export type CreateSchedule = Message<"trogonai.scheduler.schedules.v1.CreateSchedule"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. The scheduler still accepts the
+   * Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
    * bare UUID from older callers.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

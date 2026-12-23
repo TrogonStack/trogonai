@@ -348,7 +348,7 @@ export function ScheduleForm({
           {text(
             'scheduleId',
             'Schedule id',
-            'Generated for you. A replacement needs schedule_ followed by a lowercase UUID.',
+            'Generated for you. A replacement needs sch_ followed by a lowercase UUID.',
           )}
           <form.Field name="status">
             {(field) => (

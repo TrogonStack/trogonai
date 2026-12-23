@@ -77,7 +77,7 @@ async fn upsert_purges_then_publishes_with_msg_id_scheduler_and_trace_headers() 
     assert_eq!(message.headers.get("traceparent").unwrap().as_str(), "00-trace-span-01");
     assert_eq!(
         message.headers.get("Trogon-Schedule-Id").unwrap().as_str(),
-        "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01"
+        "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01"
     );
     assert_eq!(message.payload.as_ref(), request.payload());
 }

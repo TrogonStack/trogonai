@@ -39,10 +39,10 @@ export interface ScheduleDraft {
   headers: { name: string; value: string }[];
 }
 
-const scheduleIdPattern = /^schedule_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const scheduleIdPattern = /^sch_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export const emptyScheduleDraft = (): ScheduleDraft => ({
-  scheduleId: `schedule_${crypto.randomUUID()}`,
+  scheduleId: `sch_${crypto.randomUUID()}`,
   kind: 'every',
   status: 'scheduled',
   at: '',
@@ -102,7 +102,7 @@ export function dateLines(value: string): string[] {
 
 export const scheduleDraftSchema = z
   .object({
-    scheduleId: z.string().regex(scheduleIdPattern, 'Use schedule_ followed by a lowercase UUID.'),
+    scheduleId: z.string().regex(scheduleIdPattern, 'Use sch_ followed by a lowercase UUID.'),
     kind: z.enum(['at', 'every', 'cron', 'rrule']),
     status: z.enum(['scheduled', 'paused']),
     at: z.string(),

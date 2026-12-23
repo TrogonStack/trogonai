@@ -86,7 +86,7 @@ impl LiveRequest {
     fn source_subject(&self) -> Result<String> {
         let id = self
             .schedule_id
-            .strip_prefix("schedule_")
+            .strip_prefix("sch_")
             .and_then(|id| {
                 Uuid::try_parse(id)
                     .ok()

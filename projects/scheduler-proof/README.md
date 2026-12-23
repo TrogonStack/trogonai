@@ -3,8 +3,8 @@
 A removed schedule must reject resume after any finite sequence of later
 events on the same ordered stream. A paused, incomplete schedule must still
 emit one `trogonai.scheduler.schedules.v1.ScheduleResumed` event. For a
-45-byte rendered schedule ID (`schedule_<uuid>`), its protobuf payload must be
-`0a 2d` followed by the exact ID bytes.
+40-byte rendered schedule ID (`sch_<uuid>`), its protobuf payload must be
+`0a 28` followed by the exact ID bytes.
 
 ## Run the checks
 
@@ -64,7 +64,7 @@ backend cannot currently translate the original fold.
 The input must be one ordered stream with known states and well-formed
 events. The model assumes normal return, standard option and result behavior,
 faithful cloning and accessors, and a single event from `Decision::event`.
-It treats schedule ID formatting as the supplied 45 bytes and models Buffa's
+It treats schedule ID formatting as the supplied 40 bytes and models Buffa's
 `encode_to_vec` and `put_string_field` using standard protobuf framing for
 that width. It omits allocation failures, destructor effects, malformed
 messages, unknown enum values and the contents of unrelated fields.

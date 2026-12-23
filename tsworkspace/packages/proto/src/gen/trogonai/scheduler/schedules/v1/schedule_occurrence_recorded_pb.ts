@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule_occurrence_recorded.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule_occurrence_recorded: GenFile = /*@__PURE__*/
-  fileDesc("CkJ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX29jY3VycmVuY2VfcmVjb3JkZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEi6AEKGlNjaGVkdWxlT2NjdXJyZW5jZVJlY29yZGVkEioKC3NjaGVkdWxlX2lkGAEgASgJQhWqAQIIA7pIDXILOglzY2hlZHVsZV8SGwoTb2NjdXJyZW5jZV9zZXF1ZW5jZRgCIAEoBBI4Cg1vY2N1cnJlbmNlX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIFqgECCAMSNgoLcmVjb3JkZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxIPCgdleHBpcmVkGAUgASgIYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_google_protobuf_timestamp]);
+  fileDesc("CkJ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX29jY3VycmVuY2VfcmVjb3JkZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEi4wEKGlNjaGVkdWxlT2NjdXJyZW5jZVJlY29yZGVkEiUKC3NjaGVkdWxlX2lkGAEgASgJQhCqAQIIA7pICHIGOgRzY2hfEhsKE29jY3VycmVuY2Vfc2VxdWVuY2UYAiABKAQSOAoNb2NjdXJyZW5jZV9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBaoBAggDEjYKC3JlY29yZGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIFqgECCAMSDwoHZXhwaXJlZBgFIAEoCGIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_google_protobuf_timestamp]);
 
 /**
  * ScheduleOccurrenceRecorded records a due occurrence that the schedule aggregate accepted.
@@ -22,7 +22,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_occurrence_recorded: 
  */
 export type ScheduleOccurrenceRecorded = Message<"trogonai.scheduler.schedules.v1.ScheduleOccurrenceRecorded"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+   * Object id of the schedule, `sch_<uuid>`. Older events hold the bare
    * UUID, so do not reject a stored event for breaking this rule.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

@@ -70,7 +70,7 @@ timers. Configure your supervisor to restart it after failure. A crash can
 leave the lease held for up to 30 seconds.
 
 When you upgrade from a release that wrote bare UUID schedule IDs, first deploy
-consumers that accept the `schedule_` form in replies, events and delivery
+consumers that accept the `sch_` form in replies, events and delivery
 headers. Do not roll back after the new release has written events, because the
 older release cannot read them.
 

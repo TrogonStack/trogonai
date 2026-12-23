@@ -658,7 +658,7 @@ fn lane_route_from_stream_event_routes_undecoded_on_decode_error() {
 #[test]
 fn stream_routing_matches_either_form_of_the_payload_id() {
     let key = "0198fa2f6d0a7b1a8cf9f762e73a1c02";
-    let object_id = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02";
+    let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02";
     for payload_id in [key, object_id] {
         let recorded = v1::ScheduleEvent {
             event: Some(
@@ -684,7 +684,7 @@ fn stream_routing_matches_either_form_of_the_payload_id() {
             (key, true),
             (object_id, true),
             ("0198fa2f6d0a7b1a8cf9f762e73a1c03", false),
-            ("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c03", false),
+            ("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c03", false),
             ("not-a-schedule", false),
         ] {
             stream_event.stream_id = stream_id.to_string();

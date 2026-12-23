@@ -6,10 +6,10 @@ import "buf/validate/validate.proto";
 
 // ScheduleRemoved is terminal for a schedule stream so removed ids are not recreated.
 message ScheduleRemoved {
-  // Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+  // Object id of the schedule, `sch_<uuid>`. Older events hold the bare
   // UUID, so do not reject a stored event for breaking this rule.
   string schedule_id = 1 [
     features.field_presence = LEGACY_REQUIRED,
-    (buf.validate.field).string.prefix = "schedule_"
+    (buf.validate.field).string.prefix = "sch_"
   ];
 }

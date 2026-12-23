@@ -345,7 +345,7 @@ fn mismatched_payload_id_is_rejected() {
 #[test]
 fn both_forms_of_an_id_fold_into_one_view_stored_under_its_key() {
     let key = "0198fa2f6d0a7b1a8cf9f762e73a1c07";
-    let object_id = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c07";
+    let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c07";
     for (created, removed) in [(key, object_id), (object_id, key)] {
         let view = present(apply(key, initial_state(), &added_event(created)).unwrap());
         assert_eq!(view.schedule_id, key);

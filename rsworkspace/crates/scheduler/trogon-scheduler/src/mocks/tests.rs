@@ -729,7 +729,7 @@ impl StreamAppend<CommandScheduleId> for ResumeAppendProbe {
 #[tokio::test]
 async fn resume_marshals_one_event_at_the_observed_stream_position() {
     let probe = ResumeAppendProbe::default();
-    let raw = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11";
+    let raw = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11";
     let mut create = command_base_schedule(raw);
     create.status = command_domain::ScheduleEventStatus::Paused;
     CommandExecution::new(&probe, &create).execute().await.unwrap();
@@ -747,7 +747,7 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].r#type, "trogonai.scheduler.schedules.v1.ScheduleResumed");
     // Compare against the wire contract independently of the production serializer.
-    assert_eq!(events[0].content, [b"\x0a\x2d".as_slice(), raw.as_bytes()].concat());
+    assert_eq!(events[0].content, [b"\x0a\x28".as_slice(), raw.as_bytes()].concat());
 
     let publisher = MockJetStreamPublishMessage::new();
     for (stream_id, precondition, batch) in &requests {

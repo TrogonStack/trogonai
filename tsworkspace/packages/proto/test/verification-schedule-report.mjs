@@ -40,7 +40,7 @@ try {
   const prefix = `t3code.scheduler.v1.agent.${app}`;
   const owner = createHash('sha256').update(`agent:${app}`).digest('hex').slice(0, 16);
   const scheduleKey = owner + randomBytes(8).toString('hex');
-  const scheduleId = `schedule_${scheduleKey.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')}`;
+  const scheduleId = `sch_${scheduleKey.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')}`;
   const rpc = async (method, schema, input, response) => {
     const h = headers();
     h.set('Content-Type', 'application/protobuf');

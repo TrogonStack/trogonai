@@ -54,7 +54,7 @@ export class InMemorySchedulesClient implements SchedulesClient {
         const command = commandFromDraft({
           ...emptyScheduleDraft(),
           ...preset,
-          scheduleId: `schedule_00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+          scheduleId: `sch_00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
         });
         const row = projectionFromCommand(command);
         if (index === 4) {
@@ -75,7 +75,7 @@ export class InMemorySchedulesClient implements SchedulesClient {
   }
   /** Accepts a bare UUID too, as the Scheduler does. */
   private find(id: string): ScheduleProjection | undefined {
-    return this.entries.get(id) ?? this.entries.get(`schedule_${id}`);
+    return this.entries.get(id) ?? this.entries.get(`sch_${id}`);
   }
   async get(id: string): Promise<ScheduleProjection | undefined> {
     await this.wait();

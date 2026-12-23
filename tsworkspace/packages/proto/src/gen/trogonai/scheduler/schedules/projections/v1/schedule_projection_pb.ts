@@ -36,7 +36,7 @@ export const file_trogonai_scheduler_schedules_projections_v1_schedule_projectio
  */
 export type ScheduleProjection = Message<"trogonai.scheduler.schedules.projections.v1.ScheduleProjection"> & {
   /**
-   * UUID of the schedule as 32 lowercase hex digits, without the `schedule_`
+   * UUID of the schedule as 32 lowercase hex digits, without the `sch_`
    * prefix; also the schedule stream id.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

@@ -6,7 +6,7 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ScheduleSummary {
-    /// Object id of the schedule, `schedule_<uuid>`.
+    /// Object id of the schedule, `sch_<uuid>`.
     ///
     /// Field 1: `schedule_id`
     #[serde(

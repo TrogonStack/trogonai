@@ -26,7 +26,7 @@ test('a scheduler client can retry a command, query the due time and identify th
   const subject = required('SCHEDULER_TARGET');
   const owner = createHash('sha256').update(`${kind}:${id}`).digest('hex').slice(0, 16);
   const uuid = (owner + randomBytes(8).toString('hex')).replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
-  const scheduleId = `schedule_${uuid}`;
+  const scheduleId = `sch_${uuid}`;
   const nc = await connect({ servers: required('NATS_URL'), reconnect: false });
   t.after(() => nc.close());
 

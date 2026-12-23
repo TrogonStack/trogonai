@@ -77,7 +77,7 @@ fn create_envelope(id: &str) -> CommandEnvelope {
 
 #[test]
 fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), DecideError> {
-    let id = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
+    let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     let stream_id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
     for either_form in [id, stream_id] {
         assert_eq!(

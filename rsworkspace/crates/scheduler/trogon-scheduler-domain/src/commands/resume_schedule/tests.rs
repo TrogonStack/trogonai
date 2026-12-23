@@ -95,31 +95,31 @@ fn completed(id: &str) -> v1::ScheduleEvent {
 #[test]
 fn given_when_then_supports_resume_job_decider() {
     TestCase::<ResumeSchedule>::new()
-        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .given([paused("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then([resumed("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")]);
+        .given([added("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .then([resumed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")]);
 }
 
 #[test]
 fn given_when_then_supports_resume_job_failures() {
     TestCase::<ResumeSchedule>::new()
-        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .given([added("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::AlreadyActive {
-            id: ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
+            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
         });
 }
 
 #[test]
 fn given_when_then_rejects_resuming_completed_jobs() {
     TestCase::<ResumeSchedule>::new()
-        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .given([completed("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .given([paused("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .given([added("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([completed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::AlreadyCompleted {
-            id: ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
+            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
         });
 }
 
@@ -127,43 +127,43 @@ fn given_when_then_rejects_resuming_completed_jobs() {
 fn given_when_then_rejects_resuming_missing_jobs() {
     TestCase::<ResumeSchedule>::new()
         .given_no_history()
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::ScheduleNotFound {
-            id: ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
+            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
         });
 }
 
 #[test]
 fn given_when_then_rejects_resuming_deleted_jobs() {
     TestCase::<ResumeSchedule>::new()
-        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .given([paused("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .given([removed("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .given([added("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([removed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::ScheduleDeleted {
-            id: ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
+            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
         });
 }
 
 #[test]
 fn errors_display_user_facing_messages() {
-    let id = ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
+    let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
 
     assert_eq!(
         ResumeScheduleError::ScheduleNotFound { id: id.clone() }.to_string(),
-        "schedule 'schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
+        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
     );
     assert_eq!(
         ResumeScheduleError::ScheduleDeleted { id: id.clone() }.to_string(),
-        "schedule 'schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
+        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
     );
     assert_eq!(
         ResumeScheduleError::AlreadyActive { id: id.clone() }.to_string(),
-        "schedule 'schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' is already active"
+        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' is already active"
     );
     assert_eq!(
         ResumeScheduleError::AlreadyCompleted { id }.to_string(),
-        "schedule 'schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' has already completed its recurrence"
+        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' has already completed its recurrence"
     );
     assert_eq!(
         ResumeScheduleError::MissingStateValue.to_string(),
@@ -186,7 +186,7 @@ fn decide_rejects_invalid_state_values() {
             schedule: MessageField::default(),
             pending_occurrence_at: MessageField::default(),
         })
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::MissingStateValue);
 
     TestCase::<ResumeSchedule>::new()
@@ -198,7 +198,7 @@ fn decide_rejects_invalid_state_values() {
             schedule: MessageField::default(),
             pending_occurrence_at: MessageField::default(),
         })
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::UnknownStateValue { value: 123 });
 
     TestCase::<ResumeSchedule>::new()
@@ -210,13 +210,13 @@ fn decide_rejects_invalid_state_values() {
             schedule: MessageField::default(),
             pending_occurrence_at: MessageField::default(),
         })
-        .when(resume_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(ResumeScheduleError::UnknownStateValue { value: 0 });
 }
 
 #[test]
 fn deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume() {
-    let id = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
+    let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     TestCase::<ResumeSchedule>::new()
         .given([added(id), removed(id), added(id), paused(id), resumed(id)])
         .when(resume_job_command(id))
@@ -227,7 +227,7 @@ fn deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume() {
 
 #[test]
 fn paused_schedule_with_explicit_false_completion_emits_matching_resume() {
-    let id = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
+    let id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
     TestCase::<ResumeSchedule>::new()
         .given_state(state_v1::State {
             state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED)),

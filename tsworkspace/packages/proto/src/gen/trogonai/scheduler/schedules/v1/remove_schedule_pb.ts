@@ -11,14 +11,14 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/remove_schedule.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_remove_schedule: GenFile = /*@__PURE__*/
-  fileDesc("CjV0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3JlbW92ZV9zY2hlZHVsZS5wcm90bxIfdHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MSI8Cg5SZW1vdmVTY2hlZHVsZRIqCgtzY2hlZHVsZV9pZBgBIAEoCUIVqgECCAO6SA1yCzoJc2NoZWR1bGVfYghlZGl0aW9uc3DpBw", [file_buf_validate_validate]);
+  fileDesc("CjV0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3JlbW92ZV9zY2hlZHVsZS5wcm90bxIfdHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MSI3Cg5SZW1vdmVTY2hlZHVsZRIlCgtzY2hlZHVsZV9pZBgBIAEoCUIQqgECCAO6SAhyBjoEc2NoX2IIZWRpdGlvbnNw6Qc", [file_buf_validate_validate]);
 
 /**
  * @generated from message trogonai.scheduler.schedules.v1.RemoveSchedule
  */
 export type RemoveSchedule = Message<"trogonai.scheduler.schedules.v1.RemoveSchedule"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. The scheduler still accepts the
+   * Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
    * bare UUID from older callers.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

@@ -16,10 +16,10 @@ use trogonai_proto::scheduler::schedules::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
 };
 
-const BACKUP_SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181be9";
+const BACKUP_SCHEDULE_ID: &str = "sch_0198be07-a384-79e1-a376-f250f9181be9";
 const BACKUP_STREAM_ID: &str = "0198be07a38479e1a376f250f9181be9";
-const MISSING_SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181bea";
-const OTHER_SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181beb";
+const MISSING_SCHEDULE_ID: &str = "sch_0198be07-a384-79e1-a376-f250f9181bea";
+const OTHER_SCHEDULE_ID: &str = "sch_0198be07-a384-79e1-a376-f250f9181beb";
 
 fn schedules_wasm() -> Vec<u8> {
     SimFixture::schedules().bytes().to_vec()

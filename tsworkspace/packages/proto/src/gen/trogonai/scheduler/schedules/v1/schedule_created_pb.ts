@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule_created.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule_created: GenFile = /*@__PURE__*/
-  fileDesc("CjZ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX2NyZWF0ZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEizwIKD1NjaGVkdWxlQ3JlYXRlZBIqCgtzY2hlZHVsZV9pZBgBIAEoCUIVqgECCAO6SA1yCzoJc2NoZWR1bGVfEkYKBnN0YXR1cxgCIAEoCzIvLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGVTdGF0dXNCBaoBAggDEkIKCHNjaGVkdWxlGAMgASgLMikudHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5TY2hlZHVsZUIFqgECCAMSQgoIZGVsaXZlcnkYBCABKAsyKS50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLkRlbGl2ZXJ5QgWqAQIIAxJACgdtZXNzYWdlGAUgASgLMigudHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5NZXNzYWdlQgWqAQIIA2IIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_trogonai_scheduler_schedules_v1_delivery, file_trogonai_scheduler_schedules_v1_message, file_trogonai_scheduler_schedules_v1_schedule, file_trogonai_scheduler_schedules_v1_schedule_status]);
+  fileDesc("CjZ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX2NyZWF0ZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEiygIKD1NjaGVkdWxlQ3JlYXRlZBIlCgtzY2hlZHVsZV9pZBgBIAEoCUIQqgECCAO6SAhyBjoEc2NoXxJGCgZzdGF0dXMYAiABKAsyLy50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlU3RhdHVzQgWqAQIIAxJCCghzY2hlZHVsZRgDIAEoCzIpLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGVCBaoBAggDEkIKCGRlbGl2ZXJ5GAQgASgLMikudHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5EZWxpdmVyeUIFqgECCAMSQAoHbWVzc2FnZRgFIAEoCzIoLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuTWVzc2FnZUIFqgECCANiCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_trogonai_scheduler_schedules_v1_delivery, file_trogonai_scheduler_schedules_v1_message, file_trogonai_scheduler_schedules_v1_schedule, file_trogonai_scheduler_schedules_v1_schedule_status]);
 
 /**
  * ScheduleCreated captures the full desired definition for a schedule stream.
@@ -31,7 +31,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_created: GenFile = /*
  */
 export type ScheduleCreated = Message<"trogonai.scheduler.schedules.v1.ScheduleCreated"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+   * Object id of the schedule, `sch_<uuid>`. Older events hold the bare
    * UUID, so do not reject a stored event for breaking this rule.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

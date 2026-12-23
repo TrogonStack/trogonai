@@ -56,5 +56,5 @@ async fn deletion_after_key_enumeration_does_not_hide_the_remaining_schedules() 
     let schedules = run(&ConcurrentDeletion, ListSchedules).await.unwrap();
 
     assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].id, "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
+    assert_eq!(schedules[0].id, "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
 }

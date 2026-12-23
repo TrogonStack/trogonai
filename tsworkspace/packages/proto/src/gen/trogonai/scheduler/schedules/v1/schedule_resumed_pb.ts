@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule_resumed.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule_resumed: GenFile = /*@__PURE__*/
-  fileDesc("CjZ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX3Jlc3VtZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEiPQoPU2NoZWR1bGVSZXN1bWVkEioKC3NjaGVkdWxlX2lkGAEgASgJQhWqAQIIA7pIDXILOglzY2hlZHVsZV9iCGVkaXRpb25zcOkH", [file_buf_validate_validate]);
+  fileDesc("CjZ0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlX3Jlc3VtZWQucHJvdG8SH3Ryb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEiOAoPU2NoZWR1bGVSZXN1bWVkEiUKC3NjaGVkdWxlX2lkGAEgASgJQhCqAQIIA7pICHIGOgRzY2hfYghlZGl0aW9uc3DpBw", [file_buf_validate_validate]);
 
 /**
  * ScheduleResumed records the desired lifecycle state as scheduled.
@@ -20,7 +20,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_resumed: GenFile = /*
  */
 export type ScheduleResumed = Message<"trogonai.scheduler.schedules.v1.ScheduleResumed"> & {
   /**
-   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+   * Object id of the schedule, `sch_<uuid>`. Older events hold the bare
    * UUID, so do not reject a stored event for breaking this rule.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];

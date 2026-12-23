@@ -13,7 +13,7 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ScheduleProjection {
-    /// UUID of the schedule as 32 lowercase hex digits, without the `schedule_`
+    /// UUID of the schedule as 32 lowercase hex digits, without the `sch_`
     /// prefix; also the schedule stream id.
     ///
     /// Field 1: `schedule_id`
