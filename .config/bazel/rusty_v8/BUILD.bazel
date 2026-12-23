@@ -6,6 +6,7 @@ genrule(
     name = "archive",
     srcs = select({
         "@rules_rust//rust/platform:aarch64-apple-darwin": ["@rusty_v8_aarch64_apple_darwin//file"],
+        "@rules_rust//rust/platform:aarch64-unknown-linux-gnu": ["@rusty_v8_aarch64_unknown_linux_gnu//file"],
         "@rules_rust//rust/platform:x86_64-unknown-linux-gnu": ["@rusty_v8_x86_64_unknown_linux_gnu//file"],
     }),
     outs = ["librusty_v8.a"],
