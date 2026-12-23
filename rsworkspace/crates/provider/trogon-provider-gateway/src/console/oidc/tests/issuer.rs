@@ -7,7 +7,7 @@ use rand_core::OsRng;
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 
@@ -77,6 +77,17 @@ impl Issuer {
             .await
             .expect("issuer request deadline")
             .unwrap();
+        self.respond_stream(target, status, payload, stream).await
+    }
+
+    pub(super) async fn respond_if_requested(&self, target: &str, status: &str, payload: Value) {
+        let Ok(Ok((stream, _))) = tokio::time::timeout(Duration::from_millis(250), self.listener.accept()).await else {
+            return;
+        };
+        self.respond_stream(target, status, payload, stream).await;
+    }
+
+    async fn respond_stream(&self, target: &str, status: &str, payload: Value, stream: TcpStream) -> Vec<u8> {
         let mut socket = BufReader::new(self.acceptor.accept(stream).await.unwrap());
         let mut line = String::new();
         socket.read_line(&mut line).await.unwrap();
@@ -155,7 +166,7 @@ pub(super) async fn exchange(
         let body = issuer
             .respond("POST /oidc/token", "200 OK", json!({"id_token":token}))
             .await;
-        issuer.respond("GET /oidc/jwks", "200 OK", jwks).await;
+        issuer.respond_if_requested("GET /oidc/jwks", "200 OK", jwks).await;
         body
     });
     let form: std::collections::BTreeMap<_, _> = url::form_urlencoded::parse(&body).collect();

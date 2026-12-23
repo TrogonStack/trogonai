@@ -115,22 +115,47 @@ it('launches the relay with exactly the selected login mode and public origin', 
           ...options,
         },
       }).status;
-    expect(run(origin, '--client-id console', { OIDC_CLIENT_ID: 'console' })).toBe(0);
+    expect(run(origin, '--auth-mode direct-oidc --client-id console', { OIDC_CLIENT_ID: 'console' })).toBe(0);
     const proxy = {
       TROGONAI_CONSOLE_AUTH_MODE: 'trusted-proxy',
       VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
     };
     expect(
-      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--proxy-audience api', { ...proxy, OIDC_PROXY_AUDIENCE: 'api' }),
+      run(
+        proxy.VITE_PROVIDER_CONSOLE_ORIGIN,
+        '--auth-mode trusted-proxy --proxy-audience api',
+        { ...proxy, OIDC_PROXY_AUDIENCE: 'api' },
+      ),
     ).toBe(0);
     expect(
-      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--client-id console', { ...proxy, OIDC_CLIENT_ID: 'console' }),
+      run(
+        proxy.VITE_PROVIDER_CONSOLE_ORIGIN,
+        '--auth-mode trusted-proxy --client-id console',
+        { ...proxy, OIDC_CLIENT_ID: 'console' },
+      ),
     ).not.toBe(0);
     const mixed = { OIDC_PROXY_AUDIENCE: 'api', OIDC_CLIENT_ID: 'console' };
-    expect(run(origin, '--client-id console', mixed)).not.toBe(0);
-    expect(run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--proxy-audience api', { ...proxy, ...mixed })).not.toBe(0);
+    expect(run(origin, '--auth-mode direct-oidc --client-id console', mixed)).not.toBe(0);
     expect(
-      run(origin, '--client-id console', { TROGONAI_CONSOLE_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' }),
+      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience api', { ...proxy, ...mixed }),
+    ).not.toBe(0);
+    expect(
+      run(
+        proxy.VITE_PROVIDER_CONSOLE_ORIGIN,
+        '--auth-mode jwt-only --proxy-audience api',
+        {
+          TROGONAI_PROVIDER_RELAY_AUTH_MODE: 'jwt-only',
+          OIDC_PROXY_AUDIENCE: 'api',
+          VITE_PROVIDER_CONSOLE_ORIGIN: proxy.VITE_PROVIDER_CONSOLE_ORIGIN,
+        },
+      ),
+    ).toBe(0);
+    expect(
+      run(
+        origin,
+        '--auth-mode direct-oidc --client-id console',
+        { TROGONAI_PROVIDER_RELAY_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' },
+      ),
     ).not.toBe(0);
   } finally {
     rmSync(bin, { recursive: true, force: true });

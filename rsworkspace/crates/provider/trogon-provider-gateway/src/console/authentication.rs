@@ -14,6 +14,7 @@ use super::constants::SESSION_HEADER;
 pub(super) enum Authenticator {
     Direct(ConsoleIdentity),
     External(TrustedProxy),
+    JwtOnly(TrustedProxy),
 }
 
 pub(super) fn mismatch_headers() -> HeaderMap {
@@ -53,12 +54,26 @@ pub(super) struct Authenticated<'a> {
 enum Proof<'a> {
     Direct(&'a ConsoleIdentity, &'a HeaderMap),
     External(Box<ProxyIdentity>),
+    JwtOnly(Box<ProxyIdentity>),
 }
 
 pub(super) async fn external_identity(
     proxy: &TrustedProxy,
     headers: &HeaderMap,
 ) -> Result<(SubjectPrincipal, ProxyIdentity), AuthenticationError> {
+    let identity = proxy_identity(proxy, headers).await?;
+    if !identity.matches_session(headers, SESSION_HEADER) {
+        return Err(AuthenticationError::SessionChanged);
+    }
+    let person = identity
+        .credential()
+        .claims()
+        .subject_principal()
+        .map_err(|_| AuthenticationError::Unauthorized)?;
+    Ok((person, identity))
+}
+
+async fn proxy_identity(proxy: &TrustedProxy, headers: &HeaderMap) -> Result<ProxyIdentity, AuthenticationError> {
     let identity = proxy
         .authenticate(headers)
         .await
@@ -71,10 +86,7 @@ pub(super) async fn external_identity(
     if person.kind() != PrincipalKind::Person || !identity.is_live() {
         return Err(AuthenticationError::Unauthorized);
     }
-    if !identity.matches_session(headers, SESSION_HEADER) {
-        return Err(AuthenticationError::SessionChanged);
-    }
-    Ok((person, identity))
+    Ok(identity)
 }
 
 impl Authenticator {
@@ -96,6 +108,18 @@ impl Authenticator {
                     proof: Proof::External(Box::new(identity)),
                 })
             }
+            Self::JwtOnly(proxy) => {
+                let identity = proxy_identity(proxy, headers).await?;
+                let person = identity
+                    .credential()
+                    .claims()
+                    .subject_principal()
+                    .map_err(|_| AuthenticationError::Unauthorized)?;
+                Ok(Authenticated {
+                    person,
+                    proof: Proof::JwtOnly(Box::new(identity)),
+                })
+            }
         }
     }
 }
@@ -105,6 +129,7 @@ impl Authenticated<'_> {
         match &self.proof {
             Proof::Direct(sessions, headers) => sessions.authenticate(headers).as_ref() == Some(&self.person),
             Proof::External(identity) => identity.is_live(),
+            Proof::JwtOnly(identity) => identity.is_live(),
         }
     }
 
@@ -112,6 +137,7 @@ impl Authenticated<'_> {
         match &self.proof {
             Proof::Direct(..) => None,
             Proof::External(identity) => Some(&identity.session().session_tag),
+            Proof::JwtOnly(..) => None,
         }
     }
 
@@ -119,6 +145,7 @@ impl Authenticated<'_> {
         match &self.proof {
             Proof::Direct(sessions, headers) => sessions.binding(headers),
             Proof::External(identity) => identity.is_live().then(|| identity.binding()),
+            Proof::JwtOnly(identity) => identity.is_live().then(|| identity.binding()),
         }
     }
 }

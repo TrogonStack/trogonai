@@ -147,6 +147,8 @@ spec:
             - {{ include "trogonai-console.publicUrl" . | quote }}
             - --issuer
             - {{ required "relay.oidc.issuer is required" .Values.relay.oidc.issuer | quote }}
+            - --auth-mode
+            - trusted-proxy
             - --proxy-audience
             - {{ required "relay.oidc.proxyAudience is required" .Values.relay.oidc.proxyAudience | quote }}
             - --tenant

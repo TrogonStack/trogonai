@@ -1,10 +1,19 @@
 use super::*;
+use crate::cli::ConsoleAuthMode;
 use crate::console::{oauth, proxy_router};
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 
-fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
-    let config = DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, CONSOLE).unwrap();
+fn proxy_app_with_mode(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>, mode: ConsoleAuthMode) -> Router {
+    let config = match mode {
+        ConsoleAuthMode::TrustedProxy => {
+            DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, CONSOLE).unwrap()
+        }
+        ConsoleAuthMode::JwtOnly => {
+            DashboardAuthentication::jwt_only("console", "jwt", &issuer.issuer, CLIENT, CONSOLE).unwrap()
+        }
+        ConsoleAuthMode::DirectOidc => panic!("proxy test requires a bearer mode"),
+    };
     let verifier = JwksOidcVerifier::with_static_jwks(
         OidcIssuerUrl::parse(&issuer.issuer).unwrap(),
         vec![CLIENT.to_owned()],
@@ -17,7 +26,12 @@ fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> R
         proxy,
         oauth,
         relay,
+        mode,
     )
+}
+
+fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
+    proxy_app_with_mode(issuer, relay, oauth, ConsoleAuthMode::TrustedProxy)
 }
 
 fn proxy_claims(issuer: &Issuer) -> Value {
@@ -134,6 +148,28 @@ async fn proxy_publishes_external_authentication_and_only_a_verified_public_sess
     for hidden in [&token[..], claims["sid"].as_str().unwrap()] {
         assert!(!body.windows(hidden.len()).any(|part| part == hidden.as_bytes()));
     }
+}
+
+#[tokio::test]
+async fn jwt_only_accepts_bearers_without_publishing_or_checking_a_proxy_session() {
+    let issuer = Issuer::new().await;
+    let relay = Relay {
+        tenant: tenant(),
+        nats: NatsConfig::from_url("nats://localhost:4222"),
+    };
+    let app = proxy_app_with_mode(&issuer, relay, None, ConsoleAuthMode::JwtOnly);
+    for path in ["/auth/login", "/auth/callback", "/auth/logout", "/auth/session"] {
+        send(&app, get(path), StatusCode::NOT_FOUND).await;
+    }
+    let token = sign(&issuer, &proxy_claims(&issuer));
+    let request = tagged(authorized(get("/auth/session"), &token), "stale");
+    send(&app, request, StatusCode::NOT_FOUND).await;
+    send(
+        &app,
+        authorized(post("/auth/provider/status", ""), &token),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -81,6 +81,7 @@ pub struct PublicAuthenticationMethod {
 pub enum AuthenticationMechanism {
     Oidc(OidcSpec),
     TrustedProxy(TrustedProxySpec),
+    JwtOnly(OidcJwtSpec),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +89,7 @@ pub enum AuthenticationMechanism {
 pub enum PublicAuthenticationMechanism {
     Oidc(PublicOidcSpec),
     TrustedProxy(TrustedProxySpec),
+    JwtOnly(OidcJwtSpec),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +303,39 @@ impl DashboardAuthentication {
         Ok(resource)
     }
 
+    /// Builds and validates a bearer-only resource. The service verifies the
+    /// configured JWT on each request and does not create a browser session.
+    pub fn jwt_only(
+        name: impl Into<String>,
+        method_id: impl Into<String>,
+        issuer: impl Into<String>,
+        audience: impl Into<String>,
+        public_origin: impl Into<String>,
+    ) -> Result<Self, ValidationError> {
+        let resource = Self {
+            api_version: API_VERSION.to_owned(),
+            kind: RESOURCE_KIND.to_owned(),
+            metadata: Metadata { name: name.into() },
+            spec: DashboardAuthenticationSpec {
+                public_origin: public_origin.into(),
+                session: SessionConfiguration {
+                    mode: SessionMode::External(ExternalSessionSpec {}),
+                },
+                methods: vec![AuthenticationMethod {
+                    id: method_id.into(),
+                    label: None,
+                    mechanism: AuthenticationMechanism::JwtOnly(OidcJwtSpec {
+                        issuer: issuer.into(),
+                        audience: audience.into(),
+                        token_source: TokenSource::AuthorizationHeader,
+                    }),
+                }],
+            },
+        };
+        resource.validate()?;
+        Ok(resource)
+    }
+
     pub fn validate(&self) -> Result<(), ValidationError> {
         if self.api_version != API_VERSION {
             return Err(ValidationError::ApiVersion);
@@ -337,6 +372,10 @@ impl DashboardAuthentication {
                 AuthenticationMechanism::TrustedProxy(spec) => {
                     proxy_count += 1;
                     validate_proxy(spec)?;
+                }
+                AuthenticationMechanism::JwtOnly(spec) => {
+                    proxy_count += 1;
+                    validate_jwt(spec)?;
                 }
             }
         }
@@ -394,6 +433,9 @@ impl DashboardAuthentication {
                             AuthenticationMechanism::TrustedProxy(spec) => {
                                 PublicAuthenticationMechanism::TrustedProxy(spec.clone())
                             }
+                            AuthenticationMechanism::JwtOnly(spec) => {
+                                PublicAuthenticationMechanism::JwtOnly(spec.clone())
+                            }
                         },
                     })
                     .collect(),
@@ -420,15 +462,18 @@ fn validate_oidc(spec: &OidcSpec) -> Result<(), ValidationError> {
 
 fn validate_proxy(spec: &TrustedProxySpec) -> Result<(), ValidationError> {
     match &spec.token.proof {
-        ProxyProof::OidcJwt(jwt) => {
-            validate_issuer(&jwt.issuer)?;
-            if jwt.audience.trim().is_empty() || jwt.audience.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return Err(ValidationError::Audience);
-            }
-            if jwt.token_source != TokenSource::AuthorizationHeader {
-                return Err(ValidationError::TokenSource);
-            }
-        }
+        ProxyProof::OidcJwt(jwt) => validate_jwt(jwt)?,
+    }
+    Ok(())
+}
+
+fn validate_jwt(jwt: &OidcJwtSpec) -> Result<(), ValidationError> {
+    validate_issuer(&jwt.issuer)?;
+    if jwt.audience.trim().is_empty() || jwt.audience.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(ValidationError::Audience);
+    }
+    if jwt.token_source != TokenSource::AuthorizationHeader {
+        return Err(ValidationError::TokenSource);
     }
     Ok(())
 }

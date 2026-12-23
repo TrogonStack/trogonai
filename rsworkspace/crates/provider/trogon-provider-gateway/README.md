@@ -23,6 +23,49 @@ route or debug port. Deployments must authenticate calling workloads through mes
 mTLS or workload identity before application routes are introduced. The process
 does not provide workload authentication itself.
 
+### Console authentication modes
+
+`serve-provider-console` has one explicit authentication boundary. The mode
+determines who owns browser login and which credential reaches each request.
+
+| Mode | Required flags | Browser session | Accepted credential |
+| --- | --- | --- | --- |
+| `direct-oidc` | `--client-id` | The Console owns the PKCE, nonce, callback and opaque session cookie | The ID token obtained by the Console |
+| `trusted-proxy` | `--proxy-audience` | The ingress owns login and the Console exposes the verified external session | `Authorization: Bearer` from the trusted OIDC ingress |
+| `jwt-only` | `--proxy-audience` | None. Login, logout and session discovery are absent | `Authorization: Bearer` on every protected request |
+
+All modes require `--issuer`, `--origin` and `--tenant`. `--client-id` and
+`--proxy-audience` are mutually exclusive. The Console never accepts identity
+headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
+`jwt-only` discover the issuer's JWKS and verify issuer, audience, subject,
+expiry and tenant binding before a request reaches the relay.
+
+Examples:
+
+```sh
+# The Console performs the authorization-code flow.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode direct-oidc --origin https://console.example \
+  --issuer https://login.example --client-id console \
+  --tenant <tenant-account> --port 8081
+
+# An ingress performs login and forwards a bearer token.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode trusted-proxy --origin https://console.example \
+  --issuer https://login.example --proxy-audience console-api \
+  --tenant <tenant-account> --port 8081
+
+# A non-browser client presents a bearer token on every request.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode jwt-only --origin https://console.example \
+  --issuer https://login.example --proxy-audience console-api \
+  --tenant <tenant-account> --port 8081
+```
+
+The public `/.well-known/trogonai-authentication` document reports `oidc`,
+`trusted-proxy` or `jwt-only` so dashboard clients can select the matching
+flow without guessing from unrelated flags.
+
 HTTP/1.1 and plaintext HTTP/2 (h2c) share the same listener. The native default is
 `127.0.0.1:8317`. Deployments that need a network listener must set
 `TROGON_PROVIDER_GATEWAY_HOST=0.0.0.0` (or an appropriate IPv6 address). Name the

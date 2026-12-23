@@ -48,6 +48,7 @@ async fn main() -> Result<(), error::Error> {
             cli::Command::ServeProviderConsole {
                 origin,
                 issuer,
+                auth_mode,
                 client_id,
                 proxy_audience,
                 tenant,
@@ -56,6 +57,7 @@ async fn main() -> Result<(), error::Error> {
             } => console::run(
                 &origin,
                 &issuer,
+                auth_mode,
                 client_id.as_deref(),
                 proxy_audience.as_deref(),
                 &tenant,

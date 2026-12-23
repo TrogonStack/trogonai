@@ -245,6 +245,22 @@ fn accepts_trusted_proxy_with_external_session() {
 }
 
 #[test]
+fn jwt_only_publishes_a_bearer_only_external_contract() {
+    let auth = DashboardAuthentication::jwt_only(
+        "console",
+        "jwt",
+        "https://identity.example",
+        "console-api",
+        "https://console.example",
+    )
+    .unwrap();
+    let value = serde_json::to_value(auth.public_view()).unwrap();
+    assert_eq!(value["spec"]["session"]["kind"], "external");
+    assert_eq!(value["spec"]["methods"][0]["kind"], "jwt-only");
+    assert_eq!(value["spec"]["methods"][0]["spec"]["audience"], "console-api");
+}
+
+#[test]
 fn rejects_duplicate_method_ids_and_mixed_session_owners() {
     let mut auth = gateway_auth(vec![oidc(), oidc()]);
     assert_eq!(auth.validate(), Err(ValidationError::DuplicateMethodId));
