@@ -93,7 +93,9 @@ attempt and keeps the scheduled headers. A failed read retries the dispatch.
 | `Trogon-Schedule-Occurrence-At` | Intended UTC instant in RFC 3339 format |
 | `Trogon-Schedule-Occurrence-Expired` | Present with value `true` when lateness exceeds the window |
 
-Deduplicate on schedule ID and sequence. The scheduler records each slot
+Deduplicate on schedule ID and sequence. Compare the UUID in the schedule ID,
+not the header text: a delivery retried across the upgrade that introduced the
+`schedule_` prefix can arrive once in each form. The scheduler records each slot
 before dispatch and uses the intended instant to advance a fixed interval.
 After an interruption, overdue slots can arrive in quick succession as each
 recorded occurrence arms the next one. A retry keeps its recorded expiry.
