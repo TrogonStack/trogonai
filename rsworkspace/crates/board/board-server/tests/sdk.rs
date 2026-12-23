@@ -4,14 +4,6 @@ use board_client::tasks::{RunTarget, create_plan, run};
 use buffa::Message;
 use futures_util::StreamExt;
 use std::time::Duration;
-#[path = "sdk/browser_auth.rs"]
-mod browser_auth_tests;
-#[path = "sdk/browser_session.rs"]
-mod browser_session_tests;
-#[path = "sdk/browser_sign_in.rs"]
-mod browser_sign_in_tests;
-#[path = "sdk/browser.rs"]
-mod browser_tests;
 #[path = "sdk/cli.rs"]
 mod cli_tests;
 #[path = "sdk/cloning.rs"]
@@ -43,8 +35,6 @@ mod inbox_tests;
 mod insights_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
-#[path = "sdk/inspector.rs"]
-mod inspector_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
 #[path = "sdk/list_boards.rs"]
@@ -59,6 +49,8 @@ mod multi_select_tests;
 mod projects_tests;
 #[path = "sdk/provider_sources.rs"]
 mod provider_sources_tests;
+#[path = "sdk/service_routes.rs"]
+mod service_routes_tests;
 #[path = "sdk/slack_delivery.rs"]
 mod slack_delivery_tests;
 #[path = "sdk/slack_sdk.rs"]
@@ -113,29 +105,12 @@ mod vercel_watchers_tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
-use board_server::{
-    Gateway,
-    auth::Authority,
-    sign_in::{BrowserRoutes, TokenEntry},
-};
+use board_server::{Gateway, auth::Authority};
 use connectrpc::{ConnectError, ErrorCode, Protocol};
-use sha2::{Digest as _, Sha256};
 use ulid::Ulid;
-
-fn dashboard_features() -> trogon_dashboard_auth::features::DashboardFeatures {
-    trogon_dashboard_auth::features::DashboardFeatures::from_toml(
-        "kind = 'DashboardFeatures'\n[spec]\nenabled = ['board']",
-    )
-    .unwrap()
-}
-
-fn with_dashboard(router: axum::Router) -> axum::Router {
-    BrowserRoutes::WithoutSignIn(TokenEntry::Off).mount(router, None, &dashboard_features())
-}
 
 #[path = "sdk/thread_search.rs"]
 mod thread_search_tests;
@@ -212,26 +187,6 @@ impl Authority for TestAuthority {
             .caller(store, board, &self.machine_credential(), owner.profile.as_deref())
             .await?;
         Ok((caller.owner() == *owner).then_some(caller))
-    }
-    /// Browser tests sign in by setting the session cookie to the SHA-256 of one of these tokens.
-    async fn session_caller(
-        &self,
-        store: &Store,
-        board: &str,
-        session: &board_server::sign_in::SessionId,
-        profile: Option<&str>,
-    ) -> Result<Caller, ConnectError> {
-        let token = [
-            self.owner.clone(),
-            self.observer.clone(),
-            self.machine_credential(),
-            self.project_credential("preview"),
-            self.project_credential("production"),
-        ]
-        .into_iter()
-        .find(|token| URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())) == session.as_str())
-        .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown"))?;
-        self.caller(store, board, &token, profile).await
     }
     async fn caller(&self, _: &Store, _: &str, token: &str, profile: Option<&str>) -> Result<Caller, ConnectError> {
         let is_owner = token == self.owner;

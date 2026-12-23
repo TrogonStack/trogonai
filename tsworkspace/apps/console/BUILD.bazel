@@ -10,12 +10,6 @@ load("@npm_tsworkspace//tsworkspace/apps/console:vitest/package_json.bzl", vites
 
 npm_link_all_packages(name = "node_modules")
 
-# The Board server's Markdown tests assert that these parity fixtures hold its exact output.
-exports_files(
-    ["src/features/board/markdown/server-parity.json"],
-    visibility = ["//rsworkspace/crates/board/board-server:__pkg__"],
-)
-
 # Every Vitest target in this package runs under the same environment.
 VITEST_ENV = {
     "VITEST_MAX_WORKERS": "4",
