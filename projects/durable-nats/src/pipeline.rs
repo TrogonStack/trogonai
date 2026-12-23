@@ -495,6 +495,8 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
     let mut attempts = 0;
     let mut migration_batch = crate::timer_migration::BATCH_SIZE;
     let mut schedule_batch = crate::schedules::CATCH_UP_BATCH_SIZE;
+    let mut pressure_bytes: usize = 0;
+    let mut pressure_rounds = 0;
     while attempts < MAX_CAS_RETRIES {
         attempts += 1;
         if conflicts > 0 {
@@ -525,6 +527,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         let revision = entry.revision;
         entry.state.revision = revision;
         let before = serde_json::to_vec(&entry.state).ok();
+        let seq_before = entry.state.last_settlement_seq;
         let migrating = crate::timer_migration::migrate_batch(&mut entry.state, migration_batch);
 
         events::begin_capture();
@@ -567,6 +570,15 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             break;
         }
 
+        crate::retention::prune(
+            &mut cache.get_mut(origin).expect("loaded above").state,
+            now,
+            &crate::retention::policy(),
+            (pressure_bytes > 0).then_some(crate::retention::Pressure {
+                free_bytes: pressure_bytes,
+                protect_after_seq: seq_before,
+            }),
+        );
         let snapshot = cache[origin].state.clone();
         match durable_nats_tracing::operation(
             "save state",
@@ -582,6 +594,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             }
             Err(StoreError::CasConflict) => {
                 conflicts += 1;
+                pressure_bytes = 0;
                 cache.remove(origin);
                 continue;
             }
@@ -593,6 +606,14 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
                 }
                 if req.kind == "schedule.timeout" && schedule_batch > 1 {
                     schedule_batch /= 2;
+                    continue;
+                }
+                // Make room by evicting settled runs inside the retention
+                // window before refusing the request.
+                if pressure_rounds < 4 && crate::retention::policy().window_ms > 0 {
+                    pressure_rounds += 1;
+                    let short = size.saturating_sub(limit);
+                    pressure_bytes = (short + short / 4 + 1024).max(pressure_bytes * 2);
                     continue;
                 }
                 return Err(ExecuteError::StateTooLarge { size, limit });
