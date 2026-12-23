@@ -19,8 +19,9 @@ pub const TEST_LIFELINE_LABEL_ONLY_ENV: &str = "SANDBOX_DOCKER_TEST_LIFELINE_LAB
 /// container then fails with 500
 /// `getting container from store "<id>": container not known`, and a container being removed is gone for whoever
 /// lists anyway. `restarting` is left out too: Podman rejects a status filter for a state it does not have (as it
-/// rejects `dead`), and a container that restarts is running again by the next listing.
-pub const LISTED_STATES: [&str; 5] = ["created", "running", "paused", "exited", "dead"];
+/// rejects `dead`), and a container that restarts is running again by the next listing. `stopping` is queried
+/// deliberately so its unknown-state decode error prevents cleanup from treating an incomplete inventory as empty.
+pub const LISTED_STATES: [&str; 6] = ["created", "running", "paused", "exited", "dead", "stopping"];
 
 /// How long one state's listing may go on asking again while the engine describes a container in a state bollard
 /// does not know, as Podman 4.9 does while a container stops (`stopping`, `stopped`).
