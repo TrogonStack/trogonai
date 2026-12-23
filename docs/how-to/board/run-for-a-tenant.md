@@ -138,8 +138,10 @@ its writes. Leave `BOARD_AUTH_MODE` unset behind the Console.
 
 Board verifies the signature, issuer, audience, subject and expiry. It
 ignores forwarded usernames and cookies. Writes require the exact public
-origin. A page may name its session in the `TrogonAI-Session` header, and
-Board answers `409` when another login has replaced it. A signed `sid` keeps
+origin. A caller may name its session in the `board-session` header, and
+Board answers `409` when another login has replaced it. The Console sends this
+header for its pages, which name their session to the Console in
+`TrogonAI-Session`. A signed `sid` keeps
 that tag stable across token refreshes. Without it, a refresh changes the tag
 and an old page must reload. Use a separate workload endpoint for connector
 inbox and watcher polling, GitHub Actions tokens, bearer handles and unattended

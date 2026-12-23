@@ -236,8 +236,9 @@ The audit found the following.
 - Kept: `BOARD_AUTH_MODE=trusted-proxy` with `BOARD_PUBLIC_URL`, and the chart
   values `board.signIn.mode` and `board.signIn.publicUrl`. This mode serves no
   page and no sign-in route. It decides how the API treats a bearer that an
-  ingress adds for a browser: it checks `Origin` on writes and the
-  `TrogonAI-Session` tag, and it refuses workload-only calls.
+  ingress adds for a browser: it checks `Origin` on writes and the session tag
+  in the `board-session` header, which the Console sets from the page's
+  `TrogonAI-Session`, and it refuses workload-only calls.
 - Kept: `NarrowHandle`. The Console refuses it, but `board-client` calls it to
   issue narrower bearer handles, and the page never did.
 
