@@ -48,13 +48,15 @@ export function terminalBinding(
 export const sameBinding = (a: TerminalBinding | undefined, b: TerminalBinding | undefined) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-// The Console server forwards the upgrade and holds the sandbox credential; the page opens a same-origin socket.
-export function terminalSocketUrl(location: Pick<Location, 'origin'> = window.location): string {
+// The Console server forwards the upgrade and holds the sandbox credential; the page opens a same-origin socket. A
+// WebSocket carries no custom header, so the session this tab shows goes in the query, where the Console server checks it.
+export function terminalSocketUrl(sessionTag?: string, location: Pick<Location, 'origin'> = window.location): string {
   const url = new URL('/v1/ws', location.origin);
   if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     throw new Error('Terminal requires a secure connection.');
   }
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (sessionTag) url.searchParams.set('session', sessionTag);
   return url.toString();
 }
 
@@ -78,6 +80,7 @@ interface Link {
 
 export interface TerminalDeps {
   readThread: (threadId: string, signal: AbortSignal) => Promise<board.Thread>;
+  sessionTag?: string;
   createSocket?: () => WebSocket;
 }
 
@@ -239,7 +242,9 @@ export class TerminalSession {
     link.timer = setTimeout(() => this.stop('Connection timed out.'), timeoutMs);
     try {
       if (!(await this.verify(link))) return;
-      const socket = this.deps.createSocket ? this.deps.createSocket() : new WebSocket(terminalSocketUrl());
+      const socket = this.deps.createSocket
+        ? this.deps.createSocket()
+        : new WebSocket(terminalSocketUrl(this.deps.sessionTag));
       link.socket = socket;
       socket.onopen = () => {
         const binding = this.binding;

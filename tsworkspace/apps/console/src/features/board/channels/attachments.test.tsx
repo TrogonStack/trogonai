@@ -1,11 +1,12 @@
 import { create } from '@bufbuild/protobuf';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { BoardRest } from '../rest';
+import { createBoardRest, type BoardRest } from '../rest';
 import { attachmentLimit } from './attachments';
+import { resetPageLifecycle } from './page-lifecycle';
 import { fakeClient, fakeRest, json, message, renderInspector, thread } from './test-support';
 
 const open = { channel: 'general', thread: 't-1' };
@@ -32,6 +33,7 @@ let created: Blob[];
 
 beforeEach(() => {
   localStorage.clear();
+  resetPageLifecycle();
   created = [];
   let count = 0;
   URL.createObjectURL = vi.fn((blob: Blob) => {
@@ -297,6 +299,68 @@ describe('message attachments', () => {
     expect(await screen.findByText('attachment not found')).toBeInTheDocument();
   });
 
+  // Answers attachment calls the way the Console server does, so the page's own REST client reads the refusal.
+  const consoleServer = (attachment: (id: keyof typeof downloads) => Response) =>
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      return path.includes('/attachments/')
+        ? attachment(path.split('/').pop() as keyof typeof downloads)
+        : json({ threadId: 't-1', origin: null, messages: [] });
+    });
+  const served = (id: keyof typeof downloads) =>
+    new Response(downloads[id].body, { headers: { 'Content-Type': downloads[id].type } });
+
+  it('previews and downloads nothing for a signed-out reader and asks to sign in', async () => {
+    const fetched = consoleServer(
+      () =>
+        new Response(JSON.stringify({ code: 'unauthenticated', message: 'Sign in to use Board.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json', 'TrogonAI-Board-State': 'sign-in-required' },
+        }),
+    );
+    const onCredentialRefused = vi.fn();
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    renderInspector(withFiles(), open, createBoardRest({ onCredentialRefused }));
+    const article = await screen.findByRole('article', { name: 'Message from alice' });
+    // The three previewable files are each refused before the download is tried.
+    await waitFor(() => expect(onCredentialRefused).toHaveBeenCalledTimes(3));
+    await userEvent.click(within(article).getByRole('button', { name: 'Download evidence.png' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign in to use Board.');
+    expect(onCredentialRefused).toHaveBeenCalledTimes(4);
+    expect(fetched.mock.calls.filter(([path]) => String(path).endsWith('/att-png'))).toHaveLength(2);
+    expect(article.querySelectorAll('img, video')).toHaveLength(0);
+    expect(created).toHaveLength(0);
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  it('asks Board again for every preview and download so revoked access shows a denial', async () => {
+    let revoked = false;
+    const fetched = consoleServer((id) =>
+      revoked ? json({ code: 'not_found', message: 'attachment not found' }, 404) : served(id),
+    );
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    renderInspector(withFiles(), open, createBoardRest());
+    const article = await screen.findByRole('article', { name: 'Message from alice' });
+    await waitFor(() => expect(article.querySelectorAll('img, video')).toHaveLength(2));
+    await userEvent.click(within(article).getByRole('button', { name: 'Download evidence.png' }));
+    await waitFor(() => expect(clicked).toHaveBeenCalledTimes(1));
+    expect(created).toHaveLength(3);
+
+    revoked = true;
+    await userEvent.click(within(article).getByRole('button', { name: 'Download evidence.png' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('attachment not found');
+    expect(clicked).toHaveBeenCalledTimes(1);
+
+    // A page restored from the back/forward cache loads its previews again with the access held now.
+    const before = fetched.mock.calls.length;
+    act(() => void window.dispatchEvent(new Event('pagehide')));
+    act(() => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 3));
+    await act(async () => undefined);
+    expect(article.querySelectorAll('img, video')).toHaveLength(0);
+    expect(created).toHaveLength(3);
+  });
+
   it('lists attachment names on a scheduled message', async () => {
     const listSchedules = vi.fn(async (..._args: any[]) =>
       create(board.ListSchedulesResponseSchema, {
@@ -328,7 +392,8 @@ describe('Board REST client', () => {
       .mockResolvedValueOnce(json({ code: 'too_large', message: 'attachments are at most 4 MB' }, 413))
       .mockResolvedValueOnce(new Response('', { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } }))
       .mockResolvedValueOnce(new Response('nope', { status: 500 }));
-    const rest = createBoardRest({ sessionTag: 'tag-1' });
+    const onCredentialRefused = vi.fn();
+    const rest = createBoardRest({ sessionTag: 'tag-1', onCredentialRefused });
     const path = boardRestPath('brd 1', 'attachments', 'a/b');
     expect(path).toBe('/board/v1alpha1/boards/brd%201/attachments/a%2Fb');
     await rest(path);
@@ -344,7 +409,9 @@ describe('Board REST client', () => {
     expect(new Headers(init!.headers).get('TrogonAI-Session')).toBe('tag-1');
     expect(new Headers(init!.headers).get('Authorization')).toBeNull();
     await expect(rest(path)).rejects.toThrow('attachments are at most 4 MB');
+    expect(onCredentialRefused).not.toHaveBeenCalled();
     await expect(rest(path)).rejects.toThrow('Session changed');
+    expect(onCredentialRefused).toHaveBeenCalledTimes(1);
     await expect(rest(path)).rejects.toThrow('Board request failed (500).');
   });
 });

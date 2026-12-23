@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -21,10 +21,13 @@ import { useBoardClient } from '../context';
 import { newId, parseSwimlane, presentationOf, swimlaneValue, type ViewOptions } from './model';
 import { issueKeys } from './queries';
 
+const saveViewKey = (boardId: string) => [...issueKeys.views(boardId), 'save'];
+
 export function useSaveView(boardId: string) {
   const client = useBoardClient();
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: saveViewKey(boardId),
     mutationFn: (request: Parameters<typeof create<typeof board.SaveIssueViewRequestSchema>>[1]) =>
       client.saveIssueView(create(board.SaveIssueViewRequestSchema, { boardId, ...request })),
     // The listed copy carries the revision the next change is sent against, so it follows the answer at once.
@@ -34,6 +37,16 @@ export function useSaveView(boardId: string) {
       ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: issueKeys.views(boardId) }),
   });
+}
+
+/** Why a view cannot be pinned yet. A save outlives its dialog, and pinning at the revision it replaces would race it. */
+export function usePinBlock(boardId: string): (view: board.IssueView | undefined) => string | undefined {
+  const saving = useMutationState({
+    filters: { mutationKey: saveViewKey(boardId), status: 'pending' },
+    select: (mutation) => mutation.state.variables as Pick<board.IssueView, 'scope' | 'viewId'> | undefined,
+  });
+  return (view) =>
+    saving.some((request) => sameView(request, view)) ? 'Wait for the view to finish saving' : undefined;
 }
 
 export function usePinView(boardId: string) {
@@ -95,6 +108,7 @@ export function ViewsSidebar({
   const [collapsed, setCollapsed] = useState(false);
   const [pending, setPending] = useState<board.IssueView>();
   const pin = usePinView(boardId);
+  const pinBlock = usePinBlock(boardId);
   const remove = useDeleteView(boardId);
   const pinned = views.filter((view) => view.pinned);
   const other = views.filter((view) => !view.pinned);
@@ -125,6 +139,8 @@ export function ViewsSidebar({
             type="button"
             variant="ghost"
             size="xs"
+            disabled={Boolean(pinBlock(view))}
+            title={pinBlock(view)}
             onClick={() => pin.mutate(view)}
             aria-label={`${view.pinned ? 'Unpin' : 'Pin'} ${view.name}`}
           >

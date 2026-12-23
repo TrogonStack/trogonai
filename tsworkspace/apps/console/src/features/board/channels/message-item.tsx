@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { board } from '@trogonai/proto';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -64,6 +64,16 @@ export function MessageItem({
   useEffect(() => {
     if (highlighted) element.current?.focus();
   }, [highlighted]);
+
+  // An update can remove the count the viewer has focused. The picker takes the focus then, so the
+  // keyboard stays on this message.
+  const picker = useRef<HTMLElement>(null);
+  const focusedCount = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!focusedCount.current || focusedCount.current.isConnected) return;
+    focusedCount.current = null;
+    if (document.activeElement === document.body) picker.current?.focus();
+  }, [message.reactions]);
 
   const openEditor = (next: Editing) => {
     setBase(snapshotOf(message));
@@ -199,13 +209,17 @@ export function MessageItem({
               variant={reaction.viewerReacted ? 'default' : 'outline'}
               aria-pressed={reaction.viewerReacted}
               aria-label={`${reactionName(reaction.emoji)}, ${reaction.count} ${reaction.count === 1 ? 'reaction' : 'reactions'}`}
+              onFocus={(event) => (focusedCount.current = event.currentTarget)}
+              onBlur={() => (focusedCount.current = null)}
               onClick={() => toggleReaction(reaction.emoji, reaction.viewerReacted)}
             >
               {reactionGlyph(reaction.emoji)} {reaction.count}
             </Button>
           ))}
           <details className="relative">
-            <summary className="cursor-pointer text-xs">Add reaction</summary>
+            <summary ref={picker} className="cursor-pointer text-xs">
+              Add reaction
+            </summary>
             <div className="bg-popover border-border absolute z-10 flex flex-wrap gap-1 rounded-md border p-1">
               {reactionIds.map((id) => {
                 const selected = message.reactions.some((reaction) => reaction.emoji === id && reaction.viewerReacted);

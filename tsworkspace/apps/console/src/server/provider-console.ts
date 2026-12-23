@@ -5,8 +5,14 @@ import type { Duplex } from 'node:stream';
 
 import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../lib/dashboard-features.ts';
 import { isBoardPath } from '../lib/dashboard-path.ts';
-import { boardGateway, consolePageRequest, isBoardRequest, type BoardCredentials } from './board-gateway.ts';
-import { boardTerminalPath } from './board-terminal.ts';
+import {
+  boardGateway,
+  consolePageRequest,
+  isBoardRequest,
+  type BoardCredentials,
+  type SessionCheck,
+} from './board-gateway.ts';
+import { boardTerminalTarget } from './board-terminal.ts';
 import { composeAuthentication } from './compose-authentication.ts';
 import {
   headerValues,
@@ -15,7 +21,14 @@ import {
   type ConsoleRequest,
   type ConsoleResponse,
 } from './console-http.ts';
-import { checkSession, reportSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
+import {
+  checkSession,
+  namesAnotherSession,
+  reportSession,
+  requestCookie,
+  sessionRoutes,
+  sessionTag,
+} from './console-sign-in.ts';
 import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
@@ -196,6 +209,24 @@ async function proxyAssetStatus(req: ConsoleRequest, port: number) {
   }
 }
 
+// Only the relay can tell which session a verified bearer belongs to, so it compares the tag a Board page sent with
+// the exact bearer the Board call would spend.
+async function proxySession(req: ConsoleRequest, port: number, tag: string): Promise<SessionCheck> {
+  const authorization = proxyAuthorization(req);
+  if (!authorization) return 'signed-out';
+  const reply = await fetch('http://127.0.0.1:' + port + '/auth/session', {
+    headers: { authorization, 'trogonai-session': tag },
+    signal: AbortSignal.timeout(10_000),
+    redirect: 'manual',
+  });
+  await reply.body?.cancel();
+  if (reply.status === 401 || reply.status === 403) return 'signed-out';
+  if (reply.status === 409 && reply.headers.get('trogonai-session') === 'mismatch') return 'changed';
+  if (reply.status === 200 && reply.headers.get('content-type')?.split(';', 1)[0] === 'application/json')
+    return 'current';
+  throw new Error('The relay did not check the session.');
+}
+
 function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, credentials: ConsoleAuthMode | 'none') {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
@@ -251,6 +282,9 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
     reply.once('error', fail);
     for (const name of ['content-type', 'location', 'set-cookie']) {
       if (name === 'set-cookie' && credentials === 'none') continue;
+      // The relay has revoked the session, so its cookie is already dead. This reply can arrive after another tab
+      // signs in, and clearing the cookie then would drop that newer session.
+      if (name === 'set-cookie' && req.url === '/auth/logout') continue;
       const value = reply.headers[name];
       if (value !== undefined) res.setHeader(name, value);
     }
@@ -348,8 +382,7 @@ export function providerConsole(
           sessionToken: proxy
             ? undefined
             : async (req) => {
-                const cookies = headerValues(req as ConsoleRequest, 'cookie');
-                const cookie = cookies?.length === 1 ? sessionCookie(cookies[0]) : undefined;
+                const cookie = requestCookie(req as ConsoleRequest);
                 if (!cookie) return undefined;
                 const reply = await fetch('http://127.0.0.1:' + options.relayPort + '/internal/board-credential', {
                   method: 'POST',
@@ -369,6 +402,12 @@ export function providerConsole(
                   return token;
                 throw new Error('The relay returned an unusable Board credential.');
               },
+          sessionTag: proxy ? undefined : (req) => sessionTag(req as ConsoleRequest),
+          verifySession: async (req, tag) => {
+            if (proxy) return proxySession(req as ConsoleRequest, options.relayPort, tag);
+            const current = sessionTag(req as ConsoleRequest);
+            return current === undefined ? 'signed-out' : current === tag ? 'current' : 'changed';
+          },
           sameOrigin: consolePageRequest(origin),
         })
       : undefined;
@@ -389,8 +428,8 @@ export function providerConsole(
         const status = (await session(req as ConsoleRequest)).status;
         if (status !== 204) return res.writeHead(status).end();
       }
-      board.handle(req as IncomingMessage, res as ServerResponse);
-      return;
+      // A Board path this Console does not serve, such as local token entry when deployed, is answered below.
+      if (board.handle(req as IncomingMessage, res as ServerResponse)) return;
     }
     if (!files) return res.writeHead(404).end();
     if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
@@ -449,6 +488,8 @@ export function providerConsole(
       (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
       if (headerValues(req, 'origin')?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
+      if (path === '/auth/logout' && namesAnotherSession(req))
+        return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
     } else if (
       req.method !== 'GET' ||
       (!callbacks.has(path) && !gets.has(path) && !(proxy && target === '/auth/session'))
@@ -474,7 +515,7 @@ export function providerConsole(
           if (chunk.length) return res.writeHead(400).end();
         }
       }
-      return reportSession(res, await session(req));
+      return reportSession(req, res, await session(req));
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };
@@ -491,7 +532,7 @@ export function providerConsole(
     ) {
       return refuse('403 Forbidden');
     }
-    if (!board || req.url !== boardTerminalPath) return refuse('404 Not Found');
+    if (!board || !boardTerminalTarget(req.url)) return refuse('404 Not Found');
     if (!local) return void board.upgrade(req, socket, head);
     socket.once('error', () => socket.destroy());
     void session(req).then(

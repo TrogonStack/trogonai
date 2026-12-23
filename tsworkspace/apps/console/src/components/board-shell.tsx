@@ -3,6 +3,7 @@ import { BirdIcon, KanbanIcon, PlugZapIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { ThemeToggle } from '@/components/app-shell';
+import { ConsoleSignOut } from '@/components/console-session';
 
 const navLink =
   'text-muted-foreground hover:text-foreground focus-visible:ring-ring/70 data-[status=active]:text-foreground inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2';
@@ -35,7 +36,8 @@ export function BoardShell({ children }: { children: ReactNode }) {
             Provider settings
           </a>
         </nav>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1">
+          <ConsoleSignOut />
           <ThemeToggle collapsed />
         </div>
       </header>

@@ -306,11 +306,15 @@ other.
 - Calls go through `useBoardClient()`. Page code never sets an `Authorization`
   header, and the Console server never forwards cookies to the Board.
 
-Credentials flow as follows today. In trusted-proxy mode the page sends the
-session tag and the Console server forwards the one validated bearer the proxy
-supplied. In direct-OIDC mode the Console server holds no Board-audience token
-(the relay keeps the OIDC session cookie to itself), so the Board area shows
-"no Board credential" until the Board-audience credential in section 3 exists.
+Credentials flow as follows today. In trusted-proxy mode the Console server
+forwards the one validated bearer the proxy supplied. In direct-OIDC mode the
+Console server fetches the signed-in person's ID token from the relay and
+attaches it as the bearer, as section 3 describes; the page never sees it.
+In both modes the page names the session it shows in the `TrogonAI-Session`
+header, or in the terminal socket's `session` query parameter. When another
+session has replaced that one, the Console server refuses the call with a 409
+that carries `TrogonAI-Session: mismatch`, and the page asks for a reload. A 409
+without that header is an ordinary Board conflict.
 The Console server forwards `/v1/ws` as a WebSocket upgrade. The sandbox
 WebSocket gateway serves that path, not the Board server, so
 `TROGONAI_BOARD_TERMINAL_UPSTREAM_URL` names its upstream and defaults to the
@@ -328,20 +332,19 @@ to the old page, which stays in service.
 
 Step 3 is in progress. The checklist lives in
 `tsworkspace/apps/console/src/features/board/PARITY.md`, one row per behavior
-of the old modules and browser tests. It now covers the issue list and board,
-issue detail and editing, bulk actions, the My issues dashboard, typed issue
-forms including artifact-reference questions, and the `ResolveIssueLocation`
-wrong-board redirect.
+of the old modules and browser tests. Of its 203 rows, 201 are covered, 2 are
+partial and none are missing. These counts assume that
+[pull request 3990](https://github.com/TrogonStack/trogonai/pull/3990) and
+[pull request 3991](https://github.com/TrogonStack/trogonai/pull/3991) have
+merged.
 
-Open work, by pull request:
+These pull requests merged the last large pieces:
 
+- [Pull request 3952](https://github.com/TrogonStack/trogonai/pull/3952):
+  the Console image and the `trogonai-console` Helm chart.
 - [Pull request 3954](https://github.com/TrogonStack/trogonai/pull/3954):
-  channel attachment upload and download
-  (`POST /v1alpha1/boards/{board}/attachments`,
-  `GET /v1alpha1/boards/{board}/attachments/{id}`), the Slack external delivery
-  panel (`GET /v1alpha1/boards/{board}/threads/{thread}/external`) and the
-  reaction emoji catalog. The Console gateway forwards only Board RPC paths, so
-  these REST routes get their own allowlist.
+  channel attachments, the Slack external delivery panel, the reaction emoji
+  catalog and Markdown that matches the Board page.
 - [Pull request 3955](https://github.com/TrogonStack/trogonai/pull/3955):
   channel inspector state across visits and tabs, and task lease ownership per
   tab.
@@ -352,15 +355,14 @@ Open work, by pull request:
   sandbox key, and then every signed-in Console user reaches the terminal under
   the operator account.
 
-Still open without a pull request:
+The remaining work needs real services, not more page code:
 
-- Server-rendered Markdown (`POST /board/markdown`) is replaced by the client
-  renderer, which does not yet match it everywhere; for example, mailto links
-  are not rendered.
-- The channel inspector rows the checklist marks as missing: restoring the
-  initial channel, unread state across tabs, page hide and history restoration,
-  label validation, snapshot-bound edits, task creation in Tasks, and lease
-  deadline and retry handling.
+- the two partial rows:
+  - compare issuer, subject, tenant and access for the same person through both
+    gateways;
+  - run the terminal panel through a live sandbox WebSocket gateway;
+- the browser acceptance checks at the end of the checklist, including a real
+  cluster where the Console and Board share an issuer.
 
 Steps 4 and 5 wait on the checklist.
 

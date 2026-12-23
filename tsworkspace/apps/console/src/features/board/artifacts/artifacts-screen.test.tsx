@@ -193,6 +193,22 @@ describe('ArtifactsScreen', () => {
     expect(fake.calls.move).toHaveBeenLastCalledWith(expect.objectContaining({ artifactNumber: 3n, beforeNumber: 2n }));
   });
 
+  it('shows the original text of a note whose Markdown cannot render', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const user = userEvent.setup();
+      renderScreen(fakeArtifactBoard());
+      const p = await panel();
+      await p.findByText('No artifacts yet.');
+      const content = `${'>'.repeat(20_000)} too deep to render`;
+      await create_(user, p, { name: 'Deep note', content });
+      await user.click(await p.findByRole('button', { name: /^Deep note/ }));
+      expect(await p.findByText(content)).toHaveProperty('tagName', 'PRE');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('renders a plan with attachments and a video, and keeps old versions viewable', async () => {
     const user = userEvent.setup();
     const fake = fakeArtifactBoard();

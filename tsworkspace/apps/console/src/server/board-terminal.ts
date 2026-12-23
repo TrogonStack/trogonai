@@ -6,6 +6,15 @@ import type { Duplex } from 'node:stream';
 // forwarding stays default-closed like the Board RPC allowlist.
 export const boardTerminalPath = '/v1/ws';
 
+// A browser cannot set headers on a WebSocket, so the page names the session it shows in the one query parameter this
+// path takes. The tag is not a credential, and it stops here: the upstream path never carries it.
+const terminalTarget = /^\/v1\/ws(?:\?session=([A-Za-z0-9_-]{1,256}))?$/;
+
+export function boardTerminalTarget(url: string | undefined): { sessionTag?: string } | undefined {
+  const match = terminalTarget.exec(url ?? '');
+  return match ? { sessionTag: match[1] } : undefined;
+}
+
 // The one credential the upstream receives. The page never supplies it: trusted-proxy mode takes the one validated
 // bearer the proxy sent, local development takes the server-held token, and direct sign-in mints a sandbox session.
 export type TerminalGrant = {
@@ -16,10 +25,13 @@ export type TerminalGrant = {
   dropProtocol?: boolean;
 };
 
+// Undefined when the caller has no credential, 'session-changed' when the tab shows a session that was replaced.
+export type TerminalAnswer = TerminalGrant | 'session-changed' | undefined;
+
 export type BoardTerminalOptions = {
   upstream: URL;
-  // Resolves undefined when the caller has no credential, and rejects when one could not be obtained.
-  authorization: (req: IncomingMessage) => TerminalGrant | undefined | Promise<TerminalGrant | undefined>;
+  // Rejects when a credential could not be obtained or the session could not be checked.
+  authorization: (req: IncomingMessage, sessionTag: string | undefined) => Promise<TerminalAnswer>;
   // The caller proves the upgrade came from the Console page.
   sameOrigin: (req: IncomingMessage) => boolean;
 };
@@ -42,7 +54,8 @@ export function forwardTerminalUpgrade(
   socket: Duplex,
   head: Buffer,
 ): boolean {
-  if (req.url !== boardTerminalPath) return false;
+  const target = boardTerminalTarget(req.url);
+  if (!target) return false;
   socket.once('error', () => socket.destroy());
   if (req.method !== 'GET' || single(req, 'upgrade')?.toLowerCase() !== 'websocket') {
     refuse(socket, 400, 'Bad Request');
@@ -58,21 +71,13 @@ export function forwardTerminalUpgrade(
     refuse(socket, 400, 'Bad Request');
     return true;
   }
-  let grant: TerminalGrant | undefined | Promise<TerminalGrant | undefined>;
-  try {
-    grant = options.authorization(req);
-  } catch {
-    refuse(socket, 502, 'Bad Gateway');
-    return true;
-  }
-  if (grant instanceof Promise) {
-    grant.then(
-      (resolved) => connect(options, req, socket, head, key, version, resolved),
-      () => refuse(socket, 502, 'Bad Gateway'),
-    );
-  } else {
-    connect(options, req, socket, head, key, version, grant);
-  }
+  options.authorization(req, target.sessionTag).then(
+    (answer) =>
+      answer === 'session-changed'
+        ? refuse(socket, 409, 'Conflict')
+        : connect(options, req, socket, head, key, version, answer),
+    () => refuse(socket, 502, 'Bad Gateway'),
+  );
   return true;
 }
 
@@ -114,10 +119,13 @@ function connect(
   const pendingDeadline =
     grant.untilMs === undefined
       ? undefined
-      : setTimeout(() => {
-          call.destroy();
-          refuse(socket, 401, 'Unauthorized');
-        }, Math.min(grant.untilMs - Date.now(), 2 ** 31 - 1));
+      : setTimeout(
+          () => {
+            call.destroy();
+            refuse(socket, 401, 'Unauthorized');
+          },
+          Math.min(grant.untilMs - Date.now(), 2 ** 31 - 1),
+        );
   const fail = () => {
     if (pendingDeadline) clearTimeout(pendingDeadline);
     call.destroy();

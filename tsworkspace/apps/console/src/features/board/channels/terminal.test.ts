@@ -81,12 +81,18 @@ describe('terminalBinding', () => {
 
 describe('terminalSocketUrl', () => {
   it('uses the same origin with the matching scheme', () => {
-    expect(terminalSocketUrl({ origin: 'https://console.example' })).toBe('wss://console.example/v1/ws');
-    expect(terminalSocketUrl({ origin: 'http://localhost:5173' })).toBe('ws://localhost:5173/v1/ws');
+    expect(terminalSocketUrl(undefined, { origin: 'https://console.example' })).toBe('wss://console.example/v1/ws');
+    expect(terminalSocketUrl(undefined, { origin: 'http://localhost:5173' })).toBe('ws://localhost:5173/v1/ws');
+  });
+
+  it('names the session the tab shows, so the Console server can refuse a replaced one', () => {
+    expect(terminalSocketUrl('tag_1', { origin: 'https://console.example' })).toBe(
+      'wss://console.example/v1/ws?session=tag_1',
+    );
   });
 
   it('refuses plain http off loopback', () => {
-    expect(() => terminalSocketUrl({ origin: 'http://console.example' })).toThrow('secure connection');
+    expect(() => terminalSocketUrl(undefined, { origin: 'http://console.example' })).toThrow('secure connection');
   });
 });
 

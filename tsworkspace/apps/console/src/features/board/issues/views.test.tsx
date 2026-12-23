@@ -111,6 +111,57 @@ describe('editing saved views', () => {
     expect(setIssueViewPin.mock.calls[0]![0]).toMatchObject({ viewId: 'plan', ifRevision: 8n, pinned: true });
   });
 
+  it.each(['succeeds', 'fails'])(
+    'disables pinning a view while its save is pending, until the save %s',
+    async (end) => {
+      let views = [planning, mine];
+      let finishSave = (_saved: board.IssueView) => {};
+      let failSave = (_error: Error) => {};
+      const saving = new Promise<board.IssueView>((resolve, reject) => {
+        finishSave = resolve;
+        failSave = reject;
+      });
+      const setIssueViewPin = vi.fn(async (request: board.SetIssueViewPinRequest) =>
+        create(board.IssueViewSchema, { ...planning, pinned: request.pinned, revision: request.ifRevision + 1n }),
+      );
+      renderWithClient(
+        <IssuesBoard boardId="brd" onOpenIssue={open} />,
+        client({ listIssueViews: async () => ({ views }), saveIssueView: () => saving, setIssueViewPin }),
+      );
+      await click('Repository planning');
+      await click('Save view');
+      const dialog = within(await screen.findByRole('dialog'));
+      await userEvent.click(dialog.getByRole('button', { name: 'Save view' }));
+      // Closing the dialog leaves the save running and the pin controls within reach.
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      const pins = ['Pin view', 'Pin Repository planning'].map((name) => screen.getByRole('button', { name }));
+      for (const pin of pins) {
+        expect(pin).toBeDisabled();
+        expect(pin).toHaveAccessibleDescription('Wait for the view to finish saving');
+      }
+      expect(screen.getByRole('button', { name: 'Pin Mine' })).toBeEnabled();
+
+      if (end === 'succeeds') {
+        const saved = create(board.IssueViewSchema, { ...planning, revision: 8n });
+        views = [saved, mine];
+        finishSave(saved);
+      } else {
+        failSave(new Error('save refused'));
+      }
+      for (const pin of pins) {
+        await waitFor(() => expect(pin).toBeEnabled());
+        expect(pin).not.toHaveAccessibleDescription();
+      }
+      await click('Pin view');
+      await waitFor(() => expect(setIssueViewPin).toHaveBeenCalled());
+      expect(setIssueViewPin.mock.calls[0]![0]).toMatchObject({
+        viewId: 'plan',
+        ifRevision: end === 'succeeds' ? 8n : 7n,
+      });
+    },
+  );
+
   it('creates a new view with the chosen scope when no view is active', async () => {
     const saveIssueView = vi.fn(async (request: board.SaveIssueViewRequest) =>
       create(board.IssueViewSchema, { viewId: request.viewId, scope: request.scope, name: request.name, revision: 1n }),

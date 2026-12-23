@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { headerValues, type ConsoleRequest, type ConsoleResponse } from './console-http.ts';
 import type { ManagedLocal } from './managed-local.ts';
 
@@ -17,6 +19,25 @@ export function sessionCookie(header: string | undefined) {
   const pairs = header?.split(/;\s*/).filter(isSession);
   if (pairs?.length !== 1 || !pairs[0].startsWith(sessionName + '=')) return;
   if (opaque.test(pairs[0].slice(sessionName.length + 1))) return pairs[0];
+}
+
+export function requestCookie(req: ConsoleRequest) {
+  const cookies = headerValues(req, 'cookie');
+  return cookies?.length === 1 ? sessionCookie(cookies[0]) : undefined;
+}
+
+// The one name a direct sign-in has in page code, for sign-out, Board calls and the terminal alike. The relay issues a
+// new random cookie at every sign-in, so a digest of it names the sign-in without giving the page the cookie.
+export function sessionTag(req: ConsoleRequest) {
+  const cookie = requestCookie(req);
+  return cookie && createHash('sha256').update(`trogonai.console.board-session.v1\0${cookie}`).digest('base64url');
+}
+
+// A page names the session it shows. The cookie can belong to a newer one that another tab signed in.
+export function namesAnotherSession(req: ConsoleRequest) {
+  const tags = headerValues(req, 'trogonai-session');
+  if (!tags || !req.headers.cookie?.split(/;\s*/).some(isSession)) return false;
+  return tags.length !== 1 || tags[0] !== sessionTag(req);
 }
 
 export function consoleIssuer(value: unknown) {
@@ -114,8 +135,16 @@ export function localSession(req: ConsoleRequest, backend: ManagedLocal) {
   return checkSession(req, (cookie, signal) => backend.request('/auth/session', '', cookie, signal));
 }
 
-export function reportSession(res: ConsoleResponse, session: Awaited<ReturnType<typeof checkSession>>) {
-  if (session.status === 204) res.setHeader(lifetimeHeader, session.seconds);
+export function reportSession(
+  req: ConsoleRequest,
+  res: ConsoleResponse,
+  session: Awaited<ReturnType<typeof checkSession>>,
+) {
+  if (session.status === 204) {
+    res.setHeader(lifetimeHeader, session.seconds);
+    const tag = sessionTag(req);
+    if (tag) res.setHeader('TrogonAI-Session', tag);
+  }
   res.writeHead(session.status).end();
 }
 
@@ -142,7 +171,7 @@ export async function consoleSignIn(
   } else if (req.method !== 'POST' || req.headers.origin !== origin || (body && !switchAccount)) {
     return res.writeHead(400).end();
   }
-  if (path === '/auth/session') return reportSession(res, await localSession(req, backend));
+  if (path === '/auth/session') return reportSession(req, res, await localSession(req, backend));
   if (req.headers.cookie && !cookie && req.headers.cookie.split(/;\s*/).some(isSession))
     return res.writeHead(401).end();
   const reply = await backend.request(path, body, cookie, AbortSignal.timeout(25_000));

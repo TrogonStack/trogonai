@@ -1,5 +1,6 @@
-import { Code, ConnectError } from '@connectrpc/connect';
 import { createContext, useContext, type ReactNode } from 'react';
+
+import { checkConflict, type BoardSessionEvents } from './client';
 
 // Board routes that are not RPC methods: attachment bytes and Slack delivery records. The page always
 // POSTs under `/board/v1alpha1/boards/`, and the Console server maps each path to its Board route and attaches
@@ -15,7 +16,7 @@ export function boardRestPath(boardId: string, ...parts: string[]): string {
     .join('/');
 }
 
-export function createBoardRest(options: { sessionTag?: string; onCredentialRefused?: () => void } = {}): BoardRest {
+export function createBoardRest(options: { sessionTag?: string } & BoardSessionEvents = {}): BoardRest {
   return async (path, init = {}) => {
     const headers = new Headers(init.headers);
     if (options.sessionTag) headers.set('TrogonAI-Session', options.sessionTag);
@@ -29,11 +30,12 @@ export function createBoardRest(options: { sessionTag?: string; onCredentialRefu
       redirect: 'error',
       cache: 'no-store',
     });
-    if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') {
-      throw new ConnectError('Session changed', Code.Unauthenticated);
-    }
+    checkConflict(response, options, init.signal);
     const state = response.status === 401 ? response.headers.get('TrogonAI-Board-State') : null;
-    if (state === 'sign-in-required' || state === 'token-required') options.onCredentialRefused?.();
+    // An aborted call may answer for a session the page has since left, so its refusal says nothing about this one.
+    if ((state === 'sign-in-required' || state === 'token-required') && !init.signal?.aborted) {
+      options.onCredentialRefused?.();
+    }
     if (!response.ok) {
       const error = (await response.json().catch(() => ({}))) as { message?: unknown; error?: { message?: unknown } };
       const message = error.error?.message ?? error.message;

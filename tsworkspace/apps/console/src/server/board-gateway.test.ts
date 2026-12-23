@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import {
@@ -20,6 +21,7 @@ import {
   boardServiceName,
   boardUpstream,
   localBoardGateway,
+  refusedBoardMethods,
 } from './board-gateway';
 import { providerConsole } from './provider-console';
 
@@ -98,9 +100,25 @@ function client(port: number) {
   };
 }
 
+// The relay of a trusted-proxy Console, whose verified bearer belongs to the session `current`. It answers like the
+// provider gateway: 409 for a tag of another session, and the external session otherwise.
+function proxyRelay(current: string) {
+  const calls: { url?: string; headers: IncomingHttpHeaders }[] = [];
+  const listener: RequestListener = (req, res) => {
+    calls.push({ url: req.url, headers: req.headers });
+    if (req.method !== 'GET' || req.url !== '/auth/session') return res.writeHead(500).end();
+    const tag = req.headers['trogonai-session'];
+    if (tag !== undefined && tag !== current) return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ sessionTag: current }));
+  };
+  return { calls, listener };
+}
+
 async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefined, relay?: RequestListener) {
-  // In trusted-proxy mode the relay port is never reached by Board calls. Direct sign-in asks it for the token.
-  const relayPort = await listen(relay ?? ((_req, res) => res.writeHead(500).end()));
+  // In trusted-proxy mode Board calls ask the relay only to check a session tag. Direct sign-in asks it for the token.
+  const relayPort = await listen(
+    relay ?? (mode === 'trusted-proxy' ? proxyRelay('tag_1').listener : (_req, res) => res.writeHead(500).end()),
+  );
   return client(
     await listen(
       providerConsole({
@@ -118,11 +136,49 @@ async function consoleFor(mode: 'oidc' | 'trusted-proxy', upstream: URL | undefi
 const post = { origin, 'content-type': 'application/json', 'connect-protocol-version': '1' };
 
 describe('Board allowlist', () => {
-  it('is exactly the methods of the generated BoardService descriptor', () => {
+  it('is the generated BoardService descriptor minus the methods refused to a browser session', () => {
     expect(board.BoardService.typeName).toBe(boardServiceName);
     const generated = board.BoardService.methods.map((method) => method.name).sort();
-    expect([...boardMethods].sort()).toEqual(generated);
-    expect(boardPaths.size).toBe(generated.length);
+    expect([...refusedBoardMethods]).toEqual(['NarrowHandle']);
+    expect([...boardMethods, ...refusedBoardMethods].sort()).toEqual(generated);
+    expect(boardPaths.size).toBe(generated.length - refusedBoardMethods.length);
+  });
+
+  it('never issues a Board handle to a browser session, in any sign-in mode', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({
+      status: 200,
+      body: '{"accessToken":"handle-for-the-page"}',
+    }));
+    const path = `/${boardServiceName}/NarrowHandle`;
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
+    const localOAuth = {
+      handle: vi.fn<RequestListener>((_, res) => res.writeHead(500).end()),
+      session: vi.fn(async () => ({ status: 204, seconds: '3600' }) as const),
+    };
+    const local = (env: NodeJS.ProcessEnv) =>
+      providerConsole({
+        features: new Set(['provider-settings', 'board']),
+        dist,
+        origin,
+        localOAuth,
+        gateway: '172.16.0.1',
+        board: localBoardGateway({ TROGONAI_BOARD_UPSTREAM_URL: upstream.origin, ...env }, origin),
+      });
+    const consoles = {
+      'trusted-proxy': await consoleFor('trusted-proxy', upstream),
+      oidc: await consoleFor('oidc', upstream, relay.listener),
+      'dev-token': client(await listen(local({ TROGONAI_BOARD_DEV_TOKEN: 'dev-0123456789abcdef' }))),
+      'token-entry': client(await listen(local({ TROGONAI_BOARD_TOKEN_ENTRY: 'local-development' }))),
+    };
+    const saved = await consoles['token-entry']('POST', '/board/token', post, '{"token":"aaa.bbb.ccc"}');
+    const pasted = String(saved.headers['set-cookie']?.[0]).split(';')[0];
+    for (const [mode, call] of Object.entries(consoles)) {
+      const cookie = mode === 'token-entry' ? pasted : consoleCookie;
+      const result = await call('POST', path, { ...post, authorization: jwt, cookie }, '{}');
+      expect(result.status, mode).toBe(404);
+      expect(result.text, mode).not.toContain('handle-for-the-page');
+    }
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -254,6 +310,7 @@ describe('Board forwarding in trusted-proxy mode', () => {
     for (const tag of ['bad tag', ['a', 'b']]) {
       const result = await call('POST', listMethod, { ...post, authorization: jwt, 'trogonai-session': tag });
       expect(result.status).toBe(409);
+      expect(result.headers['trogonai-session']).toBe('mismatch');
     }
     expect(calls).toHaveLength(0);
   });
@@ -271,6 +328,9 @@ describe('Board forwarding in trusted-proxy mode', () => {
 });
 
 const consoleCookie = '__Host-trogon_console=' + 'A'.repeat(43);
+const consoleTag = createHash('sha256')
+  .update(`trogonai.console.board-session.v1\0${consoleCookie}`)
+  .digest('base64url');
 const idToken = 'header.payload.signature';
 
 // A token shaped like the one the relay verified. The Console only reads its claims to name the person and to stop
@@ -310,7 +370,7 @@ describe('Board forwarding in direct sign-in mode', () => {
         ...post,
         authorization: 'Bearer forged.page.token',
         cookie: `other=1; ${consoleCookie}; __Host-trogon_connector_oauth=x`,
-        'trogonai-session': 'tag_1',
+        'trogonai-session': consoleTag,
       },
       '{"boardId":"brd-1"}',
     );
@@ -409,6 +469,94 @@ describe('Board forwarding in direct sign-in mode', () => {
   });
 });
 
+describe('Board calls from a tab whose session was replaced', () => {
+  const rest = '/board/v1alpha1/boards/brd-1';
+  const routes = [
+    ['a read', `/${boardServiceName}/ListIssues`],
+    ['a write', `/${boardServiceName}/WriteMessage`],
+    ['a stream', `/${boardServiceName}/Tail`],
+    ['an attachment upload', `${rest}/attachments`],
+    ['an attachment download', `${rest}/attachments/att-1`],
+    ['the external delivery records', `${rest}/threads/t-1/external`],
+  ] as const;
+
+  it.each(routes)('refuses %s with a stale tag behind a trusted proxy, before Board', async (_name, path) => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const relay = proxyRelay('tag_2');
+    const call = await consoleFor('trusted-proxy', upstream, relay.listener);
+    const headers = { ...post, authorization: jwt };
+    const stale = await call('POST', path, { ...headers, 'trogonai-session': 'tag_1' }, '{}');
+    expect(stale.status).toBe(409);
+    expect(stale.headers['trogonai-session']).toBe('mismatch');
+    expect(calls).toHaveLength(0);
+    // The tag is checked against the exact bearer the call would spend.
+    expect(relay.calls).toHaveLength(1);
+    expect(relay.calls[0].headers.authorization).toBe(jwt);
+    const current = await call('POST', path, { ...headers, 'trogonai-session': 'tag_2' }, '{}');
+    expect(current.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].headers['board-session']).toBe('tag_2');
+  });
+
+  it.each(routes)('refuses %s with a stale tag in direct sign-in, without releasing the token', async (_name, path) => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: signedToken({}) }) }));
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const shown = JSON.parse((await call('GET', '/board/status', { cookie: consoleCookie })).text) as {
+      sessionTag: string;
+    };
+    const replaced = '__Host-trogon_console=' + 'B'.repeat(43);
+    relay.calls.length = 0;
+    const headers = { ...post, 'trogonai-session': shown.sessionTag };
+    const stale = await call('POST', path, { ...headers, cookie: replaced }, '{}');
+    expect(stale.status).toBe(409);
+    expect(stale.headers['trogonai-session']).toBe('mismatch');
+    expect(relay.calls).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+    expect((await call('POST', path, { ...headers, cookie: consoleCookie }, '{}')).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].headers['trogonai-session']).toBeUndefined();
+  });
+
+  it('names a direct sign-in the same way to Board, the Console session and sign-out', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const call = await consoleFor('oidc', upstream, (req, res) => {
+      if (req.url === '/internal/board-credential')
+        return res
+          .writeHead(200, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ token: signedToken({}) }));
+      res.writeHead(204, req.url === '/auth/session' ? { 'x-trogonai-session-seconds': '300' } : {}).end();
+    });
+    const { sessionTag } = JSON.parse((await call('GET', '/board/status', { cookie: consoleCookie })).text);
+    const session = await call('POST', '/auth/session', { origin, cookie: consoleCookie });
+    expect(session.headers['trogonai-session']).toBe(sessionTag);
+    const signOut = { origin, 'trogonai-session': sessionTag };
+    const replaced = '__Host-trogon_console=' + 'B'.repeat(43);
+    expect(await call('POST', '/auth/logout', { ...signOut, cookie: replaced })).toMatchObject({
+      status: 409,
+      headers: { 'trogonai-session': 'mismatch' },
+    });
+    expect((await call('POST', '/auth/logout', { ...signOut, cookie: consoleCookie })).status).toBe(204);
+  });
+
+  it('asks to sign in when the relay no longer accepts the bearer, and never guesses when it cannot answer', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    for (const [relayStatus, status, state] of [
+      [401, 401, 'sign-in-required'],
+      [403, 401, 'sign-in-required'],
+      [500, 502, 'unavailable'],
+      [409, 502, 'unavailable'],
+      [200, 502, 'unavailable'],
+    ] as const) {
+      const call = await consoleFor('trusted-proxy', upstream, (_req, res) => res.writeHead(relayStatus).end());
+      const result = await call('POST', listMethod, { ...post, authorization: jwt, 'trogonai-session': 'tag_1' });
+      expect(result.status, String(relayStatus)).toBe(status);
+      expect(result.headers['trogonai-board-state']).toBe(state);
+    }
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe('Board states', () => {
   it('says plainly that Board is not configured when no upstream is set', async () => {
     const { calls } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
@@ -439,8 +587,10 @@ describe('Board states', () => {
       credentials: 'session',
       terminal: false,
       identity: { issuer: 'https://idp.example', subject: 'person-1', displayName: 'ada' },
+      sessionTag: consoleTag,
     });
     expect(status.text).not.toContain(token);
+    expect(status.text).not.toContain('A'.repeat(43));
   });
 
   it('asks to sign in, in direct sign-in mode, without a live or unexpired sign-in', async () => {
@@ -688,6 +838,51 @@ describe('Board channel attachment and external delivery routes', () => {
     expect(result.status).toBe(200);
     expect(calls[0].headers.authorization).toBe(`Bearer ${idToken}`);
     expect(calls[0].headers.cookie).toBeUndefined();
+  });
+
+  it('refuses an anonymous attachment download without reaching Board', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'green release' }));
+    for (const mode of ['trusted-proxy', 'oidc'] as const) {
+      const call = await consoleFor(mode, upstream);
+      const result = await call('POST', `${files}/att-1`, { origin });
+      expect(result.status, mode).toBe(401);
+      expect(result.headers['trogonai-board-state'], mode).toBe('sign-in-required');
+      expect(JSON.parse(result.text), mode).toEqual({ code: 'unauthenticated', message: 'Sign in to use Board.' });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('asks Board on every attachment download and relays the denial once access is revoked', async () => {
+    let revoked = false;
+    const { calls, upstream } = await boardUpstreamServer(() =>
+      revoked
+        ? { status: 404, body: '{"code":"not_found","message":"attachment not found"}' }
+        : { status: 200, body: 'green release', headers: { 'Content-Type': 'text/plain' } },
+    );
+    const call = await consoleFor('trusted-proxy', upstream);
+    expect((await call('POST', `${files}/att-1`, sameOrigin)).text).toBe('green release');
+    revoked = true;
+    const denied = await call('POST', `${files}/att-1`, sameOrigin);
+    expect(denied.status).toBe(404);
+    expect(denied.text).toBe('{"code":"not_found","message":"attachment not found"}');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('stops attachment downloads once the direct sign-in session is revoked', async () => {
+    let revoked = false;
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'green release' }));
+    const relay = credentialRelay(() =>
+      revoked ? { status: 401 } : { status: 200, body: JSON.stringify({ token: idToken }) },
+    );
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const signedIn = { origin, cookie: consoleCookie };
+    expect((await call('POST', `${files}/att-1`, signedIn)).status).toBe(200);
+    revoked = true;
+    const denied = await call('POST', `${files}/att-1`, signedIn);
+    expect(denied.status).toBe(401);
+    expect(denied.headers['trogonai-board-state']).toBe('sign-in-required');
+    expect(denied.text).not.toContain('green release');
+    expect(calls).toHaveLength(1);
   });
 
   it('answers 404, 405 or 403 for anything else without reaching Board', async () => {

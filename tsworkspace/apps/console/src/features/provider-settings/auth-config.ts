@@ -133,6 +133,7 @@ type ExternalSession = z.infer<typeof externalSession>;
 export type VerifiedSession = {
   kind: 'verified';
   identity: ExternalSession;
+  recheck: () => void;
   logout: (leaveSession: () => void) => void;
   invalidate: () => void;
 };
@@ -200,11 +201,19 @@ export function useExternalSession(issuer: string) {
         current = session;
         window.clearTimeout(expiry);
         scheduleExpiry();
-        setState({ kind: 'verified', identity: session, logout: verify, invalidate: unavailable });
+        setState({
+          kind: 'verified',
+          identity: session,
+          recheck,
+          logout: verify,
+          invalidate: unavailable,
+        });
       } catch {
         if (!request.signal.aborted) unavailable();
       }
     };
+    // Stable for the whole session, so callers can depend on it.
+    const recheck = () => void verify();
     const onVisible = () => {
       if (!document.hidden) void verify();
     };
