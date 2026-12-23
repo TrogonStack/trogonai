@@ -32,7 +32,10 @@ export function createBoardRest(options: { sessionTag?: string } & BoardSessionE
     });
     checkConflict(response, options, init.signal);
     const state = response.status === 401 ? response.headers.get('TrogonAI-Board-State') : null;
-    if (state === 'sign-in-required' || state === 'token-required') options.onCredentialRefused?.();
+    // An aborted call may answer for a session the page has since left, so its refusal says nothing about this one.
+    if ((state === 'sign-in-required' || state === 'token-required') && !init.signal?.aborted) {
+      options.onCredentialRefused?.();
+    }
     if (!response.ok) {
       const error = (await response.json().catch(() => ({}))) as { message?: unknown; error?: { message?: unknown } };
       const message = error.error?.message ?? error.message;

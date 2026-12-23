@@ -13,7 +13,7 @@ import { BoardGate } from './gate';
 import { useBoardRest } from './rest';
 
 type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
-type Route = (init: RequestInit | undefined) => Reply;
+type Route = (init: RequestInit | undefined) => Reply | Promise<Reply>;
 
 // Answers each path from its own list of replies; the last reply repeats.
 function serve(routes: Record<string, Reply | Reply[] | Route>) {
@@ -25,7 +25,7 @@ function serve(routes: Record<string, Reply | Reply[] | Route>) {
     if (route === undefined) return new Response(null, { status: 404 });
     const reply =
       typeof route === 'function'
-        ? route(init)
+        ? await route(init)
         : Array.isArray(route)
           ? route.length > 1
             ? route.shift()!
@@ -56,14 +56,19 @@ function ListBoards() {
   const client = useBoardClient();
   const rest = useBoardRest();
   const [failure, setFailure] = useState('');
+  const [controller] = useState(() => new AbortController());
+  const { signal } = controller;
   const report = (error: unknown) => setFailure(error instanceof Error ? error.message : 'unknown failure');
   return (
     <>
-      <button type="button" onClick={() => void client.listBoards({}).catch(report)}>
+      <button type="button" onClick={() => void client.listBoards({}, { signal }).catch(report)}>
         list boards
       </button>
-      <button type="button" onClick={() => void rest(attachment).catch(report)}>
+      <button type="button" onClick={() => void rest(attachment, { signal }).catch(report)}>
         read attachment
+      </button>
+      <button type="button" onClick={() => controller.abort()}>
+        abort calls
       </button>
       <output>{failure}</output>
     </>
@@ -296,6 +301,41 @@ describe('BoardGate behind a trusted proxy', () => {
       expect(calls).toHaveLength(before);
     },
   );
+
+  describe.each(['list boards', 'read attachment'])('after the page aborts %s', (call) => {
+    it.each([
+      ['Board refuses the credential', refused],
+      [
+        'the Console server says the session was replaced',
+        { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } },
+      ],
+      ['Board reports a conflict', { status: 409 }],
+    ] as [string, Reply][])('keeps Board open when %s', async (_, late) => {
+      let resolve!: (reply: Reply) => void;
+      const promise = new Promise<Reply>((done) => {
+        resolve = done;
+      });
+      const calls = serve({
+        ...proxy,
+        '/auth/session': { body: proxyIdentity() },
+        [listBoards]: () => promise,
+        [attachment]: () => promise,
+      });
+      await userEvent.click(await screen.findByRole('button', { name: call }));
+      const path = call === 'list boards' ? listBoards : attachment;
+      await waitFor(() => expect(calls.at(-1)?.path).toBe(path));
+      await userEvent.click(screen.getByRole('button', { name: 'abort calls' }));
+      expect(calls.at(-1)?.init?.signal?.aborted).toBe(true);
+      const before = calls.length;
+      await act(async () => {
+        resolve(late);
+        await new Promise((done) => setTimeout(done, 50));
+      });
+      expect(screen.getByText('board content')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(calls).toHaveLength(before);
+    });
+  });
 
   it.each(['list boards', 'read attachment'])(
     'stops at once when the Console server says the session was replaced (%s)',
