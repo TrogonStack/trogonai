@@ -49,11 +49,12 @@ def crate_sources(under):
         if package.startswith(under + "/")
     ]
 
-def workspace_compile_fail_library(crate_features, dependency_overrides = {}, tags = []):
+def workspace_compile_fail_library(crate_features, compile_data = [], dependency_overrides = {}, tags = []):
     """Isolates a fixture's feature set without reconfiguring its dependency graph.
 
     Args:
         crate_features: The library features used by the diagnostic goldens.
+        compile_data: Files read by procedural macros while compiling the library.
         dependency_overrides: Workspace dependencies requiring fixture libraries.
         tags: Tags for the library target.
     """
@@ -63,6 +64,7 @@ def workspace_compile_fail_library(crate_features, dependency_overrides = {}, ta
         name = crate["name"] + "_compile_fail",
         srcs = native.glob(["src/**/*.rs"]),
         aliases = crate_aliases(normal = True, proc_macro = True) | crate["aliases"],
+        compile_data = compile_data,
         crate_features = crate_features,
         crate_name = library["crate_name"],
         crate_root = library["root"],

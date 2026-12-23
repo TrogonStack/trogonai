@@ -555,6 +555,16 @@ crate.spec(
     repositories = ["crates_wasm"],
     version = "=2.0.21",
 )
+# On a git commit because the crate isn't on crates.io; keep `rev` equal to the
+# one in rsworkspace/Cargo.toml.
+crate.spec(
+    default_features = False,
+    features = ["alloc", "macros", "uuid"],
+    git = "https://github.com/TrogonStack/rusty-monorepo",
+    package = "trogon_object_id",
+    repositories = ["crates_wasm"],
+    rev = "e4bc5a93e866c275f65100f8a0bc5618a59442c6",
+)
 crate.spec(
     package = "url",
     repositories = ["crates_wasm"],
@@ -564,7 +574,7 @@ crate.spec(
     default_features = False,
     package = "uuid",
     repositories = ["crates_wasm"],
-    version = "=1.24.0",
+    version = "=1.29.3",
 )
 crate.spec(
     features = ["async-spawn", "inter-task-wakeup"],

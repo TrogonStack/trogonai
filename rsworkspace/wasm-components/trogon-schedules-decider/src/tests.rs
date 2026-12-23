@@ -77,11 +77,14 @@ fn create_envelope(id: &str) -> CommandEnvelope {
 
 #[test]
 fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Result<(), DecideError> {
-    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
-    assert_eq!(
-        Component::stream_id(create_envelope(id)).map_err(DecideError::Faulted)?,
-        id
-    );
+    let id = "schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45";
+    let stream_id = "0198fa2f6d0a7b1a8cf9f762e73a1c45";
+    for either_form in [id, stream_id] {
+        assert_eq!(
+            Component::stream_id(create_envelope(either_form)).map_err(DecideError::Faulted)?,
+            stream_id
+        );
+    }
     let session = Session::new(None);
     let initial = session.snapshot();
     let created = session.decide(create_envelope(id))?;
@@ -122,7 +125,7 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
                 payload: payload.clone(),
             })
             .map_err(DecideError::Faulted)?,
-            id
+            stream_id
         );
         let events = session.decide(CommandEnvelope {
             type_: type_url.to_string(),

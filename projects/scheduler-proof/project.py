@@ -110,7 +110,7 @@ inductive Output where
   | reject (reason : Rejection) (id : List UInt8)
   | append (eventType : String) (payload : List UInt8)
 
--- Single-byte protobuf key and length for a 32-byte rendered schedule ID.
+-- Single-byte protobuf key and length for a 45-byte rendered schedule ID.
 def stringField (field : Nat) (id : List UInt8) : List UInt8 :=
   UInt8.ofNat (8 * field + 2) :: UInt8.ofNat id.length :: id
 

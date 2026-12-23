@@ -21,7 +21,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_occurrence_recorded: 
  */
 export type ScheduleOccurrenceRecorded = Message<"trogonai.scheduler.schedules.v1.ScheduleOccurrenceRecorded"> & {
   /**
-   * Stable NATS token used as the schedule stream id and schedule key.
+   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare UUID.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */

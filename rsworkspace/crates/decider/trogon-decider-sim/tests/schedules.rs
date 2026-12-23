@@ -16,9 +16,10 @@ use trogonai_proto::scheduler::schedules::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
 };
 
-const BACKUP_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181be9";
-const MISSING_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bea";
-const OTHER_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181beb";
+const BACKUP_SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181be9";
+const BACKUP_STREAM_ID: &str = "0198be07a38479e1a376f250f9181be9";
+const MISSING_SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181bea";
+const OTHER_SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181beb";
 
 fn schedules_wasm() -> Vec<u8> {
     SimFixture::schedules().bytes().to_vec()
@@ -202,7 +203,7 @@ fn descriptor_lists_create_command() {
 }
 
 #[test]
-fn stream_id_returns_schedule_id() {
+fn stream_id_returns_the_key_the_schedule_is_stored_under() {
     let host = schedules_host();
     let mut instance = host.instantiate(()).unwrap();
 
@@ -210,7 +211,7 @@ fn stream_id_returns_schedule_id() {
         .stream_id(&create_command(BACKUP_SCHEDULE_ID))
         .unwrap()
         .unwrap();
-    assert_eq!(stream, BACKUP_SCHEDULE_ID);
+    assert_eq!(stream, BACKUP_STREAM_ID);
 }
 
 #[test]
@@ -227,7 +228,7 @@ fn run_wasm_resolves_the_first_steps_stream_id() {
     let run = scenario.run_wasm(&mut instance).unwrap();
     assert_eq!(
         run.stream_id,
-        Some(StreamIdOutcome::Resolved(BACKUP_SCHEDULE_ID.to_string()))
+        Some(StreamIdOutcome::Resolved(BACKUP_STREAM_ID.to_string()))
     );
 }
 

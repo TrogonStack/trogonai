@@ -28,6 +28,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    command_domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 /// A complete-but-event-less projection, used to seed an orphan row.
 fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
@@ -215,12 +223,12 @@ async fn projector_folds_event_stream_into_postgres() {
         .map(|schedule| schedule.id)
         .collect();
     assert!(
-        !ids.contains(&fixture_schedule_id("ghost")),
+        !ids.contains(&schedule_object_id("ghost")),
         "orphan must be reconciled away: {ids:?}"
     );
     assert_eq!(
         ids,
-        vec![fixture_schedule_id("orders")],
+        vec![schedule_object_id("orders")],
         "removed schedules stay absent after replay"
     );
 }

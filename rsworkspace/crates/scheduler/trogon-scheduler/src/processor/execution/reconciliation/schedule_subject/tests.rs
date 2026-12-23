@@ -10,7 +10,10 @@ fn execution_subject_uses_the_execution_prefix_and_schedule_id() {
     let key = key("0198fa2f6d0a7b1a8cf9f762e73a1c01");
     let subject = ScheduleSubject::execution(&key);
 
-    assert_eq!(subject.as_str(), format!("scheduler.schedules.execution.v1.{}", key));
+    assert_eq!(
+        subject.as_str(),
+        "scheduler.schedules.execution.v1.0198fa2f6d0a7b1a8cf9f762e73a1c01"
+    );
 }
 
 #[test]
@@ -28,7 +31,7 @@ fn rrule_wakeup_subject_uses_the_rrule_execution_prefix_and_schedule_id() {
 
     assert_eq!(
         subject.as_str(),
-        format!("scheduler.schedules.execution.v1.rrule.{}", key)
+        "scheduler.schedules.execution.v1.rrule.0198fa2f6d0a7b1a8cf9f762e73a1c01"
     );
 }
 

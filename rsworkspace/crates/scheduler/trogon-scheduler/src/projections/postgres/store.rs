@@ -334,7 +334,7 @@ impl PostgresSchedulesProjection {
         schedule_id: &ScheduleId,
     ) -> Result<Option<projections_v1::ScheduleProjection>, SchedulerError> {
         let row = sqlx::query(SELECT_PROJECTION_BY_ID)
-            .bind(schedule_id.as_str())
+            .bind(schedule_id.storage_key())
             .fetch_optional(&self.pool)
             .await
             .map_err(|source| SchedulerError::kv_source("failed to read projected schedule", source))?;
@@ -525,7 +525,7 @@ impl PostgresSchedulesProjection {
 
     pub async fn delete_projection(&self, schedule_id: &ScheduleId) -> Result<(), SchedulerError> {
         sqlx::query("DELETE FROM schedules_projection WHERE schedule_id = $1")
-            .bind(schedule_id.as_str())
+            .bind(schedule_id.storage_key())
             .execute(&self.pool)
             .await
             .map(|_| ())
@@ -535,7 +535,7 @@ impl PostgresSchedulesProjection {
     pub async fn reconcile(&self, live_ids: &HashSet<ScheduleId>) -> Result<(), SchedulerError> {
         // `schedule_id <> ALL($1)` deletes every row absent from the folded state;
         // an empty array makes the predicate true for all rows, clearing the table.
-        let ids: Vec<String> = live_ids.iter().map(|id| id.as_str().to_owned()).collect();
+        let ids: Vec<String> = live_ids.iter().map(ScheduleId::storage_key).collect();
         sqlx::query("DELETE FROM schedules_projection WHERE schedule_id <> ALL($1)")
             .bind(&ids)
             .execute(&self.pool)

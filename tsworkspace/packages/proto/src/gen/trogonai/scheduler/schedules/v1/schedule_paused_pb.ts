@@ -19,7 +19,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_paused: GenFile = /*@
  */
 export type SchedulePaused = Message<"trogonai.scheduler.schedules.v1.SchedulePaused"> & {
   /**
-   * Stable NATS token for the schedule stream being paused.
+   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare UUID.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */

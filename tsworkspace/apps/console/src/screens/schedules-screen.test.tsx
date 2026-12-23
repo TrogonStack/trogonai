@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 import { renderApp } from '@/test/render-app';
 
-const first = '00000000-0000-4000-8000-000000000001';
-const paused = '00000000-0000-4000-8000-000000000003';
+const first = 'schedule_00000000-0000-4000-8000-000000000001';
+const paused = 'schedule_00000000-0000-4000-8000-000000000003';
 
 describe('fake scheduling GUI', () => {
   it('lists all strategies and filters by state, strategy and subject', async () => {

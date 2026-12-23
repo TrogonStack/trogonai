@@ -42,7 +42,8 @@ const EVENTS_STREAM: &str = "SERVE_TEST_EVENTS";
 const SNAPSHOT_BUCKET: &str = "SERVE_TEST_SNAPSHOTS";
 const CREATE_SCHEDULE: &str = "trogonai.scheduler.schedules.v1.CreateSchedule";
 const MODULE_REFERENCE: &str = "scheduler.schedules@0.1.0";
-const SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bec";
+const SCHEDULE_ID: &str = "schedule_0198be07-a384-79e1-a376-f250f9181bec";
+const BARE_SCHEDULE_ID: &str = "0198be07a38479e1a376f250f9181bec";
 const ALICE: &str = "alice";
 const ALICE_SUBJECT: &str = "decider.agent.alice.DeciderService.Decide";
 const MALLORY_SUBJECT: &str = "decider.agent.mallory.DeciderService.Decide";
@@ -295,22 +296,24 @@ impl RunningHost {
         .expect("the host replies before the test times out")
     }
 
+    async fn first_stream_message(&self) -> StreamMessage {
+        let js = jetstream::new(self.client.clone());
+        js.get_stream(EVENTS_STREAM)
+            .await
+            .expect("the host provisioned the events stream")
+            .get_raw_message(1)
+            .await
+            .expect("the command appended an event")
+    }
+
     /// The `Nats-Msg-Id` the first appended event actually landed under.
     ///
     /// Read back off JetStream rather than recomputed, because the point of the
     /// assertion is that the id in the reply and the id on the stream are one
     /// value and not two that happen to agree.
     async fn first_stream_event_id(&self) -> String {
-        let js = jetstream::new(self.client.clone());
-        let message: StreamMessage = js
-            .get_stream(EVENTS_STREAM)
+        self.first_stream_message()
             .await
-            .expect("the host provisioned the events stream")
-            .get_raw_message(1)
-            .await
-            .expect("the command appended an event");
-
-        message
             .headers
             .get("Nats-Msg-Id")
             .expect("every appended event carries its id")
@@ -387,6 +390,11 @@ async fn a_command_is_decided_and_its_events_land_in_jetstream() {
     // The reply's id is the stream's `Nats-Msg-Id`, which is what lets a caller
     // that also tails the stream apply this event exactly once.
     assert_eq!(decided.id, host.first_stream_event_id().await);
+    assert_eq!(
+        host.first_stream_message().await.subject.as_str(),
+        format!("scheduler.schedules.events.{BARE_SCHEDULE_ID}"),
+        "the scheduler records this schedule's events under its bare id, so any other subject forks its history"
+    );
 
     host.stop().await;
 }
@@ -419,13 +427,15 @@ async fn recreating_a_schedule_conflicts_instead_of_forking_its_history() {
         "the conflict this test is about only means something if the first write landed"
     );
 
-    let second = host.decide(&create_schedule(SCHEDULE_ID)).await;
+    for either_form in [SCHEDULE_ID, BARE_SCHEDULE_ID] {
+        let second = host.decide(&create_schedule(either_form)).await;
 
-    assert_eq!(
-        fault_reason(&second),
-        FaultClass::Conflict.reason(),
-        "a caller told 'storage' would page an operator over a write it lost fairly"
-    );
+        assert_eq!(
+            fault_reason(&second),
+            FaultClass::Conflict.reason(),
+            "a caller told 'storage' would page an operator over a write it lost fairly"
+        );
+    }
 
     host.stop().await;
 }

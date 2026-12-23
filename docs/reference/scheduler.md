@@ -18,9 +18,16 @@ The host derives the principal from the delivered subject. Use the mapped
 principal ID from [ADR 0082](../adr/0082-bus-principal-from-subject-and-edge-proof-of-possession.md).
 `ScheduleOwner::from_principal` takes the first eight bytes of SHA-256 over
 the UTF-8 string `kind:id`. `schedule_id(number)` appends the caller's unsigned
-64-bit number in big-endian order. The resulting schedule ID is a UUID
-rendered as 32 lowercase hex digits. Allocate a fresh number for every edit.
-Remove the previous schedule before creating its replacement.
+64-bit number in big-endian order. The resulting 16 bytes form a UUID, and the
+schedule ID is `schedule_` followed by that UUID in lowercase hyphenated form,
+such as `schedule_0191a4f2-7c1e-7b3a-9d2f-5e6a7b8c9d0e`. Allocate a fresh number
+for every edit. Remove the previous schedule before creating its replacement.
+
+Commands and queries also accept the bare UUID, with or without hyphens. New
+events, replies, query results and delivery headers always carry the
+`schedule_` form. Stream subjects and projection keys use the 32 lowercase hex
+digits of the UUID. Events recorded before the prefix was introduced keep the
+bare form and remain readable.
 
 The host checks ownership for every command. Its subject policy must also
 permit the exact delivery target and any sampling source on creation.

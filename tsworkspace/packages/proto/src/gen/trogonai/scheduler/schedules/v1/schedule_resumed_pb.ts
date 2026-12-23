@@ -19,7 +19,7 @@ export const file_trogonai_scheduler_schedules_v1_schedule_resumed: GenFile = /*
  */
 export type ScheduleResumed = Message<"trogonai.scheduler.schedules.v1.ScheduleResumed"> & {
   /**
-   * Stable NATS token for the schedule stream being resumed.
+   * Object id of the schedule, `schedule_<uuid>`. Older events hold the bare UUID.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */

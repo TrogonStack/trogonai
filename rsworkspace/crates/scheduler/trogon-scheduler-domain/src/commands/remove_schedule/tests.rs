@@ -72,52 +72,52 @@ fn paused(id: &str) -> v1::ScheduleEvent {
 #[test]
 fn given_when_then_supports_remove_job_decider() {
     TestCase::<RemoveSchedule>::new()
-        .given([added("0198fa2f6d0a7b1a8cf9f762e73a1c45")])
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
-        .then([removed("0198fa2f6d0a7b1a8cf9f762e73a1c45")]);
+        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .then([removed("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")]);
 }
 
 #[test]
 fn given_when_then_removes_disabled_jobs() {
     TestCase::<RemoveSchedule>::new()
-        .given([added("0198fa2f6d0a7b1a8cf9f762e73a1c45")])
-        .given([paused("0198fa2f6d0a7b1a8cf9f762e73a1c45")])
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
-        .then([removed("0198fa2f6d0a7b1a8cf9f762e73a1c45")]);
+        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([paused("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
+        .then([removed("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")]);
 }
 
 #[test]
 fn given_when_then_rejects_removing_missing_jobs() {
     TestCase::<RemoveSchedule>::new()
         .given_no_history()
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(RemoveScheduleError::ScheduleNotFound {
-            id: ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c45").unwrap(),
+            id: ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
         });
 }
 
 #[test]
 fn given_when_then_rejects_removing_deleted_job() {
     TestCase::<RemoveSchedule>::new()
-        .given([added("0198fa2f6d0a7b1a8cf9f762e73a1c45")])
-        .given([removed("0198fa2f6d0a7b1a8cf9f762e73a1c45")])
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
+        .given([added("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .given([removed("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(RemoveScheduleError::ScheduleDeleted {
-            id: ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c45").unwrap(),
+            id: ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
         });
 }
 
 #[test]
 fn errors_display_user_facing_messages() {
-    let id = ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c45").unwrap();
+    let id = ScheduleId::parse("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
 
     assert_eq!(
         RemoveScheduleError::ScheduleNotFound { id: id.clone() }.to_string(),
-        "schedule '0198fa2f6d0a7b1a8cf9f762e73a1c45' does not exist"
+        "schedule 'schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
     );
     assert_eq!(
         RemoveScheduleError::ScheduleDeleted { id }.to_string(),
-        "schedule '0198fa2f6d0a7b1a8cf9f762e73a1c45' was deleted"
+        "schedule 'schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
     );
     assert_eq!(
         RemoveScheduleError::MissingStateValue.to_string(),
@@ -140,7 +140,7 @@ fn decide_rejects_invalid_state_values() {
             schedule: MessageField::default(),
             pending_occurrence_at: MessageField::default(),
         })
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(RemoveScheduleError::MissingStateValue);
 
     TestCase::<RemoveSchedule>::new()
@@ -152,7 +152,7 @@ fn decide_rejects_invalid_state_values() {
             schedule: MessageField::default(),
             pending_occurrence_at: MessageField::default(),
         })
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(RemoveScheduleError::UnknownStateValue { value: 123 });
 
     TestCase::<RemoveSchedule>::new()
@@ -164,13 +164,13 @@ fn decide_rejects_invalid_state_values() {
             schedule: MessageField::default(),
             pending_occurrence_at: MessageField::default(),
         })
-        .when(remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45"))
+        .when(remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
         .then_error(RemoveScheduleError::UnknownStateValue { value: 0 });
 }
 
 #[test]
 fn decider_trait_methods_delegate_to_schedule_state() {
-    let command = remove_job_command("0198fa2f6d0a7b1a8cf9f762e73a1c45");
+    let command = remove_job_command("schedule_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45");
 
     assert_eq!(command.stream_id(), &command.id);
     assert_eq!(

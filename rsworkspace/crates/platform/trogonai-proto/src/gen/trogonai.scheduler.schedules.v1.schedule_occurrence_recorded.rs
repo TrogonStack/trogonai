@@ -6,7 +6,7 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ScheduleOccurrenceRecorded {
-    /// Stable NATS token used as the schedule stream id and schedule key.
+    /// Object id of the schedule, `schedule_<uuid>`. Older events hold the bare UUID.
     ///
     /// Field 1: `schedule_id`
     #[serde(
