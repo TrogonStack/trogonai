@@ -50,6 +50,8 @@ fn source_subject_ends_in_the_hex_uuid_of_an_object_id() {
         "schedule_>",
         "0198fa2f6d0a7b1a8cf9f762e73a1c01",
         "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01",
+        "schedule_0198fa2f6d0a7b1a8cf9f762e73a1c01",
+        "schedule_0198FA2F-6D0A-7B1A-8CF9-F762E73A1C01",
     ] {
         assert!(live_request(id).source_subject().is_err(), "{id}");
     }

@@ -81,12 +81,17 @@ struct Instant {
 
 impl LiveRequest {
     /// The subject Scheduler records this schedule's events on, which ends in
-    /// the id's UUID as 32 hex digits.
+    /// the id's UUID as 32 hex digits. Only the spelling Scheduler writes is
+    /// accepted, because `verify_source` compares the id as text.
     fn source_subject(&self) -> Result<String> {
         let id = self
             .schedule_id
             .strip_prefix("schedule_")
-            .and_then(|id| Uuid::try_parse(id).ok())
+            .and_then(|id| {
+                Uuid::try_parse(id)
+                    .ok()
+                    .filter(|uuid| uuid.hyphenated().to_string() == id)
+            })
             .context("invalid live report schedule")?;
         Ok(format!("scheduler.schedules.events.{}", id.simple()))
     }
