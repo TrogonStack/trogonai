@@ -76,7 +76,10 @@ async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own()
 
 #[tokio::test]
 async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_attempts() {
-    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(failed_start::tests::taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
 
     let container = lifeline::start_listener_container(|| {
@@ -94,7 +97,10 @@ async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_
 
 #[tokio::test]
 async fn a_tied_container_starts_past_taken_ports() {
-    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        held.push(failed_start::tests::taken_port().await);
+    }
     let attempts = AtomicUsize::new(0);
 
     let _container = start_tied(|| {
@@ -114,6 +120,27 @@ async fn a_tied_container_starts_past_taken_ports() {
 fn default_jetstream_request_enables_failure_diagnostics() {
     let request = image(&NatsServerCmd::default().with_jetstream());
     assert!(FixtureDiagnostics::for_request(&request).is_some());
+}
+
+#[test]
+fn readiness_probe_uses_client_defaults_and_strips_url_metadata() {
+    assert_eq!(
+        nats_probe_address("nats://127.0.0.1"),
+        Some("127.0.0.1:4222".to_owned())
+    );
+    assert_eq!(
+        nats_probe_address("nats://user:secret@[::1]:4333/#local"),
+        Some("[::1]:4333".to_owned())
+    );
+    assert_eq!(
+        nats_probe_address("127.0.0.1:4334?name=fixture"),
+        Some("127.0.0.1:4334".to_owned())
+    );
+}
+
+#[test]
+fn readiness_probe_rejects_addresses_without_a_host() {
+    assert_eq!(nats_probe_address("nats:///4222"), None);
 }
 
 #[tokio::test]
