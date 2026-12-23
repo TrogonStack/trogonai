@@ -40,7 +40,7 @@ import {
   useViewsQuery,
   useWorkflowQuery,
 } from './queries';
-import { SaveViewDialog, sameView, usePinView, ViewOptionsDialog, ViewsSidebar } from './views';
+import { SaveViewDialog, sameView, usePinBlock, usePinView, ViewOptionsDialog, ViewsSidebar } from './views';
 
 type Issue = board.Issue;
 
@@ -84,6 +84,7 @@ export function IssuesBoard({
   // The listed copy carries the latest revision and pin state of the active view.
   const currentView = activeView && (views.data?.find((view) => sameView(view, activeView)) ?? activeView);
   const pinView = usePinView(boardId);
+  const pinBlock = usePinBlock(boardId)(currentView);
   const filter = currentView?.filter;
   const board_ = useRepositoryBoardQuery(boardId, query, filter);
   const search = useSearchIssuesQuery(boardId, query, layout === 'list', filter);
@@ -270,7 +271,8 @@ export function IssuesBoard({
             type="button"
             variant="outline"
             aria-pressed={currentView.pinned}
-            disabled={pinView.isPending}
+            disabled={pinView.isPending || Boolean(pinBlock)}
+            title={pinBlock}
             onClick={() => pinView.mutate(currentView, { onSuccess: setActiveView })}
           >
             {currentView.pinned ? 'Unpin view' : 'Pin view'}
