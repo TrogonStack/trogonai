@@ -1666,7 +1666,7 @@ async fn sign_in_answers_unavailable_until_ready_while_the_rest_of_board_serves(
 #[tokio::test]
 async fn a_session_cookie_is_refused_while_sign_in_is_pending() {
     let harness = Harness::pending().await;
-    let store = Store::open(harness.js.clone()).await.unwrap();
+    let store = Store::open(harness.js.clone()).await.unwrap().with_parent(TENANT);
     let bearers =
         JwksOidcVerifier::with_static_jwks(issuer(), vec![BEARER_AUDIENCE.into()], harness.idp.keys.jwks.clone());
     // Nothing listens on the discard port, so a cookie that resolves stops at the membership check.
