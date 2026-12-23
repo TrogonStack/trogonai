@@ -1,7 +1,7 @@
 [package]
 name = "trogonai-harness-cli"
 description = "Command-line entry point for the Rust coding agent."
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
