@@ -1,4 +1,4 @@
-use a2a_auth_callout::credentials::oidc::OidcIssuerUrl;
+use a2a_auth_callout::credentials::oidc::{OidcIssuerUrl, OidcRoots};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 
@@ -81,8 +81,9 @@ fn endpoint(raw: &str, name: &'static str) -> Result<url::Url, ProviderError> {
     Ok(url)
 }
 
-pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+pub(crate) fn http_client(issuer_roots: &OidcRoots) -> reqwest::Result<reqwest::Client> {
+    issuer_roots
+        .trusted_by(reqwest::Client::builder())
         .timeout(OUTBOUND_TIMEOUT)
         .connect_timeout(OUTBOUND_CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())

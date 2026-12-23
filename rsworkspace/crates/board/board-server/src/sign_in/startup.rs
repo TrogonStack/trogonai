@@ -6,7 +6,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use a2a_auth_callout::{
     AudienceAccount,
-    credentials::oidc::{JwksOidcVerifier, OidcIssuerUrl},
+    credentials::oidc::{JwksOidcVerifier, OidcIssuerUrl, OidcRoots},
 };
 use anyhow::Context as _;
 
@@ -21,6 +21,7 @@ pub struct PreparedSignIn {
     config: SignInConfig,
     client_secret: ClientSecret,
     issuer: OidcIssuerUrl,
+    issuer_roots: OidcRoots,
     tenant: AudienceAccount,
     http: reqwest::Client,
 }
@@ -76,13 +77,23 @@ impl Backoff {
 
 impl PreparedSignIn {
     /// Reads the client secret and checks every setting that needs no network. Any error here is a configuration
-    /// error and must stop startup.
-    pub async fn prepare(config: SignInConfig, issuer: &str, tenant: &str) -> anyhow::Result<Self> {
-        Self::prepare_for(config, OidcIssuerUrl::parse(issuer)?, tenant).await
+    /// error and must stop startup. `issuer_roots` verify the IdP in addition to the bundled public roots.
+    pub async fn prepare(
+        config: SignInConfig,
+        issuer: &str,
+        issuer_roots: OidcRoots,
+        tenant: &str,
+    ) -> anyhow::Result<Self> {
+        Self::prepare_for(config, OidcIssuerUrl::parse(issuer)?, issuer_roots, tenant).await
     }
 
     /// [`Self::prepare`] for an issuer that is already parsed.
-    pub(super) async fn prepare_for(config: SignInConfig, issuer: OidcIssuerUrl, tenant: &str) -> anyhow::Result<Self> {
+    pub(super) async fn prepare_for(
+        config: SignInConfig,
+        issuer: OidcIssuerUrl,
+        issuer_roots: OidcRoots,
+        tenant: &str,
+    ) -> anyhow::Result<Self> {
         let contents = tokio::fs::read_to_string(&config.client_secret_file)
             .await
             .with_context(|| format!("reading the file named by {CLIENT_SECRET_FILE}"))?;
@@ -94,7 +105,8 @@ impl PreparedSignIn {
             client_secret,
             issuer,
             tenant: AudienceAccount::try_new(tenant)?,
-            http: provider::http_client()?,
+            http: provider::http_client(&issuer_roots)?,
+            issuer_roots,
         })
     }
 
@@ -108,10 +120,13 @@ impl PreparedSignIn {
         let provider = ProviderMetadata::discover(&self.http, &self.issuer, self.config.token_auth_method).await?;
         // A JWKS failure is retried even when it comes from a misconfigured IdP: retrying is harmless, and the
         // issuer and endpoint checks above already caught the metadata that can never work.
-        let id_tokens =
-            JwksOidcVerifier::discover(self.issuer.clone(), vec![self.config.client_id.as_str().to_owned()])
-                .await
-                .map_err(|error| SetupError::Transient(error.into()))?;
+        let id_tokens = JwksOidcVerifier::discover_trusting(
+            self.issuer.clone(),
+            vec![self.config.client_id.as_str().to_owned()],
+            &self.issuer_roots,
+        )
+        .await
+        .map_err(|error| SetupError::Transient(error.into()))?;
         // Discovery only names `jwks_uri`. Without loading the keys once, sign-in would turn ready while no callback
         // could verify its ID token.
         id_tokens
