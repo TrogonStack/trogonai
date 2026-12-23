@@ -50,7 +50,14 @@ async fn actual_spicedb_enforces_schema_grants_denials_and_subject_types() -> Re
             .with_exposed_port(50051.tcp())
             .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
             .with_startup_timeout(Duration::from_secs(90))
-            .with_cmd(["serve", "--datastore-engine", "memory", "--grpc-preshared-key", TOKEN])
+            .with_cmd([
+                "serve",
+                "--datastore-engine",
+                "memory",
+                "--grpc-preshared-key",
+                TOKEN,
+                "--telemetry-endpoint=",
+            ])
     })
     .await?;
     let endpoint = format!(
