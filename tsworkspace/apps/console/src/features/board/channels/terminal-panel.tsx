@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import { useBoardClient } from '../context';
+import { useBoardClient, useBoardSessionTag } from '../context';
 import { useBoardStatus } from '../status';
 import { usePageHidden } from './page-lifecycle';
 import { TerminalSession, terminalBinding } from './terminal';
@@ -20,15 +20,17 @@ export function TerminalPanel({
   createSocket?: () => WebSocket;
 }) {
   const client = useBoardClient();
+  const sessionTag = useBoardSessionTag();
   // Direct sign-in forwards Board calls but cannot open the terminal socket yet, so the server reports it apart.
   const terminal = useBoardStatus().data?.terminal === true;
   const session = useMemo(
     () =>
       new TerminalSession({
         readThread: (threadId, signal) => client.getThread({ boardId, threadId }, { signal }),
+        sessionTag,
         createSocket,
       }),
-    [boardId, client, createSocket],
+    [boardId, client, sessionTag, createSocket],
   );
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // A page put in the back/forward cache releases its terminal, as the old Board page did.

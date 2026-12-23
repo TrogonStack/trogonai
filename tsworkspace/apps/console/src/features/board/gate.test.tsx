@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
 
-import { useBoardClient } from './context';
+import { useBoardClient, useBoardSessionTag } from './context';
 import { BoardGate } from './gate';
 
 type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
@@ -41,6 +41,7 @@ function serve(routes: Record<string, Reply | Reply[] | Route>) {
       <BoardGate>
         <p>board content</p>
         <ListBoards />
+        <SessionTag />
       </BoardGate>
     </QueryClientProvider>,
   );
@@ -55,6 +56,10 @@ function ListBoards() {
       list boards
     </button>
   );
+}
+
+function SessionTag() {
+  return <p>terminal session {useBoardSessionTag() ?? 'none'}</p>;
 }
 
 afterEach(() => {
@@ -145,6 +150,37 @@ describe('BoardGate with direct sign-in', () => {
   });
 });
 
+describe('BoardGate when the direct sign-in was replaced', () => {
+  const ready = (sessionTag: string, displayName: string) => ({
+    body: {
+      state: 'ready',
+      credentials: 'session',
+      sessionTag,
+      identity: { issuer: 'https://idp.example', subject: displayName, displayName },
+    },
+  });
+  const listBoards = '/trogonai.board.v1alpha1.BoardService/ListBoards';
+
+  it('names the session it shows on every Board call and asks to reload once that session is replaced', async () => {
+    const calls = serve({
+      '/board/status': [ready('tag_1', 'ada'), ready('tag_2', 'grace')],
+      [listBoards]: { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'list boards' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your Board sign-in is no longer valid');
+    // The tab never adopts the other sign-in, so nothing written for one person is sent as another.
+    expect(screen.queryByText('board content')).not.toBeInTheDocument();
+    expect(screen.queryByText('grace')).not.toBeInTheDocument();
+    const sent = calls.filter((call) => call.path === listBoards);
+    expect(sent.map((call) => new Headers(call.init?.headers).get('TrogonAI-Session'))).toEqual(['tag_1']);
+  });
+
+  it('gives the terminal the same session', async () => {
+    serve({ '/board/status': ready('tag_1', 'ada') });
+    expect(await screen.findByText('terminal session tag_1')).toBeInTheDocument();
+  });
+});
+
 describe('BoardGate with local token entry', () => {
   it('sends a pasted token to the Console server and never keeps it in the page', async () => {
     const calls = serve({
@@ -220,9 +256,12 @@ describe('BoardGate with local token entry', () => {
           : new Response(null, { status: 401 });
       }
       if (path === '/api/capabilities')
-        return new Response(JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: ['provider-settings', 'board'] } }), {
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return new Response(
+          JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: ['provider-settings', 'board'] } }),
+          {
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
       if (path === '/board/status')
         return new Response(JSON.stringify({ state: 'ready', credentials: 'server' }), {
           headers: { 'Content-Type': 'application/json' },

@@ -24,6 +24,7 @@ function sessionFetch(onCredentialRefused?: () => void): typeof fetch {
       onCredentialRefused?.();
     }
     if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') {
+      if (!init?.signal?.aborted) onCredentialRefused?.();
       throw new ConnectError('Session changed', Code.Unauthenticated);
     }
     return response;

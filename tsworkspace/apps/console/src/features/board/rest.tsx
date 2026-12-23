@@ -30,6 +30,7 @@ export function createBoardRest(options: { sessionTag?: string; onCredentialRefu
       cache: 'no-store',
     });
     if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') {
+      options.onCredentialRefused?.();
       throw new ConnectError('Session changed', Code.Unauthenticated);
     }
     const state = response.status === 401 ? response.headers.get('TrogonAI-Board-State') : null;

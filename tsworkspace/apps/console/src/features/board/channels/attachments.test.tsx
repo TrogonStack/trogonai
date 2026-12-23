@@ -328,7 +328,8 @@ describe('Board REST client', () => {
       .mockResolvedValueOnce(json({ code: 'too_large', message: 'attachments are at most 4 MB' }, 413))
       .mockResolvedValueOnce(new Response('', { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } }))
       .mockResolvedValueOnce(new Response('nope', { status: 500 }));
-    const rest = createBoardRest({ sessionTag: 'tag-1' });
+    const onCredentialRefused = vi.fn();
+    const rest = createBoardRest({ sessionTag: 'tag-1', onCredentialRefused });
     const path = boardRestPath('brd 1', 'attachments', 'a/b');
     expect(path).toBe('/board/v1alpha1/boards/brd%201/attachments/a%2Fb');
     await rest(path);
@@ -344,7 +345,9 @@ describe('Board REST client', () => {
     expect(new Headers(init!.headers).get('TrogonAI-Session')).toBe('tag-1');
     expect(new Headers(init!.headers).get('Authorization')).toBeNull();
     await expect(rest(path)).rejects.toThrow('attachments are at most 4 MB');
+    expect(onCredentialRefused).not.toHaveBeenCalled();
     await expect(rest(path)).rejects.toThrow('Session changed');
+    expect(onCredentialRefused).toHaveBeenCalledTimes(1);
     await expect(rest(path)).rejects.toThrow('Board request failed (500).');
   });
 });

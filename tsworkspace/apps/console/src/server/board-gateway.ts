@@ -3,15 +3,26 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import { request as httpsRequest } from 'node:https';
 import type { Duplex } from 'node:stream';
 
-import { boardTerminalPath, forwardTerminalUpgrade, type TerminalGrant } from './board-terminal.ts';
+import {
+  boardTerminalTarget,
+  forwardTerminalUpgrade,
+  type TerminalAnswer,
+  type TerminalGrant,
+} from './board-terminal.ts';
 import { RelayStartupError } from './provider-relay.ts';
 
 export const boardServiceName = 'trogonai.board.v1alpha1.BoardService';
 export const boardStatusPath = '/board/status';
 export const boardTokenPath = '/board/token';
 
-// Every unary and streaming method of trogonai.board.v1alpha1.BoardService. The test beside this file compares the
-// list with the generated service descriptor in both directions, so a method added to the proto fails the
+// Methods that hand their caller a Board credential. Board answers NarrowHandle with an access token, and it refuses
+// a browser only when it runs behind the trusted proxy itself: here it sees the bearer this server attached and would
+// issue one. So these never leave the Console server, in any sign-in mode, and the page gets the 404 of any unknown
+// path.
+export const refusedBoardMethods = ['NarrowHandle'] as const;
+
+// Every other unary and streaming method of trogonai.board.v1alpha1.BoardService. The test beside this file compares
+// both lists with the generated service descriptor in both directions, so a method added to the proto fails the
 // build until it is reviewed here.
 export const boardMethods = [
   'MoveIssueArtifact',
@@ -116,7 +127,6 @@ export const boardMethods = [
   'DismissInboxItem',
   'SnoozeInboxItem',
   'SetInboxReminder',
-  'NarrowHandle',
   'MutateBoard',
   'ListActors',
   'ListWatchers',
@@ -158,7 +168,12 @@ export type BoardStatus = {
   credentials: 'proxy' | 'server' | 'session' | 'token-entry' | 'none';
   terminal: boolean;
   identity?: BoardIdentity;
+  // Direct sign-in only: names the sign-in this answer is about. The page sends it back on every Board call, so a tab
+  // left open across another sign-in is refused instead of acting as the new person.
+  sessionTag?: string;
 };
+// Whether the session tag a page sent still names the session its request authenticates with.
+export type SessionCheck = 'current' | 'changed' | 'signed-out';
 
 // The Board REST routes the channel inspector uses besides the RPC service: channel attachment upload and
 // download, and the Slack external delivery records of a thread. The page always POSTs, so the Console origin
@@ -329,6 +344,11 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
     .end(JSON.stringify({ code, message }));
 }
 
+// The page reads this header on a 409 as "the session this tab shows was replaced".
+function sessionChanged(res: ServerResponse) {
+  res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
+}
+
 function tooLarge(res: ServerResponse) {
   res
     .writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' })
@@ -451,6 +471,12 @@ export type BoardGatewayOptions = {
   // person's token, with only the browser's own cookie, or resolves undefined when there is no live session.
   // It rejects when the relay cannot answer. The token is attached to the Board call and never reaches the page.
   sessionToken?: (req: IncomingMessage) => Promise<string | undefined>;
+  // Compares the session tag a page sent with the session the request authenticates with, and rejects when that cannot
+  // be answered. Board checks a tag only behind its own trusted proxy, and the sandbox gateway never does, so this
+  // server is the one that refuses a replaced session. Without it a tag names no known session and is refused.
+  verifySession?: (req: IncomingMessage, tag: string) => Promise<SessionCheck>;
+  // Direct sign-in only: the tag of the request's own session, which the status hands to the page.
+  sessionTag?: (req: IncomingMessage) => string | undefined;
   // Direct sign-in only: the operator's sandbox API key. With it, a signed-in person's terminal upgrade gets a
   // freshly minted sandbox session attached server side. Without it the terminal answers 503.
   sandboxApiKey?: string;
@@ -501,16 +527,47 @@ export function boardGateway(options: BoardGatewayOptions) {
     if (credentials !== 'oidc') return fixed;
     const token = await sessionToken!(req);
     if (token === undefined) return { state: 'sign-in-required', credentials: 'session', terminal: false };
-    if (refusedToken !== undefined && refusedToken !== token)
-      refusedToken = undefined;
+    if (refusedToken !== undefined && refusedToken !== token) refusedToken = undefined;
     if (refusedToken === token) return { state: 'sign-in-required', credentials: 'session', terminal: false };
     const { identity, expiresAtMs } = tokenClaims(token);
     if (expiresAtMs !== undefined && expiresAtMs <= Date.now())
       return { state: 'sign-in-required', credentials: 'session', terminal: false };
-    return { state: 'ready', credentials: 'session', terminal: fixed.terminal, ...(identity ? { identity } : {}) };
+    const tag = options.sessionTag?.(req);
+    return {
+      state: 'ready',
+      credentials: 'session',
+      terminal: fixed.terminal,
+      ...(identity ? { identity } : {}),
+      ...(tag === undefined ? {} : { sessionTag: tag }),
+    };
   }
 
-  function forward(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute) {
+  async function checkSession(req: IncomingMessage, tag: string): Promise<SessionCheck> {
+    return options.verifySession ? options.verifySession(req, tag) : 'changed';
+  }
+
+  // Every Board call passes here, so no route can forward a tag the session no longer matches.
+  function admit(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute) {
+    const tags = req.headersDistinct['trogonai-session'];
+    if (!tags) return forward(req, res, target, route);
+    if (tags.length !== 1 || !sessionTag.test(tags[0])) return sessionChanged(res);
+    let closed = false;
+    res.once('close', () => (closed = true));
+    checkSession(req, tags[0]).then(
+      (check) => {
+        if (closed) return;
+        if (check === 'changed') return sessionChanged(res);
+        if (check === 'signed-out')
+          return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
+        forward(req, res, target, route, tags[0]);
+      },
+      () => {
+        if (!closed) refuse(res, 502, 'unavailable', 'The Console sign-in service did not answer.', 'unavailable');
+      },
+    );
+  }
+
+  function forward(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute, tag?: string) {
     const headers: Record<string, string> = {};
     for (const name of route.headers) {
       const values = req.headersDistinct[name];
@@ -531,11 +588,7 @@ export function boardGateway(options: BoardGatewayOptions) {
         return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
       }
       headers.authorization = authorization[0];
-      const tags = req.headersDistinct['trogonai-session'];
-      if (tags) {
-        if (tags.length !== 1 || !sessionTag.test(tags[0])) return res.writeHead(409).end();
-        headers['board-session'] = tags[0];
-      }
+      if (tag !== undefined) headers['board-session'] = tag;
     } else if (credentials === 'oidc') {
       if (!sessionToken) return refuse(res, 503, 'unavailable', 'Board is not available.', 'credential-unavailable');
       const aborted = new AbortController();
@@ -633,7 +686,13 @@ export function boardGateway(options: BoardGatewayOptions) {
 
   // The browser cannot set headers on a WebSocket, so the credential comes from the same single validated
   // bearer (trusted-proxy), the server-held or pasted token (local development), or, in direct sign-in, a sandbox
-  // session this server mints for a signed-in person.
+  // session this server mints for a signed-in person. A replaced session is refused before any of them is used.
+  async function terminalAnswer(req: IncomingMessage, tag: string | undefined): Promise<TerminalAnswer> {
+    const check = tag === undefined ? 'current' : await checkSession(req, tag);
+    if (check === 'changed') return 'session-changed';
+    return check === 'current' ? terminalAuthorization(req) : undefined;
+  }
+
   function terminalAuthorization(req: IncomingMessage): TerminalGrant | Promise<TerminalGrant | undefined> | undefined {
     if (credentials === 'trusted-proxy') {
       const authorization = req.headersDistinct.authorization;
@@ -685,14 +744,14 @@ export function boardGateway(options: BoardGatewayOptions) {
     // Forwards only the terminal WebSocket upgrade. Returns false for any other path so the caller keeps
     // its own upgrade handling, for example the Vite reload socket.
     upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
-      if (req.url !== boardTerminalPath) return false;
+      if (!boardTerminalTarget(req.url)) return false;
       if (!terminalForwarded || !terminalUpstream) {
         socket.once('error', () => socket.destroy());
         socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         return true;
       }
       return forwardTerminalUpgrade(
-        { upstream: terminalUpstream, authorization: terminalAuthorization, sameOrigin },
+        { upstream: terminalUpstream, authorization: terminalAnswer, sameOrigin },
         req,
         socket,
         head,
@@ -736,7 +795,7 @@ export function boardGateway(options: BoardGatewayOptions) {
       } else if (state === 'credential-unavailable') {
         refuse(res, 503, 'unavailable', 'This Console has no Board credential configured.', 'credential-unavailable');
       } else {
-        forward(req, res, upstream, route);
+        admit(req, res, upstream, route);
       }
       return true;
     },

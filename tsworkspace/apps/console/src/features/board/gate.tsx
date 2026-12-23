@@ -179,13 +179,32 @@ function ClientScope({
     [sessionTag, refreshOnRefusal, queryClient],
   );
   const rest = useMemo(
-    () => createBoardRest({ sessionTag, onCredentialRefused: refreshOnRefusal ? () => void refreshStatus(queryClient) : undefined }),
+    () =>
+      createBoardRest({
+        sessionTag,
+        onCredentialRefused: refreshOnRefusal ? () => void refreshStatus(queryClient) : undefined,
+      }),
     [sessionTag, refreshOnRefusal, queryClient],
   );
   return (
-    <BoardClientProvider client={client}>
+    <BoardClientProvider client={client} sessionTag={sessionTag}>
       <BoardRestProvider rest={rest}>{children}</BoardRestProvider>
     </BoardClientProvider>
+  );
+}
+
+// Keeps the sign-in this tab first showed. Once another one replaced it, the tab asks to reload instead of adopting the
+// new person under what the old one was reading or writing.
+function DirectScope({ status, children }: { status: BoardStatus; children: ReactNode }) {
+  const [shown] = useState(status.sessionTag);
+  if (status.sessionTag !== shown) return <BoardNotice state="sign-in-required" />;
+  return (
+    <div className="flex flex-col gap-2">
+      <SessionBar status={status} />
+      <ClientScope sessionTag={shown} refreshOnRefusal>
+        {children}
+      </ClientScope>
+    </div>
   );
 }
 
@@ -225,12 +244,7 @@ export function BoardGate({ children }: { children: ReactNode }) {
   }
   if (status.data.credentials === 'proxy') return <ProxyGate>{children}</ProxyGate>;
   if (status.data.credentials === 'session' || status.data.credentials === 'token-entry') {
-    return (
-      <div className="flex flex-col gap-2">
-        <SessionBar status={status.data} />
-        <ClientScope refreshOnRefusal>{children}</ClientScope>
-      </div>
-    );
+    return <DirectScope status={status.data}>{children}</DirectScope>;
   }
   return <ClientScope>{children}</ClientScope>;
 }

@@ -10,6 +10,11 @@ const statusSchema = z.strictObject({
   terminal: z.boolean().default(false),
   // Direct sign-in only: who Board sees, read from the token the Console server attaches.
   identity: z.strictObject({ issuer: z.string(), subject: z.string(), displayName: z.string().optional() }).optional(),
+  // Direct sign-in only: names this sign-in on every Board call, so the server refuses the call once it is replaced.
+  sessionTag: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
 });
 
 export type BoardStatus = z.infer<typeof statusSchema>;
