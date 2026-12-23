@@ -6836,13 +6836,13 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 /// Builds a real [`InteractiveApp`] over an in-memory host with the footer session menu's
 /// seams wired, binding the names it is given: the capturing `$output`, the `$window` of
 /// `$rows` rows, the seeded private `$home_handle`, the native `$runtime` and the `$app`.
-/// `$seed` runs against `$home_handle` before the sessions root opens, and `$launch` is the
-/// applied launch the runtime starts with.
+/// `$launch` is the applied launch the runtime starts with, and a `seed` expression runs against
+/// `$home_handle` before the sessions root opens.
 /// A `sleep_gate` name binds the [`SleepGate`] every sleep of the runtime's timer passes.
 /// A `clock` name binds the [`FixedClock`] the runtime tells time by, so a test can
 /// advance it past a timed window.
 macro_rules! session_menu_app {
-    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr, seed: $seed:expr $(, sleep_gate: $gate:ident)? $(, clock: $clock:ident)?) => {
+    ($output:ident, $window:ident, $home_handle:ident, $runtime:ident, $app:ident, rows: $rows:expr, launch: $launch:expr $(, seed: $seed:expr)? $(, sleep_gate: $gate:ident)? $(, clock: $clock:ident)?) => {
         let clock = Arc::new(FixedClock::new());
         let sleep_gate = Arc::new(SleepGate::default());
         $(let $gate = Arc::clone(&sleep_gate);)?
@@ -6856,7 +6856,7 @@ macro_rules! session_menu_app {
             trogonai_harness_types::WindowSize::new($rows, 80).expect("valid terminal size"),
         );
         let $home_handle = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        $seed;
+        $($seed;)?
         let home = PrivateStore::new($home_handle.clone());
         let migration = Arc::new(WorkspaceMigrationSettings::new(
             home.clone(),
@@ -7073,7 +7073,6 @@ fn a_lapsed_ctrl_c_exit_hint_repaints_the_native_footer_without_input() {
         app,
         rows: 24,
         launch: AppliedInteractiveLaunch::default(),
-        seed: (),
         clock: clock
     );
 
