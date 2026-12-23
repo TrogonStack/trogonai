@@ -6,21 +6,19 @@ result, invokes it once and deletes the workload.
 
 ## Tests
 
-Run from `rsworkspace`:
+The conformance test starts a NATS container through Testcontainers. Make sure a Docker-compatible
+container engine is running and accessible to your user.
 
-```sh
-cargo test -p trogon-sandbox-wasmcloud-worker
-```
-
-The `compose_runs_in_wasmtime` tests compose the guest test components with the runner and stdio components from
-`rsworkspace/target/components/sandbox-wasmcloud`. Build them from the repository root first:
+Build the Wasm components from the repository root before running the worker tests.
 
 ```sh
 mise run sandbox:wasmcloud-runner
+cd rsworkspace
+cargo test -p trogon-sandbox-wasmcloud-worker
 ```
 
-That task builds the runner, stdio capture and the `guest-hello`, `guest-bulk` and `guest-env-probe` test guests.
-Without them the tests fail with `build the components first: mise run sandbox:wasmcloud-runner`. CI builds the
+The mise task builds the runner, stdio capture and the `guest-hello`, `guest-bulk` and `guest-env-probe` test guests.
+Without them the `compose_runs_in_wasmtime` tests fail with `build the components first: mise run sandbox:wasmcloud-runner`. CI builds the
 components in the `Cargo-only Wasm components` job before the worker tests run.
 
 The live tests are ignored and need their own host and NATS setup; see the
