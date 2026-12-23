@@ -45,11 +45,21 @@ where
             .build();
         let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
         let listed = loop {
-            match list(Some(options.clone())).await {
-                Err(error) if in_unknown_state(&error) && tokio::time::Instant::now() < deadline => {
-                    tokio::time::sleep(RETRY_PAUSE).await;
+            match tokio::time::timeout_at(deadline, list(Some(options.clone()))).await {
+                Err(_) => {
+                    break Err(Error::IOError {
+                        err: std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("listing containers in state {state} exceeded {SETTLE_LIMIT:?}"),
+                        ),
+                    });
                 }
-                reply => break reply,
+                Ok(reply) => match reply {
+                    Err(error) if in_unknown_state(&error) && tokio::time::Instant::now() < deadline => {
+                        tokio::time::sleep(RETRY_PAUSE).await;
+                    }
+                    reply => break reply,
+                },
             }
         };
         let listed = match listed {
