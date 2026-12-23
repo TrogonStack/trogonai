@@ -2,41 +2,55 @@
 
 This diagram shows the outbound Connector path. Inbound provider webhooks are handled by the gateway and are outside this flow.
 
+The order is easiest to read in these two timelines. The first timeline runs once when a connection is created. The second runs every time an agent uses that connection.
+
 ```mermaid
-flowchart LR
-    user[User] --> console[Console]
-    agent[Agent] --> relay[Connector relay\nplain HTTP]
+sequenceDiagram
+    autonumber
+    actor User
+    participant Console
+    participant Control as Connector control
+    participant Provider as Slack, GitHub, Linear, ...
+    participant Secrets as Secrets-service
+    participant Probe as Identity-probe continuation
+    participant Audit as Connection audit
+    participant State as Connection state
 
-    console -->|start consent| control[Connector control\nOAuth and connection APIs]
-    control -->|redirect| provider[Provider\nSlack, GitHub, Linear, ...]
-    provider -->|authorization code| callback[OAuth callback handoff]
-    callback --> control
+    User->>Console: Approve a provider connection
+    Console->>Control: Start OAuth consent
+    Control-->>User: Redirect to provider
+    User->>Provider: Approve access
+    Provider-->>Control: Temporary authorization code
+    Control->>Secrets: Exchange code and stage credential
+    Note over Secrets: Token stays inside secrets-service
+    Secrets-->>Control: Staging accepted
+    Control->>Probe: Continue setup for the staged callback
+    Probe->>Secrets: Read staged credential through custody
+    Probe->>Audit: Write onboarding audit acceptance
+    Probe->>Provider: Call provider identity endpoint
+    Provider-->>Probe: Identity result
+    Probe->>Audit: Record probe outcome
+    Probe->>State: Activate connection or record failure
+```
 
-    control -->|exchange code and stage credential| secrets[Secrets-service\ncredential broker]
-    secrets -. sealed NATS reply .-> control
-    control -->|staged callback continuation| continuation[NatsOnboardingContinuation\nidentity-probe executor]
-    continuation -->|identity request| secrets
-    continuation -->|provider HTTP probe| provider
-    continuation --> audit[Connection audit\nappend-only facts]
-    continuation -->|activate or reject| state[Connection state\nJetStream history and snapshots]
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Agent
+    participant Relay as Connector relay
+    participant Audit as Relay audit
+    participant Secrets as Secrets-service
+    participant Provider as Provider
+    participant Journal as Relay journal
 
-    relay -->|admission and audit acceptance| relayAudit[Relay audit]
-    relay -->|token acquisition over NATS| secrets
-    secrets -. sealed token reply .-> relay
-    relay -->|generic HTTP egress| provider
-    relay -->|request journal| journal[Relay journal]
-
-    nats[(NATS JetStream)] --- control
-    nats --- secrets
-    nats --- continuation
-    nats --- audit
-    nats --- state
-    nats --- journal
-
-    classDef secret fill:#fee2e2,stroke:#b91c1c,color:#111827;
-    classDef boundary fill:#dcfce7,stroke:#15803d,color:#111827;
-    class secrets secret;
-    class control,relay,continuation boundary;
+    Agent->>Relay: Send HTTP request
+    Relay->>Audit: Record acceptance before dispatch
+    Relay->>Secrets: Request token for this grant
+    Secrets-->>Relay: Sealed token reply
+    Relay->>Provider: Make generic HTTP call
+    Provider-->>Relay: Provider response
+    Relay->>Journal: Record the completed request
+    Relay-->>Agent: Return provider result
 ```
 
 ## What the arrows mean
