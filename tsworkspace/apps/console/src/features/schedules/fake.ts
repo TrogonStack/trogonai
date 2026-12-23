@@ -73,9 +73,13 @@ export class InMemorySchedulesClient implements SchedulesClient {
     await this.wait();
     return [...this.entries.values()].map((row) => clone(ScheduleProjectionSchema, row));
   }
+  /** Accepts a bare UUID too, as the Scheduler does. */
+  private find(id: string): ScheduleProjection | undefined {
+    return this.entries.get(id) ?? this.entries.get(`schedule_${id}`);
+  }
   async get(id: string): Promise<ScheduleProjection | undefined> {
     await this.wait();
-    const row = this.entries.get(id);
+    const row = this.find(id);
     return row ? clone(ScheduleProjectionSchema, row) : undefined;
   }
   async create(command: CreateSchedule): Promise<ScheduleProjection> {
@@ -96,7 +100,7 @@ export class InMemorySchedulesClient implements SchedulesClient {
     return clone(ScheduleProjectionSchema, row);
   }
   private require(id: string): ScheduleProjection {
-    const row = this.entries.get(id);
+    const row = this.find(id);
     if (!row) throw new ScheduleFault('NOT_FOUND', 'The schedule no longer exists.');
     return row;
   }
@@ -113,7 +117,6 @@ export class InMemorySchedulesClient implements SchedulesClient {
   }
   async remove(id: string): Promise<void> {
     await this.wait();
-    this.require(id);
-    this.entries.delete(id);
+    this.entries.delete(this.require(id).scheduleId);
   }
 }

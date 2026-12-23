@@ -109,6 +109,18 @@ describe('in-memory schedules', () => {
     rows[0]!.scheduleId = 'mutated';
     expect((await client.list())[0]!.scheduleId).not.toBe('mutated');
   });
+  it('finds and changes a schedule by its bare UUID', async () => {
+    const client = new InMemorySchedulesClient();
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    const status = async () => (await client.get(uuid))?.status?.kind.case;
+    expect((await client.get(uuid))?.scheduleId).toBe(`schedule_${uuid}`);
+    await client.pause(uuid);
+    expect(await status()).toBe('paused');
+    await client.resume(uuid);
+    expect(await status()).toBe('scheduled');
+    await client.remove(uuid);
+    expect(await client.get(`schedule_${uuid}`)).toBeUndefined();
+  });
   it('isolates changes by project and starts non-demo projects empty', async () => {
     const backend = createFakeBackend({ latencyMs: 0 });
     const demo = backend.schedules.forProject(mintProjectId('proj-demo'));
