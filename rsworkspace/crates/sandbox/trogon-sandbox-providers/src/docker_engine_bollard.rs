@@ -8,14 +8,13 @@ use bollard::container::{CreateCheckpointOptions, ListCheckpointsOptions};
 use bollard::models::{ContainerConfig, ContainerCreateBody, ContainerStateStatusEnum, HostConfig, PortBinding};
 use bollard::query_parameters::{
     CommitContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectContainerOptions,
-    KillContainerOptions, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
-    WaitContainerOptions,
+    KillContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions, WaitContainerOptions,
 };
 use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
 use trogon_sandbox_contract::GuestRuntime;
-use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container, is_removal_in_progress};
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container, is_removal_in_progress, list_by_state};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::BoundedDocker;
@@ -436,13 +435,8 @@ impl DockerEngine for BollardEngine {
     async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
         let wanted = labels.iter().map(|(key, value)| format!("{key}={value}")).collect();
         let filters = HashMap::from([("label".to_string(), wanted)]);
-        let options = ListContainersOptionsBuilder::default()
-            .all(true)
-            .filters(&filters)
-            .build();
-        let listed = self
-            .client
-            .bounded_list_containers(Some(options))
+        // One state at a time, so a container stuck in `removing` cannot fail the listing; see [`list_by_state`].
+        let listed = list_by_state(&filters, |options| self.client.bounded_list_containers(options))
             .await
             .map_err(DockerError::api("list_containers"))?;
         Ok(listed

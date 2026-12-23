@@ -49,7 +49,7 @@ use testcontainers_modules::testcontainers::bollard::{
     Docker,
     errors::Error as DockerError,
     models::{ContainerState, ContainerStateStatusEnum, ContainerSummary, Network},
-    query_parameters::{ListContainersOptionsBuilder, ListNetworksOptionsBuilder, PruneContainersOptionsBuilder},
+    query_parameters::{ListNetworksOptionsBuilder, PruneContainersOptionsBuilder},
 };
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt,
@@ -59,7 +59,7 @@ use testcontainers_modules::testcontainers::{
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
-use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container, list_by_state};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::network::remove_if_unused;
@@ -348,27 +348,10 @@ async fn remove_all(docker: &Docker, containers: impl Iterator<Item = &Container
         .await;
 }
 
-/// One listing per state, so none includes a container stuck in `removing`: rootless Podman can keep one with no
-/// store entry after a failed removal, and then fails every listing that includes it. Podman has no `dead` state and
-/// rejects it.
+/// One listing per state, so none includes a container stuck in `removing`; see [`list_by_state`].
 async fn labelled_with(docker: &Docker, key: &str) -> Result<Vec<ContainerSummary>, DockerError> {
-    let mut containers = Vec::new();
-    for state in ["created", "running", "paused", "exited", "dead"] {
-        let filters = HashMap::from([
-            ("label".to_owned(), vec![key.to_owned()]),
-            ("status".to_owned(), vec![state.to_owned()]),
-        ]);
-        let options = ListContainersOptionsBuilder::default()
-            .all(true)
-            .filters(&filters)
-            .build();
-        match settled(|| docker.list_containers(Some(options.clone()))).await {
-            Ok(listed) => containers.extend(listed),
-            Err(DockerError::DockerResponseServerError { .. }) if state == "dead" => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(containers)
+    let filters = HashMap::from([("label".to_owned(), vec![key.to_owned()])]);
+    list_by_state(&filters, |options| docker.list_containers(options)).await
 }
 
 async fn labelled_networks_with(docker: &Docker, key: &str) -> Result<Vec<Network>, DockerError> {
