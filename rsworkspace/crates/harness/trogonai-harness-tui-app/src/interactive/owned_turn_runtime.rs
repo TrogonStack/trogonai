@@ -327,13 +327,27 @@ impl NativeTurnRuntime {
         }
     }
 
+    /// Takes a direct command's registration as soon as the worker owns its
+    /// prompt, so a prompt the worker takes off the queue is never left
+    /// registered when it stops before running it.
+    fn take_direct_command(
+        &self,
+        turn_id: trogonai_harness_types::TurnId,
+    ) -> Option<trogonai_harness_terminal::text::CommandText> {
+        self.direct_commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&turn_id)
+    }
+
     pub(super) fn process_queued_prompt_sync(&self, prompt: QueuedPrompt) -> Result<(), String> {
+        let direct = self.take_direct_command(prompt.turn_id);
         let generation = self.take_admitted_prompt_epoch(prompt.turn_id)?;
         let authority = NativePromptAuthority {
             generation,
             turn: Some(prompt.turn_id),
         };
-        self.process_queued_prompt_with_authority(prompt, authority)
+        self.process_queued_prompt_with_authority(prompt, authority, direct)
     }
 
     /// Writes down the model, provider, effort and fast mode a turn runs
@@ -395,6 +409,7 @@ impl NativeTurnRuntime {
         &self,
         prompt: QueuedPrompt,
         authority: NativePromptAuthority,
+        direct: Option<trogonai_harness_terminal::text::CommandText>,
     ) -> Result<(), String> {
         let generation = authority.generation;
         {
@@ -420,11 +435,6 @@ impl NativeTurnRuntime {
         let (completion, publish) = WorkerCompletionCapture::wrap(live.publish_finished_prompt);
         live.publish_finished_prompt = publish;
         let completed_cancel = live.cancel.clone();
-        let direct = self
-            .direct_commands
-            .lock()
-            .map_err(|_| "direct command lock poisoned")?
-            .remove(&prompt.turn_id);
         let direct_command = direct.is_some();
         let result = match direct {
             Some(command) => block_on(owned_direct_command::run_direct_command(self, command, &live.cancel)),
@@ -595,6 +605,7 @@ impl NativeTurnRuntime {
             };
 
             let completed_turn = prompt.turn_id;
+            let direct_command = self.take_direct_command(completed_turn);
             let original_epoch = self.take_admitted_prompt_epoch(completed_turn);
             let completed_epoch = original_epoch.as_ref().copied().unwrap_or(u64::MAX);
             self.accept_pending_presented_prompt(prompt.turn_id, completed_epoch);
@@ -609,6 +620,7 @@ impl NativeTurnRuntime {
                         generation,
                         turn: Some(completed_turn),
                     },
+                    direct_command,
                 )
             });
             if let Err(error) = result {
