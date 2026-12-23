@@ -1,5 +1,7 @@
-const {chromium} = require("playwright");
-const assert = require("node:assert/strict");
+import assert from "node:assert/strict";
+import { loadPlaywright } from "./session.mjs";
+
+const { chromium } = await loadPlaywright();
 
 function redact(text) {
   return text

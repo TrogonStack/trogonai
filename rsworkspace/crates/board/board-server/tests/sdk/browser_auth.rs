@@ -409,10 +409,14 @@ async fn oidc_login_callback_and_logout_in_chromium() -> anyhow::Result<()> {
         store,
         auth: auth.clone(),
     };
-    let router = BrowserRoutes::SignIn(SignInReadiness::ready(sign_in)).mount(gateway.router());
+    let router = BrowserRoutes::SignIn(SignInReadiness::ready(sign_in)).mount(
+        gateway.router(),
+        None,
+        &super::dashboard_features(),
+    );
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
 
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(SUBJECT), None)?;
     owner
         .mutate_board(api::MutateBoardRequest {
@@ -423,7 +427,7 @@ async fn oidc_login_callback_and_logout_in_chromium() -> anyhow::Result<()> {
         .await?;
 
     let output = std::process::Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/browser-auth.cjs"))
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/browser-auth.mjs"))
         .env("BOARD_ENDPOINT", &endpoint)
         .env("BOARD_ID", &board)
         .env("BOARD_IDP_ORIGIN", idp.origin())
