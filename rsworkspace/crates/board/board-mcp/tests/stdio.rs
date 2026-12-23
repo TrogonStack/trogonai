@@ -12,6 +12,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use ulid::Ulid;
 
+const ESTIMATE_ID: &str = "def_00000000000000000000000001";
+const ZONES_ID: &str = "def_00000000000000000000000002";
+const ZONE_A_ID: &str = "opt_00000000000000000000000001";
+const ZONE_B_ID: &str = "opt_00000000000000000000000002";
+
 struct AuthorityFixture(String);
 #[async_trait::async_trait]
 impl Authority for AuthorityFixture {
@@ -337,7 +342,7 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
             "tools/call",
             json!({
                 "name":"board_save_tenant_issue_definition",
-                "arguments":{"id":"estimate","definition":{"name":"Estimate","field":{"number":{}}}}
+                "arguments":{"id":ESTIMATE_ID,"definition":{"name":"Estimate","field":{"number":{}}}}
             }),
         )
         .await?;
@@ -348,11 +353,11 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
             "tools/call",
             json!({
                 "name":"board_update_issue",
-                "arguments":{"boardId":board,"issueId":"1","patch":{"tenantFields":{"estimate":{"number":3}}}}
+                "arguments":{"boardId":board,"issueId":"1","patch":{"tenantFields":{ESTIMATE_ID:{"number":3}}}}
             }),
         )
         .await?;
-    assert_eq!(updated["structuredContent"]["tenantFieldNames"]["estimate"], "Estimate");
+    assert_eq!(updated["structuredContent"]["tenantFieldNames"][ESTIMATE_ID], "Estimate");
     let schema = authorized
         .request(
             30,
@@ -362,26 +367,26 @@ async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -
             }),
         )
         .await?;
-    assert_eq!(schema["structuredContent"]["entries"][0]["id"], "estimate");
-    let definition = authorized.request(31,"tools/call",json!({"name":"board_save_tenant_issue_definition","arguments":{"id":"zones",
-        "definition":{"name":"Zones","field":{"multiSelect":{"options":[{"id":"a","name":"A","color":"aa0000"},{"id":"b","name":"B","color":"00bb00"}]}}}}})).await?;
+    assert_eq!(schema["structuredContent"]["entries"][0]["id"], ESTIMATE_ID);
+    let definition = authorized.request(31,"tools/call",json!({"name":"board_save_tenant_issue_definition","arguments":{"id":ZONES_ID,
+        "definition":{"name":"Zones","field":{"multiSelect":{"options":[{"id":ZONE_A_ID,"name":"A","color":"aa0000"},{"id":ZONE_B_ID,"name":"B","color":"00bb00"}]}}}}})).await?;
     assert_eq!(
         definition["structuredContent"]["field"]["multiSelect"]["options"][1]["id"],
-        "b"
+        ZONE_B_ID
     );
     let selected = authorized
         .request(
             32,
             "tools/call",
             json!({"name":"board_update_issue","arguments":{"boardId":board,"issueId":"1",
-        "patch":{"tenantFields":{"zones":{"multiSelect":{"values":["b","a"]}}}}}}),
+        "patch":{"tenantFields":{ZONES_ID:{"multiSelect":{"values":[ZONE_B_ID,ZONE_A_ID]}}}}}}),
         )
         .await?;
     assert_eq!(
-        selected["structuredContent"]["tenantFields"]["zones"]["multiSelect"]["values"],
-        json!(["a", "b"])
+        selected["structuredContent"]["tenantFields"][ZONES_ID]["multiSelect"]["values"],
+        json!([ZONE_A_ID, ZONE_B_ID])
     );
-    let matches = authorized.request(33,"tools/call",json!({"name":"board_discover_issues","arguments":{"filter":{"tenantFields":{"zones":{"multiSelect":{"values":["b"]}}}}}})).await?;
+    let matches = authorized.request(33,"tools/call",json!({"name":"board_discover_issues","arguments":{"filter":{"tenantFields":{ZONES_ID:{"multiSelect":{"values":[ZONE_B_ID]}}}}}})).await?;
     assert_eq!(matches["structuredContent"]["issues"][0]["boardId"], board);
     let mut defaulted = Mcp::open_on(&endpoint, &fixture.0, Some(&board)).await?;
     assert!(defaulted.instructions.contains(&format!("default board is `{board}`")));
