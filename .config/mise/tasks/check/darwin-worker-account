@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Test macOS worker account setup without changing system accounts"
+set -euo pipefail
+
+cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+swiftc -parse-as-library devops/macos/WorkerAccount.swift -o "$work/worker-account"
+swiftc -D TESTING devops/macos/WorkerAccount{,Tests}.swift -o "$work/tests"
+"$work/tests"
