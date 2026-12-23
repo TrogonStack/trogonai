@@ -95,6 +95,35 @@ describe('external delivery panel', () => {
     ).toHaveAttribute('href', lateUrl);
   });
 
+  it('removes the links and statuses it showed when a refresh is denied', async () => {
+    let revoked = false;
+    const rest = fakeRest(() => {
+      if (revoked) throw new Error('permission denied');
+      return json({
+        threadId: 't-1',
+        origin: { url: rootUrl },
+        messages: [
+          { id: 'm-root', originUrl: rootUrl },
+          { id: 'm-sent', copyUrl },
+        ],
+      });
+    });
+    renderInspector(client(), open, rest);
+    const panel = await screen.findByRole('region', { name: 'External delivery' });
+    expect(await within(panel).findByRole('link', { name: 'Open Slack thread' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'View in Slack' })).toHaveLength(2);
+
+    revoked = true;
+    await userEvent.click(within(panel).getByRole('button', { name: 'Refresh external delivery' }));
+    expect(await within(panel).findByText('External delivery unavailable.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open Slack thread' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'View in Slack' })).toBeNull();
+    for (const status of ['Imported from Slack', 'Delivered', 'No delivery recorded']) {
+      expect(screen.queryByText(status), status).toBeNull();
+    }
+    expect(screen.getByText('A recorded Slack delivery.')).toBeInTheDocument();
+  });
+
   it('says when no external thread is linked and shows no message statuses', async () => {
     const rest = fakeRest(() => json({ threadId: 't-1', origin: null, messages: [{ id: 'm-sent', copyUrl }] }));
     renderInspector(client(), open, rest);

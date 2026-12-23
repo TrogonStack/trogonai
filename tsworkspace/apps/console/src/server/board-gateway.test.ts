@@ -690,6 +690,51 @@ describe('Board channel attachment and external delivery routes', () => {
     expect(calls[0].headers.cookie).toBeUndefined();
   });
 
+  it('refuses an anonymous attachment download without reaching Board', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'green release' }));
+    for (const mode of ['trusted-proxy', 'oidc'] as const) {
+      const call = await consoleFor(mode, upstream);
+      const result = await call('POST', `${files}/att-1`, { origin });
+      expect(result.status, mode).toBe(401);
+      expect(result.headers['trogonai-board-state'], mode).toBe('sign-in-required');
+      expect(JSON.parse(result.text), mode).toEqual({ code: 'unauthenticated', message: 'Sign in to use Board.' });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('asks Board on every attachment download and relays the denial once access is revoked', async () => {
+    let revoked = false;
+    const { calls, upstream } = await boardUpstreamServer(() =>
+      revoked
+        ? { status: 404, body: '{"code":"not_found","message":"attachment not found"}' }
+        : { status: 200, body: 'green release', headers: { 'Content-Type': 'text/plain' } },
+    );
+    const call = await consoleFor('trusted-proxy', upstream);
+    expect((await call('POST', `${files}/att-1`, sameOrigin)).text).toBe('green release');
+    revoked = true;
+    const denied = await call('POST', `${files}/att-1`, sameOrigin);
+    expect(denied.status).toBe(404);
+    expect(denied.text).toBe('{"code":"not_found","message":"attachment not found"}');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('stops attachment downloads once the direct sign-in session is revoked', async () => {
+    let revoked = false;
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'green release' }));
+    const relay = credentialRelay(() =>
+      revoked ? { status: 401 } : { status: 200, body: JSON.stringify({ token: idToken }) },
+    );
+    const call = await consoleFor('oidc', upstream, relay.listener);
+    const signedIn = { origin, cookie: consoleCookie };
+    expect((await call('POST', `${files}/att-1`, signedIn)).status).toBe(200);
+    revoked = true;
+    const denied = await call('POST', `${files}/att-1`, signedIn);
+    expect(denied.status).toBe(401);
+    expect(denied.headers['trogonai-board-state']).toBe('sign-in-required');
+    expect(denied.text).not.toContain('green release');
+    expect(calls).toHaveLength(1);
+  });
+
   it('answers 404, 405 or 403 for anything else without reaching Board', async () => {
     const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
     const call = await consoleFor('trusted-proxy', upstream);
