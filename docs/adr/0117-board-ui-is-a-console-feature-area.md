@@ -332,11 +332,9 @@ to the old page, which stays in service.
 
 Step 3 is in progress. The checklist lives in
 `tsworkspace/apps/console/src/features/board/PARITY.md`, one row per behavior
-of the old modules and browser tests. Of its 203 rows, 201 are covered, 2 are
-partial and none are missing. These counts assume that
-[pull request 3990](https://github.com/TrogonStack/trogonai/pull/3990) and
-[pull request 3991](https://github.com/TrogonStack/trogonai/pull/3991) have
-merged.
+of the old modules and browser tests. All 203 rows are covered. Two of them,
+the same person through every gateway and the live sandbox terminal, are
+checked against real services by `mise run check:console-board`.
 
 These pull requests merged the last large pieces:
 
@@ -355,12 +353,10 @@ These pull requests merged the last large pieces:
   sandbox key, and then every signed-in Console user reaches the terminal under
   the operator account.
 
-The remaining work needs real services, not more page code:
+The remaining work is:
 
-- the two partial rows:
-  - compare issuer, subject, tenant and access for the same person through both
-    gateways;
-  - run the terminal panel through a live sandbox WebSocket gateway;
+- asking Board to probe the worker before the Console offers a terminal, as the
+  old inspector does;
 - the browser acceptance checks at the end of the checklist, including a real
   cluster where the Console and Board share an issuer.
 
