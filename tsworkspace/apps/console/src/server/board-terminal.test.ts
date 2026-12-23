@@ -15,6 +15,7 @@ import type { Duplex } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { boardTerminalUpstream, localBoardGateway } from './board-gateway';
+import { terminalRecheckMs } from './board-terminal';
 import { providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
@@ -371,6 +372,7 @@ async function relayFor(token: string | undefined) {
 async function sandboxGateway(mint: { status?: number; expiresInSeconds?: number } = {}) {
   const minted: IncomingHttpHeaders[] = [];
   const seen: { url?: string; headers: IncomingHttpHeaders }[] = [];
+  const received: Buffer[] = [];
   const server = createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/sessions') return res.writeHead(404).end();
     minted.push(req.headers);
@@ -389,9 +391,10 @@ async function sandboxGateway(mint: { status?: number; expiresInSeconds?: number
     socket.write(
       `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
+    socket.on('data', (data: Buffer) => received.push(data));
   });
   const port = await listen(server);
-  return { minted, seen, upstream: new URL(`http://127.0.0.1:${port}`) };
+  return { minted, seen, received, upstream: new URL(`http://127.0.0.1:${port}`) };
 }
 
 describe('Board terminal in direct sign-in mode', () => {
@@ -447,6 +450,57 @@ describe('Board terminal in direct sign-in mode', () => {
     const result = await upgrade(port, { ...handshake, cookie: consoleCookie });
     expect(result.status).toBe(101);
     await once(result.socket as Duplex, 'close');
+  });
+});
+
+describe('Board terminal opened by a sign-in that has since ended', () => {
+  // The relay stops releasing the person's token once they sign out or another sign-in replaces the session.
+  async function endingSession() {
+    let live = true;
+    const relayPort = await listen(
+      createServer((_req, res) => {
+        if (!live) return res.writeHead(401).end();
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ token: personToken(3600) }));
+      }),
+    );
+    return { relayPort, end: () => (live = false) };
+  }
+
+  async function openTerminal(relayPort: number) {
+    const gateway = await sandboxGateway();
+    const port = await consoleServer('oidc', undefined, gateway.upstream, { relayPort, sandboxApiKey: sandboxKey });
+    const { status, socket } = await upgrade(port, { ...handshake, cookie: consoleCookie });
+    expect(status).toBe(101);
+    return { page: socket as Duplex, received: gateway.received };
+  }
+
+  it('passes input on in order while the sign-in lasts, and closes instead of passing more once it ended', async () => {
+    const session = await endingSession();
+    const { page, received } = await openTerminal(session.relayPort);
+    for (const line of ['one;', 'two;', 'three;']) page.write(line);
+    await vi.waitFor(() => expect(Buffer.concat(received).toString()).toBe('one;two;three;'));
+
+    session.end();
+    const closed = once(page, 'close');
+    page.write('late;');
+    await closed;
+    expect(Buffer.concat(received).toString()).toBe('one;two;three;');
+  });
+
+  it('closes a terminal that only shows output', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const session = await endingSession();
+      const { page } = await openTerminal(session.relayPort);
+      await vi.advanceTimersByTimeAsync(terminalRecheckMs);
+      expect(page.destroyed).toBe(false);
+      session.end();
+      const closed = once(page, 'close');
+      await vi.advanceTimersByTimeAsync(terminalRecheckMs);
+      await closed;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
