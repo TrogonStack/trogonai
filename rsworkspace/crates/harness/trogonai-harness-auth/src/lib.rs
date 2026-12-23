@@ -69,8 +69,8 @@ pub use credential_failure::{
     classify_credential_failure,
 };
 pub use credential_preparation::{
-    CredentialPreparationError, ProviderCredentialSelection, preparation_error, preparation_failure_notice,
-    preparation_failure_text, preparation_failure_text_for_error, prepare_resolved_credential, requested_source,
+    CredentialPreparationError, preparation_error, preparation_failure_notice, preparation_failure_text,
+    preparation_failure_text_for_error, prepare_resolved_credential, requested_source,
 };
 pub use credentials::{
     API_KEY_VARIABLE, AuthMode, AuthModeError, CatalogAccess, CatalogAuthority, CatalogPublicOnly,
@@ -141,7 +141,6 @@ pub use transport::{
 };
 pub use workers::{
     AuthWorkers, InventoryRefreshAction, InventoryRefreshDestination, InventoryRefreshResult, InventoryRefreshStart,
-    PreparedCatalog, PreparedCatalogEntry, PromptCredentialRefreshPoll, PromptCredentialRefreshStart,
-    ProviderPreparationInput, ProviderPreparationIntent, ProviderPreparationResult, ProviderPreparationStart,
-    SourceInventory, detect_source_inventory,
+    PreparedCatalog, PreparedCatalogEntry, ProviderPreparationInput, ProviderPreparationIntent,
+    ProviderPreparationResult, ProviderPreparationStart, SourceInventory, detect_source_inventory,
 };

@@ -93,36 +93,6 @@ impl Runtime {
     }
 }
 
-/// Application surface that owns [`Runtime`].
-pub trait HasProviderSelection {
-    /// Returns the owned provider selection runtime.
-    fn provider_selection(&self) -> &Runtime;
-    /// Returns the owned provider selection runtime mutably.
-    fn provider_selection_mut(&mut self) -> &mut Runtime;
-}
-
-/// Returns the application's selected model slug.
-#[must_use]
-pub fn model(app: &impl HasProviderSelection) -> &str {
-    app.provider_selection().selection().model
-}
-
-/// Returns the application's selected provider route.
-#[must_use]
-pub fn provider(app: &impl HasProviderSelection) -> ProviderId {
-    app.provider_selection().selection().provider
-}
-
-/// Replaces the application's selected model on the active provider.
-pub fn replace_model(app: &mut impl HasProviderSelection, value: &str) {
-    app.provider_selection_mut().replace_model(value);
-}
-
-/// Replaces the application's provider route and model slug.
-pub fn replace_selection(app: &mut impl HasProviderSelection, selected_provider: ProviderId, value: &str) {
-    app.provider_selection_mut().replace_selection(selected_provider, value);
-}
-
 /// Converts a borrowed runtime selection into the typed wire shape when valid.
 pub fn validated_selection(
     selection: BorrowedSelection<'_>,
