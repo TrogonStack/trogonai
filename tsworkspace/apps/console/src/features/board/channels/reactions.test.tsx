@@ -87,3 +87,72 @@ describe('reaction catalog', () => {
     expect(changeMessageReaction.mock.calls[1]![0]).toMatchObject({ emoji: 'eyes', remove: false });
   });
 });
+
+describe('reactions across live updates', () => {
+  const reaction = (emoji: string, count: number, viewerReacted = false) =>
+    create(board.MessageReactionSchema, { emoji, count, viewerReacted });
+
+  // Opens a thread whose message takes on new reactions when another person reacts.
+  async function openLiveMessage(...initial: board.MessageReaction[]) {
+    let reactions = initial;
+    let wake!: () => void;
+    let changed = new Promise<void>((resolve) => (wake = resolve));
+    renderInspector(
+      fakeClient({
+        getThread: vi.fn(async (..._args: any[]) => thread('t-1', [message('m-1', 'x', { reactions })])),
+        tail: async function* () {
+          while (true) {
+            await changed;
+            changed = new Promise<void>((resolve) => (wake = resolve));
+            yield create(board.EventSchema, { kind: 'reaction.added', threadId: 't-1' });
+          }
+        },
+      }),
+      open,
+    );
+    return {
+      group: within(await screen.findByRole('group', { name: 'Reactions' })),
+      update: (...next: board.MessageReaction[]) => {
+        reactions = next;
+        wake();
+      },
+    };
+  }
+
+  it('keeps an open picker with its selection and focus', async () => {
+    const { group, update } = await openLiveMessage(reaction('party', 3, true), reaction('heart', 1));
+    await userEvent.click(group.getByText('Add reaction'));
+    const choice = group.getByRole('button', { name: 'Celebrate' });
+    choice.focus();
+
+    update(reaction('eyes', 1), reaction('party', 4, true), reaction('heart', 2));
+    expect(await group.findByRole('button', { name: 'Heart, 2 reactions' })).toBeInTheDocument();
+    expect(choice.closest('details')).toHaveAttribute('open');
+    expect(group.getByRole('button', { name: 'Celebrate' })).toHaveFocus();
+    expect(group.getByRole('button', { name: 'Celebrate' })).toHaveAttribute('aria-pressed', 'true');
+    expect(group.getByRole('button', { name: 'Heart' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps focus on a counted reaction and moves it to the picker once that reaction is gone', async () => {
+    const { group, update } = await openLiveMessage(reaction('heart', 1));
+    group.getByRole('button', { name: 'Heart, 1 reaction' }).focus();
+
+    update(reaction('eyes', 1), reaction('heart', 2));
+    expect(await group.findByRole('button', { name: 'Heart, 2 reactions' })).toHaveFocus();
+
+    update(reaction('eyes', 1));
+    await waitFor(() => expect(group.queryByRole('button', { name: 'Heart, 2 reactions' })).toBeNull());
+    expect(group.getByText('Add reaction')).toHaveFocus();
+  });
+
+  it('leaves focus where the viewer moved it when a counted reaction goes away', async () => {
+    const { group, update } = await openLiveMessage(reaction('heart', 1), reaction('eyes', 1));
+    group.getByRole('button', { name: 'Heart, 1 reaction' }).focus();
+    const reply = within(screen.getByRole('form', { name: 'Reply' })).getByLabelText('Reply');
+    reply.focus();
+
+    update(reaction('eyes', 1));
+    await waitFor(() => expect(group.queryByRole('button', { name: 'Heart, 1 reaction' })).toBeNull());
+    expect(reply).toHaveFocus();
+  });
+});

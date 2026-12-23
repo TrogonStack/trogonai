@@ -1,9 +1,11 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Markdown } from './markdown';
 import { renderMarkdown } from './render';
 import { webLink } from './web-link';
+
+afterEach(() => vi.restoreAllMocks());
 
 const show = (source: string) =>
   render(<article>{renderMarkdown(source, (reference, label) => `[${reference}|${label}]`)}</article>);
@@ -129,5 +131,17 @@ describe('Markdown', () => {
     expect(screen.getByText('soft').tagName).toBe('EM');
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText('raw <b>')).toBeInTheDocument();
+  });
+
+  it('shows the original text when rendering fails and renders the next source normally', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const source = `${'>'.repeat(20_000)} too deep to render`;
+    const { container, rerender } = render(<Markdown source={source} />);
+    expect(container.querySelector('blockquote')).toBeNull();
+    expect(container.querySelector('pre')!.textContent).toBe(source);
+
+    rerender(<Markdown source="**Ready** again" />);
+    expect(container.querySelector('pre')).toBeNull();
+    expect(screen.getByText('Ready').tagName).toBe('STRONG');
   });
 });
