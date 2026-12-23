@@ -111,6 +111,23 @@ it('relays only Console login fields and rotates and clears the authenticated co
   ]);
 });
 
+it('refuses to sign out a session other than the one the page names', async () => {
+  const { calls, send } = await fixture(
+    ({ path }, res) => {
+      if (path === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '1234' }).end();
+      res.writeHead(204, { 'set-cookie': '__Host-trogon_console=' + attributes + '0' }).end();
+    },
+    origin,
+    gateway,
+  );
+  const newer = '__Host-trogon_console=' + 'n'.repeat(43);
+  const tag = (await send('/auth/session', { cookie: session })).headers['trogonai-session'];
+  const headers = { 'trogonai-session': tag };
+  expect((await send('/auth/logout', { cookie: newer, headers })).status).toBe(409);
+  expect(calls.map(({ path }) => path)).toEqual(['/auth/session']);
+  expect((await send('/auth/logout', { cookie: session, headers })).status).toBe(204);
+});
+
 it('accepts the required session attributes in any order without relaxing the lifetime for each route', async () => {
   const reordered = '; HttpOnly; Max-Age=300; SameSite=Lax; Path=/; Secure';
   let issued = loginCookie + reordered;

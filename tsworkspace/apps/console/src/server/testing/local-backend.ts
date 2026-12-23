@@ -149,6 +149,7 @@ export async function fixture(
       accept?: string;
       onBody?: (text: string) => void;
       signal?: AbortSignal;
+      headers?: Record<string, string | string[] | undefined>;
       propagation?: { traceparent: string; tracestate: string; baggage: string };
     } = {},
   ) {
@@ -172,6 +173,7 @@ export async function fixture(
         ...(options.site && { 'Sec-Fetch-Site': options.site }),
         ...(options.accept && { accept: options.accept }),
         ...(cookie && { cookie }),
+        ...options.headers,
         ...options.propagation,
       },
     });

@@ -1,16 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
+import { PUBLIC_AUTHENTICATION_PATH } from '@/features/provider-settings/auth-config';
+import { proxyAuthConfig, proxyIdentity, publicAuthConfig } from '@/features/provider-settings/test-support';
 
 import { useBoardClient, useBoardSessionTag } from './context';
 import { BoardGate } from './gate';
+import { useBoardRest } from './rest';
 
 type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
-type Route = (init: RequestInit | undefined) => Reply;
+type Route = (init: RequestInit | undefined) => Reply | Promise<Reply>;
 
 // Answers each path from its own list of replies; the last reply repeats.
 function serve(routes: Record<string, Reply | Reply[] | Route>) {
@@ -22,7 +25,7 @@ function serve(routes: Record<string, Reply | Reply[] | Route>) {
     if (route === undefined) return new Response(null, { status: 404 });
     const reply =
       typeof route === 'function'
-        ? route(init)
+        ? await route(init)
         : Array.isArray(route)
           ? route.length > 1
             ? route.shift()!
@@ -51,10 +54,24 @@ function serve(routes: Record<string, Reply | Reply[] | Route>) {
 // Calls Board through the client the gate provides, the way every Board screen does.
 function ListBoards() {
   const client = useBoardClient();
+  const rest = useBoardRest();
+  const [failure, setFailure] = useState('');
+  const [controller] = useState(() => new AbortController());
+  const { signal } = controller;
+  const report = (error: unknown) => setFailure(error instanceof Error ? error.message : 'unknown failure');
   return (
-    <button type="button" onClick={() => void client.listBoards({}).catch(() => undefined)}>
-      list boards
-    </button>
+    <>
+      <button type="button" onClick={() => void client.listBoards({}, { signal }).catch(report)}>
+        list boards
+      </button>
+      <button type="button" onClick={() => void rest(attachment, { signal }).catch(report)}>
+        read attachment
+      </button>
+      <button type="button" onClick={() => controller.abort()}>
+        abort calls
+      </button>
+      <output>{failure}</output>
+    </>
   );
 }
 
@@ -62,7 +79,11 @@ function SessionTag() {
   return <p>terminal session {useBoardSessionTag() ?? 'none'}</p>;
 }
 
+const listBoards = '/trogonai.board.v1alpha1.BoardService/ListBoards';
+const attachment = '/board/v1alpha1/boards/brd-1/attachments/att-1';
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
@@ -138,7 +159,7 @@ describe('BoardGate with direct sign-in', () => {
         { body: { state: 'ready', credentials: 'session', identity: { issuer: 'i', subject: 's' } } },
         { body: { state: 'sign-in-required', credentials: 'session' } },
       ],
-      '/trogonai.board.v1alpha1.BoardService/ListBoards': {
+      [listBoards]: {
         status: 401,
         body: { code: 'unauthenticated', message: 'Sign in to use Board.' },
         headers: { 'TrogonAI-Board-State': 'sign-in-required' },
@@ -159,7 +180,6 @@ describe('BoardGate when the direct sign-in was replaced', () => {
       identity: { issuer: 'https://idp.example', subject: displayName, displayName },
     },
   });
-  const listBoards = '/trogonai.board.v1alpha1.BoardService/ListBoards';
 
   it('names the session it shows on every Board call and asks to reload once that session is replaced', async () => {
     const calls = serve({
@@ -175,9 +195,224 @@ describe('BoardGate when the direct sign-in was replaced', () => {
     expect(sent.map((call) => new Headers(call.init?.headers).get('TrogonAI-Session'))).toEqual(['tag_1']);
   });
 
+  it('keeps Board open on an ordinary conflict', async () => {
+    const calls = serve({
+      '/board/status': ready('tag_1', 'ada'),
+      [listBoards]: { status: 409, body: { code: 'aborted', message: 'The board moved on.' } },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'list boards' }));
+    expect(await screen.findByText(/The board moved on/)).toBeInTheDocument();
+    expect(screen.getByText('board content')).toBeInTheDocument();
+    expect(calls.map((call) => call.path)).toEqual(['/board/status', listBoards]);
+  });
+
   it('gives the terminal the same session', async () => {
     serve({ '/board/status': ready('tag_1', 'ada') });
     expect(await screen.findByText('terminal session tag_1')).toBeInTheDocument();
+  });
+});
+
+describe('BoardGate behind a trusted proxy', () => {
+  const proxy = {
+    '/board/status': { body: { state: 'ready', credentials: 'proxy' } },
+    [PUBLIC_AUTHENTICATION_PATH]: { body: proxyAuthConfig },
+    '/api/capabilities': { body: { kind: 'DashboardFeatures', spec: { enabled: ['provider-settings', 'board'] } } },
+  };
+  const otherSession = () => ({ ...proxyIdentity(), subject: 'someone-else', sessionTag: 'other-tag' });
+  const refused = {
+    status: 401,
+    body: { code: 'unauthenticated', message: 'Sign in to use Board.' },
+    headers: { 'TrogonAI-Board-State': 'sign-in-required' },
+  };
+  const conflict = { status: 409, body: { code: 'aborted', message: 'The board moved on.' } };
+  const paths = (calls: { path: string }[]) => calls.map((call) => call.path);
+  const sessionReads = (calls: { path: string }[]) => paths(calls).filter((path) => path === '/auth/session').length;
+
+  function expectSignInPrompt() {
+    expect(screen.queryByText('board content')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Board session')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Access token/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+  }
+
+  function stubLocation() {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, origin: window.location.origin, assign });
+    return assign;
+  }
+
+  it('names who the proxy verified and sends the session tag with every Board call', async () => {
+    const calls = serve({ ...proxy, '/auth/session': { body: proxyIdentity() } });
+    expect(await screen.findByText('board content')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Board session')).getByText('Console Viewer')).toHaveAttribute(
+      'title',
+      proxyIdentity().issuer,
+    );
+    expect(screen.getByLabelText('Board session').innerHTML).not.toContain('opaque-tag');
+    expect(screen.getByText('terminal session opaque-tag')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'list boards' }));
+    await userEvent.click(screen.getByRole('button', { name: 'read attachment' }));
+    for (const path of [listBoards, attachment]) {
+      const headers = new Headers(calls.find((call) => call.path === path)?.init?.headers);
+      expect(headers.get('TrogonAI-Session')).toBe('opaque-tag');
+      expect(headers.get('Authorization')).toBeNull();
+    }
+  });
+
+  it('falls back to the subject when the proxy names no person', async () => {
+    serve({ ...proxy, '/auth/session': { body: { ...proxyIdentity(), displayName: null } } });
+    expect(await screen.findByText('viewer')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['has no session', { status: 401 }],
+    ['verified a session from another issuer', { body: { ...proxyIdentity(), issuer: 'https://other.example' } }],
+    ['cannot check the session', { status: 503 }],
+  ])('hides Board without offering a local token when the proxy %s', async (_, session) => {
+    const calls = serve({ ...proxy, '/auth/session': session });
+    expect(await screen.findByRole('alert')).toHaveTextContent('The proxy could not verify your session');
+    expectSignInPrompt();
+    expect(paths(calls)).toEqual(['/board/status', PUBLIC_AUTHENTICATION_PATH, '/auth/session']);
+  });
+
+  it('keeps Board closed when the Console does not describe a trusted proxy sign-in', async () => {
+    const calls = serve({ ...proxy, [PUBLIC_AUTHENTICATION_PATH]: { body: publicAuthConfig } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('no Board credential');
+    expect(screen.queryByText('board content')).not.toBeInTheDocument();
+    expect(paths(calls)).toEqual(['/board/status', PUBLIC_AUTHENTICATION_PATH]);
+  });
+
+  it.each(['list boards', 'read attachment'])(
+    'stops Board calls after Board refuses the credential to %s',
+    async (call) => {
+      const calls = serve({
+        ...proxy,
+        '/auth/session': { body: proxyIdentity() },
+        [listBoards]: refused,
+        [attachment]: refused,
+      });
+      await userEvent.click(await screen.findByRole('button', { name: call }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Your Board sign-in is no longer valid');
+      expectSignInPrompt();
+      const before = calls.length;
+      await act(async () => {
+        fireEvent(document, new Event('visibilitychange'));
+      });
+      expect(calls).toHaveLength(before);
+    },
+  );
+
+  describe.each(['list boards', 'read attachment'])('after the page aborts %s', (call) => {
+    it.each([
+      ['Board refuses the credential', refused],
+      [
+        'the Console server says the session was replaced',
+        { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } },
+      ],
+      ['Board reports a conflict', { status: 409 }],
+    ] as [string, Reply][])('keeps Board open when %s', async (_, late) => {
+      let resolve!: (reply: Reply) => void;
+      const promise = new Promise<Reply>((done) => {
+        resolve = done;
+      });
+      const calls = serve({
+        ...proxy,
+        '/auth/session': { body: proxyIdentity() },
+        [listBoards]: () => promise,
+        [attachment]: () => promise,
+      });
+      await userEvent.click(await screen.findByRole('button', { name: call }));
+      const path = call === 'list boards' ? listBoards : attachment;
+      await waitFor(() => expect(calls.at(-1)?.path).toBe(path));
+      await userEvent.click(screen.getByRole('button', { name: 'abort calls' }));
+      expect(calls.at(-1)?.init?.signal?.aborted).toBe(true);
+      const before = calls.length;
+      await act(async () => {
+        resolve(late);
+        await new Promise((done) => setTimeout(done, 50));
+      });
+      expect(screen.getByText('board content')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(calls).toHaveLength(before);
+    });
+  });
+
+  it.each(['list boards', 'read attachment'])(
+    'stops at once when the Console server says the session was replaced (%s)',
+    async (call) => {
+      const replaced = { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } };
+      const calls = serve({
+        ...proxy,
+        '/auth/session': { body: proxyIdentity() },
+        [listBoards]: replaced,
+        [attachment]: replaced,
+      });
+      await userEvent.click(await screen.findByRole('button', { name: call }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Your Board sign-in is no longer valid');
+      expectSignInPrompt();
+      expect(sessionReads(calls)).toBe(1);
+    },
+  );
+
+  it.each([
+    ['switches identity', 'list boards', () => ({ body: otherSession() })],
+    ['switches identity', 'read attachment', () => ({ body: otherSession() })],
+    ['ends', 'list boards', () => ({ status: 401 })],
+  ])('rechecks a Board conflict and stops when the session %s (%s)', async (_, call, next) => {
+    const calls = serve({
+      ...proxy,
+      '/auth/session': [{ body: proxyIdentity() }, next()],
+      [listBoards]: conflict,
+      [attachment]: conflict,
+    });
+    await userEvent.click(await screen.findByRole('button', { name: call }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The proxy could not verify your session');
+    expectSignInPrompt();
+    expect(sessionReads(calls)).toBe(2);
+  });
+
+  it.each(['list boards', 'read attachment'])(
+    'keeps an ordinary conflict on %s when the session is the same',
+    async (call) => {
+      const calls = serve({
+        ...proxy,
+        '/auth/session': { body: proxyIdentity() },
+        [listBoards]: conflict,
+        [attachment]: conflict,
+      });
+      await userEvent.click(await screen.findByRole('button', { name: call }));
+      await waitFor(() => expect(sessionReads(calls)).toBe(2));
+      expect(await screen.findByText(/The board moved on/)).toBeInTheDocument();
+      expect(screen.getByText('board content')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
+
+  it('stops when the identity changed while the tab was away', async () => {
+    serve({ ...proxy, '/auth/session': [{ body: proxyIdentity() }, { body: otherSession() }] });
+    await screen.findByText('board content');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The proxy could not verify your session');
+    expectSignInPrompt();
+  });
+
+  it('signs out at the ingress after confirming the session the tab shows', async () => {
+    const assign = stubLocation();
+    const calls = serve({ ...proxy, '/auth/session': { body: proxyIdentity() } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith('/oauth/logout'));
+    expect(sessionReads(calls)).toBe(2);
+    expect(screen.getByRole('status')).toHaveTextContent('Signing out');
+    expect(screen.queryByText('board content')).not.toBeInTheDocument();
+  });
+
+  it('never signs out a newer ingress session from a stale tab', async () => {
+    const assign = stubLocation();
+    serve({ ...proxy, '/auth/session': [{ body: proxyIdentity() }, { body: otherSession() }] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The proxy could not verify your session');
+    expectSignInPrompt();
+    expect(assign).not.toHaveBeenCalled();
   });
 });
 
@@ -234,7 +469,7 @@ describe('BoardGate with local token entry', () => {
         { body: { state: 'ready', credentials: 'token-entry' } },
         { body: { state: 'token-required', credentials: 'token-entry' } },
       ],
-      '/trogonai.board.v1alpha1.BoardService/ListBoards': {
+      [listBoards]: {
         status: 401,
         body: { code: 'unauthenticated' },
         headers: { 'TrogonAI-Board-State': 'token-required' },

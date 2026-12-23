@@ -306,11 +306,15 @@ other.
 - Calls go through `useBoardClient()`. Page code never sets an `Authorization`
   header, and the Console server never forwards cookies to the Board.
 
-Credentials flow as follows today. In trusted-proxy mode the page sends the
-session tag and the Console server forwards the one validated bearer the proxy
-supplied. In direct-OIDC mode the Console server fetches the signed-in
-person's ID token from the relay and attaches it as the bearer, as section 3
-describes; the page never sees it.
+Credentials flow as follows today. In trusted-proxy mode the Console server
+forwards the one validated bearer the proxy supplied. In direct-OIDC mode the
+Console server fetches the signed-in person's ID token from the relay and
+attaches it as the bearer, as section 3 describes; the page never sees it.
+In both modes the page names the session it shows in the `TrogonAI-Session`
+header, or in the terminal socket's `session` query parameter. When another
+session has replaced that one, the Console server refuses the call with a 409
+that carries `TrogonAI-Session: mismatch`, and the page asks for a reload. A 409
+without that header is an ordinary Board conflict.
 The Console server forwards `/v1/ws` as a WebSocket upgrade. The sandbox
 WebSocket gateway serves that path, not the Board server, so
 `TROGONAI_BOARD_TERMINAL_UPSTREAM_URL` names its upstream and defaults to the
@@ -328,8 +332,11 @@ to the old page, which stays in service.
 
 Step 3 is in progress. The checklist lives in
 `tsworkspace/apps/console/src/features/board/PARITY.md`, one row per behavior
-of the old modules and browser tests. Of its 203 rows, 194 are covered, 9 are
-partial and none are missing.
+of the old modules and browser tests. Of its 203 rows, 201 are covered, 2 are
+partial and none are missing. These counts assume that
+[pull request 3990](https://github.com/TrogonStack/trogonai/pull/3990) and
+[pull request 3991](https://github.com/TrogonStack/trogonai/pull/3991) have
+merged.
 
 These pull requests merged the last large pieces:
 
@@ -348,28 +355,14 @@ These pull requests merged the last large pieces:
   sandbox key, and then every signed-in Console user reaches the terminal under
   the operator account.
 
-The nine partial rows are the open work. None has a pull request yet.
+The remaining work needs real services, not more page code:
 
-- Missing behavior:
-  - the Console gateway forwards `NarrowHandle` instead of refusing to issue a
-    handle to a browser session;
-  - the deployed Board pages have no sign-out control, and direct sign-out is
-    not bound to the session a tab shows;
-  - trusted-proxy mode does not show who is signed in, and a Board refusal does
-    not recheck the session;
-  - Markdown has no fallback to the original text when rendering fails.
-- Missing tests:
-  - stale session tags on every Console route;
-  - the trusted-proxy gate in the Board area;
-  - anonymous and revoked access to attachments;
-  - denial when Slack delivery records are refreshed;
-  - the open emoji picker and its focus across a live update.
-- Missing verification against real services:
-  - the same issuer, subject, tenant and access through both gateways;
-  - the terminal through a live sandbox WebSocket gateway.
-
-The browser acceptance checks at the end of the checklist also stay open,
-including a real cluster where the Console and Board share an issuer.
+- the two partial rows:
+  - compare issuer, subject, tenant and access for the same person through both
+    gateways;
+  - run the terminal panel through a live sandbox WebSocket gateway;
+- the browser acceptance checks at the end of the checklist, including a real
+  cluster where the Console and Board share an issuer.
 
 Steps 4 and 5 wait on the checklist.
 

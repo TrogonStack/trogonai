@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
@@ -22,7 +21,14 @@ import {
   type ConsoleRequest,
   type ConsoleResponse,
 } from './console-http.ts';
-import { checkSession, reportSession, sessionCookie, sessionRoutes } from './console-sign-in.ts';
+import {
+  checkSession,
+  namesAnotherSession,
+  reportSession,
+  requestCookie,
+  sessionRoutes,
+  sessionTag,
+} from './console-sign-in.ts';
 import { consoleFeatures } from './dashboard-features.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
@@ -221,18 +227,6 @@ async function proxySession(req: ConsoleRequest, port: number, tag: string): Pro
   throw new Error('The relay did not check the session.');
 }
 
-function directCookie(req: ConsoleRequest) {
-  const cookies = headerValues(req, 'cookie');
-  return cookies?.length === 1 ? sessionCookie(cookies[0]) : undefined;
-}
-
-// The relay issues a new random cookie at every direct sign-in, so a digest of it names the sign-in to page code
-// without giving the page the cookie.
-function directSessionTag(req: ConsoleRequest) {
-  const cookie = directCookie(req);
-  return cookie && createHash('sha256').update(`trogonai.console.board-session.v1\0${cookie}`).digest('base64url');
-}
-
 function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, credentials: ConsoleAuthMode | 'none') {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
@@ -288,6 +282,9 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
     reply.once('error', fail);
     for (const name of ['content-type', 'location', 'set-cookie']) {
       if (name === 'set-cookie' && credentials === 'none') continue;
+      // The relay has revoked the session, so its cookie is already dead. This reply can arrive after another tab
+      // signs in, and clearing the cookie then would drop that newer session.
+      if (name === 'set-cookie' && req.url === '/auth/logout') continue;
       const value = reply.headers[name];
       if (value !== undefined) res.setHeader(name, value);
     }
@@ -385,7 +382,7 @@ export function providerConsole(
           sessionToken: proxy
             ? undefined
             : async (req) => {
-                const cookie = directCookie(req as ConsoleRequest);
+                const cookie = requestCookie(req as ConsoleRequest);
                 if (!cookie) return undefined;
                 const reply = await fetch('http://127.0.0.1:' + options.relayPort + '/internal/board-credential', {
                   method: 'POST',
@@ -405,10 +402,10 @@ export function providerConsole(
                   return token;
                 throw new Error('The relay returned an unusable Board credential.');
               },
-          sessionTag: proxy ? undefined : (req) => directSessionTag(req as ConsoleRequest),
+          sessionTag: proxy ? undefined : (req) => sessionTag(req as ConsoleRequest),
           verifySession: async (req, tag) => {
             if (proxy) return proxySession(req as ConsoleRequest, options.relayPort, tag);
-            const current = directSessionTag(req as ConsoleRequest);
+            const current = sessionTag(req as ConsoleRequest);
             return current === undefined ? 'signed-out' : current === tag ? 'current' : 'changed';
           },
           sameOrigin: consolePageRequest(origin),
@@ -491,6 +488,8 @@ export function providerConsole(
       (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
       if (headerValues(req, 'origin')?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
+      if (path === '/auth/logout' && namesAnotherSession(req))
+        return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
     } else if (
       req.method !== 'GET' ||
       (!callbacks.has(path) && !gets.has(path) && !(proxy && target === '/auth/session'))
@@ -516,7 +515,7 @@ export function providerConsole(
           if (chunk.length) return res.writeHead(400).end();
         }
       }
-      return reportSession(res, await session(req));
+      return reportSession(req, res, await session(req));
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };

@@ -1,13 +1,17 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { usePublicAuthConfig, useExternalSession } from '@/features/provider-settings/auth-config';
+import {
+  usePublicAuthConfig,
+  useExternalSession,
+  type VerifiedSession,
+} from '@/features/provider-settings/auth-config';
 
-import { createBoardClient, type BoardClient } from './client';
+import { createBoardClient, type BoardSessionEvents } from './client';
 import { BoardClientProvider } from './context';
 import { boardKeys } from './query-keys';
 import { BoardRestProvider, createBoardRest } from './rest';
@@ -15,6 +19,7 @@ import { useBoardStatus, type BoardStatus } from './status';
 
 const messages = {
   loading: 'Checking the Board connection…',
+  'signing-out': 'Signing out…',
   'not-configured': 'Board is not configured for this Console. Set TROGONAI_BOARD_UPSTREAM_URL on the Console server.',
   'credential-unavailable':
     'This Console has no Board credential configured. Sign-in at the Console or a trusted proxy supplies one; for local development set TROGONAI_BOARD_DEV_TOKEN.',
@@ -37,11 +42,11 @@ function BoardFrame({ label, busy, children }: { label: string; busy?: boolean; 
 }
 
 export function BoardNotice({ state }: { state: Notice }) {
-  const loading = state === 'loading';
+  const loading = state === 'loading' || state === 'signing-out';
   return (
     <BoardFrame label="Board connection" busy={loading}>
       {loading ? (
-        <p role="status">{messages.loading}</p>
+        <p role="status">{messages[state]}</p>
       ) : (
         <div role="alert" className="flex flex-wrap items-center gap-3">
           <p>{messages[state]}</p>
@@ -58,6 +63,10 @@ export function BoardNotice({ state }: { state: Notice }) {
 
 function refreshStatus(queryClient: ReturnType<typeof useQueryClient>) {
   return queryClient.invalidateQueries({ queryKey: boardKeys.status() });
+}
+
+function forgetBoardData(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.removeQueries({ queryKey: boardKeys.all, predicate: (query) => query.queryKey[1] !== 'status' });
 }
 
 // Local development only. The token goes to the Console server, which keeps it behind an HttpOnly cookie; page
@@ -112,14 +121,35 @@ function TokenPrompt() {
   );
 }
 
-// Names who Board sees, as the old Board page header did. Signing out of direct sign-in stays with the Console
-// shell, which owns that session; a pasted local token is forgotten here because only this page holds it.
-function SessionBar({ status }: { status: BoardStatus }) {
+function SessionBar({ name, issuer, children }: { name: string; issuer?: string; children?: ReactNode }) {
+  return (
+    <div aria-label="Board session" className="flex flex-wrap items-center justify-end gap-3 text-sm">
+      <span title={issuer}>{name}</span>
+      {children}
+    </div>
+  );
+}
+
+// Names who Board sees, as the old Board page header did.
+function IdentityBar({
+  identity,
+  children,
+}: {
+  identity: { issuer: string; subject: string; displayName?: string | null };
+  children?: ReactNode;
+}) {
+  return (
+    <SessionBar name={identity.displayName ?? identity.subject} issuer={identity.issuer}>
+      {children}
+    </SessionBar>
+  );
+}
+
+// A pasted local token is forgotten here because only this page holds it.
+function TokenBar() {
   const queryClient = useQueryClient();
   const [failed, setFailed] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const token = status.credentials === 'token-entry';
-  const identity = status.identity;
 
   async function forget() {
     setLeaving(true);
@@ -133,7 +163,7 @@ function SessionBar({ status }: { status: BoardStatus }) {
         cache: 'no-store',
       });
       if (response.status !== 204) throw new Error('The token could not be forgotten.');
-      queryClient.removeQueries({ queryKey: boardKeys.all, predicate: (query) => query.queryKey[1] !== 'status' });
+      forgetBoardData(queryClient);
       await refreshStatus(queryClient);
     } catch {
       setFailed(true);
@@ -142,50 +172,25 @@ function SessionBar({ status }: { status: BoardStatus }) {
     }
   }
 
-  if (!token && !identity) return null;
   return (
-    <div aria-label="Board session" className="flex flex-wrap items-center justify-end gap-3 text-sm">
-      {token ? (
-        <span>Local development token</span>
-      ) : identity ? (
-        <span title={identity.issuer}>{identity.displayName ?? identity.subject}</span>
-      ) : null}
-      {token ? (
-        <Button type="button" variant="ghost" disabled={leaving} onClick={forget}>
-          {failed ? 'Forget failed, retry' : 'Forget token'}
-        </Button>
-      ) : null}
-    </div>
+    <SessionBar name="Local development token">
+      <Button type="button" variant="ghost" disabled={leaving} onClick={forget}>
+        {failed ? 'Forget failed, retry' : 'Forget token'}
+      </Button>
+    </SessionBar>
   );
 }
 
 function ClientScope({
   sessionTag,
-  refreshOnRefusal,
+  onCredentialRefused,
+  onConflict,
   children,
-}: {
-  sessionTag?: string;
-  refreshOnRefusal?: boolean;
-  children: ReactNode;
-}) {
-  const queryClient = useQueryClient();
-  const client: BoardClient = useMemo(
-    () =>
-      createBoardClient({
-        sessionTag,
-        // A refused credential re-reads the status, which turns the area into the sign-in or token prompt.
-        onCredentialRefused: refreshOnRefusal ? () => void refreshStatus(queryClient) : undefined,
-      }),
-    [sessionTag, refreshOnRefusal, queryClient],
-  );
-  const rest = useMemo(
-    () =>
-      createBoardRest({
-        sessionTag,
-        onCredentialRefused: refreshOnRefusal ? () => void refreshStatus(queryClient) : undefined,
-      }),
-    [sessionTag, refreshOnRefusal, queryClient],
-  );
+}: { sessionTag?: string; children: ReactNode } & BoardSessionEvents) {
+  const [client, rest] = useMemo(() => {
+    const options = { sessionTag, onCredentialRefused, onConflict };
+    return [createBoardClient(options), createBoardRest(options)];
+  }, [sessionTag, onCredentialRefused, onConflict]);
   return (
     <BoardClientProvider client={client} sessionTag={sessionTag}>
       <BoardRestProvider rest={rest}>{children}</BoardRestProvider>
@@ -194,25 +199,58 @@ function ClientScope({
 }
 
 // Keeps the sign-in this tab first showed. Once another one replaced it, the tab asks to reload instead of adopting the
-// new person under what the old one was reading or writing.
-function DirectScope({ status, children }: { status: BoardStatus; children: ReactNode }) {
+// new person under what the old one was reading or writing. Token entry names no session, so a new token just works.
+function StatusScope({ status, children }: { status: BoardStatus; children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [shown] = useState(status.sessionTag);
+  // A refused credential re-reads the status, which turns the area into the sign-in or token prompt.
+  const refresh = useCallback(() => void refreshStatus(queryClient), [queryClient]);
   if (status.sessionTag !== shown) return <BoardNotice state="sign-in-required" />;
   return (
     <div className="flex flex-col gap-2">
-      <SessionBar status={status} />
-      <ClientScope sessionTag={shown} refreshOnRefusal>
+      {status.credentials === 'token-entry' ? (
+        <TokenBar />
+      ) : status.identity ? (
+        <IdentityBar identity={status.identity} />
+      ) : null}
+      <ClientScope sessionTag={shown} onCredentialRefused={refresh}>
         {children}
       </ClientScope>
     </div>
   );
 }
 
+// The ingress owns this session, so the page can only recheck it, stop using it or leave through the ingress.
 function ProxyScope({ issuer, children }: { issuer: string; children: ReactNode }) {
+  const queryClient = useQueryClient();
   const session = useExternalSession(issuer);
+  const [refused, setRefused] = useState(false);
+  const [left, setLeft] = useState<VerifiedSession>();
+  const invalidate = session.kind === 'verified' ? session.invalidate : undefined;
+  const refuse = useCallback(() => {
+    setRefused(true);
+    invalidate?.();
+  }, [invalidate]);
+  if (refused) return <BoardNotice state="sign-in-required" />;
   if (session.kind === 'loading') return <BoardNotice state="loading" />;
   if (session.kind !== 'verified') return <BoardNotice state="signin" />;
-  return <ClientScope sessionTag={session.identity.sessionTag}>{children}</ClientScope>;
+  if (session === left) return <BoardNotice state="signing-out" />;
+  const leave = () => {
+    forgetBoardData(queryClient);
+    setLeft(session);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <IdentityBar identity={session.identity}>
+        <Button type="button" variant="ghost" onClick={() => session.logout(leave)}>
+          Sign out
+        </Button>
+      </IdentityBar>
+      <ClientScope sessionTag={session.identity.sessionTag} onCredentialRefused={refuse} onConflict={session.recheck}>
+        {children}
+      </ClientScope>
+    </div>
+  );
 }
 
 function ProxyGate({ children }: { children: ReactNode }) {
@@ -243,8 +281,6 @@ export function BoardGate({ children }: { children: ReactNode }) {
       break;
   }
   if (status.data.credentials === 'proxy') return <ProxyGate>{children}</ProxyGate>;
-  if (status.data.credentials === 'session' || status.data.credentials === 'token-entry') {
-    return <DirectScope status={status.data}>{children}</DirectScope>;
-  }
-  return <ClientScope>{children}</ClientScope>;
+  if (status.data.credentials === 'server') return <ClientScope>{children}</ClientScope>;
+  return <StatusScope status={status.data}>{children}</StatusScope>;
 }
