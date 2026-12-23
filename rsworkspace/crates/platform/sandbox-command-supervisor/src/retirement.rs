@@ -506,5 +506,5 @@ fn find_family_with(
     Ok((family, unprovable))
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod tests;

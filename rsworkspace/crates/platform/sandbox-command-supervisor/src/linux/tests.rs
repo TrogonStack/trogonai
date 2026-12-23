@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use trogon_std::env::ReadEnv;
 
-pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 mod containment_tests;
 mod worker_tests;
@@ -40,7 +40,7 @@ pub(super) fn continuous_profile() -> Option<(&'static str, std::ffi::OsString)>
     ))
 }
 
-pub(super) fn isolated(name: &str, body: impl FnOnce() -> TestResult) -> TestResult {
+pub(crate) fn isolated(name: &str, body: impl FnOnce() -> TestResult) -> TestResult {
     isolated_with_timeout(name, Duration::from_secs(5), body)
 }
 
@@ -84,6 +84,7 @@ pub(crate) fn worker_main() -> i32 {
             .or_else(|| super::writer::tests::dispatch_worker(name))
             .or_else(|| super::signal_dispatch::tests::dispatch_worker(name))
             .or_else(|| containment_tests::dispatch_worker(name))
+            .or_else(|| crate::retirement::tests::dispatch_worker(name))
     });
     match result {
         Ok(Some(Ok(()))) => 0,

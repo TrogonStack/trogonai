@@ -1,4 +1,5 @@
 use super::*;
+use crate::linux::tests::{TestResult, isolated};
 
 #[test]
 #[expect(
@@ -36,12 +37,11 @@ fn tokens_and_stats_are_validated() {
 /// or any process in the descendant discovery — instead of omitting the member and certifying a family
 /// gone over an incomplete view. The stat reader is injected, because the real census runs as uid 0 in
 /// the sandbox's pid namespace, where every stat is readable.
-#[test]
 #[expect(
     clippy::expect_used,
     reason = "A failed native fixture or contract assertion must terminate the test immediately"
 )]
-fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
+fn unreadable_stat_contract() {
     // A pinned token whose stat is unreadable is not absent.
     let known = BTreeSet::from([Token::parse("999999:7").expect("token")]);
     let unreadable_pin = |pid: u32| {
@@ -172,12 +172,11 @@ fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() {
 /// A marker match binds to the process whose identity the census read: a PID reused inside the
 /// discovery window can never stand in for the marked process, and a hidden environment on a process
 /// that predates the root command is a pre-launch sidecar rather than a member.
-#[test]
 #[expect(
     clippy::expect_used,
     reason = "A failed native fixture or contract assertion must terminate the test immediately"
 )]
-fn a_marker_match_binds_to_the_identity_the_census_read() {
+fn marker_binding_contract() {
     let marker = b"UNIT=marked";
     let mut child = std::process::Command::new("/bin/sleep")
         .arg("30")
@@ -273,4 +272,48 @@ fn a_marker_match_binds_to_the_identity_the_census_read() {
     assert!(hidden && family.is_empty());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+fn worker_an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() -> TestResult {
+    isolated(
+        "retirement::tests::an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it",
+        || {
+            unreadable_stat_contract();
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it() -> TestResult {
+    worker_an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it()
+}
+
+fn worker_a_marker_match_binds_to_the_identity_the_census_read() -> TestResult {
+    isolated(
+        "retirement::tests::a_marker_match_binds_to_the_identity_the_census_read",
+        || {
+            marker_binding_contract();
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn a_marker_match_binds_to_the_identity_the_census_read() -> TestResult {
+    worker_a_marker_match_binds_to_the_identity_the_census_read()
+}
+
+/// The census contracts own child processes, so they run in a worker of their own: in the shared test
+/// process, the custody of a concurrent kernel worker would retire those children as its own leftovers.
+pub(crate) fn dispatch_worker(name: &str) -> Option<TestResult> {
+    match name {
+        "retirement::tests::an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it" => {
+            Some(worker_an_unreadable_stat_fails_the_census_wherever_the_walk_meets_it())
+        }
+        "retirement::tests::a_marker_match_binds_to_the_identity_the_census_read" => {
+            Some(worker_a_marker_match_binds_to_the_identity_the_census_read())
+        }
+        _ => None,
+    }
 }
