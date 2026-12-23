@@ -55,9 +55,22 @@ def test_the_native_agent_gets_the_configured_timeout() -> None:
         kwargs = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
         assert kwargs["max_duration_seconds"] == 123
         assert kwargs["context_window"] == bench.NATIVE_LIMITS["context_window"]
+        assert "keep_sessions" not in kwargs
         bench.native_limits()
         kwargs = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
         assert kwargs["max_duration_seconds"] == bench.AGENT_TIMEOUT
+    finally:
+        seams.SEAMS.clear()
+        seams.SEAMS.update(previous)
+
+
+def test_the_native_agent_can_opt_into_keeping_sessions() -> None:
+    previous = dict(seams.SEAMS)
+    try:
+        bench.native_limits(123, keep_sessions=True)
+        kwargs = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
+        assert kwargs["keep_sessions"] is True
+        assert kwargs["max_duration_seconds"] == 123
     finally:
         seams.SEAMS.clear()
         seams.SEAMS.update(previous)

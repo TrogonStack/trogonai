@@ -83,7 +83,9 @@ with `-p realrepo/tasks` (or one task directory) instead of the smoke task.
 proxy, so every arm's model traffic is recorded the same way and only the
 proxy holds the upstream key. It allowlists the proxy host for each trial and
 appends one row per trial to `<out>/results.jsonl`; a rerun with the same
-`--out` skips finished trials. See its docstring for the flags.
+`--out` skips finished trials. `--keep-sessions` saves the native agent's
+session events under each trial's logs, including on timeout, and records that
+setting in `suite.json`. See its docstring for the flags.
 `--suite` picks the tasks: this directory (the default) or a registry dataset
 such as `terminal-bench/terminal-bench@5`, with `--only` and `--limit` to pick
 a subset; see [../terminal-bench/README.md](../terminal-bench/README.md). The
