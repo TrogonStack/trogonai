@@ -17,7 +17,8 @@ import "trogonai/scheduler/schedules/projections/v1/schedule_status.proto";
 // That keeps this storage shape free to evolve under protobuf's field rules in
 // isolation from the schemas it is folded from.
 message ScheduleProjection {
-  // Stable schedule id; also the schedule stream id.
+  // UUID of the schedule as 32 lowercase hex digits, without the `schedule_`
+  // prefix; also the schedule stream id.
   string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
   // Current lifecycle status (scheduled or paused).
   ScheduleStatus status = 2 [features.field_presence = LEGACY_REQUIRED];

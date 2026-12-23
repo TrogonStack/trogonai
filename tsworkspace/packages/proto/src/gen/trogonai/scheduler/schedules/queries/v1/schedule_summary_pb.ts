@@ -4,6 +4,7 @@
 
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import { file_buf_validate_validate } from "../../../../../buf/validate/validate_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -12,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/queries/v1/schedule_summary.proto.
  */
 export const file_trogonai_scheduler_schedules_queries_v1_schedule_summary: GenFile = /*@__PURE__*/
-  fileDesc("Cj50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvc2NoZWR1bGVfc3VtbWFyeS5wcm90bxIndHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy5xdWVyaWVzLnYxIoQCCg9TY2hlZHVsZVN1bW1hcnkSGgoLc2NoZWR1bGVfaWQYASABKAlCBaoBAggDEhYKB2VuYWJsZWQYAiABKAhCBaoBAggDEhgKCWNvbXBsZXRlZBgDIAEoCEIFqgECCAMSNgoSbmV4dF9vY2N1cnJlbmNlX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI2ChJsYXN0X29jY3VycmVuY2VfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKD2V2ZXJ5X3N0YXJ0c19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBiCGVkaXRpb25zcOkH", [file_google_protobuf_timestamp]);
+  fileDesc("Cj50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvc2NoZWR1bGVfc3VtbWFyeS5wcm90bxIndHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy5xdWVyaWVzLnYxIpQCCg9TY2hlZHVsZVN1bW1hcnkSKgoLc2NoZWR1bGVfaWQYASABKAlCFaoBAggDukgNcgs6CXNjaGVkdWxlXxIWCgdlbmFibGVkGAIgASgIQgWqAQIIAxIYCgljb21wbGV0ZWQYAyABKAhCBaoBAggDEjYKEm5leHRfb2NjdXJyZW5jZV9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASNgoSbGFzdF9vY2N1cnJlbmNlX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIzCg9ldmVyeV9zdGFydHNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_google_protobuf_timestamp]);
 
 /**
  * Schedule timing as seen by its owner, without delivery payload or headers.
@@ -21,6 +22,8 @@ export const file_trogonai_scheduler_schedules_queries_v1_schedule_summary: GenF
  */
 export type ScheduleSummary = Message<"trogonai.scheduler.schedules.queries.v1.ScheduleSummary"> & {
   /**
+   * Object id of the schedule, `schedule_<uuid>`.
+   *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */
   scheduleId: string;

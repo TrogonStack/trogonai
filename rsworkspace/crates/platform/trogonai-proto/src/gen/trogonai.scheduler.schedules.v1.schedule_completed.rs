@@ -6,7 +6,8 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ScheduleCompleted {
-    /// Object id of the schedule, `schedule_<uuid>`. Older events hold the bare UUID.
+    /// Object id of the schedule, `schedule_<uuid>`. Older events hold the bare
+    /// UUID, so do not reject a stored event for breaking this rule.
     ///
     /// Field 1: `schedule_id`
     #[serde(

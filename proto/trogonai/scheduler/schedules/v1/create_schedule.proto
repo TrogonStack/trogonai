@@ -2,6 +2,7 @@ edition = "2024";
 
 package trogonai.scheduler.schedules.v1;
 
+import "buf/validate/validate.proto";
 import "trogonai/scheduler/schedules/v1/delivery.proto";
 import "trogonai/scheduler/schedules/v1/message.proto";
 import "trogonai/scheduler/schedules/v1/schedule.proto";
@@ -9,7 +10,12 @@ import "trogonai/scheduler/schedules/v1/schedule_status.proto";
 
 // Wire command to create a schedule stream.
 message CreateSchedule {
-  string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Object id of the schedule, `schedule_<uuid>`. The scheduler still accepts the
+  // bare UUID from older callers.
+  string schedule_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "schedule_"
+  ];
   ScheduleStatus status = 2 [features.field_presence = LEGACY_REQUIRED];
   Schedule schedule = 3 [features.field_presence = LEGACY_REQUIRED];
   Delivery delivery = 4 [features.field_presence = LEGACY_REQUIRED];

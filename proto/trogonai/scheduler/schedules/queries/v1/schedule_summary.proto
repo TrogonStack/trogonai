@@ -2,11 +2,16 @@ edition = "2024";
 
 package trogonai.scheduler.schedules.queries.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 
 // Schedule timing as seen by its owner, without delivery payload or headers.
 message ScheduleSummary {
-  string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Object id of the schedule, `schedule_<uuid>`.
+  string schedule_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "schedule_"
+  ];
   bool enabled = 2 [features.field_presence = LEGACY_REQUIRED];
   bool completed = 3 [features.field_presence = LEGACY_REQUIRED];
   // Absent until armed and while paused or completed.

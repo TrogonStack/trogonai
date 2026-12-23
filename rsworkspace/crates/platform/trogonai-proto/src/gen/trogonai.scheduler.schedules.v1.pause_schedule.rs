@@ -5,6 +5,9 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct PauseSchedule {
+    /// Object id of the schedule, `schedule_<uuid>`. The scheduler still accepts the
+    /// bare UUID from older callers.
+    ///
     /// Field 1: `schedule_id`
     #[serde(
         rename = "scheduleId",

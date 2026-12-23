@@ -2,13 +2,16 @@ edition = "2024";
 
 package trogonai.scheduler.schedules.checkpoints.v1;
 
+import "buf/validate/validate.proto";
 import "trogonai/scheduler/schedules/checkpoints/v1/delivery.proto";
 import "trogonai/scheduler/schedules/checkpoints/v1/message.proto";
 import "trogonai/scheduler/schedules/checkpoints/v1/schedule.proto";
 
 // ScheduleCheckpoint is the rebuildable KV snapshot for one schedule.
 message ScheduleCheckpoint {
-  string schedule_id = 1;
+  // Object id of the schedule, `schedule_<uuid>`. Older snapshots hold the bare
+  // UUID, so do not reject a stored one for breaking this rule.
+  string schedule_id = 1 [(buf.validate.field).string.prefix = "schedule_"];
   ScheduleCheckpointStatus status = 2;
   uint64 last_applied_stream_position = 3;
   string last_applied_event_id = 4;
