@@ -44,6 +44,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
 | `BOARD_OIDC_ACCEPTED_AUDIENCES` | Optional comma separated further audiences, such as the Console OIDC client id. In Helm, `board.oidc.acceptedAudiences` |
+| `BOARD_OIDC_CA_FILE` | Optional path to a PEM bundle that verifies the OIDC issuer in addition to the public roots built into the gateway |
 | `BOARD_AUTH_MODE` | Set `trusted-proxy` for ingress login or `oidc` for Board login. Unset keeps automatic detection of Board login from its client settings. |
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`. Sign-in also requires the `board` dashboard opt-in. |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |

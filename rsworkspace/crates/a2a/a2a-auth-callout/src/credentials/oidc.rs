@@ -16,9 +16,11 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 
 mod oidc_discovery_error;
 mod oidc_issuer_url;
+mod oidc_roots;
 
 pub use oidc_discovery_error::OidcDiscoveryError;
 pub use oidc_issuer_url::{OidcIssuerUrl, OidcIssuerUrlError};
+pub use oidc_roots::{OidcRoots, OidcRootsError};
 
 #[derive(serde::Deserialize)]
 struct DiscoveryDocumentWire {
@@ -89,6 +91,16 @@ impl JwksOidcVerifier {
         issuer: OidcIssuerUrl,
         expected_id_token_audiences: Vec<String>,
     ) -> Result<Self, AuthCalloutError> {
+        Self::discover_trusting(issuer, expected_id_token_audiences, &OidcRoots::default()).await
+    }
+
+    /// Like [`Self::discover`] for an issuer whose certificate may also come from `roots`. Later JWKS fetches trust
+    /// the same roots.
+    pub async fn discover_trusting(
+        issuer: OidcIssuerUrl,
+        expected_id_token_audiences: Vec<String>,
+        roots: &OidcRoots,
+    ) -> Result<Self, AuthCalloutError> {
         // Bound discovery + JWKS fetches so a misbehaving IdP can't hang the
         // verifier indefinitely. 10s is well above any healthy IdP RTT and
         // still well below typical NATS auth-callout deadlines.
@@ -97,7 +109,8 @@ impl JwksOidcVerifier {
         // fetch off to an attacker-controlled host after origin validation
         // passed at discovery time. The IdP needs to serve JWKS from the
         // same origin directly.
-        let http = reqwest::Client::builder()
+        let http = roots
+            .trusted_by(reqwest::Client::builder())
             .timeout(std::time::Duration::from_secs(10))
             .connect_timeout(std::time::Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())

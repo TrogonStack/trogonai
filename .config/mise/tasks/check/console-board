@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Check Board sign-in through every gateway and the live terminal on disposable real services"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+work="$(mktemp -d "${TMPDIR:-/tmp}/trogonai-console-board.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+pnpm --dir tsworkspace/apps/console exec vite build
+
+cd rsworkspace
+# The test starts these from the directory cargo builds them into, beside itself.
+cargo build --locked -p board-server -p trogon-sandbox-dev -p trogon-sandbox-broker \
+  -p trogon-sandbox-subprocess-worker -p trogon-sandbox-ws-gateway -p trogon-sandbox-egress-proxy
+cargo test --locked -p trogon-provider-gateway --bin trogon-provider-gateway \
+  board_gateways_and_terminal_agree_with_real_services -- --ignored --nocapture | tee "$work/board.log"
+grep -q 'test result: ok. 1 passed' "$work/board.log"

@@ -5,6 +5,7 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
+use a2a_auth_callout::credentials::oidc::OidcRoots;
 use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
@@ -28,7 +29,9 @@ mod constants;
 mod dashboard_config;
 mod store_routes;
 mod transfer_worker;
-use constants::{SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
+use constants::{
+    OIDC_CA_FILE, SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -170,8 +173,18 @@ async fn serve(
         non_blank_var(&env, constants::OIDC_ACCEPTED_AUDIENCES).as_deref(),
     )
     .context("BOARD_OIDC_AUDIENCE and BOARD_OIDC_ACCEPTED_AUDIENCES")?;
+    let issuer_roots = match non_blank_var(&env, OIDC_CA_FILE) {
+        Some(path) => {
+            let pem = tokio::fs::read(&path)
+                .await
+                .with_context(|| format!("read {OIDC_CA_FILE} at {path}"))?;
+            OidcRoots::from_pem(&pem).with_context(|| format!("parse {OIDC_CA_FILE}"))?
+        }
+        None => OidcRoots::default(),
+    };
     let authority = TenantAuthority::discover_accepting(
         &issuer,
+        &issuer_roots,
         accepted_audiences,
         &required(&env, "BOARD_TENANT")?,
         &required(&env, "BOARD_SPICEDB_ENDPOINT")?,
@@ -199,7 +212,7 @@ async fn serve(
         BrowserAccess::SignIn(config) => {
             // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
             // not: that runs in the background, and the bearer API serves while sign-in is pending.
-            let prepared = PreparedSignIn::prepare(config, &issuer, &required(&env, "BOARD_TENANT")?)
+            let prepared = PreparedSignIn::prepare(config, &issuer, issuer_roots, &required(&env, "BOARD_TENANT")?)
                 .await
                 .context("browser sign-in setup")?;
             let sign_in = prepared.readiness();

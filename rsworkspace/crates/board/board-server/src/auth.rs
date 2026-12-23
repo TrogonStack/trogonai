@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use a2a_auth_callout::{
     AudienceAccount,
-    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier},
+    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcRoots, OidcVerifier},
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -156,6 +156,7 @@ impl TenantAuthority {
     ) -> Result<Self> {
         Self::discover_accepting(
             issuer,
+            &OidcRoots::default(),
             accepted_audiences(audience, None)?,
             account,
             graph_url,
@@ -165,9 +166,10 @@ impl TenantAuthority {
     }
 
     /// Like [`Self::discover`], accepting a bearer token minted for any of `audiences`, such as the Console's own
-    /// OIDC client alongside Board's.
+    /// OIDC client alongside Board's. `issuer_roots` verify the issuer in addition to the bundled public roots.
     pub async fn discover_accepting(
         issuer: &str,
+        issuer_roots: &OidcRoots,
         audiences: Vec<String>,
         account: &str,
         graph_url: &str,
@@ -177,7 +179,8 @@ impl TenantAuthority {
             !account.trim().is_empty() && !audiences.is_empty() && !graph_token.is_empty(),
             "tenant, OIDC audience and SpiceDB credential are required"
         );
-        let verifier = JwksOidcVerifier::discover(OidcIssuerUrl::parse(issuer)?, audiences.clone()).await?;
+        let verifier =
+            JwksOidcVerifier::discover_trusting(OidcIssuerUrl::parse(issuer)?, audiences.clone(), issuer_roots).await?;
         let verifier = AuthorizedParties::new(Arc::new(verifier), &audiences)?;
         Self::with_verifier(Arc::new(verifier), account, graph_url, graph_token)
     }

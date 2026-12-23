@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Run the Console Board check against real services"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+pnpm --dir tsworkspace install --frozen-lockfile --ignore-scripts
+exec mise run --skip-tools check:console-board
