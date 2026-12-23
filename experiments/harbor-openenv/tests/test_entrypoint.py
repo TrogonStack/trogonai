@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from harbor.models.agent.context import AgentContext
 
+from trogonai_harbor import agent as agent_module
 from trogonai_harbor.agent import TrogonAIAgent
 from trogonai_harbor.scripted import ScriptedUpstream
 from trogonai_harbor.seam import CREDENTIAL_ENV, PROFILE_ENV, SEAM_NAME
@@ -186,3 +187,146 @@ def test_native_cli_round_trip_through_the_adapter(tmp_path) -> None:
         saved = json.loads((logs / "trogonai-outcome.json").read_text())
         assert saved["agent_exit_code"] == 0
         assert "session-fixture" not in json.dumps(saved)
+
+
+def _session_binary(tmp_path: Path, body: str) -> Path:
+    binary = tmp_path / "trogonai"
+    binary.write_text("#!/bin/bash\n" + body)
+    binary.chmod(0o700)
+    return binary
+
+
+def _session_agent(tmp_path: Path, binary: Path, **overrides) -> TrogonAIAgent:
+    return TrogonAIAgent(
+        logs_dir=tmp_path / "logs",
+        environment_logs_dir=tmp_path / "logs",
+        model_name="scripted-model",
+        extra_env={
+            CREDENTIAL_ENV: "session-fixture",
+            PROFILE_ENV: str(tmp_path / "profile"),
+        },
+        capture_base_url="http://127.0.0.1:8000",
+        binary_path=str(binary),
+        version="0.0.1",
+        **overrides,
+    )
+
+
+def test_keep_sessions_is_opt_in_and_saves_timeout_events(tmp_path: Path) -> None:
+    binary = _session_binary(
+        tmp_path,
+        'printf "%s\\n" "$@" > "$PWD/argv.txt"\n'
+        'mkdir -p "$TROGONAI_AGENT_HOME/sessions/sess-1"\n'
+        'printf \'%s\\n\' \'{"type":"tool_call","name":"shell"}\' '
+        '> "$TROGONAI_AGENT_HOME/sessions/sess-1/events.jsonl"\n'
+        'printf \'{"type":"refusal","secret":"%s"}\\n\' '
+        '"$TROGONAI_HARBOR_API_KEY" '
+        '>> "$TROGONAI_AGENT_HOME/sessions/sess-1/events.jsonl"\n'
+        'printf \'%s\\n\' \'{"exit_code":124,"error":"TimedOut"}\'\n'
+        "exit 124\n",
+    )
+
+    off = tmp_path / "off"
+    environment = LocalEnvironment(off / "workspace", off / "logs")
+    agent = _session_agent(off, binary)
+    asyncio.run(agent.run("Create answer.txt", environment, AgentContext()))
+    assert "--no-save" in (off / "workspace" / "argv.txt").read_text().splitlines()
+    assert not (off / "logs" / "sessions").exists()
+
+    on = tmp_path / "on"
+    environment = LocalEnvironment(on / "workspace", on / "logs")
+    agent = _session_agent(on, binary, keep_sessions=True)
+    context = AgentContext()
+    asyncio.run(agent.run("Create answer.txt", environment, context))
+    assert "--no-save" not in (on / "workspace" / "argv.txt").read_text().splitlines()
+    assert context.metadata["trogonai_agent"]["keep_sessions"] is True
+
+    events = on / "logs" / "sessions" / "sess-1" / "events.jsonl"
+    text = events.read_text()
+    assert '"tool_call"' in text
+    assert '"refusal"' in text
+    assert "[redacted]" in text
+    assert "session-fixture" not in text
+    assert events.stat().st_mode & 0o077 == 0
+    assert not list((on / "logs" / "sessions").rglob("settings.json"))
+
+
+def test_keep_sessions_snapshots_while_the_agent_is_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_module, "SESSION_SNAPSHOT_INTERVAL_SECONDS", 0.05)
+    binary = _session_binary(
+        tmp_path,
+        'mkdir -p "$TROGONAI_AGENT_HOME/sessions/sess-1"\n'
+        "printf '%s\\n' '{\"type\":\"started\"}' "
+        '> "$TROGONAI_AGENT_HOME/sessions/sess-1/events.jsonl"\n'
+        "sleep 0.6\n"
+        "printf '%s\\n' '{\"type\":\"finished\"}' "
+        '>> "$TROGONAI_AGENT_HOME/sessions/sess-1/events.jsonl"\n'
+        "printf '%s\\n' '{\"exit_code\":0}'\n",
+    )
+    workspace = tmp_path / "workspace"
+    logs = tmp_path / "logs"
+    environment = LocalEnvironment(workspace, logs)
+    agent = _session_agent(tmp_path, binary, keep_sessions=True)
+    events = logs / "sessions" / "sess-1" / "events.jsonl"
+
+    async def run() -> None:
+        task = asyncio.create_task(
+            agent.run("Create answer.txt", environment, AgentContext())
+        )
+        for _ in range(100):
+            if events.exists() and '"started"' in events.read_text():
+                break
+            await asyncio.sleep(0.02)
+        assert events.exists() and '"started"' in events.read_text()
+        assert not task.done()
+        await task
+
+    asyncio.run(run())
+    text = events.read_text()
+    assert '"started"' in text
+    assert '"finished"' in text
+
+
+class HangingEnvironment(LocalEnvironment):
+    def __init__(self, workspace: Path, logs: Path, profile: Path) -> None:
+        super().__init__(workspace, logs)
+        self.profile = profile
+
+    async def exec(
+        self,
+        command: str,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout_sec: int | None = None,
+        user: str | int | None = None,
+    ) -> SimpleNamespace:
+        if "snap=$!" in command:
+            session = self.profile / "sessions" / "sess-timeout"
+            session.mkdir(parents=True, exist_ok=True)
+            (session / "events.jsonl").write_text(
+                '{"type":"tool_call","name":"shell"}\n', encoding="utf-8"
+            )
+            await asyncio.sleep(60)
+        return await super().exec(
+            command, cwd=cwd, env=env, timeout_sec=timeout_sec, user=user
+        )
+
+
+def test_keep_sessions_saves_events_when_the_run_is_cancelled(tmp_path: Path) -> None:
+    binary = _session_binary(tmp_path, "exit 0\n")
+    profile = tmp_path / "profile"
+    environment = HangingEnvironment(tmp_path / "workspace", tmp_path / "logs", profile)
+    agent = _session_agent(tmp_path, binary, keep_sessions=True)
+
+    async def run() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                agent.run("Create answer.txt", environment, AgentContext()),
+                timeout=0.1,
+            )
+
+    asyncio.run(run())
+    events = tmp_path / "logs" / "sessions" / "sess-timeout" / "events.jsonl"
+    assert '"tool_call"' in events.read_text()
