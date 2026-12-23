@@ -109,7 +109,7 @@ impl Gateway {
             .map(|options| {
                 if let Some(group) = options.multi_select_swimlane.as_option() {
                     let valid_id = match &group.field {
-                        Some(Field::TenantFieldId(id)) => board_domain::tenant_definitions::valid_definition_id(id),
+                        Some(Field::TenantFieldId(id)) => board_domain::identifiers::valid_definition_id(id),
                         Some(Field::BoardFieldId(id)) => {
                             !id.is_empty()
                                 && id.len() <= 128

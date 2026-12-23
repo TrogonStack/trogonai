@@ -1,4 +1,4 @@
-use crate::tenant_definitions::{valid_definition_id, valid_option_id};
+use crate::identifiers::{valid_definition_id, valid_option_id};
 use crate::{field_value::FieldValue, option_definition::OptionDefinition};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

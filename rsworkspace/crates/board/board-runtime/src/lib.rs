@@ -72,7 +72,8 @@ pub mod watchers;
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
-use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id, valid_prefixed_ulid as valid_id};
+use board_domain::board::{Board, BoardCommand, BoardEvent, valid_board_id};
+use board_domain::identifiers::valid_prefixed_ulid as valid_id;
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;

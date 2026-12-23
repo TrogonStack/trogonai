@@ -1,9 +1,7 @@
 use super::{Gateway, Store, TestAuthority, common};
 use anyhow::{Context, Result, ensure};
-use board_domain::tenant_definitions::{
-    constants::{BUG_ID, EFFORT_ID},
-    valid_definition_id, valid_option_id,
-};
+use board_domain::identifiers::{valid_definition_id, valid_option_id};
+use board_domain::tenant_definitions::constants::{BUG_ID, EFFORT_ID};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use tokio::process::Command;

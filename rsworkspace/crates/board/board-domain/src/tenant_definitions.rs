@@ -1,5 +1,6 @@
 mod starter;
 use crate::field_value::valid_date;
+use crate::identifiers::{valid_definition_id, valid_option_id};
 pub use crate::{assignments::Assignments, option_definition::OptionDefinition};
 pub use constants::{STARTER_ALREADY_INITIALIZED, TENANT_DEFINITIONS_STREAM_ID};
 
@@ -261,14 +262,6 @@ impl Decider for InitializeTenantDefinitions {
             .map(Decision::events)
             .ok_or(IssueError::Invalid("tenant starter initialization event"))
     }
-}
-
-pub fn valid_definition_id(id: &str) -> bool {
-    crate::board::valid_prefixed_ulid(id, "def_")
-}
-
-pub fn valid_option_id(id: &str) -> bool {
-    crate::board::valid_prefixed_ulid(id, "opt_")
 }
 
 fn name(s: &str) -> bool {

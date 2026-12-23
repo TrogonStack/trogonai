@@ -1,4 +1,5 @@
 pub use crate::constants::GRANT_RECIPIENT_LIMIT;
+use crate::identifiers::valid_prefixed_ulid;
 use crate::watcher::{Watcher, WatcherError};
 pub use crate::{
     ConnectorKey, ConnectorKeyError, ConnectorSourceBinding, ConnectorSourceChange, ExternalChannel,
@@ -36,15 +37,6 @@ pub use grant_types::{
 pub use grant_writes::{GrantChange, GrantRemoval};
 pub use snapshot_codec::BoardSnapshotDecodeError;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-
-pub fn valid_prefixed_ulid(value: &str, prefix: &str) -> bool {
-    let Some(id) = value.strip_prefix(prefix) else {
-        return false;
-    };
-    id.len() == 26
-        && matches!(id.as_bytes()[0], b'0'..=b'7')
-        && id.bytes().all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
-}
 
 fn related_id(value: &str, from: &str, to: &str) -> Option<String> {
     valid_prefixed_ulid(value, from).then(|| format!("{to}{}", &value[from.len()..]))

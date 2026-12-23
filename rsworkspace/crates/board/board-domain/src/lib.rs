@@ -10,6 +10,7 @@ pub mod filter;
 pub mod gateway_ingress;
 pub mod github_automation;
 pub mod handle;
+pub mod identifiers;
 pub mod inbox;
 pub mod insights;
 pub mod issue;

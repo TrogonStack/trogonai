@@ -301,7 +301,7 @@ impl ArtifactCommand {
 }
 
 pub fn validate_artifact_ids(id: &str, issue_id: &str) -> Result<(), ArtifactError> {
-    if !crate::board::valid_prefixed_ulid(id, "art_") {
+    if !crate::identifiers::valid_prefixed_ulid(id, "art_") {
         return Err(ArtifactError::Invalid("artifact id"));
     }
     if !crate::board::valid_issue_id(issue_id) {

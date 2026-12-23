@@ -1,6 +1,7 @@
 //! Board projects: a tenant-scoped outcome, timeline, membership set, and health history.
 
-use crate::board::{valid_board_id, valid_issue_id, valid_prefixed_ulid};
+use crate::board::{valid_board_id, valid_issue_id};
+use crate::identifiers::valid_prefixed_ulid;
 use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

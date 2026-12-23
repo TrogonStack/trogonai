@@ -2,6 +2,7 @@ use crate::assignments::Assignments;
 use crate::board::{ChannelPath, Principal};
 pub use crate::field_value::FieldValue;
 use crate::field_value::valid_date;
+use crate::identifiers::valid_definition_id;
 use crate::workflow_step::WorkflowStepId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -278,7 +279,7 @@ impl Issue {
                     "issue_type"
                 }
                 IssueChange::TenantField { id, value } => {
-                    if !crate::tenant_definitions::valid_definition_id(id) {
+                    if !valid_definition_id(id) {
                         return Err(IssueError::Invalid("tenant field ID"));
                     }
                     if !fields.insert(format!("tenant_field:{id}")) {
