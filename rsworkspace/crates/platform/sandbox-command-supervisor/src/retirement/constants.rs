@@ -1,0 +1,15 @@
+use crate::constants::MAX_CHILDREN;
+use std::time::Duration;
+
+/// Largest marker environment entry a sealed retirement census accepts, in bytes.
+pub(super) const RETIRE_MAX_MARKER_BYTES: usize = 4096;
+/// Largest number of family tokens a sealed retirement census accepts, matching the supervisor's family
+/// bound.
+pub(super) const RETIRE_MAX_TOKENS: usize = MAX_CHILDREN + 16;
+/// Rounds the descendant walk and the SIGSTOP freeze may take before a sealed retirement census is
+/// unproven.
+pub(super) const RETIRE_MAX_ROUNDS: usize = 32;
+/// SIGKILL passes over the family before survivors make a sealed retirement census unconfirmed.
+pub(super) const RETIRE_MAX_PASSES: usize = 20;
+/// Pause between a sealed retirement census's kill passes.
+pub(super) const RETIRE_PASS_PAUSE: Duration = Duration::from_millis(100);

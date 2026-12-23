@@ -6,13 +6,13 @@
 //! cannot read or change its answer through ptrace, and both print bounded, exact evidence the worker
 //! validates instead of trusting an exit code alone.
 
+mod constants;
+
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-use crate::constants::{
-    RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES, RETIRE_MAX_ROUNDS, RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE,
-};
+use constants::{RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES, RETIRE_MAX_ROUNDS, RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE};
 
 /// One process pinned by its PID and `/proc` stat start time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
