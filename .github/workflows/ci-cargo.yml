@@ -308,7 +308,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust node pnpm
+          install-args: rust node pnpm buf
 
       - name: Require Docker
         run: mise run --skip-tools github:workflows:ci-cargo:docker-require

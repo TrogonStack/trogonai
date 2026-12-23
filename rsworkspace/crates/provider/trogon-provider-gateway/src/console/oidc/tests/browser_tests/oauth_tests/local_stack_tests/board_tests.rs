@@ -8,6 +8,7 @@ use crate::console::proxy_router;
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
 use board_issuer::{BoardIssuer, Registration};
 use std::{
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command as StdCommand, ExitStatus},
 };
@@ -94,7 +95,6 @@ fn console_app() -> PathBuf {
 }
 
 fn script(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, body).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
@@ -280,12 +280,12 @@ struct Upstreams {
     sandbox_key: PathBuf,
 }
 
-async fn suite(stack: &Path, authority: &Path) -> ExitStatus {
+async fn suite(stack: &Value, authority: &Path) -> ExitStatus {
     Command::new("node")
         .current_dir(console_app())
         .args(["node_modules/vitest/vitest.mjs", "run"])
         .args(["--config", "src/features/board/acceptance/vitest.config.ts"])
-        .env("TROGONAI_BOARD_ACCEPTANCE_STACK", stack)
+        .env("TROGONAI_BOARD_ACCEPTANCE_STACK", stack.to_string())
         .env("NODE_EXTRA_CA_CERTS", authority)
         .stdin(Stdio::null())
         .kill_on_drop(true)
@@ -435,17 +435,16 @@ async fn acceptance() {
     ];
 
     let person = |subject| json!({ "subject": subject, "principal": principal(subject) });
-    let stack = work.join("stack.json");
-    let description = json!({
+    let sandbox_key = std::fs::read_to_string(&sandbox.key_file).unwrap();
+    let stack = json!({
         "issuer": issuer.issuer,
         "board": board,
         "console": direct,
         "proxied": proxied,
         "ingress": { "client": CLIENT, "callback": ingress_callback },
         "people": { "owner": person(OWNER), "member": person(MEMBER), "visitor": person(VISITOR) },
-        "sandbox": { "gateway": sandbox.gateway, "keyFile": sandbox.key_file, "agent": sandbox.agent },
+        "sandbox": { "gateway": sandbox.gateway, "key": sandbox_key.trim(), "agent": sandbox.agent },
     });
-    std::fs::write(&stack, description.to_string()).unwrap();
     let outcome = suite(&stack, &tls.cert).await;
 
     for service in consoles {

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { request } from 'node:https';
 
 import type { Browser } from './gateways';
@@ -51,14 +50,15 @@ export class AgentSandbox {
   private constructor(private readonly socket: WebSocket) {
     socket.onmessage = (message) => {
       const reply = JSON.parse(String(message.data)) as Reply;
-      if (reply.kind !== 'event') this.waiting.get(reply.id ?? '')?.(reply);
+      const settle = this.waiting.get(reply.id ?? '');
+      if (reply.kind !== 'event' && typeof settle === 'function') settle(reply);
     };
   }
 
   static async connect({ sandbox }: Stack): Promise<AgentSandbox> {
     const session = await fetch(`${sandbox.gateway}/v1/sessions`, {
       method: 'POST',
-      headers: { 'X-Sandbox-API-Key': readFileSync(sandbox.keyFile, 'utf8').trim() },
+      headers: { 'X-Sandbox-API-Key': sandbox.key },
     });
     if (!session.ok) throw new Error(`the sandbox gateway answered ${session.status}`);
     const { token } = (await session.json()) as { token: string };
