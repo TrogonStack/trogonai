@@ -17,7 +17,8 @@ const plan = {
 const button = (name: string) => screen.getByRole('button', { name });
 const login = 'Continue with Keycloak';
 const switchAccount = 'Use a different Keycloak account';
-const auth = (ttl = '3600') => new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': ttl } });
+const auth = (ttl = '3600', tag = 'shown-tag') =>
+  new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': ttl, 'trogonai-session': tag } });
 const expired = () => new Response(null, { status: 401 });
 const failed = () => new Response('private upstream detail', { status: 503 });
 
@@ -160,6 +161,47 @@ it('hides accounts immediately on sign-out and only confirms after the Console a
     '/auth/logout',
     '/auth/logout',
   ]);
+});
+
+function expectReplaced() {
+  expect(screen.getByRole('alert')).toHaveTextContent(/signed in again in another tab/i);
+  expect(button('Reload')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry sign-out' })).toBeNull();
+  expect(screen.queryByRole('button', { name: login })).toBeNull();
+  expectHidden();
+}
+
+it('names the session it shows when signing out, and again on every retry', async () => {
+  const request = await active();
+  request.mockResolvedValueOnce(failed()).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fireEvent.click(button('Sign out'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry sign-out' }));
+  expect(await screen.findByRole('button', { name: login })).toBeVisible();
+  const signOuts = request.mock.calls.filter(([path]) => path === '/auth/logout');
+  expect(signOuts.map(([, init]) => new Headers(init?.headers).get('trogonai-session'))).toEqual([
+    'shown-tag',
+    'shown-tag',
+  ]);
+});
+
+it('leaves a newer session signed in when a stale tab signs out', async () => {
+  const request = await active();
+  request.mockResolvedValueOnce(new Response(null, { status: 409, headers: { 'trogonai-session': 'mismatch' } }));
+  fireEvent.click(button('Sign out'));
+  await screen.findByRole('alert');
+  expectReplaced();
+  fireEvent.focus(window);
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('stops when another session replaced the one this tab shows', async () => {
+  const request = await active();
+  request.mockResolvedValueOnce(auth('3600', 'newer-tag'));
+  fireEvent.focus(window);
+  await screen.findByRole('alert');
+  expectReplaced();
+  fireEvent.focus(window);
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it.each(['Check connection', 'Manage workers', 'Show events', 'Check OpenRouter access', 'Send test prompt'])(

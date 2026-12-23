@@ -207,6 +207,10 @@ describe('Board terminal WebSocket forwarding', () => {
     for (const path of [
       '/v1/ws/',
       '/v1/ws?x=1',
+      '/v1/ws?session=',
+      '/v1/ws?session=bad%20tag',
+      '/v1/ws?session=tag_1&session=tag_2',
+      '/v1/ws?session=tag_1&x=1',
       '/v1alpha1/boards',
       '/trogonai.board.v1alpha1.BoardService/ListIssues',
       '/',
@@ -443,6 +447,43 @@ describe('Board terminal in direct sign-in mode', () => {
     const result = await upgrade(port, { ...handshake, cookie: consoleCookie });
     expect(result.status).toBe(101);
     await once(result.socket as Duplex, 'close');
+  });
+});
+
+describe('Board terminal from a tab whose session was replaced', () => {
+  it('refuses a stale tag behind a trusted proxy and never sends the tag upstream', async () => {
+    const { seen, upstream } = await upstreamServer();
+    const checked: IncomingHttpHeaders[] = [];
+    const relayPort = await listen(
+      createServer((req, res) => {
+        checked.push(req.headers);
+        if (req.url !== '/auth/session') return res.writeHead(500).end();
+        if (req.headers['trogonai-session'] !== 'tag_2')
+          return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+      }),
+    );
+    const port = await consoleServer('trusted-proxy', upstream, undefined, { relayPort });
+    const headers = { ...handshake, authorization: jwt };
+    expect((await upgrade(port, headers, '/v1/ws?session=tag_1')).status).toBe(409);
+    expect(seen).toHaveLength(0);
+    expect(checked[0].authorization).toBe(jwt);
+    expect((await upgrade(port, headers, '/v1/ws?session=tag_2')).status).toBe(101);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe('/v1/ws');
+  });
+
+  it('refuses a stale tag in direct sign-in without minting a sandbox session', async () => {
+    const gateway = await sandboxGateway();
+    const relayPort = await relayFor(personToken(3600));
+    const port = await consoleServer('oidc', undefined, gateway.upstream, { relayPort, sandboxApiKey: sandboxKey });
+    const tag = createHash('sha256').update(`trogonai.console.board-session.v1\0${consoleCookie}`).digest('base64url');
+    const replaced = '__Host-trogon_console=' + 'B'.repeat(43);
+    expect((await upgrade(port, { ...handshake, cookie: replaced }, `/v1/ws?session=${tag}`)).status).toBe(409);
+    expect(gateway.minted).toHaveLength(0);
+    expect(gateway.seen).toHaveLength(0);
+    expect((await upgrade(port, { ...handshake, cookie: consoleCookie }, `/v1/ws?session=${tag}`)).status).toBe(101);
+    expect(gateway.seen[0].url).toBe('/v1/ws');
   });
 });
 

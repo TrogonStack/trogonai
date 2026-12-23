@@ -26,11 +26,14 @@ type Session =
   | 'unavailable'
   | 'signing-out'
   | 'sign-out-failed'
+  | 'changed'
   | 'signed-out';
 
 function useConsoleSession(hosted: boolean) {
   const [session, setSession] = useState<Session>('checking');
   const channel = useRef<BroadcastChannel | null>(null);
+  // The first session this page showed. Its data belongs to that session until a reload.
+  const shown = useRef<string>(undefined);
 
   useEffect(() => {
     const hide = () => flushSync(() => setSession('suspended'));
@@ -77,6 +80,9 @@ function useConsoleSession(hosted: boolean) {
         const ttl = response.headers.get('x-trogonai-session-seconds');
         if (response.status !== 204 || !ttl || !/^-?\d{1,4}$/.test(ttl) || Number(ttl) > 3600)
           return setSession('unavailable');
+        const tag = response.headers.get('trogonai-session') ?? undefined;
+        if (shown.current && tag !== shown.current) return setSession('changed');
+        shown.current = tag;
         const expiresAt = started + Number(ttl) * 1000;
         if (expiresAt <= performance.now()) return setSession('expired');
         const features = await readConsoleCapabilities(AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
@@ -128,9 +134,9 @@ function useConsoleSession(hosted: boolean) {
   const logout = async () => {
     setSession('signing-out');
     try {
-      await signOut();
-      channel.current?.postMessage('signed-out');
-      setSession('signed-out');
+      const outcome = await signOut(shown.current);
+      if (outcome === 'signed-out') channel.current?.postMessage('signed-out');
+      setSession(outcome);
     } catch {
       setSession('sign-out-failed');
     }
@@ -210,6 +216,13 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                   </p>
                   <Button type="button" variant="outline" onClick={session === 'unavailable' ? retry : logout}>
                     {session === 'unavailable' ? 'Try again' : 'Retry sign-out'}
+                  </Button>
+                </>
+              ) : session === 'changed' ? (
+                <>
+                  <p role="alert">You signed in again in another tab. Reload to continue with that session.</p>
+                  <Button type="button" variant="outline" onClick={() => window.location.reload()}>
+                    Reload
                   </Button>
                 </>
               ) : (
