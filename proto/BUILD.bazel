@@ -91,6 +91,7 @@ genrule(
         "//.config/bazel:buf",
     ],
     visibility = [
+        "//goworkspace/internal/protowit:__pkg__",
         "//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__",
         "//tests/proto:__pkg__",
         "//tsworkspace/packages/proto:__pkg__",
@@ -105,6 +106,7 @@ exports_files(
         "buf_test.sh",
     ],
     visibility = [
+        "//goworkspace/internal/protowit:__pkg__",
         "//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__",
         "//tests/proto:__pkg__",
         "//tsworkspace/packages/proto:__pkg__",

@@ -378,6 +378,8 @@ hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev =
 # The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
 djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.2.0"
+# Typed `<resource type>_<uuid>` ids. The crate isn't on crates.io, so it is pinned to a commit.
+trogon_object_id = { version = "=0.1.0", git = "https://github.com/TrogonStack/rusty-monorepo", rev = "e4bc5a93e866c275f65100f8a0bc5618a59442c6", default-features = false }
 # Off by default: each user names the features it needs, so a crate that
 # wants a lean runtime, such as a decider, can have one.
 wasmtime = { version = "=51.0.2", default-features = false }
@@ -449,7 +451,7 @@ signal-hook = { version = "=0.4.6", default-features = false }
 webpki-root-certs = "=1.0.12"
 deno_core = "=0.414.0"
 walkdir = "=3.1.0"
-uuid = { version = "=1.24.0", features = ["v4", "v7"] }
+uuid = { version = "=1.29.3", features = ["v4", "v7"] }
 prost = "=0.14.6"
 prost-build = "=0.14.3"
 prost-reflect = { version = "=0.16.5", features = ["serde"] }

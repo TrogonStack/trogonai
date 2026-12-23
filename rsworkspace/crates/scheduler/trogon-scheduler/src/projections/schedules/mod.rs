@@ -103,9 +103,9 @@ pub(crate) fn apply(
     validate_event_payload_schedule_id(stream_id, event)?;
 
     match (state.into(), &event.event) {
-        (ScheduleStreamState::Initial, Some(ScheduleEventCase::ScheduleCreated(inner))) => {
-            Ok(AppliedSchedule::Present(Box::new(apply_schedule_created(inner)?)))
-        }
+        (ScheduleStreamState::Initial, Some(ScheduleEventCase::ScheduleCreated(inner))) => Ok(
+            AppliedSchedule::Present(Box::new(apply_schedule_created(stream_id, inner)?)),
+        ),
         (
             ScheduleStreamState::Initial,
             Some(
@@ -184,8 +184,10 @@ pub(crate) fn apply(
 /// Applies a `ScheduleCreated` event into the stored view. The event carries the
 /// schedule/delivery/message definitions as `v1` protos, which are folded into
 /// the read model's own `projections_v1` copies (see [`twin`]) and stamped with
-/// the initial folded fields.
+/// the initial folded fields. The view keeps the storage key it is stored under;
+/// queries render the object id.
 fn apply_schedule_created(
+    stream_id: &str,
     created: &v1::ScheduleCreated,
 ) -> Result<projections_v1::ScheduleProjection, ScheduleTransitionError> {
     let Some(status) = created.status.clone().into_option() else {
@@ -209,7 +211,7 @@ fn apply_schedule_created(
         });
     };
     Ok(projections_v1::ScheduleProjection {
-        schedule_id: created.schedule_id.clone(),
+        schedule_id: stream_id.to_string(),
         status: MessageField::some(twin::status_to_projection(status)),
         completed: Some(false),
         next_occurrence_at: MessageField::none(),
@@ -245,7 +247,7 @@ fn validate_event_payload_schedule_id(
     let Some(schedule_id) = event_schedule_id(event) else {
         return Ok(());
     };
-    if schedule_id == stream_id {
+    if schedule_id == stream_id || ScheduleId::parse(schedule_id).is_ok_and(|id| id.storage_key() == stream_id) {
         Ok(())
     } else {
         Err(ScheduleTransitionError::MismatchedEventScheduleId {
@@ -253,6 +255,14 @@ fn validate_event_payload_schedule_id(
             schedule_id: schedule_id.to_string(),
         })
     }
+}
+
+/// Compares ids rather than text: events recorded before schedule ids carried
+/// their resource type name the schedule by its bare UUID.
+pub(crate) fn event_names_schedule(event: &v1::ScheduleEvent, schedule_id: &ScheduleId) -> bool {
+    event_schedule_id(event)
+        .and_then(|raw| ScheduleId::parse(raw).ok())
+        .is_some_and(|named| named == *schedule_id)
 }
 
 pub(crate) fn event_schedule_id(event: &v1::ScheduleEvent) -> Option<&str> {
@@ -472,20 +482,18 @@ async fn fold_catch_up_message(
             return Ok(());
         }
     };
-    let schedule_id = subject_schedule_id.to_string();
-    let payload_schedule_id = event_schedule_id(&decoded);
-    if payload_schedule_id != Some(schedule_id.as_str()) {
+    if !event_names_schedule(&decoded, &subject_schedule_id) {
         tracing::warn!(
             %subject_schedule_id,
-            schedule_id = ?payload_schedule_id,
+            schedule_id = ?event_schedule_id(&decoded),
             "skipping schedule event whose payload id does not route to its subject during read-model catch-up"
         );
         return Ok(());
     }
-    let change = match apply_event_to_read_model_state(states, &schedule_id, &decoded) {
+    let change = match apply_event_to_read_model_state(states, &subject_schedule_id.storage_key(), &decoded) {
         Ok(change) => change,
         Err(source) => {
-            tracing::warn!(%schedule_id, %source, "skipping invalid schedule transition during read-model catch-up");
+            tracing::warn!(schedule_id = %subject_schedule_id, %source, "skipping invalid schedule transition during read-model catch-up");
             return Ok(());
         }
     };

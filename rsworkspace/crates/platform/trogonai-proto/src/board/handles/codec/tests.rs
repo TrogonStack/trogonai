@@ -10,6 +10,7 @@ use crate::board::v1 as board_v1;
 
 fn owner() -> v1::HandleOwner {
     v1::HandleOwner {
+        parent: "tenant-a".into(),
         board: "ops".into(),
         owner: MessageField::some(board_v1::Owner {
             principal: MessageField::some(board_v1::Principal {

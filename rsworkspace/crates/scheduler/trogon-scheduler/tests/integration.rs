@@ -47,6 +47,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is the key
+/// its subject and stored projection use.
+fn schedule_object_id(label: &str) -> String {
+    command_domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 fn command_schedule_id(id: &str) -> command_domain::ScheduleId {
     command_domain::ScheduleId::parse(&fixture_schedule_id(id)).unwrap()
 }
@@ -108,7 +116,7 @@ async fn catch_up_skips_invalid_events_without_losing_valid_state_or_checkpoint_
         .await
         .unwrap();
     assert_eq!(schedules.len(), 1);
-    assert_eq!(schedules[0].id, fixture_schedule_id("eventful"));
+    assert_eq!(schedules[0].id, schedule_object_id("eventful"));
     assert_eq!(schedules[0].status, ScheduleEventStatus::Paused);
     let target = js
         .get_stream(trogon_scheduler::constants::EVENTS_STREAM)
@@ -249,7 +257,7 @@ async fn listing_skips_a_corrupt_row_and_restart_repairs_it_from_history() {
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].id, fixture_schedule_id("second"));
+    assert_eq!(listed[0].id, schedule_object_id("second"));
     CommandExecution::new(&store.event_store, &PauseSchedule::new(command_schedule_id("eventful")))
         .execute()
         .await
@@ -298,7 +306,7 @@ async fn failed_projection_writes_leave_checkpoint_behind_until_replay_can_repai
     if let Some(logs) = logs {
         let records = logs.records();
         let position = format!("stream_position={}", appended.stream_position.as_u64());
-        let schedule_id = format!("schedule_id={}", fixture_schedule_id("eventful"));
+        let schedule_id = format!("schedule_id={}", schedule_object_id("eventful"));
         assert!(records.iter().any(|record| {
             record.level == LogLevel::Error
                 && record.target == "trogon_scheduler::store::event_store"
@@ -584,7 +592,7 @@ async fn projection_preserves_canonical_schedule_ids_through_live_and_catch_up()
         .collect();
     assert_eq!(live.len(), labels.len(), "unexpected live listing: {live:?}");
     for label in labels {
-        let id = fixture_schedule_id(label);
+        let id = schedule_object_id(label);
         assert!(live.contains(&id), "live projection missing {label}");
     }
 
@@ -599,7 +607,7 @@ async fn projection_preserves_canonical_schedule_ids_through_live_and_catch_up()
         .collect();
     assert_eq!(rebuilt.len(), labels.len(), "unexpected rebuilt listing: {rebuilt:?}");
     for label in labels {
-        let id = fixture_schedule_id(label);
+        let id = schedule_object_id(label);
         assert!(rebuilt.contains(&id), "catch-up rebuild missing {label}");
         assert!(
             get_schedule(
@@ -1002,9 +1010,9 @@ async fn owner_queries_reject_other_namespaces_and_misfiled_rows() {
             .unwrap();
     }
     let foreign = home.schedule_id(1);
-    let foreign_row = bucket.get(foreign.to_string()).await.unwrap().unwrap();
+    let foreign_row = bucket.get(foreign.storage_key()).await.unwrap().unwrap();
     let wrong_key = office.schedule_id(2);
-    bucket.put(wrong_key.to_string(), foreign_row).await.unwrap();
+    bucket.put(wrong_key.storage_key(), foreign_row).await.unwrap();
 
     for id in [foreign, wrong_key] {
         assert!(

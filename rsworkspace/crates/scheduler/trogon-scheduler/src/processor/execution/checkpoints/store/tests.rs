@@ -136,7 +136,7 @@ async fn load_by_subject_reads_the_same_key_space() {
     let loaded = store.load_by_subject(&record.subject()).await.unwrap().unwrap();
     assert_eq!(loaded.record.schedule_id, record.schedule_id);
     assert_eq!(loaded.revision, 7);
-    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key()));
+    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key().storage_key()));
 }
 
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn load_by_id_reads_the_schedule_id_key_space() {
     let loaded = store.load_by_id(&record.schedule_id).await.unwrap().unwrap();
 
     assert_eq!(loaded.record.schedule_id, record.schedule_id);
-    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key()));
+    assert_eq!(kv.entry_calls()[0], format!("v1.{}", record.key().storage_key()));
 }
 
 #[tokio::test]
@@ -204,7 +204,7 @@ async fn list_skips_failure_and_non_checkpoint_keys() {
     let kv = MockJetStreamKvStore::new();
     let record = record("0198fa2f6d0a7b1a8cf9f762e73a1c05");
     kv.set_keys_result(Ok(vec![
-        format!("v1.{}", record.key()),
+        format!("v1.{}", record.key().storage_key()),
         "failure.v1.STREAM.7".to_string(),
     ]));
     kv.enqueue_get_some(Bytes::from(encode_checkpoint_record(&record).unwrap()));
@@ -214,14 +214,14 @@ async fn list_skips_failure_and_non_checkpoint_keys() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].schedule_id, record.schedule_id);
     // Only the checkpoint key triggers a value read.
-    assert_eq!(kv.get_calls(), vec![format!("v1.{}", record.key())]);
+    assert_eq!(kv.get_calls(), vec![format!("v1.{}", record.key().storage_key())]);
 }
 
 #[tokio::test]
 async fn list_skips_corrupt_checkpoint_records() {
     let kv = MockJetStreamKvStore::new();
     let record = record("0198fa2f6d0a7b1a8cf9f762e73a1c05");
-    let healthy_key = format!("v1.{}", record.key());
+    let healthy_key = format!("v1.{}", record.key().storage_key());
     kv.set_keys_result(Ok(vec!["v1.corrupt".to_string(), healthy_key.clone()]));
     kv.enqueue_get_some(Bytes::from_static(b"not proto"));
     kv.enqueue_get_some(Bytes::from(encode_checkpoint_record(&record).unwrap()));
@@ -373,7 +373,7 @@ async fn backend_errors_have_no_corrupt_revision() {
 async fn list_skips_checkpoint_keys_without_values() {
     let kv = MockJetStreamKvStore::new();
     let record = record("0198fa2f6d0a7b1a8cf9f762e73a1c05");
-    kv.set_keys_result(Ok(vec![format!("v1.{}", record.key())]));
+    kv.set_keys_result(Ok(vec![format!("v1.{}", record.key().storage_key())]));
     kv.enqueue_get_none();
     let store = ScheduleCheckpointStore::new(kv);
 

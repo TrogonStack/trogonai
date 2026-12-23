@@ -129,7 +129,7 @@ impl MockSchedulerStore {
     }
 
     pub async fn get_schedule(&self, command: GetSchedule) -> Result<Option<Schedule>, SchedulerError> {
-        Ok(self.schedules.lock().unwrap().get(command.id.as_str()).cloned())
+        Ok(self.schedules.lock().unwrap().get(&command.id.to_string()).cloned())
     }
 
     pub async fn list_schedules(&self, _command: ListSchedules) -> Result<Vec<Schedule>, SchedulerError> {

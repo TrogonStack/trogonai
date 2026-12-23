@@ -729,7 +729,7 @@ impl StreamAppend<CommandScheduleId> for ResumeAppendProbe {
 #[tokio::test]
 async fn resume_marshals_one_event_at_the_observed_stream_position() {
     let probe = ResumeAppendProbe::default();
-    let raw = "0198fa2f6d0a7b1a8cf9f762e73a1c11";
+    let raw = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c11";
     let mut create = command_base_schedule(raw);
     create.status = command_domain::ScheduleEventStatus::Paused;
     CommandExecution::new(&probe, &create).execute().await.unwrap();
@@ -747,7 +747,7 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].r#type, "trogonai.scheduler.schedules.v1.ScheduleResumed");
     // Compare against the wire contract independently of the production serializer.
-    assert_eq!(events[0].content, [b"\x0a\x20".as_slice(), raw.as_bytes()].concat());
+    assert_eq!(events[0].content, [b"\x0a\x28".as_slice(), raw.as_bytes()].concat());
 
     let publisher = MockJetStreamPublishMessage::new();
     for (stream_id, precondition, batch) in &requests {
@@ -762,7 +762,10 @@ async fn resume_marshals_one_event_at_the_observed_stream_position() {
     let messages = publisher.published_messages();
     assert_eq!(messages.len(), 2);
     let message = &messages[1];
-    assert_eq!(message.subject, format!("scheduler.schedules.events.{raw}"));
+    assert_eq!(
+        message.subject,
+        "scheduler.schedules.events.0198fa2f6d0a7b1a8cf9f762e73a1c11"
+    );
     assert_eq!(message.payload.as_ref(), events[0].content.as_slice());
     let headers = message.headers.as_ref().unwrap();
     assert_eq!(headers.get(TROGON_EVENT_TYPE).unwrap().as_str(), events[0].r#type);
