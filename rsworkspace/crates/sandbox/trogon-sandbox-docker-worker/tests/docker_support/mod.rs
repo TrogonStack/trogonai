@@ -193,8 +193,8 @@ impl Drop for Rig {
 
 /// The ids of every container the sweep's `label` filter matches, listed one state at a time: `docker ps -a` is a
 /// compat listing, and rootless Podman fails every compat listing that includes a container stuck in `removing` with
-/// no store entry (#3286, podman-container-tools/podman#30581). A state the engine refuses as a filter, as Podman
-/// refuses `dead`, is skipped.
+/// no store entry (#3286, podman-container-tools/podman#30581). A state the engine does not have and refuses as a
+/// filter, as Podman refuses `dead` and Docker `stopping`, is skipped.
 fn owned_container_ids(filter: &str) -> Vec<String> {
     let mut ids = Vec::new();
     for state in trogon_std::docker::LISTED_STATES {
@@ -206,7 +206,7 @@ fn owned_container_ids(filter: &str) -> Vec<String> {
         };
         if !listed.status.success() {
             let diagnostic = String::from_utf8_lossy(&listed.stderr);
-            if state != "dead" || !trogon_std::docker::is_dead_state_filter_refusal_message(&diagnostic) {
+            if !trogon_std::docker::is_absent_state_refusal_message(state, &diagnostic) {
                 eprintln!("list owned containers in state {state}: {}", diagnostic.trim());
             }
             continue;

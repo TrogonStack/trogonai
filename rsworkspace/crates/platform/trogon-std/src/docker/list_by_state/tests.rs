@@ -118,6 +118,68 @@ async fn a_refused_dead_state_is_skipped_but_another_refusal_fails_the_listing()
 }
 
 #[tokio::test]
+async fn a_listing_completes_on_docker_which_has_no_stopping_state() {
+    // Docker 28.5 and later name the accepted states; older releases stop after the filter.
+    for refusal in [
+        "invalid filter 'status=stopping': invalid value for state (stopping): must be one of created, running, \
+         paused, restarting, removing, exited, dead",
+        "invalid filter 'status=stopping'",
+    ] {
+        let docker = |options: Option<ListContainersOptions>| async move {
+            match requested_statuses(&options).first().map(String::as_str) {
+                Some("stopping") => Err(answered(400, refusal)),
+                Some("dead") => Ok(vec![summary("dead")]),
+                Some("running") => Ok(vec![summary("alive")]),
+                _ => Ok(vec![]),
+            }
+        };
+        let listed = list_by_state(&HashMap::new(), docker).await.expect("list");
+        let ids: Vec<_> = listed.into_iter().filter_map(|container| container.id).collect();
+        assert_eq!(ids, ["alive", "dead"]);
+    }
+}
+
+#[tokio::test]
+async fn a_container_podman_is_stopping_is_waited_for_and_not_skipped() {
+    let asked = Mutex::new(0);
+    let listed = list_by_state(&HashMap::new(), |options| {
+        let reply = match requested_statuses(&options).first().map(String::as_str) {
+            Some("dead") => Err(answered(500, "unknown container state: dead: invalid argument")),
+            Some("stopping") => {
+                let mut asked = asked.lock().unwrap();
+                *asked += 1;
+                if *asked == 1 {
+                    Err(unknown_state("stopping"))
+                } else {
+                    Ok(vec![])
+                }
+            }
+            _ => Ok(vec![]),
+        };
+        async move { reply }
+    })
+    .await
+    .expect("list");
+    assert!(listed.is_empty());
+    assert_eq!(*asked.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_refusal_of_a_state_every_engine_has_fails_the_listing() {
+    let list = |options: Option<ListContainersOptions>| async move {
+        match requested_statuses(&options).first().map(String::as_str) {
+            Some("exited") => Err(answered(400, "invalid filter 'status=exited'")),
+            _ => Ok(vec![]),
+        }
+    };
+    let error = list_by_state(&HashMap::new(), list).await.expect_err("refusal");
+    assert!(matches!(
+        error,
+        Error::DockerResponseServerError { status_code: 400, .. }
+    ));
+}
+
+#[tokio::test]
 async fn an_unrelated_dead_state_failure_is_not_suppressed() {
     let list = |options: Option<ListContainersOptions>| async move {
         if requested_statuses(&options).iter().any(|state| state == "dead") {

@@ -7,25 +7,32 @@ use bollard::errors::Error;
 use bollard::models::ContainerSummary;
 use bollard::query_parameters::{ListContainersOptions, ListContainersOptionsBuilder};
 
-use super::constants::{LISTED_STATES, RETRY_PAUSE, SETTLE_LIMIT};
+use super::constants::{ENGINE_SPECIFIC_STATES, LISTED_STATES, RETRY_PAUSE, SETTLE_LIMIT};
 use super::unknown_state::in_unknown_state;
 
-/// Whether an engine response is the known Podman refusal of the `dead` status filter.
-pub fn is_dead_state_filter_refusal(error: &Error) -> bool {
-    matches!(error, Error::DockerResponseServerError { message, .. } if is_dead_state_filter_refusal_message(message))
+/// Whether an engine response refuses the `state` status filter because the engine has no such state.
+pub fn is_absent_state_refusal(state: &str, error: &Error) -> bool {
+    matches!(error, Error::DockerResponseServerError { message, .. } if is_absent_state_refusal_message(state, message))
 }
 
-/// Whether an engine diagnostic is the known Podman refusal of the `dead` status filter.
-pub fn is_dead_state_filter_refusal_message(message: &str) -> bool {
+/// Whether an engine diagnostic refuses the `state` status filter because the engine has no such state.
+///
+/// Only the states in [`ENGINE_SPECIFIC_STATES`] qualify. A refusal of any other state says nothing about its
+/// containers.
+pub fn is_absent_state_refusal_message(state: &str, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    message.contains("dead") && (message.contains("unknown container state") || message.contains("invalid argument"))
+    ENGINE_SPECIFIC_STATES.contains(&state)
+        && message.contains(state)
+        && ["unknown container state", "invalid argument", "invalid filter"]
+            .iter()
+            .any(|refusal| message.contains(refusal))
 }
 
 /// Lists every container matching `filters`, running or not, by asking `list` for one state at a time.
 ///
 /// `list` makes one listing request; it is given `all` set, `filters`, and one `status` filter per call. A state
-/// the engine refuses as an invalid status filter (`dead` on Podman) is skipped, and a container that moved between
-/// two states while the listing ran is listed once. Any other refusal fails the listing.
+/// the engine does not have and refuses as a filter (`dead` on Podman, `stopping` on Docker) is skipped, and a
+/// container that moved between two states while the listing ran is listed once. Any other refusal fails the listing.
 pub async fn list_by_state<List, Fut>(
     filters: &HashMap<String, Vec<String>>,
     mut list: List,
@@ -64,8 +71,8 @@ where
         };
         let listed = match listed {
             Ok(listed) => listed,
-            // Podman has no `dead` state and rejects the filter; Docker keeps containers no removal could finish.
-            Err(error) if state == "dead" && is_dead_state_filter_refusal(&error) => continue,
+            // The engine has no such state, so no container can be in it and the listing is still complete.
+            Err(error) if is_absent_state_refusal(state, &error) => continue,
             Err(error) => return Err(error),
         };
         for container in listed {
