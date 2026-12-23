@@ -20,11 +20,11 @@ records the pending work on managed admission and provider inference.
 
 ## What the router controls
 
-The [capacity configuration](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L650-L683)
+The [capacity configuration](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L720-L745)
 describes “independent resource limits (no automatic measurement)”.
 Operators declare pools and the capacity each worker needs. A worker can
 occupy more than one pool. The router can evict workers to free capacity.
-A [zero global TTL](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L120-L123)
+A [zero global TTL](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L135-L138)
 disables automatic expiry. It gives a session no exclusive claim on a worker.
 
 The following settings affect routing and request privacy.
@@ -32,7 +32,7 @@ The following settings affect routing and request privacy.
 | Setting | Effect on the route |
 | --- | --- |
 | [Profiles and selectors](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L274-L332) | A profile can redirect a name. A selector can choose a target per request. |
-| [Model name override](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L430-L434) | `useModelName` can change the model ID in the request that reaches the worker. |
+| [Model name override](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L475-L480) | `useModelName` can change the model ID in the request that reaches the worker. |
 | [Request capture](https://github.com/mostlygeek/llama-swap/blob/v275/docs/config.example.yaml#L51-L78) | The router can retain request and response data in memory or on disk. The probe sets `captureBuffer` to zero. |
 
 ## Reproduce the observations
@@ -49,9 +49,11 @@ It uses temporary files and synthetic requests. It needs no weights,
 provider credentials or running Trogon services.
 
 1. Two streams hold worker `alpha` open. A request for `beta` competes for
-   the same slot. The probe checks for early delivery while both streams
-   are open and again after the first completes. Both streams finish before
-   `beta` serves its request. A later request reaches `alpha` again.
+   the same slot. The probe finds no early delivery at either check point,
+   while both streams are open and after the first completes. It does not
+   record a complete event order, so this observation does not establish that
+   `beta` waited until the second stream finished. A later request reaches
+   `alpha` again.
 2. A second configuration entry maps `changed` to `different` through
    `useModelName`. The mock worker records `different` in the request body.
    A passing test confirms that the rewrite happened.
