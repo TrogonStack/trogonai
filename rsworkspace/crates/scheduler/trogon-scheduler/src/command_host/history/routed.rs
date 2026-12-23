@@ -96,7 +96,7 @@ impl StreamRead<str> for Guest<'_> {
     type Error = HistoryError;
 
     async fn read_stream(&self, request: ReadStreamRequest<'_, str>) -> Result<ReadStreamResponse, HistoryError> {
-        if request.stream_id != self.history.id.to_string() || request.from != ReadFrom::Beginning {
+        if request.stream_id != self.history.id.storage_key() || request.from != ReadFrom::Beginning {
             return Err(HistoryError::Mismatch);
         }
         self.history.replay.get().cloned().ok_or(HistoryError::Mismatch)
@@ -108,7 +108,7 @@ impl StreamAppend<str> for Guest<'_> {
 
     async fn append_stream(&self, request: AppendStreamRequest<'_, str>) -> Result<AppendStreamResponse, HistoryError> {
         let expected = self.expected.as_ref().ok_or(HistoryError::Mismatch)?;
-        if request.stream_id != self.history.id.to_string()
+        if request.stream_id != self.history.id.storage_key()
             || expected.stream_id != self.history.id
             || request.stream_write_precondition != expected.stream_write_precondition
             || request.events != expected.events

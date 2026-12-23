@@ -12,6 +12,7 @@ use projections_v1::__buffa::oneof::delivery::nats_message::source::Kind as Sour
 use projections_v1::__buffa::oneof::schedule::Kind as ScheduleKind;
 use projections_v1::__buffa::oneof::schedule_status::Kind as ScheduleStatusKind;
 
+use super::ScheduleId;
 use super::read_model::{
     MessageContent, MessageEnvelope, MessageHeaders, Schedule, ScheduleEventDelivery, ScheduleEventSamplingSource,
     ScheduleEventSchedule, ScheduleEventStatus,
@@ -37,10 +38,12 @@ pub(crate) fn schedule_from_view(view: &projections_v1::ScheduleProjection) -> R
     let delivery = view.delivery.as_option().ok_or_else(|| malformed("missing delivery"))?;
     let message = view.message.as_option().ok_or_else(|| malformed("missing message"))?;
 
+    let id = ScheduleId::parse(&view.schedule_id)
+        .map_err(|source| SchedulerError::kv_source("projected schedule view has an invalid schedule id", source))?;
     let status = status_from_proto(view.status.as_option());
     let completed = view.completed.unwrap_or(false);
     Ok(Schedule {
-        id: view.schedule_id.clone(),
+        id: id.to_string(),
         status,
         completed,
         catchup_window: schedule

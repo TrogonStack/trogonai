@@ -10,7 +10,7 @@ use crate::commands::domain::{ScheduleId as DomainScheduleId, ScheduleIdError as
 /// This shares the command domain's identifier contract so any schedule that can
 /// be created can also be queried by the same canonical identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ScheduleId(String);
+pub struct ScheduleId(DomainScheduleId);
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -21,20 +21,15 @@ impl ScheduleId {
         DomainScheduleId::parse(raw).map(Self::from).map_err(ScheduleIdError)
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    /// The key read models store this schedule under.
+    pub fn storage_key(&self) -> String {
+        self.0.storage_key()
     }
 }
 
 impl From<DomainScheduleId> for ScheduleId {
     fn from(value: DomainScheduleId) -> Self {
-        Self(value.to_string())
-    }
-}
-
-impl AsRef<str> for ScheduleId {
-    fn as_ref(&self) -> &str {
-        self.as_str()
+        Self(value)
     }
 }
 
@@ -51,7 +46,7 @@ impl Serialize for ScheduleId {
     where
         S: Serializer,
     {
-        serializer.serialize_str(self.as_str())
+        serializer.collect_str(self)
     }
 }
 
@@ -67,7 +62,7 @@ impl<'de> Deserialize<'de> for ScheduleId {
 
 impl fmt::Display for ScheduleId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        fmt::Display::fmt(&self.0, f)
     }
 }
 

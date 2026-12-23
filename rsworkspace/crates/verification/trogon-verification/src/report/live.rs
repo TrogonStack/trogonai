@@ -20,6 +20,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use trogon_sandbox_client::SandboxClient;
+use uuid::Uuid;
 
 use crate::{
     now, valid_token,
@@ -79,6 +80,22 @@ struct Instant {
 }
 
 impl LiveRequest {
+    /// The subject Scheduler records this schedule's events on, which ends in
+    /// the id's UUID as 32 hex digits. Only the spelling Scheduler writes is
+    /// accepted, because `verify_source` compares the id as text.
+    fn source_subject(&self) -> Result<String> {
+        let id = self
+            .schedule_id
+            .strip_prefix("sch_")
+            .and_then(|id| {
+                Uuid::try_parse(id)
+                    .ok()
+                    .filter(|uuid| uuid.hyphenated().to_string() == id)
+            })
+            .context("invalid live report schedule")?;
+        Ok(format!("scheduler.schedules.events.{}", id.simple()))
+    }
+
     fn verify_source(&self, bytes: &[u8]) -> Result<()> {
         let event = ScheduleOccurrenceRecorded::decode(bytes)?;
         let due = DateTime::parse_from_rfc3339(&self.due_at)?;
@@ -112,8 +129,8 @@ pub async fn run_live(client: async_nats::Client, app: &str, request: &LiveReque
         "live reports require the disposable loopback NATS server"
     );
     ensure!(
-        request.schedule_id.len() == 32
-            && valid_token(&request.schedule_id)
+        valid_token(&request.schedule_id)
+            && request.source_subject().is_ok()
             && request.source_sequence > 0
             && request.registry_port >= 1024,
         "invalid live report request"
@@ -185,9 +202,7 @@ impl Run<'_> {
             .next()
             .is_some_and(|v| v.as_str() == "trogonai.scheduler.schedules.v1.ScheduleOccurrenceRecorded");
         ensure!(
-            source.subject.as_str() == format!("scheduler.schedules.events.{}", request.schedule_id)
-                && is_occurrence
-                && types.next().is_none(),
+            source.subject.as_str() == request.source_subject()? && is_occurrence && types.next().is_none(),
             "wrong Scheduler source"
         );
         request.verify_source(&source.payload)?;

@@ -18,6 +18,14 @@ fn fixture_schedule_id(label: &str) -> String {
     .to_string()
 }
 
+/// The object ID a query returns for `label`. [`fixture_schedule_id`] is its
+/// bare UUID.
+fn schedule_object_id(label: &str) -> String {
+    command_domain::ScheduleId::parse(&fixture_schedule_id(label))
+        .unwrap()
+        .to_string()
+}
+
 fn position(value: u64) -> StreamPosition {
     StreamPosition::try_new(value).expect("test stream position must be non-zero")
 }
@@ -32,7 +40,7 @@ fn query_schedule_id(id: &str) -> ScheduleId {
 
 fn expected_schedule(id: &str) -> Schedule {
     Schedule {
-        id: fixture_schedule_id(id),
+        id: schedule_object_id(id),
         status: ScheduleEventStatus::Scheduled,
         completed: false,
         next_occurrence_at: None,

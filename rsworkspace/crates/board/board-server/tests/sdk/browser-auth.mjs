@@ -1,5 +1,7 @@
-const {chromium} = require("playwright");
-const assert = require("node:assert/strict");
+import assert from "node:assert/strict";
+import { loadPlaywright } from "./session.mjs";
+
+const { chromium } = await loadPlaywright();
 
 function redact(text) {
   return text
@@ -70,10 +72,10 @@ async function verify() {
     assert.match(session.sessionTag, /^[0-9a-f]{16}$/);
 
     const apiRequestPromise = page.waitForRequest(request =>
-      new URL(request.url()).pathname === "/v1/boards/" + encodeURIComponent(board) && request.method() === "GET"
+      new URL(request.url()).pathname === "/v1alpha1/boards/" + encodeURIComponent(board) && request.method() === "GET"
     );
     const apiResponsePromise = page.waitForResponse(response =>
-      new URL(response.url()).pathname === "/v1/boards/" + encodeURIComponent(board) &&
+      new URL(response.url()).pathname === "/v1alpha1/boards/" + encodeURIComponent(board) &&
       response.request().method() === "GET"
     );
     await page.getByLabel("Board ID", {exact: true}).fill(board);

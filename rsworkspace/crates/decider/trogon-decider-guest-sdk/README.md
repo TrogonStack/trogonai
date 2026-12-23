@@ -86,6 +86,9 @@ for the wire command). Fields:
   bundle must declare the same values (checked at macro-expansion time).
 - `state_schema_version`: fed to the snapshot codec; every command in a bundle must declare the
   same value (also checked at macro-expansion time, since a bundle shares one `State`).
+- `stream_id` (optional): a `fn(&StreamId) -> String` that names the command's stream to the host,
+  which uses the result as the event subject's last token. The default is `ToString::to_string`.
+  Set it when the id's text form differs from the token its history is stored under.
 - `write_precondition` (optional): `any`, `stream_exists`, `no_stream`, or `default` (the
   decider's own `Decider::WRITE_PRECONDITION`, which is also the default when omitted).
 
