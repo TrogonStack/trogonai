@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use a2a_auth_callout::{
     AudienceAccount,
-    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier},
+    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcRoots, OidcVerifier},
 };
 use axum::{
     Router,
@@ -806,7 +806,7 @@ impl Harness {
                 self.idp.keys.jwks.clone(),
             )),
             tenant: AudienceAccount::try_new(TENANT).unwrap(),
-            http: http_client().unwrap(),
+            http: http_client(&OidcRoots::default()).unwrap(),
         }
     }
 
@@ -1666,7 +1666,7 @@ async fn sign_in_answers_unavailable_until_ready_while_the_rest_of_board_serves(
 #[tokio::test]
 async fn a_session_cookie_is_refused_while_sign_in_is_pending() {
     let harness = Harness::pending().await;
-    let store = Store::open(harness.js.clone()).await.unwrap();
+    let store = Store::open(harness.js.clone()).await.unwrap().with_parent(TENANT);
     let bearers =
         JwksOidcVerifier::with_static_jwks(issuer(), vec![BEARER_AUDIENCE.into()], harness.idp.keys.jwks.clone());
     // Nothing listens on the discard port, so a cookie that resolves stops at the membership check.
@@ -1811,7 +1811,7 @@ async fn sign_in_stays_pending_until_the_idp_key_set_loads() {
         session_lifetime: SessionLifetime::default(),
         token_auth_method: None,
     };
-    let prepared = PreparedSignIn::prepare_for(config, idp.issuer.clone(), TENANT)
+    let prepared = PreparedSignIn::prepare_for(config, idp.issuer.clone(), OidcRoots::default(), TENANT)
         .await
         .unwrap();
     let readiness = prepared.readiness();
@@ -1907,23 +1907,28 @@ async fn an_unreadable_or_blank_client_secret_still_stops_startup() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing");
     assert!(
-        PreparedSignIn::prepare(prepared_config(&missing), ISSUER, TENANT)
+        PreparedSignIn::prepare(prepared_config(&missing), ISSUER, OidcRoots::default(), TENANT)
             .await
             .is_err()
     );
     let blank = dir.path().join("blank");
     std::fs::write(&blank, "\n").unwrap();
     assert!(
-        PreparedSignIn::prepare(prepared_config(&blank), ISSUER, TENANT)
+        PreparedSignIn::prepare(prepared_config(&blank), ISSUER, OidcRoots::default(), TENANT)
             .await
             .is_err()
     );
     let secret = dir.path().join("secret");
     std::fs::write(&secret, format!("{SECRET}\n")).unwrap();
     assert!(
-        PreparedSignIn::prepare(prepared_config(&secret), "http://insecure.example.invalid", TENANT)
-            .await
-            .is_err()
+        PreparedSignIn::prepare(
+            prepared_config(&secret),
+            "http://insecure.example.invalid",
+            OidcRoots::default(),
+            TENANT
+        )
+        .await
+        .is_err()
     );
 }
 
@@ -1934,9 +1939,14 @@ async fn an_unreachable_idp_neither_stops_startup_nor_makes_sign_in_ready() {
     let secret = dir.path().join("secret");
     std::fs::write(&secret, format!("{SECRET}\n")).unwrap();
     // Nothing listens on the discard port, so discovery fails the way an IdP outage does.
-    let prepared = PreparedSignIn::prepare(prepared_config(&secret), "https://127.0.0.1:9", TENANT)
-        .await
-        .unwrap();
+    let prepared = PreparedSignIn::prepare(
+        prepared_config(&secret),
+        "https://127.0.0.1:9",
+        OidcRoots::default(),
+        TENANT,
+    )
+    .await
+    .unwrap();
     let readiness = prepared.readiness();
     assert!(readiness.get().is_none());
     let Err(failure) = prepared.connect(&nats.jetstream().await).await else {

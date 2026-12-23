@@ -1,6 +1,6 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import type { Duplex } from 'node:stream';
+import { Transform, type Duplex } from 'node:stream';
 
 // The only path the Console server upgrades. Everything else on an upgrade request is refused, so the
 // forwarding stays default-closed like the Board RPC allowlist.
@@ -23,7 +23,12 @@ export type TerminalGrant = {
   untilMs?: number;
   // Drop the page's Sec-WebSocket-Protocol, which the sandbox gateway would otherwise read as a credential.
   dropProtocol?: boolean;
+  // Whether the sign-in that opened the socket still stands. When set, the socket closes once it does not.
+  live?: () => Promise<boolean>;
 };
+
+// How often an open socket is checked against the sign-in that opened it, so one that only shows output closes too.
+export const terminalRecheckMs = 15_000;
 
 // Undefined when the caller has no credential, 'session-changed' when the tab shows a session that was replaced.
 export type TerminalAnswer = TerminalGrant | 'session-changed' | undefined;
@@ -143,6 +148,7 @@ function connect(
     call.off('error', fail);
     const close = () => {
       clearTimeout(deadline);
+      clearInterval(recheck);
       socket.destroy();
       upstreamSocket.destroy();
     };
@@ -151,6 +157,21 @@ function connect(
       grant.untilMs === undefined
         ? undefined
         : setTimeout(close, Math.min(Math.max(grant.untilMs - Date.now(), 0), 2 ** 31 - 1));
+    const { live } = grant;
+    // Not knowing is an answer too: a socket nobody can vouch for closes, and the page can attach again.
+    const stands = async () => {
+      if (await live!().catch(() => false)) return true;
+      close();
+      return false;
+    };
+    const recheck = live && setInterval(() => void stands(), terminalRecheckMs);
+    // Input waits for the check, so nothing typed after the sign-in ended reaches the shell.
+    const input =
+      live &&
+      new Transform({
+        transform: (chunk, _encoding, done) =>
+          void stands().then((standing) => (standing ? done(null, chunk) : undefined)),
+      });
     socket.once('error', close);
     upstreamSocket.once('error', close);
     socket.once('close', close);
@@ -163,8 +184,9 @@ function connect(
     }
     socket.write(`${handshake}\r\n`);
     if (upstreamHead.length) socket.write(upstreamHead);
-    if (head.length) upstreamSocket.write(head);
-    socket.pipe(upstreamSocket);
+    if (head.length) socket.unshift(head);
+    if (input) socket.pipe(input).pipe(upstreamSocket);
+    else socket.pipe(upstreamSocket);
     upstreamSocket.pipe(socket);
   });
   call.end();
