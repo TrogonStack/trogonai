@@ -190,6 +190,43 @@ it('requires a live relay session for settings code, forwarding only the Console
   for (const args of seen.mock.calls) expect(args).toEqual(['POST', '/auth/session', origin, session]);
 });
 
+it('binds direct sign-out to the session the page names, without exposing the cookie', async () => {
+  const shown = '__Host-trogon_console=' + 's'.repeat(43);
+  const newer = '__Host-trogon_console=' + 'n'.repeat(43);
+  const loggedOut = vi.fn();
+  const call = await fixture((req, res) => {
+    if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
+    loggedOut(req.headers.cookie, req.headers['trogonai-session']);
+    res.writeHead(204, { 'set-cookie': '__Host-trogon_console=; Path=/; Secure; HttpOnly; Max-Age=0' }).end();
+  });
+  const tagOf = async (cookie: string) =>
+    (await call('POST', '/auth/session', { origin, cookie })).headers['trogonai-session'];
+  const tag = await tagOf(shown);
+  expect(tag).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(tag).not.toContain('sss');
+  expect(await tagOf(shown)).toBe(tag);
+  expect(await tagOf(newer)).not.toBe(tag);
+
+  const signOut = (cookie: string | undefined, named: string | string[]) =>
+    call('POST', '/auth/logout', { origin, ...(cookie && { cookie }), 'trogonai-session': named });
+  for (const stale of [await signOut(newer, tag), await signOut(shown, 'forged'), await signOut(shown, [tag, tag])]) {
+    expect(stale).toMatchObject({ status: 409, headers: { 'trogonai-session': 'mismatch' }, text: '' });
+    expect(stale.headers['set-cookie']).toBeUndefined();
+  }
+  expect(loggedOut).not.toHaveBeenCalled();
+
+  // The reply can arrive after another tab signed in, so it must not clear the cookie that tab now holds.
+  const ended = await signOut(shown, tag);
+  expect(ended.status).toBe(204);
+  expect(ended.headers['set-cookie']).toBeUndefined();
+  for (const cookie of [undefined, 'other=1']) expect((await signOut(cookie, tag)).status).toBe(204);
+  expect(loggedOut.mock.calls).toEqual([
+    [shown, undefined],
+    [undefined, undefined],
+    ['other=1', undefined],
+  ]);
+});
+
 it('serves only Provider Settings and production assets on the configured host', async () => {
   const relay = vi.fn();
   const call = await fixture(relay);

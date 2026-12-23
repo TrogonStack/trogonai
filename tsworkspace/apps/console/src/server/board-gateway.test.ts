@@ -518,6 +518,27 @@ describe('Board calls from a tab whose session was replaced', () => {
     expect(calls[0].headers['trogonai-session']).toBeUndefined();
   });
 
+  it('names a direct sign-in the same way to Board, the Console session and sign-out', async () => {
+    const { upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
+    const call = await consoleFor('oidc', upstream, (req, res) => {
+      if (req.url === '/internal/board-credential')
+        return res
+          .writeHead(200, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ token: signedToken({}) }));
+      res.writeHead(204, req.url === '/auth/session' ? { 'x-trogonai-session-seconds': '300' } : {}).end();
+    });
+    const { sessionTag } = JSON.parse((await call('GET', '/board/status', { cookie: consoleCookie })).text);
+    const session = await call('POST', '/auth/session', { origin, cookie: consoleCookie });
+    expect(session.headers['trogonai-session']).toBe(sessionTag);
+    const signOut = { origin, 'trogonai-session': sessionTag };
+    const replaced = '__Host-trogon_console=' + 'B'.repeat(43);
+    expect(await call('POST', '/auth/logout', { ...signOut, cookie: replaced })).toMatchObject({
+      status: 409,
+      headers: { 'trogonai-session': 'mismatch' },
+    });
+    expect((await call('POST', '/auth/logout', { ...signOut, cookie: consoleCookie })).status).toBe(204);
+  });
+
   it('asks to sign in when the relay no longer accepts the bearer, and never guesses when it cannot answer', async () => {
     const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{}' }));
     for (const [relayStatus, status, state] of [
