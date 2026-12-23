@@ -233,6 +233,12 @@ http_file(
 )
 
 http_file(
+    name = "rusty_v8_aarch64_unknown_linux_gnu",
+    sha256 = "cba08428385cbcd7f62e0ebd47646a65656372d6e762356f7212cb0d5dfafbe7",
+    urls = ["https://github.com/denoland/rusty_v8/releases/download/v158.1.0/librusty_v8_release_aarch64-unknown-linux-gnu.a.gz"],
+)
+
+http_file(
     name = "rusty_v8_x86_64_unknown_linux_gnu",
     sha256 = "c5182b69b5530da17d086a99deb595509af439cc26cc3612713087ebd75b7894",
     urls = ["https://github.com/denoland/rusty_v8/releases/download/v158.1.0/librusty_v8_release_x86_64-unknown-linux-gnu.a.gz"],
@@ -252,6 +258,14 @@ crate.annotation_select(
     repositories = ["crates"],
     rustc_env = {"RUSTY_V8_SRC_BINDING_PATH": "$(execpath gen/src_binding_release_aarch64-apple-darwin.rs)"},
     triples = ["aarch64-apple-darwin"],
+    version = "158.1.0",
+)
+
+crate.annotation_select(
+    crate = "v8",
+    repositories = ["crates"],
+    rustc_env = {"RUSTY_V8_SRC_BINDING_PATH": "$(execpath gen/src_binding_release_aarch64-unknown-linux-gnu.rs)"},
+    triples = ["aarch64-unknown-linux-gnu"],
     version = "158.1.0",
 )
 
@@ -369,6 +383,7 @@ crate.from_cargo(
     skip_cargo_lockfile_overwrite = True,
     supported_platform_triples = [
         "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
         "x86_64-unknown-linux-gnu",
     ],
 )
@@ -384,6 +399,7 @@ crate.from_cargo(
     skip_cargo_lockfile_overwrite = True,
     supported_platform_triples = [
         "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
         "x86_64-unknown-linux-gnu",
     ],
 )
@@ -421,6 +437,7 @@ crate.from_specs(
     host_tools = "@mise_rust//:ROOT",
     supported_platform_triples = [
         "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
         "x86_64-unknown-linux-gnu",
         "wasm32-unknown-unknown",
     ],
