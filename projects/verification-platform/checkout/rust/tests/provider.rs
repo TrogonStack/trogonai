@@ -11,7 +11,7 @@ const PAYMENT: &str =
 
 fn response(request: &Request, result: &str) -> String {
     let id = request.request_id();
-    format!(r#"{{"result":"checkout.{result}.v1","request_id":"{id}","payment":{PAYMENT}}}"#)
+    format!(r#"{{"result":"checkout.{result}.v1","request_id":"{id}","payment":{PAYMENT},"provider_reference":"provider-{id}"}}"#)
 }
 
 fn key() -> SigningKey {
@@ -40,12 +40,13 @@ fn start(key: &SigningKey) -> (Process, Request) {
     assert_eq!(event, Event::Requested);
     assert_eq!(process.state(), State::Pending);
     assert_eq!(process.phase(), Phase::Authorizing { deadline: 15 });
-    assert_eq!(
-        serde_json::to_string(&request).unwrap(),
-        format!(
-            r#"{{"operation":"checkout.authorize.v1","request_id":"{id}","payment":{PAYMENT},"deadline":15}}"#
-        )
-    );
+    let wire = serde_json::to_value(&request).unwrap();
+    assert_eq!(wire["operation"], "checkout.authorize.v1");
+    assert_eq!(wire["request_id"], id);
+    assert_eq!(wire["payment"], serde_json::from_str::<serde_json::Value>(PAYMENT).unwrap());
+    assert_eq!(wire["deadline"], 15);
+    assert_eq!(wire["effect_key"].as_str().unwrap().len(), 64);
+    assert!(wire.get("authorization_id").is_none());
     (process, request)
 }
 
@@ -91,12 +92,13 @@ fn explicit_capture_and_authenticated_reply_are_required() {
         deliver(&mut process, &signer, &response(&auth, "captured")),
         Err(Error::Correlation)
     );
-    assert_eq!(
-        serde_json::to_string(&capture).unwrap(),
-        format!(
-            r#"{{"operation":"checkout.capture.v1","request_id":"{id}","payment":{PAYMENT},"deadline":17}}"#
-        )
-    );
+    let wire = serde_json::to_value(&capture).unwrap();
+    assert_eq!(wire["operation"], "checkout.capture.v1");
+    assert_eq!(wire["request_id"], id);
+    assert_eq!(wire["payment"], serde_json::from_str::<serde_json::Value>(PAYMENT).unwrap());
+    assert_eq!(wire["authorization_id"], format!("provider-{}", auth.request_id()));
+    assert_eq!(wire["deadline"], 17);
+    assert_eq!(wire["effect_key"].as_str().unwrap().len(), 64);
     assert_eq!(process.state(), State::Authorized);
     assert_eq!(
         process.request_capture(window()).unwrap_err(),

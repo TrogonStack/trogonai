@@ -4,6 +4,8 @@ use std::path::Path;
 mod signed;
 #[cfg(feature = "provider")]
 pub use signed::signed_attempt;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 
 use checkout_verification::{Event, State};
 use rusqlite::{Connection, OptionalExtension, params};

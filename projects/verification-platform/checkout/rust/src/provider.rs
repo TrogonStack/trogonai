@@ -8,6 +8,7 @@ use std::num::NonZeroU64;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use trogon_decider::evaluate_decision;
 
 use crate::{Command, Event, Payment, State};
@@ -59,6 +60,9 @@ pub struct Request {
     operation: Operation,
     request_id: String,
     payment: Terms,
+    effect_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_id: Option<String>,
     deadline: u64,
 }
 
@@ -78,6 +82,8 @@ struct Callback {
     result: ResultKind,
     request_id: String,
     payment: Terms,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_reference: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -93,6 +99,7 @@ pub enum Phase {
 pub struct Process {
     request_id: String,
     payment: Terms,
+    authorization_id: Option<String>,
     key: VerifyingKey,
     now: u64,
     phase: Phase,
@@ -115,6 +122,21 @@ fn request_id() -> Result<String, Error> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::Identity)?;
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
+fn effect_key(payment: &Terms, operation: Operation) -> String {
+    let operation = match operation {
+        Operation::Authorize => "authorize",
+        Operation::Capture => "capture",
+    };
+    let input = format!(
+        "checkout/v1/{}/{}/{}",
+        payment.order, payment.attempt, operation
+    );
+    Sha256::digest(input.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn token(value: &str) -> bool {
@@ -151,6 +173,7 @@ impl Process {
         let mut process = Self {
             request_id: request_id()?,
             payment,
+            authorization_id: None,
             key,
             now,
             state: State::default(),
@@ -174,6 +197,8 @@ impl Process {
             operation,
             request_id: self.request_id.clone(),
             payment: self.payment.clone(),
+            effect_key: effect_key(&self.payment, operation),
+            authorization_id: self.authorization_id.clone(),
             deadline,
         }
     }
@@ -253,6 +278,14 @@ impl Process {
             }
             _ => return Err(Error::Unexpected),
         };
+        if matches!(command, Command::Authorize | Command::Capture)
+            && reply.provider_reference.is_none()
+        {
+            return Err(Error::Contract);
+        }
+        if command == Command::Authorize {
+            self.authorization_id = reply.provider_reference;
+        }
         let event = self.apply(command)?;
         self.phase = phase;
         Ok(event)

@@ -17,7 +17,7 @@ fn reply(process: &mut Process, key: &SigningKey, request: &Request) -> Result<E
     };
     let id = request.request_id();
     let body = format!(
-        r#"{{"result":"{result}","request_id":"{id}","payment":{{"order":"{ORDER}","attempt":"attempt-1","amount_minor":1999,"currency":"USD"}}}}"#
+        r#"{{"result":"{result}","request_id":"{id}","payment":{{"order":"{ORDER}","attempt":"attempt-1","amount_minor":1999,"currency":"USD"}},"provider_reference":"provider-{id}"}}"#
     );
     let body = body.as_bytes();
     let signature = key.sign(body);

@@ -169,7 +169,7 @@ async fn receive(consumer: &PullConsumer, redelivery: bool) -> Result<(Message, 
     Ok((message, event))
 }
 
-fn projection_controls(history: &[StreamEvent]) -> Result<()> {
+async fn projection_controls(history: &[StreamEvent]) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = open(&dir.path().join("controls.db"))?;
     let mut corrupt = history[0].clone();
@@ -200,6 +200,10 @@ fn projection_controls(history: &[StreamEvent]) -> Result<()> {
             Event::Captured
         ]
     );
+    #[cfg(feature = "postgres")]
+    if let Ok(url) = env::var("CHECKOUT_POSTGRES_URL") {
+        support::postgres::project(&history, &url).await?;
+    }
     Ok(())
 }
 
@@ -334,7 +338,7 @@ async fn checkout_survives_conflict_rollback_and_lost_ack() -> Result<()> {
     }
     assert_eq!(view(&db)?, view(&rebuilt)?);
     assert_eq!(events, trace(&rebuilt)?);
-    projection_controls(&history)?;
+    projection_controls(&history).await?;
     println!("CHECKOUT_TRACE {}", serde_json::to_string(&events)?);
     Ok(())
 }

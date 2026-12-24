@@ -86,6 +86,10 @@ def run(*cmd, cwd=HERE, env=None):
         ).stdout.strip()
         if sdk:
             command_env["SDKROOT"] = sdk
+    if sys.platform == "darwin" and cmd and cmd[0] == "cargo":
+        # Homebrew's global CPPFLAGS can hide the SDK's standard C headers
+        # from bundled C dependencies such as SQLite.
+        command_env.pop("CPPFLAGS", None)
     return subprocess.run(
         cmd,
         cwd=cwd,
@@ -154,12 +158,15 @@ def source_contract():
 
 
 def live_transport(folder):
+    features = ["provider", "transport", "reference-provider"]
+    if os.environ.get("CHECKOUT_POSTGRES_URL"):
+        features.append("postgres")
     output = run(
         "cargo",
         "test",
         "--locked",
         "--features",
-        "provider,transport",
+        ",".join(features),
         "--",
         "--nocapture",
         "--test-threads=1",
@@ -181,6 +188,7 @@ def live_transport(folder):
         "explicit_capture_and_authenticated_reply_are_required",
         "silence_never_invents_provider_success_or_retries",
         "exactly_the_published_one_byte_tags_round_trip_in_v1",
+        "real_reference_provider_round_trip_is_idempotent",
     }
     require(
         required <= set(executed) and not re.search(r"\b[1-9]\d* ignored", output),
