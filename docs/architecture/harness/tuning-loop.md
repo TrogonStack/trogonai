@@ -8,7 +8,7 @@ below are part of the procedure and the bench summarizer reports regressions.
 The loop compares a frozen baseline harness with candidate changes. A
 candidate is accepted only on evidence that survives task reshuffling,
 multiple task sources and the regression list. See
-[run controlled experiments](https://github.com/TrogonStack/trogonai/blob/main/.agents/skills/run-controlled-experiments/SKILL.md)
+[run controlled experiments](../../../.agents/skills/run-controlled-experiments/SKILL.md)
 and [ADR#0103](../../adr/0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
 for the measurement rules; [ADR#0104](../../adr/0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md)
 and [ADR#0072](../../adr/0072-agents-improve-through-recorded-candidates.md)
