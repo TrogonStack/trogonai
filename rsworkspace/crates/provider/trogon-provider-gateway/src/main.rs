@@ -57,9 +57,7 @@ async fn main() -> Result<(), error::Error> {
             } => console::run(
                 &origin,
                 &issuer,
-                auth_mode,
-                client_id.as_deref(),
-                proxy_audience.as_deref(),
+                console::ConsoleSignIn::try_new(auth_mode, client_id.as_deref(), proxy_audience.as_deref())?,
                 &tenant,
                 port,
                 provider_oauth.as_deref(),

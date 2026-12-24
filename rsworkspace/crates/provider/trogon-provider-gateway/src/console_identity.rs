@@ -79,7 +79,10 @@ impl ConsoleIdentity {
 
     pub fn begin(&self, headers: &HeaderMap) -> Option<(HeaderValue, Url)> {
         let login = self.sessions.begin(headers)?;
-        let url = self.oidc.authorize_url(&login.state, &login.nonce, &login.verifier);
+        let url = self
+            .oidc
+            .authorize_url(&login.state, &login.nonce, &login.verifier)
+            .ok()?;
         Some((login.cookie, url))
     }
 

@@ -1,59 +1,29 @@
 use super::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
 const CLIENT: &str = "console";
 
-fn claims(issuer: &str, now: u64) -> Value {
-    json!({
-        "iss": issuer,
-        "aud": CLIENT,
-        "sub": "person.example",
-        "nonce": "browser-nonce",
-        "iat": now,
-        "exp": now + 600
-    })
-}
-
 #[test]
-fn signed_claims_must_bind_the_login_to_the_expected_client_and_time_window() {
-    let issuer = "https://login.example";
+fn a_login_is_admitted_only_from_a_current_id_token() {
     let now = 1_000;
-    let issued_at = UNIX_EPOCH + Duration::from_secs(now);
-    let admits = |value: Value| {
-        serde_json::from_value::<LoginClaims>(value)
-            .is_ok_and(|claims| claims.deadline(issuer, CLIENT, "browser-nonce", issued_at).is_ok())
+    let admits = |issued_at: u64, expires_at: u64| {
+        let claims: IdTokenClaims = serde_json::from_value(json!({
+            "iss": "https://login.example",
+            "aud": CLIENT,
+            "sub": "person.example",
+            "nonce": "browser-nonce",
+            "iat": issued_at,
+            "exp": expires_at
+        }))
+        .unwrap();
+        login_deadline(&claims, UNIX_EPOCH + Duration::from_secs(now)).is_ok()
     };
-    let valid = claims(issuer, now);
-    assert!(admits(valid.clone()));
-    let mut multi = valid.clone();
-    multi["aud"] = json!([CLIENT, "other"]);
-    assert!(!admits(multi.clone()));
-    multi["azp"] = json!(CLIENT);
-    assert!(admits(multi.clone()));
-    multi["azp"] = json!("other");
-    assert!(!admits(multi));
-    for (field, value) in [
-        ("iss", json!("https://different.example")),
-        ("nonce", json!("another-login")),
-        ("aud", json!("other")),
-        ("aud", json!([])),
-        ("azp", json!("other")),
-        ("azp", Value::Null),
-        ("iat", json!(now + 1)),
-        ("iat", json!(now - 301)),
-        ("iat", json!(1.5)),
-        ("exp", json!(now)),
-        ("exp", json!(u64::MAX)),
-    ] {
-        let mut invalid = valid.clone();
-        invalid[field] = value;
-        assert!(!admits(invalid), "{field}");
-    }
-    for field in ["iss", "aud", "sub", "nonce", "exp", "iat"] {
-        let mut invalid = valid.clone();
-        invalid.as_object_mut().unwrap().remove(field);
-        assert!(!admits(invalid), "{field}");
-    }
+    assert!(admits(now, now + 600));
+    assert!(admits(now - 300, now + 600));
+    assert!(!admits(now - 301, now + 600));
+    assert!(!admits(now + 1, now + 600));
+    assert!(!admits(now, now));
+    assert!(!admits(now, u64::MAX));
 }
 
 #[test]

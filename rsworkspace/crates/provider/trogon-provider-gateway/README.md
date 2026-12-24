@@ -1064,7 +1064,7 @@ Console relay. Sign-in still requires a configured issuer, tenant and
    ```sh
    trogon-provider-gateway serve-provider-console \
      --origin https://localhost:8443 --issuer "$OIDC_ISSUER" \
-     --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" \
+     --auth-mode direct-oidc --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" \
      --provider-oauth "$PROVIDER_OAUTH_POLICY" --port 8316
    ```
 
@@ -1798,7 +1798,7 @@ Keep custody writes, stream access and secret exchange on separate identities.
 ```sh
 trogon-provider-gateway serve-provider-console \
   --origin https://console.example --issuer "$OIDC_ISSUER" \
-  --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
+  --auth-mode direct-oidc --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
 ```
 
 #### Let the ingress handle Console login
@@ -1810,7 +1810,7 @@ one expected access token audience in place of the direct client ID.
 ```sh
 trogon-provider-gateway serve-provider-console \
   --origin https://console.example --issuer "$OIDC_ISSUER" \
-  --proxy-audience "$OIDC_PROXY_AUDIENCE" --tenant "$TENANT_ACCOUNT" --port 8081
+  --auth-mode trusted-proxy --proxy-audience "$OIDC_PROXY_AUDIENCE" --tenant "$TENANT_ACCOUNT" --port 8081
 ```
 
 1. Register the ingress callback with the issuer. Use authorization code

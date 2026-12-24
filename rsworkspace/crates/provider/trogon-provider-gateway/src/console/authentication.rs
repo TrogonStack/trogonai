@@ -61,19 +61,17 @@ pub(super) async fn external_identity(
     proxy: &TrustedProxy,
     headers: &HeaderMap,
 ) -> Result<(SubjectPrincipal, ProxyIdentity), AuthenticationError> {
-    let identity = proxy_identity(proxy, headers).await?;
+    let (person, identity) = proxy_identity(proxy, headers).await?;
     if !identity.matches_session(headers, SESSION_HEADER) {
         return Err(AuthenticationError::SessionChanged);
     }
-    let person = identity
-        .credential()
-        .claims()
-        .subject_principal()
-        .map_err(|_| AuthenticationError::Unauthorized)?;
     Ok((person, identity))
 }
 
-async fn proxy_identity(proxy: &TrustedProxy, headers: &HeaderMap) -> Result<ProxyIdentity, AuthenticationError> {
+async fn proxy_identity(
+    proxy: &TrustedProxy,
+    headers: &HeaderMap,
+) -> Result<(SubjectPrincipal, ProxyIdentity), AuthenticationError> {
     let identity = proxy
         .authenticate(headers)
         .await
@@ -86,7 +84,7 @@ async fn proxy_identity(proxy: &TrustedProxy, headers: &HeaderMap) -> Result<Pro
     if person.kind() != PrincipalKind::Person || !identity.is_live() {
         return Err(AuthenticationError::Unauthorized);
     }
-    Ok(identity)
+    Ok((person, identity))
 }
 
 impl Authenticator {
@@ -109,12 +107,7 @@ impl Authenticator {
                 })
             }
             Self::JwtOnly(proxy) => {
-                let identity = proxy_identity(proxy, headers).await?;
-                let person = identity
-                    .credential()
-                    .claims()
-                    .subject_principal()
-                    .map_err(|_| AuthenticationError::Unauthorized)?;
+                let (person, identity) = proxy_identity(proxy, headers).await?;
                 Ok(Authenticated {
                     person,
                     proof: Proof::JwtOnly(Box::new(identity)),

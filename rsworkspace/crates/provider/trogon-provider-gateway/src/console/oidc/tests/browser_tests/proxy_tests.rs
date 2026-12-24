@@ -1,37 +1,39 @@
 use super::*;
-use crate::cli::ConsoleAuthMode;
-use crate::console::{oauth, proxy_router};
+use crate::console::{authentication::Authenticator, oauth, proxy_router};
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 
-fn proxy_app_with_mode(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>, mode: ConsoleAuthMode) -> Router {
-    let config = match mode {
-        ConsoleAuthMode::TrustedProxy => {
-            DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, CONSOLE).unwrap()
-        }
-        ConsoleAuthMode::JwtOnly => {
-            DashboardAuthentication::jwt_only("console", "jwt", &issuer.issuer, CLIENT, CONSOLE).unwrap()
-        }
-        ConsoleAuthMode::DirectOidc => panic!("proxy test requires a bearer mode"),
-    };
+fn verified_proxy(issuer: &Issuer, relay: &Relay, config: &DashboardAuthentication) -> TrustedProxy {
     let verifier = JwksOidcVerifier::with_static_jwks(
         OidcIssuerUrl::parse(&issuer.issuer).unwrap(),
         vec![CLIENT.to_owned()],
         serde_json::from_value(signing_keys(issuer)).unwrap(),
     );
-    let proxy = TrustedProxy::with_verifier(&config, relay.tenant.as_str(), Arc::new(verifier)).unwrap();
-    proxy_router(
-        public_origin(CONSOLE).unwrap(),
-        config.public_view(),
-        proxy,
-        oauth,
-        relay,
-        mode,
-    )
+    TrustedProxy::with_verifier(config, relay.tenant.as_str(), Arc::new(verifier)).unwrap()
 }
 
 fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
-    proxy_app_with_mode(issuer, relay, oauth, ConsoleAuthMode::TrustedProxy)
+    let config = DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, CONSOLE).unwrap();
+    let auth = Authenticator::External(verified_proxy(issuer, &relay, &config));
+    proxy_router(
+        public_origin(CONSOLE).unwrap(),
+        config.public_view(),
+        auth,
+        oauth,
+        relay,
+    )
+}
+
+fn jwt_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
+    let config = DashboardAuthentication::jwt_only("console", "jwt", &issuer.issuer, CLIENT, CONSOLE).unwrap();
+    let auth = Authenticator::JwtOnly(verified_proxy(issuer, &relay, &config));
+    proxy_router(
+        public_origin(CONSOLE).unwrap(),
+        config.public_view(),
+        auth,
+        oauth,
+        relay,
+    )
 }
 
 fn proxy_claims(issuer: &Issuer) -> Value {
@@ -157,16 +159,19 @@ async fn jwt_only_accepts_bearers_without_publishing_or_checking_a_proxy_session
         tenant: tenant(),
         nats: NatsConfig::from_url("nats://localhost:4222"),
     };
-    let app = proxy_app_with_mode(&issuer, relay, None, ConsoleAuthMode::JwtOnly);
+    let app = jwt_app(&issuer, relay, None);
     for path in ["/auth/login", "/auth/callback", "/auth/logout", "/auth/session"] {
         send(&app, get(path), StatusCode::NOT_FOUND).await;
     }
     let token = sign(&issuer, &proxy_claims(&issuer));
-    let request = tagged(authorized(get("/auth/session"), &token), "stale");
-    send(&app, request, StatusCode::NOT_FOUND).await;
+    send(&app, authorized(get("/auth/session"), &token), StatusCode::NOT_FOUND).await;
+    // This relay has no provider policy, so an admitted caller finds no status.
+    let status = || post("/auth/provider/status", "");
+    send(&app, status(), StatusCode::UNAUTHORIZED).await;
+    send(&app, authorized(status(), &token), StatusCode::NOT_FOUND).await;
     send(
         &app,
-        authorized(post("/auth/provider/status", ""), &token),
+        tagged(authorized(status(), &token), "stale"),
         StatusCode::NOT_FOUND,
     )
     .await;
