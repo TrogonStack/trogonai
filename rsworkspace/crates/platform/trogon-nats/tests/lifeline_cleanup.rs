@@ -20,6 +20,7 @@ use testcontainers_modules::testcontainers::bollard::{
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const CHILD: &str = "LIFELINE_CLEANUP_CHILD";
 const IDS_FILE: &str = "LIFELINE_CLEANUP_IDS_FILE";
@@ -32,10 +33,10 @@ const POLL: Duration = Duration::from_millis(50);
 /// container id and lifeline id to `IDS_FILE` before ending.
 #[tokio::test]
 async fn labelled_only_child() -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(mode) = std::env::var(CHILD) else {
+    let Ok(mode) = SystemEnv.var(CHILD) else {
         return Ok(());
     };
-    let ids_file = PathBuf::from(std::env::var(IDS_FILE)?);
+    let ids_file = PathBuf::from(SystemEnv.var(IDS_FILE)?);
     let lifeline = trogon_nats::test_support::process_lifeline().await;
     let docker = Docker::connect_with_defaults()?;
     let image = docker
@@ -47,7 +48,7 @@ async fn labelled_only_child() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(&ids_file, format!("{container}\n{lifeline}\n"))?;
     match mode.as_str() {
         "exit" => {
-            let release = PathBuf::from(std::env::var(RELEASE_FILE)?);
+            let release = PathBuf::from(SystemEnv.var(RELEASE_FILE)?);
             let deadline = Instant::now() + READY_LIMIT;
             while !release.exists() {
                 if Instant::now() >= deadline {
