@@ -1,11 +1,29 @@
 use trogonai_harness_types::hash::ContentHash;
 
 use super::*;
-use crate::file_change::ChangedPath;
+use crate::file_change::{ChangedPath, FileChange};
 
-fn created(path: &str) -> FileChange {
+fn created(path: &str) -> ScriptChange {
     FileChange::Created {
         path: ChangedPath::new(path),
+    }
+    .into()
+}
+
+fn shell() -> ToolName {
+    ToolName::new("shell").expect("a tool name")
+}
+
+/// Starts `command`, and ends it unless `ending` is `None`.
+fn ran(log: &mut ChangeLog, ordinal: u32, command: &str, ending: Option<ChangeEnding>) {
+    log.start(Starting {
+        ordinal,
+        tool: shell(),
+        change: ScriptChange::ran(CommandLine::of(command)),
+        said: None,
+    });
+    if ending.is_some() {
+        log.end(ordinal, ending, Some("the shell said why".to_owned()));
     }
 }
 
@@ -44,7 +62,7 @@ fn each_ending_is_told_apart() {
     log.end(1, Some(ChangeEnding::Failed), Some("disk full\nreally".to_owned()));
     started(&mut log, 2, "unknown.txt");
     log.end(2, None, Some("cancelled".to_owned()));
-    log.never_started(1);
+    log.never_started(1, 0);
     let told = log.tell(10_000);
     let lines: Vec<&str> = told.trim_start().lines().collect();
     assert_eq!(lines[1], "- created made.txt");
@@ -58,6 +76,63 @@ fn each_ending_is_told_apart() {
         "{told}"
     );
     assert_eq!(lines[4], "- 1 change it asked for never started");
+}
+
+#[test]
+fn each_way_a_command_can_end_is_told_apart() {
+    let mut log = ChangeLog::default();
+    ran(&mut log, 0, "true", Some(ChangeEnding::Exited(0)));
+    ran(&mut log, 1, "make test", Some(ChangeEnding::Exited(2)));
+    ran(&mut log, 2, "sleep 1000", Some(ChangeEnding::TimedOut));
+    ran(&mut log, 3, "lost", Some(ChangeEnding::Failed));
+    ran(&mut log, 4, "missing", Some(ChangeEnding::NothingChanged));
+    log.refuse(5, shell(), CommandLine::of("rm -rf /"), false);
+    ran(&mut log, 6, "deploy\nnow", None);
+    log.never_started(0, 2);
+    let told = log.tell(10_000);
+    let lines: Vec<&str> = told.trim_start().lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "[commands this script ran]",
+            "- `true`: exit code 0",
+            "- `make test`: exit code 2",
+            "- `sleep 1000`: timed out, and may have taken effect",
+            "- `lost`: ended without a status, and may have taken effect: the shell said why",
+            "- `missing`: never started: the shell said why",
+            "- `rm -rf /`: refused",
+            "- `deploy\\x0anow` was stopped partway: it may have taken effect, so check before running it again",
+            "- 2 commands it asked for never started",
+        ]
+    );
+}
+
+#[test]
+fn files_and_commands_are_told_in_the_order_they_happened_and_acted_on_apart() {
+    let mut log = ChangeLog::default();
+    made(&mut log, 0, "a.txt");
+    ran(&mut log, 1, "make", Some(ChangeEnding::Exited(0)));
+    assert_eq!(
+        log.tell(1_000),
+        "\n\n[files this script changed and commands it ran, in order]\n- created a.txt\n- `make`: exit code 0"
+    );
+    let (both, _) = log.into_parts("", 1_000);
+    assert!(both.wrote_files() && both.ran_commands);
+
+    let mut log = ChangeLog::default();
+    ran(&mut log, 0, "make", Some(ChangeEnding::Exited(0)));
+    let (commands, untold) = log.into_parts("the call was dropped", 1_000);
+    assert!(
+        !commands.wrote_files() && !commands.is_empty(),
+        "a command is not taken for a file the script wrote"
+    );
+    assert!(untold.is_some_and(|account| account.contains("`make`: exit code 0")));
+
+    let mut log = ChangeLog::default();
+    log.refuse(0, shell(), CommandLine::of("make"), false);
+    ran(&mut log, 1, "missing", Some(ChangeEnding::NothingChanged));
+    let (nothing, untold) = log.into_parts("", 1_000);
+    assert!(nothing.is_empty() && untold.is_none());
 }
 
 #[test]

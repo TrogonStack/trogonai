@@ -18,7 +18,9 @@
 //! What a program changes is the opposite: every change is prepared, approved
 //! and committed as a direct one is ([`change_call`]), named under the result
 //! however the program ended ([`changes`]), and recorded before it can take
-//! effect, so running the program again never makes it twice.
+//! effect, so running the program again never makes it twice. A command is held
+//! to the same rules, and runs to its end while the program waits: that wait has
+//! the command's own limit, so it does not count against the program's.
 //!
 //! The program's result is the only thing the model sees, followed by what it
 //! printed and one line naming each call it made, so a refused call is
@@ -39,8 +41,8 @@ use trogonai_harness_contracts::{
     AdmittedToolInvocation, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::{
-    BUILTIN_TOOL_PREFIX, Deferred, Host, RequestedTool, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
-    ScriptStep, SearchDetail, ToolAnswer, ToolRequest,
+    BUILTIN_TOOL_PREFIX, CancelToken, Deferred, Host, RequestedTool, ScriptConsole, ScriptInputs, ScriptLimits,
+    ScriptRequest, ScriptStep, SearchDetail, ToolAnswer, ToolRequest,
 };
 use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
 use trogonai_harness_text::prefix_by_bytes;
@@ -57,6 +59,7 @@ use crate::portable_journal::{
 };
 
 use crate::runtime_deps::ToolCallValidation;
+use crate::script_change::CommandLine;
 use crate::script_refusal::ScriptRefusal;
 use crate::step_run::CallChange;
 use crate::tool_admission::same_top_level_argument_shape;
@@ -502,6 +505,8 @@ pub struct ScriptRunTool<'m, 'a> {
     /// What the program changed. Kept here rather than in the run, so it is
     /// still true when the run is dropped where it stands.
     changes: RefCell<ChangeLog>,
+    /// Stops the command running now, for a program that ends without it.
+    running_command: RefCell<Option<CancelToken>>,
 }
 
 impl<'m, 'a> ScriptRunTool<'m, 'a> {
@@ -519,6 +524,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             repeats: Vec::new(),
             account: None,
             changes: RefCell::default(),
+            running_command: RefCell::default(),
         }
     }
 
@@ -549,7 +555,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     /// The same tool, for a call that repeats an interrupted script.
     ///
     /// `repeats` are that script's runs, and `account` is what the turn was told
-    /// about it, when that names files it changed. Either way of knowing it
+    /// about it, when that names files it changed or commands it ran. Either way of knowing it
     /// changed something keeps this call from changing it again.
     #[must_use]
     pub fn repeating(mut self, repeats: Vec<ToolCallId>, account: Option<String>) -> Self {
@@ -632,7 +638,9 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         let Some(tool) = self.callable_builtins().find(|tool| tool.spec().name.as_str() == name) else {
             return Lane::Free;
         };
-        if tool.declared_file_change().is_some() {
+        if tool.script_commands().is_some() {
+            Lane::Command
+        } else if tool.declared_file_change().is_some() {
             Lane::Change
         } else {
             Lane::Read
@@ -670,14 +678,24 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     async fn run(&self, code: &str, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let mut ledger = Ledger::default();
         let mut replay = Replay::from(None);
-        let mut open = OpenCalls::default();
+        let mut open = OpenCalls::timed_by(context.host.clock());
         let ending = self.drive(code, context, &mut ledger, &mut replay, &mut open).await?;
         // Calls the program stopped waiting for are dropped here, which cancels
-        // whatever of them was still running, except a change already begun.
-        let began = || self.changes.borrow().is_running();
+        // whatever of them was still running, except a change already begun. A
+        // command that began is stopped and waited for: it could go on for as
+        // long as its timeout allows with nobody left to read what it says, and
+        // only its stopping makes it true that nothing of it is still running.
+        let began = || {
+            if let Some(command) = self.running_command.borrow().as_ref() {
+                command.cancel();
+            }
+            self.changes.borrow().is_running()
+        };
         let abandoned = open.abandon(began).await;
         ledger.abandoned = abandoned.calls + replay.held.len();
-        self.changes.borrow_mut().never_started(abandoned.changes);
+        self.changes
+            .borrow_mut()
+            .never_started(abandoned.changes, abandoned.commands);
         self.keep_refusals(&ledger);
         self.outcome(&ending, &ledger)
     }
@@ -815,6 +833,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                             } else {
                                 let answer = replay.take();
                                 ledger.replayed(&call.request, &answer);
+                                self.replayed_refusal(ordinal, &call.request, &answer);
                                 (call.deferred, answer)
                             };
                             let Some(deferred) = deferred else {
@@ -834,7 +853,10 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     let Some(deferred) = done.deferred else {
                         return Err(Ending::Halted(LOST_CALL.to_owned()));
                     };
-                    waiting.answer(deferred, done.answer.answer).await
+                    waiting
+                        .not_counting(open.take_command_time())
+                        .answer(deferred, done.answer.answer)
+                        .await
                 }
                 ScriptStep::Paused(pending) => {
                     if context.cancel.is_cancelled() {
@@ -868,7 +890,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                             // A change the interrupted run never asked for, while
                             // one it made is still to come: this is another path,
                             // and that change could be made again along it.
-                            if lane == Lane::Change && !answered_by_record && replay.has_changes_ahead() {
+                            if lane.is_change() && !answered_by_record && replay.has_changes_ahead() {
                                 return Err(Ending::Halted(RERUN_LEFT_THE_RECORD.to_owned()));
                             }
                             let call = |deferred| AskedCall {
@@ -896,6 +918,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                     if due && !self.reads_again(&request) {
                                         let answer = replay.take();
                                         ledger.replayed(&request, &answer);
+                                        self.replayed_refusal(ordinal, &request, &answer);
                                         step = pending.answer(answer).await;
                                         continue;
                                     }
@@ -911,7 +934,10 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                     } else {
                                         self.record_live(&done, context, ledger).await;
                                     }
-                                    step = pending.answer(done.answer.answer).await;
+                                    step = pending
+                                        .not_counting(open.take_command_time())
+                                        .answer(done.answer.answer)
+                                        .await;
                                     continue;
                                 }
                             }
@@ -986,11 +1012,11 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             let lane = self.lane(&call.request);
             // A change says itself when it starts, once it is approved: until
             // then nothing about it can have executed.
-            if lane != Lane::Change {
+            if !lane.is_change() {
                 self.starting(context, &call).await;
             }
             let answer = self.inner_call(&call, context).await;
-            if lane == Lane::Change && !answer.settled {
+            if lane.is_change() && !answer.settled {
                 self.starting(context, &call).await;
             }
             Finished {
@@ -1002,6 +1028,32 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                 answer,
             }
         })
+    }
+
+    /// Lists a command the interrupted run was refused, which its record holds
+    /// only as a refused call.
+    fn replayed_refusal(&self, ordinal: u32, request: &ToolRequest, answer: &ToolAnswer) {
+        if self.lane(request) != Lane::Command || matches!(answer, ToolAnswer::Value(_)) {
+            return;
+        }
+        let mut changes = self.changes.borrow_mut();
+        if !changes.knows(ordinal)
+            && let Some((tool, command)) = self.asked_command(request)
+        {
+            changes.refuse(ordinal, tool, command, true);
+        }
+    }
+
+    /// The tool and the command of a program's call to run one, when it asks
+    /// for one a program can run.
+    fn asked_command(&self, request: &ToolRequest) -> Option<(ToolName, CommandLine)> {
+        let name = request.target().name();
+        let tool = self
+            .callable_builtins()
+            .find(|tool| tool.spec().name.as_str() == name)?;
+        let arguments = serde_json::from_str(request.arguments_json()).ok()?;
+        let command = tool.script_commands()?.script_command(&arguments).ok()?;
+        Some((tool.spec().name.clone(), CommandLine::of(command.command())))
     }
 
     /// Records that `call` is about to run.

@@ -323,6 +323,9 @@ pub struct ToolExecutionResult {
     pub context_notices: Vec<String>,
     /// What to record about the command, when it was one.
     pub command_result_json: Option<String>,
+    /// What became of the command, for a call that ran one for a code-mode
+    /// program.
+    pub command_run: Option<trogonai_harness_contracts::CommandRun>,
     /// What a web search found.
     pub web_search_completion: Option<WebSearchCompletion>,
     /// What a web fetch found.
@@ -381,6 +384,7 @@ impl ToolExecutionResult {
             interactive_notice: None,
             context_notices: Vec::new(),
             command_result_json: None,
+            command_run: None,
             web_search_completion: None,
             web_fetch_completion: None,
             network_calls: Vec::new(),

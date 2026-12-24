@@ -9,7 +9,7 @@ use trogonai_harness_contracts::{
     HandlerError, HandlerName, Hook, PermissionAction, PreToolUseAction, PreToolUseHandler, PreToolUseInput, Scope,
 };
 use trogonai_harness_host::cancel::CancelToken;
-use trogonai_harness_host::memory::{ScriptedAction, ScriptedSandbox, SequentialEntropy};
+use trogonai_harness_host::memory::{ScriptedAction, ScriptedSandbox, SequentialEntropy, memory_host_on};
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::{FileSystem as _, ScriptRequest, ScriptStopError, ToolRequest};
 use trogonai_harness_permissions::command_effect::TargetOs;
@@ -48,14 +48,22 @@ const PATH: &str = "/w/a.txt";
 
 /// What a person was asked, and what the file held while they were.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Asked {
-    tool: String,
+pub(super) struct Asked {
+    pub(super) tool: String,
     /// How many lines the difference they were shown adds and removes.
     difference: Option<(usize, usize)>,
     contents: Option<String>,
 }
 
 type Answer = Box<dyn Fn(&ToolCall) -> PromptAnswer>;
+
+/// Where a session's commands run: a tool that runs them, the clock everything
+/// is timed by, and the system they are said to run on.
+pub(super) struct Commands {
+    pub(super) tool: Arc<dyn Tool>,
+    pub(super) clock: FixedClock,
+    pub(super) target_os: TargetOs,
+}
 
 /// A person at the terminal.
 struct Person {
@@ -193,38 +201,44 @@ impl FileMutationTool for NativeWrite {
 }
 
 /// One script call in a session that has the file tools and one person.
-struct Session<'j> {
+pub(super) struct Session<'j> {
     files: MemoryFileSystem,
     actions: Vec<ScriptedAction>,
     answer: Rc<dyn Fn(&ToolCall) -> PromptAnswer>,
-    rules: Vec<PermissionRule>,
+    pub(super) rules: Vec<PermissionRule>,
     journal: Option<&'j dyn ScriptReplayJournal>,
     /// The turn so far, and the id this call has in it.
-    messages: Vec<Message>,
-    id: &'static str,
+    pub(super) messages: Vec<Message>,
+    pub(super) id: &'static str,
     max_result_bytes: usize,
-    cancel: CancelToken,
+    pub(super) cancel: CancelToken,
     /// Whether the turn has somebody who decides for it.
-    decided: bool,
+    pub(super) decided: bool,
     /// A handler offered each call before it runs.
-    hook: Option<Arc<dyn PreToolUseHandler>>,
+    pub(super) hook: Option<Arc<dyn PreToolUseHandler>>,
+    /// Who says what the turn may run, when somebody outside it does.
+    pub(super) authority: Option<Rc<dyn crate::runtime_deps::LiveToolAuthorityProvider>>,
+    /// What runs commands, in a session that offers that.
+    pub(super) commands: Option<Commands>,
+    /// Whether the session has the file tools.
+    pub(super) file_tools: bool,
     /// Whether `write_file` commits in this process instead of in a component.
     native_write: bool,
 }
 
 /// The answers a `ReturnAnswers` program returned, parsed.
-fn answers(result: &ToolExecutionResult) -> Vec<serde_json::Value> {
+pub(super) fn answers(result: &ToolExecutionResult) -> Vec<serde_json::Value> {
     let json = result.model_output.split("\n\n[").next().expect("a first part");
     serde_json::from_str(json).expect("the program returned JSON")
 }
 
-struct Told {
-    result: ToolExecutionResult,
-    asked: Vec<Asked>,
+pub(super) struct Told {
+    pub(super) result: ToolExecutionResult,
+    pub(super) asked: Vec<Asked>,
 }
 
 impl Told {
-    fn output(&self) -> &str {
+    pub(super) fn output(&self) -> &str {
         &self.result.model_output
     }
 
@@ -238,7 +252,7 @@ impl Told {
 }
 
 impl<'j> Session<'j> {
-    fn new(files: &MemoryFileSystem, actions: Vec<ScriptedAction>) -> Self {
+    pub(super) fn new(files: &MemoryFileSystem, actions: Vec<ScriptedAction>) -> Self {
         Self {
             files: files.clone(),
             actions,
@@ -252,10 +266,13 @@ impl<'j> Session<'j> {
             decided: true,
             native_write: false,
             hook: None,
+            authority: None,
+            commands: None,
+            file_tools: true,
         }
     }
 
-    fn answering(mut self, answer: impl Fn(&ToolCall) -> PromptAnswer + 'static) -> Self {
+    pub(super) fn answering(mut self, answer: impl Fn(&ToolCall) -> PromptAnswer + 'static) -> Self {
         self.answer = Rc::new(answer);
         self
     }
@@ -265,7 +282,7 @@ impl<'j> Session<'j> {
         self
     }
 
-    fn recorded_by(mut self, journal: &'j dyn ScriptReplayJournal) -> Self {
+    pub(super) fn recorded_by(mut self, journal: &'j dyn ScriptReplayJournal) -> Self {
         self.journal = Some(journal);
         self
     }
@@ -280,23 +297,34 @@ impl<'j> Session<'j> {
             registry.register(Arc::new(NativeWrite::new())).expect("a free name");
         }
         assert!(
-            trogonai_harness_tool_roles::test_components::register_file_tools(
-                &mut registry,
-                &served,
-                Path::new("/w"),
-                Arc::new(self.files.clone()),
-                Arc::new(self.files.clone()),
-            ),
+            !self.file_tools
+                || trogonai_harness_tool_roles::test_components::register_file_tools(
+                    &mut registry,
+                    &served,
+                    Path::new("/w"),
+                    Arc::new(self.files.clone()),
+                    Arc::new(self.files.clone()),
+                ),
             "the file tools are components; run mise run harness:file-tool-components"
         );
-        let script = RunScriptTool::reaching(&ScriptReach::of(&registry, |_| true, false)).expect("file tools");
+        if let Some(commands) = &self.commands {
+            registry.register(Arc::clone(&commands.tool)).expect("a free name");
+        }
+        let script = RunScriptTool::reaching(&ScriptReach::of(&registry, |_| true, false)).expect("a tool to call");
         registry.register(Arc::new(script)).expect("a free name");
         registry
     }
 
-    fn run(self) -> Told {
+    pub(super) fn run(self) -> Told {
         let registry = self.registry();
-        let host = memory_host(self.files.clone()).with_script_sandbox(Arc::new(ScriptedSandbox::new(self.actions)));
+        let clock = self
+            .commands
+            .as_ref()
+            .map_or_else(FixedClock::new, |commands| commands.clock.clone());
+        let sandbox = ScriptedSandbox::new(self.actions).timed_by(Arc::new(clock.clone()));
+        let host = memory_host_on(Arc::new(clock.clone()), self.files.clone())
+            .build()
+            .with_script_sandbox(Arc::new(sandbox));
         let mut script = call("run_script", r#"{"code":"return 1"}"#);
         script.id = ToolCallId::new(self.id).expect("a call id");
         let context = ToolContext {
@@ -316,7 +344,10 @@ impl<'j> Session<'j> {
         let command = CommandHost {
             workspace_root: &root,
             resolver: &resolver,
-            target_os: TargetOs::Linux,
+            target_os: self
+                .commands
+                .as_ref()
+                .map_or(TargetOs::Linux, |commands| commands.target_os),
             login_shell: Some(Path::new("/bin/sh")),
         };
         let judgement = CallJudgement {
@@ -376,7 +407,6 @@ impl<'j> Session<'j> {
         let view = hooks.freeze();
         let lifecycle = LifecycleContext::new(&view, &interactive);
         let denials = RefCell::new(TurnFileMutationDenials::new());
-        let clock = FixedClock::new();
         let entropy = SequentialEntropy::new();
         let commits = FileMutationMachine {
             environment: ApplyEnvironment {
@@ -406,7 +436,7 @@ impl<'j> Session<'j> {
                 authority: None,
                 changes: Some(NestedChanges {
                     preparation: &preparation,
-                    provider: None,
+                    provider: self.authority.as_deref(),
                     lifecycle: &lifecycle,
                     turn: TurnId::new(1),
                     step: StepId::new(1),
@@ -437,7 +467,7 @@ impl<'j> Session<'j> {
     }
 }
 
-fn tool(name: &str, arguments: serde_json::Value) -> ToolRequest {
+pub(super) fn tool(name: &str, arguments: serde_json::Value) -> ToolRequest {
     ToolRequest::new(format!("tools.{name}"), arguments.to_string())
 }
 
@@ -445,7 +475,7 @@ fn write(path: &str, content: &str) -> ToolRequest {
     tool("write_file", serde_json::json!({ "path": path, "content": content }))
 }
 
-fn edit(old: &str, new: &str) -> ToolRequest {
+pub(super) fn edit(old: &str, new: &str) -> ToolRequest {
     tool(
         "edit_file",
         serde_json::json!({ "path": "a.txt", "old_string": old, "new_string": new }),
@@ -456,11 +486,11 @@ fn read() -> ToolRequest {
     tool("read_file", serde_json::json!({ "path": "a.txt" }))
 }
 
-fn one(request: ToolRequest) -> ScriptedAction {
+pub(super) fn one(request: ToolRequest) -> ScriptedAction {
     ScriptedAction::Call(request)
 }
 
-fn workspace() -> MemoryFileSystem {
+pub(super) fn workspace() -> MemoryFileSystem {
     MemoryFileSystem::new().with_file(PATH, "one\ntwo\n")
 }
 
@@ -475,6 +505,7 @@ macro_rules! file_tool_test {
         fn $name() $body
     };
 }
+pub(super) use file_tool_test;
 
 file_tool_test! {
     fn a_program_edits_a_file_after_a_person_saw_the_difference() {
@@ -764,6 +795,12 @@ file_tool_test! {
 fn interrupted(files: &MemoryFileSystem, actions: Vec<ScriptedAction>, finished: bool) -> Recorder {
     let recorder = Recorder::default();
     Session::new(files, actions).recorded_by(&recorder).run();
+    cut_short(&recorder, finished);
+    recorder
+}
+
+/// Makes of a whole record what an interruption would have left of it.
+pub(super) fn cut_short(recorder: &Recorder, finished: bool) {
     if !finished {
         let mut record = recorder.0.borrow_mut();
         let record = record.as_mut().expect("a record");
@@ -772,7 +809,6 @@ fn interrupted(files: &MemoryFileSystem, actions: Vec<ScriptedAction>, finished:
         let ordinal = change.ordinal;
         record.answers.retain(|step| step.ordinal < ordinal);
     }
-    recorder
 }
 
 file_tool_test! {
@@ -864,7 +900,7 @@ file_tool_test! {
 }
 
 /// A journal that takes no new change.
-struct FullJournal(Recorder);
+pub(super) struct FullJournal(pub(super) Recorder);
 
 #[async_trait(?Send)]
 impl ScriptReplayJournal for FullJournal {
@@ -904,10 +940,10 @@ file_tool_test! {
 }
 
 /// A journal holding what an interrupted run under `under` had changed.
-struct Interrupted {
-    under: &'static str,
-    changes: Vec<RecordedChange>,
-    started: Cell<bool>,
+pub(super) struct Interrupted {
+    pub(super) under: &'static str,
+    pub(super) changes: Vec<RecordedChange>,
+    pub(super) started: Cell<bool>,
 }
 
 #[async_trait(?Send)]
@@ -937,7 +973,7 @@ impl ScriptReplayJournal for Interrupted {
 
 /// The turn after its script `c0` was answered with `answer`, and then each of
 /// `later` ran the same script.
-fn turn_after(answer: &str, later: &[&str]) -> Vec<Message> {
+pub(super) fn turn_after(answer: &str, later: &[&str]) -> Vec<Message> {
     let mut messages = Vec::new();
     for (id, answer) in std::iter::once(("c0", answer)).chain(later.iter().map(|id| (*id, "stopped"))) {
         let mut script = call("run_script", r#"{"code":"return 1"}"#);

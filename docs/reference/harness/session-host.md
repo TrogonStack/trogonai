@@ -208,8 +208,11 @@ long as that record is, since a journal with a missing turn does not open.
 A code-mode script that starts changing a file puts events about that change in
 the journal, and the snapshots that hold them, in a further version band. Earlier
 readers refuse them with `UnsupportedVersion`, so none can rerun the script
-without knowing that it changed something. Sessions whose scripts change nothing
-are written as before, and journals from before these records load unchanged.
+without knowing that it changed something. A script that runs a command puts the
+same events in a band of their own again, and so do the snapshots that hold them:
+a reader that knows file changes but no commands refuses those too. Sessions whose
+scripts do neither are written as before, those whose scripts only change files as
+the last writer wrote them, and journals from before these records load unchanged.
 
 After restart, restore the trusted session and producer bindings, then call the
 ingress's `rescan` with current admitted time. This inspects only its bound scope

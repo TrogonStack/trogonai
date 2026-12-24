@@ -174,8 +174,22 @@ or by admitting a component or host tool itself
 (`HostToolRuntime::from_admitted_definitions`): one that only reads and runs
 unattended, or one that declares the file change it makes. Whatever a tool
 answers, it is callable only when the account under a script's result can say
-what its calls did: it is `ToolRisk::ReadOnly`, or it returns the one file
-change it makes from `Tool::declared_file_change`.
+what its calls did: it is `ToolRisk::ReadOnly`, it returns the one file change it
+makes from `Tool::declared_file_change`, or it runs commands and answers
+`Tool::script_commands`.
+
+`ScriptCommands` is how a tool runs a command for a program. `script_command`
+reads a call's arguments into the command and its timeout, or refuses a call that
+asks for a session. `running_to_the_end` returns the same tool, which then waits
+for each command to end, leaves no process running, and reports a `CommandRun` on
+`ToolObservations::command_run`. The program's answer is made from that, never
+from the text. `ShellTool` and the presentations' `BashTool` answer it. A tool
+described in a host-tool manifest or through `list-tools` cannot, whatever its
+name, so an embedder's own command tool is not one a program may call.
+
+`Command::ending_detached` and `Pipeline::ending_detached` ask a process host to
+end what a command started and let go of. A `ProcessSpawn` or `PipelineSpawn` of
+your own has to honor `Command::detached` for scripts to leave nothing running.
 
 A program's change is prepared, staged and approved with what the turn uses for
 a direct one, which a host that runs `dispatch_step_calls` gets without doing
@@ -184,7 +198,16 @@ anything. A `CallPermission` that puts file changes to a person must do so in
 prompter. A `ToolExecutor` carries `ToolExecutionRequest::approver` into its
 `ToolMachine`, as it did for MCP calls; without it no staged change can run.
 What a script committed comes back on `ToolExecutionResult::script_changes`,
-and the turn hands each change to the host's `CommittedFilePublisher`.
+and the turn hands each change to the host's `CommittedFilePublisher`. Its
+`ran_commands` says whether the script ran a command.
+
+A program's time waiting on a command does not count against its deadline. The
+agent says so before it answers (`PendingRequest::not_counting`,
+`WaitingRun::not_counting`), and a `ScriptSandbox` that enforces the deadline has
+to move it in `extend_deadline`; the default ignores it. `script-runs` has no way
+to say it, so a WebAssembly host counts all of a program's waiting. Nothing is
+lost there: a component has no process to run a command in, so its programs are
+never offered one.
 
 `tools.<name>` crosses `script-runs` and `trogonstack:trogonai-script` as an
 ordinary tool call whose name starts with `tools.`, so neither interface changed
@@ -218,11 +241,14 @@ answered, without calling the tools again. A read (`tools.<name>` or `lsp`) is
 the exception: a file may have changed since, so it is made again, and the
 record goes on answering only while the read still answers the same. The first
 request that differs from the record, and every request past it, runs live,
-unless the interrupted run had started changing files: then the rerun stops there
-and reports what had been changed. `script-runs` carries no such inputs, so a
+unless the interrupted run had started changing files or running commands: then
+the rerun stops there and reports what had been done. `script-runs` carries no such inputs, so a
 WebAssembly host chooses them itself.
 
-A host that keeps its own `ScriptReplayJournal` records a change twice.
+A host that keeps its own `ScriptReplayJournal` records a change twice. A command
+is a change here: `ScriptChange` is a file change or a command, whose text has its
+secrets masked, and `ChangeEnding::Exited` and `ChangeEnding::TimedOut` are how
+only a command ends.
 `change_starting` is called before the change can take effect, and it must return
 an error when it could not record it: the change is then refused. `change_ended`
 says how it ended and carries the program's answer, in place of `answered`. A
@@ -246,23 +272,23 @@ keys, and the server may apply them twice: a rerun whose script text changed,
 and a direct call that repeats one the script made.
 
 That rerun happens only when the interrupted script had not started changing
-files. When it had, the first call with the same script does not run: it answers
-with the files the script changed or may have changed.
+files or running commands. When it had, the first call with the same script does
+not run: it answers with the files the script changed and the commands it ran, or
+may have.
 
 A program may print with `console.log`, `console.info`, `console.debug`,
-`console.warn` and `console.error`. The sandbox component sends each line to
-its host as it is printed (`write-console` in
-`trogonstack:trogonai-script@0.3.0`), so a program stopped for its fuel or its
-deadline still reports what it printed. `script-runs` returns that text with
-the step that ends a run, in `script-finished` and `script-stopped`. The host
-and the guest each keep at most 4 KiB of it, in whole lines, ending with
-`[console output truncated]` when a program printed more. The model reads it
-under a `[console]` header after the result or the error. When the result, the
-console, the list of changed files and the line of calls together exceed the
-turn's output ceiling, the result is cut first, with a line saying how many of
-its bytes are shown, and the console after it. The list of changed files is
-never cut to make room; one too long for the ceiling by itself says how many
-changes it leaves out.
+`console.warn` and `console.error`. The sandbox component sends each line to its
+host as it is printed (`write-console` in `trogonstack:trogonai-script@0.3.0`),
+so a program stopped for its fuel or its deadline still reports what it printed.
+`script-runs` returns that text with the step that ends a run, in
+`script-finished` and `script-stopped`. The host and the guest each keep at most
+4 KiB of it, in whole lines, ending with `[console output truncated]` when a
+program printed more. The model reads it under a `[console]` header after the
+result or the error. When the result, the console, the list of changed files and
+commands and the line of calls together exceed the turn's output ceiling, the
+result is cut first, with a line saying how many of its bytes are shown, and the
+console after it. The list of changed files is never cut to make room; one too
+long for the ceiling by itself says how many changes it leaves out.
 
 ## Language servers
 

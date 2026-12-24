@@ -1,7 +1,7 @@
-//! What a program did to the workspace, and how its result says so.
+//! What a program changed and ran, and how its result says so.
 //!
 //! The model never sees a program's calls, so this account is the only place
-//! it, and the person, learn what a script changed. It is kept outside the
+//! it, and the person, learn what a script did. It is kept outside the
 //! run itself: a run that is dropped where it stands leaves an account that is
 //! still true, because a change is written into it before it can take effect.
 
@@ -12,25 +12,34 @@ use trogonai_harness_text::TerminalSafe;
 use trogonai_harness_tooling::mutation_apply::CommittedFileHandoff;
 use trogonai_harness_types::ToolName;
 
-use crate::constants::{CHANGES_HEADER, MAX_REPORTED_REASON_BYTES};
-use crate::file_change::FileChange;
+use crate::constants::{CHANGES_AND_COMMANDS_HEADER, CHANGES_HEADER, COMMANDS_HEADER, MAX_REPORTED_REASON_BYTES};
 use crate::portable_journal::{ChangeEnding, RecordedChange};
+use crate::script_change::{CommandLine, ScriptChange};
 
-/// What a program changed, for the turn to act on once the call is over.
+/// What a program did, for the turn to act on once the call is over.
 #[derive(Debug, Default)]
 pub struct ScriptChanges {
     /// Each change of content that was committed, as a direct one is handed on.
     pub committed: Vec<CommittedFileHandoff>,
-    /// Whether the workspace may differ because of the program, which also
+    /// Whether a file may differ because the program changed one, which also
     /// covers the changes no handoff exists for.
     pub may_have_changed: bool,
+    /// Whether the program ran a command. What a command did to the workspace
+    /// is not known, here or for one the model ran itself.
+    pub ran_commands: bool,
 }
 
 impl ScriptChanges {
-    /// Whether the program left the workspace as it was.
+    /// Whether the program did nothing that has to be told.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.committed.is_empty() && !self.may_have_changed
+        !self.wrote_files() && !self.ran_commands
+    }
+
+    /// Whether the program changed files, or may have.
+    #[must_use]
+    pub fn wrote_files(&self) -> bool {
+        !self.committed.is_empty() || self.may_have_changed
     }
 }
 
@@ -50,6 +59,8 @@ enum Progress {
     Running,
     /// It was started, and nothing says whether it took effect.
     Unknown,
+    /// It was refused before it could start.
+    Refused,
     /// It ended, with the tool's own words when it failed.
     Ended(ChangeEnding, Option<String>),
 }
@@ -59,10 +70,20 @@ struct Entry {
     run: Run,
     ordinal: u32,
     tool: ToolName,
-    change: FileChange,
+    change: ScriptChange,
     /// What the person said while approving it.
     said: Option<String>,
     progress: Progress,
+}
+
+impl Entry {
+    /// Whether it may have left something different behind.
+    fn may_have_taken_effect(&self) -> bool {
+        !matches!(
+            self.progress,
+            Progress::Refused | Progress::Ended(ChangeEnding::NothingChanged, _)
+        )
+    }
 }
 
 /// A change about to be made.
@@ -71,8 +92,8 @@ pub(super) struct Starting {
     pub(super) ordinal: u32,
     /// The tool that makes it.
     pub(super) tool: ToolName,
-    /// What is about to happen to which file.
-    pub(super) change: FileChange,
+    /// What is about to happen.
+    pub(super) change: ScriptChange,
     /// What the person said while approving it.
     pub(super) said: Option<String>,
 }
@@ -84,7 +105,9 @@ pub(super) struct ChangeLog {
     committed: Vec<CommittedFileHandoff>,
     touched: Vec<PathBuf>,
     /// Changes the program asked for and stopped waiting for before they began.
-    never_started: usize,
+    changes_never_started: usize,
+    /// Commands it did the same with.
+    commands_never_started: usize,
     /// The account as the program's result carries it.
     told: Option<String>,
 }
@@ -124,6 +147,21 @@ impl ChangeLog {
             .retain(|entry| entry.run == Run::Interrupted || entry.ordinal != ordinal);
     }
 
+    /// Says a command was refused, by this run or, `on_record`, by the one it
+    /// repeats. A refused file change is only a refused call: nobody has to be
+    /// told what did not happen to a file, but a command that was asked for is
+    /// worth knowing whatever came of it.
+    pub(super) fn refuse(&mut self, ordinal: u32, tool: ToolName, command: CommandLine, on_record: bool) {
+        self.entries.push(Entry {
+            run: if on_record { Run::Interrupted } else { Run::This },
+            ordinal,
+            tool,
+            change: ScriptChange::ran(command),
+            said: None,
+            progress: Progress::Refused,
+        });
+    }
+
     /// Says how the change ended, or that nobody can tell.
     pub(super) fn end(&mut self, ordinal: u32, ending: Option<ChangeEnding>, reason: Option<String>) {
         for entry in &mut self.entries {
@@ -142,21 +180,33 @@ impl ChangeLog {
         self.touched.extend(touched);
     }
 
+    /// Whether the interrupted run is known to have started a change there.
+    pub(super) fn knows(&self, ordinal: u32) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.run == Run::Interrupted && entry.ordinal == ordinal)
+    }
+
     /// Whether a change is being made now.
     pub(super) fn is_running(&self) -> bool {
         self.entries.iter().any(|entry| entry.progress == Progress::Running)
     }
 
-    /// Counts changes the program asked for that never began.
-    pub(super) fn never_started(&mut self, changes: usize) {
-        self.never_started += changes;
+    /// Counts changes and commands the program asked for that never began.
+    pub(super) fn never_started(&mut self, changes: usize, commands: usize) {
+        self.changes_never_started += changes;
+        self.commands_never_started += commands;
     }
 
-    /// Whether the workspace may differ because of the program.
+    /// Whether anything may be different because of the program.
     pub(super) fn may_have_changed(&self) -> bool {
+        self.entries.iter().any(Entry::may_have_taken_effect)
+    }
+
+    fn may_have_done(&self, command: bool) -> bool {
         self.entries
             .iter()
-            .any(|entry| !matches!(entry.progress, Progress::Ended(ChangeEnding::NothingChanged, _)))
+            .any(|entry| entry.change.is_command() == command && entry.may_have_taken_effect())
     }
 
     /// The paths this run changed.
@@ -183,12 +233,12 @@ impl ChangeLog {
             Some(told) => told,
             None => self.text(room),
         };
-        let may_have_changed = self.may_have_changed();
-        let untold = (may_have_changed && !output.contains(&told)).then_some(told);
+        let untold = (self.may_have_changed() && !output.contains(&told)).then_some(told);
         (
             ScriptChanges {
+                may_have_changed: self.may_have_done(false),
+                ran_commands: self.may_have_done(true),
                 committed: self.committed,
-                may_have_changed,
             },
             untold,
         )
@@ -196,19 +246,34 @@ impl ChangeLog {
 
     fn text(&self, room: usize) -> String {
         let mut lines: Vec<String> = self.entries.iter().filter_map(line).collect();
-        if self.never_started > 0 {
-            lines.push(format!(
-                "\n- {} change{} it asked for never started",
-                self.never_started,
-                if self.never_started == 1 { "" } else { "s" }
-            ));
+        let listed = |command: bool| {
+            self.entries
+                .iter()
+                .any(|entry| entry.change.is_command() == command && line(entry).is_some())
+        };
+        let header = match (
+            listed(false) || self.changes_never_started > 0,
+            listed(true) || self.commands_never_started > 0,
+        ) {
+            (_, false) => CHANGES_HEADER,
+            (false, true) => COMMANDS_HEADER,
+            (true, true) => CHANGES_AND_COMMANDS_HEADER,
+        };
+        for (count, what) in [
+            (self.changes_never_started, "change"),
+            (self.commands_never_started, "command"),
+        ] {
+            if count > 0 {
+                let plural = if count == 1 { "" } else { "s" };
+                lines.push(format!("\n- {count} {what}{plural} it asked for never started"));
+            }
         }
         if lines.is_empty() {
             return String::new();
         }
         let more = |left: usize| format!("\n- and {left} more, too many to list here");
         let reserve = more(lines.len()).len();
-        let mut text = CHANGES_HEADER.to_owned();
+        let mut text = header.to_owned();
         for (index, line) in lines.iter().enumerate() {
             let left = lines.len() - index;
             // The last line needs no room kept for the count that would follow it.
@@ -225,11 +290,11 @@ impl ChangeLog {
 
 /// One change as a line of the account, or nothing for one that did nothing.
 fn line(entry: &Entry) -> Option<String> {
-    let (ending, reason) = match &entry.progress {
-        Progress::Ended(ending, reason) => (Some(*ending), reason.as_deref()),
-        Progress::Running | Progress::Unknown => (None, None),
+    let mut text = match &entry.progress {
+        Progress::Refused => format!("\n- {}: refused", entry.change.subject()),
+        Progress::Ended(ending, reason) => change_line(&entry.tool, &entry.change, Some(*ending), reason.as_deref())?,
+        Progress::Running | Progress::Unknown => change_line(&entry.tool, &entry.change, None, None)?,
     };
-    let mut text = change_line(&entry.tool, &entry.change, ending, reason)?;
     if entry.run == Run::Interrupted {
         text.push_str(" (by the run that was interrupted)");
     }
@@ -243,14 +308,21 @@ fn line(entry: &Entry) -> Option<String> {
 /// it did nothing. `ending` is absent for one nobody can say the ending of.
 pub(crate) fn change_line(
     tool: &ToolName,
-    change: &FileChange,
+    change: &ScriptChange,
     ending: Option<ChangeEnding>,
     reason: Option<&str>,
 ) -> Option<String> {
+    let change = match change {
+        ScriptChange::File(change) => change,
+        ScriptChange::Command(_) => return Some(command_line(change, ending, reason)),
+    };
     let mut text = match ending {
         Some(ChangeEnding::NothingChanged) => return None,
         Some(ChangeEnding::Made) => format!("\n- {change}"),
-        Some(ChangeEnding::Failed) => format!("\n- {tool} failed on {}", change.subject()),
+        // Only a command ends in the last two ways.
+        Some(ChangeEnding::Failed | ChangeEnding::Exited(_) | ChangeEnding::TimedOut) => {
+            format!("\n- {tool} failed on {}", change.subject())
+        }
         None => format!(
             "\n- {tool} on {} was stopped partway: it may have taken effect, so check before changing it again",
             change.subject()
@@ -260,6 +332,26 @@ pub(crate) fn change_line(
         let _ = write!(text, ": {}", one_line(reason));
     }
     Some(text)
+}
+
+/// What became of one command, as a line of a list. Unlike a change that made
+/// nothing different, one that never started is listed too.
+fn command_line(command: &ScriptChange, ending: Option<ChangeEnding>, reason: Option<&str>) -> String {
+    let command = command.subject();
+    let told = |what: &str| match reason {
+        Some(reason) => format!("\n- {command}: {what}: {}", one_line(reason)),
+        None => format!("\n- {command}: {what}"),
+    };
+    match ending {
+        Some(ChangeEnding::Exited(code)) => format!("\n- {command}: exit code {code}"),
+        // Its reason is what the program was told, which repeats this.
+        Some(ChangeEnding::TimedOut) => format!("\n- {command}: timed out, and may have taken effect"),
+        Some(ChangeEnding::NothingChanged) => told("never started"),
+        Some(ChangeEnding::Made | ChangeEnding::Failed) => told("ended without a status, and may have taken effect"),
+        None => {
+            format!("\n- {command} was stopped partway: it may have taken effect, so check before running it again")
+        }
+    }
 }
 
 fn one_line(text: &str) -> String {

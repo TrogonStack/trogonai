@@ -158,6 +158,10 @@ pub struct ToolObservations {
     /// to travel here because dispatch hands on only what a call reported.
     #[serde(default)]
     pub command_result_json: Option<String>,
+    /// What became of the command this call ran for a code-mode program, for a
+    /// tool that [ran it to its end](ScriptCommands::running_to_the_end).
+    #[serde(default)]
+    pub command_run: Option<crate::CommandRun>,
     /// Every request this call sent out to the network, failed ones included.
     #[serde(default)]
     pub network_calls: Vec<trogonai_harness_types::web::ToolNetworkCall>,
@@ -496,6 +500,28 @@ impl PartialEq for RetainedMutation {
 }
 impl Eq for RetainedMutation {}
 
+/// A tool whose calls run commands, for a program that calls it.
+///
+/// What lets a program run commands is that a tool answers
+/// [`Tool::script_commands`], never its name. A tool an embedder supplies has
+/// no way to answer it, because what such a tool does with a command, and what
+/// it leaves running, nobody here can say.
+pub trait ScriptCommands {
+    /// The command `arguments`, which passed [`Tool::validate`], ask for.
+    ///
+    /// # Errors
+    ///
+    /// Why a program cannot make this call, and what it can do instead: one
+    /// that asks for a session, a terminal or a background process asks for
+    /// something the program could not end.
+    fn script_command(&self, arguments: &serde_json::Value) -> Result<crate::ScriptCommand, String>;
+
+    /// The same tool, running each command to its end and leaving nothing of
+    /// it running, and reporting it as a [`crate::CommandRun`] on
+    /// [`ToolObservations::command_run`].
+    fn running_to_the_end(&self) -> std::sync::Arc<dyn Tool>;
+}
+
 /// One callable tool.
 ///
 /// Object-safe on purpose: the registry stores `Arc<dyn Tool>`, which is what
@@ -592,12 +618,19 @@ pub trait Tool {
     /// itself. Nobody is opted in by default: the tool, or the application that
     /// admitted it, says so.
     ///
-    /// The report can state two kinds of effect: none, for a tool that is
-    /// [`ToolRisk::ReadOnly`], and the file change a tool declares through
-    /// [`Tool::declared_file_change`]. The runtime refuses any other tool,
+    /// The report can state three kinds of effect: none, for a tool that is
+    /// [`ToolRisk::ReadOnly`], the file change a tool declares through
+    /// [`Tool::declared_file_change`], and the command a tool runs through
+    /// [`Tool::script_commands`]. The runtime refuses any other tool,
     /// whatever it says here.
     fn script_callable(&self) -> bool {
         false
+    }
+
+    /// How this tool runs a command for a code-mode program, when its calls run
+    /// commands and a program may ask for them.
+    fn script_commands(&self) -> Option<&dyn ScriptCommands> {
+        None
     }
 
     /// Whether this tool should be advertised to the model at all, given the

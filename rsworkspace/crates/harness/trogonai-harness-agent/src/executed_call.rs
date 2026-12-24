@@ -307,7 +307,7 @@ pub async fn settle_executed_call(
 }
 
 /// Writes down a code-mode program the turn was stopped during, when it had
-/// already changed something.
+/// already changed something or run a command.
 ///
 /// Any other stopped call is left to the turn's ending, which says only that it
 /// may have executed. Here it is known what did, so the program's own account
@@ -331,7 +331,7 @@ pub(crate) async fn settle_stopped_script(
         ToolResultAccounting {
             counts_as_error: true,
             records_completion: true,
-            marks_write: true,
+            marks_write: execution.script_changes.wrote_files(),
             status: Some(trogonai_harness_types::PersistedToolStatus::Failure),
             ..ToolResultAccounting::default()
         },

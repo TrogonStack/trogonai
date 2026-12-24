@@ -33,6 +33,7 @@ pub mod response_language;
 pub mod review;
 mod rule_decision;
 pub mod schema;
+mod script_command;
 pub mod session;
 pub mod tool;
 mod tool_spec;
@@ -106,11 +107,14 @@ pub use schema::{
     DESCRIPTION_MAX_BYTES, Fields, JsonType, Nullability, ObjectSchema, Property, PropertyValue, TRUNCATION_MARKER,
     capped_description, capped_schema_descriptions, is_single_required_object_union_field,
 };
+pub use script_command::{
+    CommandEnding, CommandRun, DEFAULT_SCRIPT_COMMAND_TIMEOUT, MAX_SCRIPT_COMMAND_TIMEOUT, ScriptCommand,
+};
 pub use session::{SessionRecord, SessionStore, SessionStoreError};
 pub use tool::{
     AdmittedToolInvocation, ApprovalPolicy, CommandCompatibility, FileMutationTool, FileRead, ModelContentKind,
-    ObservedEntry, PermissionTarget, RetainedContents, RetainedFileMutation, RetainedMutation, SelectedDynamicTool,
-    TargetEntries, TargetEntryKind, Tool, ToolContext, ToolDeadline, ToolError, ToolObservations, ToolOutcome,
-    ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, TurnEnding,
+    ObservedEntry, PermissionTarget, RetainedContents, RetainedFileMutation, RetainedMutation, ScriptCommands,
+    SelectedDynamicTool, TargetEntries, TargetEntryKind, Tool, ToolContext, ToolDeadline, ToolError, ToolObservations,
+    ToolOutcome, ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, TurnEnding,
 };
 pub use trogonai_harness_types::ReadCoverage;

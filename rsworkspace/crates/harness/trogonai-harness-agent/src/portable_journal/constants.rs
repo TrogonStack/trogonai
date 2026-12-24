@@ -36,10 +36,20 @@ pub(crate) const SCRIPT_CHANGE_OFFSET: u64 = 24;
 
 pub(crate) const SCRIPT_CHANGE_REFERENCE_OFFSET: u64 = 30;
 
+/// Records of the commands a code-mode program ran are encoded apart from those
+/// of its file changes, for the same reason: a reader that knows only files
+/// must not take a record holding a command for a corrupt one. A program that
+/// ran no command is still written in the bands above, which every reader that
+/// knows changes can load.
+pub(crate) const SCRIPT_COMMAND_OFFSET: u64 = 36;
+
+pub(crate) const SCRIPT_COMMAND_REFERENCE_OFFSET: u64 = 42;
+
 /// The inline and by-reference offsets of each current-writer form.
-pub(crate) const FORMS: [(u64, u64); 2] = [
+pub(crate) const FORMS: [(u64, u64); 3] = [
     (WRITER_EPOCH_OFFSET, REFERENCE_OFFSET),
     (SCRIPT_CHANGE_OFFSET, SCRIPT_CHANGE_REFERENCE_OFFSET),
+    (SCRIPT_COMMAND_OFFSET, SCRIPT_COMMAND_REFERENCE_OFFSET),
 ];
 
 // Each band is one semantic range wide and the bands are written down, not
@@ -52,6 +62,10 @@ const _: () = assert!(REFERENCE_OFFSET == WRITER_EPOCH_OFFSET + PROJECTION_COMBI
 const _: () = assert!(SCRIPT_CHANGE_OFFSET == REFERENCE_OFFSET + PROJECTION_COMBINED_VERSION);
 
 const _: () = assert!(SCRIPT_CHANGE_REFERENCE_OFFSET == SCRIPT_CHANGE_OFFSET + PROJECTION_COMBINED_VERSION);
+
+const _: () = assert!(SCRIPT_COMMAND_OFFSET == SCRIPT_CHANGE_REFERENCE_OFFSET + PROJECTION_COMBINED_VERSION);
+
+const _: () = assert!(SCRIPT_COMMAND_REFERENCE_OFFSET == SCRIPT_COMMAND_OFFSET + PROJECTION_COMBINED_VERSION);
 
 /// The most answers one run keeps, and the most changes. Above the program's call and lookup
 /// budgets together, so a run within its budgets is always fully recorded.

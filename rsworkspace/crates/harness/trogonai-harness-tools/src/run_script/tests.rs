@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use trogonai_harness_contracts::FileChangeKind;
 use trogonai_harness_contracts::schema::capped_description;
+use trogonai_harness_contracts::{FileChangeKind, ScriptCommand, ScriptCommands};
 
 use super::*;
 
@@ -11,6 +11,7 @@ struct Described {
     opted_in: bool,
     advertised: bool,
     changes: Option<FileChangeKind>,
+    runs_commands: bool,
 }
 
 impl Described {
@@ -27,7 +28,15 @@ impl Described {
             opted_in: true,
             advertised: true,
             changes: None,
+            runs_commands: false,
         }
+    }
+
+    fn commanding(name: &str) -> Self {
+        let mut tool = Self::reading(name);
+        tool.spec.risk = ToolRisk::Reversible;
+        tool.runs_commands = true;
+        tool
     }
 
     fn editing(name: &str) -> Self {
@@ -37,10 +46,13 @@ impl Described {
         tool
     }
 
-    /// The tool a session offers as `name`, which edits when its name says so.
+    /// The tool a session offers as `name`, which edits or runs commands when
+    /// its name says so.
     fn named(name: &str) -> Self {
         if EDIT_TOOLS.contains(&name) {
             Self::editing(name)
+        } else if COMMAND_TOOLS.contains(&name) {
+            Self::commanding(name)
         } else {
             Self::reading(name)
         }
@@ -65,8 +77,22 @@ impl Tool for Described {
         self.changes
     }
 
+    fn script_commands(&self) -> Option<&dyn ScriptCommands> {
+        self.runs_commands.then_some(self)
+    }
+
     async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         Ok(ToolOutcome::text(""))
+    }
+}
+
+impl ScriptCommands for Described {
+    fn script_command(&self, _arguments: &serde_json::Value) -> Result<ScriptCommand, String> {
+        ScriptCommand::new("true", None)
+    }
+
+    fn running_to_the_end(&self) -> Arc<dyn Tool> {
+        Arc::new(Self::commanding(self.spec.name.as_str()))
     }
 }
 
@@ -96,6 +122,8 @@ const EDIT_TOOLS: [&str; 6] = [
     "copy_file",
 ];
 
+const COMMAND_TOOLS: [&str; 2] = ["shell", "bash"];
+
 /// One session per combination of what a program can reach, with its tool.
 fn every_form() -> Vec<(ScriptReach, RunScriptTool)> {
     let mut forms = Vec::new();
@@ -103,19 +131,22 @@ fn every_form() -> Vec<(ScriptReach, RunScriptTool)> {
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     let edits = [&FILE_TOOLS[..], &EDIT_TOOLS[..]].concat();
     let many_edits = [&many[..], &EDIT_TOOLS[..]].concat();
-    for files in [&[][..], &FILE_TOOLS[..], &edits[..], &many_edits[..], &many[..]] {
-        for lsp in [false, true] {
-            for mcp in [false, true] {
-                let mut names = files.to_vec();
-                names.extend(lsp.then_some("lsp"));
-                let reach = reach(&names, mcp);
-                if let Some(tool) = RunScriptTool::reaching(&reach) {
-                    forms.push((reach, tool));
+    for commands in [None, Some("shell"), Some("bash")] {
+        for files in [&[][..], &FILE_TOOLS[..], &edits[..], &many_edits[..], &many[..]] {
+            for lsp in [false, true] {
+                for mcp in [false, true] {
+                    let mut names = files.to_vec();
+                    names.extend(lsp.then_some("lsp"));
+                    names.extend(commands);
+                    let reach = reach(&names, mcp);
+                    if let Some(tool) = RunScriptTool::reaching(&reach) {
+                        forms.push((reach, tool));
+                    }
                 }
             }
         }
     }
-    assert_eq!(forms.len(), 19, "every combination but the empty one is offered");
+    assert_eq!(forms.len(), 59, "every combination but the empty one is offered");
     forms
 }
 
@@ -171,7 +202,7 @@ fn a_model_is_told_a_script_can_change_files_only_where_one_can() {
         );
         assert_eq!(
             said.contains("Read-only built-ins"),
-            !edits && !reach.tools.is_empty(),
+            !edits && !reach.tools.is_empty() && reach.commands.is_none(),
             "{reach:?}: {said}"
         );
     }
@@ -185,6 +216,35 @@ fn a_model_is_told_a_script_can_change_files_only_where_one_can() {
         tool.spec.description
     );
     assert!(!code_description(&tool).contains("edit_file"));
+}
+
+#[test]
+fn a_model_is_told_how_to_run_a_command_only_where_a_script_can() {
+    for (reach, tool) in every_form() {
+        let commands = reach
+            .tools
+            .iter()
+            .map(ToolName::as_str)
+            .find(|name| COMMAND_TOOLS.contains(name));
+        let code = code_description(&tool);
+        assert_eq!(
+            tool.spec.description.contains("One runs shell commands"),
+            commands.is_some(),
+            "{reach:?}"
+        );
+        assert_eq!(
+            code.contains("exitCode, output, truncated"),
+            commands.is_some(),
+            "{reach:?}"
+        );
+        if let Some(name) = commands {
+            assert!(
+                code.contains(&format!("`await tools.{name}({{ command }})` waits")),
+                "{code}"
+            );
+            assert!(code.contains("one at a time, in the order asked"), "{code}");
+        }
+    }
 }
 
 #[test]
@@ -216,13 +276,14 @@ fn the_built_ins_are_named_where_the_program_is_written() {
 #[test]
 fn names_that_do_not_fit_are_left_out_whole() {
     let (reach, tool) = every_form().pop().expect("the largest form");
-    assert_eq!(reach.tools.len(), 80);
+    assert_eq!(reach.tools.len(), 81);
     assert!(!code_description(&tool).contains("workspace_reader_"));
     assert!(code_description(&tool).contains("a wrong name throws with the ones there are"));
 }
 
 #[test]
 fn the_lookups_and_every_lsp_call_are_listed_where_the_program_is_written() {
+    let shorter = RunScriptTool::reaching(&reach(&["lsp", "shell"], true)).expect("something to call");
     let tool = RunScriptTool::reaching(&reach(&["lsp"], true)).expect("something to call");
     for call in [
         "mcp.servers()",
@@ -236,6 +297,10 @@ fn the_lookups_and_every_lsp_call_are_listed_where_the_program_is_written() {
         "lsp.workspaceSymbols(query)",
     ] {
         assert!(code_description(&tool).contains(call), "missing {call}");
+        assert!(
+            code_description(&shorter).contains(call),
+            "missing {call} beside a shell"
+        );
     }
 }
 
@@ -254,12 +319,13 @@ fn a_tool_is_reached_only_when_it_opted_in_its_effects_can_be_told_and_it_is_off
         Described::reading("denied_by_a_rule"),
         Described::reading("read_file"),
         Described::editing("edit_file"),
+        Described::commanding("shell"),
     ]);
 
     let reach = ScriptReach::of(&registry, |spec| spec.name.as_str() != "denied_by_a_rule", false);
 
     let names: Vec<&str> = reach.tools.iter().map(ToolName::as_str).collect();
-    assert_eq!(names, ["edit_file", "read_file"]);
+    assert_eq!(names, ["edit_file", "read_file", "shell"]);
 }
 
 #[test]

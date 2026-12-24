@@ -2684,8 +2684,20 @@ fn change_started(call: &trogonai_harness_types::ToolCall, ordinal: u32) -> Jour
         tool: trogonai_harness_types::ToolName::new("edit_file").unwrap(),
         change: trogonai_harness_agent::file_change::FileChange::Edited {
             path: trogonai_harness_agent::file_change::ChangedPath::new(format!("{ordinal}.txt")),
-        },
+        }
+        .into(),
     })
+}
+
+fn command_started(call: &trogonai_harness_types::ToolCall, ordinal: u32) -> JournalEvent {
+    let JournalEvent::ScriptChangeStarted(mut start) = change_started(call, ordinal) else {
+        unreachable!("a change was asked for");
+    };
+    start.tool = trogonai_harness_types::ToolName::new("shell").unwrap();
+    start.change = trogonai_harness_agent::script_change::ScriptChange::ran(
+        trogonai_harness_agent::script_change::CommandLine::of("make"),
+    );
+    JournalEvent::ScriptChangeStarted(start)
 }
 
 fn change_ended(call: &trogonai_harness_types::ToolCall, ordinal: u32, ending: ChangeEnding) -> JournalEvent {
@@ -2939,6 +2951,45 @@ fn a_journal_from_before_changes_were_recorded_still_loads_and_goes_on() {
                 .unwrap()
                 .has_changes()
         );
+    });
+}
+
+/// The events were written by the last writer that knew no commands.
+#[test]
+fn a_journal_of_file_changes_from_before_commands_still_loads_and_may_go_on_to_run_one() {
+    let events: Vec<Value> =
+        serde_json::from_slice(include_bytes!("fixtures/portable_journal/scripts/events-v30.json")).unwrap();
+    block_on(async {
+        let call = script_call();
+        let store = Arc::new(MemoryJournalStore::default());
+        let mut cursor = raw(&store).await.cursor;
+        for event in events {
+            let bytes = serde_json::to_vec(&event).unwrap();
+            cursor = store.append(&id(), cursor, &bytes).await.unwrap();
+        }
+        let mut journal = Journal::open(store.clone(), id()).await.unwrap();
+        let endings = |journal: &Journal| -> Vec<Option<ChangeEnding>> {
+            let open = journal.state().open_turn().unwrap();
+            let record = open.script(&call.id).unwrap();
+            record.changes.iter().map(|change| change.ending).collect()
+        };
+        let before = [Some(ChangeEnding::Made), Some(ChangeEnding::Failed), None];
+        assert_eq!(endings(&journal), before);
+
+        journal.append(command_started(&call, 4)).await.unwrap();
+        journal
+            .append(change_ended(&call, 4, ChangeEnding::Exited(2)))
+            .await
+            .unwrap();
+        journal.append(command_started(&call, 5)).await.unwrap();
+        let after = [&before[..], &[Some(ChangeEnding::Exited(2)), None]].concat();
+        for reopened in [false, true] {
+            if reopened {
+                journal.snapshot().await.unwrap();
+            }
+            let again = Journal::open(store.clone(), id()).await.unwrap();
+            assert_eq!(endings(&again), after);
+        }
     });
 }
 

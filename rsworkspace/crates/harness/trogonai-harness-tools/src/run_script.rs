@@ -24,8 +24,9 @@ use trogonai_harness_types::ToolName;
 mod constants;
 pub use constants::MAX_PROGRAM_BYTES;
 use constants::{
-    CODE_LEAD, CODE_LSP, CODE_MCP, CODE_TAIL, CODE_TOOLS, CODE_TOOLS_UNNAMED, LEAD, LISTED, LSP, ONLY_MCP,
-    REACHES_CHANGES, REACHES_LSP, REACHES_MCP, REACHES_TOOLS, TAIL, UNAVAILABLE,
+    CODE_COMMANDS, CODE_LEAD, CODE_LSP, CODE_LSP_SHORT, CODE_MCP, CODE_MCP_SHORT, CODE_TAIL, CODE_TOOLS,
+    CODE_TOOLS_UNNAMED, LEAD, LISTED, LSP, ONLY_MCP, REACHES_BUILT_INS, REACHES_CHANGES, REACHES_CHANGES_TOO,
+    REACHES_COMMANDS, REACHES_LSP, REACHES_MCP, REACHES_MCP_SHORT, REACHES_TOOLS, TAIL, UNAVAILABLE,
 };
 pub use trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME;
 
@@ -33,13 +34,15 @@ pub use trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME;
 /// the account under a program's result can say what its calls did.
 ///
 /// That account is all anybody is told of a program's calls, so the last part is
-/// checked beside the opt-in: a tool passes when it changes nothing, or when it
-/// declares the one file change it makes.
+/// checked beside the opt-in: a tool passes when it changes nothing, when it
+/// declares the one file change it makes, or when it runs commands to their end.
 #[must_use]
 pub fn script_callable(tool: &dyn Tool) -> bool {
     tool.script_callable()
         && tool.is_advertised()
-        && (tool.spec().risk == ToolRisk::ReadOnly || tool.declared_file_change().is_some())
+        && (tool.spec().risk == ToolRisk::ReadOnly
+            || tool.declared_file_change().is_some()
+            || tool.script_commands().is_some())
 }
 
 /// What a program can reach in the session the tool is offered in.
@@ -54,11 +57,16 @@ pub struct ScriptReach {
     tools: Vec<ToolName>,
     /// Whether one of `tools` changes files.
     changes_files: bool,
+    /// Which of `tools` runs commands, when one does.
+    commands: Option<ToolName>,
 }
 
 impl ScriptReach {
     /// What a program can call among the tools of `registry` that `offers`
     /// admits, and whether the session has an MCP server to call.
+    ///
+    /// `offers` answers for the session, so it has to leave out a tool the
+    /// session's host cannot run.
     #[must_use]
     pub fn of(registry: &Registry, offers: impl Fn(&ToolSpec) -> bool, mcp: bool) -> Self {
         let mut reach = Self { mcp, ..Self::default() };
@@ -71,6 +79,9 @@ impl ScriptReach {
                 reach.language_services = true;
             } else {
                 reach.changes_files |= tool.declared_file_change().is_some();
+                if tool.script_commands().is_some() {
+                    reach.commands.get_or_insert_with(|| spec.name.clone());
+                }
                 reach.tools.push(spec.name.clone());
             }
         }
@@ -86,11 +97,18 @@ impl ScriptReach {
     /// What the model is told the tool is for.
     fn description(&self) -> String {
         let built_ins = self.language_services || !self.tools.is_empty();
+        let commands = self.commands.is_some();
         [
             (true, LEAD),
-            (self.mcp, REACHES_MCP),
-            (!self.tools.is_empty() && !self.changes_files, REACHES_TOOLS),
-            (self.changes_files, REACHES_CHANGES),
+            (self.mcp, if commands { REACHES_MCP_SHORT } else { REACHES_MCP }),
+            (
+                !commands && !self.tools.is_empty() && !self.changes_files,
+                REACHES_TOOLS,
+            ),
+            (!commands && self.changes_files, REACHES_CHANGES),
+            (commands, REACHES_BUILT_INS),
+            (commands && self.changes_files, REACHES_CHANGES_TOO),
+            (commands, REACHES_COMMANDS),
             (self.language_services, REACHES_LSP),
             (true, if built_ins { LISTED } else { ONLY_MCP }),
             (true, TAIL),
@@ -104,20 +122,34 @@ impl ScriptReach {
     fn code_description(&self) -> String {
         let mut text = String::from(CODE_LEAD);
         if self.mcp {
-            text.push_str(CODE_MCP);
+            text.push_str(if self.commands.is_some() {
+                CODE_MCP_SHORT
+            } else {
+                CODE_MCP
+            });
         }
         if self.language_services {
-            text.push_str(CODE_LSP);
+            text.push_str(if self.commands.is_some() {
+                CODE_LSP_SHORT
+            } else {
+                CODE_LSP
+            });
         }
+        let commands = self
+            .commands
+            .as_ref()
+            .map(|name| format!(" `await tools.{name}({{ command }})`{CODE_COMMANDS}"))
+            .unwrap_or_default();
         if !self.tools.is_empty() {
             text.push_str(CODE_TOOLS);
             let names: Vec<&str> = self.tools.iter().map(ToolName::as_str).collect();
             let named = format!(": {}.", names.join(", "));
             // A list cut short reads as the whole one, so a session with too
             // many names to fit is told how to ask for them instead.
-            let fits = text.len() + named.len() + CODE_TAIL.len() <= DESCRIPTION_MAX_BYTES;
+            let fits = text.len() + named.len() + commands.len() + CODE_TAIL.len() <= DESCRIPTION_MAX_BYTES;
             text.push_str(if fits { &named } else { CODE_TOOLS_UNNAMED });
         }
+        text.push_str(&commands);
         text.push_str(CODE_TAIL);
         text
     }

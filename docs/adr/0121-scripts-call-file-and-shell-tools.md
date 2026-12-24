@@ -139,11 +139,15 @@ rules. A program uses the tools, which already have a gate.
 - `Tool::script_callable` no longer requires `ToolRisk::ReadOnly`. A tool that
   opts in must be one whose effects Decision 4 can report.
 - The script journal records when a change starts, which is a format change under
-  the session's documented codecs. Journals written before it still load.
-- The decision lands in steps: read-only file tools first, then file changes,
-  then the shell. Until file changes land, no script can hold a change as
-  Decision 5 defines it, so a stale read always continues live and the two stop
-  rules have nothing to apply to.
+  the session's documented codecs, and a command is recorded as one. Journals
+  written before either still load.
+- The decision landed in steps: read-only file tools first, then file changes,
+  then the shell.
+- A script waits for each command to end, so a command nobody gave a timeout gets
+  one, and nothing a command starts may outlive it. A direct call keeps the
+  freedom to leave a command running.
+- Commands run one at a time, in the order the program asked, because each is a
+  change. `Promise.all` over commands saves no time.
 - A rerun of a script that read a file and then edited it stops, because the
   script's own edit makes the read stale. The report tells the model what was
   done, and it continues with a new script.

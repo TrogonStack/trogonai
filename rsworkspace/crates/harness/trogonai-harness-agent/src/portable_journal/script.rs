@@ -6,15 +6,15 @@
 //! it received them, instead of calling the tools again. The first request
 //! that differs from the record, or the first one past it, runs live.
 //!
-//! A change to a file is recorded twice: that it is starting, before it can
-//! take effect, and how it ended. A change with only the first may have taken
+//! A change to a file, and a command, is recorded twice: that it is starting,
+//! before it can take effect, and how it ended. A change with only the first may have taken
 //! effect, and nothing but the workspace can say whether it did.
 
 use serde::{Deserialize, Serialize};
 use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::{ToolCallId, ToolName};
 
-use crate::file_change::FileChange;
+use crate::script_change::ScriptChange;
 
 pub use crate::portable_journal::constants::MAX_SCRIPT_ANSWERS;
 
@@ -56,7 +56,7 @@ pub enum RecordedAnswer {
     Refused(String),
 }
 
-/// A change to a file a program asked for is about to be made.
+/// A change a program asked for is about to be made, or a command to be run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptChangeStart {
@@ -69,8 +69,8 @@ pub struct ScriptChangeStart {
     pub request: ContentHash,
     /// The tool that makes the change.
     pub tool: ToolName,
-    /// What is about to happen to which file.
-    pub change: FileChange,
+    /// What is about to happen to which file, or which command is about to run.
+    pub change: ScriptChange,
 }
 
 /// How a started change ended, for one whose ending is known.
@@ -84,6 +84,21 @@ pub enum ChangeEnding {
     NothingChanged,
     /// The tool reported a failure. What it left behind is in its own words.
     Failed,
+    /// The command ran and ended with this status.
+    Exited(i64),
+    /// The command outlasted its time and was ended partway.
+    TimedOut,
+}
+
+impl ChangeEnding {
+    /// Whether only a command ends this way, which readers from before
+    /// commands were recorded do not know.
+    pub(super) const fn is_a_commands(self) -> bool {
+        match self {
+            Self::Made | Self::NothingChanged | Self::Failed => false,
+            Self::Exited(_) | Self::TimedOut => true,
+        }
+    }
 }
 
 /// A started change ended, and this is what the program was told.
@@ -123,8 +138,8 @@ pub struct RecordedChange {
     pub request: ContentHash,
     /// The tool that made the change.
     pub tool: ToolName,
-    /// What happened, or was about to happen, to which file.
-    pub change: FileChange,
+    /// What happened, or was about to happen, to which file, or the command.
+    pub change: ScriptChange,
     /// How it ended. Absent for one that may or may not have taken effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending: Option<ChangeEnding>,
@@ -276,6 +291,11 @@ impl ScriptRecord {
     #[must_use]
     pub fn has_changes(&self) -> bool {
         self.changes.iter().any(RecordedChange::may_have_taken_effect)
+    }
+
+    /// Whether one of its changes is a command.
+    pub(super) fn has_commands(&self) -> bool {
+        self.changes.iter().any(|change| change.change.is_command())
     }
 
     /// The events that rebuild this record, in order.

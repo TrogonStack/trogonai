@@ -384,7 +384,7 @@ fn a_manifest_naming_a_blob_that_was_never_stored_fails_the_open() {
 #[test]
 fn a_manifest_from_a_newer_writer_is_refused_as_unsupported() {
     // Beyond every version band this reader knows.
-    let newer = manifest_edit(|manifest| manifest["v"] = Value::from(37));
+    let newer = manifest_edit(|manifest| manifest["v"] = Value::from(49));
     assert!(matches!(
         open_tampered(newer, |blob| blob),
         Err(JournalError::UnsupportedVersion)

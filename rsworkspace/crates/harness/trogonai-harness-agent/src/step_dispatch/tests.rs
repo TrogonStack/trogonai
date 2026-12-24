@@ -1520,6 +1520,7 @@ impl ToolExecutor for ChangesTwoFiles<'_> {
                 .map(crate::tool_batch::tests::committed_at)
                 .into(),
             may_have_changed: true,
+            ran_commands: false,
         };
         if let Some(stop) = self.stop {
             stop.cancel();
@@ -1587,4 +1588,51 @@ fn what_a_program_changed_is_published_and_kept_whether_or_not_the_turn_is_stopp
         };
         assert_eq!(ended(&sink), vec![("script".to_owned(), ending)]);
     }
+}
+
+/// A program that ran a command and changed no file, stopped after it.
+struct RanACommand<'a>(&'a CancelToken);
+
+#[async_trait(?Send)]
+impl ToolExecutor for RanACommand<'_> {
+    async fn execute(&self, _request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
+        self.0.cancel();
+        let mut result = ToolExecutionResult::failure("[commands this script ran]\n- `make`: exit code 0");
+        result.script_changes.ran_commands = true;
+        Ok(result)
+    }
+
+    fn format_error(&self, _tool_name: &ToolName, error: &ToolRunError) -> String {
+        error.label().to_owned()
+    }
+}
+
+#[test]
+fn a_program_stopped_after_a_command_keeps_the_account_of_it() {
+    let (sink, heard, shown) = (Rows::default(), Heard::default(), Surfaces::default());
+    let cancel = CancelToken::new();
+    let published = Published::default();
+    let (dispatched, _, messages) = dispatch_publishing(
+        &published,
+        None,
+        &Watched {
+            rows: &sink,
+            heard: &heard,
+            shown: &shown,
+            cancel: &cancel,
+        },
+        &Allows::default(),
+        &RanACommand(&cancel),
+        PermissionMode::Ask,
+        &[call("script", "run_script")],
+        StepAdvertisedDynamic::none(),
+    )
+    .expect("a step");
+    assert!(matches!(dispatched, StepDispatch::Stopped(None)), "{dispatched:?}");
+    let kept = messages.iter().any(|message| {
+        matches!(message, Message::ToolResult { tool_call_id, content, .. }
+            if tool_call_id.as_str() == "script" && content.contains("- `make`: exit code 0"))
+    });
+    assert!(kept, "{messages:?}");
+    assert_eq!(ended(&sink), vec![("script".to_owned(), ToolOutcomeKind::Failed)]);
 }

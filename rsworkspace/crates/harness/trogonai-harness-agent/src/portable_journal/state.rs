@@ -86,13 +86,17 @@ impl OpenTurn {
             .find(|record| record.start.call == *call)
     }
 
-    /// Whether anything recorded here is about a change a program started,
-    /// which readers from before such records cannot load.
-    pub(super) fn records_script_changes(&self) -> bool {
-        self.scripts
-            .iter()
-            .chain(&self.interrupted_scripts)
-            .any(|record| !record.changes.is_empty())
+    /// What is recorded here about the changes a program started, which readers
+    /// from before such records cannot load.
+    pub(super) fn script_changes(&self) -> Option<super::codec::ScriptChangeForm> {
+        let records = || self.scripts.iter().chain(&self.interrupted_scripts);
+        if records().any(super::ScriptRecord::has_commands) {
+            Some(super::codec::ScriptChangeForm::Commands)
+        } else if records().any(|record| !record.changes.is_empty()) {
+            Some(super::codec::ScriptChangeForm::Files)
+        } else {
+            None
+        }
     }
 
     /// Every known run whose call `checkpoint` answers as interrupted.

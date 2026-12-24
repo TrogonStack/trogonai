@@ -64,6 +64,40 @@ const after = await tools.read_file({ path: "a.txt" });
 return { before: before.includes("KEEP alpha"), after: after.includes("KEPT alpha"), refused };
 "#;
 
+/// Edits a file, checks it with a command, and mends it when the check fails.
+/// The last command leaves a process that means to outlive it.
+const CHECKING_PROGRAM: &str = r#"
+const check = () => tools.shell({ command: "grep -c KEPT a.txt b.txt" });
+await tools.edit_file({ path: "a.txt", old_string: "KEEP alpha", new_string: "LOST alpha" });
+const first = await check();
+let mended = false;
+if (first.exitCode !== 0) {
+  await tools.edit_file({ path: "a.txt", old_string: "LOST alpha", new_string: "KEPT alpha" });
+  mended = true;
+}
+const [second, left] = await Promise.all([
+  check(),
+  tools.shell({ command: "python3 daemon.py" }),
+]);
+return { first: first.exitCode, mended, second: second.exitCode, output: second.output, truncated: second.truncated, left: left.exitCode };
+"#;
+
+/// Leaves its command's session, and ends only once what it left is up.
+const DAEMON: &str = r#"
+import os, time
+if os.fork():
+    while not os.path.exists("daemon.pid"):
+        time.sleep(0.01)
+    os._exit(0)
+os.setsid()
+for stream in range(3):
+    os.close(stream)
+with open("daemon.new", "w") as record:
+    record.write(str(os.getpid()))
+os.rename("daemon.new", "daemon.pid")
+time.sleep(60)
+"#;
+
 /// Asks for a tool the run does not have, and hands back what it is told.
 const MISNAMING_PROGRAM: &str = r#"
 try { await tools.read({ path: "a.txt" }); return "ran"; }
@@ -329,6 +363,67 @@ fn an_edit_nobody_is_there_to_approve_is_refused_to_the_program(engine: &OsStr) 
     );
 }
 
+fn a_program_edits_a_file_and_branches_on_the_exit_code_of_a_command(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(CHECKING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-commands", Some(provider.url()), false);
+    configure_files(&profile, "allow");
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // One rule offers the tool, the other decides the commands it runs.
+    settings["permission"]["shell"] = json!("allow");
+    settings["permission"]["bash"] = json!("allow");
+    std::fs::write(path, settings.to_string()).unwrap();
+    std::fs::write(profile.workspace().join("daemon.py"), DAEMON).unwrap();
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    let script = provider.request(0)["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "run_script")
+        .unwrap()
+        .to_string();
+    assert!(script.contains("await tools.shell({ command })"), "{script}");
+
+    let told = result(&provider.request(1), "script");
+    let (returned, account) = told.split_once("\n\n").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(returned).unwrap_or_else(|_| panic!("the program did not return: {told}")),
+        json!({
+            "first": 1, "mended": true, "second": 0,
+            "output": "a.txt:1\nb.txt:0\n", "truncated": false, "left": 0
+        }),
+        "{told}"
+    );
+    let (list, calls) = account.split_once("\n\n").unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "[files this script changed and commands it ran, in order]",
+            "- edited a.txt",
+            "- `grep -c KEPT a.txt b.txt`: exit code 1",
+            "- edited a.txt",
+            "- `grep -c KEPT a.txt b.txt`: exit code 0",
+            "- `python3 daemon.py`: exit code 0",
+        ],
+        "{told}"
+    );
+    assert_eq!(
+        calls,
+        "[run_script made 5 calls: edit_file ok, shell ok, edit_file ok, shell ok, shell ok]"
+    );
+    let daemon = std::fs::read_to_string(profile.workspace().join("daemon.pid")).unwrap();
+    let alive = Command::new("kill")
+        .args(["-0", daemon.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(!alive, "the script left process {daemon} running");
+}
+
 fn a_wrong_tool_name_tells_the_program_the_ones_there_are(engine: &OsStr) {
     let provider = terminal_acceptance_tests::Provider::new(replies(MISNAMING_PROGRAM));
     let profile = terminal_acceptance_tests::Profile::new("code-mode-misnames", Some(provider.url()), false);
@@ -363,6 +458,17 @@ fn a_program_reads_edits_and_reads_a_file_again_on_djs() {
 #[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
 fn a_program_reads_edits_and_reads_a_file_again_on_quickjs() {
     a_program_reads_edits_and_reads_a_file_again(component().as_os_str());
+}
+
+#[test]
+fn a_program_edits_a_file_and_branches_on_the_exit_code_of_a_command_on_djs() {
+    a_program_edits_a_file_and_branches_on_the_exit_code_of_a_command(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn a_program_edits_a_file_and_branches_on_the_exit_code_of_a_command_on_quickjs() {
+    a_program_edits_a_file_and_branches_on_the_exit_code_of_a_command(component().as_os_str());
 }
 
 #[test]

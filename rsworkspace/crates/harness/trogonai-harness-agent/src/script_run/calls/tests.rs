@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures_executor::block_on;
+use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_host::{ToolAnswer, ToolRequest};
 use trogonai_harness_types::hash::ContentHash;
 
@@ -138,4 +139,66 @@ fn a_change_still_being_asked_about_is_dropped_with_the_rest() {
     let abandoned = block_on(open.abandon(|| false));
     assert_eq!((abandoned.calls, abandoned.changes), (3, 2));
     assert!(!seen.borrow().contains(&"end 0".to_owned()));
+}
+
+/// A call that takes `takes` on `clock`.
+fn taking(clock: &FixedClock, ordinal: u32, lane: Lane, takes: Duration) -> RunningCall<'static> {
+    let clock = clock.clone();
+    Box::pin(async move {
+        clock.advance(takes);
+        finished(ordinal, lane)
+    })
+}
+
+#[test]
+fn only_time_waited_on_nothing_but_a_command_is_kept_apart() {
+    const SECOND: Duration = Duration::from_secs(1);
+    let clock = FixedClock::new();
+    let mut open = OpenCalls::timed_by(&clock);
+    for (ordinal, lane) in [
+        (0, Lane::Read),
+        (1, Lane::Change),
+        (2, Lane::Command),
+        (3, Lane::Command),
+    ] {
+        open.open(lane, taking(&clock, ordinal, lane, SECOND));
+    }
+    let mut waited = Vec::new();
+    block_on(async {
+        while let Some(done) = open.next().await {
+            waited.push((done.ordinal, open.take_command_time()));
+        }
+    });
+    assert_eq!(
+        waited,
+        [(0, Duration::ZERO), (1, Duration::ZERO), (2, SECOND), (3, SECOND)]
+    );
+
+    // A call that runs beside a command would have been waited on anyway.
+    let gate = Gate::default();
+    let seen = Seen::default();
+    open.open(Lane::Command, taking(&clock, 4, Lane::Command, SECOND));
+    open.open(Lane::Free, call(&seen, 5, Lane::Free, Some(Rc::clone(&gate))));
+    assert_eq!(block_on(open.next()).expect("the command").ordinal, 4);
+    assert_eq!(open.take_command_time(), Duration::ZERO);
+    gate.set(true);
+}
+
+#[test]
+fn commands_run_one_at_a_time_and_are_counted_apart_from_changes() {
+    let seen = Seen::default();
+    let gate = Gate::default();
+    let mut open = OpenCalls::default();
+    open.open(Lane::Command, call(&seen, 0, Lane::Command, Some(Rc::clone(&gate))));
+    open.open(Lane::Command, call(&seen, 1, Lane::Command, None));
+    open.open(Lane::Change, call(&seen, 2, Lane::Change, None));
+    open.open(Lane::Free, call(&seen, 3, Lane::Free, None));
+    assert_eq!(block_on(open.next()).expect("the free call").ordinal, 3);
+    assert_eq!(*seen.borrow(), ["begin 0", "begin 3", "end 3"]);
+    let abandoned = block_on(open.abandon(|| false));
+    assert_eq!(
+        (abandoned.calls, abandoned.changes, abandoned.commands),
+        (3, 1, 2),
+        "one was still being asked about"
+    );
 }
