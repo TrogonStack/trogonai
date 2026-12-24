@@ -75,8 +75,14 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $console := int .Values.console.listenPort -}}
 {{- $relay := int .Values.relay.port -}}
 {{- $proxy := int .Values.authProxy.containerPort -}}
+{{- $nats := int .Values.natsAdministration.port -}}
 {{- if or (eq $console $relay) (eq $console $proxy) (eq $relay $proxy) -}}
 {{- fail "console.listenPort, relay.port and authProxy.containerPort must differ" -}}
+{{- end -}}
+{{- if .Values.natsAdministration.enabled -}}
+{{- if or (eq $nats $console) (eq $nats $relay) (eq $nats $proxy) -}}
+{{- fail "natsAdministration.port must differ from console.listenPort, relay.port and authProxy.containerPort" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

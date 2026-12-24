@@ -62,6 +62,22 @@ relay:
       cpu: "1"
       memory: 256Mi
 
+natsAdministration:
+  # Optional Console-owned read-only NATS inventory backend.
+  enabled: false
+  port: 8317
+  accessSecret:
+    name: ""
+    key: access.toml
+    mountPath: /var/run/console/nats-administration
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: "1"
+      memory: 256Mi
+
 natsTLS:
   existingSecret: ""
   mountPath: /var/run/console/nats-tls

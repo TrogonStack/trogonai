@@ -68,6 +68,8 @@ const posts = new Set([
   ].map((method) => '/trogonai.model_access.provider_management.v1alpha1.' + method),
   '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory',
 ]);
+const natsAdministrationPath =
+  '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
 
 const assetTypes = new Map([
   ['.css', 'text/css'],
@@ -306,6 +308,7 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
 type Backend =
   | {
       relayPort: number;
+      natsAdministrationPort?: number;
       authMode?: ConsoleAuthMode;
       boardUpstream?: URL;
       boardTerminalUpstream?: URL;
@@ -518,6 +521,10 @@ export function providerConsole(
         }
       }
       return reportSession(req, res, await session(req));
+    }
+    if (req.method === 'POST' && target === natsAdministrationPath) {
+      if (options.natsAdministrationPort === undefined) return res.writeHead(503).end();
+      return forward(req, res, options.natsAdministrationPort, proxy ? 'trusted-proxy' : 'oidc');
     }
     forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };

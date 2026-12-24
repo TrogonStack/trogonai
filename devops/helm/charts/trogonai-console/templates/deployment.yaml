@@ -199,6 +199,48 @@ spec:
               subPath: relay
           resources:
             {{- toYaml .Values.relay.resources | nindent 12 }}
+        {{- if .Values.natsAdministration.enabled }}
+        - name: nats-administration
+          image: {{ include "trogonai-console.image" . | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command:
+            - /usr/local/bin/trogon-console-nats-backend
+          args:
+            - serve-nats-administration
+            - --origin
+            - {{ include "trogonai-console.publicUrl" . | quote }}
+            - --tenant
+            - {{ required "relay.tenant is required" .Values.relay.tenant | quote }}
+            - --relay-port
+            - {{ .Values.relay.port | quote }}
+            - --port
+            - {{ .Values.natsAdministration.port | quote }}
+            - --access
+            - {{ printf "%s/%s" (trimSuffix "/" .Values.natsAdministration.accessSecret.mountPath) (required "natsAdministration.accessSecret.key is required" .Values.natsAdministration.accessSecret.key) | quote }}
+          securityContext:
+            {{- toYaml $securityContext | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "trogonai-console.fullname" . }}
+          volumeMounts:
+            {{- if eq (include "trogonai-console.natsIdentity" .) "credentials" }}
+            - name: nats-credentials
+              mountPath: /var/run/console/nats
+              readOnly: true
+            {{- else }}
+            - name: nats-tls
+              mountPath: {{ .Values.natsTLS.mountPath | quote }}
+              readOnly: true
+            {{- end }}
+            - name: nats-administration-access
+              mountPath: {{ .Values.natsAdministration.accessSecret.mountPath | quote }}
+              readOnly: true
+            - name: temporary
+              mountPath: /tmp
+              subPath: nats-administration
+          resources:
+            {{- toYaml .Values.natsAdministration.resources | nindent 12 }}
+        {{- end }}
         {{- with .Values.extraContainers }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -231,6 +273,15 @@ spec:
           secret:
             secretName: {{ .Values.relay.providerOAuth.existingSecret | quote }}
             defaultMode: 288
+        {{- end }}
+        {{- if .Values.natsAdministration.enabled }}
+        - name: nats-administration-access
+          secret:
+            secretName: {{ required "natsAdministration.accessSecret.name is required when natsAdministration.enabled is true" .Values.natsAdministration.accessSecret.name | quote }}
+            defaultMode: 288
+            items:
+              - key: {{ required "natsAdministration.accessSecret.key is required" .Values.natsAdministration.accessSecret.key | quote }}
+                path: access.toml
         {{- end }}
         - name: temporary
           emptyDir:

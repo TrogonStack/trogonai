@@ -25,6 +25,11 @@ relay:
   providerOAuth:
     existingSecret: ""
     key: provider-oauth.toml
+natsAdministration:
+  # Enable the read-only NATS inventory and mount its operator access policy.
+  enabled: false
+  accessSecret:
+    name: console-nats-administration
 # For a client certificate instead of a credentials file, clear relay.nats.credentialsSecret.name
 # and name a Secret with ca.crt, tls.crt and tls.key, such as one cert-manager issues.
 natsTLS:

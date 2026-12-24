@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# The Console: the Node server that serves the built app and forwards Board traffic, and the
-# trogon-provider-gateway relay that owns sign-in and provider credentials. Both listen on
-# loopback only, so a pod runs this image twice, one container per process, behind an
-# authenticating proxy in the same pod. The trogonai-console chart wires that up.
+# The Console: the Node server, the provider relay that owns sign-in and provider credentials,
+# and the Console-owned NATS Administration backend. All loopback listeners run in separate
+# containers behind the authenticating proxy in the same pod.
 #
 #   docker build -f devops/docker/images/trogonai-console/Dockerfile --target runtime -t trogonai-console:dev .
 
@@ -42,7 +41,9 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
     --mount=type=cache,id=trogonai-console-rust-1.100.1-${TARGETARCH},target=/src/target,sharing=locked \
     find . -path ./target -prune -o -type f -exec touch {} + \
     && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-provider-gateway --bin trogon-provider-gateway \
-    && install -D /src/target/release/trogon-provider-gateway /out/trogon-provider-gateway
+    && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-console-nats-backend --bin trogon-console-nats-backend \
+    && install -D /src/target/release/trogon-provider-gateway /out/trogon-provider-gateway \
+    && install -D /src/target/release/trogon-console-nats-backend /out/trogon-console-nats-backend
 
 # The runtime glibc must support binaries built on the native CI runners.
 FROM debian:trixie-20261104-slim AS base
@@ -76,7 +77,9 @@ FROM base AS prebuilt
 
 ARG TARGETARCH
 COPY --from=binaries --chmod=0755 ${TARGETARCH}/trogon-provider-gateway /usr/local/bin/trogon-provider-gateway
+COPY --from=binaries --chmod=0755 ${TARGETARCH}/trogon-console-nats-backend /usr/local/bin/trogon-console-nats-backend
 
 FROM base AS runtime
 
 COPY --from=builder /out/trogon-provider-gateway /usr/local/bin/trogon-provider-gateway
+COPY --from=builder /out/trogon-console-nats-backend /usr/local/bin/trogon-console-nats-backend

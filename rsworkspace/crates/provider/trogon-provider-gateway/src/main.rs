@@ -15,7 +15,6 @@ mod constants;
 mod credential_directory;
 mod error;
 mod model_request;
-mod nats_administration;
 mod provider_connection_cli;
 mod registration;
 mod revocation;
@@ -66,9 +65,6 @@ async fn main() -> Result<(), error::Error> {
             .await
             .map_err(Into::into),
             cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)
-                .await
-                .map_err(Into::into),
-            cli::Command::ServeNatsAdministration { access } => settings_rpc::run(access, nats_administration::serve)
                 .await
                 .map_err(Into::into),
             cli::Command::ServeProviderConnectionStatus { access } => {

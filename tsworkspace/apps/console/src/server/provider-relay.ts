@@ -10,6 +10,8 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
     throw new RelayStartupError('Set TROGONAI_CONSOLE_AUTH_MODE to oidc or trusted-proxy.');
   }
   const relay = relayPort(env.TROGONAI_PROVIDER_RELAY_PORT, origin);
+  const natsPort = env.TROGONAI_NATS_ADMINISTRATION_PORT;
+  const natsAdministration = natsPort === undefined ? undefined : natsAdministrationPort(natsPort, origin, relay);
   const listen = env.TROGONAI_CONSOLE_LISTEN_PORT;
   if (
     listen !== undefined &&
@@ -22,7 +24,12 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
       'TROGONAI_CONSOLE_LISTEN_PORT requires trusted-proxy mode and a valid port separate from the relay.',
     );
   }
-  return { authMode, relayPort: relay, port: Number(listen ?? (new URL(origin).port || 443)) } as const;
+  return {
+    authMode,
+    relayPort: relay,
+    ...(natsAdministration === undefined ? {} : { natsAdministrationPort: natsAdministration }),
+    port: Number(listen ?? (new URL(origin).port || 443)),
+  } as const;
 }
 
 export function relayPort(value: string | undefined, origin: string) {
@@ -30,6 +37,22 @@ export function relayPort(value: string | undefined, origin: string) {
   if (!value || !/^[1-9]\d{0,4}$/.test(value) || port > 65535 || port === Number(new URL(origin).port || 443)) {
     throw new RelayStartupError(
       'Set TROGONAI_PROVIDER_RELAY_PORT to the loopback port used by serve-provider-console, separate from the Console HTTPS port.',
+    );
+  }
+  return port;
+}
+
+export function natsAdministrationPort(value: string | undefined, origin: string, relay: number) {
+  const port = Number(value);
+  if (
+    !value ||
+    !/^[1-9]\d{0,4}$/.test(value) ||
+    port > 65535 ||
+    port === Number(new URL(origin).port || 443) ||
+    port === relay
+  ) {
+    throw new RelayStartupError(
+      'Set TROGONAI_NATS_ADMINISTRATION_PORT to the Console-owned NATS Administration port, separate from the Console and provider relay ports.',
     );
   }
   return port;

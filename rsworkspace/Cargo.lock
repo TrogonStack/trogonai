@@ -12637,6 +12637,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-console-nats-backend"
+version = "0.0.1"
+dependencies = [
+ "async-nats",
+ "axum",
+ "base64 0.23.1",
+ "buffa",
+ "bytes",
+ "clap",
+ "connectrpc",
+ "futures-util",
+ "grpc-nats-micro",
+ "nkeys",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "trogon-audit",
+ "trogon-identity-types",
+ "trogon-model-access",
+ "trogon-nats",
+ "trogon-secrets-client",
+ "trogon-std",
+ "trogonai-proto",
+ "url",
+]
+
+[[package]]
 name = "trogon-credential-aggregate"
 version = "0.1.0"
 dependencies = [

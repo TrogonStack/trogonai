@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 pub(super) const CREDENTIAL_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService";
-pub(super) const NATS_ADMINISTRATION_RPC: &str = "trogonai.nats.administration.v1alpha1.NatsAdministrationService";
 pub(super) const REGISTRATION_RPC: &str =
     "trogonai.model_access.provider_management.v1alpha1.ProviderRegistrationService";
 pub(super) const VALIDATION_RPC: &str = "trogonai.model_access.provider_management.v1alpha1.ProviderValidationService";

@@ -6,7 +6,7 @@ import { createConsoleServer } from './console-http.ts';
 import { dashboardOptions } from './dashboard-features.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
-import { checkProviderRelay, relayPort } from './provider-relay.ts';
+import { checkProviderRelay, natsAdministrationPort, relayPort } from './provider-relay.ts';
 
 async function start() {
   const [relay, port, ...args] = process.argv.slice(2);
@@ -22,6 +22,9 @@ async function start() {
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort: upstream,
+    natsAdministrationPort: process.env.TROGONAI_NATS_ADMINISTRATION_PORT
+      ? natsAdministrationPort(process.env.TROGONAI_NATS_ADMINISTRATION_PORT, origin, upstream)
+      : undefined,
   });
   const tls = localhostTLS();
   const certificate = new X509Certificate(tls.cert).raw.toString('base64');

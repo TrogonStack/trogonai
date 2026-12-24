@@ -280,6 +280,79 @@
         "resources"
       ]
     },
+    "natsAdministration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "accessSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "mountPath": {
+              "type": "string",
+              "pattern": "^/[^\\s]*[^/\\s]$"
+            }
+          },
+          "required": [
+            "name",
+            "key",
+            "mountPath"
+          ]
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requests": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            }
+          },
+          "required": [
+            "requests",
+            "limits"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "port",
+        "accessSecret",
+        "resources"
+      ]
+    },
     "natsTLS": {
       "type": "object",
       "additionalProperties": false,
@@ -555,6 +628,34 @@
     {
       "if": {
         "properties": {
+          "natsAdministration": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "natsAdministration": {
+            "properties": {
+              "accessSecret": {
+                "properties": {
+                  "name": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "serviceAccount": {
             "properties": {
               "create": {
@@ -615,6 +716,7 @@
     "imagePullSecrets",
     "console",
     "relay",
+    "natsAdministration",
     "natsTLS",
     "authProxy",
     "podAnnotations",

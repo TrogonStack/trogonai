@@ -190,6 +190,27 @@ it('requires a live relay session for settings code, forwarding only the Console
   for (const args of seen.mock.calls) expect(args).toEqual(['POST', '/auth/session', origin, session]);
 });
 
+it('sends only the NATS Administration RPC to the Console-owned backend', async () => {
+  const relay = vi.fn<RequestListener>((_, res) => res.writeHead(200).end('provider relay'));
+  const nats = vi.fn<RequestListener>((_, res) => res.writeHead(200).end('console nats backend'));
+  const relayPort = await listen(relay);
+  const natsAdministrationPort = await listen(nats);
+  const consolePort = await listen(
+    providerConsole({ features, dist, origin, relayPort, natsAdministrationPort }),
+  );
+  const call = client(consolePort, origin);
+  const natsPath =
+    '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
+  const providerPath =
+    '/trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus';
+  expect((await call('POST', natsPath, { origin }, 'request')).text).toBe('console nats backend');
+  expect((await call('POST', providerPath, { origin }, 'request')).text).toBe('provider relay');
+  expect(nats).toHaveBeenCalledOnce();
+  expect(nats.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', url: natsPath });
+  expect(relay).toHaveBeenCalledOnce();
+  expect(relay.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', url: providerPath });
+});
+
 it('binds direct sign-out to the session the page names, without exposing the cookie', async () => {
   const shown = '__Host-trogon_console=' + 's'.repeat(43);
   const newer = '__Host-trogon_console=' + 'n'.repeat(43);

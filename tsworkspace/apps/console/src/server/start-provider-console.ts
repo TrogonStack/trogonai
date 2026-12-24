@@ -31,7 +31,10 @@ async function start() {
   const { features, development } = dashboardOptions(process.argv.slice(2), { allowMkcert: true });
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
-  const { authMode, relayPort, port } = consoleListener(origin, process.env);
+  const { authMode, relayPort, natsAdministrationPort, port } = consoleListener(origin, process.env);
+  if (features.has('nats-administration') && natsAdministrationPort === undefined) {
+    throw new RelayStartupError('Set TROGONAI_NATS_ADMINISTRATION_PORT when nats-administration is enabled.');
+  }
   if (development) await checkProviderRelay(relayPort, origin);
   const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
   const handler = providerConsole({
@@ -39,6 +42,7 @@ async function start() {
     dist: resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort,
+    natsAdministrationPort,
     authMode,
     boardUpstream: board,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),

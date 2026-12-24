@@ -17,6 +17,10 @@ relay:
     credentialsSecret:
       name: existing-console-nats
       key: service.creds
+natsAdministration:
+  enabled: true
+  accessSecret:
+    name: existing-console-nats-administration
 authProxy:
   image:
     repository: registry.example.invalid/auth-proxy

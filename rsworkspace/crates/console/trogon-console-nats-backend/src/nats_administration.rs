@@ -63,7 +63,7 @@ struct Reader {
 
 impl Policy {
     async fn load(path: &Path) -> Result<Self, SettingsError> {
-        let policy: Self = settings_rpc::load_policy(path).await?;
+        let policy: Self = crate::operator::load_policy(path).await?;
         if !validate_environment_id(&policy.environment.environment_id)
             || validate_monitoring_url(&policy.environment.monitoring_url).is_none()
         {
@@ -791,4 +791,5 @@ fn unavailable_section(reason: &str) -> InventorySectionField {
 }
 
 #[cfg(test)]
-mod tests;
+#[path = "nats_administration_tests.rs"]
+mod nats_administration_tests;

@@ -1,0 +1,46 @@
+[package]
+name = "trogon-console-nats-backend"
+version = "0.0.1"
+edition = "2024"
+description = "Console-owned read-only NATS administration backend"
+publish = false
+
+[[bin]]
+name = "trogon-console-nats-backend"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-nats = { workspace = true }
+axum = { workspace = true, features = ["http2"] }
+base64 = { workspace = true }
+buffa = { workspace = true }
+connectrpc = { workspace = true, features = ["server", "axum"] }
+clap = { workspace = true }
+futures-util = { workspace = true }
+grpc-nats-micro = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "signal", "macros", "net", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+toml = { workspace = true }
+trogon-audit = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-model-access = { path = "../../provider/trogon-model-access" }
+trogon-nats = { workspace = true }
+trogon-secrets-client = { workspace = true }
+trogon-std = { workspace = true, features = ["signal", "tls"] }
+trogonai-proto = { workspace = true, features = ["grpc-nats-micro", "nats-administration"] }
+url = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+nkeys = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+testcontainers-modules = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }

@@ -29,8 +29,48 @@ if ! command -v trogon-provider-gateway >/dev/null 2>&1; then
   echo 'Install trogon-provider-gateway on PATH in the relay terminal.' >&2
   exit 1
 fi
+nats_administration=0
+if [ -n "${NATS_ADMINISTRATION_ACCESS:-}" ] || [ -n "${TROGONAI_NATS_ADMINISTRATION_PORT:-}" ]; then
+  nats_administration=1
+  : "${NATS_ADMINISTRATION_ACCESS:?Set NATS_ADMINISTRATION_ACCESS to the absolute NATS Administration access path}"
+  : "${TROGONAI_NATS_ADMINISTRATION_PORT:?Set TROGONAI_NATS_ADMINISTRATION_PORT to the Console-owned backend port}"
+  case "$TROGONAI_NATS_ADMINISTRATION_PORT" in
+    0*|*[!0-9]*|??????*|8443) echo 'Use a separate NATS Administration port from 1 to 65535.' >&2; exit 1 ;;
+  esac
+  if [ "$TROGONAI_NATS_ADMINISTRATION_PORT" -gt 65535 ]; then
+    echo 'Use a separate NATS Administration port from 1 to 65535.' >&2
+    exit 1
+  fi
+  if [ "$TROGONAI_NATS_ADMINISTRATION_PORT" -eq "$TROGONAI_PROVIDER_RELAY_PORT" ]; then
+    echo 'TROGONAI_NATS_ADMINISTRATION_PORT must differ from TROGONAI_PROVIDER_RELAY_PORT.' >&2
+    exit 1
+  fi
+  case "$NATS_ADMINISTRATION_ACCESS" in
+    /*) ;;
+    *) echo 'NATS_ADMINISTRATION_ACCESS must be an absolute path.' >&2; exit 1 ;;
+  esac
+  if ! command -v trogon-console-nats-backend >/dev/null 2>&1; then
+    echo 'Install trogon-console-nats-backend on PATH in the relay terminal.' >&2
+    exit 1
+  fi
+fi
 
-exec trogon-provider-gateway serve-provider-console \
+trogon-provider-gateway serve-provider-console \
   --origin "${VITE_PROVIDER_CONSOLE_ORIGIN:-https://localhost:8443}" --issuer "$OIDC_ISSUER" \
   "$@" --tenant "$TENANT_ACCOUNT" \
-  --provider-oauth "$PROVIDER_OAUTH_POLICY" --port "$TROGONAI_PROVIDER_RELAY_PORT"
+  --provider-oauth "$PROVIDER_OAUTH_POLICY" --port "$TROGONAI_PROVIDER_RELAY_PORT" &
+provider_pid=$!
+nats_pid=
+if [ "$nats_administration" -eq 1 ]; then
+  trogon-console-nats-backend serve-nats-administration \
+    --origin "${VITE_PROVIDER_CONSOLE_ORIGIN:-https://localhost:8443}" --tenant "$TENANT_ACCOUNT" \
+    --relay-port "$TROGONAI_PROVIDER_RELAY_PORT" --port "$TROGONAI_NATS_ADMINISTRATION_PORT" \
+    --access "$NATS_ADMINISTRATION_ACCESS" &
+  nats_pid=$!
+fi
+cleanup() {
+  kill "$provider_pid" ${nats_pid:+"$nats_pid"} 2>/dev/null || true
+  wait "$provider_pid" ${nats_pid:+"$nats_pid"} 2>/dev/null || true
+}
+trap cleanup EXIT TERM INT
+wait "$provider_pid"

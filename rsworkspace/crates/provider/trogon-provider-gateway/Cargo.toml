@@ -71,7 +71,7 @@ trogon-telemetry = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "model-access", "nats-administration", "secrets-exchange"] }
+trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "model-access", "secrets-exchange"] }
 url = { workspace = true }
 uuid = { workspace = true }
 
