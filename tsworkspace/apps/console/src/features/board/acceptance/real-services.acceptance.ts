@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { TerminalSession, terminalBinding, terminalSocketUrl } from '../channels/terminal';
 import { newUlid } from '../ids';
-import { Browser, gateways, throughBoard, throughConsole, type SignIn } from './gateways';
+import { Browser, gateways, throughConsole, type SignIn } from './gateways';
 import { AgentSandbox, consoleSocket, upgradeStatus } from './sandbox';
 import { acceptanceStack, type Person } from './stack';
 
@@ -37,7 +37,7 @@ const post = (channel: string, markdown: string) => ({
 
 beforeAll(async () => {
   boardId = `brd_${newUlid()}`;
-  const { board: client } = await throughBoard(stack, owner);
+  const { board: client } = await throughConsole(stack, owner);
   await client.mutateBoard({ boardId, action: { case: 'createName', value: 'Acceptance' } });
   for (const channel of ['shared', 'private']) {
     await client.mutateBoard({ boardId, action: { case: 'createChannel', value: channel } });
@@ -55,7 +55,7 @@ beforeAll(async () => {
   }
 });
 
-describe('one person through every gateway', () => {
+describe('one person through both Console gateways', () => {
   const signIn = (person: Person) => Promise.all(gateways.map((gateway) => gateway.signIn(stack, person)));
 
   // Everything Board says about who this is and what they may do.
@@ -127,7 +127,7 @@ describe('one person through every gateway', () => {
     }
   });
 
-  it.each(gateways.slice(1))('refuses a page that shows a replaced session through $name', async ({ signIn }) => {
+  it.each(gateways)('refuses a page that shows a replaced session through $name', async ({ signIn }) => {
     const browser = signIn === throughConsole ? new Browser(stack.console) : undefined;
     const replaced = await signIn(stack, member, browser);
     expect((await replaced.naming(replaced.tag)).status).toBe(200);

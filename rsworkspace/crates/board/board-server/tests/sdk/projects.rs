@@ -26,7 +26,7 @@ async fn serve(
     let endpoint = format!("http://{}", listener.local_addr()?);
     Ok((
         endpoint,
-        tokio::spawn(async move { axum::serve(listener, super::with_dashboard(gateway.router())).await }),
+        tokio::spawn(async move { axum::serve(listener, gateway.router()).await }),
     ))
 }
 
@@ -243,27 +243,5 @@ async fn board_project_rest_archives_one_plan_without_changing_another() -> anyh
         .json()
         .await?;
     assert_eq!(other, projects[1]);
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires Node, Playwright and Chromium"]
-async fn board_project_in_chromium() -> anyhow::Result<()> {
-    let mut fixture = Fixture::start().await?;
-    for phase in ["create", "verify"] {
-        if phase == "verify" {
-            fixture.restart().await?;
-        }
-        let status = std::process::Command::new("node")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/projects-browser.mjs"))
-            .arg(phase)
-            .env("BOARD_ENDPOINT", &fixture.endpoint)
-            .env("BOARD_ID", &fixture.home)
-            .env("BOARD_OTHER", &fixture.other)
-            .env("BOARD_TOKEN", &fixture.auth.owner)
-            .env("BOARD_TEST_READER", &fixture.auth.observer)
-            .status()?;
-        anyhow::ensure!(status.success(), "project browser workflow failed during {phase}");
-    }
     Ok(())
 }

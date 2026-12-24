@@ -1,4 +1,4 @@
-//! An OIDC issuer that serves whole authorization code sign-ins over TLS on loopback, for every client of one stack.
+//! An OIDC issuer that serves whole authorization code sign-ins over TLS on loopback, for the one public client of a stack.
 use super::*;
 use axum::{
     Json,
@@ -19,16 +19,14 @@ use tokio_rustls::{
 const KEY_ID: &str = "board-stack";
 const LIFETIME: u64 = 900;
 
-/// A relying party the issuer knows. A client without a secret is public and proves itself with PKCE alone.
+/// The relying party the issuer knows. It is public, so it proves itself with PKCE alone.
 pub(super) struct Registration {
     pub(super) id: &'static str,
-    pub(super) secret: Option<String>,
     pub(super) redirects: Vec<String>,
 }
 
 /// One authorization that the token endpoint may redeem once.
 struct Grant {
-    client: String,
     redirect: String,
     subject: String,
     nonce: String,
@@ -39,7 +37,7 @@ pub(super) struct BoardIssuer {
     pub(super) issuer: String,
     pub(super) jwks: Value,
     signing: EncodingKey,
-    clients: Vec<Registration>,
+    client: Registration,
     grants: Mutex<HashMap<String, Grant>>,
 }
 
@@ -68,7 +66,7 @@ impl axum::serve::Listener for TlsListener {
 }
 
 impl BoardIssuer {
-    pub(super) async fn start(certificate: &CertifiedKey<KeyPair>, clients: Vec<Registration>) -> Arc<Self> {
+    pub(super) async fn start(certificate: &CertifiedKey<KeyPair>, client: Registration) -> Arc<Self> {
         trogon_std::tls::install_default_crypto_provider();
         let key = PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
         let tls = ServerConfig::builder()
@@ -85,7 +83,7 @@ impl BoardIssuer {
                 "e": URL_SAFE_NO_PAD.encode(signing.e().to_bytes_be()),
             }]}),
             signing: EncodingKey::from_rsa_der(signing.to_pkcs1_der().unwrap().as_bytes()),
-            clients,
+            client,
             grants: Mutex::default(),
         });
         let routes = Router::new()
@@ -102,10 +100,6 @@ impl BoardIssuer {
         issuer
     }
 
-    fn client(&self, id: &str) -> Option<&Registration> {
-        self.clients.iter().find(|client| client.id == id)
-    }
-
     /// Each sign-in is its own session at the issuer, so a person who signs in twice holds two session ids.
     fn id_token(&self, grant: &Grant) -> String {
         let now = UNIX_EPOCH.elapsed().unwrap().as_secs();
@@ -114,8 +108,8 @@ impl BoardIssuer {
         let claims = json!({
             "iss": self.issuer,
             "sub": grant.subject,
-            "aud": grant.client,
-            "azp": grant.client,
+            "aud": self.client.id,
+            "azp": self.client.id,
             "nonce": grant.nonce,
             "sid": uuid::Uuid::new_v4().to_string(),
             "preferred_username": grant.subject,
@@ -139,7 +133,7 @@ async fn metadata(State(issuer): State<Arc<BoardIssuer>>) -> Json<Value> {
         "jwks_uri": format!("{base}/jwks"),
         "response_types_supported": ["code"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["client_secret_basic", "none"],
+        "token_endpoint_auth_methods_supported": ["none"],
         "scopes_supported": ["openid", "profile"],
     }))
 }
@@ -162,9 +156,7 @@ async fn authorize(State(issuer): State<Arc<BoardIssuer>>, Query(query): Query<H
     ) else {
         return invalid();
     };
-    let registered = issuer
-        .client(&client)
-        .is_some_and(|client| client.redirects.contains(&redirect));
+    let registered = client == issuer.client.id && issuer.client.redirects.contains(&redirect);
     let openid = param("scope").is_some_and(|scope| scope.split(' ').any(|scope| scope == "openid"));
     if !registered
         || !openid
@@ -180,7 +172,6 @@ async fn authorize(State(issuer): State<Arc<BoardIssuer>>, Query(query): Query<H
         .append_pair("code", &code)
         .append_pair("state", &state);
     let grant = Grant {
-        client,
         redirect,
         subject,
         nonce,
@@ -190,7 +181,7 @@ async fn authorize(State(issuer): State<Arc<BoardIssuer>>, Query(query): Query<H
     (StatusCode::FOUND, [(header::LOCATION, String::from(location))]).into_response()
 }
 
-/// Redeems a code once, for the client it was issued to and only with the matching PKCE verifier.
+/// Redeems a code once, for the registered client and only with the matching PKCE verifier.
 async fn token(State(issuer): State<Arc<BoardIssuer>>, headers: HeaderMap, body: String) -> Response {
     let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
     let grant = form
@@ -199,15 +190,8 @@ async fn token(State(issuer): State<Arc<BoardIssuer>>, headers: HeaderMap, body:
     let Some(grant) = grant else {
         return refused(StatusCode::BAD_REQUEST, "invalid_grant");
     };
-    let encoded = |value: &str| url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>();
-    let authorization = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
-    let authenticated = match issuer.client(&grant.client).and_then(|client| client.secret.as_ref()) {
-        Some(secret) => {
-            let pair = STANDARD.encode(format!("{}:{}", encoded(&grant.client), encoded(secret)));
-            authorization == Some(format!("Basic {pair}").as_str())
-        }
-        None => authorization.is_none() && form.get("client_id") == Some(&grant.client),
-    };
+    let authenticated =
+        !headers.contains_key(header::AUTHORIZATION) && form.get("client_id").is_some_and(|id| id == issuer.client.id);
     if !authenticated {
         return refused(StatusCode::UNAUTHORIZED, "invalid_client");
     }

@@ -16,7 +16,6 @@ use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 use trogon_nats::test_support::{JetStreamTestServer, process_lifeline};
 use trogon_std::DockerContainer;
 
-const BOARD_CLIENT: &str = "board-web";
 const BOARD_AUDIENCE: &str = "board";
 const SPICEDB_IMAGE: &str = "authzed/spicedb:v1.53.0";
 
@@ -310,26 +309,17 @@ async fn acceptance() {
     let direct = format!("https://localhost:{direct_port}");
     let proxied = format!("https://localhost:{proxy_port}");
     let ingress_callback = format!("{proxied}/oauth2/callback");
-    let board_secret = uuid::Uuid::new_v4().to_string();
     // One certificate for both loopback names. Two from rcgen would share a subject, and Node then trusts only one.
     let loopback = vec!["localhost".to_owned(), Ipv4Addr::LOCALHOST.to_string()];
     let certificate = rcgen::generate_simple_self_signed(loopback).unwrap();
     let ca = certificate.cert.pem();
     let issuer = BoardIssuer::start(
         &certificate,
-        vec![
-            Registration {
-                id: BOARD_CLIENT,
-                secret: Some(board_secret.clone()),
-                redirects: vec![format!("{board}/auth/callback")],
-            },
-            // The Console and the ingress in front of it are one public client, whose tokens Board also accepts.
-            Registration {
-                id: CLIENT,
-                secret: None,
-                redirects: vec![format!("{direct}/auth/callback"), ingress_callback.clone()],
-            },
-        ],
+        // The Console and the ingress in front of it are one public client, whose tokens Board also accepts.
+        Registration {
+            id: CLIENT,
+            redirects: vec![format!("{direct}/auth/callback"), ingress_callback.clone()],
+        },
     )
     .await;
 
@@ -351,24 +341,16 @@ async fn acceptance() {
     };
     std::fs::write(&tls.cert, &ca).unwrap();
     std::fs::write(&tls.key, certificate.signing_key.serialize_pem()).unwrap();
-    let secret_file = work.join("board-client-secret");
-    std::fs::write(&secret_file, &board_secret).unwrap();
     let nats = TlsTestServer::start_jetstream_verifying_clients().await;
     let board_server = Service::spawn(
         "the Board server",
         Command::new(binary("board-server"))
-            .arg("--dashboard-config")
-            .arg(console_app().join("src/server/testing/board-only.toml"))
             .env("BOARD_LISTEN", format!("127.0.0.1:{board_port}"))
             .env("BOARD_TENANT", tenant.as_str())
             .env("BOARD_OIDC_ISSUER", &issuer.issuer)
             .env("BOARD_OIDC_CA_FILE", &tls.cert)
             .env("BOARD_OIDC_AUDIENCE", BOARD_AUDIENCE)
             .env("BOARD_OIDC_ACCEPTED_AUDIENCES", CLIENT)
-            .env("BOARD_AUTH_MODE", "oidc")
-            .env("BOARD_PUBLIC_URL", &board)
-            .env("BOARD_OIDC_CLIENT_ID", BOARD_CLIENT)
-            .env("BOARD_OIDC_CLIENT_SECRET_FILE", &secret_file)
             .env("BOARD_SPICEDB_ENDPOINT", &graph.endpoint)
             .env("BOARD_SPICEDB_TOKEN", &graph.token)
             .env("BOARD_LIVE_RUN_DETAILS", "true")
@@ -379,15 +361,15 @@ async fn acceptance() {
             .env("BOARD_NATS_KEY", nats.client_key()),
     );
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    eventually("Board offered sign-in", Duration::from_secs(90), async || {
-        let session = http.get(format!("{board}/auth/session")).send().await;
-        session.is_ok_and(|reply| reply.status() == StatusCode::UNAUTHORIZED)
+    eventually("Board was ready", Duration::from_secs(90), async || {
+        let readiness = http.get(format!("{board}/-/readiness")).send().await;
+        readiness.is_ok_and(|reply| reply.status().is_success())
     })
     .await;
 
     let sandbox = Sandbox::start(work).await;
     let upstreams = Upstreams {
-        board: board.clone(),
+        board,
         terminal: sandbox.gateway.clone(),
         sandbox_key: sandbox.key_file.clone(),
     };
@@ -438,7 +420,6 @@ async fn acceptance() {
     let sandbox_key = std::fs::read_to_string(&sandbox.key_file).unwrap();
     let stack = json!({
         "issuer": issuer.issuer,
-        "board": board,
         "console": direct,
         "proxied": proxied,
         "ingress": { "client": CLIENT, "callback": ingress_callback },

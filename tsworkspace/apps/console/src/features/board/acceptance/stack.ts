@@ -7,7 +7,6 @@ export interface Person {
 // The services the Rust side of the check started, and who may do what in them.
 export interface Stack {
   issuer: string;
-  board: string;
   console: string;
   proxied: string;
   ingress: { client: string; callback: string };

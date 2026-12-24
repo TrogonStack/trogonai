@@ -36,6 +36,18 @@ use trogonai_proto::board::inbox::v1;
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
 use crate::constants::{INBOX_SCAN_CONFLICT_RETRIES, INBOX_SCAN_PAGE};
 
+/// The Console path for an inbox item. An item without an issue number is a task and opens the channel
+/// inspector. Every ID is a prefixed ULID, so none of them needs escaping.
+fn console_link(board: &str, issue_number: u64, issue_id: &str, thread_id: &str, comment_id: Option<&str>) -> String {
+    if issue_number == 0 {
+        let message = comment_id.map(|id| format!("&message={id}")).unwrap_or_default();
+        format!("/boards/{board}/channels?view=tasks&thread={thread_id}{message}")
+    } else {
+        let comment = comment_id.map(|id| format!("?comment={id}")).unwrap_or_default();
+        format!("/boards/{board}/issues/{issue_id}{comment}")
+    }
+}
+
 fn inbox_thread_id(source: &str) -> Result<String> {
     if crate::valid_thread_id(source) {
         return Ok(source.to_owned());
@@ -957,13 +969,8 @@ impl Store {
             Err(error) => return Err(error),
         };
         let issue = self.inbox_issue(board, caller, &item.issue_id).await?;
-        let (title, body, channel, number) = if let Some(issue) = issue {
-            (
-                issue.data.title,
-                issue.data.body,
-                issue.data.channel.as_str().to_owned(),
-                issue.number,
-            )
+        let (title, body, number) = if let Some(issue) = issue {
+            (issue.data.title, issue.data.body, issue.number)
         } else {
             let Some(root) = thread.root() else {
                 return Ok(None);
@@ -976,7 +983,6 @@ impl Store {
             (
                 body.lines().next().unwrap_or("Task permission request").to_owned(),
                 body,
-                thread.channel.clone().unwrap_or_default(),
                 0,
             )
         };
@@ -1022,30 +1028,7 @@ impl Store {
         }
         let latest = reasons.last();
         let comment_id = latest.and_then(|reason| reason.comment_id.clone());
-        let link = if let Some(comment_id) = &comment_id {
-            format!(
-                "/board/inspect?{}",
-                url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("board", board)
-                    .append_pair("channel", &channel)
-                    .append_pair("thread", &thread_id)
-                    .append_pair("message", comment_id)
-                    .finish()
-            )
-        } else {
-            let path = if number == 0 { "/board/inspect" } else { "/board" };
-            format!(
-                "{path}?{}",
-                url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("board", board)
-                    .append_pair(
-                        if number == 0 { "view" } else { "issue" },
-                        if number == 0 { "tasks" } else { &item.issue_id }
-                    )
-                    .append_pair("thread", &thread_id)
-                    .finish()
-            )
-        };
+        let link = console_link(board, number, &item.issue_id, &thread_id, comment_id.as_deref());
         let preview = latest.map(|reason| reason.preview.clone()).unwrap_or_default();
         Ok(Some(InboxItemView {
             issue_id: item.issue_id.clone(),

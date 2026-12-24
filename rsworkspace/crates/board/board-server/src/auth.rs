@@ -14,7 +14,6 @@ use board_domain::board::{AccessContext, Grantee, Permission, Principal, Princip
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
 
-use crate::sign_in::{BrowserRoutes, BrowserSessions, PublicUrl, SessionId, SignInReadiness};
 pub use audiences::{AuthorizedParties, accepted_audiences};
 use serde::Deserialize;
 use trogon_dashboard_auth::{
@@ -59,19 +58,6 @@ pub trait Authority: Send + Sync {
         bearer: &str,
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError>;
-    /// The caller behind a browser session cookie. Authorities without browser sign-in reject every session.
-    async fn session_caller(
-        &self,
-        _store: &Store,
-        _board: &str,
-        _session: &SessionId,
-        _profile: Option<&str>,
-    ) -> Result<Caller, ConnectError> {
-        Err(ConnectError::new(
-            ErrorCode::Unauthenticated,
-            "bearer credential required",
-        ))
-    }
     async fn assignment_ids(&self) -> Result<BTreeSet<String>, ConnectError>;
     async fn assignment_identity(&self, store: &Store, board: &str, id: &str) -> Result<Option<Caller>, ConnectError>;
     async fn is_vercel_project_member(&self, caller: &Caller, team: &str, environment: &str) -> Result<bool> {
@@ -129,16 +115,7 @@ pub struct TenantAuthority {
     graph: reqwest::Client,
     check_url: reqwest::Url,
     graph_token: String,
-    sessions: Option<SessionSource>,
-}
-
-/// Where browser session cookies resolve. Sign-in that is still pending refuses every cookie as unavailable rather
-/// than letting it through or reading it as a missing credential.
-#[derive(Clone)]
-enum SessionSource {
-    External(TrustedProxy),
-    Ready(Box<BrowserSessions>),
-    SignIn(SignInReadiness),
+    proxy: Option<TrustedProxy>,
 }
 
 #[derive(Deserialize)]
@@ -208,37 +185,17 @@ impl TenantAuthority {
             graph,
             check_url,
             graph_token,
-            sessions: None,
+            proxy: None,
         })
     }
 
-    /// Share the API's issuer discovery and tenant between HTTP authentication and session discovery.
-    pub fn with_trusted_proxy(self, config: &DashboardAuthentication) -> Result<(Self, BrowserRoutes)> {
+    /// Trust an ingress to own the browser session, verifying its bearer as the API's own.
+    pub fn with_trusted_proxy(self, config: &DashboardAuthentication) -> Result<Self> {
         let proxy = TrustedProxy::with_verifier(config, self.account.as_str(), self.verifier.clone())?;
-        let routes = BrowserRoutes::TrustedProxy(proxy.clone(), PublicUrl::parse(&config.spec.public_origin)?);
-        Ok((
-            Self {
-                sessions: Some(SessionSource::External(proxy)),
-                ..self
-            },
-            routes,
-        ))
-    }
-
-    /// Accept browser session cookies minted by sign-in.
-    pub fn with_browser_sessions(self, sessions: BrowserSessions) -> Self {
-        Self {
-            sessions: Some(SessionSource::Ready(Box::new(sessions))),
+        Ok(Self {
+            proxy: Some(proxy),
             ..self
-        }
-    }
-
-    /// Accept browser session cookies once `sign_in` is ready; until then refuse them as unavailable.
-    pub fn with_browser_sign_in(self, sign_in: SignInReadiness) -> Self {
-        Self {
-            sessions: Some(SessionSource::SignIn(sign_in)),
-            ..self
-        }
+        })
     }
 
     pub fn with_spicedb_roots(self, roots: SpiceDbRoots) -> Result<Self> {
@@ -305,10 +262,7 @@ impl TenantAuthority {
 #[async_trait::async_trait]
 impl Authority for TenantAuthority {
     fn trusted_proxy(&self) -> Option<&TrustedProxy> {
-        match &self.sessions {
-            Some(SessionSource::External(proxy)) => Some(proxy),
-            _ => None,
-        }
+        self.proxy.as_ref()
     }
 
     async fn external_caller(
@@ -388,37 +342,6 @@ impl Authority for TenantAuthority {
                 .try_into()
                 .map_err(|_| ConnectError::new(ErrorCode::Unauthenticated, "invalid credential deadline"))?,
         );
-        Ok(caller)
-    }
-
-    async fn session_caller(
-        &self,
-        store: &Store,
-        board: &str,
-        session: &SessionId,
-        profile: Option<&str>,
-    ) -> Result<Caller, ConnectError> {
-        if profile.is_some_and(|p| !valid_profile(p)) {
-            return Err(ConnectError::new(
-                ErrorCode::InvalidArgument,
-                "invalid principal-scoped profile",
-            ));
-        }
-        let unauthenticated = || ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown");
-        let sessions = match &self.sessions {
-            None | Some(SessionSource::External(_)) => return Err(unauthenticated()),
-            Some(SessionSource::Ready(sessions)) => sessions,
-            Some(SessionSource::SignIn(sign_in)) => sign_in
-                .sessions()
-                .ok_or_else(|| ConnectError::new(ErrorCode::Unavailable, "browser sign-in unavailable"))?,
-        };
-        let identity = sessions
-            .resolve(session)
-            .await
-            .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "session store unavailable"))?
-            .ok_or_else(unauthenticated)?;
-        let mut caller = self.membership(store, board, &identity.caller_id, profile).await?;
-        caller.credential_until = Some(identity.expires_at_ms / 1000);
         Ok(caller)
     }
 
