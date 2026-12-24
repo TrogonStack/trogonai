@@ -721,3 +721,71 @@ def test_token_report_keeps_unknown_counts_out_of_each_figure() -> None:
     usage = {"a": {("t1", 1): (10, None, True), ("t2", 1): (None, None, True)}}
     report = summarize.token_report(usage)
     assert "a  2/2  10  (1 counted, 1 solved)  -  (0 counted, 0 solved)" in report
+
+
+def test_regressions_list_tasks_passed_before_and_failed_now() -> None:
+    outcomes = {
+        "before": {
+            "lost": [1.0],
+            "kept": [1.0],
+            "gained": [0.0],
+            "only-before": [1.0],
+        },
+        "after": {
+            "lost": [0.0],
+            "kept": [1.0],
+            "gained": [1.0],
+            "only-after": [0.0],
+        },
+    }
+    assert summarize.regressions(outcomes) == {
+        ("after", "before"): ["gained"],
+        ("before", "after"): ["lost"],
+    }
+
+
+def test_regressions_use_any_pass_before_and_no_pass_after() -> None:
+    outcomes = {
+        "before": {
+            "partly-lost": [1.0, 0.0],
+            "still-passing": [1.0, 0.0],
+            "both-failed": [0.0, 0.0],
+        },
+        "after": {
+            "partly-lost": [0.0, 0.0],
+            "still-passing": [0.0, 1.0],
+            "both-failed": [0.0, 0.0],
+        },
+    }
+    assert summarize.regressions(outcomes)[("before", "after")] == ["partly-lost"]
+    assert summarize.regressions(outcomes)[("after", "before")] == []
+
+
+def test_report_lists_regressions_even_with_a_net_gain() -> None:
+    lines = [
+        json.dumps({"harness": arm, "task": task, "reward": reward})
+        for arm, rows in {
+            "before": {"lost": 1.0, "kept": 1.0, "gained": 0.0, "other": 0.0},
+            "after": {"lost": 0.0, "kept": 1.0, "gained": 1.0, "other": 1.0},
+        }.items()
+        for task, reward in rows.items()
+    ]
+    outcomes, dropped = summarize.load(lines, set())
+    report = summarize.report(outcomes, dropped)
+    assert "paired difference" in report
+    assert "regressions (passed in first, failed in second)" in report
+    assert "before -> after: lost" in report
+    assert "after -> before: gained" in report
+    assert "before -> after: none" not in report
+
+
+def test_report_says_none_when_an_arm_pair_has_no_regression() -> None:
+    lines = [
+        json.dumps({"harness": arm, "task": task, "reward": reward})
+        for arm, reward in (("before", 1.0), ("after", 1.0))
+        for task in ("t1", "t2")
+    ]
+    outcomes, dropped = summarize.load(lines, set())
+    report = summarize.report(outcomes, dropped)
+    assert "before -> after: none" in report
+    assert "after -> before: none" in report

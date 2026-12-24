@@ -1192,7 +1192,7 @@ pub fn run(execution: ExecutionId, family_limit: usize) -> i32 {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
 mod state_tests;

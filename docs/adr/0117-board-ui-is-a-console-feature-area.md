@@ -9,6 +9,8 @@ date: 2026-12-20
 
 ## Context
 
+This section describes the repository before the removal in step 5 below.
+
 Board has a browser UI, but it is not the product surface
 [ADR#0019](./0019-console-webapp-stack.md) describes. It is a set of
 hand-written ESM pages under `rsworkspace/crates/board/board-server/web/`:
@@ -23,12 +25,13 @@ gateway at `/board`, `/board/inspect`, and one route per module.
 The Console is the repository's other browser product surface. It is a Vite
 React application at `tsworkspace/apps/console/` that follows
 [ADR#0019](./0019-console-webapp-stack.md): TanStack Router, Query, Table and
-Form, shadcn on Base UI, zod, Vitest, and Playwright. ADR#0019 states that the
-Console "sets the default for every later TypeScript product surface". Board's
-page predates that default and was never brought under it, so the repository
-runs two UI stacks with two sets of conventions, and the Board page has none of
-the typed routes, typed forms, generated clients, component tests, or telemetry
-interceptor that ADR#0019 provides.
+Form, shadcn on Base UI, zod, Vitest, and Playwright.
+[ADR#0019](./0019-console-webapp-stack.md) states that the Console "sets the
+default for every later TypeScript product surface". Board's page predates that
+default and was never brought under it, so the repository runs two UI stacks
+with two sets of conventions, and the Board page has none of the typed routes,
+typed forms, generated clients, component tests, or telemetry interceptor that
+[ADR#0019](./0019-console-webapp-stack.md) provides.
 
 The cost of the split shows up in four places.
 
@@ -97,7 +100,7 @@ Board is concerned, no matter that it is the same person.
 
 ## Decision
 
-### 1. The Board UI is a Console feature area under ADR#0019
+### 1. The Board UI is a Console feature area under [ADR#0019](./0019-console-webapp-stack.md)
 
 The Board browser UI is rebuilt as a feature area of the Console under
 `tsworkspace/apps/console/src/features/` and its routes under `src/routes/`,
@@ -111,7 +114,8 @@ library, or component layer is introduced; the TanStack-first and
 Base-UI-only rules apply unchanged.
 
 The hand-written Board page is retired, not wrapped. It is not embedded in the
-Console, loaded as a script, or composed at runtime, which ADR#0019 rejects.
+Console, loaded as a script, or composed at runtime, which
+[ADR#0019](./0019-console-webapp-stack.md) rejects.
 
 ### 2. The Console reaches the Board API through its own server, same origin
 
@@ -126,38 +130,39 @@ is explicit and default-closed. The Board gateway stays behind that boundary
 and keeps being the gateway onto the NATS backbone; the Console server does not
 learn Board's NATS subjects or domain rules.
 
-The browser client is generated, not hand-written. `proto/trogonai/board/v1alpha1`
-is added to the inputs of `tsworkspace/packages/proto/buf.gen.yaml`, and the
-Console calls `BoardService` through TanStack Query over a `connect-web`
-transport on the Console origin, per ADR#0019 section 6. The REST `/v1alpha1/...`
+The browser client is generated, not hand-written.
+`proto/trogonai/board/v1alpha1` is added to the inputs of
+`tsworkspace/packages/proto/buf.gen.yaml`, and the Console calls `BoardService`
+through TanStack Query over a `connect-web` transport on the Console origin, per
+[ADR#0019](./0019-console-webapp-stack.md) section 6. The REST `/v1alpha1/...`
 JSON surface remains for non-browser clients and is not what the Console uses,
 so there is one typed wire contract from `.proto` to screen. The terminal
-panel's WebSocket (`/v1/ws`, which the Board edge authorizes before
-upgrading) is the one non-Connect path; the Console server forwards that
-upgrade on the same allowlist rules, and the panel keeps no credential in
-page code.
+panel's WebSocket (`/v1/ws`, which the Board edge authorizes before upgrading)
+is the one non-Connect path; the Console server forwards that upgrade on the
+same allowlist rules, and the panel keeps no credential in page code.
 
 ### 3. The Console owns browser sign-in, and Board accepts the Console's token
 
-The operator signs in once, to the Console, with the flow ADR#0018 section 2
+The operator signs in once, to the Console, with the flow
+[ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md) section 2
 already requires. The Console owns OIDC browser sign-in. Board's own browser
-sign-in (`board.signIn`) stays in the Board gateway for the bundled page and
-for deployments that still use it, but the Console is the sign-in an operator
-meets.
+sign-in stays in the Board gateway only until the bundled page is removed; the
+Console is the sign-in an operator meets.
 
 - The Console and Board are configured against the same OIDC issuer, and the
   Board's `board.tenant` is the tenant the Console signs the operator into.
   Deployment tooling checks that the two issuers match; a mismatch fails the
   deploy rather than producing an operator who is signed in and unauthorized.
-- The Console's relay keeps the verified ID token of the signed-in person
-  beside the session it created, for the life of that session only. The token
-  is never written to the page, a cookie, or a log. The Console server asks
-  the relay for it over loopback with only the browser's session cookie and
-  the Console origin, and sends it as `Authorization: Bearer` to the Board
-  gateway on forwarded requests. The relay path that releases the token is on
-  no browser allowlist. ADR#0018 prohibits bearer headers minted by page code;
-  a header set by the Console server is the server acting as the credential
-  holder and does not violate it.
+- The Console's relay keeps the verified ID token of the signed-in person beside
+  the session it created, for the life of that session only. The token is never
+  written to the page, a cookie, or a log. The Console server asks the relay for
+  it over loopback with only the browser's session cookie and the Console
+  origin, and sends it as `Authorization: Bearer` to the Board gateway on
+  forwarded requests. The relay path that releases the token is on no browser
+  allowlist.
+  [ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md)
+  prohibits bearer headers minted by page code; a header set by the Console
+  server is the server acting as the credential holder and does not violate it.
 - Board accepts that token because it is configured to accept the Console
   client's audience. `BOARD_OIDC_AUDIENCE` stays the primary audience, and
   `BOARD_OIDC_ACCEPTED_AUDIENCES` (Helm `board.oidc.acceptedAudiences`) lists
@@ -192,8 +197,8 @@ same single-header rules it applies to the provider relay today, and the
 proxy is responsible for issuing a token with an audience Board accepts.
 
 The local pasted-token field remains a local-development exception under
-ADR#0018 and moves to the Console's own gate; it is not rebuilt as a Board
-feature.
+[ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md) and moves
+to the Console's own gate; it is not rebuilt as a Board feature.
 
 ### 4. The Board gateway stops serving the browser bundle, not its API
 
@@ -218,6 +223,28 @@ browser session machinery, the `board.signIn` chart block, and the
 `BROWSER_TOKEN_ENTRY` gate only for what that audit shows has no caller left.
 If an API client needs cookie sign-in on the Board gateway, that is a new
 decision, not an implicit survival of this code.
+
+The audit found the following.
+
+- Removed: Board's own OIDC sign-in, its session store and cookies, the
+  `/auth/*` routes, `/.well-known/trogonai-authentication`,
+  `/api/capabilities`, the `BOARD_BROWSER_TOKEN_ENTRY` gate, the
+  `--dashboard-config` opt-in and the chart values behind them. Only the page
+  and its tests called them. The Console serves the same route names from its
+  own relay and never forwards them to Board. A session cookie no longer
+  authenticates a Board request.
+- Kept: `BOARD_AUTH_MODE=trusted-proxy` with `BOARD_PUBLIC_URL`, and the chart
+  values `board.signIn.mode` and `board.signIn.publicUrl`. This mode serves no
+  page and no sign-in route. It decides how the API treats a bearer that an
+  ingress adds for a browser: it checks `Origin` on writes and the session tag
+  in the `board-session` header, which the Console sets from the page's
+  `TrogonAI-Session`, and it refuses workload-only calls.
+- Kept: `NarrowHandle`. The Console refuses it, but `board-client` calls it to
+  issue narrower bearer handles, and the page never did.
+
+A Board behind the Console runs without `BOARD_AUTH_MODE`. The Console server
+does not forward `Origin`, so a Board in trusted-proxy mode refuses every write
+the Console sends.
 
 ### 5. Hostname and deployment
 
@@ -251,8 +278,8 @@ to land.
 ## Migration
 
 The old page stays in service, untouched except for bug fixes, until the
-Console reaches parity. The work is incremental and feature by feature, and
-every step leaves both UIs working.
+Console reaches parity and step 5 merges. The work is incremental and feature
+by feature, and every step before the removal leaves both UIs working.
 
 1. Wiring. Generate the Board TypeScript client into `@trogonai/proto`, add
    the Board allowlist and Board-audience credential to the Console server, and
@@ -261,9 +288,10 @@ every step leaves both UIs working.
 2. Read-only slices first (issue list, issue detail, hierarchy, swimlanes,
    insights, inbox), then write slices (issue editing and bulk actions, triage,
    projects, workflow, transfer, artifacts, GitHub automation), then the channel
-   inspector, then the terminal panel. Each slice ships with Vitest and
-   Testing Library coverage and the Playwright flows ADR#0019 section 7
-   reserves for authentication and live streaming.
+   inspector, then the terminal panel. Each slice ships with Vitest and Testing
+   Library coverage and the Playwright flows
+   [ADR#0019](./0019-console-webapp-stack.md) section 7 reserves for
+   authentication and live streaming.
 3. Parity checklist. Removal is gated on every item below being true and
    verified, not on elapsed time:
    - every capability of every `web/*.js` module has a Console equivalent, as
@@ -327,16 +355,20 @@ Steps 1 and 2 are done. All nine slices (issues, inbox, triage, insights,
 projects, workflow, automation, artifacts, channels) are built and linked: the
 shared layout shows the inbox badge, issue detail links to the related slices
 and highlights a `comment` search parameter, and one client Markdown renderer
-serves the issues, artifacts and channels slices. The Console is deployed next
-to the old page, which stays in service.
+serves the issues, artifacts and channels slices.
 
 Step 3 is in progress. The checklist lives in
 `tsworkspace/apps/console/src/features/board/PARITY.md`, one row per behavior
-of the old modules and browser tests. Of its 203 rows, 201 are covered, 2 are
-partial and none are missing. These counts assume that
-[pull request 3990](https://github.com/TrogonStack/trogonai/pull/3990) and
-[pull request 3991](https://github.com/TrogonStack/trogonai/pull/3991) have
-merged.
+of the old modules and browser tests. All 204 rows are covered. Three of them,
+the same person through both Console gateways (direct sign-in and behind an
+ingress), the live sandbox terminal and the worker check in front of it, are
+checked against real services by `mise run check:console-board`.
+
+The Console offers a terminal only while Board says the task's worker is alive.
+Its server forwards Board's
+`GET /v1alpha1/boards/{board}/threads/{thread}/live-run` under the same session
+rules as every other Board call. The terminal panel asks before it offers the
+terminal, attaches or sends a line, and again every 15 seconds.
 
 These pull requests merged the last large pieces:
 
@@ -355,16 +387,13 @@ These pull requests merged the last large pieces:
   sandbox key, and then every signed-in Console user reaches the terminal under
   the operator account.
 
-The remaining work needs real services, not more page code:
+The remaining work is the browser acceptance checks at the end of the checklist,
+including a real cluster where the Console and Board share an issuer.
 
-- the two partial rows:
-  - compare issuer, subject, tenant and access for the same person through both
-    gateways;
-  - run the terminal panel through a live sandbox WebSocket gateway;
-- the browser acceptance checks at the end of the checklist, including a real
-  cluster where the Console and Board share an issuer.
-
-Steps 4 and 5 wait on the checklist.
+Steps 4 and 5 are prepared as one change. It deletes the page, the code the
+audit in section 4 found to be page-only, and the page's browser tests, and it
+points the Board guides and inbox links at the Console. `BOARD_OIDC_CA_FILE`
+stays, because Board still verifies every bearer against its issuer.
 
 ## Consequences
 
@@ -396,8 +425,9 @@ Steps 4 and 5 wait on the checklist.
 - Risk: the terminal WebSocket needs the Console server to proxy an upgrade,
   which its current plain HTTP forwarder does not do.
 - The allowlist grows. Each Board RPC the Console uses is a reviewed addition,
-  as ADR#0018 section 4 requires, so the allowlist needs a tested source of
-  truth rather than hand-copied paths.
+  as [ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md)
+  section 4 requires, so the allowlist needs a tested source of truth rather
+  than hand-copied paths.
 
 ## Alternatives Considered
 
@@ -405,31 +435,35 @@ Steps 4 and 5 wait on the checklist.
 
 Cheapest in the short term and no rewrite risk. Rejected because it keeps two
 stacks, two sign-ins, and an untyped page whose state drifts from the server,
-and because ADR#0019 already set the default this page was meant to follow.
-Every future Board feature would continue to pay the double cost.
+and because [ADR#0019](./0019-console-webapp-stack.md) already set the default
+this page was meant to follow. Every future Board feature would continue to pay
+the double cost.
 
 ### A separate React application for Board
 
 Give Board its own React app, with its own gateway and sign-in. This fixes the
 tooling and typing gap but keeps the duplicated sign-in, hostname, and design
-system, and doubles the surfaces to operate. ADR#0019 section 10 says a new app
-is warranted by a different audience, trust level, or release cadence, and
-Board's operators are the Console's operators. Rejected.
+system, and doubles the surfaces to operate.
+[ADR#0019](./0019-console-webapp-stack.md) section 10 says a new app is
+warranted by a different audience, trust level, or release cadence, and Board's
+operators are the Console's operators. Rejected.
 
 ### Runtime composition (micro-frontend or module federation)
 
 Mount a Board bundle inside the Console at runtime, or federate the modules.
-ADR#0019 rejects runtime composition: it buys independent deploys across many
-teams at the permanent cost of duplicated dependencies, singleton skew, and
-design drift, and there is no such team boundary here. Rejected.
+[ADR#0019](./0019-console-webapp-stack.md) rejects runtime composition: it buys
+independent deploys across many teams at the permanent cost of duplicated
+dependencies, singleton skew, and design drift, and there is no such team
+boundary here. Rejected.
 
 ### The browser calls the Board gateway directly
 
 Keep the Board gateway as the browser-facing host and let Console code call it
-cross-origin. This needs CORS for credentialed requests, a second session
-cookie on a second origin, and a second CSRF boundary, and it leaves the
-Board gateway doing browser sign-in. It contradicts the single-credential-boundary
-intent of ADR#0018 and the sign-in duplication this ADR removes. Rejected.
+cross-origin. This needs CORS for credentialed requests, a second session cookie
+on a second origin, and a second CSRF boundary, and it leaves the Board gateway
+doing browser sign-in. It contradicts the single-credential-boundary intent of
+[ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md) and the
+sign-in duplication this ADR removes. Rejected.
 
 ### Share the Board session cookie with the Console
 

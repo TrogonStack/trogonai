@@ -483,6 +483,9 @@ fn held_cancellation_and_release_deadline_never_execute_user_work() {
     reason = "A failed native fixture or contract assertion must terminate the test immediately"
 )]
 fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows() {
+    // Without custody, a concurrent test settling its own would kill the marked process as a leftover
+    // before the census could find it.
+    let _custody = TestCustody::enter();
     fn run(args: &[&str]) -> std::process::Output {
         Process::new(env!("CARGO_BIN_EXE_sandbox-command-supervisor"))
             .args(args)
@@ -523,8 +526,8 @@ fn sealed_pinned_identity_and_family_retirement_prove_only_what_the_kernel_shows
         .unwrap();
     let mut sentinel = Process::new("/bin/sleep").arg("30").spawn().unwrap();
     let retired = run(&["--retire-family", "9", "TROGON_RETIRE_TEST=marked-1", "1"]);
-    // The other tests of this binary run the supervisor concurrently, and a running supervisor is
-    // non-dumpable, so the census may legitimately report the family unprovable (exit 5) even as it
+    // The census walks every process it can see, including other users' and other test binaries'
+    // non-dumpable supervisors, so it may legitimately report the family unprovable (exit 5) even as it
     // retired the marked process; only a failure to retire (3) or nothing-matched (1) breaks this.
     assert!(
         matches!(retired.status.code(), Some(0 | 5)),
@@ -1895,6 +1898,9 @@ mod harness_regression_tests;
 
 #[path = "native_contract/signal_dispatch_tests.rs"]
 mod signal_dispatch_tests;
+
+#[path = "native_contract/retirement_exec_tests.rs"]
+mod retirement_exec_tests;
 
 fn write_control_until(input: &mut ChildStdin, mut bytes: &[u8], deadline: Instant) -> std::io::Result<()> {
     let flags = unsafe { libc::fcntl(input.as_raw_fd(), libc::F_GETFL) };

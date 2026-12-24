@@ -5,9 +5,9 @@ import { renderMarkdown } from './render';
 import fixtureSource from './server-parity.json?raw';
 import { webLink } from './web-link';
 
-// Each fixture holds a source and the exact HTML the Board server's Markdown renderer produced for it;
-// the server's own tests assert that HTML. The Board page sanitized that HTML into a fixed set of
-// elements (web/markdown.js copyContent), so parity means the Console renders the same sanitized tree.
+// Each fixture holds a source and the exact HTML the Board server's Markdown renderer produced for it
+// before that renderer was removed with the old Board page. The page sanitized that HTML into a fixed
+// set of elements, so parity means the Console renders the same sanitized tree.
 const fixtures = JSON.parse(fixtureSource) as { name: string; source: string; html: string }[];
 
 const elements = new Set(

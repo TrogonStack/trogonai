@@ -342,7 +342,7 @@ docker compose -f devops/docker/compose/provider-demo/compose.yaml up -d --no-de
 
 | Module | Available on | Enables |
 | --- | --- | --- |
-| `board` | [Board server](../../../../docs/how-to/board/run-for-a-tenant.md#sign-in-from-a-browser) | Issue UI and inspector |
+| `board` | [Console connected to Board](../../../../docs/how-to/board/deploy-the-console.md) | Issue UI and channel inspector |
 | `provider-settings` | Console | Sign-in, provider connections and model tests |
 | `gateway` | Compose Console | Listener status page and probe |
 | `worker-access` | Compose Console | Worker grants and revocation |

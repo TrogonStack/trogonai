@@ -2,7 +2,8 @@
 
 Deploy one Board gateway for one tenant using the standalone `trogonai-board`
 Helm chart. The image runs `/usr/local/bin/trogonai-board`, which serves the
-native API. The issue UI at `/board` and inspector at `/board/inspect` are opt-in.
+native API. The browser UI is part of the
+[Console](/how-to/board/deploy-the-console).
 
 ## Prepare the tenant
 
@@ -25,7 +26,6 @@ your secret manager before installing the chart:
 | `board-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS CA bundle, client certificate and key, when NATS authenticates with mutual TLS |
 | `board-spicedb-ca` | `ca.crt` | PEM bundle for a SpiceDB certificate from a private CA, when needed |
 | `board-spicedb-token` | `token` | SpiceDB service credential |
-| `board-oidc-client` | `client-secret` | OIDC client secret for Board-managed sign-in |
 | `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
 
 The names and keys are configurable. The chart references Secrets and does not
@@ -153,24 +153,15 @@ board:
       key: ca.crt
 ```
 
-### Enable browser sign-in
+### Open Board in a browser
 
-Add the following values alongside the sign-in settings for your chosen mode.
-The default list is empty, so configuring OIDC alone leaves the dashboard off.
+The gateway serves an API and no pages. To give people a browser UI,
+[deploy the Console with Board](/how-to/board/deploy-the-console). The Console
+reaches Board through its in-cluster Service, and Board keeps the default
+sign-in values.
 
-```yaml
-dashboardFeatures:
-  kind: DashboardFeatures
-  spec:
-    enabled: [board]
-```
-
-The chart renders a ConfigMap, mounts it read-only and passes
-`--dashboard-config /etc/trogonai/dashboard.toml` to Board. Changing the
-list on a Helm upgrade rolls the pods. Set `enabled: []` to remove the
-browser routes while keeping the service APIs running.
-
-If the ingress already handles OIDC, configure
+If another ingress keeps browser sessions and calls the Board API for the
+signed-in person, configure
 [ingress login](/how-to/board/run-for-a-tenant#let-the-ingress-handle-login)
 and keep the Board Service private. Set the issuer and audience to match
 the access token forwarded by the ingress.
@@ -184,43 +175,6 @@ board:
     mode: trusted-proxy
     publicUrl: https://board.example.invalid
 ```
-
-The chart leaves the OIDC client Secret unmounted in this mode. Remove
-any previous client settings and session lifetime override when switching.
-
-#### Direct login
-
-To let people sign in to the issue UI and inspector from a browser, register
-a confidential client at the issuer as described in
-[Sign in from a browser](/how-to/board/run-for-a-tenant#sign-in-from-a-browser).
-Use the ingress origin as `publicUrl` and register that origin followed by
-`/auth/callback` as the redirect URI. Name the Secret that holds the client
-secret:
-
-```yaml
-board:
-  signIn:
-    publicUrl: https://board.example.invalid
-    clientId: board-web
-    clientSecret:
-      existingSecret: board-oidc-client
-      key: client-secret
-    sessionLifetimeSeconds: 28800
-```
-
-The chart mounts the secret as a file and passes only its path to the
-gateway. Set `publicUrl`, `clientId` and `clientSecret.existingSecret`
-together, or leave all of them empty to keep browser sign-in off; the chart
-refuses to render with only some of them. `sessionLifetimeSeconds` accepts
-300 to 604800. Set `tokenAuthMethod` to `client_secret_basic` or
-`client_secret_post` when the client is registered for only one of them.
-
-Without browser sign-in, the deployed pages offer no browser access. The
-local development token field is not a chart setting. The chart refuses
-`BOARD_BROWSER_TOKEN_ENTRY` in `extraEnv`, and it sets that variable to an
-empty value on the container, which turns the field off and overrides any
-ConfigMap or Secret in `extraEnvFrom` that names it; see
-[ADR#0018](../../adr/0018-connectrpc-gateway-for-browser-product-surfaces.md).
 
 ### Route outbound requests through a proxy
 
@@ -259,13 +213,13 @@ helm upgrade --install board "${BOARD_CHART_REF}" --namespace board \
 kubectl --namespace board rollout status deployment/board-trogonai-board --timeout=10m
 ```
 
-The ingress routes the UI and HTTP API, including Connect, to the gateway.
+The ingress routes the HTTP API, including Connect, to the gateway.
 Native gRPC clients also require the ingress controller's HTTP/2 and gRPC
 configuration. Configure that transport for your controller before using it;
 the generic ingress template does not select a controller-specific protocol.
 
 The pod runs as UID and GID 65532 with a read-only root filesystem, dropped
-capabilities and no Kubernetes API token. Its NATS, SpiceDB and OIDC client Secret volumes
+capabilities and no Kubernetes API token. Its NATS and SpiceDB Secret volumes
 are group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
 volume supplies `/tmp`. Set resources and scheduling values for the chosen
 nodes. Network policies must allow DNS and the configured dependency traffic.
@@ -298,8 +252,7 @@ Check the pod directly. The startup and liveness probes request
 The readiness probe requests `GET /-/readiness`. Expect `503` while Board
 initializes NATS and bearer OIDC, `200` when the API can serve traffic and
 `503` again when shutdown begins. Both endpoints return only a status.
-Probes make no calls to NATS, SpiceDB or the issuer. Browser sign-in can
-still be warming up when the API is ready.
+Probes make no calls to NATS, SpiceDB or the issuer.
 
 Configure load balancers to check `/-/readiness` directly on the pod's serving
 port. For a gRPC-only backend, check `grpc.health.v1.Health/Check` with an
@@ -309,8 +262,8 @@ that both `/-/readiness` and `/grpc.health.v1.Health/Check` return HTTP 404.
 Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
 against the HTTPS ingress endpoint. Create a disposable board, post and read a
 message, and inspect effective access. Confirm an identity without the grant
-is denied. With browser sign-in enabled, open `/board/inspect`, sign in as the
-authorized identity, and connect with the board ID to check the same data.
+is denied. With the Console deployed, open `/boards` there, sign in as the
+authorized identity, and open the board to check the same data.
 
 The native gateway does not require a Node container. Applications that embed
 the SDK and handle external connector callbacks run their own

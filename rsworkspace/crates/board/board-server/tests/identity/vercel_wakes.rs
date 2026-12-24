@@ -141,7 +141,7 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
         .group_membership(&group, &project_workload, "OPERATION_TOUCH")
         .await?;
 
-    let store = Store::open(broker.jetstream().await).await?;
+    let store = Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT);
     let auth = Arc::new(TenantAuthority::with_verifier(
         verifier,
         ACCOUNT,
@@ -252,7 +252,7 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
     assert_eq!(delivery.calls.lock().await.iter().collect::<Vec<_>>(), [&expected]);
 
     let reopened = Gateway {
-        store: Store::open(broker.jetstream().await).await?,
+        store: Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT),
         auth: gateway.auth.clone(),
     };
     let (_, worker) =

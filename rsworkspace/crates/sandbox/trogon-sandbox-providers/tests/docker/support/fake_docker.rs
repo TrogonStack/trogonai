@@ -72,6 +72,7 @@ struct State {
     fail_sidecar_rules: bool,
     fail_kills: bool,
     fail_creates: bool,
+    fail_workload_starts: bool,
     podman_statuses: bool,
 }
 
@@ -184,6 +185,11 @@ impl FakeDocker {
         lock(&self.state).fail_kills = true;
     }
 
+    /// Makes every workload (non-sidecar) container fail to start.
+    pub fn fail_workload_starts(&self) {
+        lock(&self.state).fail_workload_starts = true;
+    }
+
     /// Makes every create fail.
     pub fn fail_creates(&self) {
         lock(&self.state).fail_creates = true;
@@ -200,7 +206,13 @@ impl FakeDocker {
         self.requests_matching("/containers/create")
             .into_iter()
             .map(|request| {
-                let name = request.target.split("name=").nth(1).unwrap_or_default().to_string();
+                let name = request
+                    .target
+                    .split("name=")
+                    .nth(1)
+                    .and_then(|query| query.split('&').next())
+                    .unwrap_or_default()
+                    .to_string();
                 (name, serde_json::from_str(&request.body).unwrap_or(Value::Null))
             })
             .filter(|(_, body)| !cannot_exist(body["Image"].as_str().unwrap_or_default()))
@@ -394,10 +406,14 @@ fn start(state: &Mutex<State>, id: &str, checkpoint: &str) -> Response<Full<Byte
         }
     }
     let fail_sidecar_rules = state.fail_sidecar_rules;
+    let fail_workload_starts = state.fail_workload_starts;
     let Some(container) = state.containers.get_mut(id) else {
         return error_reply(StatusCode::NOT_FOUND, "no such container");
     };
-    if failing(&container.name, FAIL_START) || (!checkpoint.is_empty() && failing(&container.name, FAIL_RESTORE)) {
+    if failing(&container.name, FAIL_START)
+        || (!checkpoint.is_empty() && failing(&container.name, FAIL_RESTORE))
+        || (fail_workload_starts && !container.name.ends_with("-egress-proxy"))
+    {
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "start refused");
     }
     container.status = "running".to_string();
@@ -494,6 +510,14 @@ fn list(state: &Mutex<State>, filters: &str) -> Response<Full<Bytes>> {
         return error_reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("unknown container state: {unknown}: invalid argument"),
+        );
+    }
+    // Docker has no `stopping` state; Podman does.
+    if !state.podman_statuses && statuses.iter().any(|status| status == "stopping") {
+        return error_reply(
+            StatusCode::BAD_REQUEST,
+            "invalid filter 'status=stopping': invalid value for state (stopping): must be one of created, running, \
+             paused, restarting, removing, exited, dead",
         );
     }
     let listed: Vec<(&String, &Container)> = state

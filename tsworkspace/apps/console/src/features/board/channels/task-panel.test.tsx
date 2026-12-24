@@ -6,7 +6,7 @@ import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureLeaseRecord, resetTabState } from './tab-state';
-import { fakeClient, message, renderInspector, thread, viewer } from './test-support';
+import { fakeClient, fakeRest, json, message, renderInspector, thread, verifiedRun, viewer } from './test-support';
 
 const future = () => BigInt(Date.now() + 600_000);
 const open = { channel: 'general', thread: 't-1' };
@@ -272,7 +272,14 @@ describe('terminal controls', () => {
 
   it('offers the terminal for a live task when the Console can open it', async () => {
     serveStatus({ state: 'ready', credentials: 'proxy', terminal: true });
-    renderInspector(withThread(running()), open);
+    const task = running().task!;
+    const held = {
+      epoch: task.lease!.epoch.toString(),
+      session: task.session!,
+      terminal: 'sandbox-terminal:lease-1:term-1',
+    };
+    const rest = fakeRest(() => json(verifiedRun(held)));
+    renderInspector(withThread(running()), open, rest);
     expect(await screen.findByRole('button', { name: 'View terminal' })).toBeInTheDocument();
   });
 

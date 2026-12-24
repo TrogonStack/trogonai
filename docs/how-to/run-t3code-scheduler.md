@@ -69,6 +69,14 @@ exits. If renewal fails, the process stops serving requests and processing
 timers. Configure your supervisor to restart it after failure. A crash can
 leave the lease held for up to 30 seconds.
 
+When you upgrade from a release that wrote bare UUID schedule IDs, first deploy
+consumers that accept the `sch_` form in replies, events and delivery
+headers. Do not roll back once the new release has started. As soon as it
+processes events, it writes checkpoints, timers and events that the older
+release cannot read, even when no new command has arrived. After a rollback, a
+resumed schedule can stay unarmed, and one unreadable timer stops the older
+release from processing any timer. Fix problems by deploying a newer release.
+
 ## Schedule a delivery
 
 For Node, follow `tsworkspace/packages/proto/README.md` to generate the

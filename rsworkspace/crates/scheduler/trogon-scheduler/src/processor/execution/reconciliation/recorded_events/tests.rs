@@ -583,12 +583,7 @@ fn lane_key_routes_decodable_events_by_payload_schedule_id() {
     };
 
     let (key, decoded) = lane_route_from_stream_event(&stream_event);
-    assert_eq!(
-        key.as_str(),
-        crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01")
-            .unwrap()
-            .to_string()
-    );
+    assert_eq!(key, "0198fa2f6d0a7b1a8cf9f762e73a1c01");
     assert_ne!(key.as_str(), "wrong-stream");
     // The decoded change is threaded so the worker does not decode again.
     let DecodedScheduleEvent::Change(change) = decoded else {
@@ -658,4 +653,46 @@ fn lane_route_from_stream_event_routes_undecoded_on_decode_error() {
     let (key, decoded) = lane_route_from_stream_event(&stream_event);
     assert_eq!(key.as_str(), stream_event.stream_id);
     assert!(matches!(decoded, DecodedScheduleEvent::Undecoded));
+}
+
+#[test]
+fn stream_routing_matches_either_form_of_the_payload_id() {
+    let key = "0198fa2f6d0a7b1a8cf9f762e73a1c02";
+    let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c02";
+    for payload_id in [key, object_id] {
+        let recorded = v1::ScheduleEvent {
+            event: Some(
+                v1::SchedulePaused {
+                    schedule_id: payload_id.to_string(),
+                }
+                .into(),
+            ),
+        };
+        let mut stream_event = StreamEvent {
+            stream_id: String::new(),
+            event: Event {
+                id: EventId::new(Uuid::from_u128(4)),
+                r#type: recorded.event_type().unwrap().to_string(),
+                content: recorded.encode().unwrap(),
+                headers: Headers::empty(),
+            },
+            stream_position: StreamPosition::try_new(1).expect("position is non-zero"),
+            recorded_at: at_instant(),
+        };
+        let change = decode_schedule_change(&recorded).unwrap();
+        for (stream_id, matches) in [
+            (key, true),
+            (object_id, true),
+            ("0198fa2f6d0a7b1a8cf9f762e73a1c03", false),
+            ("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c03", false),
+            ("not-a-schedule", false),
+        ] {
+            stream_event.stream_id = stream_id.to_string();
+            assert_eq!(
+                stream_routing_matches_payload(&stream_event, &change),
+                matches,
+                "{stream_id}"
+            );
+        }
+    }
 }

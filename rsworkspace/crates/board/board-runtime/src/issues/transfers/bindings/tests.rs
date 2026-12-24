@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::Server;
+use board_domain::issue_book::{IssueLocation, Transfer, TransferIdentity, TransferReceipt};
 use tokio::sync::Barrier;
 
 const BOARD: &str = "brd_01jd0000000000000000000060";
@@ -60,8 +61,6 @@ fn home_binding_rejects_missing_resource_ids() {
 }
 
 fn owner(revision: u64, destination: &str) -> Binding {
-    use board_domain::issue_book::{IssueLocation, Transfer, TransferIdentity, TransferReceipt};
-
     let identity = TransferIdentity::new(
         IssueLocation {
             board: "brd_01jd0000000000000000000061".into(),

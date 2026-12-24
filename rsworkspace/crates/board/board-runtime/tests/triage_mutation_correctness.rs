@@ -173,12 +173,12 @@ async fn intake(
         .await
 }
 
-async fn lock_issue(store: &Store, board: &str, issue_id: &str, key: &str) -> Result<()> {
+async fn lock_issue(store: &Store, board: &str, thread_id: &str, key: &str) -> Result<()> {
     store
         .write_message(
             board,
             &owner(),
-            issue_id,
+            thread_id,
             Some(key.into()),
             ThreadAction::Collaborate(ConversationAction {
                 action: Some(ConversationActionCase::Lock(Box::default())),
@@ -217,7 +217,7 @@ async fn accept_and_duplicate_are_guarded_by_a_locked_thread() -> Result<()> {
 
     let accepted = intake(&store, BOARD, &reviewers, "Locked accept", "locked-accept").await?;
     let accepted_entry = accepted.triage_entry.clone().unwrap();
-    lock_issue(&store, BOARD, &accepted.issue.id, "lock-accept").await?;
+    lock_issue(&store, BOARD, &accepted.issue.thread_id, "lock-accept").await?;
     assert!(
         store
             .accept_triage_entry(
@@ -280,7 +280,7 @@ async fn accept_and_duplicate_are_guarded_by_a_locked_thread() -> Result<()> {
             None,
         )
         .await?;
-    lock_issue(&store, BOARD, &duplicated.issue.id, "lock-duplicate").await?;
+    lock_issue(&store, BOARD, &duplicated.issue.thread_id, "lock-duplicate").await?;
     let billing_scope = Scope(billing.clone());
     let owner_scope = Scope(owner());
     assert!(

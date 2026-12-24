@@ -207,16 +207,13 @@ fn inspect(container: &str, format: &str) -> TestResult<String> {
     Ok(docker(&["inspect", "--format", format, container]).ok_or("docker inspect")?)
 }
 
-/// The sidecar shares the workload's network namespace, so it is the container whose `NetworkMode` names the
-/// workload.
+/// The workload joins the sidecar's network namespace, so the workload's `NetworkMode` names the sidecar.
 fn find_sidecar(workload_id: &str) -> TestResult<String> {
-    let candidates = docker(&["ps", "-q", "--filter", "name=-egress-proxy"]).unwrap_or_default();
-    for id in candidates.lines() {
-        if inspect(id, "{{.HostConfig.NetworkMode}}")?.contains(workload_id) {
-            return Ok(id.to_string());
-        }
-    }
-    Err("no egress sidecar shares the workload's network".into())
+    let mode = inspect(workload_id, "{{.HostConfig.NetworkMode}}")?;
+    mode.strip_prefix("container:")
+        .filter(|sidecar| !sidecar.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "the workload does not share an egress sidecar's network".into())
 }
 
 fn proc_status_field(status: &str, key: &str) -> TestResult<String> {
@@ -247,7 +244,7 @@ async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult 
     let result = assertions(&provider, &lease_id, &stub.ip, &unlisted.ip).await;
     provider.cancel(&lease_id).await?;
     let sidecar = result?;
-    // Killing the workload must also stop a sidecar that shares its network.
+    // Cancelling the lease must also stop the sidecar that owns the network namespace.
     let running = docker(&["inspect", "--format", "{{.State.Running}}", &sidecar]);
     if running.as_deref() == Some("true") {
         let _ = docker(&["rm", "-f", &sidecar]);
@@ -263,7 +260,7 @@ async fn assertions(
     stub_ip: &str,
     unlisted_ip: &str,
 ) -> TestResult<String> {
-    // The sidecar installs its redirect after the workload starts; wait for it.
+    // The sidecar installs its redirect before the workload starts; wait for the proxy to answer.
     let fetch = |port: u16| format!("wget -q -T 5 -O - http://{stub_ip}:{port}/");
     let mut allowed = (1, String::new());
     for _ in 0..30 {

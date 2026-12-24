@@ -9,6 +9,7 @@ import {
   type TerminalAnswer,
   type TerminalGrant,
 } from './board-terminal.ts';
+import { headerValues, matchesHost } from './console-http.ts';
 import { RelayStartupError } from './provider-relay.ts';
 
 export const boardServiceName = 'trogonai.board.v1alpha1.BoardService';
@@ -176,8 +177,9 @@ export type BoardStatus = {
 export type SessionCheck = 'current' | 'changed' | 'signed-out';
 
 // The Board REST routes the channel inspector uses besides the RPC service: channel attachment upload and
-// download, and the Slack external delivery records of a thread. The page always POSTs, so the Console origin
-// check covers reads too, and the Console server calls the Board route with its own method.
+// download, the Slack external delivery records of a thread, and the check that the worker of its task is alive.
+// The page always POSTs, so the Console origin check covers reads too, and the Console server calls the Board route
+// with its own method.
 export const boardRestPrefix = '/board/v1alpha1/boards/';
 // Matches ATTACHMENT_LIMIT in board-runtime, so an oversized upload never leaves the Console server.
 export const boardAttachmentLimit = 4 * 1024 * 1024;
@@ -246,10 +248,10 @@ export function boardRestRoute(target: string): BoardRoute | undefined {
   if (kind === 'attachments' && parts.length === 3) {
     return { method: 'GET', path: `${base}/attachments/${id}`, headers: [], replies: fileReplies };
   }
-  if (kind === 'threads' && parts.length === 4 && tail === 'external') {
+  if (kind === 'threads' && parts.length === 4 && (tail === 'external' || tail === 'live-run')) {
     return {
       method: 'GET',
-      path: `${base}/threads/${id}/external`,
+      path: `${base}/threads/${id}/${tail}`,
       headers: [],
       replies: ['content-type', 'cache-control'],
     };
@@ -369,7 +371,7 @@ const tokenCookie = 'trogon_board_token';
 const maxStoredTokens = 64;
 
 function cookieValue(req: IncomingMessage, name: string): string | undefined {
-  const headers = req.headersDistinct.cookie;
+  const headers = headerValues(req, 'cookie');
   if (headers?.length !== 1) return undefined;
   const values = headers[0]
     .split(';')
@@ -548,7 +550,7 @@ export function boardGateway(options: BoardGatewayOptions) {
 
   // Every Board call passes here, so no route can forward a tag the session no longer matches.
   function admit(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute) {
-    const tags = req.headersDistinct['trogonai-session'];
+    const tags = headerValues(req, 'trogonai-session');
     if (!tags) return forward(req, res, target, route);
     if (tags.length !== 1 || !sessionTag.test(tags[0])) return sessionChanged(res);
     let closed = false;
@@ -570,7 +572,7 @@ export function boardGateway(options: BoardGatewayOptions) {
   function forward(req: IncomingMessage, res: ServerResponse, target: URL, route: BoardRoute, tag?: string) {
     const headers: Record<string, string> = {};
     for (const name of route.headers) {
-      const values = req.headersDistinct[name];
+      const values = headerValues(req, name);
       if (!values) continue;
       if (values.length !== 1) return res.writeHead(400).end();
       headers[name] = values[0];
@@ -583,7 +585,7 @@ export function boardGateway(options: BoardGatewayOptions) {
     }
     if (credentials === 'trusted-proxy') {
       // Only the Board gateway verifies the signature and authorizes the subject.
-      const authorization = req.headersDistinct.authorization;
+      const authorization = headerValues(req, 'authorization');
       if (authorization?.length !== 1 || !bearer.test(authorization[0])) {
         return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
       }
@@ -695,7 +697,7 @@ export function boardGateway(options: BoardGatewayOptions) {
 
   function terminalAuthorization(req: IncomingMessage): TerminalGrant | Promise<TerminalGrant | undefined> | undefined {
     if (credentials === 'trusted-proxy') {
-      const authorization = req.headersDistinct.authorization;
+      const authorization = headerValues(req, 'authorization');
       return authorization?.length === 1 && bearer.test(authorization[0])
         ? { authorization: authorization[0] }
         : undefined;
@@ -720,6 +722,7 @@ export function boardGateway(options: BoardGatewayOptions) {
       untilMs: Math.min(sandbox.expiresAtMs, personUntil ?? sandbox.expiresAtMs),
       // The page never chooses a credential, so a bearer smuggled in a subprotocol never reaches the gateway.
       dropProtocol: true,
+      live: async () => (await sessionToken!(req)) !== undefined,
     };
   }
 
@@ -818,12 +821,11 @@ export function isBoardRequest(target: string) {
 export function consolePageRequest(origin: string) {
   const { host } = new URL(origin);
   return (req: IncomingMessage) => {
-    const site = req.headersDistinct['sec-fetch-site'];
+    const site = headerValues(req, 'sec-fetch-site');
     return (
-      req.headersDistinct.origin?.length === 1 &&
+      headerValues(req, 'origin')?.length === 1 &&
       req.headers.origin === origin &&
-      req.headersDistinct.host?.length === 1 &&
-      req.headers.host === host &&
+      matchesHost(req, host) &&
       (site === undefined || (site.length === 1 && site[0] === 'same-origin'))
     );
   };

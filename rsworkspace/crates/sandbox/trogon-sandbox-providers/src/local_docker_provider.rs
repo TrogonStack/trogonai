@@ -110,8 +110,8 @@ impl LocalDockerProvider {
         self.default_user.as_deref()
     }
 
-    /// Enables egress violation events from the sidecar. The sidecar shares
-    /// the sandbox container's network namespace, so a loopback host in
+    /// Enables egress violation events from the sidecar. The sidecar owns the
+    /// network namespace the sandbox container joins, so a loopback host in
     /// `nats_url` is rewritten to `host.docker.internal`; on Linux the Docker
     /// host must resolve that name for the sidecar.
     pub fn with_violation_nats_url(mut self, nats_url: impl Into<String>) -> Self {

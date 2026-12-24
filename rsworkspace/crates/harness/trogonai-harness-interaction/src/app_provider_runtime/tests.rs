@@ -1,19 +1,5 @@
 use super::*;
 
-struct TestApp {
-    provider_selection: Runtime,
-}
-
-impl HasProviderSelection for TestApp {
-    fn provider_selection(&self) -> &Runtime {
-        &self.provider_selection
-    }
-
-    fn provider_selection_mut(&mut self) -> &mut Runtime {
-        &mut self.provider_selection
-    }
-}
-
 #[derive(Debug)]
 struct RecordingPool;
 
@@ -31,19 +17,6 @@ fn provider_runtime_adopts_an_owned_selection_without_a_fallible_publication() {
     runtime.adopt_owned(ProviderId::Codex, "gpt-model");
     assert_eq!(runtime.selection().provider, ProviderId::Codex);
     assert_eq!(runtime.selection().model, "gpt-model");
-}
-
-#[test]
-fn provider_runtime_helpers_read_and_replace_through_the_app_surface() {
-    let mut app = TestApp {
-        provider_selection: Runtime::new(),
-    };
-    replace_selection(&mut app, ProviderId::Grok, "grok-2");
-    assert_eq!(provider(&app), ProviderId::Grok);
-    assert_eq!(model(&app), "grok-2");
-    replace_model(&mut app, "grok-3");
-    assert_eq!(provider(&app), ProviderId::Grok);
-    assert_eq!(model(&app), "grok-3");
 }
 
 #[test]

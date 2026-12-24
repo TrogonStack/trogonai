@@ -8,11 +8,12 @@ import {
   type OutgoingHttpHeaders,
   type RequestListener,
 } from 'node:http';
+import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { board } from '@trogonai/proto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   boardAttachmentLimit,
@@ -179,6 +180,72 @@ describe('Board allowlist', () => {
       expect(result.text, mode).not.toContain('handle-for-the-page');
     }
     expect(calls).toHaveLength(0);
+  });
+});
+
+// Every browser speaks HTTP/2 to the Console once TLS negotiates it, and Node gives that request another shape.
+describe('Board forwarding over HTTP/2', () => {
+  async function http2Client(handler: ReturnType<typeof providerConsole>) {
+    const server = createHttp2Server(handler).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected loopback');
+    const peer = connect(`http://127.0.0.1:${address.port}`);
+    onTestFinished(() => {
+      peer.destroy();
+      server.close();
+    });
+    return async (path: string, headers: Record<string, string | string[]>, body = '{}') => {
+      const names = { ':method': 'POST', ':scheme': 'https', ':authority': new URL(origin).host, ':path': path };
+      const call = peer.request({ ...names, ...post, ...headers });
+      call.end(body);
+      const [reply] = await once(call, 'response');
+      let text = '';
+      for await (const part of call) text += part;
+      return { status: reply[':status'] as number, session: reply['trogonai-session'], text };
+    };
+  }
+
+  it('forwards a page call and holds it to the same checks as over HTTP/1.1', async () => {
+    const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: '{"issues":[]}' }));
+    const relayPort = await listen(proxyRelay('tag_1').listener);
+    const call = await http2Client(
+      providerConsole({
+        features: new Set(['provider-settings', 'board']),
+        dist,
+        origin,
+        relayPort,
+        authMode: 'trusted-proxy',
+        boardUpstream: upstream,
+      }),
+    );
+    const signedIn = { authorization: jwt, 'trogonai-session': 'tag_1' };
+    expect(await call(listMethod, signedIn, '{"boardId":"brd-1"}')).toMatchObject({
+      status: 200,
+      text: '{"issues":[]}',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toBe('{"boardId":"brd-1"}');
+    expect(calls[0].headers.authorization).toBe(jwt);
+    expect(calls[0].headers['board-session']).toBe('tag_1');
+
+    expect(await call(listMethod, { ...signedIn, 'trogonai-session': 'tag_0' })).toMatchObject({
+      status: 409,
+      session: 'mismatch',
+    });
+    for (const [changed, status] of [
+      [{ origin: 'https://evil.example' }, 403],
+      [{ origin: [origin, origin] }, 403],
+      [{ 'sec-fetch-site': 'cross-site' }, 403],
+      [{ ':authority': 'evil.example' }, 403],
+      [{ host: 'evil.example' }, 403],
+      [{ authorization: 'Bearer nope' }, 401],
+    ] as const) {
+      expect((await call(listMethod, { ...signedIn, ...(changed as object) })).status, JSON.stringify(changed)).toBe(
+        status,
+      );
+    }
+    expect(calls).toHaveLength(1);
   });
 });
 
@@ -478,6 +545,7 @@ describe('Board calls from a tab whose session was replaced', () => {
     ['an attachment upload', `${rest}/attachments`],
     ['an attachment download', `${rest}/attachments/att-1`],
     ['the external delivery records', `${rest}/threads/t-1/external`],
+    ['the live run check', `${rest}/threads/t-1/live-run`],
   ] as const;
 
   it.each(routes)('refuses %s with a stale tag behind a trusted proxy, before Board', async (_name, path) => {
@@ -712,7 +780,7 @@ describe('local Compose Console', () => {
   });
 });
 
-describe('Board channel attachment and external delivery routes', () => {
+describe('Board channel attachment, external delivery and live run routes', () => {
   const files = '/board/v1alpha1/boards/brd-1/attachments';
   const sameOrigin = { origin, authorization: jwt };
 
@@ -830,6 +898,31 @@ describe('Board channel attachment and external delivery routes', () => {
     expect(calls[1].url).toBe('/v1alpha1/boards/brd-1/threads/slack%3AC1/external');
   });
 
+  it('asks Board to check the worker of a thread through a Board GET', async () => {
+    const answer = '{"verified":false,"reason":"unavailable"}';
+    const { calls, upstream } = await boardUpstreamServer(() => ({
+      status: 200,
+      body: answer,
+      headers: { 'Cache-Control': 'private, no-store', 'Set-Cookie': 'a=b' },
+    }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    const path = '/board/v1alpha1/boards/brd-1/threads/t-1/live-run';
+    const result = await call('POST', path, { ...sameOrigin, 'trogonai-session': 'tag_1' });
+    expect(result.status).toBe(200);
+    expect(result.text).toBe(answer);
+    expect(result.headers['cache-control']).toBe('private, no-store');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('GET');
+    expect(calls[0].url).toBe('/v1alpha1/boards/brd-1/threads/t-1/live-run');
+    expect(calls[0].headers.authorization).toBe(jwt);
+    expect(calls[0].headers['board-session']).toBe('tag_1');
+    expect((await call('GET', path, { authorization: jwt })).status).toBe(405);
+    expect((await call('POST', path, { origin })).status).toBe(401);
+    expect((await call('POST', path, { origin: 'https://evil.example', authorization: jwt })).status).toBe(403);
+    expect(calls).toHaveLength(1);
+  });
+
   it('attaches the signed-in persons token in direct sign-in mode', async () => {
     const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'bytes' }));
     const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
@@ -896,6 +989,7 @@ describe('Board channel attachment and external delivery routes', () => {
       '/board/v1alpha1/boards/brd-1/attachments/att-1?x=1',
       '/board/v1alpha1/boards/brd-1/threads/t-1',
       '/board/v1alpha1/boards/brd-1/threads/t-1/messages',
+      '/board/v1alpha1/boards/brd-1/threads/t-1/live-run/extra',
       '/board/v1alpha1/boards/brd-1/issues/i-1/attachments/1/download',
       '/board/v1alpha1/boards//attachments',
       '/board/v1alpha1/boards/brd-1/attachments/a%2Fb',

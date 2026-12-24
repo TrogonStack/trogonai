@@ -188,7 +188,7 @@ pub fn lane_route_from_stream_event(stream_event: &StreamEvent) -> (String, Deco
         schedule_change_from_stream_event(stream_event)
     }));
     match decoded {
-        Ok(Ok(Some(change))) => (change.schedule_id().to_string(), DecodedScheduleEvent::Change(change)),
+        Ok(Ok(Some(change))) => (change.schedule_id().storage_key(), DecodedScheduleEvent::Change(change)),
         Ok(Ok(None)) => (stream_lane_id(stream_event), DecodedScheduleEvent::Foreign),
         Ok(Err(error)) => {
             tracing::warn!(
@@ -210,10 +210,13 @@ pub fn lane_route_from_stream_event(stream_event: &StreamEvent) -> (String, Deco
     }
 }
 
-/// Returns whether the stream envelope id resolves to the same lane as the
+/// Returns whether the stream envelope id names the same schedule as the
 /// decoded payload schedule id.
+///
+/// The envelope id is the storage key when it comes from a delivered subject
+/// and the object id when it comes from a typed stream read.
 pub fn stream_routing_matches_payload(stream_event: &StreamEvent, change: &ScheduleChange) -> bool {
-    change.schedule_id().to_string() == stream_event.stream_id
+    ScheduleId::parse(&stream_event.stream_id).is_ok_and(|id| id == *change.schedule_id())
 }
 
 /// Decodes a fully materialized `v1::ScheduleEvent` into a schedule change.

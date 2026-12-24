@@ -3,6 +3,7 @@ import { board } from '@trogonai/proto';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { TerminalSession, sameBinding, terminalBinding, terminalSocketUrl } from './terminal';
+import { verifiedRun } from './test-support';
 
 const future = BigInt(Date.now() + 600_000);
 
@@ -17,6 +18,8 @@ const claimed = (extra: MessageInitShape<typeof board.TaskSchema> = {}) =>
       ...(extra as object),
     },
   });
+
+const run = { epoch: '3', session: 'sess-1', terminal: 'sandbox-terminal:lease-1:term-1' };
 
 class FakeSocket {
   static OPEN = 1;
@@ -99,14 +102,17 @@ describe('terminalSocketUrl', () => {
 describe('TerminalSession', () => {
   let socket: FakeSocket;
   let readThread: Mock<(id: string, signal: AbortSignal) => Promise<board.Thread>>;
+  let probeRun: Mock<(id: string, signal: AbortSignal) => Promise<unknown>>;
   let session: TerminalSession;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     socket = new FakeSocket();
     readThread = vi.fn(async (_id: string, _signal: AbortSignal) => claimed());
-    session = new TerminalSession({ readThread, createSocket: () => socket as unknown as WebSocket });
+    probeRun = vi.fn(async (_id: string, _signal: AbortSignal) => verifiedRun(run));
+    session = new TerminalSession({ readThread, probeRun, createSocket: () => socket as unknown as WebSocket });
     session.update(terminalBinding('b', claimed()));
+    await vi.waitFor(() => expect(session.getSnapshot().worker).toBe('alive'));
   });
   afterEach(() => {
     session.dispose();
@@ -271,5 +277,116 @@ describe('TerminalSession', () => {
     await attach(true);
     socket.onmessage?.({ data: 'not json' });
     expect(session.getSnapshot().status).toBe('Invalid terminal response.');
+  });
+
+  it.each([
+    ['no worker answers', { verified: false, reason: 'unavailable' }],
+    ['another claim answers', verifiedRun({ ...run, epoch: '2' })],
+    ['another agent session answers', verifiedRun({ ...run, session: 'sess-2' })],
+    ['another terminal answers', verifiedRun({ ...run, terminal: 'sandbox-terminal:lease-1:term-2' })],
+    ['the answer names no process', verifiedRun(run, '')],
+    ['the answer is not one Board gives', null],
+  ])('opens no socket and drops the output when %s', async (_name, answer) => {
+    await attach(true);
+    socket.reply(opened(true));
+    socket.reply(data(0, 'secret'));
+    session.detach();
+    socket = new FakeSocket();
+    probeRun.mockResolvedValue(answer);
+    await attach(true);
+    expect(probeRun).toHaveBeenLastCalledWith('t-1', expect.any(AbortSignal));
+    expect(socket.sent).toHaveLength(0);
+    expect(session.getSnapshot()).toMatchObject({
+      phase: 'idle',
+      worker: 'unavailable',
+      log: '',
+      status: "The task's agent process does not answer. The terminal is unavailable.",
+    });
+  });
+
+  it('treats a failed check as a worker that does not answer', async () => {
+    probeRun.mockRejectedValue(new Error('Board request failed (503).'));
+    await session.attach(true);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', worker: 'unavailable' });
+  });
+
+  it('never sends a line once the worker stops answering', async () => {
+    await attach(false);
+    socket.reply(opened(false));
+    probeRun.mockResolvedValue({ verified: false, reason: 'unavailable' });
+    await session.send('ls');
+    expect(socket.sent.map(({ tool }) => tool)).toEqual(['sandbox_terminal_attach', 'sandbox_terminal_detach']);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', worker: 'unavailable', sending: false });
+  });
+
+  it('ends the attachment when another process answers for the run, until it is attached again', async () => {
+    await attach(false);
+    socket.reply(opened(false));
+    socket.reply(data(0, 'first'));
+    probeRun.mockResolvedValue(verifiedRun(run, 'worker-2'));
+    await session.send('ls');
+    expect(socket.sent.map(({ tool }) => tool)).toEqual(['sandbox_terminal_attach', 'sandbox_terminal_detach']);
+    expect(session.getSnapshot()).toMatchObject({
+      phase: 'idle',
+      worker: 'alive',
+      log: '',
+      status: "The task's agent process changed. Attach again to continue.",
+    });
+    socket = new FakeSocket();
+    await attach(true);
+    expect(socket.sent[0].payload).not.toHaveProperty('resume_from');
+    socket.reply(opened(true));
+    expect(session.getSnapshot().phase).toBe('viewing');
+  });
+
+  it('checks the worker again every 15 seconds, detaching when it stops and recovering when it returns', async () => {
+    vi.useFakeTimers();
+    session.update(undefined);
+    session.update(terminalBinding('b', claimed()));
+    expect(session.getSnapshot().worker).toBe('checking');
+    await vi.advanceTimersByTimeAsync(0);
+    await attach(true);
+    socket.reply(opened(true));
+    socket.reply(data(0, 'output'));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(session.getSnapshot()).toMatchObject({ phase: 'viewing', worker: 'alive', log: 'output' });
+    probeRun.mockResolvedValue({ verified: false, reason: 'unavailable' });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(socket.sent.at(-1)?.tool).toBe('sandbox_terminal_detach');
+    expect(session.getSnapshot()).toMatchObject({ phase: 'idle', worker: 'unavailable', log: '' });
+    probeRun.mockResolvedValue(verifiedRun(run));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(session.getSnapshot()).toMatchObject({
+      phase: 'idle',
+      worker: 'alive',
+      status: 'Viewing does not take input control. Detach to change modes.',
+    });
+    session.update(undefined);
+    probeRun.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(probeRun).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late answer for a run it no longer shows, and checks again after one that never comes', async () => {
+    vi.useFakeTimers();
+    let answer!: (value: unknown) => void;
+    probeRun.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    session.update(undefined);
+    session.update(terminalBinding('b', claimed()));
+    const signal = probeRun.mock.lastCall![1];
+    session.update(undefined);
+    expect(signal.aborted).toBe(true);
+    answer(verifiedRun(run));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.getSnapshot().worker).toBe('checking');
+
+    probeRun.mockImplementationOnce(
+      (_id, stop) => new Promise((_resolve, reject) => stop.addEventListener('abort', () => reject(new Error('late')))),
+    );
+    session.update(terminalBinding('b', claimed()));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(session.getSnapshot().worker).toBe('unavailable');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(session.getSnapshot().worker).toBe('alive');
   });
 });

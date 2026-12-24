@@ -54,7 +54,7 @@ impl Harness {
     }
 
     fn checkpoint_key(&self, id: &str) -> String {
-        format!("v1.{}", key_for_stream(id))
+        format!("v1.{}", key_for_stream(id).storage_key())
     }
 
     async fn process(&self, event: &v1::ScheduleEvent, id: &str, position: u64) -> Processed {
@@ -1008,6 +1008,34 @@ async fn decoded_foreign_event_is_skipped_and_acked() {
 
     assert_eq!(processed.outcome, ProcessedOutcome::SkippedForeign);
     assert_eq!(processed.ack, AckAction::Ack);
+}
+
+#[tokio::test]
+async fn a_schedule_recorded_before_ids_were_prefixed_keeps_running() {
+    let harness = Harness::new();
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
+    let mut creation = created(id, ScheduleEventStatus::Scheduled, every());
+    let Some(v1::__buffa::oneof::schedule_event::Event::ScheduleCreated(inner)) = &mut creation.event else {
+        panic!("expected a creation");
+    };
+    inner.schedule_id = id.to_string();
+    let pause = v1::ScheduleEvent {
+        event: Some(
+            v1::SchedulePaused {
+                schedule_id: id.to_string(),
+            }
+            .into(),
+        ),
+    };
+
+    assert_eq!(
+        harness.process(&creation, id, 1).await.outcome,
+        ProcessedOutcome::Published
+    );
+    assert_eq!(harness.process_armed(id, 2).await.outcome, ProcessedOutcome::Published);
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    harness.process(&pause, id, 3).await;
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
 }
 
 #[tokio::test]

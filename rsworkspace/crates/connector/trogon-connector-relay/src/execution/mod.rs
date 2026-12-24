@@ -33,7 +33,7 @@ pub use http_transport::{
 pub use ingress_admission::{
     AuditReceipt, ConnectionAuditSink, ConnectionGrantSource, ConnectionPermitSource, ConnectorBindingSource,
     ConnectorHttpGrantResolver, ConnectorHttpGrantResolverError, ConnectorIngressAdmission, LiveConnection,
-    LiveConnectionSource,
+    LiveConnectionSource, LiveHttpAuthentication,
 };
 pub use journaled_http::{
     AdmittedHttpBinding, HttpEffectPort, HttpEffectResponse, HttpInvocationDenial, HttpInvocationRevalidator,
