@@ -36,11 +36,7 @@ use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, NatsSecretExchangeClient, ProbedIdentity,
     post_exchange_correlation,
 };
-<<<<<<< HEAD
-use trogon_nats::test_support::{CoreTestServer, confirm_subscribed};
-=======
-use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
->>>>>>> 57ff5606e (feat(identity-probe): gate staged credential access on durable attempt audit)
+use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer, confirm_subscribed};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 
 const NOW_SECONDS: i64 = 1_800_000_000;
