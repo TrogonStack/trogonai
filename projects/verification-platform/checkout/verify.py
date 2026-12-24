@@ -133,18 +133,19 @@ def compile_core(folder):
 
 def source_contract():
     """Resolve the fixture's Decider dependency to the original repository crate."""
-    metadata = json.loads(
-        run(
-            "cargo",
-            "metadata",
-            "--offline",
-            "--locked",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            str(RUST / "Cargo.toml"),
-        )
+    command = (
+        "cargo",
+        "metadata",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        str(RUST / "Cargo.toml"),
     )
+    try:
+        metadata = json.loads(run(*command, "--offline"))
+    except subprocess.CalledProcessError:
+        metadata = json.loads(run(*command))
     manifests = [
         Path(package["manifest_path"]).resolve()
         for package in metadata["packages"]
