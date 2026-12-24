@@ -323,6 +323,16 @@ fn start_cleanup_watchdog(id: &str) -> Option<ChildStdin> {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // SAFETY: this hook runs in the freshly forked child before `exec` and only establishes
+    // a new session so the cleanup watcher survives termination of its parent process group.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = command.spawn().ok()?;
     child.stdin.take()
 }
