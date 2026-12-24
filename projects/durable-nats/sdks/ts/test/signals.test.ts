@@ -42,7 +42,6 @@ class FakeNetwork implements Network {
     _options?: unknown,
   ): Promise<ResponseEnvelope<R>> {
     this.sent.push(env as RequestEnvelope<unknown>);
-    if (env.kind === "promise.get") throw { status: 404 };
     return (await this.reply(env as RequestEnvelope<unknown>)) as ResponseEnvelope<R>;
   }
 
@@ -857,6 +856,7 @@ describe("signal workflow context", () => {
 
   it("binds and receives through the context", async () => {
     const network = new FakeNetwork((env) => {
+      if (env.kind === "promise.get") throw { status: 404 };
       if (env.kind === "signal.bind") {
         return response(env.kind, {
           inbox: "order-42",
@@ -940,14 +940,15 @@ describe("signal workflow context", () => {
   });
 
   it("suspends without a task.suspend when a wait is registered", async () => {
-    const network = new FakeNetwork((env) =>
-      response(env.kind, {
+    const network = new FakeNetwork((env) => {
+      if (env.kind === "promise.get") throw { status: 404 };
+      return response(env.kind, {
         message: null,
         waiting: true,
         replay: false,
         activeGeneration: 1,
-      }),
-    );
+      });
+    });
     const ctx = new Context({
       corrId: "task-1",
       network,

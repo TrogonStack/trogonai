@@ -64,11 +64,25 @@ describe("durable futures", () => {
     expect(invoke).toHaveBeenCalledOnce();
   });
 
-  it("throws a rejected remote outcome back into the generator exactly at the join", async () => {
+  it("throws a stored rejected remote outcome back at beginRpc", async () => {
     const { network, run } = setup(function* (ctx) {
       const future = yield* ctx.beginRpc("compute");
       try {
         return yield* ctx.awaitFuture(future);
+      } catch (error) {
+        return { handled: error };
+      }
+    });
+    expect(await run()).toEqual({ type: "suspended", awaiting: ["parent.0"] });
+    await settlePromise(network, "parent.0", "rejected", defaultCodec.encode("denied"));
+    expect(await run()).toEqual({ type: "error", error: "denied" });
+  });
+
+  it("throws a stored rejected beginRpc outcome at the begin call", async () => {
+    const { network, run } = setup(function* (ctx) {
+      try {
+        yield* ctx.beginRpc("compute");
+        return "unexpected";
       } catch (error) {
         return { handled: error };
       }

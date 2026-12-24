@@ -618,14 +618,6 @@ export async function runCoroutine(
     return future;
   }
 
-  async function storedFuture(child: DurablePromise): Promise<Future<unknown>> {
-    const value = await decodeOutcome(child, opts);
-    const result: CoroutineResult = child.state === "resolved"
-      ? { type: "done", value }
-      : { type: "error", error: value };
-    return trackFuture(child.id, Promise.resolve(result));
-  }
-
   async function suspend(awaiting: string[]): Promise<CoroutineResult> {
     const rest = await flushWork(pendingWork);
     const ids = dedupeIds([...awaiting, ...rest.suspended]);
@@ -992,7 +984,14 @@ export async function runCoroutine(
           trace.spawn(childId, effect.fnName, effect.args);
           const child = await claim(effect, "step");
           if (child.state !== "pending") {
-            input = await storedFuture(child);
+            const value = await decodeOutcome(child, opts);
+            if (child.state === "resolved") {
+              input = trackFuture(child.id, Promise.resolve({ type: "done", value }));
+              isError = false;
+            } else {
+              input = value;
+              isError = true;
+            }
             continue;
           }
           if (opts.replay) haltAtFrontier(childId);
@@ -1032,7 +1031,14 @@ export async function runCoroutine(
           const { call } = effect;
           const child = await claim(call, "rpc");
           if (child.state !== "pending") {
-            input = await storedFuture(child);
+            const value = await decodeOutcome(child, opts);
+            if (child.state === "resolved") {
+              input = trackFuture(child.id, Promise.resolve({ type: "done", value }));
+              isError = false;
+            } else {
+              input = value;
+              isError = true;
+            }
             continue;
           }
           if (opts.replay) haltAtFrontier(call.id);
