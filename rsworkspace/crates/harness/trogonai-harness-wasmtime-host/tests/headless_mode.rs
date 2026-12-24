@@ -251,7 +251,7 @@ async fn run(script: Script, output: OutputFormat, rules: &[PermissionRule], max
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let exit = tokio::time::timeout(
-        Duration::from_secs(60),
+        support::HANG_GUARD,
         run_headless_component(
             engine,
             component,

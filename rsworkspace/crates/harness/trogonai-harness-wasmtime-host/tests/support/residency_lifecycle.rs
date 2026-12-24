@@ -125,7 +125,7 @@ impl ResidencyAdapter for Adapter {
         fresh.observe(restored.session).await;
         let agent = fresh.instance.trogonstack_trogonai_agent();
         tokio::time::timeout(
-            Duration::from_secs(15),
+            crate::support::HANG_GUARD,
             fresh.store.run_concurrent(async |accessor| {
                 loop {
                     let status = agent

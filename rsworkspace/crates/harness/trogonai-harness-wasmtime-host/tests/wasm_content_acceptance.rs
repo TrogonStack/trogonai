@@ -146,7 +146,7 @@ async fn typed_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow:
         }
         let mut answered = BTreeSet::new();
         let receipt = tokio::time::timeout(
-            Duration::from_secs(15),
+            support::HANG_GUARD,
             guest.run_concurrent(async |a| {
                 loop {
                     let permissions: Vec<_> = live
@@ -203,7 +203,7 @@ async fn typed_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow:
                 done: Some(done),
             },
         )?;
-        tokio::time::timeout(Duration::from_secs(15), guest.run_concurrent(async |_| wait.await)).await???;
+        tokio::time::timeout(support::HANG_GUARD, guest.run_concurrent(async |_| wait.await)).await???;
         let events = std::mem::take(&mut *events.lock().unwrap());
         content::no_canary(format!("{events:?}").as_bytes());
         eprintln!("CONTENT typed turn {index} events: {events:#?}");
@@ -310,7 +310,7 @@ async fn typed_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow:
             done: Some(done),
         },
     )?;
-    tokio::time::timeout(Duration::from_secs(15), guest.run_concurrent(async |_| wait.await)).await???;
+    tokio::time::timeout(support::HANG_GUARD, guest.run_concurrent(async |_| wait.await)).await???;
     assert_eq!(format!("{:?}", *events.lock().unwrap()), format!("{all:?}"));
     resource.resource_drop_async(&mut guest).await?;
     content::no_canary(&stdout.contents());
@@ -424,7 +424,7 @@ async fn acp_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow::R
         input.close();
         result
     };
-    tokio::time::timeout(Duration::from_secs(45), async { tokio::try_join!(run, client) }).await??;
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, client) }).await??;
     assert_eq!(
         input.permission_count(),
         if scenario == Scenario::RichTool { 2 } else { 0 }

@@ -500,7 +500,7 @@ pub fn response<'a>(frames: &'a [Value], id: &str) -> &'a Value {
 }
 
 pub async fn wait(control: &Input, output: &MemoryOutputPipe, id: &str) -> anyhow::Result<Vec<Value>> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(crate::support::HANG_GUARD, async {
         loop {
             let frames = frames(output)?;
             control.answer_permissions(&frames);

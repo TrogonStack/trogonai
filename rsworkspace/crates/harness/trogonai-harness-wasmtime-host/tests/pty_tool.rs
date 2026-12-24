@@ -154,7 +154,7 @@ fn alive(pid: &str) -> bool {
 }
 
 async fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + support::HANG_GUARD;
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -183,7 +183,7 @@ async fn assert_family_gone(root: &TempRoot) {
 }
 
 async fn started_within<F: Future>(future: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(60), future)
+    tokio::time::timeout(support::HANG_GUARD, future)
         .await
         .expect("the call finishes")
 }

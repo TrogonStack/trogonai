@@ -31,21 +31,21 @@ fn help(no_color: Option<&str>) -> Vec<u8> {
         command.env("NO_COLOR", value);
     }
     let mut child = command.spawn().unwrap();
-    let output = pty_harness::read_master_for(&pty.master, Duration::from_secs(3));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + pty_harness::HANG_GUARD;
+    let mut output = Vec::new();
     loop {
+        output.extend(pty_harness::read_master_for(&pty.master, Duration::from_millis(20)));
         if let Some(status) = child.try_wait().unwrap() {
+            output.extend(pty_harness::read_master_for(&pty.master, Duration::from_millis(20)));
             assert!(status.success());
-            break;
+            break output;
         }
         if Instant::now() >= deadline {
             child.kill().unwrap();
             child.wait().unwrap();
             panic!("help failed to finish");
         }
-        std::thread::sleep(Duration::from_millis(5));
     }
-    output
 }
 #[cfg_attr(
     trogonai_missing_tool_components,

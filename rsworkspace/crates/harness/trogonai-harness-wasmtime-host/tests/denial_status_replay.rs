@@ -235,7 +235,7 @@ impl Typed {
         let agent = self.instance.trogonstack_trogonai_agent();
         let session = self.session;
         tokio::time::timeout(
-            Duration::from_secs(20),
+            support::HANG_GUARD,
             self.guest.run_concurrent(async |a| {
                 loop {
                     let receipt = agent.session().call_command_status(a, session, "turn".into()).await?;
@@ -260,7 +260,7 @@ impl Typed {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         events.pipe(&mut self.guest, Forward(send))?;
         tokio::time::timeout(
-            Duration::from_secs(20),
+            support::HANG_GUARD,
             self.guest.run_concurrent(async |a| {
                 let mut all = Vec::new();
                 let mut asked = Vec::new();

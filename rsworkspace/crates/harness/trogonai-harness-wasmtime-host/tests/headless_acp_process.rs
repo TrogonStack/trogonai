@@ -16,11 +16,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-/// The first reply waits for a debug build to compile the guest, which is slow
-/// under a loaded suite.
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
-/// Every later step is cheap, so a hang there should be reported quickly.
-const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 const OFFLINE_MODEL: &str = "reference/offline";
 
 /// A runner process with an ACP client on its standard streams.
@@ -66,7 +61,7 @@ impl Runner {
     /// Sends one request and returns its response with the notifications that
     /// arrived before it.
     fn call(&mut self, method: &str, params: Value) -> (Value, Vec<Value>) {
-        self.call_within(STEP_TIMEOUT, method, params)
+        self.call_within(support::HANG_GUARD, method, params)
     }
 
     fn call_within(&mut self, timeout: Duration, method: &str, params: Value) -> (Value, Vec<Value>) {
@@ -97,7 +92,7 @@ impl Runner {
     /// Closes the client's end and waits for the runner to leave on its own.
     fn finish(mut self) -> ExitStatus {
         drop(self.child.stdin.take());
-        let deadline = Instant::now() + STEP_TIMEOUT;
+        let deadline = Instant::now() + support::HANG_GUARD;
         loop {
             if let Some(status) = self.child.try_wait().expect("the runner can be polled") {
                 return status;
@@ -139,7 +134,7 @@ fn refusal(arguments: &[&str]) -> String {
 
 fn initialize_at_protocol_v1(runner: &mut Runner) {
     let (initialized, _) = runner.call_within(
-        STARTUP_TIMEOUT,
+        support::HANG_GUARD,
         "initialize",
         json!({"protocolVersion":1,"clientCapabilities":{}}),
     );

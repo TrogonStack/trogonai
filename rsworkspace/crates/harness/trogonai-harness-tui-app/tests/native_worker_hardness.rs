@@ -40,7 +40,7 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_types::{HistoryTurn, InterruptedHistoryTurn, ModelId, SessionId, UnixMillis, UserTurn};
 
 fn committed(profile: &Profile, expected: usize, master: &rustix::fd::OwnedFd) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + pty_harness::HANG_GUARD;
     while profile.committed_turn_count() < expected {
         assert!(Instant::now() < deadline, "the turn was not committed");
         pty_harness::read_master_for(master, Duration::from_millis(20));
@@ -120,9 +120,9 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
     defer_mcp_tools(&profile);
     provider.retain_requests(&profile);
     let wire = mcp_configuration(&profile);
-    let first_deadline = Instant::now() + Duration::from_secs(30);
+    let first_deadline = Instant::now() + pty_harness::SCENARIO_WATCHDOG;
     let mut first =
-        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(30));
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     let first_workflow = pty_harness::WorkflowWait::capture(&first, first_deadline);
     first.submit("Select and call the fixture echo tool.");
     first.until_workflow("RESUME_WORKER_SEED", &first_workflow);
@@ -130,13 +130,13 @@ fn a_fresh_native_resume_registers_a_remembered_tool_before_its_first_call() {
     let session = profile.only_session_id();
     first.finish();
 
-    let resumed_deadline = Instant::now() + Duration::from_secs(30);
+    let resumed_deadline = Instant::now() + pty_harness::SCENARIO_WATCHDOG;
     let mut resumed = pty_harness::AcceptancePty::start_with_watchdog(
         TEST,
         &profile,
         &["resume", "--id", &session],
         &[],
-        Duration::from_secs(30),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     let resumed_workflow = pty_harness::WorkflowWait::capture(&resumed, resumed_deadline);
     resumed.submit("Call the remembered echo tool immediately without another selection.");
@@ -476,7 +476,7 @@ fn child_failure_observation_case(test: &str, first_reply: FirstReply) {
         Reply::Refusal("fixture-child-failed"),
         Reply::Text("PARENT_OBSERVED_CHILD_FAILURE"),
     ]);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + pty_harness::SCENARIO_WATCHDOG;
     let delayed = matches!(first_reply, FirstReply::GatedDelay).then(|| FirstReplyDelay::start(&provider, deadline));
     let profile = Profile::new(
         if delayed.is_some() {
@@ -490,7 +490,7 @@ fn child_failure_observation_case(test: &str, first_reply: FirstReply) {
     provider.retain_requests(&profile);
     full_access(&profile);
     let mut terminal =
-        pty_harness::AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &[], Duration::from_secs(30));
+        pty_harness::AcceptancePty::start_with_watchdog(test, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     let _stop_proxy_before_terminal = delayed.as_ref().map(FirstReplyStop);
     let workflow = pty_harness::WorkflowWait::capture(&terminal, deadline);
     terminal.submit("Delegate the fixture task and report the child failure.");
@@ -532,19 +532,19 @@ fn cancelling_a_native_child_publishes_its_terminal_state_and_releases_the_paren
     let profile = Profile::new("native-child-cancellation", Some(provider.url()), false);
     full_access(&profile);
     provider.retain_requests(&profile);
-    let terminal_deadline = Instant::now() + Duration::from_secs(30);
+    let terminal_deadline = Instant::now() + pty_harness::SCENARIO_WATCHDOG;
     let mut terminal =
-        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(30));
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     let terminal_workflow = pty_harness::WorkflowWait::capture(&terminal, terminal_deadline);
     terminal.submit("Delegate a task that waits for cancellation.");
-    pty_harness::read_master_until(&terminal.master, Duration::from_secs(5), |_| {
+    pty_harness::read_master_until(&terminal.master, terminal.remaining(), |_| {
         provider.request_count() >= 2
     });
     assert_eq!(provider.request_count(), 2, "the child must start before cancellation");
     let admitted = managed_registry(&profile).expect("the real managed registry exists");
     assert_eq!(admitted["children"][0]["phase"], "running");
     pty_harness::send_ctrl_c(&terminal.master);
-    pty_harness::read_master_until(&terminal.master, Duration::from_secs(5), |_| {
+    pty_harness::read_master_until(&terminal.master, terminal.remaining(), |_| {
         provider.stream_disconnected()
             && managed_registry(&profile).is_some_and(|registry| {
                 matches!(
@@ -607,16 +607,16 @@ fn a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash() {
     let profile = Profile::new("native-child-crash-reopen", Some(provider.url()), false);
     full_access(&profile);
     provider.retain_requests(&profile);
-    let terminal_deadline = Instant::now() + Duration::from_secs(30);
+    let terminal_deadline = Instant::now() + pty_harness::SCENARIO_WATCHDOG;
     let mut terminal =
-        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(30));
+        pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], pty_harness::SCENARIO_WATCHDOG);
     let terminal_workflow = pty_harness::WorkflowWait::capture(&terminal, terminal_deadline);
     terminal.submit("Remember the conversation before child execution.");
     terminal.until_workflow("CHILD_CRASH_SEED", &terminal_workflow);
     committed(&profile, 1, &terminal.master);
     let session = profile.only_session_id();
     terminal.submit("Start the persistent fixture child.");
-    pty_harness::read_master_until(&terminal.master, Duration::from_secs(5), |_| {
+    pty_harness::read_master_until(&terminal.master, terminal.remaining(), |_| {
         provider.request_count() >= 3
     });
     assert_eq!(provider.request_count(), 3);
@@ -624,13 +624,13 @@ fn a_native_parent_reopen_recovers_a_child_interrupted_by_a_process_crash() {
     assert_eq!(before["children"][0]["phase"], "running");
     terminal.crash();
 
-    let resumed_deadline = Instant::now() + Duration::from_secs(30);
+    let resumed_deadline = Instant::now() + pty_harness::SCENARIO_WATCHDOG;
     let mut resumed = pty_harness::AcceptancePty::start_with_watchdog(
         TEST,
         &profile,
         &["resume", "--id", &session],
         &[],
-        Duration::from_secs(30),
+        pty_harness::SCENARIO_WATCHDOG,
     );
     let resumed_workflow = pty_harness::WorkflowWait::capture(&resumed, resumed_deadline);
     assert_eq!(
@@ -694,7 +694,7 @@ fn failed_acceptance_retains_real_shepherd_panic_stderr() {
     let profile = Profile::new("retained-shepherd-panic", None, false);
     let terminal = pty_harness::AcceptancePty::start(TEST, &profile, &["tui"]);
     terminal.submit("/exit");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = terminal.deadline();
     loop {
         if terminal.shepherd.stderr_buffer.lock().unwrap().contains(PANIC) {
             break;
@@ -766,7 +766,7 @@ fn commit_wait_keeps_a_real_pty_producer_and_native_history_moving() {
         rustix::fs::fcntl_setfl(&slave, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
         let bytes = [b'x'; 4096];
         let mut accepted = 0;
-        let saturation_deadline = Instant::now() + Duration::from_secs(5);
+        let saturation_deadline = Instant::now() + pty_harness::HANG_GUARD;
         loop {
             match rustix::io::write(&slave, &bytes) {
                 Ok(count) => accepted += count,
@@ -797,11 +797,11 @@ fn commit_wait_keeps_a_real_pty_producer_and_native_history_moving() {
         .expect("the actual native history publishes after output completes");
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        assert!(saturated.recv_timeout(Duration::from_secs(5)).unwrap() > 0);
+        assert!(saturated.recv_timeout(pty_harness::HANG_GUARD).unwrap() > 0);
         assert_eq!(profile.committed_turn_count(), 0);
         committed(&profile, 1, &master);
     }));
-    let rescue_deadline = Instant::now() + Duration::from_secs(5);
+    let rescue_deadline = Instant::now() + pty_harness::HANG_GUARD;
     while !producer.is_finished() && Instant::now() < rescue_deadline {
         pty_harness::read_master_for(&master, Duration::from_millis(20));
     }
