@@ -27,8 +27,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead,
 };
+use trogon_scheduler::SchedulerError;
 use trogon_scheduler_domain::{
-    CreateSchedule,
+    CreateSchedule, CreateScheduleDecideError,
     domain::{CatchupWindow, Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleId, ScheduleMessage},
 };
 use trogon_scheduler_domain::{RemoveSchedule, RemoveScheduleError};
@@ -170,51 +171,45 @@ impl Schedules {
             .context("missing schedule after write")
     }
 
+    /// Sets the alarm for the occurrence a schedule waits for.
+    ///
+    /// Whoever changed the schedule and the reactor that follows it both arm it, often at once. The
+    /// alarm's id names its occurrence, so an alarm that exists is the one this call would set, and
+    /// one that was removed rang for an occurrence that is already settled.
     async fn arm(&self, board: &str, view: &ScheduleView) -> Result<()> {
         let ScheduleStatus::Pending { due_at_ms } = view.status else {
             return Ok(());
         };
         let at =
             chrono::DateTime::from_timestamp_millis(i64::try_from(due_at_ms)?).context("invalid schedule timestamp")?;
-        let timer_id = timer_id(board, &view.id, due_at_ms);
-        let payload = serde_json::to_string(&DueOccurrence {
+        let body = serde_json::to_string(&DueOccurrence {
             board: board.to_owned(),
             schedule: view.id.clone(),
             due_at_ms,
         })?;
-        let matches_timer = |timer: trogon_scheduler::Schedule| -> bool {
-            timer.schedule == trogon_scheduler::ScheduleEventSchedule::At { at }
-                && matches!(timer.delivery,trogon_scheduler::ScheduleEventDelivery::NatsMessage{ref subject,..} if subject == DUE_SUBJECT)
-                && timer.message.content.as_str() == payload
-                && timer.status == trogon_scheduler::ScheduleEventStatus::Scheduled
-        };
-        let query = trogon_scheduler::GetSchedule::new(timer_id.clone().into());
-        if let Some(timer) = trogon_scheduler::get_schedule(&self.timers.schedules_bucket, query.clone()).await? {
-            ensure!(matches_timer(timer), "native timer conflicts with Board occurrence");
-            return Ok(());
-        }
         let create = CreateSchedule {
             // Set, so an alarm armed or rung late still rings: the scheduler drops one it plans more
             // than a few minutes late when no window is set.
             catchup_window: Some(CatchupWindow::new(ALARM_CATCHUP)?),
-            id: timer_id,
+            id: timer_id(board, &view.id, due_at_ms),
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::At { at },
             delivery: Delivery::nats_event(DUE_SUBJECT)?,
             message: ScheduleMessage {
-                content: MessageContent::json(payload.clone()),
+                content: MessageContent::json(body),
                 ..Default::default()
             },
         };
-        let result = Box::pin(CommandExecution::new(&self.timers.event_store, &create).execute()).await;
-        if let Err(error) = result
-            && !trogon_scheduler::get_schedule(&self.timers.schedules_bucket, query)
-                .await?
-                .is_some_and(matches_timer)
-        {
-            return Err(error.into());
+        match Box::pin(CommandExecution::new(&self.timers.event_store, &create).execute()).await {
+            Ok(_)
+            | Err(
+                CommandError::Decide(
+                    CreateScheduleDecideError::AlreadyExists { .. } | CreateScheduleDecideError::ScheduleDeleted { .. },
+                )
+                | CommandError::Append(SchedulerError::OptimisticConcurrencyConflict { .. }),
+            ) => Ok(()),
+            Err(error) => Err(error.into()),
         }
-        Ok(())
     }
 
     pub async fn create(&self, board: &str, id: &str, caller: &Caller, spec: ScheduleSpec) -> Result<ScheduleView> {
