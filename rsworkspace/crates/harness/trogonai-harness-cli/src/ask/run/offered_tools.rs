@@ -24,6 +24,7 @@ pub(crate) use constants::ON_REQUEST;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::ToolName;
 use trogonai_harness_types::command_tool::{CommandTool, SHELL_TOOL_NAME};
+use trogonai_harness_types::script_tool::{SCRIPT_TOOL_NAME, is_script_tool};
 
 /// What `--tools` asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +73,8 @@ impl OfferedTools {
             } else {
                 return Err(OfferedToolsError::Unrecognized(entry.to_owned()));
             };
+            // A run that turned scripts off by the tool's retired name still means it.
+            let name = if is_script_tool(name) { SCRIPT_TOOL_NAME } else { name };
             let name = ToolName::new(name).map_err(|_| OfferedToolsError::InvalidName(name.to_owned()))?;
             list.push(name);
         }
