@@ -63,10 +63,6 @@ import suites
 
 HERE = Path(__file__).resolve().parent
 NATIVE = "trogonai-agent"
-# The same agent and artifact, offered `run_script` as well. Run it beside
-# ``NATIVE`` in one run, so the two arms share the model server and the clock.
-NATIVE_SCRIPTS = "trogonai-agent-scripts"
-NATIVE_ARMS = {NATIVE: {}, NATIVE_SCRIPTS: {"script_engine": "djs"}}
 # Harbor's reference agents: no model call, so no capture proxy.
 MODEL_FREE = frozenset({"oracle", "nop"})
 AGENT_TIMEOUT = 2400
@@ -282,17 +278,16 @@ def native_limits(timeout: int = AGENT_TIMEOUT, keep_sessions: bool = False) -> 
     session events under each trial's logs."""
     from openenv.harbor import seams
 
-    from trogonai_harbor.seam import build_seam
+    from trogonai_harbor.seam import ARMS, build_seam
 
-    seam = build_seam()
     extra = NATIVE_LIMITS | {"max_duration_seconds": timeout}
     if keep_sessions:
         extra["keep_sessions"] = True
-    for arm, options in NATIVE_ARMS.items():
+    for arm in ARMS:
+        seam = build_seam(arm)
         seams.SEAMS[arm] = dataclasses.replace(
             seam,
-            name=arm,
-            kwargs=lambda *a, options=options: seam.kwargs(*a) | extra | options,
+            kwargs=lambda *a, seam=seam: seam.kwargs(*a) | extra,
         )
 
 
@@ -452,13 +447,14 @@ async def main(args: argparse.Namespace) -> None:
                 )
             else:
                 from trogonai_harbor.bootstrap import run_rollout
+                from trogonai_harbor.seam import ARMS
 
                 result = await run_rollout(
                     task_dir=task,
                     harness=harness,
                     sandbox="docker",
                     registry=capture.registry,
-                    intercept_url=https_url if harness in NATIVE_ARMS else http_url,
+                    intercept_url=https_url if harness in ARMS else http_url,
                     model=args.model,
                     trials_dir=out / harness,
                     session_prefix=f"{task.name}-a{attempt}",

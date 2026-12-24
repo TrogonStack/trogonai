@@ -87,10 +87,9 @@ class TrogonAIOptions(InstalledAgentOptions):
             "timeout. Off by default; enabling it drops --no-save."
         ),
     )
-    script_engine: Annotated[
-        Literal["djs"] | None,
-        Env(SCRIPT_ENGINE_ENV, fallback=SCRIPT_ENGINE_ENV),
-    ] = Field(
+    # Not read from the host's environment: a variable left set there would give
+    # scripts to the arm of a comparison that is meant to go without.
+    script_engine: Literal["djs"] | None = Field(
         default=None,
         description="Engine that runs scripts, which offers `run_script`. Off by default.",
     )

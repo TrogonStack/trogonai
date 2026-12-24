@@ -17,6 +17,8 @@ sys.path.insert(0, str(REALREPO))
 
 import bench
 
+from trogonai_harbor.seam import SCRIPTS_SEAM_NAME
+
 SAVED = {
     "suite": "realrepo",
     "tasks": [],
@@ -81,7 +83,7 @@ def test_only_the_scripts_arm_offers_scripts() -> None:
     try:
         bench.native_limits(123, keep_sessions=True)
         plain = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
-        scripts = seams.SEAMS[bench.NATIVE_SCRIPTS].kwargs("http://x", "s", "m")
+        scripts = seams.SEAMS[SCRIPTS_SEAM_NAME].kwargs("http://x", "s", "m")
         assert "script_engine" not in plain
         assert scripts == plain | {"script_engine": "djs"}, (
             "the arms differ in nothing else"

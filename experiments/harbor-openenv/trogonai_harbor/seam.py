@@ -16,6 +16,13 @@ from __future__ import annotations
 from typing import Any
 
 SEAM_NAME = "trogonai-agent"
+# The same agent, offered `run_script` as well.
+SCRIPTS_SEAM_NAME = "trogonai-agent-scripts"
+# What each arm passes the agent besides what every arm gets.
+ARMS: dict[str, dict[str, Any]] = {
+    SEAM_NAME: {},
+    SCRIPTS_SEAM_NAME: {"script_engine": "djs"},
+}
 PROVIDER_ID = "openenv-capture"
 CREDENTIAL_ENV = "TROGONAI_HARBOR_API_KEY"
 PROFILE_ENV = "TROGONAI_AGENT_HOME"
@@ -43,11 +50,12 @@ def _step_limit(limit: int) -> dict[str, Any]:
     return {"max_agent_steps": limit}
 
 
-def build_seam() -> Any:
+def build_seam(name: str = SEAM_NAME) -> Any:
     from openenv.harbor.seams import Seam
 
+    options = ARMS[name]
     return Seam(
-        name=SEAM_NAME,
+        name=name,
         dialect="openai_chat",
         model_fmt="{model}",
         import_path=IMPORT_PATH,
@@ -55,7 +63,7 @@ def build_seam() -> Any:
             CREDENTIAL_ENV: "{session}",
         },
         env={},
-        kwargs=_kwargs,
+        kwargs=lambda *a: _kwargs(*a) | options,
         step_limit=_step_limit,
         status="untested",
         notes=(
@@ -67,7 +75,7 @@ def build_seam() -> Any:
 
 
 def register(*, replace_existing: bool = False) -> str:
-    """Register the seam in OpenEnv's in-process registry.
+    """Register the seam of each arm in OpenEnv's in-process registry.
 
     Re-registering the same repo-owned seam is idempotent. A different seam
     already using the name is refused unless ``replace_existing`` is set, so a
@@ -75,13 +83,14 @@ def register(*, replace_existing: bool = False) -> str:
     """
     from openenv.harbor import seams
 
-    existing = seams.SEAMS.get(SEAM_NAME)
-    if existing is not None and not replace_existing:
-        if existing.import_path == IMPORT_PATH:
-            return SEAM_NAME
-        raise RuntimeError(
-            f"{SEAM_NAME!r} is already registered by {existing.import_path!r}; "
-            "pass replace_existing=True to override it"
-        )
-    seams.SEAMS[SEAM_NAME] = build_seam()
+    for name in ARMS:
+        existing = seams.SEAMS.get(name)
+        if existing is not None and not replace_existing:
+            if existing.import_path == IMPORT_PATH:
+                continue
+            raise RuntimeError(
+                f"{name!r} is already registered by {existing.import_path!r}; "
+                "pass replace_existing=True to override it"
+            )
+        seams.SEAMS[name] = build_seam(name)
     return SEAM_NAME
