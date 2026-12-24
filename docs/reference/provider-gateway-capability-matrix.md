@@ -16,13 +16,16 @@ where the row uses a real external provider.
 | Status | Meaning |
 | --- | --- |
 | `MVP runtime` | The current source has an executable managed route for the stated scope. The scope may still be limited to one endpoint, region or model. |
+| `Partial` | One runtime boundary exists, but another admission or deployment boundary still refuses the capability. |
 | `Separate runtime` | A personal OAuth or session path exists outside managed provider connections. It does not count as managed credential support. |
 | `Authoring only` | The protobufs and validation accept the choice for configuration or capability negotiation. Managed activation does not execute it. |
 | `Not implemented` | The choice is named by the contract, but no managed driver or release path exists. |
 | `Pending evidence` | Source or local fixtures exist, but process, hosted or real-provider acceptance is not established. |
 
-The current managed implementation accepts only a stored API key with bearer
-authorization. It requires managed access scope and injects an `Authorization:
+The current end-to-end managed implementation still accepts only a stored API
+key with bearer authorization. The release layer additionally supports
+`x-api-key`, but custody inventory and enrollment have not admitted that scheme.
+The bearer path requires managed access scope and injects an `Authorization:
 Bearer` header through the custody release path in
 `rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs:523-543`.
 Managed route dispatch currently accepts only OpenAI Responses and Bedrock
@@ -51,7 +54,7 @@ runtime paths and do not change the managed status above.
 | Authorization scheme | Current status | Current managed use | Work required |
 | --- | --- | --- | --- |
 | Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses and Bedrock Converse | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
-| `x-api-key` | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Implement exact header injection, provider compatibility and negative tests |
+| `x-api-key` | `Partial` | The release layer injects a sensitive `x-api-key` header, but custody inventory and enrollment still reject the scheme before managed routing | Admit the scheme through inventory and enrollment, then prove provider compatibility and hosted lifecycle behavior |
 | `x-goog-api-key` | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Implement exact header injection, provider compatibility and negative tests |
 | HEC token | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Define the driver-owned presentation and implement release, redaction and lifecycle checks |
 | Cloudflare AI Gateway | `Authoring only` | Shape-valid in the provider connection contract, rejected by managed release | Define the driver-owned presentation and implement endpoint, header and lifecycle checks |
@@ -103,7 +106,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 ### Typed credential release
 
 - [ ] Replace bearer-only extraction with a typed credential presentation and release plan.
-- [ ] Implement exact injection behavior for bearer, `x-api-key`, `x-goog-api-key`, HEC and Cloudflare AI Gateway.
+- [ ] Complete exact injection behavior for the remaining schemes and wire `x-api-key` through inventory and enrollment.
 - [ ] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, rotation, revocation and version pins for every scheme.
 - [ ] Add negative tests for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked material.
 
