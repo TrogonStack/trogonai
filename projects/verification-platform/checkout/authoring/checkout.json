@@ -1,0 +1,33 @@
+{
+  "namespace": "checkout",
+  "title": "Checkout payment",
+  "stream": "order",
+  "description": "Describe a checkout payment workflow for an order.",
+  "assumptions": [
+    "One immutable payment attempt belongs to each order.",
+    "The provider adapter correlates callbacks before delivering a command.",
+    "A timeout leaves the outcome uncertain until the provider responds.",
+    "Capture records a signed provider confirmation for the authorized attempt. It never initiates a charge.",
+    "A refusal emits no events. Capture requires authorization."
+  ],
+  "states": ["New", "Pending", "Uncertain", "Authorized", "Declined", "Captured"],
+  "commands": ["Request", "Authorize", "Decline", "Timeout", "Capture"],
+  "transitions": [
+    ["New", "Request", "Requested", "Pending"],
+    ["Pending", "Authorize", "Authorized", "Authorized"],
+    ["Pending", "Decline", "Declined", "Declined"],
+    ["Pending", "Timeout", "TimedOut", "Uncertain"],
+    ["Uncertain", "Authorize", "Authorized", "Authorized"],
+    ["Uncertain", "Decline", "Declined", "Declined"],
+    ["Authorized", "Capture", "Captured", "Captured"]
+  ],
+  "questions": [
+    ["attempt", "domain", ["Request"], "May a declined order start a new payment attempt? Which identity must change?"],
+    ["expiry", "domain", ["Capture"], "When does authorization expire, and what should capture do at or after the deadline?"],
+    ["late", "domain", ["Authorize", "Decline"], "What happens to a duplicate, contradictory or late callback, including after a timeout?"],
+    ["timeout", "domain", ["Timeout"], "If the provider never replies, who reconciles the payment and when may a retry occur?"],
+    ["cancellation", "domain", ["Capture"], "May cancellation race with capture after authorization? Which effect wins?"],
+    ["review", "administrator", ["Request", "Capture"], "Which cases must wait for an administrator, and which role may resume them?"],
+    ["projection", "domain", ["Request", "Authorize", "Decline", "Timeout", "Capture"], "Is the database a rebuildable view or can it authorize a payment?"]
+  ]
+}

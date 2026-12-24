@@ -1,0 +1,7 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -73,3 +73,3 @@
+             (State::Uncertain, Command::Decline) => Ok(Decision::event(Event::Declined)),
+-            (State::Authorized, Command::Capture) => Ok(Decision::event(Event::Captured)),
++            (State::Uncertain, Command::Capture) => Ok(Decision::event(Event::Captured)),
+             _ => Err(Refused),
