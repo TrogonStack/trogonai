@@ -44,3 +44,7 @@ pub(super) const CODE_LSP: &str = " The lsp calls: `await lsp.references(path, l
 pub(super) const CODE_TAIL: &str = " `console.log` lines are shown after the result.";
 
 pub(super) const UNAVAILABLE: &str = "run_script needs a script sandbox, which this host does not have.";
+
+/// The name `lsp` calls go out under. A program reaches it through its own
+/// `lsp` object, so it is taught apart from `tools`.
+pub(super) const LSP: &str = "lsp";

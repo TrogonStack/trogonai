@@ -24,14 +24,10 @@ use trogonai_harness_types::ToolName;
 mod constants;
 pub use constants::MAX_PROGRAM_BYTES;
 use constants::{
-    CODE_LEAD, CODE_LSP, CODE_MCP, CODE_TAIL, CODE_TOOLS, CODE_TOOLS_UNNAMED, LEAD, LISTED, ONLY_MCP, REACHES_LSP,
+    CODE_LEAD, CODE_LSP, CODE_MCP, CODE_TAIL, CODE_TOOLS, CODE_TOOLS_UNNAMED, LEAD, LISTED, LSP, ONLY_MCP, REACHES_LSP,
     REACHES_MCP, REACHES_TOOLS, TAIL, UNAVAILABLE,
 };
 pub use trogonai_harness_types::script_tool::SCRIPT_TOOL_NAME;
-
-/// The name `lsp` calls go out under. A program reaches it through its own
-/// `lsp` object, so it is taught apart from `tools`.
-const LSP: &str = "lsp";
 
 /// Whether a program may call `tool`: it opted in, the model is offered it, and
 /// it changes nothing.
