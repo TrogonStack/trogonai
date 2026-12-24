@@ -1,0 +1,7 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -118,3 +118,3 @@
+             Event::TimedOut => 4,
+-            Event::Captured => 5,
++            Event::Captured => 4,
+         };

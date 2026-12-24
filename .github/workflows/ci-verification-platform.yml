@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths: &verification-paths
       - 'projects/verification-platform/**'
+      - 'tlaworkspace/checkout-payment/**'
       - '.config/trogon/verify.json'
       - '.config/mise/tasks/trogon'
       - '.config/mise/tasks/tla/check'
       - '.config/mise/tasks/verification/**'
       - '.config/mise/tasks/check/verification-platform'
+      - '.config/mise/tasks/check/verification-checkout'
       - '.config/mise/tasks/check/native-atlas-inspection'
       - '.config/mise/tasks/check/native-atlas-analysis'
       - '.config/mise/tasks/check/native-atlas-storage'
@@ -18,6 +20,7 @@ on:
       - 'proto/buf.yaml'
       - 'proto/buf.lock'
       - 'rsworkspace/crates/verification/**'
+      - 'rsworkspace/crates/decider/**'
       - 'rsworkspace/crates/platform/trogon-nats/**'
       - 'rsworkspace/crates/scheduler/trogon-scheduler-domain/**'
       - 'rsworkspace/wasm-components/trogon-schedules-decider/**'
@@ -74,6 +77,9 @@ jobs:
           VERIFY_REPOSITORY_LEAN: '1'
           VERIFY_TLC_STARTER: '1'
         run: mise run --skip-tools github:workflows:ci-verification-platform:controls
+
+      - name: Check the checkout Event Model, Decider, JetStream, SQLite and formal controls
+        run: mise run --skip-tools check:verification-checkout
 
       - name: Check the native Atlas inspector and real binary contract
         run: mise run --skip-tools github:workflows:ci-verification-platform:native-atlas
