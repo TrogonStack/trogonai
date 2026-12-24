@@ -111,6 +111,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 == format!("{SUBJECT_PREFIX}.{{{{partition({},1)}}}}", args.partitions),
         "partition count differs from workflow stream"
     );
+    let kv_created_before = kv.stream.get_info().await?.created;
     let start = boundary(&kv).await?;
     let mut counts = Counts::default();
     durable_nats::inventory::scan(&kv, |state| counts.observe(state)).await?;
@@ -126,9 +127,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         counts.unacknowledged_requests += consumer.num_ack_pending;
     }
     let after = stream.get_info().await?;
+    let closing_boundary = boundary(&kv).await?;
+    let kv_created_after = kv.stream.get_info().await?.created;
     let stable = before.created == after.created
         && before.state.last_sequence == after.state.last_sequence
-        && start == boundary(&kv).await?;
+        && kv_created_before == kv_created_after
+        && start == closing_boundary;
     println!(
         "{}",
         serde_json::json!({

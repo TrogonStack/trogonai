@@ -149,6 +149,7 @@ $JS.API.DIRECT.GET.KV_WORKFLOW_STATE
 $JS.API.DIRECT.GET.KV_WORKFLOW_STATE.>
 $JS.API.CONSUMER.CREATE.WORKFLOW.>
 $JS.API.CONSUMER.LIST.WORKFLOW
+$JS.API.CONSUMER.INFO.WORKFLOW.>
 $JS.API.CONSUMER.MSG.NEXT.WORKFLOW.>
 $JS.API.CONSUMER.CREATE.KV_WORKFLOW_STATE
 $JS.ACK.WORKFLOW.>
@@ -186,6 +187,8 @@ Why the less obvious entries are present:
   ephemeral consumer-create permission.
 - `$JS.API.CONSUMER.LIST.WORKFLOW` is used by `status --all` to inspect
   durable consumers.
+- `$JS.API.CONSUMER.INFO.WORKFLOW.>` is used by `pending` to observe each
+  partition consumer's pending and acknowledgement counts.
 - `$JS.API.STREAM.UPDATE.WORKFLOW` is used when a restarted engine reconciles
   the existing stream.
 - The engine publishes responses to `workflow.internal.noreply`. `repair`
