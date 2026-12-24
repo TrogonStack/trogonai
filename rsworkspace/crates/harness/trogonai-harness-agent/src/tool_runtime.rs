@@ -18,6 +18,7 @@ use trogonai_harness_tooling::mcp_registry::{DynamicMcpTool, Resolution, resolve
 use trogonai_harness_tooling::mutation_commit::ApplyEnvironment;
 use trogonai_harness_tooling::registry::Registry;
 use trogonai_harness_tooling::{ToolCallOutcome, TracedToolCall};
+use trogonai_harness_types::script_tool::is_script_tool;
 use trogonai_harness_types::{Message, ToolCall, ToolLifecycleId, ToolStatus};
 
 use crate::file_mutation_execution;
@@ -452,11 +453,11 @@ async fn execute_resolved_call(
                 run_registered_tool(&dispatcher, machine.context, call, invocation).await
             }
             None => {
-                if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
+                if is_script_tool(call.name.as_str())
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
                     let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access)
-                        .in_turn(turn)
+                        .admitted_as(invocation)
                         .for_operation(operation());
                     let mut result = execution_result_from_dispatch(
                         machine

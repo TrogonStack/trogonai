@@ -1,6 +1,6 @@
 //! Code mode, end to end: a scripted model asks `trogonai-agent ask` to run a
-//! program that calls a real MCP server, and only what the program keeps comes
-//! back to the model.
+//! program that calls a real MCP server or reads files of the workspace, and
+//! only what the program keeps comes back to the model.
 //!
 //! Each runs once on djs, which is built into the agent, and once on the
 //! QuickJS component. The QuickJS runs need
@@ -48,6 +48,18 @@ const large = await mcp.call(tool.name, {});
 return { name: tool.name, schema: typeof tool.inputSchema, server: large.server };
 "#;
 
+/// Reads two files side by side and keeps the lines that matter.
+const READING_PROGRAM: &str = r#"
+const texts = await Promise.all(["a.txt", "b.txt"].map((path) => tools.read_file({ path })));
+return texts.flatMap((text) => text.split("\n")).filter((line) => line.includes("KEEP"));
+"#;
+
+/// Asks for a tool the run does not have, and hands back what it is told.
+const MISNAMING_PROGRAM: &str = r#"
+try { await tools.read({ path: "a.txt" }); return "ran"; }
+catch (error) { return error.message; }
+"#;
+
 fn component() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components/trogonai-script-sandbox.wasm")
 }
@@ -56,7 +68,7 @@ fn replies(program: &str) -> Vec<terminal_acceptance_tests::Reply> {
     vec![
         Reply::Tool {
             id: "script",
-            name: "mcp_run_script",
+            name: "run_script",
             arguments: json!({ "code": program }),
         },
         Reply::Text(FINISHED),
@@ -67,7 +79,7 @@ fn replies(program: &str) -> Vec<terminal_acceptance_tests::Reply> {
 fn configure(profile: &terminal_acceptance_tests::Profile, allow_inner: bool) {
     let path = profile.home().join(".trogonai-agent/settings.json");
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let mut permission = json!({ "*": "deny", "mcp_run_script": "allow" });
+    let mut permission = json!({ "*": "deny", "run_script": "allow" });
     if allow_inner {
         permission["mcp_bulk_large"] = json!("allow");
     }
@@ -163,13 +175,13 @@ fn only_what_the_program_keeps_reaches_the_model(engine: &OsStr) {
     run_ask(&profile, engine);
 
     assert!(
-        advertised(&provider.request(0)).contains(&"mcp_run_script".to_owned()),
-        "mcp_run_script is offered when the host has a sandbox"
+        advertised(&provider.request(0)).contains(&"run_script".to_owned()),
+        "run_script is offered when the host has a sandbox"
     );
     let told = result(&provider.request(1), "script");
     assert_eq!(
         told,
-        "{\"server\":\"bulk\",\"truncated\":true}\n\n[mcp_run_script made 1 call: mcp_bulk_large ok]"
+        "{\"server\":\"bulk\",\"truncated\":true}\n\n[run_script made 1 call: mcp_bulk_large ok]"
     );
 }
 
@@ -183,7 +195,7 @@ fn a_call_the_rules_do_not_allow_is_refused_to_the_program(engine: &OsStr) {
     let told = result(&provider.request(1), "script");
     assert_eq!(
         told,
-        "\"refused by permission\"\n\n[mcp_run_script made 1 call: mcp_bulk_large refused]"
+        "\"refused by permission\"\n\n[run_script made 1 call: mcp_bulk_large refused]"
     );
 }
 
@@ -197,12 +209,94 @@ fn a_program_finds_a_tool_without_the_model_seeing_its_schema(engine: &OsStr) {
     let told = result(&provider.request(1), "script");
     assert_eq!(
         told,
-        "{\"name\":\"mcp_bulk_large\",\"schema\":\"object\",\"server\":\"bulk\"}\n\n[mcp_run_script made 1 call: mcp_bulk_large ok; 2 lookups]"
+        "{\"name\":\"mcp_bulk_large\",\"schema\":\"object\",\"server\":\"bulk\"}\n\n[run_script made 1 call: mcp_bulk_large ok; 2 lookups]"
     );
     assert!(
         !advertised(&provider.request(1)).contains(&"mcp_bulk_large".to_owned()),
         "the program's lookups must not advertise the tool to the model"
     );
+}
+
+/// A run with no MCP server, whose rules allow the program and reading.
+fn configure_files_only(profile: &terminal_acceptance_tests::Profile) {
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["permission"] = json!({ "*": "deny", "run_script": "allow", "read": "allow" });
+    std::fs::write(path, settings.to_string()).unwrap();
+    for (name, kept) in [("a.txt", "KEEP alpha"), ("b.txt", "KEEP beta")] {
+        let text = format!("DROPPED one\n{kept}\nDROPPED two\n");
+        std::fs::write(profile.workspace().join(name), text).unwrap();
+    }
+}
+
+fn a_program_reads_two_files_and_returns_a_few_lines(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(READING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-reads", Some(provider.url()), false);
+    configure_files_only(&profile);
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    let first = provider.request(0);
+    let script = first["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "run_script")
+        .unwrap()
+        .to_string();
+    assert!(script.contains("read_file"), "{script}");
+    assert!(!script.contains("MCP") && !script.contains("mcp."), "{script}");
+
+    let second = provider.request(1);
+    let told = result(&second, "script");
+    let (kept, calls) = told.split_once("\n\n").unwrap();
+    assert_eq!(calls, "[run_script made 2 calls: read_file ok, read_file ok]");
+    let kept: Vec<String> = serde_json::from_str(kept).unwrap();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(
+        kept[0].contains("KEEP alpha") && kept[1].contains("KEEP beta"),
+        "{kept:?}"
+    );
+    assert!(
+        !second.to_string().contains("DROPPED"),
+        "what the program read and did not keep never reaches the model"
+    );
+}
+
+fn a_wrong_tool_name_tells_the_program_the_ones_there_are(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(MISNAMING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-misnames", Some(provider.url()), false);
+    configure_files_only(&profile);
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    let told = result(&provider.request(1), "script");
+    assert!(
+        told.starts_with("\"tools.read does not exist; tools has read_file.\""),
+        "only the tools this run offers are named: {told}"
+    );
+}
+
+#[test]
+fn a_program_reads_two_files_and_returns_a_few_lines_on_djs() {
+    a_program_reads_two_files_and_returns_a_few_lines(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn a_program_reads_two_files_and_returns_a_few_lines_on_quickjs() {
+    a_program_reads_two_files_and_returns_a_few_lines(component().as_os_str());
+}
+
+#[test]
+fn a_wrong_tool_name_tells_the_program_the_ones_there_are_on_djs() {
+    a_wrong_tool_name_tells_the_program_the_ones_there_are(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn a_wrong_tool_name_tells_the_program_the_ones_there_are_on_quickjs() {
+    a_wrong_tool_name_tells_the_program_the_ones_there_are(component().as_os_str());
 }
 
 #[test]

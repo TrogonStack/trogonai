@@ -304,7 +304,7 @@ pub const REPEATED_TERMINAL_VALIDATION_NOTICE: &str = "Repeated terminal validat
 /// What the model is told when a code-mode program's repeated invalid calls
 /// ended its tool loop.
 pub const REPEATED_SCRIPT_REFUSAL_NOTICE: &str =
-    "Repeated invalid calls inside mcp_run_script stopped the tool loop. The refused calls were not executed.";
+    "Repeated invalid calls inside run_script stopped the tool loop. The refused calls were not executed.";
 
 pub(crate) const TOOL_TRACE_SCOPE: &str = "tool";
 
@@ -789,8 +789,12 @@ pub(crate) const CALLS_ALREADY_RAN: &str =
 /// The built-in a program asks for by name when it uses `lsp.*`.
 pub(crate) const LSP: &str = "lsp";
 
-/// Why the tool cannot run on a machine with no MCP runtime to call into.
-pub(crate) const NO_MCP_RUNTIME: &str = "mcp_run_script needs an MCP runtime, which this session does not have.";
+/// Why the tool cannot run on a machine where a program could call nothing.
+pub(crate) const NOTHING_TO_CALL: &str =
+    "run_script needs an MCP runtime or a built-in tool a script can call, and this session has neither.";
+
+/// Why a program's MCP call cannot run on a machine with no runtime to make it.
+pub(crate) const NO_MCP_RUNTIME: &str = "this session has no MCP runtime, so a script cannot call MCP tools;";
 
 /// What the model is shown in place of an answer it did not write.
 pub(crate) const NOTHING_WRITTEN: &str = "Done.";

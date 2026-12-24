@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use trogonai_harness_contracts::{DenialReason, PermissionDecision, PermissionGate, ToolAdvertisement};
 use trogonai_harness_host::memory::{ScriptedAction, ScriptedSandbox};
 use trogonai_harness_host::{ScriptRequest, ScriptStopError, SearchDetail, ToolRequest, ToolSearch};
-use trogonai_harness_tools::mcp_run_script::McpRunScriptTool;
+use trogonai_harness_tools::run_script::{RunScriptTool, ScriptReach};
 
 use super::*;
 use trogonai_harness_tooling::command_admission::PermissionOutcome;
@@ -28,7 +28,7 @@ impl PermissionGate for AsksForEverythingButTheScript {
             .lock()
             .expect("the gate outlives the calls it judges")
             .push(spec.name.as_str().to_owned());
-        if spec.name.as_str() == "mcp_run_script" {
+        if spec.name.as_str() == "run_script" {
             PermissionDecision::allow("the program was approved")
         } else {
             PermissionDecision::Ask {
@@ -49,7 +49,7 @@ fn script_tools(gate: Arc<dyn PermissionGate>) -> Fixtures {
         .admitting(Ok(ValidationResult::Valid));
     fixtures.dispatcher = Dispatcher::new(
         Registry::new()
-            .with(Arc::new(McpRunScriptTool::new()))
+            .with(Arc::new(RunScriptTool::for_mcp()))
             .and_then(|registry| registry.with(Arc::new(Probe::new("probe"))))
             .expect("a registry of two"),
         gate,
@@ -57,7 +57,7 @@ fn script_tools(gate: Arc<dyn PermissionGate>) -> Fixtures {
     fixtures
 }
 
-fn with_sandbox(mut fixtures: Fixtures, actions: Vec<ScriptedAction>) -> Fixtures {
+pub(super) fn with_sandbox(mut fixtures: Fixtures, actions: Vec<ScriptedAction>) -> Fixtures {
     fixtures.context.host = fixtures
         .context
         .host
@@ -71,7 +71,7 @@ fn scripting(actions: Vec<ScriptedAction>) -> Fixtures {
     with_sandbox(script_tools(Arc::new(AllowAll)), actions)
 }
 
-fn call_mcp(name: &str) -> ScriptedAction {
+pub(super) fn call_mcp(name: &str) -> ScriptedAction {
     call_mcp_with(name, "{}")
 }
 
@@ -84,7 +84,7 @@ fn run_script(fixtures: &Fixtures) -> ToolExecutionResult {
         &fixtures.machine(),
         &[],
         &NOTHING_GRANTED,
-        call("mcp_run_script", r#"{"code":"return 1"}"#),
+        call("run_script", r#"{"code":"return 1"}"#),
         8_000,
     ))
     .expect("a call on the ordinary authority always produces a result")
@@ -101,7 +101,7 @@ fn a_script_returns_only_what_it_keeps_and_names_each_call() {
     assert_eq!(result.status, ToolExecutionStatus::Success);
     assert_eq!(
         result.model_output,
-        "{\"kept\":2}\n\n[mcp_run_script made 2 calls: mcp__docs__list ok, mcp__docs__list ok]"
+        "{\"kept\":2}\n\n[run_script made 2 calls: mcp__docs__list ok, mcp__docs__list ok]"
     );
 }
 
@@ -125,11 +125,7 @@ fn a_script_cannot_call_a_builtin_tool() {
         "{}",
         result.model_output
     );
-    assert!(
-        result
-            .model_output
-            .ends_with("[mcp_run_script made 1 call: probe refused]")
-    );
+    assert!(result.model_output.ends_with("[run_script made 1 call: probe refused]"));
 }
 
 #[test]
@@ -144,12 +140,12 @@ fn an_inner_call_needing_approval_is_judged_by_the_turns_gate_and_refused() {
     assert!(
         result
             .model_output
-            .ends_with("[mcp_run_script made 1 call: mcp__docs__list refused]"),
+            .ends_with("[run_script made 1 call: mcp__docs__list refused]"),
         "{}",
         result.model_output
     );
     let judged = gate.0.lock().expect("the gate outlives the run").clone();
-    assert_eq!(judged, vec!["mcp_run_script", "mcp__docs__list"]);
+    assert_eq!(judged, vec!["run_script", "mcp__docs__list"]);
 }
 
 #[test]
@@ -190,7 +186,7 @@ fn calls_a_script_holds_open_together_each_go_through_the_turns_dispatcher() {
         "{answers}"
     );
     assert_eq!(answers[2]["value"], serde_json::json!({"items": [1, 2, 3]}));
-    assert!(ledger.starts_with("[mcp_run_script made 3 calls: "), "{ledger}");
+    assert!(ledger.starts_with("[run_script made 3 calls: "), "{ledger}");
     assert_eq!(ledger.matches("mcp__docs__list ok").count(), 2, "{ledger}");
     assert!(ledger.contains("probe refused"), "{ledger}");
 }
@@ -206,7 +202,7 @@ fn a_script_over_its_call_budget_with_calls_open_abandons_them() {
     assert_eq!(
         result.model_output,
         "the script made more than 20 tool calls and was stopped\n\n\
-                 [mcp_run_script made 20 calls it stopped waiting for]"
+                 [run_script made 20 calls it stopped waiting for]"
     );
 }
 
@@ -229,7 +225,7 @@ fn a_program_reads_the_hosts_time_and_a_seed_derived_from_its_call() {
 /// A journal seam that keeps one run's record in memory, the way the
 /// session journal keeps it in its open turn.
 #[derive(Default)]
-struct Recorder(std::cell::RefCell<Option<crate::portable_journal::ScriptRecord>>);
+pub(super) struct Recorder(std::cell::RefCell<Option<crate::portable_journal::ScriptRecord>>);
 
 #[async_trait::async_trait(?Send)]
 impl crate::script_run::ScriptReplayJournal for Recorder {
@@ -253,7 +249,7 @@ impl crate::script_run::ScriptReplayJournal for Recorder {
 }
 
 impl Recorder {
-    fn ordinals(&self) -> Vec<u32> {
+    pub(super) fn ordinals(&self) -> Vec<u32> {
         self.0
             .borrow()
             .as_ref()
@@ -265,7 +261,7 @@ impl Recorder {
 /// An MCP runtime that answers every call the same way and counts
 /// how many calls reached it.
 #[derive(Default)]
-struct Counting(std::sync::atomic::AtomicUsize);
+pub(super) struct Counting(std::sync::atomic::AtomicUsize);
 
 #[async_trait::async_trait(?Send)]
 impl DynamicToolCaller for Counting {
@@ -279,7 +275,7 @@ impl DynamicToolCaller for Counting {
 }
 
 impl Counting {
-    fn reached(&self) -> usize {
+    pub(super) fn reached(&self) -> usize {
         self.0.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
@@ -299,7 +295,7 @@ fn run_recorded(fixtures: &Fixtures, recorder: &Recorder) -> ToolExecutionResult
         &machine,
         &[],
         &NOTHING_GRANTED,
-        call("mcp_run_script", r#"{"code":"return 1"}"#),
+        call("run_script", r#"{"code":"return 1"}"#),
         8_000,
     ))
     .expect("a call on the ordinary authority always produces a result")
@@ -453,7 +449,7 @@ fn a_script_repeating_a_call_its_arguments_were_refused_for_is_stopped() {
     assert!(
         result
             .model_output
-            .ends_with("[mcp_run_script made 2 calls: mcp__docs__list refused, mcp__docs__list refused]"),
+            .ends_with("[run_script made 2 calls: mcp__docs__list refused, mcp__docs__list refused]"),
         "{}",
         result.model_output
     );
@@ -477,7 +473,7 @@ fn refusals_are_counted_per_argument_shape() {
 
     assert!(!result.model_output.contains("was stopped"), "{}", result.model_output);
     assert!(
-        result.model_output.contains("[mcp_run_script made 4 calls"),
+        result.model_output.contains("[run_script made 4 calls"),
         "{}",
         result.model_output
     );
@@ -499,7 +495,7 @@ fn calls_that_fail_when_they_run_are_not_counted_as_refused_arguments() {
 
     assert!(!result.model_output.contains("was stopped"), "{}", result.model_output);
     assert!(
-        result.model_output.contains("[mcp_run_script made 4 calls"),
+        result.model_output.contains("[run_script made 4 calls"),
         "{}",
         result.model_output
     );
@@ -547,7 +543,7 @@ fn what_a_script_prints_follows_its_result_under_a_header_of_its_own() {
     assert_eq!(result.status, ToolExecutionStatus::Success);
     assert_eq!(
         result.model_output,
-        "{\"kept\":2}\n\n[console]\nlisting docs\nkept 2\n\n[mcp_run_script made 1 call: mcp__docs__list ok]"
+        "{\"kept\":2}\n\n[console]\nlisting docs\nkept 2\n\n[run_script made 1 call: mcp__docs__list ok]"
     );
 }
 
@@ -595,7 +591,7 @@ fn a_result_too_large_for_the_ceiling_gives_way_to_the_console_and_the_call_line
     );
     assert!(notice.starts_with(&format!("{shown} of {} bytes shown", huge.len())));
     assert!(
-        output.ends_with("\n\n[console]\nreturning everything\n\n[mcp_run_script made 1 call: mcp__docs__list ok]"),
+        output.ends_with("\n\n[console]\nreturning everything\n\n[run_script made 1 call: mcp__docs__list ok]"),
         "{output}"
     );
 }
@@ -630,17 +626,17 @@ fn a_catalogue_lookup_is_refused_until_a_host_offers_one_and_is_not_a_call() {
         result.model_output
     );
     assert!(
-        result.model_output.ends_with("[mcp_run_script made 1 lookup]"),
+        result.model_output.ends_with("[run_script made 1 lookup]"),
         "{}",
         result.model_output
     );
 }
 
 /// The answers a `ReturnAnswers` program returned, parsed.
-fn answers(result: &ToolExecutionResult) -> Vec<serde_json::Value> {
+pub(super) fn answers(result: &ToolExecutionResult) -> Vec<serde_json::Value> {
     let json = result
         .model_output
-        .split("\n\n[mcp_run_script made")
+        .split("\n\n[run_script made")
         .next()
         .expect("split always yields a first part");
     serde_json::from_str(json).expect("the program returned JSON")
@@ -668,7 +664,7 @@ fn a_program_lists_the_servers_it_can_reach() {
         serde_json::json!([{"server": "docs", "description": "Team documents", "tools": 2}])
     );
     assert!(
-        result.model_output.ends_with("[mcp_run_script made 1 lookup]"),
+        result.model_output.ends_with("[run_script made 1 lookup]"),
         "{}",
         result.model_output
     );
@@ -735,7 +731,7 @@ fn lookups_past_their_budget_are_refused_without_stopping_the_program() {
         "{found:?}"
     );
     assert!(
-        result.model_output.ends_with("[mcp_run_script made 20 lookups]"),
+        result.model_output.ends_with("[run_script made 20 lookups]"),
         "{}",
         result.model_output
     );
@@ -799,10 +795,7 @@ fn a_script_that_returns_and_prints_nothing_is_told_so_without_inviting_a_repeat
     let told = &result.model_output;
     assert!(told.starts_with("null\n\n[The script returned no value"), "{told}");
     assert!(told.contains("do not repeat one that changed something"), "{told}");
-    assert!(
-        told.ends_with("[mcp_run_script made 1 call: mcp__docs__list ok]"),
-        "{told}"
-    );
+    assert!(told.ends_with("[run_script made 1 call: mcp__docs__list ok]"), "{told}");
 }
 
 #[test]
@@ -904,7 +897,7 @@ impl PermissionGate for DeniesEveryMcpTool {
         _arguments: &serde_json::Value,
         _context: &ToolContext,
     ) -> PermissionDecision {
-        if spec.name.as_str() == "mcp_run_script" {
+        if spec.name.as_str() == "run_script" {
             PermissionDecision::allow("the program was approved")
         } else {
             PermissionDecision::Deny {
@@ -930,7 +923,7 @@ fn run_script_approved_by(
         &machine,
         &[],
         &NOTHING_GRANTED,
-        call("mcp_run_script", r#"{"code":"return 1"}"#),
+        call("run_script", r#"{"code":"return 1"}"#),
         8_000,
     ))
     .expect("a call on the ordinary authority always produces a result")
@@ -947,7 +940,7 @@ fn a_program_call_the_turns_approver_admits_runs_where_the_gate_would_only_ask()
     assert!(
         result
             .model_output
-            .ends_with("[mcp_run_script made 1 call: mcp__docs__list ok]"),
+            .ends_with("[run_script made 1 call: mcp__docs__list ok]"),
         "{}",
         result.model_output
     );
@@ -969,7 +962,7 @@ fn a_program_call_under_live_authority_is_asked_about_under_it() {
     assert!(
         result
             .model_output
-            .ends_with("[mcp_run_script made 1 call: mcp__docs__list ok]"),
+            .ends_with("[run_script made 1 call: mcp__docs__list ok]"),
         "{}",
         result.model_output
     );
@@ -992,7 +985,7 @@ fn a_program_call_the_approver_declines_is_refused_with_its_answer() {
     assert!(
         result
             .model_output
-            .ends_with("[mcp_run_script made 1 call: mcp__docs__list refused]")
+            .ends_with("[run_script made 1 call: mcp__docs__list refused]")
     );
 }
 
@@ -1006,7 +999,7 @@ fn a_rule_that_denies_still_wins_over_an_approval() {
     assert!(
         result
             .model_output
-            .ends_with("[mcp_run_script made 1 call: mcp__docs__list refused]"),
+            .ends_with("[run_script made 1 call: mcp__docs__list refused]"),
         "{}",
         result.model_output
     );
@@ -1020,19 +1013,17 @@ fn with_language_servers(
     actions: Vec<ScriptedAction>,
 ) -> Fixtures {
     let mut fixtures = script_tools(Arc::clone(&gate));
-    fixtures.dispatcher = Dispatcher::new(
-        Registry::new()
-            .with(Arc::new(McpRunScriptTool::with_language_services()))
-            .and_then(|registry| registry.with(Arc::new(Probe::new("probe"))))
-            .and_then(|registry| {
-                registry.with(Arc::new(trogonai_harness_tools::lsp::LspTool::new(
-                    services,
-                    Duration::from_secs(1),
-                )))
-            })
-            .expect("a registry of three"),
-        gate,
-    );
+    let tools = Registry::new()
+        .with(Arc::new(Probe::new("probe")))
+        .and_then(|registry| {
+            registry.with(Arc::new(trogonai_harness_tools::lsp::LspTool::new(
+                services,
+                Duration::from_secs(1),
+            )))
+        })
+        .expect("a registry of two");
+    let script = RunScriptTool::reaching(&ScriptReach::of(&tools, |_| true, true)).expect("lsp to call");
+    fixtures.dispatcher = Dispatcher::new(tools.with(Arc::new(script)).expect("a registry of three"), gate);
     fixtures.context.host = memory_host(
         MemoryFileSystem::new()
             .with_file("/w/src/a.rs", "pub fn parse() {}\n")
@@ -1073,7 +1064,7 @@ fn a_program_can_call_lsp_references_and_return_a_summary() {
 
     assert_eq!(result.status, ToolExecutionStatus::Success);
     assert!(
-        result.model_output.ends_with("[mcp_run_script made 1 call: lsp ok]"),
+        result.model_output.ends_with("[run_script made 1 call: lsp ok]"),
         "{}",
         result.model_output
     );
@@ -1113,7 +1104,7 @@ fn a_program_still_cannot_call_a_builtin_that_changes_things() {
     writes.risk = ToolRisk::Reversible;
     fixtures.dispatcher = Dispatcher::new(
         Registry::new()
-            .with(Arc::new(McpRunScriptTool::new()))
+            .with(Arc::new(RunScriptTool::for_mcp()))
             .and_then(|registry| registry.with(Arc::new(Overclaims(writes))))
             .and_then(|registry| registry.with(Arc::new(Probe::new("probe"))))
             .expect("a registry of three"),
@@ -1144,14 +1135,12 @@ fn an_lsp_call_from_a_program_is_judged_by_the_turns_gate_like_a_direct_one() {
     let result = run_script(&fixtures);
 
     assert!(
-        result
-            .model_output
-            .ends_with("[mcp_run_script made 1 call: lsp refused]"),
+        result.model_output.ends_with("[run_script made 1 call: lsp refused]"),
         "{}",
         result.model_output
     );
     let judged = gate.0.lock().expect("the gate outlives the run").clone();
-    assert_eq!(judged, vec!["mcp_run_script", "lsp"]);
+    assert_eq!(judged, vec!["run_script", "lsp"]);
     assert!(services.queries().is_empty(), "nothing was asked");
 }
 
@@ -1202,7 +1191,7 @@ fn script_mcp_key_in_turn(turn: u64) -> String {
     let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
     let keys = Arc::new(KeyRecording::default());
     fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
-    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let call = call("run_script", r#"{"code":"return 1"}"#);
     let mut request = ToolExecutionRequest::new(
         call.clone(),
         ToolExecutionAuthority::Ordinary,
@@ -1240,7 +1229,7 @@ fn script_mcp_key_in(
     let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
     let keys = Arc::new(KeyRecording::default());
     fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
-    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let call = call("run_script", r#"{"code":"return 1"}"#);
     let mut request = ToolExecutionRequest::new(
         call.clone(),
         ToolExecutionAuthority::Ordinary,
@@ -1309,7 +1298,7 @@ fn a_journaled_session_whose_turn_the_tracer_numbered_still_names_the_run() {
     let key_with = |source: trogonai_harness_types::TurnSource| {
         // A fresh journal each run: a shared one would replay the first run's program.
         let recorder = Recorder::default();
-        let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+        let call = call("run_script", r#"{"code":"return 1"}"#);
         let mut request = ToolExecutionRequest::new(
             call.clone(),
             ToolExecutionAuthority::Ordinary,
@@ -1401,7 +1390,7 @@ fn script_mcp_keys(calls: &[(&str, &str)], messages: &[Message]) -> Vec<String> 
 
 /// Runs the script call `c1` in a durable turn 1 that holds `messages`.
 fn run_durable_script(fixtures: &Fixtures, messages: &[Message]) -> ToolExecutionResult {
-    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let call = call("run_script", r#"{"code":"return 1"}"#);
     let mut request = ToolExecutionRequest::new(
         call.clone(),
         ToolExecutionAuthority::Ordinary,
@@ -1418,7 +1407,7 @@ fn run_durable_script(fixtures: &Fixtures, messages: &[Message]) -> ToolExecutio
 
 /// A turn whose script call `c0`, the same script as `c1`, was interrupted.
 fn interrupted_script() -> Vec<Message> {
-    let mut interrupted = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut interrupted = call("run_script", r#"{"code":"return 1"}"#);
     interrupted.id = ToolCallId::new("c0").expect("a call id");
     vec![
         Message::assistant(None, vec![interrupted.clone()]),

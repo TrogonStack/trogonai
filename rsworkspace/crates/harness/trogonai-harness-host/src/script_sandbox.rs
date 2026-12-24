@@ -181,6 +181,43 @@ impl ToolRequest {
     pub fn arguments_json(&self) -> &str {
         &self.arguments_json
     }
+
+    /// Which of the program's objects the call was made through.
+    #[must_use]
+    pub fn target(&self) -> RequestedTool<'_> {
+        match self.name.strip_prefix(BUILTIN_TOOL_PREFIX) {
+            Some(name) => RequestedTool::Builtin(name),
+            None => RequestedTool::Named(&self.name),
+        }
+    }
+}
+
+/// What an engine puts before the name of a tool a program calls as
+/// `tools.<name>(arguments)`.
+///
+/// An engine cannot know which tools a turn offers, so it hands every such name
+/// to the core, and this is how the core tells one from a name given to
+/// `mcp.call`: a name that is neither is then answered with the tools there are.
+/// The prefix travels in the name, so the engines' interface stays as it is.
+pub const BUILTIN_TOOL_PREFIX: &str = "tools.";
+
+/// A tool as a program named it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestedTool<'a> {
+    /// `tools.<name>(arguments)`: one of the turn's built-in tools.
+    Builtin(&'a str),
+    /// A name of its own, as `mcp.call` and `lsp` send it.
+    Named(&'a str),
+}
+
+impl<'a> RequestedTool<'a> {
+    /// The tool's own name, without the object it was called through.
+    #[must_use]
+    pub const fn name(self) -> &'a str {
+        match self {
+            Self::Builtin(name) | Self::Named(name) => name,
+        }
+    }
 }
 
 impl fmt::Debug for ToolRequest {

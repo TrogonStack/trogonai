@@ -168,9 +168,9 @@ pub use process_lineage::{
 };
 pub use profile::{Capability, RuntimeProfile};
 pub use script_sandbox::{
-    DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptConsoleBuffer, ScriptInputs, ScriptLimits,
-    ScriptRequest, ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, SearchDetail, ToolAnswer, ToolRequest,
-    ToolSearch, WaitingOn, WaitingRun, ZeroLimitError,
+    BUILTIN_TOOL_PREFIX, DeferrableRun, Deferred, PausedRun, PendingRequest, RequestedTool, ScriptConsole,
+    ScriptConsoleBuffer, ScriptInputs, ScriptLimits, ScriptRequest, ScriptSandbox, ScriptStartError, ScriptStep,
+    ScriptStopError, SearchDetail, ToolAnswer, ToolRequest, ToolSearch, WaitingOn, WaitingRun, ZeroLimitError,
 };
 pub use secrets::{
     LaunchOutcome, NoSecretStore, NoUrlOpener, SecretError, SecretStore, SecretStorePresence, UrlOpener,

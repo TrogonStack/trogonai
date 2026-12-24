@@ -310,6 +310,19 @@ impl Dispatcher {
         self
     }
 
+    /// The same dispatcher, recording no read into the session's freshness tracker.
+    ///
+    /// For a call a running tool makes in turn: what it reads goes to that tool, and the model
+    /// is shown only what the tool returns, so nothing may later take the model as having read
+    /// the file.
+    #[must_use]
+    pub fn without_read_tracker(&self) -> Self {
+        Self {
+            reads: None,
+            ..self.for_registry(self.registry.clone())
+        }
+    }
+
     /// The registry being dispatched against.
     #[must_use]
     pub fn registry(&self) -> &Registry {

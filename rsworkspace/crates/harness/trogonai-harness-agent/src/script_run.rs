@@ -1,6 +1,6 @@
-//! Running `mcp_run_script`: a model-written program whose MCP calls, and
-//! calls to the few read-only built-ins that allow it, are admitted and
-//! dispatched by this turn.
+//! Running `run_script`: a model-written program whose MCP calls, and calls to
+//! the read-only built-ins that allow it, are admitted and dispatched by this
+//! turn.
 //!
 //! The sandbox runs the program and pauses on every call it asks for. When the
 //! sandbox allows it, the call is deferred: it starts here and the program
@@ -9,10 +9,13 @@
 //! treated as though the model had made that call directly:
 //! the MCP runtime checks the name and arguments within the turn's access,
 //! and the call goes through the turn's own dispatcher, so the same permission
-//! gate, output ceiling and read tracker apply. Nothing here grants a program
-//! more than the turn could do, and a call the gate would have to ask a person
-//! about is refused back to the program instead, because no prompt can be
-//! answered from inside it.
+//! gate and output ceiling apply. A built-in runs through the path a direct
+//! call takes, with the authority its approval produced. Nothing here grants a
+//! program more than the turn could do, and a call that needs an approval
+//! nobody can give is refused back to the program instead.
+//!
+//! What a program reads, the model has not read: a built-in's read goes to the
+//! program alone, so it is recorded nowhere the turn asks what the model saw.
 //!
 //! The program's result is the only thing the model sees, followed by what it
 //! printed and one line naming each call it made, so a refused call is
@@ -33,18 +36,22 @@ use futures_util::StreamExt as _;
 use futures_util::lock::Mutex;
 use futures_util::stream::FuturesUnordered;
 use serde_json::Value;
-use trogonai_harness_contracts::{Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec};
+use trogonai_harness_contracts::{
+    AdmittedToolInvocation, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
+};
 use trogonai_harness_host::{
-    Deferred, Host, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest, ScriptStep, SearchDetail, ToolAnswer,
-    ToolRequest,
+    BUILTIN_TOOL_PREFIX, Deferred, Host, RequestedTool, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
+    ScriptStep, SearchDetail, ToolAnswer, ToolRequest,
 };
 use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
+use trogonai_harness_permissions::SessionGrants;
 use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::mcp_registry::{CallOperation, DynamicMcpTool};
-use trogonai_harness_tools::mcp_run_script::program;
+use trogonai_harness_tools::run_script::{program, script_callable};
 use trogonai_harness_types::hash::{ContentHash, ContentHasher};
-use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, TurnId};
+use trogonai_harness_types::script_tool::is_script_tool;
+use trogonai_harness_types::{ToolCall, ToolCallId, ToolLifecycleId, ToolName};
 
 use crate::portable_journal::{RecordedAnswer, RecordedStep, ScriptAnswer, ScriptRecord, ScriptStart};
 
@@ -52,10 +59,14 @@ use crate::runtime_deps::ToolCallValidation;
 use crate::script_refusal::ScriptRefusal;
 use crate::step_run::CallChange;
 use crate::tool_admission::same_top_level_argument_shape;
-use crate::tool_runtime::{ToolMachine, dispatch_dynamic, validate_tool_call_with_access};
+use crate::tool_contracts::{NestedCallApprover, ToolExecutionRequest, ToolExecutionStatus};
+use crate::tool_runtime::{
+    ToolMachine, dispatch_dynamic, execute_authorized_with_access, validate_tool_call_with_access,
+};
 
 use crate::constants::{
-    CALLS_ALREADY_RAN, LSP, NO_DISCOVERY, NO_MCP_RUNTIME, REFUSED_SHAPE_LIMIT, RETURNED_NOTHING, SCHEMA_HINT_BYTES,
+    CALLS_ALREADY_RAN, LSP, NO_DISCOVERY, NO_MCP_RUNTIME, NOTHING_TO_CALL, REFUSED_SHAPE_LIMIT, RETURNED_NOTHING,
+    SCHEMA_HINT_BYTES,
 };
 pub use crate::constants::{DEFAULT_CALL_BUDGET, DEFAULT_LOOKUP_BUDGET};
 
@@ -205,6 +216,13 @@ impl Replay {
         self.queue.front().map(|step| step.ordinal)
     }
 
+    /// Whether the answer due next is `answer`.
+    fn next_is(&self, answer: &ToolAnswer) -> bool {
+        self.queue
+            .front()
+            .is_some_and(|step| from_record(step.answer.clone()) == *answer)
+    }
+
     /// The answer due next, which the caller has checked is the one it wants.
     fn take(&mut self) -> ToolAnswer {
         self.queue
@@ -297,7 +315,7 @@ fn from_unix_millis(millis: u64) -> std::time::SystemTime {
     std::time::UNIX_EPOCH + Duration::from_millis(millis)
 }
 
-/// `mcp_run_script` bound to the turn that runs it.
+/// `run_script` bound to the turn that runs it.
 ///
 /// The registered tool cannot run a program because a [`ToolContext`] carries
 /// no dispatcher. The runtime builds this in its place for one call, holding
@@ -308,8 +326,9 @@ pub struct ScriptRunTool<'m, 'a> {
     registered: &'m dyn Tool,
     machine: &'m ToolMachine<'a>,
     access: Access<'m>,
-    /// The turn the program runs in, which its MCP calls' idempotency keys name.
-    turn: Option<TurnId>,
+    /// The turn and limits the program was admitted under, which its built-in
+    /// calls run with and its MCP calls' idempotency keys name.
+    invocation: Option<AdmittedToolInvocation>,
     /// The interrupted script call this one repeats, or itself; `None` when its id is enough.
     operation: Option<ToolCallId>,
     /// Held while the turn's approver judges one of the program's calls.
@@ -327,21 +346,22 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             registered,
             machine,
             access,
-            turn: None,
+            invocation: None,
             operation: None,
             approving: Mutex::new(()),
             refusals: RefCell::new(Vec::new()),
         }
     }
 
-    /// The same tool, running a program in `turn`.
+    /// The same tool, running a program admitted as `invocation`.
     ///
     /// The program's calls take their ids from this call's, so they repeat
     /// across turns as it does, and the turn is what keeps their MCP
-    /// idempotency keys apart.
+    /// idempotency keys apart. A built-in that runs only for an admitted turn,
+    /// as every component-served file tool does, is refused without one.
     #[must_use]
-    pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
-        self.turn = turn;
+    pub const fn admitted_as(mut self, invocation: Option<AdmittedToolInvocation>) -> Self {
+        self.invocation = invocation;
         self
     }
 
@@ -385,14 +405,38 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         self.machine.admission.is_some() && self.machine.dynamic_tools.is_some()
     }
 
-    /// Whether the turn has a built-in a program may call, which is enough
-    /// for a program to be worth running without any MCP server.
-    fn has_script_callable_builtin(&self) -> bool {
-        self.machine
-            .dispatcher
-            .registry()
-            .tools()
-            .any(|tool| script_callable(tool.as_ref()))
+    /// The turn's built-ins a program may call. One is enough for a program to
+    /// be worth running without any MCP server.
+    fn callable_builtins(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
+        let registry = self.machine.dispatcher.registry();
+        registry.tools().filter(|tool| script_callable(tool.as_ref()))
+    }
+
+    /// Whether a rerun makes `request` again rather than trusting its record.
+    ///
+    /// Reading again is safe and a file may have changed since, so a recorded
+    /// read is only good when the read still answers the same. `lsp` answers
+    /// from the same files, and a line number that is no longer right misleads
+    /// a program as much as stale contents do, so it follows the rule too.
+    fn reads_again(&self, request: &ToolRequest) -> bool {
+        let name = request.target().name();
+        self.callable_builtins()
+            .any(|tool| tool.spec().name.as_str() == name && tool.spec().risk == ToolRisk::ReadOnly)
+    }
+
+    /// Leaves the recorded path: nothing more of the record is trusted, and the
+    /// calls held for it run live.
+    fn leave_record<'r>(
+        &'r self,
+        replay: &mut Replay,
+        held: &mut HashMap<u32, HeldCall>,
+        running: &mut FuturesUnordered<RunningCall<'r>>,
+        context: &'r ToolContext,
+    ) {
+        replay.diverged();
+        for (ordinal, call) in held.drain() {
+            running.push(self.live(call, ordinal, context));
+        }
     }
 
     async fn run(&self, code: &str, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
@@ -469,18 +513,26 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     }
                     if let Some(ordinal) = replay.next_ordinal() {
                         if let Some(call) = held.remove(&ordinal) {
-                            let answer = replay.take();
-                            ledger.replayed(call.request.name(), &answer);
-                            step = waiting.answer(call.deferred, answer).await;
+                            if !self.reads_again(&call.request) {
+                                let answer = replay.take();
+                                ledger.replayed(&call.request, &answer);
+                                step = waiting.answer(call.deferred, answer).await;
+                                continue;
+                            }
+                            let done = self.live(call, ordinal, context).await;
+                            ledger.record_live(&done.call, &done.answer);
+                            if replay.next_is(&done.answer.answer) {
+                                replay.take();
+                            } else {
+                                self.leave_record(&mut replay, &mut held, &mut running, context);
+                                record(recorder, context, ordinal, done.request, &done.answer.answer).await;
+                            }
+                            step = waiting.answer(done.deferred, done.answer.answer).await;
                             continue;
                         }
                         // The program waits on something other than what the
-                        // record answered next: it took another path, so
-                        // nothing more of the record can be trusted.
-                        replay.diverged();
-                        for (ordinal, call) in held.drain() {
-                            running.push(self.live(call, ordinal, context));
-                        }
+                        // record answered next: it took another path.
+                        self.leave_record(&mut replay, &mut held, &mut running, context);
                     }
                     let Some(done) = running.next().await else {
                         // Dropping the run abandons the program.
@@ -503,10 +555,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     let digest = request_digest(pending.request());
                     let answered_by_record = replay.answers(ordinal, digest);
                     if !answered_by_record && replay.is_active() && replay.knows(ordinal) {
-                        replay.diverged();
-                        for (ordinal, call) in held.drain() {
-                            running.push(self.live(call, ordinal, context));
-                        }
+                        self.leave_record(&mut replay, &mut held, &mut running, context);
                     }
                     match pending.request() {
                         ScriptRequest::CallTool(request) => {
@@ -544,22 +593,27 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                 Err(pending) => {
                                     // The program is blocked on this call, so
                                     // only an answer recorded next fits here.
-                                    if answered_by_record && replay.next_ordinal() == Some(ordinal) {
+                                    let due = answered_by_record && replay.next_ordinal() == Some(ordinal);
+                                    if due && !self.reads_again(&request) {
                                         let answer = replay.take();
-                                        ledger.replayed(request.name(), &answer);
+                                        ledger.replayed(&request, &answer);
                                         step = pending.answer(answer).await;
                                         continue;
                                     }
-                                    if answered_by_record {
-                                        replay.diverged();
-                                        for (ordinal, call) in held.drain() {
-                                            running.push(self.live(call, ordinal, context));
-                                        }
+                                    if answered_by_record && !due {
+                                        self.leave_record(&mut replay, &mut held, &mut running, context);
                                     }
-                                    self.starting(context, ordinal, request.name()).await;
+                                    self.starting(context, ordinal, &request).await;
                                     let answer = self.inner_call(&request, context, asked).await;
                                     ledger.record_live(&request, &answer);
-                                    record(recorder, context, ordinal, digest, &answer.answer).await;
+                                    if due && replay.next_is(&answer.answer) {
+                                        replay.take();
+                                    } else {
+                                        if due {
+                                            self.leave_record(&mut replay, &mut held, &mut running, context);
+                                        }
+                                        record(recorder, context, ordinal, digest, &answer.answer).await;
+                                    }
                                     step = pending.answer(answer.answer).await;
                                     continue;
                                 }
@@ -573,10 +627,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                 pending.answer(answer).await
                             } else {
                                 if answered_by_record {
-                                    replay.diverged();
-                                    for (ordinal, call) in held.drain() {
-                                        running.push(self.live(call, ordinal, context));
-                                    }
+                                    self.leave_record(&mut replay, &mut held, &mut running, context);
                                 }
                                 let answer = if ledger.lookups >= DEFAULT_LOOKUP_BUDGET {
                                     ToolAnswer::Refused(format!(
@@ -597,10 +648,12 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         }
     }
 
-    /// Records that the `ordinal`th request, a call to `tool`, is about to run.
-    async fn starting(&self, context: &ToolContext, ordinal: u32, tool: &str) {
+    /// Records that the `ordinal`th request, a call to a tool, is about to run.
+    async fn starting(&self, context: &ToolContext, ordinal: u32, request: &ToolRequest) {
         if let Some(recorder) = self.machine.script_replay {
-            recorder.call_starting(&context.call_id, ordinal, tool).await;
+            recorder
+                .call_starting(&context.call_id, ordinal, request.target().name())
+                .await;
         }
     }
 
@@ -608,7 +661,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     /// `ordinal`th.
     fn live<'r>(&'r self, call: HeldCall, ordinal: u32, context: &'r ToolContext) -> RunningCall<'r> {
         Box::pin(async move {
-            self.starting(context, ordinal, call.request.name()).await;
+            self.starting(context, ordinal, &call.request).await;
             let answer = self.inner_call(&call.request, context, call.place).await;
             Finished {
                 deferred: call.deferred,
@@ -704,17 +757,27 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
 
     /// Admits and runs one call the program asked for.
     async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, place: CallPlace) -> InnerAnswer {
-        let name = request.name();
+        let name = match request.target() {
+            RequestedTool::Builtin(name) => return self.builtin_target(name, request, context, place.ordinal).await,
+            RequestedTool::Named(name) => name,
+        };
         let Ok(tool_name) = ToolName::new(name.to_owned()) else {
             return InnerAnswer::invalid(self.unknown_tool(name).await);
         };
         if let Some(tool) = self.machine.dispatcher.registry().get(&tool_name) {
             if !script_callable(tool.as_ref()) {
+                return InnerAnswer::invalid(self.not_callable(name));
+            }
+            if name != LSP {
                 return InnerAnswer::invalid(format!(
-                    "{name} is a built-in tool a script cannot call; a script can call MCP tools and lsp."
+                    "{name} is a built-in tool, not an MCP tool; call it as {BUILTIN_TOOL_PREFIX}{name}(arguments)."
                 ));
             }
-            return self.builtin_call(tool_name, request, context, place.ordinal).await;
+            // `lsp` asks for JSON, which its own object hands the program parsed.
+            return match self.builtin_call(tool_name, request, context, place.ordinal).await {
+                Ok(content) => ToolAnswer::Value(as_json(&content)).into(),
+                Err(refused) => refused,
+            };
         }
         if name == LSP {
             return ToolAnswer::Refused(
@@ -723,7 +786,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             .into();
         }
         let Some(caller) = self.machine.dynamic_tools else {
-            return ToolAnswer::Refused(NO_MCP_RUNTIME.to_owned()).into();
+            return ToolAnswer::Refused(format!("{NO_MCP_RUNTIME} {}", self.what_tools_has())).into();
         };
         let Ok(call_id) = ToolCallId::new(format!("{}:script:{}", context.call_id, place.ordinal)) else {
             return ToolAnswer::Refused("the call could not be given an id.".to_owned()).into();
@@ -747,9 +810,14 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             None => false,
             Some(approver) => {
                 let _one_question_at_a_time = self.approving.lock().await;
-                match approve(approver, &call, self.machine.admission, self.access).await {
+                let change = CallChange::none();
+                match approve(approver, &call, &change, self.machine.admission, self.access).await {
                     Err(refusal) => return refusal.into(),
-                    Ok(answered) => answered,
+                    Ok(Approval {
+                        authority: ToolExecutionAuthority::Ordinary,
+                        answered,
+                    }) => answered,
+                    Ok(_) => return cannot_carry(name).into(),
                 }
             }
         };
@@ -760,7 +828,10 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         };
         let tool = self
             .machine
-            .scope_mcp_call(DynamicMcpTool::new(call.name.clone(), Arc::clone(caller)), self.turn)
+            .scope_mcp_call(
+                DynamicMcpTool::new(call.name.clone(), Arc::clone(caller)),
+                self.invocation.map(|invocation| invocation.turn_id),
+            )
             .for_operation(Some(CallOperation {
                 call: operation,
                 // The program parses its answers, so none carries the note a repeat's does.
@@ -778,55 +849,175 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
 }
 
 impl ScriptRunTool<'_, '_> {
+    /// Answers `tools.<name>(arguments)` with the text a direct call shows, or
+    /// says which names there are when it is not one of them.
+    ///
+    /// The text is not parsed: a program that reads a JSON file must get the
+    /// file, as it does for every other one.
+    async fn builtin_target(
+        &self,
+        name: &str,
+        request: &ToolRequest,
+        context: &ToolContext,
+        ordinal: usize,
+    ) -> InnerAnswer {
+        let tool = ToolName::new(name.to_owned())
+            .ok()
+            .and_then(|name| self.machine.dispatcher.registry().get(&name));
+        match tool {
+            None if self.mcp_serves(name).await => InnerAnswer::invalid(format!(
+                "{name} is an MCP tool, not a built-in one; call it with mcp.call(\"{name}\", arguments)."
+            )),
+            None => InnerAnswer::invalid(format!(
+                "{BUILTIN_TOOL_PREFIX}{name} does not exist; {}",
+                self.what_tools_has()
+            )),
+            Some(tool) if !script_callable(tool.as_ref()) => InnerAnswer::invalid(self.not_callable(name)),
+            Some(tool) => match self
+                .builtin_call(tool.spec().name.clone(), request, context, ordinal)
+                .await
+            {
+                Ok(content) => ToolAnswer::Value(Value::String(content).to_string()).into(),
+                Err(refused) => refused,
+            },
+        }
+    }
+
+    /// Whether `name` is an MCP tool this program could call.
+    async fn mcp_serves(&self, name: &str) -> bool {
+        match self.machine.admission {
+            Some(admission) => admission.has(name, self.access).await,
+            None => false,
+        }
+    }
+
+    /// Why a program may not call the built-in `name`.
+    fn not_callable(&self, name: &str) -> String {
+        if is_script_tool(name) {
+            return format!("{name} is a built-in tool a script cannot call: a script cannot start another script.");
+        }
+        format!(
+            "{name} is a built-in tool a script cannot call; {}",
+            self.what_tools_has()
+        )
+    }
+
+    /// The names a program can call as `tools.<name>`, among the tools this
+    /// turn offers the model.
+    fn what_tools_has(&self) -> String {
+        let context = self.machine.context;
+        let offered = self.machine.dispatcher.advertised(&context.host, context.mode);
+        let names: Vec<&str> = self
+            .callable_builtins()
+            .map(|tool| &tool.spec().name)
+            .filter(|name| name.as_str() != LSP && offered.iter().any(|spec| spec.name == **name))
+            .map(ToolName::as_str)
+            .collect();
+        if names.is_empty() {
+            "this turn has no tool a script can call through tools.".to_owned()
+        } else {
+            format!("tools has {}.", names.join(", "))
+        }
+    }
+
     /// Admits and runs a program's call to a built-in that allows it, exactly
-    /// as the model's own call to it would be: its arguments checked, the
-    /// turn's approver asked, and the turn's dispatcher, with its permission
-    /// gate, output ceiling and read tracker, running it.
+    /// as the model's own call to it would be: its arguments made explicit and
+    /// checked, the turn's approver asked, and the call run through the path a
+    /// direct call takes, on the authority that approval produced.
+    ///
+    /// Answers with the text a direct call would show the model. Only that
+    /// reaches the program: the call is no call of the model's, so it is not
+    /// written into the turn's journal of those, and what it read is not taken
+    /// as something the model saw.
     async fn builtin_call(
         &self,
         tool_name: ToolName,
         request: &ToolRequest,
         context: &ToolContext,
         ordinal: usize,
-    ) -> InnerAnswer {
-        let name = request.name();
+    ) -> Result<String, InnerAnswer> {
+        let name = request.target().name();
+        let refused = |reason: String| InnerAnswer::from(ToolAnswer::Refused(reason));
         let Ok(call_id) = ToolCallId::new(format!("{}:script:{ordinal}", context.call_id)) else {
-            return ToolAnswer::Refused("the call could not be given an id.".to_owned()).into();
+            return Err(refused("the call could not be given an id.".to_owned()));
         };
+        let outer = self.machine.dispatcher;
         let call = ToolCall::local(call_id.clone(), tool_name, request.arguments_json().to_owned());
+        // The rules and the person judge the arguments the tool will run with.
+        let call = outer.registry().canonical_call(&call).unwrap_or(call);
         match validate_tool_call_with_access(self.machine, &[], &call, self.access).await {
             Ok(ToolCallValidation::Valid) => {}
-            Ok(ToolCallValidation::Failure(reason)) => return InnerAnswer::invalid(reason),
+            Ok(ToolCallValidation::Failure(reason)) => return Err(InnerAnswer::invalid(reason)),
             Ok(ToolCallValidation::NotRegistered) => {
-                return InnerAnswer::invalid(format!("{name} is not available in this session."));
+                return Err(InnerAnswer::invalid(format!(
+                    "{name} is not available in this session."
+                )));
             }
-            Err(error) => return ToolAnswer::Refused(error.reason).into(),
+            Err(error) => return Err(refused(error.reason)),
         }
-        let inner_context = context.for_call(call_id);
-        let answered = match self.machine.approver {
-            None => false,
+        let inner_context = context.for_call(call_id.clone());
+        let change = CallChange::none();
+        let (authority, dispatcher) = match self.machine.approver {
+            // Nobody decides for this turn, so the dispatcher's gate decides alone.
+            None => (ToolExecutionAuthority::Ordinary, outer.without_read_tracker()),
             Some(approver) => {
                 let _one_question_at_a_time = self.approving.lock().await;
-                match approve(approver, &call, self.machine.admission, self.access).await {
-                    Err(refusal) => return refusal.into(),
-                    Ok(answered) => answered,
-                }
+                let approval = approve(approver, &call, &change, self.machine.admission, self.access)
+                    .await
+                    .map_err(InnerAnswer::from)?;
+                (
+                    readable(approval.authority, name).map_err(InnerAnswer::from)?,
+                    outer.admitting(&context.session_id, &call).without_read_tracker(),
+                )
             }
         };
-        let approved = answered.then(|| self.machine.dispatcher.admitting(&context.session_id, &call));
-        let dispatcher = approved.as_ref().unwrap_or(self.machine.dispatcher);
-        let outcome = dispatcher.dispatch(&call, &inner_context).await;
-        if outcome.is_success() {
-            ToolAnswer::Value(as_json(&outcome.content)).into()
-        } else {
-            ToolAnswer::Refused(outcome.content).into()
+        let machine = ToolMachine {
+            dispatcher: &dispatcher,
+            context: &inner_context,
+            approver: None,
+            journal: None,
+            script_replay: None,
+            ..*self.machine
+        };
+        let max_result_bytes = self.invocation.map_or(outer.limit().max_bytes, |invocation| {
+            usize::try_from(invocation.max_result_bytes.get()).unwrap_or(usize::MAX)
+        });
+        let grants = SessionGrants::new();
+        let mut execution = ToolExecutionRequest::new(call, authority, &grants, &[], max_result_bytes);
+        execution.lifecycle_id = self
+            .invocation
+            .map(|invocation| ToolLifecycleId::new(invocation.turn_id, call_id));
+        execution.live_authority = self
+            .machine
+            .approver
+            .and_then(|approver| approver.authority)
+            .map(|live| live.authority.clone());
+        match execute_authorized_with_access(&machine, execution, self.access).await {
+            Ok(result) if result.status == ToolExecutionStatus::Success => Ok(result.model_output),
+            Ok(result) => Err(refused(result.model_output)),
+            Err(error) => Err(refused(error.to_string())),
         }
     }
 }
 
-/// Whether a program may call `tool`: it says so, and it changes nothing.
-fn script_callable(tool: &dyn Tool) -> bool {
-    tool.script_callable() && tool.spec().risk == ToolRisk::ReadOnly
+/// The authority a program's built-in call runs on, or why it cannot.
+///
+/// Only the two a read can be admitted under pass: a tool that changes
+/// something or runs a command is refused before it is asked about, so any
+/// other authority here was given to a call nothing can report on yet.
+fn readable<'a>(authority: ToolExecutionAuthority<'a>, name: &str) -> Result<ToolExecutionAuthority<'a>, ToolAnswer> {
+    match authority {
+        ToolExecutionAuthority::Ordinary | ToolExecutionAuthority::ScopedRead(_) => Ok(authority),
+        ToolExecutionAuthority::FileMutation(_)
+        | ToolExecutionAuthority::RunCommand(_)
+        | ToolExecutionAuthority::VisionPaths(_) => Err(cannot_carry(name)),
+    }
+}
+
+fn cannot_carry(name: &str) -> ToolAnswer {
+    ToolAnswer::Refused(format!(
+        "{name} was admitted with an authority a program's call cannot carry."
+    ))
 }
 
 #[async_trait(?Send)]
@@ -840,12 +1031,12 @@ impl Tool for ScriptRunTool<'_, '_> {
     }
 
     fn is_available(&self, host: &Host) -> bool {
-        self.registered.is_available(host) && (self.has_mcp_runtime() || self.has_script_callable_builtin())
+        self.registered.is_available(host) && (self.has_mcp_runtime() || self.callable_builtins().next().is_some())
     }
 
     fn unavailable_reason(&self, host: &Host) -> String {
         if self.registered.is_available(host) {
-            NO_MCP_RUNTIME.to_owned()
+            NOTHING_TO_CALL.to_owned()
         } else {
             self.registered.unavailable_reason(host)
         }
@@ -874,35 +1065,40 @@ impl trogonai_harness_tooling::call_target::DynamicToolCatalog for LiveCatalogue
     }
 }
 
+/// What the turn's approver said yes to.
+struct Approval<'a> {
+    /// What the call may do.
+    authority: ToolExecutionAuthority<'a>,
+    /// Whether a person or the automatic review said yes. An MCP tool the model
+    /// never selected is admitted without anyone answering, which is no
+    /// approval: the gate alone then decides about it.
+    answered: bool,
+}
+
 /// Asks the turn's approver about one of a program's calls, judging the tool
 /// it names by what the live catalogue holds.
-///
-/// `Ok(true)` when a person or the automatic review said yes to this call.
-/// `Ok(false)` when it was admitted without anyone answering, which is no
-/// approval: the gate alone then decides.
-async fn approve(
-    approver: crate::tool_contracts::NestedCallApprover<'_>,
+async fn approve<'a>(
+    approver: NestedCallApprover<'a>,
     call: &ToolCall,
+    change: &'a CallChange,
     admission: Option<&dyn DynamicToolAdmission>,
     access: Access<'_>,
-) -> Result<bool, ToolAnswer> {
-    let name = call.name.as_str();
-    let change = CallChange::none();
+) -> Result<Approval<'a>, ToolAnswer> {
     let existence = LiveCatalogue { admission, access };
     match approver
         .permission
-        .decide_nested(call, &change, &existence, approver.authority)
+        .decide_nested(call, change, &existence, approver.authority)
         .await
     {
         Ok(PermissionOutcome::Admitted {
-            authority: ToolExecutionAuthority::Ordinary,
+            authority,
             human_approval,
             auto_review,
             ..
-        }) => Ok(human_approval != HumanApprovalProvenance::None || auto_review.is_some()),
-        Ok(PermissionOutcome::Admitted { .. }) => Err(ToolAnswer::Refused(format!(
-            "{name} was admitted with an authority a program's call cannot carry."
-        ))),
+        }) => Ok(Approval {
+            authority,
+            answered: human_approval != HumanApprovalProvenance::None || auto_review.is_some(),
+        }),
         Ok(PermissionOutcome::Refused {
             denial,
             tool_failure,
@@ -997,14 +1193,14 @@ struct Ledger {
 
 impl Ledger {
     /// A call answered from the journal: named like any other, and counted.
-    fn replayed(&mut self, name: &str, answer: &ToolAnswer) {
-        self.record(name, answer);
+    fn replayed(&mut self, call: &ToolRequest, answer: &ToolAnswer) {
+        self.record(call, answer);
         self.replayed_calls += 1;
     }
 
-    fn record(&mut self, name: &str, answer: &ToolAnswer) {
+    fn record(&mut self, call: &ToolRequest, answer: &ToolAnswer) {
         self.calls
-            .push((name.to_owned(), matches!(answer, ToolAnswer::Value(_))));
+            .push((call.target().name().to_owned(), matches!(answer, ToolAnswer::Value(_))));
     }
 
     /// Whether the program made calls and every one of them was refused.
@@ -1014,7 +1210,7 @@ impl Ledger {
 
     /// A call answered live, remembered by its arguments when they were what it was refused for.
     fn record_live(&mut self, call: &ToolRequest, answer: &InnerAnswer) {
-        self.record(call.name(), &answer.answer);
+        self.record(call, &answer.answer);
         if answer.invalid {
             self.refused.push(call.clone());
         }
@@ -1104,7 +1300,7 @@ impl Ledger {
             return String::new();
         }
         let mut text = String::new();
-        text.push_str("\n\n[mcp_run_script made ");
+        text.push_str("\n\n[run_script made ");
         if !self.calls.is_empty() {
             let _ = write!(text, "{} call", self.calls.len());
             if self.calls.len() != 1 {

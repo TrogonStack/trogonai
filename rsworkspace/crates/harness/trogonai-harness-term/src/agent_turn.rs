@@ -1181,12 +1181,15 @@ fn register_mcp_tools(
     let select = Arc::new(trogonai_harness_tools::mcp_meta::McpSelectToolTool::new().selecting(catalog));
     registry.register(select).map_err(|error| error.to_string())?;
     // Code mode: a program the model writes runs in the host's sandbox, and each
-    // MCP call it makes is decided like a direct one. Offered only when the
-    // turn's host carries the sandbox.
+    // call it makes is decided like a direct one. Offered only when the turn's
+    // host carries the sandbox, and only here, beside a broker: every other tool
+    // the terminal holds is the embedder's or needs the terminal's own executor,
+    // so none is one a program may call.
     if code_mode {
-        registry
-            .register(Arc::new(trogonai_harness_tools::mcp_run_script::McpRunScriptTool::new()))
-            .map_err(|error| error.to_string())?;
+        let reach = trogonai_harness_tools::run_script::ScriptReach::of(registry, |_| true, true);
+        if let Some(script) = trogonai_harness_tools::run_script::RunScriptTool::reaching(&reach) {
+            registry.register(Arc::new(script)).map_err(|error| error.to_string())?;
+        }
     }
     Ok(())
 }

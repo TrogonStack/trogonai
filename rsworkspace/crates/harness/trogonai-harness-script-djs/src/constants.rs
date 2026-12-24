@@ -13,7 +13,7 @@ pub(crate) const HOST_FUNCTIONS: [(u32, &str, bool); 5] = [
     (DESCRIBE_TOOL, "__describeTool", false),
 ];
 
-/// Builds `mcp`, `lsp`, `console` and `performance` around the host functions
+/// Builds `tools`, `mcp`, `lsp`, `console` and `performance` around the host functions
 /// and leaves one entry, `__run`, which deletes itself when a run starts.
 ///
 /// Everything else is inside one function, so neither the host functions nor
@@ -33,7 +33,7 @@ const callTool = g.__callTool, writeConsole = g.__writeConsole, listServers = g.
       searchTools = g.__searchTools, describeTool = g.__describeTool;
 for (const k of ["__callTool", "__writeConsole", "__listServers", "__searchTools", "__describeTool"]) delete g[k];
 const parse = JSON.parse, stringify = JSON.stringify, run = eval, now = Date.now;
-const isInteger = Number.isInteger, freeze = Object.freeze, keys = Object.keys;
+const isInteger = Number.isInteger, freeze = Object.freeze, keys = Object.keys, isArray = Array.isArray;
 
 // sfc32 over the seed's two halves, warmed up so nearby seeds diverge: the
 // QuickJS component's generator, so one seed draws the same numbers in both.
@@ -91,6 +91,21 @@ const lsp = teaching("lsp", {
   documentSymbols: async (path) => call("lsp", { operation: "document_symbols", path: text(path, "lsp path"), format: "json" }),
   workspaceSymbols: async (query) => call("lsp", { operation: "workspace_symbols", query: text(query, "lsp query"), format: "json" }),
 }, "");
+// The core knows which tools a turn has, so every name goes to it, and a wrong
+// one is answered with the ones there are. The prefix tells it a name was asked
+// for here rather than through `mcp.call`.
+const tools = new Proxy(freeze({}), {
+  get: (target, key) => {
+    if (key in target || typeof key === "symbol" || key === "then" || key === "toJSON") return target[key];
+    return async (args) => {
+      const given = args === undefined ? {} : args;
+      if (typeof given !== "object" || given === null || isArray(given)) {
+        throw new TypeError("tools." + key + " takes one object of arguments");
+      }
+      return call("tools." + key, given);
+    };
+  },
+});
 const details = ["name", "description", "schema"];
 const mcp = teaching("mcp", {
   call: async (name, args) => {
@@ -173,6 +188,7 @@ const failure = (thrown) => {
 g.__run = (code, seedHigh, seedLow, startedAt) => {
   delete g.__run;
   seed(seedHigh, seedLow);
+  g.tools = tools;
   g.mcp = mcp;
   g.lsp = lsp;
   g.console = console;

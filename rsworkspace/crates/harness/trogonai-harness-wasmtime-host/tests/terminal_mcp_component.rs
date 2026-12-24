@@ -448,7 +448,7 @@ async fn code_mode_journey(sandbox: Arc<dyn ScriptSandbox>, approve: bool) -> an
     if approve {
         assert!(result.1.contains("docs result"), "{result:?}");
         assert!(
-            result.1.contains("[mcp_run_script made 1 call: mcp__docs__search ok"),
+            result.1.contains("[run_script made 1 call: mcp__docs__search ok"),
             "{result:?}"
         );
     } else {
@@ -535,13 +535,13 @@ impl HostProviderBackend for McpCalling {
                 );
                 if self.program {
                     assert!(
-                        request.tools.iter().any(|tool| tool.name.as_str() == "mcp_run_script"),
+                        request.tools.iter().any(|tool| tool.name.as_str() == "run_script"),
                         "a terminal with a broker and a sandbox offers code mode: {:?}",
                         request.tools
                     );
                     finished(calling(
                         "script",
-                        "mcp_run_script",
+                        "run_script",
                         r#"{"code":"return await mcp.call('mcp__docs__search', {});"}"#,
                     ))
                 } else {

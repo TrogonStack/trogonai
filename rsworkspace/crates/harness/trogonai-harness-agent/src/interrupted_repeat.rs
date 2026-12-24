@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use trogonai_harness_mcp::runtime::{not_selected_output, stale_definition_output};
 use trogonai_harness_session::{AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_OUTPUT};
 use trogonai_harness_tooling::mcp_registry::{CallOperation, unsupported_tool_message};
+use trogonai_harness_types::script_tool::is_script_tool;
 use trogonai_harness_types::{Message, ToolCall, ToolCallId, ToolStatus};
 
 use crate::execution_memory::durable_call_id;
@@ -43,7 +44,7 @@ pub fn operation_of(current_turn_messages: &[Message], call: &ToolCall) -> CallO
                     if asked.id == call.id {
                         return operation(unrepeated.pop_front(), call);
                     }
-                    if asked.name == call.name && arguments_of(asked) == arguments {
+                    if same_tool(asked, call) && arguments_of(asked) == arguments {
                         let CallOperation { call, repeats } = operation(unrepeated.pop_front(), asked);
                         running.push(Running {
                             id: &asked.id,
@@ -79,6 +80,12 @@ fn operation(repeated: Option<ToolCallId>, call: &ToolCall) -> CallOperation {
         // Restored messages hold the durable form of an id, so the first call's key uses it too.
         call: repeated.unwrap_or_else(|| durable_call_id(&call.id)),
     }
+}
+
+/// Whether both calls are to one tool. A script interrupted before its tool was renamed is
+/// repeated under the new name.
+fn same_tool(asked: &ToolCall, call: &ToolCall) -> bool {
+    asked.name == call.name || (is_script_tool(asked.name.as_str()) && is_script_tool(call.name.as_str()))
 }
 
 /// Whether the answer says the harness stopped the call before any server saw it.

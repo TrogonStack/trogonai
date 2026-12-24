@@ -689,6 +689,14 @@ impl Tool for HostTool {
         self.requires_approval
     }
 
+    /// A tool that runs unattended was admitted by the application, which
+    /// checked that it only reads; see [`HostToolRuntime::from_admitted_definitions`].
+    /// An embedder's own tool always needs approval, so it is never opted in
+    /// by being registered.
+    fn script_callable(&self) -> bool {
+        !self.requires_approval && self.reads_only()
+    }
+
     fn runs_in_parallel(&self) -> bool {
         matches!(self.execution_policy.concurrency(), HostToolConcurrency::BoundedRead(_))
     }
@@ -844,6 +852,14 @@ impl Tool for HostTool {
 }
 
 impl HostTool {
+    /// Whether the tool reads in every respect: its risk, its declared effect,
+    /// and having no file change to make.
+    fn reads_only(&self) -> bool {
+        self.spec.risk == ToolRisk::ReadOnly
+            && self.execution_policy.effect() == HostToolEffect::ReadOnly
+            && self.file_mutation.is_none()
+    }
+
     async fn call_host(
         &self,
         arguments: serde_json::Value,

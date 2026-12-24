@@ -653,3 +653,36 @@ fn a_result_is_bound_to_the_call_that_produced_it() {
         "a host that echoes nothing has bound its result to nothing"
     );
 }
+
+#[test]
+fn only_a_reader_the_application_admitted_unattended_is_script_callable() {
+    let registered = |runtime: HostToolRuntime| {
+        let mut registry = Registry::new();
+        runtime.register_into(&mut registry).expect("registration");
+        registry
+            .get(&ToolName::new("lookup").expect("name"))
+            .expect("registered")
+            .script_callable()
+    };
+    let mut admitted = typed_definition();
+    admitted.execution_policy = read_only_policy();
+    admitted.requires_approval = false;
+    let mut attended = admitted.clone();
+    attended.requires_approval = true;
+
+    let executor = || Arc::new(RecordingExecutor);
+    assert!(registered(
+        HostToolRuntime::from_admitted_definitions(vec![admitted], executor()).expect("an admitted read")
+    ));
+    assert!(
+        !registered(HostToolRuntime::from_admitted_definitions(vec![attended.clone()], executor()).expect("a read")),
+        "a read somebody has to approve is not one a program was given"
+    );
+    assert!(
+        !registered(HostToolRuntime::from_definitions(vec![attended], executor()).expect("an embedder's read")),
+        "an embedder's tool is not opted in by reading only"
+    );
+    assert!(!registered(parse(
+        r#"[{"name": "lookup", "description": "Look up", "inputSchema": {"type": "object"}}]"#
+    )));
+}

@@ -1196,7 +1196,7 @@ impl HostProviderBackend for McpScenario {
                     Message::ToolResult { tool_call_id, content, status: ToolStatus::Success, .. }
                     if tool_call_id.as_str() == "script"
                         && content.contains("docs result")
-                        && content.contains("[mcp_run_script made 1 call: mcp__docs__search ok")
+                        && content.contains("[run_script made 1 call: mcp__docs__search ok")
                 )),
                 "the program's result, holding the owner's answer, reaches the model: {:?}",
                 request.messages
@@ -1232,7 +1232,7 @@ impl HostProviderBackend for McpScenario {
         } else if self.code_mode {
             ToolCall::local(
                 ToolCallId::new("script").expect("call id"),
-                ToolName::new("mcp_run_script").expect("tool name"),
+                ToolName::new("run_script").expect("tool name"),
                 r#"{"code":"return await mcp.call('mcp__docs__search', {});"}"#.into(),
             )
         } else {

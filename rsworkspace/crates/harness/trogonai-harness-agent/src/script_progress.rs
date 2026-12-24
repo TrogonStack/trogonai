@@ -4,7 +4,7 @@
 //! Before a turn's calls run, the checkpoint answers each of them with
 //! [`INTERRUPTED_TOOL_OUTPUT`]: a process that dies while they run leaves that
 //! record, and a resumed session tells the model each call may have executed
-//! and was not run again. For `mcp_run_script` that is the whole program,
+//! and was not run again. For `run_script` that is the whole program,
 //! which may have made twenty calls of its own.
 //!
 //! [`ScriptProgress`] keeps that answer exact instead. Each inner call is
