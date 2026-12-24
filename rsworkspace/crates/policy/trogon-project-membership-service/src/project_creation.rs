@@ -7,7 +7,7 @@ use async_nats::{Client, jetstream};
 use buffa::{Message as _, MessageName as _};
 use trogon_decider_nats::projector::{CatchUpError, CatchUpOutcome, CheckpointSequence, ProjectionApply, Projector};
 use trogon_decider_nats::{SubjectScope, require_protected_history};
-use trogon_decider_nats_server::event_actor::{InvalidActor, recorded_actor};
+use trogon_decider_nats_server::event_actor::{InvalidActorError, recorded_actor};
 use trogon_decider_runtime::StreamEvent;
 use trogon_identity_types::{PrincipalKind, SubjectPrincipalId};
 use trogon_project_membership_domain::ProjectId;
@@ -76,7 +76,7 @@ pub enum ApplyError {
     #[error("invalid project creation record or subject")]
     InvalidProject,
     #[error(transparent)]
-    Actor(#[from] InvalidActor),
+    Actor(#[from] InvalidActorError),
     #[error("could not verify the project's first event: {0}")]
     History(String),
     #[error(transparent)]
@@ -101,7 +101,9 @@ impl ProjectionApply for &Apply {
             return Ok(sequence);
         };
         if record.event.r#type != ProjectEvent::FULL_NAME {
-            return Err(ApplyError::InvalidProject);
+            // The protected history can contain records owned by another
+            // projector. They must not wedge this follower's checkpoint.
+            return Ok(sequence);
         }
         let event = ProjectEvent::decode_from_slice(&record.event.content).map_err(|_| ApplyError::InvalidProject)?;
         let Event::ProjectCreated(created) = event.event.ok_or(ApplyError::InvalidProject)? else {

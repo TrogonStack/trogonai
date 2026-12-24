@@ -38,7 +38,7 @@ fn a_reserved_vault_key_in_the_command_environment_is_refused_by_name_only() {
     )];
     let error = RuntimeError::refuse_vault_binding(&env).expect_err("a vault key must be refused");
     assert!(matches!(&error, RuntimeError::VaultBindingUnsupported { name } if name == "TROGON_VAULT_SESSION_ID"));
-    assert!(!error.to_string().contains("session-value-under-test"));
+    assert!(!format!("{error:?}").contains("session-value-under-test"));
 }
 
 #[test]

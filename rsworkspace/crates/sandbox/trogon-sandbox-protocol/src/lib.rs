@@ -235,6 +235,7 @@ pub use command_exit::{
 pub use command_exit_error::CommandExitError;
 pub use command_reply_fit::{fit_poll_command_response, fit_run_command_response};
 pub use compiled_fs_entry::CompiledFsEntry;
+pub use constants::RUNTIME_ENVIRONMENT_TIMEOUT;
 pub use constants::{
     AUTH_FIELD, AUTH_HEADER, ENV_ALLOW_UNSIGNED_DISPATCH, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS,
     ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
@@ -395,8 +396,7 @@ pub use restore_verdict::RestoreVerdict;
 pub use run_phase::run_phase;
 pub use runtime_environment::{RuntimeEnvironment, RuntimeEnvironmentError, fetch_runtime_environment};
 pub use runtime_environment_source::{
-    NatsRuntimeEnvironment, RUNTIME_ENVIRONMENT_TIMEOUT, RuntimeEnvironmentSource, layer_over_lease_env,
-    layer_under_command_env,
+    NatsRuntimeEnvironment, RuntimeEnvironmentSource, layer_over_lease_env, layer_under_command_env,
 };
 pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};

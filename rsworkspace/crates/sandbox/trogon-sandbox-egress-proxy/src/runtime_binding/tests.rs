@@ -77,6 +77,23 @@ fn a_repeat_needs_no_value() -> TestResult<()> {
 }
 
 #[test]
+fn existing_rejects_a_key_reused_for_another_variable_or_secret() -> TestResult<()> {
+    let (bindings, _) = bindings()?;
+    let first = bindings.bind("key-1", "API_TOKEN", "vault-item/a", RealValue::new(REAL.to_owned()))?;
+
+    assert_eq!(bindings.existing("key-1", "API_TOKEN", "vault-item/a")?, Some(first));
+    assert_eq!(
+        bindings.existing("key-1", "OTHER", "vault-item/a"),
+        Err(RuntimeBindError::KeyReused)
+    );
+    assert_eq!(
+        bindings.existing("key-1", "API_TOKEN", "vault-item/b"),
+        Err(RuntimeBindError::KeyReused)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_key_reused_for_something_else_is_refused() -> TestResult<()> {
     let (bindings, _) = bindings()?;
     bindings.bind("key-1", "API_TOKEN", "vault-item/a", RealValue::new(REAL.to_owned()))?;

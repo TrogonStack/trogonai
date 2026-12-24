@@ -47,11 +47,46 @@ mod store_source;
 pub use store_source::CredentialStoreSource;
 
 /// The subject the vault's sandbox binding adapter requests on.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the subject and validation bounds are this protocol module's API"
+    )
+)]
 pub const SANDBOX_BIND_SUBJECT: &str = "agent_vault.processor.sandbox_binding.Bind";
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the subject and validation bounds are this protocol module's API"
+    )
+)]
 const SECRET_REF_MAX_LEN: usize = 256;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the subject and validation bounds are this protocol module's API"
+    )
+)]
 const VARIABLE_NAME_MAX_LEN: usize = 256;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the subject and validation bounds are this protocol module's API"
+    )
+)]
 const SESSION_ID_MAX_LEN: usize = 128;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the subject and validation bounds are this protocol module's API"
+    )
+)]
 const IDEMPOTENCY_KEY_MAX_LEN: usize = 256;
 
 /// Why a [`SecretValueSource`] gave no value. Neither case carries the

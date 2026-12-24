@@ -30,9 +30,7 @@ use trogon_std::SecretString;
 use crate::plaintext::Plaintext;
 use crate::ports::{PortError, VaultSecretStore};
 
-const OWNER: &str = "agent-vault";
-const REF_PREFIX: &str = "vault-item/";
-const DESTROY_REASON: &str = "agent vault item destroyed";
+use crate::constants::{DESTROY_REASON, OWNER, REF_PREFIX};
 
 /// Backs [`VaultSecretStore`] with any store that puts, rotates and destroys
 /// credentials, such as `OpenBaoSecretStore`.

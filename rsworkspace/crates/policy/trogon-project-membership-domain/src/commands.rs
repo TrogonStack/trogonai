@@ -11,7 +11,21 @@ use crate::ids::{PrincipalId, ProjectId};
 use crate::role::ProjectRole;
 use crate::state::ProjectMembershipStateView;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "command snapshot policy stays next to the command declarations"
+    )
+)]
 const SNAPSHOT_EVERY: NonZeroU64 = NonZeroU64::new(32).unwrap();
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "command snapshot policy stays next to the command declarations"
+    )
+)]
 const CADENCE: SnapshotCadence = SnapshotCadence::EveryEvents(SNAPSHOT_EVERY);
 
 fn membership_event(

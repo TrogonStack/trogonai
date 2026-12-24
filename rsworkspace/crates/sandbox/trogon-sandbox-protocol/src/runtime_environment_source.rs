@@ -14,9 +14,6 @@ use trogon_sandbox_contract::LeaseId;
 
 use crate::fetch_runtime_environment;
 
-/// How long a command start waits for the proxy's answer.
-pub const RUNTIME_ENVIRONMENT_TIMEOUT: Duration = Duration::from_secs(2);
-
 /// Where the variables a new command should get for a lease's runtime bindings come from.
 #[async_trait]
 pub trait RuntimeEnvironmentSource: Send + Sync {
@@ -34,7 +31,7 @@ impl NatsRuntimeEnvironment {
     pub fn new(client: async_nats::Client) -> Self {
         Self {
             client,
-            timeout: RUNTIME_ENVIRONMENT_TIMEOUT,
+            timeout: crate::constants::RUNTIME_ENVIRONMENT_TIMEOUT,
         }
     }
 

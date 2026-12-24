@@ -217,6 +217,7 @@ impl TrustedFillProcessor for FakeTrustedFill {
         _website: &'a Website,
         _session_id: &'a SessionId,
         _key: &'a IdempotencyKey,
+        _allowed_origin: Option<&'a Origin>,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             self.inner.sign_in_calls.fetch_add(1, Ordering::SeqCst);

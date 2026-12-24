@@ -4,6 +4,13 @@
 use trogon_decider_runtime::{CommandPrincipal, FromEntriesError, Headers, StreamEvent};
 use trogon_identity_types::SubjectPrincipal;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the event actor label is private to this adapter"
+    )
+)]
 const ACTOR: &str = "command-actor";
 
 /// Constructs fresh envelope metadata from the principal derived by the host.
@@ -14,10 +21,10 @@ pub fn actor_headers(principal: &CommandPrincipal) -> Result<Headers, FromEntrie
 
 #[derive(Debug, thiserror::Error)]
 #[error("invalid command actor in event envelope")]
-pub struct InvalidActor;
+pub struct InvalidActorError;
 
 /// Reads the subject-form actor of a stored command. Legacy records have none.
-pub fn recorded_actor(record: &StreamEvent) -> Result<Option<SubjectPrincipal>, InvalidActor> {
+pub fn recorded_actor(record: &StreamEvent) -> Result<Option<SubjectPrincipal>, InvalidActorError> {
     let mut entries = record
         .event
         .headers
@@ -27,10 +34,10 @@ pub fn recorded_actor(record: &StreamEvent) -> Result<Option<SubjectPrincipal>, 
         return Ok(None);
     };
     if name.as_str() != ACTOR || entries.next().is_some() {
-        return Err(InvalidActor);
+        return Err(InvalidActorError);
     }
-    let (kind, id) = value.as_str().split_once('.').ok_or(InvalidActor)?;
+    let (kind, id) = value.as_str().split_once('.').ok_or(InvalidActorError)?;
     SubjectPrincipal::from_tokens(kind, id)
         .map(Some)
-        .map_err(|_| InvalidActor)
+        .map_err(|_| InvalidActorError)
 }

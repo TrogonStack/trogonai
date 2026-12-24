@@ -56,3 +56,12 @@ pub const CONFLICT_RETRIES: ConflictRetryLimit = match NonZeroU32::new(3) {
     Some(limit) => ConflictRetryLimit::new(limit),
     None => unreachable!(),
 };
+
+/// Header marking a NATS service error response.
+pub const NATS_SERVICE_ERROR_CODE_HEADER: &str = "Nats-Service-Error-Code";
+/// Content type used by the protobuf command endpoint.
+pub const PROTOBUF_CONTENT_TYPE: &str = "application/protobuf";
+/// Maximum time to wait for a command reply.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Stable refusal code for repeated project establishment.
+pub const ALREADY_ESTABLISHED: &str = "MEMBERSHIP_ALREADY_ESTABLISHED";

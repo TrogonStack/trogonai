@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use clap::Parser;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt as _;
 #[cfg(unix)]
@@ -17,7 +18,7 @@ use super::LeaseProxy;
 use super::{
     BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, VaultBindingWorkerConfig, proxy_command,
 };
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use crate::constants::HANDOFF_CLEANUP_TIMEOUT;
 
 /// A shell writes the script and closes it before returning, so no descriptor of this test is open for writing when a
@@ -509,8 +510,6 @@ fn a_vault_lease_is_refused_where_no_lease_proxy_runs() -> Result<(), Box<dyn st
 
 #[test]
 fn the_worker_flags_build_the_config_and_check_the_token_variable() -> Result<(), Box<dyn std::error::Error>> {
-    use clap::Parser;
-
     #[derive(Parser)]
     struct Cli {
         #[command(flatten)]

@@ -5,18 +5,17 @@
 //! - [`sandbox_binding`]: sandbox binding over NATS request-reply to the
 //!   sandbox side.
 
+use std::time::Duration;
+
 pub mod sandbox_binding;
 pub mod stripe;
 pub mod trusted_fill;
-
-use std::time::Duration;
 
 use buffa::Message;
 use bytes::Bytes;
 use trogon_nats::RequestClient;
 
-/// How long a NATS processor waits for its worker's reply.
-pub const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+pub use crate::constants::DEFAULT_REPLY_TIMEOUT;
 
 /// Sends one protobuf request and decodes the protobuf reply. `None` covers
 /// every transport failure: no responder, a timeout, an undecodable reply.

@@ -56,6 +56,7 @@ impl RuntimeEnvironmentResponder {
 }
 
 #[cfg(test)]
+#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(inline_module_block))]
 mod tests {
     use super::*;
     use crate::secret_substitution::SecretSubstitution;

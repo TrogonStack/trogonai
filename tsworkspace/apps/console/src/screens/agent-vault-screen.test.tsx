@@ -12,7 +12,7 @@ describe('agent vault list', () => {
 
     expect(await screen.findByRole('heading', { name: 'Agent Vault' })).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Vault items' });
-    expect(within(table).getByRole('link', { name: /github\.com/ })).toBeInTheDocument();
+    expect(within(table).getByRole('link', { name: /^github\.com$/ })).toBeInTheDocument();
 
     const tabs = screen.getByRole('tablist', { name: 'Item kinds' });
     expect(within(tabs).getByRole('tab', { name: /^All\s*5$/ })).toBeInTheDocument();
@@ -24,7 +24,7 @@ describe('agent vault list', () => {
     await user.click(within(tabs).getByRole('tab', { name: /^Env secrets/ }));
     const filtered = await screen.findByRole('table', { name: 'Vault items' });
     expect(within(filtered).getByRole('link', { name: /OpenAI key/ })).toBeInTheDocument();
-    expect(within(filtered).queryByRole('link', { name: /github\.com/ })).not.toBeInTheDocument();
+    expect(within(filtered).queryByRole('link', { name: /^github\.com$/ })).not.toBeInTheDocument();
   });
 
   it('searches items', async () => {

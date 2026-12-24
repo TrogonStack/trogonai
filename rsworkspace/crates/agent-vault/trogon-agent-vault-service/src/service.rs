@@ -37,8 +37,7 @@ use crate::request;
 use crate::store::{self, Attempt, Grant, Item, Vault, VaultStore, replay};
 use crate::tail::{JetStreamTail, ProjectionTail};
 
-/// The id the service acts under for its own steps.
-const SERVICE_PRINCIPAL: &str = "agent-vault-service";
+use crate::constants::SERVICE_PRINCIPAL;
 
 /// The ports the service reaches outside itself through.
 #[derive(Clone)]

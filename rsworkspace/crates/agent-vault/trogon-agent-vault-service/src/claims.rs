@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 use trogon_agent_vault_domain::domain::DispatchId;
 use uuid::Uuid;
 
-/// How long a claim held by another instance may stay without an outcome
-/// before this instance claims the call again, with the same idempotency key.
-pub const CLAIM_TIMEOUT: Duration = Duration::from_secs(60);
+pub use crate::constants::CLAIM_TIMEOUT;
 
 /// What to do about a call that has work due.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

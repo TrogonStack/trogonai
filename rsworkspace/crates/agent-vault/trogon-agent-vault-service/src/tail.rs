@@ -37,10 +37,10 @@ struct MemoryCheckpoint(AtomicU64);
 
 #[derive(Debug, thiserror::Error)]
 #[error("memory checkpoint")]
-struct NeverFails;
+struct NeverFailsError;
 
 impl ProjectionCheckpointStore for MemoryCheckpoint {
-    type Error = NeverFails;
+    type Error = NeverFailsError;
 
     async fn load(&self) -> Result<CheckpointSequence, Self::Error> {
         Ok(CheckpointSequence::new(self.0.load(Ordering::SeqCst)))
@@ -121,11 +121,10 @@ impl ProjectionTail for JetStreamTail {
                 state.restored = true;
                 self.restore(projection).await;
             }
-            let outcome = self
-                .projector
-                .catch_up(Apply { projection })
-                .await
-                .map_err(|error: CatchUpError<NeverFails, TailError>| ServiceError::Storage(error.to_string()))?;
+            let outcome =
+                self.projector.catch_up(Apply { projection }).await.map_err(
+                    |error: CatchUpError<NeverFailsError, TailError>| ServiceError::Storage(error.to_string()),
+                )?;
             state.since_save += outcome.events_applied;
             if let Some(snapshots) = &self.snapshots
                 && state.since_save >= snapshots.every

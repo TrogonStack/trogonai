@@ -24,6 +24,13 @@ pub use state::{EvolveError, ProjectMembershipStateView};
 
 /// The reason space project membership owns, as `ErrorInfo.domain` next to each
 /// error's `reason_code()`. The proto package of the events.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the public error domain is part of this crate's API contract"
+    )
+)]
 pub const PROJECT_MEMBERSHIP_ERROR_DOMAIN: &str = "trogonai.policy.project_memberships.v1alpha1";
 
 #[cfg(test)]

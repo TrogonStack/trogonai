@@ -146,6 +146,7 @@ pub trait TrustedFillProcessor: Send + Sync {
     /// Signs `session_id`'s browser in to `website` with the login. The
     /// worker reads `secret_version` of `secret_ref` itself, and types once
     /// per `key` however often it is asked.
+    #[allow(clippy::too_many_arguments)]
     fn sign_in<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
@@ -154,6 +155,7 @@ pub trait TrustedFillProcessor: Send + Sync {
         website: &'a Website,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
+        allowed_origin: Option<&'a Origin>,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
     /// Fills `session_id`'s page with the contact, once per `key`. The
     /// contact item names no website, so the use request names the

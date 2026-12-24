@@ -1,6 +1,8 @@
 //! Where each stream lives: one subject per project under
 //! `project_membership.events.project.`, named by the hex of the project id.
 
+use std::fmt::Write as _;
+
 use async_nats::jetstream;
 use trogon_decider_nats::{
     StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError, SubjectState,
@@ -13,7 +15,6 @@ use crate::constants::{EVENT_SUBJECT_ROOT, PROJECT_SUBJECT_PREFIX};
 /// Lowercase hex of the UTF-8 bytes, the token form of an id in a subject or a
 /// bucket key.
 pub fn hex(value: &str) -> String {
-    use std::fmt::Write as _;
     value
         .bytes()
         .fold(String::with_capacity(value.len() * 2), |mut out, byte| {
@@ -69,18 +70,4 @@ impl StreamSubjectResolver<ProjectId> for MembershipSubjects {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_scope_covers_the_project_prefix() {
-        let subjects = MembershipSubjects::new().unwrap();
-        assert!(PROJECT_SUBJECT_PREFIX.starts_with(subjects.scope().as_prefix()));
-    }
-
-    #[test]
-    fn hex_is_lowercase_utf8_bytes() {
-        assert_eq!(hex("a.>"), "612e3e");
-        assert_eq!(hex("é"), "c3a9");
-    }
-}
+mod tests;

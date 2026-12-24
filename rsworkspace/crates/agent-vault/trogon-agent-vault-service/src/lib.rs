@@ -1,5 +1,12 @@
 //! Agent Vault application service (ADR#0119).
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        inline_module_block,
+        reason = "the service keeps focused unit tests beside the implementation they exercise"
+    )
+)]
 
 pub mod adapters;
 pub mod address;

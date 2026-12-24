@@ -6,25 +6,26 @@
 
 use std::io;
 use std::path::PathBuf;
+#[cfg(feature = "vault-binding")]
+use std::sync::Arc;
 
 use trogon_sandbox_contract::{DomainPattern, InjectHosts, LeaseId};
+#[cfg(feature = "vault-binding")]
+use trogon_sandbox_egress_proxy::runtime_binding::RuntimeBindings;
+#[cfg(feature = "vault-binding")]
+use trogon_sandbox_egress_proxy::runtime_environment::RuntimeEnvironmentResponder;
+#[cfg(feature = "vault-binding")]
+use trogon_sandbox_egress_proxy::vault_binding::{BindTarget, CredentialStoreSource, VaultBindingResponder};
+#[cfg(feature = "vault-binding")]
+use trogon_secret_store::{OpenBaoSecretStore, OpenBaoTransport};
 
 use super::ViolationEventsConfig;
 use super::constants::{
-    VAULT_BINDING_INJECT_HOSTS_ENV_VAR, VAULT_BINDING_LEASE_ID_ENV_VAR, VAULT_BINDING_NATS_CREDS_FILE_ENV_VAR,
-    VAULT_BINDING_NATS_URL_ENV_VAR, VAULT_BINDING_OPENBAO_ADDR_ENV_VAR, VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT_ENV_VAR,
-    VAULT_BINDING_OPENBAO_TOKEN_ENV_VAR, VAULT_BINDING_SESSION_ID_ENV_VAR, VIOLATION_LEASE_ID_ENV_VAR,
+    VAULT_BINDING_DEPENDENT_VARS, VAULT_BINDING_INJECT_HOSTS_ENV_VAR, VAULT_BINDING_LEASE_ID_ENV_VAR,
+    VAULT_BINDING_NATS_CREDS_FILE_ENV_VAR, VAULT_BINDING_NATS_URL_ENV_VAR, VAULT_BINDING_OPENBAO_ADDR_ENV_VAR,
+    VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT_ENV_VAR, VAULT_BINDING_OPENBAO_TOKEN_ENV_VAR,
+    VAULT_BINDING_SESSION_ID_ENV_VAR, VIOLATION_LEASE_ID_ENV_VAR,
 };
-
-const DEPENDENT_VARS: [&str; 7] = [
-    VAULT_BINDING_NATS_CREDS_FILE_ENV_VAR,
-    VAULT_BINDING_SESSION_ID_ENV_VAR,
-    VAULT_BINDING_LEASE_ID_ENV_VAR,
-    VAULT_BINDING_INJECT_HOSTS_ENV_VAR,
-    VAULT_BINDING_OPENBAO_ADDR_ENV_VAR,
-    VAULT_BINDING_OPENBAO_TOKEN_ENV_VAR,
-    VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT_ENV_VAR,
-];
 
 /// Holds no secret: the OpenBao token is read by name when the responder starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +45,7 @@ impl VaultBindingConfig {
         events: Option<&ViolationEventsConfig>,
     ) -> Result<Option<Self>, String> {
         let Some(nats_url) = get_env(VAULT_BINDING_NATS_URL_ENV_VAR) else {
-            if let Some(stray) = DEPENDENT_VARS.iter().find(|name| get_env(name).is_some()) {
+            if let Some(stray) = VAULT_BINDING_DEPENDENT_VARS.iter().find(|name| get_env(name).is_some()) {
                 return Err(format!("{stray} needs {VAULT_BINDING_NATS_URL_ENV_VAR}"));
             }
             return Ok(None);
@@ -103,13 +104,6 @@ impl VaultBindingConfig {
         substitution: trogon_sandbox_egress_proxy::secret_substitution::SecretSubstitution,
         get_env: &impl Fn(&str) -> Option<String>,
     ) -> io::Result<()> {
-        use std::sync::Arc;
-
-        use trogon_sandbox_egress_proxy::runtime_binding::RuntimeBindings;
-        use trogon_sandbox_egress_proxy::runtime_environment::RuntimeEnvironmentResponder;
-        use trogon_sandbox_egress_proxy::vault_binding::{BindTarget, CredentialStoreSource, VaultBindingResponder};
-        use trogon_secret_store::{OpenBaoSecretStore, OpenBaoTransport};
-
         let token = get_env(VAULT_BINDING_OPENBAO_TOKEN_ENV_VAR)
             .ok_or_else(|| io::Error::other(format!("{VAULT_BINDING_OPENBAO_TOKEN_ENV_VAR} must be set")))?;
         let transport = if self.openbao_allow_plaintext {

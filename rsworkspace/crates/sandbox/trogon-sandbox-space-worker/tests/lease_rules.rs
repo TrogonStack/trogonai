@@ -5,6 +5,7 @@ use support::{Rig, TestResult, dispatch_json};
 use trogon_sandbox_contract::{
     ProviderDispatchPayload, RunCommandRequest, RunCommandResponse, SandboxFileWrite, WriteFilesRequest,
 };
+use trogon_sandbox_protocol::{Provider, ProviderError};
 use trogon_sandbox_space_worker::{LeaseViolationError, SpaceProviderError};
 
 fn with(change: impl FnOnce(&mut Value)) -> Result<ProviderDispatchPayload, Box<dyn std::error::Error>> {
@@ -152,7 +153,6 @@ async fn refuses_a_vault_binding_lease_before_calling_space() -> TestResult {
 
 #[tokio::test]
 async fn refuses_a_vault_binding_lease_through_the_provider_trait() -> TestResult {
-    use trogon_sandbox_protocol::{Provider, ProviderError};
     let rig = Rig::start().await?;
     let payload = with(with_vault_binding)?;
     let result = rig.provider.lease(&payload.request, &payload.lease_id).await;

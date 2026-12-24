@@ -70,6 +70,21 @@ async fn create(js: &jetstream::Context, id: u64, tenant: &str, subject_project:
     .unwrap();
 }
 
+async fn foreign_record(js: &jetstream::Context, id: u64, tenant: &str, subject_project: &str) {
+    let mut headers = HeaderMap::new();
+    headers.insert("Nats-Msg-Id", format!("00000000-0000-7000-8000-{id:012}"));
+    headers.insert(TROGON_EVENT_TYPE, "foreign.event");
+    js.publish_with_headers(
+        format!("{PREFIX}.{}.{}", hex(tenant), hex(subject_project)),
+        headers,
+        b"owned by another projector".to_vec().into(),
+    )
+    .await
+    .unwrap()
+    .await
+    .unwrap();
+}
+
 fn key(project: &str, person: &str) -> String {
     format!("{}.{}", hex(project), hex(person))
 }
@@ -152,6 +167,23 @@ async fn only_the_original_person_creator_establishes_membership_and_replay_neve
     assert!(memberships.get(key("target", "alice")).await.unwrap().is_none());
     stop.cancel();
     done.await.unwrap();
+}
+
+#[tokio::test]
+async fn foreign_records_do_not_wedge_the_project_creation_checkpoint() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let nats = server.client().await;
+    let js = jetstream::new(nats.clone());
+    topology::open(&js).await.unwrap();
+    js.create_stream(history()).await.unwrap();
+    let mut follower = open(&nats).await.unwrap();
+
+    foreign_record(&js, 1, TENANT, "project").await;
+    create(&js, 2, TENANT, "project", "project", actor(PrincipalKind::Person)).await;
+
+    let outcome = follower.catch_up().await.unwrap();
+    assert_eq!(outcome.checkpoint.as_u64(), 2);
+    assert_eq!(outcome.events_applied, 2);
 }
 
 #[tokio::test]

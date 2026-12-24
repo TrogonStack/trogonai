@@ -464,12 +464,11 @@ fn history_record<E>(at: i64, stream: &str, event_type: Result<&'static str, E>)
 }
 
 fn reserved_vault(event: &v1alpha1::VaultItemEvent) -> Option<String> {
-    use VaultItemEventCase as Case;
     let vault = match event.event.as_ref()? {
-        Case::LoginReserved(e) => e.vault_id.as_option(),
-        Case::PaymentCardReserved(e) => e.vault_id.as_option(),
-        Case::ContactReserved(e) => e.vault_id.as_option(),
-        Case::EnvironmentSecretReserved(e) => e.vault_id.as_option(),
+        VaultItemEventCase::LoginReserved(e) => e.vault_id.as_option(),
+        VaultItemEventCase::PaymentCardReserved(e) => e.vault_id.as_option(),
+        VaultItemEventCase::ContactReserved(e) => e.vault_id.as_option(),
+        VaultItemEventCase::EnvironmentSecretReserved(e) => e.vault_id.as_option(),
         _ => None,
     }?;
     Some(vault.value.clone())

@@ -34,8 +34,7 @@ fn stamp(millis: i64) -> MessageField<Timestamp, buffa::Inline<Timestamp>> {
     }
 }
 
-const DEFAULT_HISTORY_PAGE: usize = 50;
-const MAX_HISTORY_PAGE: usize = 200;
+use crate::constants::{DEFAULT_HISTORY_PAGE, MAX_HISTORY_PAGE};
 
 fn counts_view(counts: ItemCounts) -> wire::ItemCountsView {
     let n = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);

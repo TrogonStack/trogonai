@@ -2,7 +2,9 @@ use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot};
-use trogonai_proto::agent_vault::{VaultItemEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
+use trogonai_proto::agent_vault::{
+    VaultItemEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
+};
 
 use crate::domain::{
     CaptureRef, CardEffect, DispatchId, ItemId, ItemKind, LastFour, ProcessorTokenRef, ProjectId,
@@ -361,8 +363,6 @@ pub fn evolve(
     mut state: state::VaultItemState,
     event: &v1alpha1::VaultItemEvent,
 ) -> Result<state::VaultItemState, EvolveError> {
-    use VaultItemEventCase as Case;
-
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
     match case {
         Case::LoginReserved(e) => {
@@ -661,7 +661,6 @@ pub fn evolve(
 
 /// The item an event belongs to, for routing events of many items into rows.
 pub fn event_item_id(event: &v1alpha1::VaultItemEvent) -> Option<&types::ItemId> {
-    use VaultItemEventCase as Case;
     match event.event.as_ref()? {
         Case::LoginReserved(e) => e.item_id.as_option(),
         Case::PaymentCardReserved(e) => e.item_id.as_option(),

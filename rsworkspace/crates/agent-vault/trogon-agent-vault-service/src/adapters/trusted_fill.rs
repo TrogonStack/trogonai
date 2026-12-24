@@ -26,7 +26,7 @@ use super::{DEFAULT_REPLY_TIMEOUT, request_reply};
 use crate::ports::{Profile, TrustedFillProcessor};
 
 /// The subject a trusted-fill worker answers on, as a queue group.
-pub const TRUSTED_FILL_SUBJECT: &str = "agent_vault.processor.trusted_fill.Execute";
+pub use crate::constants::TRUSTED_FILL_SUBJECT;
 
 /// Asks a trusted-fill worker to sign in or fill a contact form.
 #[derive(Clone)]
@@ -81,11 +81,13 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
         website: &'a Website,
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
+        allowed_origin: Option<&'a Origin>,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             let Profile::Login { username, .. } = profile else {
                 return Err(UseFailureReason::ItemUnavailable);
             };
+            #[allow(clippy::needless_update)]
             let action = TrustedFillRequestCase::SignIn(Box::new(proto::TrustedFillSignInRequest {
                 secret_ref: secret_ref.as_str().to_owned(),
                 username: username.clone(),
@@ -93,7 +95,8 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
                 session_id: session_id.as_str().to_owned(),
                 idempotency_key: key.as_str().to_owned(),
                 secret_version: secret_version.get(),
-                allowed_origin: None,
+                allowed_origin: allowed_origin.map(|origin| origin.as_str().to_owned()),
+                ..Default::default()
             }));
             self.run(action, UseKind::LoginSignIn).await
         }

@@ -73,6 +73,7 @@ async fn the_service_adapter_gets_its_answer_from_the_worker() {
         &website,
         &SessionId::parse("good").unwrap(),
         &key(),
+        None,
     )
     .await
     .unwrap();
@@ -86,6 +87,7 @@ async fn the_service_adapter_gets_its_answer_from_the_worker() {
             &website,
             &SessionId::parse("bad").unwrap(),
             &key(),
+            None,
         )
         .await;
     assert_eq!(refused, Err(UseFailureReason::FillIncomplete));

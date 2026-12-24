@@ -3,8 +3,6 @@
 //! Nothing here carries a secret; the NATS credentials that let the sender
 //! publish under that principal's subject belong to the connection.
 
-use std::time::Duration;
-
 use async_nats::{Client, HeaderMap};
 use buffa::Message as _;
 use bytes::Bytes;
@@ -15,12 +13,10 @@ use trogonai_proto::google::rpc::{ErrorInfo, Status};
 use trogonai_proto::project_memberships::service_v1alpha1 as proto;
 use trogonai_proto::project_memberships::{ProjectMembershipRequestCase, v1alpha1};
 
-use crate::constants::{ERROR_DOMAIN, EXECUTE_METHOD_NAME, REQUEST_SUBJECT_PREFIX, SERVICE_NAME};
-
-const NATS_SERVICE_ERROR_CODE_HEADER: &str = "Nats-Service-Error-Code";
-const PROTOBUF_CONTENT_TYPE: &str = "application/protobuf";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-const ALREADY_ESTABLISHED: &str = "MEMBERSHIP_ALREADY_ESTABLISHED";
+use crate::constants::{
+    ALREADY_ESTABLISHED, ERROR_DOMAIN, EXECUTE_METHOD_NAME, NATS_SERVICE_ERROR_CODE_HEADER, PROTOBUF_CONTENT_TYPE,
+    REQUEST_SUBJECT_PREFIX, REQUEST_TIMEOUT, SERVICE_NAME,
+};
 
 /// The role a grant hands out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

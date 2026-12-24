@@ -3,10 +3,12 @@ use std::ops::Deref;
 use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{
-    VaultUseAttemptEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
+    VaultUseAttemptEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
-use crate::domain::{AgentId, AttemptId, DispatchId, GrantId, ItemId, Money, Origin, ProjectId, SessionId, UseKind};
+use crate::domain::{
+    AgentId, AttemptId, DispatchId, GrantId, ItemId, Money, Origin, ProjectId, SessionId, UseKind, UseKind as K,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AttemptStatus {
@@ -186,9 +188,6 @@ pub fn evolve(
     mut state: state::VaultUseAttemptState,
     event: &v1alpha1::VaultUseAttemptEvent,
 ) -> Result<state::VaultUseAttemptState, EvolveError> {
-    use crate::domain::UseKind as K;
-    use VaultUseAttemptEventCase as Case;
-
     let case = event.event.as_ref().ok_or(EvolveError::MissingEvent)?;
     let (attempt_id, kind, status) = match case {
         Case::VaultUseAttemptStarted(started) => {
@@ -272,7 +271,6 @@ pub fn evolve(
 
 /// The attempt an event belongs to.
 pub fn event_attempt_id(event: &v1alpha1::VaultUseAttemptEvent) -> Option<&types::AttemptId> {
-    use VaultUseAttemptEventCase as Case;
     match event.event.as_ref()? {
         Case::VaultUseAttemptStarted(e) => e.attempt_id.as_option(),
         Case::VaultUseAttemptDispatched(e) => e.attempt_id.as_option(),

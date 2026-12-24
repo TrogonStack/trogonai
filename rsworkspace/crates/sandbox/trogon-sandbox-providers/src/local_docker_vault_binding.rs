@@ -17,17 +17,12 @@ use trogon_sandbox_contract::{LeaseId, VaultBinding};
 use crate::docker::constants::DOCKER_HOST_ALIAS;
 use crate::rewrite_loopback_host;
 
-const NATS_URL: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
-const NATS_CREDS_FILE: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";
-const SESSION_ID: &str = "EGRESS_PROXY_VAULT_BINDING_SESSION_ID";
-const LEASE_ID: &str = "EGRESS_PROXY_VAULT_BINDING_LEASE_ID";
-const INJECT_HOSTS: &str = "EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS";
-const OPENBAO_ADDR: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR";
-const OPENBAO_TOKEN: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN";
-const OPENBAO_ALLOW_PLAINTEXT: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT";
+mod constants;
 
-/// Where the NATS credentials file appears inside the egress sidecar.
-pub(crate) const SIDECAR_VAULT_NATS_CREDS_PATH: &str = "/etc/sandbox-egress-proxy-vault-nats.creds";
+use constants::{
+    INJECT_HOSTS, LEASE_ID, NATS_CREDS_FILE, NATS_URL, OPENBAO_ADDR, OPENBAO_ALLOW_PLAINTEXT, OPENBAO_TOKEN,
+    SESSION_ID, SIDECAR_VAULT_NATS_CREDS_PATH,
+};
 
 /// Why a lease cannot get a vault binding.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

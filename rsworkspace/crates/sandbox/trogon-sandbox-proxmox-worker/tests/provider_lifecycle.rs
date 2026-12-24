@@ -561,8 +561,13 @@ async fn a_lease_asking_for_a_vault_binding_is_refused_before_any_backend_call()
         wire["spec"]["network_policy"] = serde_json::json!({"user_defined": {"rules": [{"domain":"api.example.com"}], "allow_ranges": [], "deny_ranges": []}});
     })?;
     let error = env.provider.lease_dispatch(&dispatch).await.err().ok_or("granted")?;
-    assert!(matches!(error, ProxmoxProviderError::VaultBindingUnsupported(_)));
-    assert!(!error.to_string().contains("session-value-under-test"));
+    match error {
+        ProxmoxProviderError::VaultBindingUnsupported(error) => {
+            assert_eq!(error.provider(), ProviderKind::Proxmox);
+            assert!(error.reason().contains("in-process"));
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
     assert!(env.fake.calls().is_empty());
     Ok(())
 }

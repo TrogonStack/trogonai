@@ -54,6 +54,18 @@ enum Verdict {
     Retry,
 }
 
+macro_rules! complete_attempt {
+    ($service:expr, $attempt_id:expr, $principal:expr, $vault:expr, $agent_id:expr, $command:ident, $outcome:expr) => {{
+        let command = $command {
+            attempt_id: $attempt_id.clone(),
+            outcome: $outcome,
+        };
+        let result = store::run(&$service.0.store, &command, $principal, None).await?;
+        let events = result.events.into_vec();
+        $service.fold(|p, at| p.apply_attempts($vault, $agent_id, &events, at))
+    }};
+}
+
 impl<S: VaultStore> AgentVaultService<S> {
     /// One pass over every queue: items, attempts, then the sweep.
     pub async fn run_processors_once(&self, processors: &Processors) -> PassReport {
@@ -406,7 +418,15 @@ impl<S: VaultStore> AgentVaultService<S> {
                 };
                 match processors
                     .trusted_fill
-                    .sign_in(&secret_ref, version, &profile, &website, &session, &key)
+                    .sign_in(
+                        &secret_ref,
+                        version,
+                        &profile,
+                        &website,
+                        &session,
+                        &key,
+                        attempt.origin().as_ref(),
+                    )
                     .await
                 {
                     Ok(()) => Outcome::LoginSignedIn(website),
@@ -486,20 +506,14 @@ impl<S: VaultStore> AgentVaultService<S> {
         agent_id: &str,
     ) -> Result<(), ServiceError> {
         let vault = vault_id.unwrap_or_default();
-        macro_rules! complete {
-            ($command:ident, $outcome:expr) => {{
-                let command = $command {
-                    attempt_id: attempt_id.clone(),
-                    outcome: $outcome,
-                };
-                let result = store::run(&self.0.store, &command, service, None).await?;
-                let events = result.events.into_vec();
-                self.fold(|p, at| p.apply_attempts(vault, agent_id, &events, at))
-            }};
-        }
         let attempt = self.attempt_state(attempt_id).await?;
         match attempt.use_kind() {
-            Some(UseKind::LoginSignIn) => complete!(
+            Some(UseKind::LoginSignIn) => complete_attempt!(
+                self,
+                attempt_id,
+                service,
+                vault,
+                agent_id,
                 CompleteLoginSignIn,
                 match outcome {
                     Outcome::LoginSignedIn(site) => UseOutcome::Succeeded(site.clone()),
@@ -507,7 +521,12 @@ impl<S: VaultStore> AgentVaultService<S> {
                     _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
                 }
             ),
-            Some(UseKind::ContactFill) => complete!(
+            Some(UseKind::ContactFill) => complete_attempt!(
+                self,
+                attempt_id,
+                service,
+                vault,
+                agent_id,
                 CompleteContactFill,
                 match outcome {
                     Outcome::ContactFilled => UseOutcome::Succeeded(()),
@@ -515,7 +534,12 @@ impl<S: VaultStore> AgentVaultService<S> {
                     _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
                 }
             ),
-            Some(UseKind::EnvironmentBind) => complete!(
+            Some(UseKind::EnvironmentBind) => complete_attempt!(
+                self,
+                attempt_id,
+                service,
+                vault,
+                agent_id,
                 CompleteEnvironmentSecretBind,
                 match outcome {
                     Outcome::EnvironmentBound(binding) => UseOutcome::Succeeded(binding.clone()),
@@ -523,7 +547,12 @@ impl<S: VaultStore> AgentVaultService<S> {
                     _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
                 }
             ),
-            Some(UseKind::CardCharge) => complete!(
+            Some(UseKind::CardCharge) => complete_attempt!(
+                self,
+                attempt_id,
+                service,
+                vault,
+                agent_id,
                 CompletePaymentCardCharge,
                 match outcome {
                     Outcome::CardCharged(charge) => UseOutcome::Succeeded(charge.clone()),

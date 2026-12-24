@@ -20,6 +20,7 @@ use trogon_agent_vault_trusted_fill_worker::TrustedFillWorker;
 use trogon_agent_vault_trusted_fill_worker::cdp::CdpClient;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
 use trogon_agent_vault_trusted_fill_worker::driver::FillConfig;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogonai_proto::agent_vault::TrustedFillReplyCase;
 use trogonai_proto::agent_vault::TrustedFillRequestCase;
 use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
@@ -59,7 +60,7 @@ struct Seen {
 }
 
 fn chrome_binary() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("TROGONAI_CHROME") {
+    if let Ok(path) = SystemEnv.var("TROGONAI_CHROME") {
         return Some(PathBuf::from(path));
     }
     [
@@ -274,7 +275,7 @@ fn request(origin: &str, key: &str, session: &str) -> proto::TrustedFillRequest 
 
 #[tokio::test]
 async fn a_real_chrome_is_filled_and_signed_in() {
-    let required = std::env::var("TROGONAI_REQUIRE_CHROME").is_ok_and(|v| v == "1");
+    let required = SystemEnv.var("TROGONAI_REQUIRE_CHROME").is_ok_and(|v| v == "1");
     let Some(binary) = chrome_binary() else {
         assert!(
             !required,

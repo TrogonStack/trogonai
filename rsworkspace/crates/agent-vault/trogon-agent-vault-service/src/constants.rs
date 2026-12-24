@@ -6,6 +6,10 @@ use std::time::Duration;
 
 use trogon_decider_runtime::ConflictRetryLimit;
 
+pub const OPENBAO_ADDR: &str = "OPENBAO_ADDR";
+pub const OPENBAO_TOKEN: &str = "OPENBAO_TOKEN";
+pub const OPENBAO_ALLOW_PLAINTEXT: &str = "OPENBAO_ALLOW_PLAINTEXT";
+
 /// JetStream stream that holds every Agent Vault event.
 pub const EVENTS_STREAM: &str = "AGENT_VAULT_EVENTS";
 /// Subjects the events stream captures.
@@ -79,3 +83,18 @@ pub const PROJECTION_KEY: &str = "projection";
 pub const PROJECTION_FORMAT_VERSION: u32 = 2;
 /// How many events a catch-up applies before the projection is saved again.
 pub const PROJECTION_SAVE_EVERY: usize = 200;
+
+/// How long a NATS processor waits for its worker's reply.
+pub const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// The subject the sandbox side answers binding requests on.
+pub const SANDBOX_BIND_SUBJECT: &str = "agent_vault.processor.sandbox_binding.Bind";
+/// The subject a trusted-fill worker answers on.
+pub const TRUSTED_FILL_SUBJECT: &str = "agent_vault.processor.trusted_fill.Execute";
+/// How long a claim held by another instance may stay without an outcome.
+pub const CLAIM_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DEFAULT_HISTORY_PAGE: usize = 50;
+pub const MAX_HISTORY_PAGE: usize = 200;
+pub const OWNER: &str = "agent-vault";
+pub const REF_PREFIX: &str = "vault-item/";
+pub const DESTROY_REASON: &str = "agent vault item destroyed";
+pub const SERVICE_PRINCIPAL: &str = "agent-vault-service";

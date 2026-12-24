@@ -1,12 +1,11 @@
 use super::*;
-use trogon_sandbox_contract::DomainRuleAction;
+use trogon_sandbox_contract::{DomainRuleAction, InjectHosts};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A substitution that starts with an empty registry, as the daemon's does when only a vault binding will fill it,
 /// and the runtime bindings that add to it.
 fn runtime_bound(inject: &str) -> Result<(SecretSubstitution, crate::RuntimeBindings), Box<dyn std::error::Error>> {
-    use trogon_sandbox_contract::InjectHosts;
     let substitution = SecretSubstitution::new(std::sync::Arc::new(trogon_sandbox_protocol::SentinelRegistry::new()));
     let hosts = InjectHosts::new(vec![trogon_sandbox_contract::DomainPattern::new(inject)?])?;
     let bindings = crate::RuntimeBindings::new(substitution.clone(), hosts);

@@ -15,14 +15,11 @@ use tokio::process::Command;
 use trogon_sandbox_contract::{LeaseId, VaultBinding};
 use trogon_std::env::ReadEnv;
 
-const NATS_URL: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
-const NATS_CREDS_FILE: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";
-const SESSION_ID: &str = "EGRESS_PROXY_VAULT_BINDING_SESSION_ID";
-const LEASE_ID: &str = "EGRESS_PROXY_VAULT_BINDING_LEASE_ID";
-const INJECT_HOSTS: &str = "EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS";
-const OPENBAO_ADDR: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR";
-const OPENBAO_TOKEN: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN";
-const OPENBAO_ALLOW_PLAINTEXT: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT";
+use crate::constants::{
+    VAULT_BINDING_INJECT_HOSTS, VAULT_BINDING_LEASE_ID, VAULT_BINDING_NATS_CREDS_FILE, VAULT_BINDING_NATS_URL,
+    VAULT_BINDING_OPENBAO_ADDR, VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT, VAULT_BINDING_OPENBAO_TOKEN,
+    VAULT_BINDING_SESSION_ID,
+};
 
 /// What the worker is configured with for the vault runtime binding. Holds no secret.
 #[derive(Debug, Clone)]
@@ -157,11 +154,11 @@ impl VaultBindingEndpoint {
                 )
             })?;
         command
-            .env(NATS_URL, &self.worker.nats_url)
-            .env(SESSION_ID, self.binding.session_id.as_str())
-            .env(LEASE_ID, self.lease_id.as_str())
+            .env(VAULT_BINDING_NATS_URL, &self.worker.nats_url)
+            .env(VAULT_BINDING_SESSION_ID, self.binding.session_id.as_str())
+            .env(VAULT_BINDING_LEASE_ID, self.lease_id.as_str())
             .env(
-                INJECT_HOSTS,
+                VAULT_BINDING_INJECT_HOSTS,
                 self.binding
                     .inject_hosts
                     .hosts()
@@ -170,13 +167,13 @@ impl VaultBindingEndpoint {
                     .collect::<Vec<_>>()
                     .join(","),
             )
-            .env(OPENBAO_ADDR, &self.worker.openbao_addr)
-            .env(OPENBAO_TOKEN, token);
+            .env(VAULT_BINDING_OPENBAO_ADDR, &self.worker.openbao_addr)
+            .env(VAULT_BINDING_OPENBAO_TOKEN, token);
         if let Some(creds) = &self.worker.nats_creds_file {
-            command.env(NATS_CREDS_FILE, creds);
+            command.env(VAULT_BINDING_NATS_CREDS_FILE, creds);
         }
         if self.worker.openbao_allow_plaintext {
-            command.env(OPENBAO_ALLOW_PLAINTEXT, "true");
+            command.env(VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT, "true");
         }
         Ok(())
     }

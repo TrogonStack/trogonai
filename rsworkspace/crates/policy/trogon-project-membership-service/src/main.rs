@@ -145,6 +145,10 @@ async fn main() -> ExitCode {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the operation result is the CLI command's output")
+)]
 async fn run(cli: Cli) -> Result<()> {
     let options = match &cli.nats_creds {
         Some(path) => async_nats::ConnectOptions::with_credentials_file(path.clone())

@@ -161,6 +161,15 @@ pub(super) const POLICY_RELOAD_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Turns on the Agent Vault runtime binding: the NATS server the bind requests and the runtime environment requests
 /// arrive on. Every other `EGRESS_PROXY_VAULT_BINDING_*` variable is refused without it.
 pub(super) const VAULT_BINDING_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
+pub(super) const VAULT_BINDING_DEPENDENT_VARS: [&str; 7] = [
+    "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE",
+    "EGRESS_PROXY_VAULT_BINDING_SESSION_ID",
+    "EGRESS_PROXY_VAULT_BINDING_LEASE_ID",
+    "EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS",
+    "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR",
+    "EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN",
+    "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT",
+];
 /// Optional credentials file for [`VAULT_BINDING_NATS_URL_ENV_VAR`]. A separate connection from the violation events
 /// because the vault's NATS account can differ.
 pub(super) const VAULT_BINDING_NATS_CREDS_FILE_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";

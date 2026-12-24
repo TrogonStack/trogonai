@@ -38,6 +38,7 @@ use trogon_agent_vault_service::store::VaultStore;
 use trogon_agent_vault_service::subjects::AgentVaultSubjects;
 use trogon_agent_vault_service::{serve, topology};
 use trogon_decider_nats::JetStreamStore;
+use trogon_std::env::SystemEnv;
 
 #[derive(Debug, Parser)]
 #[command(name = "trogon-agent-vault-service", about = "Agent Vault service (ADR#0119)")]
@@ -100,19 +101,25 @@ struct ServeArgs {
     project_admins: Vec<String>,
 }
 
-const OPENBAO_ADDR: &str = "OPENBAO_ADDR";
-const OPENBAO_TOKEN: &str = "OPENBAO_TOKEN";
-const OPENBAO_ALLOW_PLAINTEXT: &str = "OPENBAO_ALLOW_PLAINTEXT";
-
-fn openbao_from_env() -> Result<trogon_secret_store::OpenBaoSecretStore> {
-    let address = std::env::var(OPENBAO_ADDR).with_context(|| format!("{OPENBAO_ADDR} must be set"))?;
-    let token = std::env::var(OPENBAO_TOKEN).with_context(|| format!("{OPENBAO_TOKEN} must be set"))?;
-    let allow_plaintext = std::env::var(OPENBAO_ALLOW_PLAINTEXT);
+fn openbao_from_env(env: &impl trogon_std::env::ReadEnv) -> Result<trogon_secret_store::OpenBaoSecretStore> {
+    let address = env
+        .var(trogon_agent_vault_service::constants::OPENBAO_ADDR)
+        .with_context(|| format!("{} must be set", trogon_agent_vault_service::constants::OPENBAO_ADDR))?;
+    let token = env
+        .var(trogon_agent_vault_service::constants::OPENBAO_TOKEN)
+        .with_context(|| format!("{} must be set", trogon_agent_vault_service::constants::OPENBAO_TOKEN))?;
+    let allow_plaintext = env.var(trogon_agent_vault_service::constants::OPENBAO_ALLOW_PLAINTEXT);
     let transport = match allow_plaintext.as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("false") => trogon_secret_store::OpenBaoTransport::TlsRequired,
         Ok("true") => trogon_secret_store::OpenBaoTransport::PlaintextAllowed,
-        Ok(other) => anyhow::bail!("{OPENBAO_ALLOW_PLAINTEXT} must be true or false, got '{other}'"),
-        Err(error) => anyhow::bail!("failed to read {OPENBAO_ALLOW_PLAINTEXT}: {error}"),
+        Ok(other) => anyhow::bail!(
+            "{} must be true or false, got '{other}'",
+            trogon_agent_vault_service::constants::OPENBAO_ALLOW_PLAINTEXT
+        ),
+        Err(error) => anyhow::bail!(
+            "failed to read {}: {error}",
+            trogon_agent_vault_service::constants::OPENBAO_ALLOW_PLAINTEXT
+        ),
     };
     trogon_secret_store::OpenBaoSecretStore::new(address, token, transport)
         .context("OpenBao secret store configuration")
@@ -149,7 +156,7 @@ async fn build_ports(
     }
     let admins = project_administration(args, js).await?;
     Ok(Ports {
-        secrets: std::sync::Arc::new(CredentialSecretStore::new(openbao_from_env()?)),
+        secrets: std::sync::Arc::new(CredentialSecretStore::new(openbao_from_env(&SystemEnv)?)),
         profiles: std::sync::Arc::new(KvProfileStore::new(topology.profiles.clone())),
         admins,
     })

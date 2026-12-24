@@ -3,6 +3,13 @@ use std::fmt;
 use trogonai_proto::project_memberships::{projects_v1alpha1, v1alpha1};
 
 /// Longest id carried as text.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "the identifier bound is private to these value objects"
+    )
+)]
 const ID_MAX_LEN: usize = 128;
 
 /// Why an id was refused. Never echoes the value.

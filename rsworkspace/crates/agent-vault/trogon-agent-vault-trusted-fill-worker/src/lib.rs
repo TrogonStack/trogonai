@@ -7,6 +7,34 @@
 //! and password and submit. The password is only ever sent as the text of an
 //! `Input.insertText` command, never inside a script.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        reason = "these constants are part of the worker's existing public and private API"
+    )
+)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        inline_module_block,
+        reason = "the worker keeps focused unit tests beside the implementation they exercise"
+    )
+)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "the worker builds dynamic Chrome DevTools Protocol payloads"
+    )
+)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        error_type_naming,
+        reason = "FillFailure is the established public domain error name"
+    )
+)]
 
 pub mod cdp;
 pub mod directory;

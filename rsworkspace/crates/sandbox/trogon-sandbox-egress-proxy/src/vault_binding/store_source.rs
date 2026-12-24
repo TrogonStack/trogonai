@@ -11,8 +11,22 @@ use trogon_secret_store::{SecretStoreError, SecretStoreGet};
 use super::{SecretSourceError, SecretValueSource};
 
 /// The owner the Agent Vault stores every item secret under.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "credential identity labels are private to this adapter"
+    )
+)]
 const OWNER: &str = "agent-vault";
 /// The reference the vault issues: `vault-item/<item id>`.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        constant_outside_constants_module,
+        reason = "credential identity labels are private to this adapter"
+    )
+)]
 const REF_PREFIX: &str = "vault-item/";
 /// Reads one version of a vault item's secret.
 ///

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use clap::Parser;
+use trogon_agent_vault_service::constants::{OPENBAO_ADDR, OPENBAO_ALLOW_PLAINTEXT, OPENBAO_TOKEN};
 use trogon_agent_vault_trusted_fill_worker::TRUSTED_FILL_SUBJECT;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
 use trogon_agent_vault_trusted_fill_worker::driver::{FillConfig, SuccessCondition};
@@ -18,6 +19,7 @@ use trogon_agent_vault_trusted_fill_worker::kv_ledger::{DEFAULT_IN_PROGRESS_GRAC
 use trogon_agent_vault_trusted_fill_worker::passwords::CredentialPasswords;
 use trogon_agent_vault_trusted_fill_worker::serve::Server;
 use trogon_agent_vault_trusted_fill_worker::worker::TrustedFillWorker;
+use trogon_std::env::SystemEnv;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -57,14 +59,14 @@ struct Cli {
     in_progress_seconds: u64,
 }
 
-const OPENBAO_ADDR: &str = "OPENBAO_ADDR";
-const OPENBAO_TOKEN: &str = "OPENBAO_TOKEN";
-const OPENBAO_ALLOW_PLAINTEXT: &str = "OPENBAO_ALLOW_PLAINTEXT";
-
-fn openbao_from_env() -> Result<trogon_secret_store::OpenBaoSecretStore> {
-    let address = std::env::var(OPENBAO_ADDR).with_context(|| format!("{OPENBAO_ADDR} must be set"))?;
-    let token = std::env::var(OPENBAO_TOKEN).with_context(|| format!("{OPENBAO_TOKEN} must be set"))?;
-    let allow_plaintext = std::env::var(OPENBAO_ALLOW_PLAINTEXT);
+fn openbao_from_env(env: &impl trogon_std::env::ReadEnv) -> Result<trogon_secret_store::OpenBaoSecretStore> {
+    let address = env
+        .var(OPENBAO_ADDR)
+        .with_context(|| format!("{OPENBAO_ADDR} must be set"))?;
+    let token = env
+        .var(OPENBAO_TOKEN)
+        .with_context(|| format!("{OPENBAO_TOKEN} must be set"))?;
+    let allow_plaintext = env.var(OPENBAO_ALLOW_PLAINTEXT);
     let transport = match allow_plaintext.as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("false") => trogon_secret_store::OpenBaoTransport::TlsRequired,
         Ok("true") => trogon_secret_store::OpenBaoTransport::PlaintextAllowed,
@@ -105,7 +107,7 @@ async fn run(cli: Cli) -> Result<()> {
     if let Some(prefix) = cli.success_path_prefix {
         config.success = SuccessCondition::PathPrefix(prefix);
     }
-    let passwords = CredentialPasswords::new(openbao_from_env()?);
+    let passwords = CredentialPasswords::new(openbao_from_env(&SystemEnv)?);
     let options = match &cli.nats_creds {
         Some(path) => async_nats::ConnectOptions::with_credentials_file(path.clone())
             .await

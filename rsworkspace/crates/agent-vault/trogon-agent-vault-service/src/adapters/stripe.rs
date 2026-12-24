@@ -18,6 +18,7 @@ use trogon_agent_vault_domain::domain::{
     UseFailureReason,
 };
 use trogon_std::SecretString;
+use trogon_std::env::{ReadEnv, SystemEnv};
 use url::Url;
 
 use crate::plaintext::CaptureHandle;
@@ -54,7 +55,9 @@ impl StripeConfig {
 
     /// Reads the key from the environment variable named `key_env`.
     pub fn from_env(base_url: &str, key_env: &str) -> Result<Self, StripeConfigError> {
-        let raw = std::env::var(key_env).map_err(|_| StripeConfigError::MissingKey(key_env.to_owned()))?;
+        let raw = SystemEnv
+            .var(key_env)
+            .map_err(|_| StripeConfigError::MissingKey(key_env.to_owned()))?;
         let key = SecretString::new(raw).map_err(|_| StripeConfigError::EmptyKey(key_env.to_owned()))?;
         Self::new(base_url, key)
     }

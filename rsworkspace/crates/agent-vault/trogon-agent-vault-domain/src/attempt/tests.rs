@@ -704,14 +704,13 @@ fn attempt_reason_codes_are_stable() {
 
 #[test]
 fn failure_reasons_apply_to_the_right_uses() {
-    use UseFailureReason as R;
-    assert!(R::CredentialsRejected.applies_to(UseKind::LoginSignIn));
-    assert!(!R::CredentialsRejected.applies_to(UseKind::CardCharge));
-    assert!(R::LeaseUnavailable.applies_to(UseKind::EnvironmentBind));
-    assert!(!R::LeaseUnavailable.applies_to(UseKind::ContactFill));
-    assert!(R::ProcessorUnavailable.applies_to(UseKind::CardCharge));
-    assert!(R::SecretUnavailable.applies_to(UseKind::EnvironmentBind));
-    assert!(!R::SecretUnavailable.applies_to(UseKind::CardCharge));
+    assert!(UseFailureReason::CredentialsRejected.applies_to(UseKind::LoginSignIn));
+    assert!(!UseFailureReason::CredentialsRejected.applies_to(UseKind::CardCharge));
+    assert!(UseFailureReason::LeaseUnavailable.applies_to(UseKind::EnvironmentBind));
+    assert!(!UseFailureReason::LeaseUnavailable.applies_to(UseKind::ContactFill));
+    assert!(UseFailureReason::ProcessorUnavailable.applies_to(UseKind::CardCharge));
+    assert!(UseFailureReason::SecretUnavailable.applies_to(UseKind::EnvironmentBind));
+    assert!(!UseFailureReason::SecretUnavailable.applies_to(UseKind::CardCharge));
 }
 
 // Claims.

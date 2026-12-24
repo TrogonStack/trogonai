@@ -84,7 +84,7 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
 
     let seen = worker(client.clone(), TRUSTED_FILL_SUBJECT, done()).await;
     let fill = NatsTrustedFill::new(client.clone()).with_timeout(Duration::from_secs(5));
-    fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key())
+    fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key(), None)
         .await
         .unwrap();
     let payload = seen.lock().unwrap()[0].clone();
@@ -122,6 +122,36 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
 }
 
 #[tokio::test]
+async fn sign_in_forwards_the_named_origin() {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let secret = SecretRef::parse("vault-item/abc").unwrap();
+    let website = Website::parse("example.com").unwrap();
+    let origin = Origin::parse("http://localhost:8080").unwrap();
+
+    let seen = worker(client.clone(), TRUSTED_FILL_SUBJECT, done()).await;
+    let fill = NatsTrustedFill::new(client).with_timeout(Duration::from_secs(5));
+    fill.sign_in(
+        &secret,
+        version(),
+        &login(),
+        &website,
+        &session(),
+        &fill_key(),
+        Some(&origin),
+    )
+    .await
+    .unwrap();
+
+    let payload = seen.lock().unwrap()[0].clone();
+    let request = proto::TrustedFillRequest::decode_from_slice(&payload).unwrap();
+    let Some(TrustedFillRequestCase::SignIn(sign_in)) = request.action else {
+        panic!("expected a sign-in request");
+    };
+    assert_eq!(sign_in.allowed_origin.as_deref(), Some("http://localhost:8080"));
+}
+
+#[tokio::test]
 async fn a_worker_failure_is_mapped_and_a_reason_that_does_not_apply_is_replaced() {
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
@@ -137,7 +167,7 @@ async fn a_worker_failure_is_mapped_and_a_reason_that_does_not_apply_is_replaced
     )
     .await;
     assert_eq!(
-        fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key())
+        fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key(), None)
             .await,
         Err(UseFailureReason::CredentialsRejected)
     );
@@ -152,7 +182,7 @@ async fn a_worker_failure_is_mapped_and_a_reason_that_does_not_apply_is_replaced
     )
     .await;
     assert_eq!(
-        fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key())
+        fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key(), None)
             .await,
         Err(UseFailureReason::FillIncomplete)
     );
@@ -171,6 +201,7 @@ async fn no_worker_leaves_the_form_unfinished() {
             &Website::parse("example.com").unwrap(),
             &session(),
             &fill_key(),
+            None,
         )
         .await;
     assert_eq!(result, Err(UseFailureReason::FillIncomplete));
