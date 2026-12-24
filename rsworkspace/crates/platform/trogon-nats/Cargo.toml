@@ -25,7 +25,6 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 trogon-std = { workspace = true, features = ["tls"] }
-libc = { workspace = true }
 uuid = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
@@ -64,9 +63,11 @@ required-features = ["test-support"]
 # The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
 # A tied container makes the watchdog fail to end the process on a signal, so the lifeline ends it.
 [target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
 signal-hook = { workspace = true, optional = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, optional = true, features = ["watchdog"] }
 
 [target.'cfg(unix)'.dev-dependencies]
+libc = { workspace = true }
 signal-hook = { workspace = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, features = ["watchdog"] }
