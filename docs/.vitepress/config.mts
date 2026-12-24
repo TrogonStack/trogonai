@@ -281,6 +281,7 @@ export default async () => {
                   { text: "Why Measure Harness Skills", link: "/architecture/harness/skill-metrics-rationale" },
                   { text: "How Fuzzing Works", link: "/architecture/harness/fuzzing" },
                   { text: "Seed-Driven Fuzzing", link: "/architecture/harness/fuzzing-seed-driven-alternative" },
+                  { text: "Harness Tuning Loop", link: "/architecture/harness/tuning-loop" },
                 ],
               },
             ],

@@ -94,8 +94,15 @@ a subset; see [../terminal-bench/README.md](../terminal-bench/README.md). The
 `summarize.py <out>/results.jsonl` prints each arm's pass rate and every
 pairwise difference with 95% intervals from a standard error clustered by
 task, since trials of one task are correlated. Arms are compared task by
-task on the tasks both ran. With fifteen tasks a gap needs to be about ten points before it clears
+task on the tasks both ran. It also lists the regressions for every pair: the
+tasks that passed in one arm and failed in the other on every trial, in both
+directions, so a net gain never hides a previously solved task that now
+fails. With fifteen tasks a gap needs to be about ten points before it clears
 the noise; smaller ones print as "no clear difference".
+
+Before any automated harness-tuning loop, a candidate must also pass the
+reshuffled-task check and be measured on tasks drawn from several sources;
+see the [harness tuning loop design](../../../docs/architecture/harness/tuning-loop.md).
 
 When comparing agents, one attempt per task cannot separate gaps of two
 tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
