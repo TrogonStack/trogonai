@@ -195,7 +195,8 @@ use trogonai_harness_types::{
 use trogonai_harness_types::{Layout, Metrics, ReasoningEffort};
 use trogonai_harness_workspace::resolve::PathResolver;
 use trogonai_harness_workspace::{
-    AccessScope, DirectoryMenu, Mutation, Reconciliation, WorkspaceRoot, WorkspaceSnapshot,
+    AccessScope, ChangeTracker, DirectoryMenu, FileChange, Mutation, Reconciliation, UndoError, Undone, WorkspaceRoot,
+    WorkspaceSnapshot,
 };
 
 use futures_util::future::{Either, select};
@@ -852,6 +853,8 @@ struct NativeAppRuntimeComposition<'host> {
     environment: Arc<dyn Environment>,
     host: Host,
     files: Arc<dyn FileSystem>,
+    /// The file changes this session can take back.
+    change_tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>,
     tool_registry: Registry,
     permission_rules: std::sync::Mutex<PermissionRuleSet>,
     /// Where the automatic reviewer sends its requests.
@@ -2651,11 +2654,64 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
     }
 
     async fn finish_undo(&self) -> Result<(), String> {
-        self.publish_notice(SemanticNotice::new(
-            "undo",
-            trogonai_harness_types::NoticeTone::Neutral,
-            "Undoing file changes isn't supported yet.",
-        ))
+        let display = |path: &std::path::Path| {
+            path.strip_prefix(&self.runtime.workspace_root)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        };
+        let mut tracker = self.runtime.change_tracker.lock().await;
+        let described = tracker.changes().last().map(|recorded| match recorded.change() {
+            FileChange::Renamed { from, to, .. } => format!("{} -> {}", display(from), display(to)),
+            change => display(change.path()),
+        });
+        let notice = match tracker.undo_last(self.runtime.files.as_ref()).await {
+            Ok(Undone::Restored(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Neutral,
+                format!(
+                    "Undid the last file change: restored {}.",
+                    described.unwrap_or_else(|| display(&path))
+                ),
+            ),
+            Ok(Undone::Removed(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Neutral,
+                format!(
+                    "Undid the last file change: removed {}.",
+                    described.unwrap_or_else(|| display(&path))
+                ),
+            ),
+            Ok(Undone::Nothing) => {
+                SemanticNotice::new("undo", trogonai_harness_types::NoticeTone::Neutral, "Nothing to undo.")
+            }
+            Err(UndoError::NotCaptured(path)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Warning,
+                format!(
+                    "Cannot undo {}: its previous contents were never captured.",
+                    display(&path)
+                ),
+            ),
+            Err(UndoError::ChangedSince(path)) | Err(UndoError::Replaced(path)) => {
+                tracker.discard_last();
+                SemanticNotice::new(
+                    "undo",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    format!(
+                        "Cannot undo {}: it changed since the change was made. Skipped it; run /undo again for the previous change.",
+                        display(&path)
+                    ),
+                )
+            }
+            Err(UndoError::Host(error)) => SemanticNotice::new(
+                "undo",
+                trogonai_harness_types::NoticeTone::Warning,
+                format!("Could not undo the last file change: {error}"),
+            ),
+        };
+        drop(tracker);
+        self.publish_notice(notice)
     }
 
     async fn finish_trace(&self) -> Result<(), String> {
@@ -9608,18 +9664,21 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
 
     async fn clear_session(&self) -> Result<(), String> {
         self.start_fresh_writable().await?;
+        self.change_tracker.lock().await.clear();
         self.record_lifecycle("clear_session");
         Ok(())
     }
 
     async fn new_session(&self) -> Result<(), String> {
         self.start_fresh_writable().await?;
+        self.change_tracker.lock().await.clear();
         self.record_lifecycle("new_session");
         Ok(())
     }
 
     async fn reset_session(&self) -> Result<(), String> {
         self.start_fresh_writable().await?;
+        self.change_tracker.lock().await.clear();
         *self
             .session_persistence
             .lock()
@@ -9664,6 +9723,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.restore_durable_queue()?;
         native_worker::replay_saved_session(self, &state).await?;
         self.continue_paused_recovery(&state);
+        self.change_tracker.lock().await.clear();
         self.record_lifecycle("finish_live_session_resume");
         Ok(())
     }
@@ -11043,6 +11103,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             home: None,
             tool_result_store: self.tool_result_store(),
         };
+        let tracked_change = trogonai_harness_tooling::tracked_mutations::capture(&call, &context).await;
         #[allow(
             clippy::arc_with_non_send_sync,
             reason = "AskMcpSeams is Rc-shared with the interactive worker; this caller is used on that same thread"
@@ -11100,6 +11161,22 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             subagent: None,
         };
         let mut result = execute_authorized(&machine, request).await?;
+        if result.status == trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success {
+            if let Some(change) = tracked_change {
+                let mut guard = self.change_tracker.lock().await;
+                trogonai_harness_tooling::tracked_mutations::record(
+                    &mut guard,
+                    context.host.clock().now(),
+                    change,
+                    context.host.files(),
+                )
+                .await;
+            }
+            if let Some(handoff) = &result.committed_file_handoff {
+                let mut guard = self.change_tracker.lock().await;
+                handoff.tracker.record_change(&mut guard, context.host.files()).await;
+            }
+        }
         trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
             result_writer.as_mut(),
             &call,
@@ -12532,6 +12609,7 @@ fn run_native_interactive(
         environment: machine.environment.clone(),
         host: machine.interactive_host(),
         files: machine.files.clone(),
+        change_tracker: Arc::new(futures_util::lock::Mutex::new(ChangeTracker::new())),
         tool_registry: tool_registry.clone(),
         permission_rules: std::sync::Mutex::new(PermissionRuleSet::default()),
         review_endpoint,
@@ -12697,6 +12775,7 @@ impl NativeAppRuntimeComposition<'_> {
             session_persistence: self.session_persistence.clone(),
             session_store: self.session_store.clone(),
             writable: self.writable.clone(),
+            change_tracker: self.change_tracker.clone(),
             transcript: self.transcript.clone(),
             mcp: self.mcp.clone(),
             mcp_availability: self.mcp_availability.clone(),

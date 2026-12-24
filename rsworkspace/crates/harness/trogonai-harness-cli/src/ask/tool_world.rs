@@ -418,7 +418,7 @@ macro_rules! assemble_ask_tool_world {
                 commands: Some(&$crate::ask::agent_deps::NoCommandCompletionSignal),
                 interactive: None,
                 feedback: $ctx,
-                committed: &$crate::ask::agent_deps::NoSecondaryFileSurface,
+                committed: $ctx,
                 deferred: None,
                 language: language_surface.as_ref(),
             },

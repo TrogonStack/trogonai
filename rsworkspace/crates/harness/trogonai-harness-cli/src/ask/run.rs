@@ -97,6 +97,7 @@ use trogonai_harness_types::config::{CredentialSource, ReasoningEffort};
 use trogonai_harness_types::gateway::Credential;
 use trogonai_harness_types::recovery::RouteRecoveryStatus;
 use trogonai_harness_types::{ModelId, ProviderId, ProviderUsage, SessionId};
+use trogonai_harness_workspace::ChangeTracker;
 use trogonai_harness_workspace::StatuslineIdentityRuntime;
 use trogonai_harness_workspace::access::{DirectoryIdentities, WorkspaceAccess};
 use trogonai_harness_workspace::root::WorkspaceRoot;
@@ -977,6 +978,8 @@ pub struct LiveTurnState {
     pub writable: Arc<Mutex<Option<NativeWritableSession>>>,
     /// The interactive session's runtime state.
     pub session: Arc<Mutex<SessionRuntime>>,
+    /// The file changes this session can take back, shared across its turns.
+    pub change_tracker: Arc<futures_util::lock::Mutex<ChangeTracker>>,
     /// The interactive session's MCP runtime cell.
     pub mcp: Arc<Mutex<Option<McpRuntime>>>,
     /// Leases on that MCP runtime, shared across turns.
@@ -1182,6 +1185,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) command_timeout_ms: Option<usize>,
     /// `Arc<Mutex<..>>` for the same reason [`Self::writable`] is.
     pub(crate) session: Arc<Mutex<SessionRuntime>>,
+    /// The file changes this session can take back, when it keeps a change tracker.
+    pub(crate) tracker: Option<Arc<futures_util::lock::Mutex<ChangeTracker>>>,
     pub(crate) skills_dir: PathBuf,
     /// The catalog retained at startup for skill-call preparation.
     pub(crate) retained_startup_skills: Option<RetainedStartupSkills>,
@@ -1397,6 +1402,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             seed_provider: None,
             command_timeout_ms: None,
             session: Arc::new(Mutex::new(session)),
+            tracker: None,
             skills_dir: PathBuf::new(),
             retained_startup_skills: None,
             context_snapshot: GatheredContextSnapshot::default(),
@@ -1490,6 +1496,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         // interactive turn in that session, not a one-shot ask.
         self.scope = live_scope(&self.workspace_root, self.tool_session_id.borrow().clone());
         self.session = state.session;
+        self.tracker = Some(state.change_tracker);
         self.mcp = state.mcp;
         if let Some(seams) = self.deps.mcp_seams.as_mut() {
             Rc::get_mut(seams)

@@ -4,8 +4,10 @@
 //! `mutation_commit`.
 
 use trogonai_harness_contracts::mutation::MutationOperation;
+use trogonai_harness_host::FileSystem;
 use trogonai_harness_text::FileChangePreview;
 use trogonai_harness_types::{FileIdentity, ToolLifecycleId, UnixMillis};
+use trogonai_harness_workspace::{ChangeTracker, FileChange, Preimage};
 
 /// Why a directory created on the way in could not be removed again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,6 +125,24 @@ pub struct ChangeTrackerHandoff {
     pub previous_content: Option<String>,
     /// When it committed.
     pub committed_at: UnixMillis,
+}
+
+impl ChangeTrackerHandoff {
+    /// Records this committed change, with what it left behind, on `tracker`.
+    pub async fn record_change(&self, tracker: &mut ChangeTracker, files: &dyn FileSystem) {
+        let path = std::path::PathBuf::from(&self.raw_path);
+        let previous = match &self.previous_content {
+            Some(content) => Preimage::Contents(content.as_bytes().to_vec()),
+            None => Preimage::Absent,
+        };
+        let change = match self.operation {
+            MutationOperation::Write => FileChange::Written { path, previous },
+            MutationOperation::Edit => FileChange::Edited { path, previous },
+        };
+        let millis = u64::try_from(self.committed_at.as_millis().max(0)).unwrap_or(0);
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(millis);
+        tracker.record_observed(at, change, files).await;
+    }
 }
 
 /// The whole of a committed file, for a surface that shows more than a preview.

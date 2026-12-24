@@ -78,6 +78,7 @@ use trogonai_harness_tooling::AmbiguousCompatibilityError;
 use trogonai_harness_tooling::label::{ActionInput, web_fetch_progress_label, web_search_progress_label};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::mutation_apply::CommittedFileHandoff;
+use trogonai_harness_tooling::tracked_mutations;
 use trogonai_harness_types::notice::{NoticeTone, SemanticNotice, context_notice_body};
 use trogonai_harness_types::recovery::{RouteRecoveryKind, RouteRecoveryStatus};
 use trogonai_harness_types::{
@@ -143,6 +144,25 @@ impl CommittedFilePublisher for NoSecondaryFileSurface {
         SecondaryPublicationReport {
             diff: SecondarySinkOutcome::Skipped,
             tracker: SecondarySinkOutcome::Skipped,
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl<'ctx, T: HttpTransport + Clone + 'static> CommittedFilePublisher for AskContext<'ctx, T> {
+    async fn publish(&self, handoff: &CommittedFileHandoff) -> SecondaryPublicationReport {
+        let Some(tracker) = &self.tracker else {
+            return SecondaryPublicationReport {
+                diff: SecondarySinkOutcome::Skipped,
+                tracker: SecondarySinkOutcome::Skipped,
+            };
+        };
+        let mut guard = tracker.lock().await;
+        handoff.tracker.record_change(&mut guard, self.files.as_ref()).await;
+        drop(guard);
+        SecondaryPublicationReport {
+            diff: SecondarySinkOutcome::Skipped,
+            tracker: SecondarySinkOutcome::Published,
         }
     }
 }
@@ -1058,13 +1078,17 @@ impl<'ctx, T: HttpTransport + Clone + 'static> SurfaceContext for AskContext<'ct
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take_stale_shell_warning();
+        let tracker_guard = match &self.tracker {
+            Some(tracker) => Some(tracker.lock().await),
+            None => None,
+        };
         let input = TransientContextInput {
             workspace_root: &self.workspace_root,
             host_workspace: None,
             access_scope: access_scope.as_ref(),
             interactivity,
             permission_mode: self.permission_mode,
-            tracker: None,
+            tracker: tracker_guard.as_deref(),
             history: &history,
             stale_shell_handles,
         };
@@ -1863,6 +1887,11 @@ impl<'ctx, T: HttpTransport + Clone + 'static> ToolExecutor for AskContext<'ctx,
         let parts = self.admitted_tool_machine(&request).ok_or_else(|| {
             ToolRunError::Failed("tool_machine is only built once a turn's session is open".to_owned())
         })?;
+        let tracked_change = if self.tracker.is_some() {
+            tracked_mutations::capture(&request.call, parts.context()).await
+        } else {
+            None
+        };
         let mut result_writer = {
             let mut writable = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             writable
@@ -1969,6 +1998,12 @@ impl<'ctx, T: HttpTransport + Clone + 'static> ToolExecutor for AskContext<'ctx,
                 Err(error)
             }
             Ok(mut result) => {
+                if result.status == trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success
+                    && let (Some(tracker), Some(change)) = (self.tracker.as_ref(), tracked_change)
+                {
+                    let mut guard = tracker.lock().await;
+                    tracked_mutations::record(&mut guard, self.clock.now(), change, context.host.files()).await;
+                }
                 trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
                     result_writer.as_mut(),
                     &call,
