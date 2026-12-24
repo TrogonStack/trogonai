@@ -117,8 +117,14 @@ A refused `archive.create` returns 409 `run_not_archivable` with `blockers` and
 ## What still grows
 
 Every run leaves its root behind, including its input and result. Keep large
-values out of the root if you expect many runs in one origin. Actor invocations,
-signal deduplication records and object receipts are not covered. The
+values out of the root if you expect many runs in one origin. A deleted archive
+reference is retained for 30 days by default so retries can still be fenced,
+then normal request traffic removes only the internal `workflow:archive` tag.
+The settled root and its recorded result remain the idempotency tombstone, so a
+repeat start still returns the original outcome after that metadata expires.
+
+Actor invocations, signal deduplication records and object receipts are not
+covered by this default window. The
 [roadmap](../ROADMAP.md#history-retention-and-garbage-collection) tracks them.
 
 The [pipeline tests](../tests/run_archive_test.rs) stop an archive at each write

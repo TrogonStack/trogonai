@@ -595,6 +595,15 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         // Loaded archives belong to one attempt: a deletion committed since
         // then must be seen.
         entry.state.archives = ArchiveContext::new(io.archive_chunk_bytes());
+        // Keep settled roots as idempotency tombstones while allowing deleted
+        // archive metadata to expire automatically. This maintenance runs in
+        // the same CAS transaction as the request and therefore yields to
+        // concurrent live work without a separate destructive sweep.
+        archive::expire_deleted_tombstones(
+            &mut entry.state,
+            now,
+            archive::DEFAULT_TOMBSTONE_RETENTION_MS,
+        );
         let needed =
             archive::required(&entry.state, req).map_err(|_| ExecuteError::ArchiveUnavailable)?;
         archive_missing = false;

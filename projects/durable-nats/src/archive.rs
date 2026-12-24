@@ -44,6 +44,11 @@ const FORMAT_VERSION: u32 = 1;
 const OBJECT_KEY_PREFIX: &str = "blob.archive.";
 const MAX_REPORTED_BLOCKERS: usize = 100;
 
+/// Default grace period for a deleted archive reference. The settled root is
+/// kept as a retry tombstone, while the internal archive marker is removed
+/// after this window so old roots do not retain an ever-growing reference.
+pub const DEFAULT_TOMBSTONE_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
 // ---- Reference ----
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +152,40 @@ pub fn reference(promise: &StoredPromise) -> Option<Result<ArchiveRef, InvalidAr
         .tags
         .get(TAG_ARCHIVE)
         .map(|raw| ArchiveRef::parse(raw))
+}
+
+/// Expires deleted archive markers without removing the settled root promise.
+///
+/// This is deliberately bounded and local to one origin. Callers invoke it
+/// inside the normal CAS pipeline, so a live request yields to the same
+/// conflict and retry rules as any other state maintenance. The root's result
+/// remains available for idempotent retries after the marker is removed.
+pub fn expire_deleted_tombstones(
+    state: &mut OriginState,
+    now: i64,
+    retention_ms: i64,
+) -> usize {
+    if retention_ms < 0 {
+        return 0;
+    }
+    let cutoff = now.saturating_sub(retention_ms);
+    let mut expired = 0;
+    for promise in state.promises.values_mut() {
+        let Some(raw) = promise.tags.get(TAG_ARCHIVE).cloned() else {
+            continue;
+        };
+        let Ok(reference) = ArchiveRef::parse(&raw) else {
+            continue;
+        };
+        if reference.state != ArchiveState::Deleted
+            || reference.deleted_at.is_none_or(|deleted_at| deleted_at > cutoff)
+        {
+            continue;
+        }
+        promise.tags.remove(TAG_ARCHIVE);
+        expired += 1;
+    }
+    expired
 }
 
 // ---- Archived records ----
@@ -1120,4 +1159,73 @@ pub enum RestoreError {
     Deleted,
     #[error("the run archive is missing or corrupted")]
     Unavailable,
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+    use crate::store::OriginState;
+
+    fn root(tag: Option<String>) -> StoredPromise {
+        let mut tags = HashMap::new();
+        if let Some(tag) = tag {
+            tags.insert(TAG_ARCHIVE.to_owned(), tag);
+        }
+        StoredPromise {
+            id: "run".to_owned(),
+            state: "fulfilled".to_owned(),
+            param: Default::default(),
+            value: Default::default(),
+            tags,
+            timeout_at: 0,
+            created_at: 0,
+            settled_at: Some(1),
+            settlement_seq: Some(1),
+        }
+    }
+
+    fn archive(state: ArchiveState, deleted_at: Option<i64>) -> String {
+        ArchiveRef {
+            version: FORMAT_VERSION,
+            state,
+            digest: "a".repeat(64),
+            bytes: 1,
+            chunk_bytes: 1,
+            promises: 1,
+            tasks: 0,
+            archived_at: 1,
+            deleted_at,
+            slash_children: 0,
+            dot_children: 0,
+        }
+        .encode()
+    }
+
+    #[test]
+    fn expired_deleted_tombstones_drop_only_internal_archive_metadata() {
+        let mut state = OriginState::new("origin");
+        state
+            .promises
+            .insert("run".to_owned(), root(Some(archive(ArchiveState::Deleted, Some(10)))));
+        assert_eq!(expire_deleted_tombstones(&mut state, 20, 5), 1);
+        let promise = state.promises.get("run").unwrap();
+        assert!(promise.tags.get(TAG_ARCHIVE).is_none());
+        assert!(promise.is_settled());
+    }
+
+    #[test]
+    fn retention_keeps_live_and_recent_archive_references() {
+        let mut state = OriginState::new("origin");
+        state.promises.insert(
+            "live".to_owned(),
+            root(Some(archive(ArchiveState::Stored, None))),
+        );
+        state.promises.insert(
+            "recent".to_owned(),
+            root(Some(archive(ArchiveState::Deleted, Some(19)))),
+        );
+        assert_eq!(expire_deleted_tombstones(&mut state, 20, 5), 0);
+        assert_eq!(state.promises["live"].tags.len(), 1);
+        assert_eq!(state.promises["recent"].tags.len(), 1);
+    }
 }

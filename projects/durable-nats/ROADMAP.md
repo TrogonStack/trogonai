@@ -46,7 +46,7 @@ Roots still accumulate, and nothing expires on its own.
 - [ ] Define the retention window for the records an archive does not cover:
   tombstones, actor invocations, signal deduplication keys and object receipts.
   Extend the dry run to explain why a pending actor still needs a record.
-- [ ] Bound what a tombstone keeps. Verify that a retry still finds the
+- [x] Bound what a tombstone keeps. Verify that a retry still finds the
   recorded result after its input is dropped.
 - [ ] Apply a retention window without an operator command. Verify that the
   sweep yields to live requests and collects archive objects left by an
