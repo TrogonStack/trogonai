@@ -13,6 +13,7 @@ use checkout_verification::{Command, Event, Payment, State};
 use futures_util::StreamExt;
 use support::{Outcome, apply, open, trace, view};
 use tokio::{sync::Barrier, time::timeout};
+use trogon_decider::{EventEncode, EventType};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, StreamSubject, StreamSubjectResolver, SubjectState,
     record_stream_message, subject_current_position,
@@ -130,6 +131,20 @@ async fn write(store: &JetStreamStore<OrderSubject>) -> Result<Vec<StreamEvent>>
     Ok(history.events)
 }
 
+fn assert_marshalled(history: &[StreamEvent]) -> Result<()> {
+    let expected = [
+        Event::Requested,
+        Event::TimedOut,
+        Event::Authorized,
+        Event::Captured,
+    ];
+    for (entry, event) in history.iter().zip(expected) {
+        assert_eq!(entry.event.r#type, event.event_type()?);
+        assert_eq!(entry.event.content, event.encode()?);
+    }
+    Ok(())
+}
+
 async fn receive(consumer: &PullConsumer, redelivery: bool) -> Result<(Message, StreamEvent)> {
     let mut batch = consumer
         .batch()
@@ -220,6 +235,7 @@ async fn checkout_survives_conflict_rollback_and_lost_ack() -> Result<()> {
     let store = JetStreamStore::builder(js, stream.clone(), snapshots)
         .with_subject_resolver(OrderSubject(None));
     let history = write(&store).await?;
+    assert_marshalled(&history)?;
     let consumer = stream
         .create_consumer(pull::Config {
             durable_name: Some(CONSUMER.into()),

@@ -11,6 +11,12 @@ from authoring.model import generate, load_profile
 
 
 class CheckoutChecks(unittest.TestCase):
+    def test_fixture_resolves_the_original_decider_manifest(self):
+        self.assertEqual(
+            verify.source_contract(),
+            "rsworkspace/crates/decider/trogon-decider/Cargo.toml",
+        )
+
     def test_every_history_including_late_authorization(self):
         profile = load_profile()
         rows = scenarios.explore(profile)

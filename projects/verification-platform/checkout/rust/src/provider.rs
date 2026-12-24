@@ -32,6 +32,11 @@ pub enum Error {
     Decision,
 }
 
+/// Provider I/O is intentionally outside this checkout slice.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("provider dispatch is not implemented")]
+pub struct DispatchUnavailable;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Terms {
@@ -97,6 +102,12 @@ pub struct Process {
 impl Request {
     pub fn request_id(&self) -> &str {
         &self.request_id
+    }
+
+    /// The domain creates a request but does not perform external I/O.
+    pub fn dispatch(&self) -> Result<(), DispatchUnavailable> {
+        let _ = self;
+        Err(DispatchUnavailable)
     }
 }
 

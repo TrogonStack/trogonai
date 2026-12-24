@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 
 use checkout_verification::{
     Event, State,
-    provider::{Error, Phase, Process, Request},
+    provider::{DispatchUnavailable, Error, Phase, Process, Request},
 };
 use ed25519_dalek::{Signer, SigningKey};
 
@@ -47,6 +47,13 @@ fn start(key: &SigningKey) -> (Process, Request) {
         )
     );
     (process, request)
+}
+
+#[test]
+fn provider_request_has_no_implicit_dispatch() {
+    let signer = key();
+    let (_, request) = start(&signer);
+    assert_eq!(request.dispatch(), Err(DispatchUnavailable));
 }
 
 fn deliver(process: &mut Process, key: &SigningKey, body: &str) -> Result<Event, Error> {

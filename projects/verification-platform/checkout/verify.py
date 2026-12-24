@@ -20,6 +20,7 @@ from authoring.model import generate, load_profile, require, unique
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RUST = HERE / "rust"
+DECIDER_MANIFEST = ROOT / "rsworkspace/crates/decider/trogon-decider/Cargo.toml"
 TLA = ROOT / "tlaworkspace/checkout-payment"
 NATIVE = HERE.parent / "native-atlas-inspector"
 TLC = {
@@ -99,6 +100,47 @@ def build(cwd, target):
         and a.get("executable")
     ]
     return binary.resolve(strict=True)
+
+
+def compile_core(folder):
+    """Compile the Decider-only fixture without optional transport features."""
+    output = run(
+        "cargo",
+        "check",
+        "--locked",
+        "--no-default-features",
+        "--bin",
+        "checkout-verification",
+        cwd=RUST,
+    )
+    (folder / "rust-core.log").write_text(output)
+    return "cargo check --locked --no-default-features --bin checkout-verification"
+
+
+def source_contract():
+    """Resolve the fixture's Decider dependency to the original repository crate."""
+    metadata = json.loads(
+        run(
+            "cargo",
+            "metadata",
+            "--offline",
+            "--locked",
+            "--format-version",
+            "1",
+            "--manifest-path",
+            str(RUST / "Cargo.toml"),
+        )
+    )
+    manifests = [
+        Path(package["manifest_path"]).resolve()
+        for package in metadata["packages"]
+        if package.get("name") == "trogon-decider"
+    ]
+    require(
+        manifests == [DECIDER_MANIFEST.resolve()],
+        "Checkout must resolve trogon-decider from the original repository crate",
+    )
+    return str(DECIDER_MANIFEST.relative_to(ROOT))
 
 
 def live_transport(folder):
@@ -195,6 +237,8 @@ def collect(folder, journal, trust):
             model == load_profile(HERE / "authoring/model.json"),
             "Regenerate the checked-in scenarios",
         )
+    decider_source = source_contract()
+    rust_core = compile_core(folder)
     binary = build(RUST, "checkout-verification")
     rows = model["scenarios"]
     problems = scenarios.execute(binary, rows)
@@ -251,6 +295,8 @@ def collect(folder, journal, trust):
         },
         "direct_inputs": before,
         "profile": queue["profile"],
+        "decider_source": decider_source,
+        "rust_core": rust_core,
         "decision_head": queue["head"],
         "scenarios": [r["id"] for r in rows],
         "history_cases": len(histories),

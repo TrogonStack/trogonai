@@ -11,10 +11,13 @@ Run the complete local proof from the TrogonAI repository root.
 SDKROOT=$(xcrun --show-sdk-path) mise run --skip-tools check:verification-checkout
 ```
 
-The task compiles the fixture against the checked-in `trogon-decider` crates,
-executes the Rust scenario and mutation controls, checks the Lean laws, and runs
-the TLA+ configurations. It leaves release authorization withheld when Atlas
-approval or domain decisions are missing.
+The task first runs `cargo check --locked --no-default-features` for the fixture
+and requires Cargo to resolve the checked-in `trogon-decider` crate. It then
+compiles the fixture against that source, executes the Rust scenario and
+mutation controls, checks the Lean laws, and runs the TLA+ configurations. The
+transport case verifies encoded event envelopes before applying the SQLite
+projection. It leaves release authorization withheld when Atlas approval or
+domain decisions are missing.
 
 ## External JetStream qualification
 
