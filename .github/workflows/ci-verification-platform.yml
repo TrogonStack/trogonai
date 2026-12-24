@@ -92,7 +92,7 @@ jobs:
         run: mise run --skip-tools github:workflows:ci-verification-platform:controls
 
       - name: Check the checkout Event Model, Decider, JetStream, SQLite and formal controls
-        run: mise run --skip-tools check:verification-checkout
+        run: mise run --skip-tools github:workflows:ci-verification-platform:checkout
 
       - name: Check the native Atlas inspector and real binary contract
         run: mise run --skip-tools github:workflows:ci-verification-platform:native-atlas
