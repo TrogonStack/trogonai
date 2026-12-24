@@ -4,6 +4,51 @@ import { Client, KeyedCounters, ObjectCommandConflictError } from "../src/index.
 import { withLiveEngine } from "./helpers/liveHarness.ts";
 
 describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("keyed counters", () => {
+  const full = process.env["DURABLE_NATS_A1_FULL"] === "1";
+
+  it("reconciles every counter with acknowledged deltas under A1 skew", async context => {
+    await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
+      const client = await Client.connect({ natsUrl, httpUrl, group: "counter", origin: randomUUID() });
+      const counters = new KeyedCounters(client, "visits", 10);
+      const size = full ? 1_000_000 : 256;
+      const totals = new BigInt64Array(size * 10);
+      // Keep both the hot set and the request sequence independent of response order.
+      let seed = 12345;
+      const draw = (limit: number) => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return Math.floor(seed / 2 ** 32 * limit);
+      };
+      const selected = new Set<number>();
+      while (selected.size < 100) selected.add(draw(size));
+      const hot = [...selected];
+      async function batches(count: number, run: (i: number) => Promise<void>) {
+        for (let start = 0; start < count; start += 16) {
+          await Promise.all(Array.from({ length: Math.min(16, count - start) }, (_, i) => run(start + i)));
+        }
+      }
+      try {
+        await batches(size, i => counters.initialize(`e-${i}`));
+        await batches(full ? 1_000_000 : 500, async i => {
+          const key = i % 5 === 0 ? hot[draw(hot.length)]! : draw(size);
+          const index = draw(10);
+          const delta = BigInt(1 + draw(9));
+          const send = () => counters.increment(`e-${key}`, index, delta, `request-${i}`);
+          const result = await send();
+          const offset = key * 10 + index;
+          totals[offset] = totals[offset]! + delta;
+          if (i % 17 === 0) expect(await send()).toBe(result);
+        });
+        await batches(size, async i => {
+          expect(await counters.read(`e-${i}`), `e-${i}`).toEqual(
+            Array.from(totals.subarray(i * 10, (i + 1) * 10)),
+          );
+        });
+      } finally {
+        await client.close();
+      }
+    });
+  }, full ? 86_400_000 : 120_000);
+
   it("serializes writers and replays archived increments after reconnect", async context => {
     await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
       const connect = () => Client.connect({ natsUrl, httpUrl, group: "counter", origin });

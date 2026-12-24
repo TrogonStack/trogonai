@@ -9,6 +9,11 @@ The measurements come from `tests/resource_bounds_test.rs` and are pinned in
 `tests/fixtures/resource_bounds/plateau.json`. They describe the tested
 single-process, single-broker configuration only.
 
+For workloads with many independent roots, see the
+[benchmark qualification checks](research/BENCHMARK_GAPS.md#current-choices-and-evidence).
+Routing each root to a distinct origin isolates its payload budget. The
+total cost still grows with retained roots, children and counter receipts.
+
 ## What a finished run retains
 
 ### Logical origin state
