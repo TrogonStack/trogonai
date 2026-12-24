@@ -359,10 +359,16 @@ serves the issues, artifacts and channels slices.
 
 Step 3 is in progress. The checklist lives in
 `tsworkspace/apps/console/src/features/board/PARITY.md`, one row per behavior
-of the old modules and browser tests. All 203 rows are covered. Two of them,
+of the old modules and browser tests. All 204 rows are covered. Three of them,
 the same person through both Console gateways (direct sign-in and behind an
-ingress) and the live sandbox terminal, are checked against real services by
-`mise run check:console-board`.
+ingress), the live sandbox terminal and the worker check in front of it, are
+checked against real services by `mise run check:console-board`.
+
+The Console offers a terminal only while Board says the task's worker is alive.
+Its server forwards Board's
+`GET /v1alpha1/boards/{board}/threads/{thread}/live-run` under the same session
+rules as every other Board call. The terminal panel asks before it offers the
+terminal, attaches or sends a line, and again every 15 seconds.
 
 These pull requests merged the last large pieces:
 
@@ -381,12 +387,8 @@ These pull requests merged the last large pieces:
   sandbox key, and then every signed-in Console user reaches the terminal under
   the operator account.
 
-The remaining work is:
-
-- asking Board to probe the worker before the Console offers a terminal, as the
-  old inspector does;
-- the browser acceptance checks at the end of the checklist, including a real
-  cluster where the Console and Board share an issuer.
+The remaining work is the browser acceptance checks at the end of the checklist,
+including a real cluster where the Console and Board share an issuer.
 
 Steps 4 and 5 are prepared as one change. It deletes the page, the code the
 audit in section 4 found to be page-only, and the page's browser tests, and it
