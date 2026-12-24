@@ -76,10 +76,20 @@ def inputs():
 
 
 def run(*cmd, cwd=HERE, env=None):
+    command_env = dict(os.environ) if env is None else dict(env)
+    if sys.platform == "darwin" and not command_env.get("SDKROOT"):
+        sdk = subprocess.run(
+            ("xcrun", "--show-sdk-path"),
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        ).stdout.strip()
+        if sdk:
+            command_env["SDKROOT"] = sdk
     return subprocess.run(
         cmd,
         cwd=cwd,
-        env=env,
+        env=command_env,
         check=True,
         stdout=subprocess.PIPE,
         text=True,
