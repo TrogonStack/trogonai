@@ -192,12 +192,7 @@ impl Web {
                 ("code", &KeyPair::new_user().public_key()),
             ])
             .header(header::COOKIE, cookie(&start));
-        let (done, ()) = tokio::join!(callback.send(), async {
-            issuer
-                .respond("POST /oidc/token", "200 OK", json!({"id_token":jwt}))
-                .await;
-            issuer.respond("GET /oidc/jwks", "200 OK", jwks).await;
-        });
+        let (done, _) = issuer.answer_login(callback.send(), &jwt, jwks).await;
         let done = done.unwrap();
         assert_eq!(done.status(), StatusCode::SEE_OTHER);
         cookie(&done)

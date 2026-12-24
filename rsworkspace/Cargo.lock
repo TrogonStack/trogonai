@@ -15,7 +15,7 @@ dependencies = [
  "futures",
  "hex",
  "hmac 0.13.0",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "libc",
  "nats-jwt-rs",
  "nkeys",
@@ -58,7 +58,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures-util",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "nkeys",
  "p256 0.13.2",
  "pkcs8 0.10.2",
@@ -1707,7 +1707,7 @@ dependencies = [
  "heck",
  "hex",
  "http",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-proto",
@@ -6500,6 +6500,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonwebtoken"
+version = "12.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f347a975eb5fa8f5c4eadce6c1152c11c326cf32cf839fb64ff12d5cb8f4ce8b"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "signature 3.0.0",
+ "zeroize",
+]
+
+[[package]]
 name = "junction"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6987,7 +7003,7 @@ dependencies = [
  "base64 0.23.1",
  "futures-util",
  "http",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "pg_query",
  "rcgen",
  "reqwest 0.12.28",
@@ -10195,6 +10211,7 @@ version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
 dependencies = [
+ "serde",
  "zeroize",
 ]
 
@@ -12266,7 +12283,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.23.1",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
@@ -12287,7 +12304,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.23.1",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
@@ -12309,7 +12326,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "rand_core 0.6.4",
  "reqwest 0.12.28",
@@ -12332,7 +12349,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "ed25519-dalek 2.2.0",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
@@ -12576,7 +12593,7 @@ dependencies = [
  "a2a-auth-callout",
  "base64 0.23.1",
  "http",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "rand_core 0.6.4",
  "rsa",
  "serde",
@@ -12920,7 +12937,7 @@ dependencies = [
  "google-cloud-pubsub",
  "hex",
  "hmac 0.13.0",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "opentelemetry",
  "p256 0.13.2",
  "prost 0.14.6",
@@ -13021,7 +13038,7 @@ version = "0.0.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "rand_core 0.6.4",
  "serde",
@@ -13347,7 +13364,7 @@ dependencies = [
  "hex",
  "http-body",
  "hyper-util",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "nkeys",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -13355,7 +13372,9 @@ dependencies = [
  "rand_core 0.6.4",
  "rcgen",
  "reqwest 0.12.28",
+ "reqwest 0.13.4",
  "rsa",
+ "secrecy",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -13396,6 +13415,7 @@ dependencies = [
  "trogon-std",
  "trogon-telemetry",
  "trogon-workload-identity",
+ "trogon_oidc",
  "trogonai-harness-contracts",
  "trogonai-harness-gateway",
  "trogonai-harness-host",
@@ -13793,7 +13813,7 @@ dependencies = [
  "clap",
  "futures",
  "hex",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "rand_core 0.6.4",
  "serde",
@@ -14123,7 +14143,7 @@ dependencies = [
  "futures-util",
  "hex",
  "ipnet",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "libc",
  "rand_core 0.6.4",
  "rcgen",
@@ -15380,7 +15400,7 @@ dependencies = [
  "clap",
  "futures",
  "grpc-nats-micro",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "nkeys",
  "prost 0.14.6",
  "reqwest 0.12.28",
@@ -15623,7 +15643,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "http-body-util",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -15666,7 +15686,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "futures",
- "jsonwebtoken",
+ "jsonwebtoken 11.1.0",
  "p256 0.13.2",
  "prost 0.14.6",
  "rand_core 0.6.4",
@@ -15720,6 +15740,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon_claims"
+version = "0.0.0"
+source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=1f2dd742431e2a556db4fe5940b30d63f6cd02a6#1f2dd742431e2a556db4fe5940b30d63f6cd02a6"
+dependencies = [
+ "fluent-uri",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogon_claims_syntax",
+ "zeroize",
+]
+
+[[package]]
+name = "trogon_claims_syntax"
+version = "0.0.0"
+source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=1f2dd742431e2a556db4fe5940b30d63f6cd02a6#1f2dd742431e2a556db4fe5940b30d63f6cd02a6"
+
+[[package]]
 name = "trogon_object_id"
 version = "0.1.0"
 source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=e4bc5a93e866c275f65100f8a0bc5618a59442c6#e4bc5a93e866c275f65100f8a0bc5618a59442c6"
@@ -15739,6 +15776,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "trogon_oidc"
+version = "0.0.0"
+source = "git+https://github.com/TrogonStack/rusty-monorepo?rev=1f2dd742431e2a556db4fe5940b30d63f6cd02a6#1f2dd742431e2a556db4fe5940b30d63f6cd02a6"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "ipnet",
+ "jsonwebtoken 12.0.0",
+ "reqwest 0.13.4",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon_claims",
+ "url",
 ]
 
 [[package]]

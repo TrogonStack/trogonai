@@ -14,6 +14,7 @@ use super::constants::SESSION_HEADER;
 pub(super) enum Authenticator {
     Direct(ConsoleIdentity),
     External(TrustedProxy),
+    JwtOnly(TrustedProxy),
 }
 
 pub(super) fn mismatch_headers() -> HeaderMap {
@@ -53,6 +54,7 @@ pub(super) struct Authenticated<'a> {
 enum Proof<'a> {
     Direct(&'a ConsoleIdentity, &'a HeaderMap),
     External(Box<ProxyIdentity>),
+    JwtOnly(Box<ProxyIdentity>),
 }
 
 pub(super) async fn external_identity(
@@ -96,6 +98,14 @@ impl Authenticator {
                     proof: Proof::External(Box::new(identity)),
                 })
             }
+            Self::JwtOnly(proxy) => {
+                // No page gets a session tag here, so one that arrives belongs to an earlier login.
+                let (person, identity) = external_identity(proxy, headers).await?;
+                Ok(Authenticated {
+                    person,
+                    proof: Proof::JwtOnly(Box::new(identity)),
+                })
+            }
         }
     }
 }
@@ -105,6 +115,7 @@ impl Authenticated<'_> {
         match &self.proof {
             Proof::Direct(sessions, headers) => sessions.authenticate(headers).as_ref() == Some(&self.person),
             Proof::External(identity) => identity.is_live(),
+            Proof::JwtOnly(identity) => identity.is_live(),
         }
     }
 
@@ -112,6 +123,7 @@ impl Authenticated<'_> {
         match &self.proof {
             Proof::Direct(..) => None,
             Proof::External(identity) => Some(&identity.session().session_tag),
+            Proof::JwtOnly(..) => None,
         }
     }
 
@@ -119,6 +131,7 @@ impl Authenticated<'_> {
         match &self.proof {
             Proof::Direct(sessions, headers) => sessions.binding(headers),
             Proof::External(identity) => identity.is_live().then(|| identity.binding()),
+            Proof::JwtOnly(identity) => identity.is_live().then(|| identity.binding()),
         }
     }
 }

@@ -24,6 +24,7 @@ workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+trogon_oidc = { git = "https://github.com/TrogonStack/rusty-monorepo", rev = "1f2dd742431e2a556db4fe5940b30d63f6cd02a6" }
 trogon-model-access = { path = "../trogon-model-access" }
 a2a-auth-callout = { workspace = true }
 async-nats = { workspace = true }
@@ -42,6 +43,8 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 pin-project-lite = "=0.2.19"
 reqwest = { workspace = true }
+otlp-reqwest = { workspace = true }
+secrecy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = { workspace = true }

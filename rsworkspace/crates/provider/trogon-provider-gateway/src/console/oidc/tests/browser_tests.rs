@@ -103,13 +103,9 @@ async fn login(app: &Router, issuer: &Issuer, previous: &str, subject: &str) -> 
             .body(Body::empty())
             .unwrap()
     };
-    let (active, body) = tokio::join!(send(app, callback(), StatusCode::SEE_OTHER), async {
-        let form = issuer
-            .respond("POST /oidc/token", "200 OK", json!({"id_token":jwt}))
-            .await;
-        issuer.respond("GET /oidc/jwks", "200 OK", jwks).await;
-        form
-    });
+    let (active, body) = issuer
+        .answer_login(send(app, callback(), StatusCode::SEE_OTHER), &jwt, jwks)
+        .await;
     let form: std::collections::BTreeMap<_, _> = url::form_urlencoded::parse(&body).collect();
     assert!(form["code"] == code.as_str());
     assert!(URL_SAFE_NO_PAD.encode(Sha256::digest(form["code_verifier"].as_bytes())) == params["code_challenge"]);

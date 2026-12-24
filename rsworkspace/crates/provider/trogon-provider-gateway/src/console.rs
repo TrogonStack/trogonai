@@ -8,6 +8,7 @@ mod oauth;
 #[path = "console/oidc/tests.rs"]
 mod oidc_tests;
 mod relay;
+mod sign_in;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
 use url::Url;
 
+pub(crate) use self::sign_in::ConsoleSignIn;
 use self::{authentication::Authenticator, relay::Relay};
 use crate::server;
 use trogon_provider_gateway::console_identity::{ConsoleIdentity, OidcError};
@@ -207,18 +209,18 @@ fn router(mut app: Console, relay: Relay) -> Router {
 fn proxy_router(
     origin: HeaderValue,
     config: PublicDashboardAuthentication,
-    proxy: TrustedProxy,
+    auth: Authenticator,
     oauth: Option<oauth::Personal>,
     relay: Relay,
 ) -> Router {
-    let routes = Router::new()
-        .route("/auth/session", get(external_session))
-        .with_state(proxy.clone());
-    let providers = ProviderConsole {
-        origin,
-        auth: Authenticator::External(proxy),
-        oauth,
+    let routes = match &auth {
+        Authenticator::External(proxy) => Router::new()
+            .route("/auth/session", get(external_session))
+            .with_state(proxy.clone()),
+        // Without a browser session there is nothing to publish.
+        Authenticator::JwtOnly(_) | Authenticator::Direct(_) => Router::new(),
     };
+    let providers = ProviderConsole { origin, auth, oauth };
     provider_router(routes, config, providers, relay)
 }
 
@@ -252,8 +254,7 @@ fn provider_router(
 pub(crate) async fn run(
     origin: &str,
     issuer: &str,
-    client_id: Option<&str>,
-    proxy_audience: Option<&str>,
+    sign_in: ConsoleSignIn<'_>,
     tenant: &str,
     port: u16,
     provider_oauth: Option<&std::path::Path>,
@@ -266,7 +267,7 @@ pub(crate) async fn run(
     let socket = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     serve_console(
         socket,
-        initialize(origin, issuer, client_id, proxy_audience, provider_oauth, public, relay),
+        initialize(origin, issuer, sign_in, provider_oauth, public, relay),
         trogon_std::signal::shutdown_signal(),
     )
     .await
@@ -298,8 +299,7 @@ async fn serve_console(
 async fn initialize(
     origin: &str,
     issuer: &str,
-    client_id: Option<&str>,
-    proxy_audience: Option<&str>,
+    sign_in: ConsoleSignIn<'_>,
     provider_oauth: Option<&std::path::Path>,
     public: HeaderValue,
     relay: Relay,
@@ -310,8 +310,8 @@ async fn initialize(
             .map(Some),
         None => Ok(None),
     };
-    let routes = match (client_id, proxy_audience) {
-        (Some(client_id), None) => {
+    let routes = match sign_in {
+        ConsoleSignIn::DirectOidc { client_id } => {
             let sessions = ConsoleIdentity::discover_for_tenant(issuer, client_id, origin, &relay.tenant, None)
                 .await
                 .map_err(|error| match error {
@@ -327,15 +327,34 @@ async fn initialize(
                 relay,
             )
         }
-        (None, Some(audience)) => {
+        ConsoleSignIn::TrustedProxy { audience } => {
             let config = DashboardAuthentication::trusted_proxy("console", "proxy", issuer, audience, origin)
                 .map_err(|_| ConsoleError::Configuration)?;
             let proxy = TrustedProxy::discover(&config, relay.tenant.as_str())
                 .await
                 .map_err(|_| ConsoleError::Discovery)?;
-            proxy_router(public, config.public_view(), proxy, load_oauth().await?, relay)
+            proxy_router(
+                public,
+                config.public_view(),
+                Authenticator::External(proxy),
+                load_oauth().await?,
+                relay,
+            )
         }
-        _ => return Err(ConsoleError::Configuration),
+        ConsoleSignIn::JwtOnly { audience } => {
+            let config = DashboardAuthentication::jwt_only("console", "jwt", issuer, audience, origin)
+                .map_err(|_| ConsoleError::Configuration)?;
+            let proxy = TrustedProxy::discover(&config, relay.tenant.as_str())
+                .await
+                .map_err(|_| ConsoleError::Discovery)?;
+            proxy_router(
+                public,
+                config.public_view(),
+                Authenticator::JwtOnly(proxy),
+                load_oauth().await?,
+                relay,
+            )
+        }
     };
     Ok(routes)
 }
