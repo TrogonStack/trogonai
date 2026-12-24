@@ -11,7 +11,7 @@ use crate::processor::execution::checkpoints::corrupt_checkpoint_schedule;
 use crate::processor::execution::checkpoints::{ReconcileOutcome, ScheduleStatus};
 
 fn record(id: &str) -> ScheduleCheckpointRecord {
-    let schedule_id = ScheduleId::parse(id).unwrap();
+    let schedule_id = ScheduleId::from_recorded(id).unwrap();
     ScheduleCheckpointRecord {
         schedule_id,
         status: ScheduleStatus::Scheduled,
@@ -104,7 +104,7 @@ async fn deleted_entries_are_absent() {
     kv.enqueue_entry(Bytes::new(), 4, kv::Operation::Delete);
     let store = ScheduleCheckpointStore::new(kv);
     let loaded = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap();
     assert!(loaded.is_none());
@@ -116,7 +116,7 @@ async fn missing_entry_is_absent() {
     kv.enqueue_entry_none();
     let store = ScheduleCheckpointStore::new(kv);
     let loaded = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap();
     assert!(loaded.is_none());
@@ -275,7 +275,7 @@ async fn backend_errors_are_transient() {
     kv.enqueue_entry_error(kv::EntryErrorKind::Other);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
     assert!(error.is_transient());
@@ -287,7 +287,7 @@ async fn invalid_key_backend_errors_are_permanent() {
     kv.enqueue_entry_error(kv::EntryErrorKind::InvalidKey);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
 
@@ -317,7 +317,7 @@ async fn corrupt_stored_bytes_are_a_codec_error() {
     kv.enqueue_entry(Bytes::from_static(b"not proto"), 1, kv::Operation::Put);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
     assert!(!error.is_transient());
@@ -332,7 +332,7 @@ async fn corrupt_stored_bytes_capture_watermark_when_envelope_parses() {
     kv.enqueue_entry(Bytes::from(corrupt), 1, kv::Operation::Put);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
 
@@ -360,7 +360,7 @@ async fn backend_errors_have_no_corrupt_revision() {
     kv.enqueue_entry_error(kv::EntryErrorKind::Other);
     let store = ScheduleCheckpointStore::new(kv);
     let error = store
-        .load(&crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c05").unwrap())
+        .load(&crate::commands::domain::ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c05").unwrap())
         .await
         .unwrap_err();
 

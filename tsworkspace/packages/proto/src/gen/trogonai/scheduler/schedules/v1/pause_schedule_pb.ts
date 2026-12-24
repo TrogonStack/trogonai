@@ -18,8 +18,7 @@ export const file_trogonai_scheduler_schedules_v1_pause_schedule: GenFile = /*@_
  */
 export type PauseSchedule = Message<"trogonai.scheduler.schedules.v1.PauseSchedule"> & {
   /**
-   * Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
-   * bare UUID from older callers.
+   * Object id of the schedule, `sch_<uuid>`. The scheduler refuses a bare UUID.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */

@@ -427,15 +427,12 @@ async fn recreating_a_schedule_conflicts_instead_of_forking_its_history() {
         "the conflict this test is about only means something if the first write landed"
     );
 
-    for either_form in [SCHEDULE_ID, BARE_SCHEDULE_ID] {
-        let second = host.decide(&create_schedule(either_form)).await;
-
-        assert_eq!(
-            fault_reason(&second),
-            FaultClass::Conflict.reason(),
-            "a caller told 'storage' would page an operator over a write it lost fairly"
-        );
-    }
+    let second = host.decide(&create_schedule(SCHEDULE_ID)).await;
+    assert_eq!(
+        fault_reason(&second),
+        FaultClass::Conflict.reason(),
+        "a caller told 'storage' would page an operator over a write it lost fairly"
+    );
 
     host.stop().await;
 }

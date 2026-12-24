@@ -4,7 +4,7 @@ use super::*;
 use crate::commands::domain::{Delivery, MessageContent, ScheduleHeaders, ScheduleMessage};
 
 fn schedule_id(raw: &str) -> ScheduleId {
-    ScheduleId::parse(raw).unwrap()
+    ScheduleId::from_recorded(raw).unwrap()
 }
 
 fn instant(raw: &str) -> DateTime<Utc> {

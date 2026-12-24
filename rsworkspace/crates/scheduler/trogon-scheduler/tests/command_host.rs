@@ -171,6 +171,19 @@ async fn nats_commands_require_ownership_and_replay_the_original_acceptance() {
         schedule_id: schedule_id.clone(),
     });
     let remove = request(v1::RemoveSchedule { schedule_id });
+    let bare = id.storage_key();
+    for unprefixed in [
+        create(&bare, "alice.due", None),
+        request(v1::PauseSchedule {
+            schedule_id: bare.clone(),
+        }),
+        request(v1::ResumeSchedule {
+            schedule_id: bare.clone(),
+        }),
+        request(v1::RemoveSchedule { schedule_id: bare }),
+    ] {
+        refused(send(&client, ALICE, &unprefixed).await, Code::INVALID_ARGUMENT);
+    }
     let mut invalid = pause.clone();
     invalid.expected_revision = Some(0);
     refused(send(&client, ALICE, &invalid).await, Code::INVALID_ARGUMENT);

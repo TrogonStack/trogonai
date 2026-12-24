@@ -18,8 +18,7 @@ export const file_trogonai_scheduler_schedules_v1_resume_schedule: GenFile = /*@
  */
 export type ResumeSchedule = Message<"trogonai.scheduler.schedules.v1.ResumeSchedule"> & {
   /**
-   * Object id of the schedule, `sch_<uuid>`. The scheduler still accepts the
-   * bare UUID from older callers.
+   * Object id of the schedule, `sch_<uuid>`. The scheduler refuses a bare UUID.
    *
    * @generated from field: string schedule_id = 1 [features.field_presence = LEGACY_REQUIRED];
    */
