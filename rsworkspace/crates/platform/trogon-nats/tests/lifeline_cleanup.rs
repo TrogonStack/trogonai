@@ -82,9 +82,10 @@ async fn create_container(
             },
         )
         .await?;
-    docker
-        .start_container(&created.id, None::<StartContainerOptions>)
-        .await?;
+    if let Err(error) = docker.start_container(&created.id, None::<StartContainerOptions>).await {
+        let _ = trogon_nats::test_support::kill_then_remove(docker, &created.id).await;
+        return Err(error.into());
+    }
     Ok(created.id)
 }
 
@@ -156,33 +157,39 @@ async fn check_cleanup(kill: bool) -> Result<(), Box<dyn std::error::Error>> {
         .await?
         .image
         .ok_or("the child lifeline has no image")?;
-    let other_lifeline = uuid::Uuid::new_v4().to_string();
-    let other = create_container(&docker, &image, Some(&other_lifeline)).await?;
+    let parent_lifeline = trogon_nats::test_support::process_lifeline().await;
+    let other = create_container(&docker, &image, Some(parent_lifeline)).await?;
     let plain = create_container(&docker, &image, None).await?;
-
-    if kill {
-        let group = child.id().ok_or("child has no process id")? as i32;
-        // SAFETY: the child was started in its own process group above.
-        if unsafe { libc::killpg(group, libc::SIGKILL) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
+    let result: Result<(bool, bool, bool), Box<dyn std::error::Error>> = async {
+        if kill {
+            let group = child.id().ok_or("child has no process id")? as i32;
+            // SAFETY: the child was started in its own process group above.
+            if unsafe { libc::killpg(group, libc::SIGKILL) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let _ = child.wait_with_output().await?;
+        } else {
+            std::fs::write(&release_file, b"go\n")?;
+            let output = tokio::time::timeout(READY_LIMIT, child.wait_with_output()).await??;
+            assert!(
+                output.status.success(),
+                "the child failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
-        let _ = child.wait_with_output().await?;
-    } else {
-        std::fs::write(&release_file, b"go\n")?;
-        let output = tokio::time::timeout(READY_LIMIT, child.wait_with_output()).await??;
-        assert!(
-            output.status.success(),
-            "the child failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
 
-    let own_gone = wait_gone(&docker, &own).await;
-    let other_left = exists(&docker, &other).await;
-    let plain_left = exists(&docker, &plain).await;
+        Ok((
+            wait_gone(&docker, &own).await,
+            exists(&docker, &other).await,
+            exists(&docker, &plain).await,
+        ))
+    }
+    .await;
+
     for id in [&own, &other, &plain, &lifeline] {
         let _ = trogon_nats::test_support::kill_then_remove(&docker, id).await;
     }
+    let (own_gone, other_left, plain_left) = result?;
     assert!(
         own_gone,
         "the container labelled with the test lifeline {own} outlived its test process"
