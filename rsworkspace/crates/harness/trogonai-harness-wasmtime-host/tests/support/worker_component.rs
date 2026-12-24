@@ -9,6 +9,9 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
+
 use trogonai_harness_types::ContentHash;
 use wasmtime::component::Component;
 use wasmtime::{Engine, Precompiled};
@@ -32,10 +35,7 @@ pub fn precompile_embed_for_worker(root: &Path) -> anyhow::Result<String> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
+    options.mode(0o600);
     let mut file = options.open(&path)?;
     file.write_all(&precompiled)?;
     file.flush()?;
