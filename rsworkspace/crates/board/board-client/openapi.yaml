@@ -3230,11 +3230,11 @@ paths:
                 reason:
                   title: reason
                   $ref: '#/components/schemas/trogonai.board.v1alpha1.IssueCloseReason'
-                duplicateOf:
+                duplicateOfIssueId:
                   type:
                     - string
                     - "null"
-                  title: duplicate_of
+                  title: duplicate_of_issue_id
                 ifRevision:
                   type:
                     - integer
@@ -6701,17 +6701,17 @@ components:
     trogonai.board.v1alpha1.BlockedBy:
       type: object
       properties:
-        blocker:
+        blockerIssueId:
           type: string
-          title: blocker
+          title: blocker_issue_id
       title: BlockedBy
       additionalProperties: false
     trogonai.board.v1alpha1.BlocksIssue:
       type: object
       properties:
-        blocked:
+        blockedIssueId:
           type: string
-          title: blocked
+          title: blocked_issue_id
       title: BlocksIssue
       additionalProperties: false
     trogonai.board.v1alpha1.Board:
@@ -7648,11 +7648,11 @@ components:
         reason:
           title: reason
           $ref: '#/components/schemas/trogonai.board.v1alpha1.IssueCloseReason'
-        duplicateOf:
+        duplicateOfIssueId:
           type:
             - string
             - "null"
-          title: duplicate_of
+          title: duplicate_of_issue_id
         ifRevision:
           type:
             - integer
@@ -9737,11 +9737,11 @@ components:
             - string
             - "null"
           title: state_reason
-        duplicateOf:
+        duplicateOfIssueId:
           type:
             - string
             - "null"
-          title: duplicate_of
+          title: duplicate_of_issue_id
         labels:
           type: array
           items:
@@ -10932,11 +10932,11 @@ components:
             - string
             - "null"
           title: previous_parent_issue_id
-        before:
+        beforeIssueId:
           type:
             - string
             - "null"
-          title: before
+          title: before_issue_id
       title: IssueRelationshipEvent
       additionalProperties: false
     trogonai.board.v1alpha1.IssueRelationships:
@@ -10957,39 +10957,39 @@ components:
             - string
             - "null"
           title: parent_issue_id
-        children:
+        childIssueIds:
           type: array
           items:
             type: string
-          title: children
-        blockedBy:
+          title: child_issue_ids
+        blockedByIssueIds:
           type: array
           items:
             type: string
-          title: blocked_by
-        blocks:
+          title: blocked_by_issue_ids
+        blocksIssueIds:
           type: array
           items:
             type: string
-          title: blocks
-        duplicateOf:
+          title: blocks_issue_ids
+        duplicateOfIssueId:
           type:
             - string
             - "null"
-          title: duplicate_of
-        duplicates:
+          title: duplicate_of_issue_id
+        duplicateIssueIds:
           type: array
           items:
             type: string
-          title: duplicates
+          title: duplicate_issue_ids
         progress:
           title: progress
           $ref: '#/components/schemas/trogonai.board.v1alpha1.IssueProgress'
-        related:
+        relatedIssueIds:
           type: array
           items:
             type: string
-          title: related
+          title: related_issue_ids
       title: IssueRelationships
       additionalProperties: false
     trogonai.board.v1alpha1.IssueRelationships.HierarchyIssuesEntry:
@@ -11165,9 +11165,9 @@ components:
         reason:
           type: string
           title: reason
-        duplicateOf:
+        duplicateOfIssueId:
           type: string
-          title: duplicate_of
+          title: duplicate_of_issue_id
         decidedBy:
           type: string
           title: decided_by
@@ -11949,9 +11949,9 @@ components:
     trogonai.board.v1alpha1.MarkDuplicate:
       type: object
       properties:
-        canonical:
+        canonicalIssueId:
           type: string
-          title: canonical
+          title: canonical_issue_id
       title: MarkDuplicate
       additionalProperties: false
     trogonai.board.v1alpha1.MarkInboxReadRequest:
@@ -12706,20 +12706,20 @@ components:
         edgeKind:
           type: string
           title: edge_kind
-        fromId:
+        fromIssueId:
           type: string
-          title: from_id
-        toId:
+          title: from_issue_id
+        toIssueId:
           type: string
-          title: to_id
+          title: to_issue_id
         reason:
           type: string
           title: reason
-        conflictingPath:
+        conflictingPathIssueIds:
           type: array
           items:
             type: string
-          title: conflicting_path
+          title: conflicting_path_issue_ids
       title: QuarantinedIssueTransferEdge
       additionalProperties: false
     trogonai.board.v1alpha1.ReadEventsRequest:
@@ -12974,14 +12974,14 @@ components:
     trogonai.board.v1alpha1.ReorderChild:
       type: object
       properties:
-        child:
+        childIssueId:
           type: string
-          title: child
-        before:
+          title: child_issue_id
+        beforeIssueId:
           type:
             - string
             - "null"
-          title: before
+          title: before_issue_id
       title: ReorderChild
       additionalProperties: false
     trogonai.board.v1alpha1.ReplayGatewayPoisonRecordRequest:
@@ -13740,11 +13740,11 @@ components:
         parentIssueId:
           type: string
           title: parent_issue_id
-        before:
+        beforeIssueId:
           type:
             - string
             - "null"
-          title: before
+          title: before_issue_id
       title: SetParent
       additionalProperties: false
     trogonai.board.v1alpha1.SnoozeInboxItemRequest:
@@ -13899,12 +13899,12 @@ components:
             - addLabel
         - type: object
           properties:
-            closeAsDuplicate:
+            closeAsDuplicateOfIssueId:
               type: string
-              title: close_as_duplicate
-          title: close_as_duplicate
+              title: close_as_duplicate_of_issue_id
+          title: close_as_duplicate_of_issue_id
           required:
-            - closeAsDuplicate
+            - closeAsDuplicateOfIssueId
         - type: object
           properties:
             closeIssue:

@@ -20,7 +20,7 @@ fn action_in(action: api::SuggestionAction) -> RpcResult<Action> {
                 )?,
             },
             Change::AddAssignee(id) => Action::AddAssignee(id),
-            Change::CloseAsDuplicate(id) => Action::CloseIssue(CloseReason::Duplicate(id)),
+            Change::CloseAsDuplicateOfIssueId(id) => Action::CloseIssue(CloseReason::Duplicate(id)),
             Change::CloseIssue(reason) => Action::CloseIssue(match reason.as_str() {
                 "completed" => CloseReason::Completed,
                 "not_planned" => CloseReason::NotPlanned,
@@ -41,7 +41,7 @@ fn action_out(action: Action) -> api::SuggestionAction {
                 ..Default::default()
             })),
             Action::AddAssignee(id) => Change::AddAssignee(id),
-            Action::CloseIssue(CloseReason::Duplicate(id)) => Change::CloseAsDuplicate(id),
+            Action::CloseIssue(CloseReason::Duplicate(id)) => Change::CloseAsDuplicateOfIssueId(id),
             Action::CloseIssue(CloseReason::Completed) => Change::CloseIssue("completed".into()),
             Action::CloseIssue(CloseReason::NotPlanned) => Change::CloseIssue("not_planned".into()),
         }),

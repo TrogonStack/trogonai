@@ -1436,12 +1436,12 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         sdk.get_issue_relationships(read_edges.clone())
             .await?
             .into_owned()
-            .children
+            .child_issue_ids
             .len(),
         1
     );
     let hidden = scoped.get_issue_relationships(read_edges).await?.into_owned();
-    assert!(hidden.children.is_empty());
+    assert!(hidden.child_issue_ids.is_empty());
     assert_eq!(hidden.progress.as_option().unwrap().total, 0);
     let forbidden: api::ChangeIssueRelationshipsRequest =
         serde_json::from_value(json!({"boardId":board,"issueId":"1","addRelated":{"issueId":format!("{partner}/1")}}))?;

@@ -17,40 +17,40 @@ message RelationshipEvent {
 }
 
 message Relocated {
-  string previous = 1 [features.field_presence = LEGACY_REQUIRED];
-  string current = 2 [features.field_presence = LEGACY_REQUIRED];
+  string previous_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string current_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message RelatedAdded {
-  string issue = 1 [features.field_presence = LEGACY_REQUIRED];
-  string other = 2 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string other_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message RelatedRemoved {
-  string issue = 1 [features.field_presence = LEGACY_REQUIRED];
-  string other = 2 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string other_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message ChildPlaced {
-  string child = 1 [features.field_presence = LEGACY_REQUIRED];
+  string child_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string parent_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
-  string before = 3;
+  string before_issue_id = 3;
   string previous_parent_issue_id = 4;
 }
 
 message ChildRemoved {
-  string child = 1 [features.field_presence = LEGACY_REQUIRED];
+  string child_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string parent_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message DependencyAdded {
-  string blocked = 1 [features.field_presence = LEGACY_REQUIRED];
-  string blocker = 2 [features.field_presence = LEGACY_REQUIRED];
+  string blocked_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string blocker_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message DependencyRemoved {
-  string blocked = 1 [features.field_presence = LEGACY_REQUIRED];
-  string blocker = 2 [features.field_presence = LEGACY_REQUIRED];
+  string blocked_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string blocker_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message TransferRelationshipDecision {
@@ -71,8 +71,8 @@ message TransferEdgeQuarantined {
   }
 
   string edge_kind = 1 [features.field_presence = LEGACY_REQUIRED];
-  string from_id = 2 [features.field_presence = LEGACY_REQUIRED];
-  string to_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  string from_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string to_issue_id = 3 [features.field_presence = LEGACY_REQUIRED];
   Reason reason = 4 [features.field_presence = LEGACY_REQUIRED];
-  repeated string conflicting_path = 5;
+  repeated string conflicting_path_issue_ids = 5;
 }

@@ -110,27 +110,27 @@ impl From<&IssueGraph> for GraphIndex {
             parents: state
                 .parents
                 .iter()
-                .map(|entry| (entry.child.clone(), entry.parent_issue_id.clone()))
+                .map(|entry| (entry.child_issue_id.clone(), entry.parent_issue_id.clone()))
                 .collect(),
             children: state
                 .children
                 .iter()
-                .map(|entry| (entry.parent_issue_id.clone(), entry.children.clone()))
+                .map(|entry| (entry.parent_issue_id.clone(), entry.child_issue_ids.clone()))
                 .collect(),
             blockers: state
                 .blockers
                 .iter()
                 .map(|entry| {
                     (
-                        entry.blocked.clone(),
-                        entry.blockers.iter().cloned().collect::<BTreeSet<_>>(),
+                        entry.blocked_issue_id.clone(),
+                        entry.blocker_issue_ids.iter().cloned().collect::<BTreeSet<_>>(),
                     )
                 })
                 .collect(),
             related: state
                 .related
                 .iter()
-                .map(|entry| (entry.issue.clone(), entry.other.clone()))
+                .map(|entry| (entry.issue_id.clone(), entry.other_issue_id.clone()))
                 .collect(),
         }
     }
@@ -144,7 +144,7 @@ impl From<GraphIndex> for IssueGraph {
                 .parents
                 .into_iter()
                 .map(|(child, parent)| state_v1::ParentEntry {
-                    child,
+                    child_issue_id: child,
                     parent_issue_id: parent,
                 })
                 .collect(),
@@ -153,21 +153,24 @@ impl From<GraphIndex> for IssueGraph {
                 .into_iter()
                 .map(|(parent, children)| state_v1::ChildrenEntry {
                     parent_issue_id: parent,
-                    children,
+                    child_issue_ids: children,
                 })
                 .collect(),
             blockers: index
                 .blockers
                 .into_iter()
                 .map(|(blocked, blockers)| state_v1::BlockerEntry {
-                    blocked,
-                    blockers: blockers.into_iter().collect(),
+                    blocked_issue_id: blocked,
+                    blocker_issue_ids: blockers.into_iter().collect(),
                 })
                 .collect(),
             related: index
                 .related
                 .into_iter()
-                .map(|(issue, other)| state_v1::RelatedEntry { issue, other })
+                .map(|(issue, other)| state_v1::RelatedEntry {
+                    issue_id: issue,
+                    other_issue_id: other,
+                })
                 .collect(),
         })
     }
@@ -259,47 +262,53 @@ impl GraphIndex {
         match event {
             RelationshipEventCase::TransferDecided(_) => return Err(RelationshipError::InvalidEvent),
             RelationshipEventCase::Relocated(event) => {
-                if event.previous == event.current {
+                if event.previous_issue_id == event.current_issue_id {
                     return Err(RelationshipError::AlreadyExists);
                 }
             }
             RelationshipEventCase::RelatedAdded(event) => {
-                if event.issue == event.other {
+                if event.issue_id == event.other_issue_id {
                     return Err(RelationshipError::Cycle);
                 }
-                if self.related.contains(&Self::pair(&event.issue, &event.other)) {
+                if self
+                    .related
+                    .contains(&Self::pair(&event.issue_id, &event.other_issue_id))
+                {
                     return Err(RelationshipError::AlreadyExists);
                 }
             }
             RelationshipEventCase::RelatedRemoved(event) => {
-                if !self.related.contains(&Self::pair(&event.issue, &event.other)) {
+                if !self
+                    .related
+                    .contains(&Self::pair(&event.issue_id, &event.other_issue_id))
+                {
                     return Err(RelationshipError::Missing);
                 }
             }
             RelationshipEventCase::ChildPlaced(event) => {
-                if self.parent(&event.child) != event.previous_parent_issue_id.as_deref() {
+                if self.parent(&event.child_issue_id) != event.previous_parent_issue_id.as_deref() {
                     return Err(RelationshipError::ParentChanged);
                 }
                 if event
-                    .before
+                    .before_issue_id
                     .as_ref()
-                    .is_some_and(|id| id == &event.child || self.parent(id) != Some(&event.parent_issue_id))
+                    .is_some_and(|id| id == &event.child_issue_id || self.parent(id) != Some(&event.parent_issue_id))
                 {
                     return Err(RelationshipError::InvalidAnchor);
                 }
                 let mut depth = 0;
                 let mut ancestor = Some(event.parent_issue_id.as_str());
                 while let Some(id) = ancestor {
-                    if id == event.child {
+                    if id == event.child_issue_id {
                         return Err(RelationshipError::Cycle);
                     }
                     depth += 1;
                     ancestor = self.parent(id);
                 }
-                if depth + self.subtree_height(&event.child) > MAX_SUB_LEVELS {
+                if depth + self.subtree_height(&event.child_issue_id) > MAX_SUB_LEVELS {
                     return Err(RelationshipError::HierarchyDepth);
                 }
-                if self.parent(&event.child) != Some(&event.parent_issue_id)
+                if self.parent(&event.child_issue_id) != Some(&event.parent_issue_id)
                     && self
                         .children
                         .get(&event.parent_issue_id)
@@ -309,18 +318,18 @@ impl GraphIndex {
                 }
             }
             RelationshipEventCase::ChildRemoved(event) => {
-                if self.parent(&event.child) != Some(&event.parent_issue_id) {
+                if self.parent(&event.child_issue_id) != Some(&event.parent_issue_id) {
                     return Err(RelationshipError::ParentChanged);
                 }
             }
             RelationshipEventCase::DependencyAdded(event) => {
-                if self.reaches(&event.blocker, &event.blocked) {
+                if self.reaches(&event.blocker_issue_id, &event.blocked_issue_id) {
                     return Err(RelationshipError::Cycle);
                 }
                 if self
                     .blockers
-                    .get(&event.blocked)
-                    .is_some_and(|ids| ids.contains(&event.blocker))
+                    .get(&event.blocked_issue_id)
+                    .is_some_and(|ids| ids.contains(&event.blocker_issue_id))
                 {
                     return Err(RelationshipError::AlreadyExists);
                 }
@@ -328,8 +337,8 @@ impl GraphIndex {
             RelationshipEventCase::DependencyRemoved(event) => {
                 if !self
                     .blockers
-                    .get(&event.blocked)
-                    .is_some_and(|ids| ids.contains(&event.blocker))
+                    .get(&event.blocked_issue_id)
+                    .is_some_and(|ids| ids.contains(&event.blocker_issue_id))
                 {
                     return Err(RelationshipError::Missing);
                 }
@@ -354,8 +363,8 @@ impl GraphIndex {
             RelationshipEventCase::TransferDecided(_) => unreachable!(),
             RelationshipEventCase::Relocated(event) => {
                 let relocate = |id: String| {
-                    if id == event.previous {
-                        event.current.clone()
+                    if id == event.previous_issue_id {
+                        event.current_issue_id.clone()
                     } else {
                         id
                     }
@@ -378,34 +387,35 @@ impl GraphIndex {
                     .collect();
             }
             RelationshipEventCase::RelatedAdded(event) => {
-                self.related.insert(Self::pair(&event.issue, &event.other));
+                self.related.insert(Self::pair(&event.issue_id, &event.other_issue_id));
             }
             RelationshipEventCase::RelatedRemoved(event) => {
-                self.related.remove(&Self::pair(&event.issue, &event.other));
+                self.related.remove(&Self::pair(&event.issue_id, &event.other_issue_id));
             }
             RelationshipEventCase::ChildPlaced(event) => {
-                self.detach(&event.child);
-                self.parents.insert(event.child.clone(), event.parent_issue_id.clone());
+                self.detach(&event.child_issue_id);
+                self.parents
+                    .insert(event.child_issue_id.clone(), event.parent_issue_id.clone());
                 let siblings = self.children.entry(event.parent_issue_id.clone()).or_default();
                 let index = event
-                    .before
+                    .before_issue_id
                     .as_ref()
                     .and_then(|id| siblings.iter().position(|sibling| sibling == id))
                     .unwrap_or(siblings.len());
-                siblings.insert(index, event.child.clone());
+                siblings.insert(index, event.child_issue_id.clone());
             }
-            RelationshipEventCase::ChildRemoved(event) => self.detach(&event.child),
+            RelationshipEventCase::ChildRemoved(event) => self.detach(&event.child_issue_id),
             RelationshipEventCase::DependencyAdded(event) => {
                 self.blockers
-                    .entry(event.blocked.clone())
+                    .entry(event.blocked_issue_id.clone())
                     .or_default()
-                    .insert(event.blocker.clone());
+                    .insert(event.blocker_issue_id.clone());
             }
             RelationshipEventCase::DependencyRemoved(event) => {
-                if let Some(ids) = self.blockers.get_mut(&event.blocked) {
-                    ids.remove(&event.blocker);
+                if let Some(ids) = self.blockers.get_mut(&event.blocked_issue_id) {
+                    ids.remove(&event.blocker_issue_id);
                     if ids.is_empty() {
-                        self.blockers.remove(&event.blocked);
+                        self.blockers.remove(&event.blocked_issue_id);
                     }
                 }
             }
@@ -419,7 +429,7 @@ impl IssueGraph {
         let parents: BTreeMap<_, _> = self
             .parents
             .iter()
-            .map(|edge| (edge.child.as_str(), edge.parent_issue_id.as_str()))
+            .map(|edge| (edge.child_issue_id.as_str(), edge.parent_issue_id.as_str()))
             .collect();
         if parents.len() != self.parents.len() {
             return false;
@@ -427,10 +437,10 @@ impl IssueGraph {
         let mut child_lists = BTreeSet::new();
         let mut children = BTreeSet::new();
         for entry in &self.children {
-            if !child_lists.insert(entry.parent_issue_id.as_str()) || entry.children.len() > MAX_CHILDREN {
+            if !child_lists.insert(entry.parent_issue_id.as_str()) || entry.child_issue_ids.len() > MAX_CHILDREN {
                 return false;
             }
-            for child in &entry.children {
+            for child in &entry.child_issue_ids {
                 if parents.get(child.as_str()) != Some(&entry.parent_issue_id.as_str())
                     || !children.insert(child.as_str())
                 {
@@ -456,7 +466,7 @@ impl IssueGraph {
             .parents
             .iter()
             .rev()
-            .find(|entry| entry.child == child)
+            .find(|entry| entry.child_issue_id == child)
             .map(|entry| entry.parent_issue_id.as_str())
     }
 
@@ -560,9 +570,9 @@ impl TransferGraphCommand {
                 .into_iter()
                 .map(|r| v1::TransferEdgeQuarantined {
                     edge_kind: r.edge.kind,
-                    from_id: r.edge.from,
-                    to_id: r.edge.to,
-                    conflicting_path: r.conflicting_path,
+                    from_issue_id: r.edge.from,
+                    to_issue_id: r.edge.to,
+                    conflicting_path_issue_ids: r.conflicting_path,
                     reason: v1::transfer_edge_quarantined::Reason::Cycle,
                 })
                 .collect(),

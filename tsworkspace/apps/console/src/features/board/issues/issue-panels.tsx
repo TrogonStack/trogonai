@@ -105,7 +105,7 @@ function ChildRow({
 }
 
 function childrenOf(relationships: board.IssueRelationships): board.HierarchyIssue[] {
-  return relationships.children
+  return relationships.childIssueIds
     .map((id) => relationships.hierarchyIssues[id])
     .filter((item): item is board.HierarchyIssue => Boolean(item));
 }
@@ -166,7 +166,7 @@ const ACTIONS = [
   ['addField', 'Set field'],
   ['addAssignee', 'Add assignee'],
   ['closeIssue', 'Close issue'],
-  ['closeAsDuplicate', 'Mark as duplicate'],
+  ['closeAsDuplicateOfIssueId', 'Mark as duplicate'],
 ] as const;
 type ActionKind = (typeof ACTIONS)[number][0];
 
@@ -174,7 +174,7 @@ const VALUE_LABEL: Record<Exclude<ActionKind, 'addField' | 'closeIssue'>, string
   addLabel: 'Label name',
   setType: 'Issue type',
   addAssignee: 'Principal ID',
-  closeAsDuplicate: 'Canonical issue',
+  closeAsDuplicateOfIssueId: 'Canonical issue',
 };
 
 const FIELD_TYPES = [

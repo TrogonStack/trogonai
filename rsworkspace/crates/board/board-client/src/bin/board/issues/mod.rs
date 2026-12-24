@@ -713,7 +713,7 @@ impl Operation {
                         board_id: b,
                         issue_id: issue,
                         reason: reason.into(),
-                        duplicate_of,
+                        duplicate_of_issue_id: duplicate_of,
                         if_revision,
                         idempotency_key: k,
                         ..Default::default()

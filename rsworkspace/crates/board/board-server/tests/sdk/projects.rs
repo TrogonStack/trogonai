@@ -76,7 +76,7 @@ impl Fixture {
         }
         owner
             .close_issue(from_value(json!({
-                "boardId":fixture.home,"issueId":"2","reason":"ISSUE_CLOSE_REASON_DUPLICATE","duplicateOf":"1"
+                "boardId":fixture.home,"issueId":"2","reason":"ISSUE_CLOSE_REASON_DUPLICATE","duplicateOfIssueId":"1"
             }))?)
             .await?;
         owner

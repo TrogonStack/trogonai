@@ -59,11 +59,13 @@ fn dependency_path(graph: &IssueGraph, from: &str, to: &str) -> Vec<String> {
 
 fn cycle_path(graph: &IssueGraph, event: &RelationshipEvent) -> Vec<String> {
     match event.event.as_ref() {
-        Some(RelationshipEventCase::DependencyAdded(edge)) => dependency_path(graph, &edge.blocker, &edge.blocked),
+        Some(RelationshipEventCase::DependencyAdded(edge)) => {
+            dependency_path(graph, &edge.blocker_issue_id, &edge.blocked_issue_id)
+        }
         Some(RelationshipEventCase::ChildPlaced(edge)) => {
             let mut path = vec![edge.parent_issue_id.clone()];
             let mut cursor = edge.parent_issue_id.as_str();
-            while cursor != edge.child {
+            while cursor != edge.child_issue_id {
                 let Some(next) = graph.parent(cursor) else {
                     return Vec::new();
                 };
@@ -72,7 +74,9 @@ fn cycle_path(graph: &IssueGraph, event: &RelationshipEvent) -> Vec<String> {
             }
             path
         }
-        Some(RelationshipEventCase::RelatedAdded(edge)) if edge.issue == edge.other => vec![edge.issue.clone()],
+        Some(RelationshipEventCase::RelatedAdded(edge)) if edge.issue_id == edge.other_issue_id => {
+            vec![edge.issue_id.clone()]
+        }
         _ => Vec::new(),
     }
 }

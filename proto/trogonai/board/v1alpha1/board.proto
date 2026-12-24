@@ -1514,7 +1514,7 @@ message Issue {
   IssueStatus status = 8;
   IssueState state = 9;
   optional string state_reason = 10;
-  optional string duplicate_of = 11 [(buf.validate.field).string.prefix = "iss_"];
+  optional string duplicate_of_issue_id = 11 [(buf.validate.field).string.prefix = "iss_"];
   repeated string labels = 12;
   repeated string assignees = 13;
   optional string milestone = 14;
@@ -1643,16 +1643,16 @@ message IssueTransfer {
 }
 message QuarantinedIssueTransferEdge {
   string edge_kind = 1;
-  string from_id = 2;
-  string to_id = 3;
+  string from_issue_id = 2;
+  string to_issue_id = 3;
   string reason = 4;
-  repeated string conflicting_path = 5;
+  repeated string conflicting_path_issue_ids = 5;
 }
 message CloseIssueRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
   string issue_id = 2 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   IssueCloseReason reason = 3;
-  optional string duplicate_of = 4 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
+  optional string duplicate_of_issue_id = 4 [(buf.validate.field).string.pattern = "^(iss_|#?[0-9]+$)"];
   optional uint64 if_revision = 5;
   optional string idempotency_key = 6;
   optional string workflow_step_id = 7 [(buf.validate.field).string.prefix = "wfs_"];
@@ -2034,23 +2034,23 @@ message GetIssueRelationshipsRequest {
 }
 message SetParent {
   string parent_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
-  optional string before = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  optional string before_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message ReorderChild {
-  string child = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
-  optional string before = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string child_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  optional string before_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message BlockedBy {
-  string blocker = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string blocker_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message BlocksIssue {
-  string blocked = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string blocked_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message RelatedIssue {
   string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message MarkDuplicate {
-  string canonical = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
+  string canonical_issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?(iss_|#?[0-9]+$)"];
 }
 message ChangeIssueRelationshipsRequest {
   string board_id = 1 [(buf.validate.field).string.prefix = "brd_"];
@@ -2086,13 +2086,13 @@ message IssueRelationships {
   map<string, HierarchyIssue> hierarchy_issues = 10;
   string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
   optional string parent_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string children = 3 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string blocked_by = 4 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string blocks = 5 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
-  optional string duplicate_of = 6 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
-  repeated string duplicates = 7 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string child_issue_ids = 3 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string blocked_by_issue_ids = 4 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string blocks_issue_ids = 5 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string duplicate_of_issue_id = 6 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string duplicate_issue_ids = 7 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
   IssueProgress progress = 8;
-  repeated string related = 9 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
+  repeated string related_issue_ids = 9 [(buf.validate.field).repeated.items.string.pattern = "^(brd_[^/]+/)?iss_"];
 }
 
 message ListIssueViewsRequest {
@@ -2194,7 +2194,7 @@ message IssueRelationshipEvent {
   string issue_id = 1 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
   string related_issue_id = 2 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
   optional string previous_parent_issue_id = 3 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
-  optional string before = 4 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
+  optional string before_issue_id = 4 [(buf.validate.field).string.pattern = "^(brd_[^/]+/)?iss_"];
 }
 
 message EnqueueIssueRequest {
@@ -2567,7 +2567,7 @@ message SuggestionAction {
     string add_assignee = 4;
     // completed or not_planned.
     string close_issue = 5;
-    string close_as_duplicate = 6;
+    string close_as_duplicate_of_issue_id = 6;
   }
 }
 message IssueSuggestion {
@@ -2911,7 +2911,7 @@ message IssueTriageDecision {
   string classification = 2;
   string assignee = 3;
   string reason = 4;
-  string duplicate_of = 5 [
+  string duplicate_of_issue_id = 5 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.prefix = "iss_"
   ];

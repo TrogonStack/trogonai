@@ -70,7 +70,7 @@ impl IssueFeedFacts {
 pub enum FeedPayload {
     Board(#[serde(with = "board_domain::board::legacy_json")] BoardEvent),
     Artifact {
-        issue: String,
+        issue_id: String,
         channel: board_domain::board::ChannelPath,
         number: u64,
         revision: u64,
@@ -83,8 +83,8 @@ pub enum FeedPayload {
     DuplicateRelationship {
         thread: String,
         channel: board_domain::board::ChannelPath,
-        source: String,
-        canonical: String,
+        source_issue_id: String,
+        canonical_issue_id: String,
         kind: String,
     },
     IssueRelationship {
@@ -1126,7 +1126,7 @@ impl Visibility {
                 let kind = event.kind()?.to_owned();
                 actor = Some(event.actor);
                 FeedPayload::Artifact {
-                    issue: event.issue_id,
+                    issue_id: event.issue_id,
                     channel: issue.data.channel.clone(),
                     number,
                     revision,
