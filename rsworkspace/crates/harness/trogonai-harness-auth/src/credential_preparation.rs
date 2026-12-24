@@ -4,8 +4,7 @@ use trogonai_harness_types::{CredentialAccountId, CredentialSource, ProviderId, 
 
 use crate::credential_failure::{CredentialFailure, classify_credential_failure};
 use crate::credential_types::{
-    CredentialError, LoadFailure, Resolution, SelectedCredential, StoredKeyReadStatus, TrogonaiLoginReadStatus,
-    source_refreshable,
+    CredentialError, Resolution, SelectedCredential, StoredKeyReadStatus, TrogonaiLoginReadStatus, source_refreshable,
 };
 use crate::provider_catalog::{self, ProviderEntry};
 use crate::request_path::note_request_path_credential_verified;
@@ -25,19 +24,6 @@ pub enum CredentialPreparationError {
     /// The account or team behind the credential changed underneath the session.
     #[error("the credential account or team changed")]
     AuthorityChanged,
-}
-
-/// Whether selecting a provider route changed the credential in use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProviderCredentialSelection {
-    /// The route already matched the credential in use, or auth is host-managed.
-    Unchanged,
-    /// A stored credential for the route was adopted.
-    Selected,
-    /// Nothing was stored for the route.
-    Missing,
-    /// Reading what was stored failed.
-    Failed(LoadFailure),
 }
 
 /// The source a provider preparation will ask for.

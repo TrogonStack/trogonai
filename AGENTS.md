@@ -43,6 +43,10 @@ doing so. CI sets it in the "Real-bubblewrap tests" job of `ci-sandbox-conforman
 (`ci:full` on a pull request). The shared bench box's builder image has no bubblewrap:
 run these tests there with `--host-native`, not in the builder container.
 
+The `trogon-sandbox-wasmcloud-worker` tests that compose guests in wasmtime load
+`rsworkspace/target/components/sandbox-wasmcloud`, which `mise run sandbox:wasmcloud-runner`
+builds. Run that task before a scoped worker test run, locally and on the shared bench box.
+
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)
 skill and the Measurements section of `experiments/README.md`.

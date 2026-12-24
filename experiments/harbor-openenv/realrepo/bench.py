@@ -26,7 +26,8 @@ Usage (the upstream key comes from ``OPENENV_LLM_API_KEY``)::
     python realrepo/bench.py --suite terminal-bench/terminal-bench@5 --limit 3 ...
 
 ``--only`` and ``--limit`` pick a subset: ``--only`` names tasks, then
-``--limit`` keeps the first N in name order.
+``--limit`` keeps the first N in name order. ``--keep-sessions`` saves the
+native agent's session events under each trial's logs, including on timeout.
 
 The ``oracle`` and ``nop`` harnesses are Harbor's own reference agents. They
 make no model call, so a run of only those needs no endpoint, key or
@@ -268,19 +269,21 @@ def seal_trials(host_ip: str, ignore_cpu_limit: bool) -> None:
     rollout.build_trial_config = sealed
 
 
-def native_limits(timeout: int = AGENT_TIMEOUT) -> None:
+def native_limits(timeout: int = AGENT_TIMEOUT, keep_sessions: bool = False) -> None:
     """Give the native agent the model's limits and the run's own time budget,
-    the same ``--agent-timeout`` Harbor enforces."""
+    the same ``--agent-timeout`` Harbor enforces, and optionally keep its
+    session events under each trial's logs."""
     from openenv.harbor import seams
 
     from trogonai_harbor.seam import build_seam
 
     seam = build_seam()
+    extra = NATIVE_LIMITS | {"max_duration_seconds": timeout}
+    if keep_sessions:
+        extra["keep_sessions"] = True
     seams.SEAMS[NATIVE] = dataclasses.replace(
         seam,
-        kwargs=lambda *a: (
-            seam.kwargs(*a) | NATIVE_LIMITS | {"max_duration_seconds": timeout}
-        ),
+        kwargs=lambda *a: seam.kwargs(*a) | extra,
     )
 
 
@@ -371,12 +374,15 @@ async def main(args: argparse.Namespace) -> None:
     ignore_cpu = args.ignore_cpu_limit
     if ignore_cpu is None:
         ignore_cpu = suite.ref is None
+    keep_sessions = getattr(args, "keep_sessions", False)
     saved = {
         **suite.manifest(),
         "selected": names,
         "agent_timeout_seconds": args.agent_timeout,
         "cpu_limit_enforced": not ignore_cpu,
     }
+    if keep_sessions:
+        saved["keep_sessions"] = True
     write_settings(out / "suite.json", saved)
     needs_model = [h for h in args.harness if h not in MODEL_FREE]
     results = out / "results.jsonl"
@@ -423,7 +429,7 @@ async def main(args: argparse.Namespace) -> None:
         os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
         os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
         seal_trials(args.host_ip, ignore_cpu)
-        native_limits(args.agent_timeout)
+        native_limits(args.agent_timeout, keep_sessions=keep_sessions)
         http_url = f"http://{args.host_ip}:{args.port}"
         https_url = f"https://{args.host_ip}:{args.port + 1}"
 
@@ -508,6 +514,12 @@ if __name__ == "__main__":
         default=None,
         help="do not enforce the task's CPU limit (default: not enforced for "
         "realrepo, enforced for a registry suite)",
+    )
+    parser.add_argument(
+        "--keep-sessions",
+        action="store_true",
+        help="save the native agent's session events under each trial's logs, "
+        "including on timeout (default: only the --json output and outcome)",
     )
     parser.add_argument("--out", required=True)
     args = parser.parse_args()

@@ -65,14 +65,16 @@ async function approve(authorize: URL, person: Person, callback: string): Promis
   return redirect(await fetch(authorize, { redirect: 'manual' }), `${callback}?`);
 }
 
-function signedIn(origin: string, header: string, tag: string, identity: Identity, send: typeof fetch): SignIn {
+const sessionHeader = 'TrogonAI-Session';
+
+function signedIn(origin: string, tag: string, identity: Identity, send: typeof fetch): SignIn {
   const transport = createConnectTransport({
     baseUrl: origin,
     useBinaryFormat: true,
     fetch: send,
     interceptors: [
       (next) => (request) => {
-        request.header.set(header, tag);
+        request.header.set(sessionHeader, tag);
         return next(request);
       },
     ],
@@ -84,21 +86,10 @@ function signedIn(origin: string, header: string, tag: string, identity: Identit
     naming: (named) =>
       send(`${origin}/${board.BoardService.typeName}/ListBoards`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', [header]: named },
+        headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', [sessionHeader]: named },
         body: '{}',
       }),
   };
-}
-
-// Board's own page, where Board itself holds the browser session.
-export async function throughBoard(stack: Stack, person: Person, browser = new Browser(stack.board)): Promise<SignIn> {
-  const authorize = redirect(await browser.fetch(`${stack.board}/auth/login`), `${stack.issuer}/authorize?`);
-  const callback = await approve(authorize, person, `${stack.board}/auth/callback`);
-  redirect(await browser.fetch(callback), '/');
-  const session = await json<Identity & { sessionTag: string }>(await browser.fetch(`${stack.board}/auth/session`));
-  return signedIn(stack.board, 'Board-Session', session.sessionTag, session, (url, init) =>
-    browser.fetch(url as string, init),
-  );
 }
 
 // The Console's direct sign-in: the relay holds the session and gives Board the person's own token.
@@ -115,9 +106,7 @@ export async function throughConsole(
     await browser.fetch(`${stack.console}/board/status`),
   );
   if (status.credentials !== 'session') throw new Error(`unexpected Board credentials ${status.credentials}`);
-  return signedIn(stack.console, 'TrogonAI-Session', status.sessionTag, status.identity, (url, init) =>
-    browser.fetch(url as string, init),
-  );
+  return signedIn(stack.console, status.sessionTag, status.identity, (url, init) => browser.fetch(url as string, init));
 }
 
 // The Console behind an ingress. This plays the ingress: it signs the person in and puts their token on each request.
@@ -156,11 +145,10 @@ export async function throughIngress(stack: Stack, person: Person): Promise<Sign
   const status = await json<{ credentials: string }>(await send(`${stack.proxied}/board/status`));
   if (status.credentials !== 'proxy') throw new Error(`unexpected Board credentials ${status.credentials}`);
   const session = await json<Identity & { sessionTag: string }>(await send(`${stack.proxied}/auth/session`));
-  return signedIn(stack.proxied, 'TrogonAI-Session', session.sessionTag, session, send);
+  return signedIn(stack.proxied, session.sessionTag, session, send);
 }
 
 export const gateways = [
-  { name: "Board's own sign-in", signIn: throughBoard },
   { name: "the Console's direct sign-in", signIn: throughConsole },
   { name: 'the Console behind an ingress', signIn: throughIngress },
 ];

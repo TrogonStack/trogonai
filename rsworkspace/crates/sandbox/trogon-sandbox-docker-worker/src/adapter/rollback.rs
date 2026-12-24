@@ -55,7 +55,7 @@ impl DockerWorkerProvider {
             Ok(slot) => slot,
             Err(error) => return backend(error.to_string()),
         };
-        if let Err(e) = self.restore_snapshot_image(snapshot).await {
+        if let Err(e) = self.restore_snapshot_image(snapshot, None).await {
             return backend(format!(
                 "rollback snapshot is not restorable, sandbox left as it was: {e:#}"
             ));

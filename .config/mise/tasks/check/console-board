@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check Board sign-in through every gateway and the live terminal on disposable real services"
+#MISE description="Check Board through both Console sign-in modes and the live terminal on disposable real services"
 set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"

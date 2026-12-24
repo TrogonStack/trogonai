@@ -1679,7 +1679,6 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "ulid",
- "url",
  "uuid",
 ]
 
@@ -1701,14 +1700,12 @@ dependencies = [
  "buffa",
  "bytes",
  "chrono",
- "clap",
  "connectrpc",
  "futures-util",
  "getrandom 0.4.4",
  "grpc-nats-micro",
  "heck",
  "hex",
- "hmac 0.13.0",
  "http",
  "jsonwebtoken",
  "opentelemetry",
@@ -1718,7 +1715,6 @@ dependencies = [
  "percent-encoding",
  "prost 0.14.6",
  "prost-types 0.14.6",
- "pulldown-cmark",
  "rcgen",
  "reqwest 0.12.28",
  "reqwest 0.13.4",
@@ -1728,7 +1724,6 @@ dependencies = [
  "serde_yaml_ng",
  "sfv",
  "sha2 0.11.3",
- "subtle",
  "tempfile",
  "testcontainers-modules",
  "thiserror 2.0.21",
@@ -1737,7 +1732,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trogon-dashboard-auth",
- "trogon-decider-nats",
  "trogon-nats",
  "trogon-semconv",
  "trogon-std",
@@ -8953,15 +8947,8 @@ checksum = "e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e"
 dependencies = [
  "bitflags 2.13.0",
  "memchr",
- "pulldown-cmark-escape",
  "unicase",
 ]
-
-[[package]]
-name = "pulldown-cmark-escape"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pulldown-cmark-to-cmark"
@@ -12597,7 +12584,6 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
- "toml",
  "url",
 ]
 

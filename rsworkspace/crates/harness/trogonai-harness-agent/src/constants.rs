@@ -11,9 +11,6 @@ pub const AGENT_TRACE_SCOPE: &str = "agent";
 
 pub(crate) const TOPIC: &str = "auth";
 
-/// What provider switching must wait for before it can proceed.
-pub const PROVIDER_BUSY_MESSAGE: &str = "Provider switching is unavailable until active and queued work finishes.";
-
 /// The one call a turn told to look at an image is there to make.
 pub(crate) const VISION_TOOL_NAME: &str = "vision";
 
