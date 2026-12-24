@@ -11,8 +11,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-#[cfg(unix)]
-use std::os::unix::process::CommandExt as _;
 use std::time::{Duration, Instant};
 
 use testcontainers_modules::testcontainers::bollard::{
