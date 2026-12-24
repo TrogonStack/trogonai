@@ -225,6 +225,70 @@ macro_rules! script_sandbox_claims {
 
         #[test]
         $(#[$attr])*
+        fn time_the_core_excuses_is_not_counted_by_the_deadline() {
+            // Once awaited alone, once as calls the core defers.
+            for program in [
+                r#"for (let i = 0; i < 6; i++) await tools.shell({ command: "make" }); return "done";"#,
+                r#"
+                const all = [];
+                for (let i = 0; i < 6; i++) all.push(tools.shell({ command: "make" }));
+                await Promise.all(all);
+                return "done";
+                "#,
+            ] {
+                for (excused, ending) in [(true, None), (false, Some(ScriptStopError::DeadlineExceeded))] {
+                    let limits = limits_with(Duration::from_millis(250), 64 << 20);
+                    let mut open = std::collections::VecDeque::new();
+                    let mut step = block_on(sandbox().start(program, limits, inputs(), CancelToken::new()))
+                        .expect("the program starts");
+                    let ended = loop {
+                        step = match step {
+                            ScriptStep::Paused(pending) => {
+                                let (deferred, next) = block_on(pending.defer()).expect("a tool call can be deferred");
+                                open.push_back(deferred);
+                                next
+                            }
+                            ScriptStep::Waiting(waiting) => {
+                                let waited = Duration::from_millis(100);
+                                std::thread::sleep(waited);
+                                let waiting = if excused { waiting.not_counting(waited * 2) } else { waiting };
+                                let first = open.pop_front().expect("an open call");
+                                block_on(waiting.answer(first, ToolAnswer::Value("null".to_owned())))
+                            }
+                            ended => break ended,
+                        };
+                    };
+                    match ending {
+                        None => assert_eq!(finished(ended), serde_json::json!("done"), "{program}"),
+                        Some(ending) => assert_eq!(stopped(ended), ending, "{program}"),
+                    }
+                }
+            }
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn a_built_in_that_answers_an_object_hands_the_program_one_and_text_stays_text() {
+            let program = r#"
+                const run = await tools.shell({ command: "make test" });
+                const text = await tools.read_file({ path: "a.json" });
+                return [typeof run, run.exitCode === 2, run.output.split("\n").length, run.truncated, typeof text, text];
+            "#;
+            let (step, called) = drive(program, ScriptLimits::default(), CancelToken::new(), |name, _| {
+                ToolAnswer::Value(match name {
+                    "tools.shell" => r#"{"exitCode":2,"output":"one\ntwo","truncated":false}"#.to_owned(),
+                    _ => r#""{\"a\":1}""#.to_owned(),
+                })
+            });
+            assert_eq!(called, ["tools.shell", "tools.read_file"]);
+            assert_eq!(
+                finished(step),
+                serde_json::json!(["object", true, 2, false, "string", "{\"a\":1}"])
+            );
+        }
+
+        #[test]
+        $(#[$attr])*
         fn a_program_that_allocates_too_much_runs_out_of_memory() {
             let limits = limits_with(Duration::from_secs(30), 16 << 20);
             let program = r#"const kept = []; while (true) kept.push("x".repeat(1e6));"#;
