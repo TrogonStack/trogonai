@@ -32,11 +32,11 @@ JetStream configuration for audit subjects. A refused request, the one record an
 investigation cannot do without, is therefore the record most likely to vanish: a
 NATS hiccup, a restart or an unprovisioned stream drops it silently.
 
-**A second ingress builder exists and nothing calls it.**
-`a2a-gateway/src/audit_ingress.rs` defines `A2aIngressAudit` and
-`ingress_audit_subject`, whose subject is
-`{prefix}.a2a.audit.{outcome}.ingress.{skill}` (`:3`, `:238-248`). Only
-`lib.rs:40` mentions the module. [ADR#0055](./0055-nats-subject-design-jsonrpc-bindings.md)
+**A second ingress builder existed and nothing called it.** When this record
+was drafted, `a2a-gateway/src/audit_ingress.rs` defined `A2aIngressAudit` and
+`ingress_audit_subject`, whose subject was
+`{prefix}.a2a.audit.{outcome}.ingress.{skill}`, and only `lib.rs` mentioned the
+module. It has since been deleted (Consequences). [ADR#0055](./0055-nats-subject-design-jsonrpc-bindings.md)
 (draft) already records that this grammar has no version token and grows with the
 skill set, and says to correct it "when the ingress audit path is wired rather
 than ahead of it". This is that decision.
