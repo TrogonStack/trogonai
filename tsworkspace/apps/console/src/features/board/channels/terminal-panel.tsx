@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import { useBoardClient, useBoardSessionTag } from '../context';
+import { boardRestPath, useBoardRest } from '../rest';
 import { useBoardStatus } from '../status';
 import { usePageHidden } from './page-lifecycle';
 import { TerminalSession, terminalBinding } from './terminal';
@@ -20,6 +21,7 @@ export function TerminalPanel({
   createSocket?: () => WebSocket;
 }) {
   const client = useBoardClient();
+  const rest = useBoardRest();
   const sessionTag = useBoardSessionTag();
   // Direct sign-in forwards Board calls but cannot open the terminal socket yet, so the server reports it apart.
   const terminal = useBoardStatus().data?.terminal === true;
@@ -27,10 +29,12 @@ export function TerminalPanel({
     () =>
       new TerminalSession({
         readThread: (threadId, signal) => client.getThread({ boardId, threadId }, { signal }),
+        probeRun: async (threadId, signal) =>
+          (await rest(boardRestPath(boardId, 'threads', threadId, 'live-run'), { signal })).json(),
         sessionTag,
         createSocket,
       }),
-    [boardId, client, sessionTag, createSocket],
+    [boardId, client, rest, sessionTag, createSocket],
   );
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // A page put in the back/forward cache releases its terminal, as the old Board page did.
@@ -59,7 +63,7 @@ export function TerminalPanel({
     <section aria-label="Sandbox terminal" className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
         {state.phase === 'idle' || state.phase === 'exited' ? (
-          state.phase === 'idle' ? (
+          state.phase === 'idle' && state.worker === 'alive' ? (
             <>
               <Button size="sm" variant="outline" onClick={() => void session.attach(true)}>
                 View terminal

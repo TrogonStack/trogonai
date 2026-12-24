@@ -6,17 +6,21 @@
 use super::*;
 use crate::console::proxy_router;
 use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
+use axum::{Json, routing::put};
 use board_issuer::{BoardIssuer, Registration};
 use std::{
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Command as StdCommand, ExitStatus},
+    sync::Mutex,
 };
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 use trogon_nats::test_support::{JetStreamTestServer, process_lifeline};
 use trogon_std::DockerContainer;
 
 const BOARD_AUDIENCE: &str = "board";
+/// Where Board asks the worker that runs a task whether it is alive.
+const LIVE_RUN_PROBES: &str = "trogonai.board.live_run.v1.probe.>";
 const SPICEDB_IMAGE: &str = "authzed/spicedb:v1.53.0";
 
 /// Administers the tenant, and so creates the board the suite uses.
@@ -234,6 +238,41 @@ impl Sandbox {
     }
 }
 
+/// Stands in for the worker process of a task: it answers Board's live-run probes with the run last `PUT` to the
+/// returned address, and leaves them unanswered, as a dead worker does, while that run is `null`.
+async fn worker(nats: &TlsTestServer) -> String {
+    let client = async_nats::ConnectOptions::new()
+        .require_tls(true)
+        .add_root_certificates(nats.ca())
+        .add_client_certificate(nats.client_cert(), nats.client_key())
+        .connect(nats.address())
+        .await
+        .unwrap();
+    let mut probes = client.subscribe(LIVE_RUN_PROBES).await.unwrap();
+    client.flush().await.unwrap();
+    let held = Arc::new(Mutex::new(Value::Null));
+    let answering = held.clone();
+    tokio::spawn(async move {
+        while let Some(probe) = probes.next().await {
+            let mut reply = answering.lock().unwrap().clone();
+            if reply.is_null() {
+                continue;
+            }
+            let request: Value = serde_json::from_slice(&probe.payload).unwrap();
+            for field in ["nonce", "board", "task"] {
+                reply[field] = request[field].clone();
+            }
+            let reply = serde_json::to_vec(&reply).unwrap();
+            client.publish(probe.reply.unwrap(), reply.into()).await.unwrap();
+        }
+    });
+    let hold = put(async move |Json(run): Json<Value>| *held.lock().unwrap() = run);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/run", hold)).await });
+    format!("http://{address}/run")
+}
+
 struct Certificate {
     cert: PathBuf,
     key: PathBuf,
@@ -425,6 +464,7 @@ async fn acceptance() {
         "ingress": { "client": CLIENT, "callback": ingress_callback },
         "people": { "owner": person(OWNER), "member": person(MEMBER), "visitor": person(VISITOR) },
         "sandbox": { "gateway": sandbox.gateway, "key": sandbox_key.trim(), "agent": sandbox.agent },
+        "worker": worker(&nats).await,
     });
     let outcome = suite(&stack, &tls.cert).await;
 

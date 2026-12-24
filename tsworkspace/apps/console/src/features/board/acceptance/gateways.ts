@@ -5,6 +5,7 @@ import { createConnectTransport } from '@connectrpc/connect-web';
 import { board } from '@trogonai/proto';
 
 import type { BoardClient } from '../client';
+import { boardRestPath } from '../rest';
 import type { Person, Stack } from './stack';
 
 // One browser profile: the cookies it holds for one origin.
@@ -44,6 +45,8 @@ export interface SignIn {
   board: BoardClient;
   // The same unary read the page makes, naming `tag` as the session it shows.
   naming: (tag: string) => Promise<Response>;
+  // What Board answers now when the page asks whether the worker of a thread's task is alive.
+  liveRun: (boardId: string, threadId: string, signal?: AbortSignal) => Promise<unknown>;
 }
 
 function redirect(response: Response, expected: string): URL {
@@ -89,6 +92,14 @@ function signedIn(origin: string, tag: string, identity: Identity, send: typeof 
         headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', [sessionHeader]: named },
         body: '{}',
       }),
+    liveRun: async (boardId, threadId, signal) =>
+      json(
+        await send(`${origin}${boardRestPath(boardId, 'threads', threadId, 'live-run')}`, {
+          method: 'POST',
+          headers: { [sessionHeader]: tag },
+          signal,
+        }),
+      ),
   };
 }
 

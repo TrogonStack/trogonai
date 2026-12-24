@@ -545,6 +545,7 @@ describe('Board calls from a tab whose session was replaced', () => {
     ['an attachment upload', `${rest}/attachments`],
     ['an attachment download', `${rest}/attachments/att-1`],
     ['the external delivery records', `${rest}/threads/t-1/external`],
+    ['the live run check', `${rest}/threads/t-1/live-run`],
   ] as const;
 
   it.each(routes)('refuses %s with a stale tag behind a trusted proxy, before Board', async (_name, path) => {
@@ -779,7 +780,7 @@ describe('local Compose Console', () => {
   });
 });
 
-describe('Board channel attachment and external delivery routes', () => {
+describe('Board channel attachment, external delivery and live run routes', () => {
   const files = '/board/v1alpha1/boards/brd-1/attachments';
   const sameOrigin = { origin, authorization: jwt };
 
@@ -897,6 +898,31 @@ describe('Board channel attachment and external delivery routes', () => {
     expect(calls[1].url).toBe('/v1alpha1/boards/brd-1/threads/slack%3AC1/external');
   });
 
+  it('asks Board to check the worker of a thread through a Board GET', async () => {
+    const answer = '{"verified":false,"reason":"unavailable"}';
+    const { calls, upstream } = await boardUpstreamServer(() => ({
+      status: 200,
+      body: answer,
+      headers: { 'Cache-Control': 'private, no-store', 'Set-Cookie': 'a=b' },
+    }));
+    const call = await consoleFor('trusted-proxy', upstream);
+    const path = '/board/v1alpha1/boards/brd-1/threads/t-1/live-run';
+    const result = await call('POST', path, { ...sameOrigin, 'trogonai-session': 'tag_1' });
+    expect(result.status).toBe(200);
+    expect(result.text).toBe(answer);
+    expect(result.headers['cache-control']).toBe('private, no-store');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('GET');
+    expect(calls[0].url).toBe('/v1alpha1/boards/brd-1/threads/t-1/live-run');
+    expect(calls[0].headers.authorization).toBe(jwt);
+    expect(calls[0].headers['board-session']).toBe('tag_1');
+    expect((await call('GET', path, { authorization: jwt })).status).toBe(405);
+    expect((await call('POST', path, { origin })).status).toBe(401);
+    expect((await call('POST', path, { origin: 'https://evil.example', authorization: jwt })).status).toBe(403);
+    expect(calls).toHaveLength(1);
+  });
+
   it('attaches the signed-in persons token in direct sign-in mode', async () => {
     const { calls, upstream } = await boardUpstreamServer(() => ({ status: 200, body: 'bytes' }));
     const relay = credentialRelay(() => ({ status: 200, body: JSON.stringify({ token: idToken }) }));
@@ -963,6 +989,7 @@ describe('Board channel attachment and external delivery routes', () => {
       '/board/v1alpha1/boards/brd-1/attachments/att-1?x=1',
       '/board/v1alpha1/boards/brd-1/threads/t-1',
       '/board/v1alpha1/boards/brd-1/threads/t-1/messages',
+      '/board/v1alpha1/boards/brd-1/threads/t-1/live-run/extra',
       '/board/v1alpha1/boards/brd-1/issues/i-1/attachments/1/download',
       '/board/v1alpha1/boards//attachments',
       '/board/v1alpha1/boards/brd-1/attachments/a%2Fb',

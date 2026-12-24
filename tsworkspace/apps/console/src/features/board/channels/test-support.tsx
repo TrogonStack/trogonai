@@ -80,6 +80,14 @@ export function fakeRest(handler?: (path: string, init?: Parameters<BoardRest>[1
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+// Board's answer when one live worker process holds the run `held` records.
+export const verifiedRun = (held: { epoch: string; session: string; terminal: string }, instance = 'worker-1') => ({
+  verified: true,
+  ...held,
+  instance,
+  checkedAtMs: '1',
+});
+
 export function Providers({
   client,
   rest = fakeRest(),

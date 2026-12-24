@@ -177,8 +177,9 @@ export type BoardStatus = {
 export type SessionCheck = 'current' | 'changed' | 'signed-out';
 
 // The Board REST routes the channel inspector uses besides the RPC service: channel attachment upload and
-// download, and the Slack external delivery records of a thread. The page always POSTs, so the Console origin
-// check covers reads too, and the Console server calls the Board route with its own method.
+// download, the Slack external delivery records of a thread, and the check that the worker of its task is alive.
+// The page always POSTs, so the Console origin check covers reads too, and the Console server calls the Board route
+// with its own method.
 export const boardRestPrefix = '/board/v1alpha1/boards/';
 // Matches ATTACHMENT_LIMIT in board-runtime, so an oversized upload never leaves the Console server.
 export const boardAttachmentLimit = 4 * 1024 * 1024;
@@ -247,10 +248,10 @@ export function boardRestRoute(target: string): BoardRoute | undefined {
   if (kind === 'attachments' && parts.length === 3) {
     return { method: 'GET', path: `${base}/attachments/${id}`, headers: [], replies: fileReplies };
   }
-  if (kind === 'threads' && parts.length === 4 && tail === 'external') {
+  if (kind === 'threads' && parts.length === 4 && (tail === 'external' || tail === 'live-run')) {
     return {
       method: 'GET',
-      path: `${base}/threads/${id}/external`,
+      path: `${base}/threads/${id}/${tail}`,
       headers: [],
       replies: ['content-type', 'cache-control'],
     };

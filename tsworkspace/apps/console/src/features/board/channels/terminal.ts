@@ -1,9 +1,12 @@
 import type { board } from '@trogonai/proto';
+import { z } from 'zod';
 
 import { sandboxTerminalRef } from './model';
 
 const maxLog = 65536;
 const timeoutMs = 15_000;
+const recheckMs = 15_000;
+const hint = 'Viewing does not take input control. Detach to change modes.';
 
 export interface TerminalBinding {
   boardId: string;
@@ -48,6 +51,25 @@ export function terminalBinding(
 export const sameBinding = (a: TerminalBinding | undefined, b: TerminalBinding | undefined) =>
   JSON.stringify(a) === JSON.stringify(b);
 
+const verifiedRun = z.object({
+  verified: z.literal(true),
+  epoch: z.string(),
+  session: z.string(),
+  terminal: z.string(),
+  instance: z.string().min(1),
+});
+
+// The live run a thread records only shows what a worker last wrote, and a worker that crashed leaves it behind. Names
+// the worker process that answered Board's probe just now, or nothing unless it holds exactly the bound run.
+function confirmingInstance(answer: unknown, binding: TerminalBinding): string | undefined {
+  const { data: run } = verifiedRun.safeParse(answer);
+  const holds =
+    run?.epoch === binding.epoch &&
+    run.session === binding.session &&
+    run.terminal === `sandbox-terminal:${binding.leaseId}:${binding.terminalId}`;
+  return holds ? run.instance : undefined;
+}
+
 // The Console server forwards the upgrade and holds the sandbox credential; the page opens a same-origin socket. A
 // WebSocket carries no custom header, so the session this tab shows goes in the query, where the Console server checks it.
 export function terminalSocketUrl(sessionTag?: string, location: Pick<Location, 'origin'> = window.location): string {
@@ -64,6 +86,8 @@ export type TerminalPhase = 'idle' | 'connecting' | 'viewing' | 'writing' | 'exi
 
 export interface TerminalState {
   phase: TerminalPhase;
+  // Whether Board last found the worker process alive. The terminal is offered only while it is.
+  worker: 'checking' | 'alive' | 'unavailable';
   status: string;
   log: string;
   gap: boolean;
@@ -74,21 +98,26 @@ interface Link {
   readOnly: boolean;
   socket?: WebSocket;
   attached: boolean;
+  // The worker process that confirmed the run this link attached to.
+  instance?: string;
   timer?: ReturnType<typeof setTimeout>;
   abort: AbortController;
 }
 
 export interface TerminalDeps {
   readThread: (threadId: string, signal: AbortSignal) => Promise<board.Thread>;
+  // Asks Board to probe the worker that runs the thread's task now.
+  probeRun: (threadId: string, signal: AbortSignal) => Promise<unknown>;
   sessionTag?: string;
   createSocket?: () => WebSocket;
 }
 
-const idle = (status: string, previous?: TerminalState): TerminalState => ({
+const idle = (status: string): TerminalState => ({
   phase: 'idle',
+  worker: 'checking',
   status,
-  log: previous?.log ?? '',
-  gap: previous?.gap ?? false,
+  log: '',
+  gap: false,
   sending: false,
 });
 
@@ -99,6 +128,8 @@ export class TerminalSession {
   private link: Link | undefined;
   private lastSeq: number | undefined;
   private decoder = new TextDecoder();
+  private checking: AbortController | undefined;
+  private recheck: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: TerminalDeps) {}
 
@@ -116,12 +147,60 @@ export class TerminalSession {
 
   update(next: TerminalBinding | undefined) {
     if (sameBinding(next, this.binding)) return;
-    this.stop('Viewing does not take input control. Detach to change modes.');
+    this.stop('');
+    clearTimeout(this.recheck);
+    this.checking?.abort();
+    this.checking = undefined;
     this.binding = next;
+    this.clearScreen();
+    this.set(idle(next ? "Checking whether the task's agent process answers…" : ''));
+    if (next) void this.check(next);
+  }
+
+  private clearScreen() {
     this.lastSeq = undefined;
     this.decoder = new TextDecoder();
-    this.state = { ...idle(next ? 'Viewing does not take input control. Detach to change modes.' : ''), log: '' };
-    for (const listener of this.listeners) listener();
+    this.set({ log: '', gap: false });
+  }
+
+  private async probe(binding: TerminalBinding, signal: AbortSignal): Promise<string | undefined> {
+    try {
+      return confirmingInstance(await this.deps.probeRun(binding.threadId, signal), binding);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async check(binding: TerminalBinding) {
+    const checking = (this.checking = new AbortController());
+    const timer = setTimeout(() => checking.abort(), timeoutMs);
+    const instance = await this.probe(binding, checking.signal);
+    clearTimeout(timer);
+    if (this.checking !== checking) return;
+    this.settle(instance);
+    this.recheck = setTimeout(() => void this.check(binding), recheckMs);
+  }
+
+  // Takes in what a probe found. False means the link, if there was one, is over: its worker process is gone, or
+  // another one took its place, and an attachment belongs to the process that confirmed it.
+  private settle(instance: string | undefined): boolean {
+    if (!instance) {
+      if (this.state.phase !== 'exited') {
+        this.stop("The task's agent process does not answer. The terminal is unavailable.");
+      }
+      this.clearScreen();
+      this.set({ worker: 'unavailable' });
+      return false;
+    }
+    if (this.link?.instance && this.link.instance !== instance) {
+      this.stop("The task's agent process changed. Attach again to continue.");
+      this.clearScreen();
+      return false;
+    }
+    if (this.state.worker !== 'alive') {
+      this.set({ worker: 'alive', status: this.state.phase === 'idle' ? hint : this.state.status });
+    }
+    return true;
   }
 
   get bound() {
@@ -155,7 +234,7 @@ export class TerminalSession {
   }
 
   dispose() {
-    this.stop('');
+    this.update(undefined);
     this.listeners.clear();
   }
 
@@ -221,7 +300,8 @@ export class TerminalSession {
     this.set({ sending: false });
   }
 
-  // The thread is read again before attaching and before every line, so a lease that moved on is never driven.
+  // The thread is read and its worker probed again before attaching and before every line, so a lease that moved on or
+  // lost its worker is never driven.
   private async verify(link: Link): Promise<boolean> {
     const binding = this.binding;
     if (!binding) return false;
@@ -231,6 +311,9 @@ export class TerminalSession {
       this.update(undefined);
       return false;
     }
+    const instance = await this.probe(binding, link.abort.signal);
+    if (this.link !== link || !this.settle(instance)) return false;
+    link.instance = instance;
     return true;
   }
 
