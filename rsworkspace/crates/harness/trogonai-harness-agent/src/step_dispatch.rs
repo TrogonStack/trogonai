@@ -873,14 +873,15 @@ async fn dispatch_one_call(
         trace_context: seams.trace_context,
     };
     if execution.cancelled || cancel.is_cancelled() {
-        // The call was dispatched, so it may already have taken effect.
-        settle_stopped_call(
-            seams.recording.rows,
-            state.statuses,
-            start,
-            call,
-            &DeniedStatusLabel::Unknown,
-        )?;
+        // The call was dispatched, so it may already have taken effect. A script
+        // that changed something answers with what it did, so nothing about
+        // whether it ran is left to guess.
+        let label = if execution.script_changes.is_empty() {
+            DeniedStatusLabel::Unknown
+        } else {
+            DeniedStatusLabel::Failed
+        };
+        settle_stopped_call(seams.recording.rows, state.statuses, start, call, &label)?;
         if execution.script_changes.is_empty() {
             return Ok(SerialCall::Stopped);
         }

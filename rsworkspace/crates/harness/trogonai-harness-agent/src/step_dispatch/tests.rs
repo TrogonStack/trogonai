@@ -1579,8 +1579,9 @@ fn what_a_program_changed_is_published_and_kept_whether_or_not_the_turn_is_stopp
                 if tool_call_id.as_str() == "script" && content.contains("- edited b.rs"))
         });
         assert!(kept, "stopped: {stopped}: {messages:?}");
+        // It ran and says what it did, so its row does not say it may have run.
         let ending = if stopped {
-            ToolOutcomeKind::Unknown
+            ToolOutcomeKind::Failed
         } else {
             ToolOutcomeKind::Completed
         };
