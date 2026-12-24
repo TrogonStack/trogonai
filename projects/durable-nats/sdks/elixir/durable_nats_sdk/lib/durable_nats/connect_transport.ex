@@ -161,7 +161,12 @@ defmodule DurableNats.ConnectTransport do
   end
 
   defp do_build("promise.get", data, body) do
-    Map.put(body, "id", data["id"])
+    body = Map.put(body, "id", data["id"])
+
+    case data["journalLimit"] do
+      nil -> body
+      limit -> Map.put(body, "journalLimit", limit)
+    end
   end
 
   defp do_build("promise.search", data, body) do
@@ -517,9 +522,28 @@ defmodule DurableNats.ConnectTransport do
 
   defp task_error_data(_kind, _status, message), do: message
 
+  defp build_response_data("promise.get", _corr_id, body, _req) do
+    data =
+      case body["promise"] do
+        nil -> %{}
+        p -> %{promise: Wire.normalize_promise(p)}
+      end
+
+    # Malformed values stay as they are, or become nil, for the journal reader.
+    case Map.take(body, ["journalTail", "journal_tail"]) |> Map.values() do
+      [] ->
+        data
+
+      [tail | _] when is_list(tail) ->
+        Map.put(data, :journal_tail, Enum.map(tail, &Wire.normalize_promise/1))
+
+      [tail | _] ->
+        Map.put(data, :journal_tail, tail)
+    end
+  end
+
   defp build_response_data(kind, _corr_id, body, _req)
        when kind in [
-              "promise.get",
               "promise.create",
               "promise.settle",
               "promise.register_callback",

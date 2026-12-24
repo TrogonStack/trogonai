@@ -223,6 +223,8 @@ def _build_http_body(kind: str, data: dict[str, Any], origin: str) -> dict[str, 
 
     if kind == "promise.get":
         body["id"] = data["id"]
+        if data.get("journalLimit"):
+            body["journalLimit"] = data["journalLimit"]
 
     elif kind == "promise.search":
         for key in ("state", "tags", "limit", "cursor", "inventoryToken"):
@@ -578,6 +580,15 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
             data = {"promise": _promise(promise_raw)}
         else:
             data = {}
+        if kind == "promise.get":
+            for key in ("journalTail", "journal_tail"):
+                if key in http_body:
+                    tail = http_body[key]
+                    # Malformed values stay as they are for the journal reader.
+                    data["journalTail"] = (
+                        [_promise(p) for p in tail] if isinstance(tail, list) else tail
+                    )
+                    break
 
     elif kind == "promise.search":
         data = {"promises": [_promise(p) for p in http_body.get("promises") or []]}

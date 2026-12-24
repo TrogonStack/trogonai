@@ -5,8 +5,10 @@ defmodule DurableNats.Journal do
 
   @type t :: %{String.t() => Wire.durable_promise()}
 
+  @page_limit 32
+
   @spec load(Client.t(), String.t()) :: {:ok, [Wire.durable_promise()]} | {:error, term()}
-  def load(%Client{} = client, parent_id), do: probe(client, parent_id, 0, [])
+  def load(%Client{} = client, parent_id), do: probe(client, parent_id, 0, @page_limit, [])
 
   @spec probe_markers(Client.t(), String.t()) ::
           {:ok, non_neg_integer(), Wire.durable_promise() | nil} | {:error, term()}
@@ -60,13 +62,39 @@ defmodule DurableNats.Journal do
     if Map.has_key?(journal, "#{parent_id}/#{n}"), do: count(journal, parent_id, n + 1), else: n
   end
 
-  defp probe(client, parent_id, n, acc) do
-    case Client.get_promise(client, "#{parent_id}/#{n}") do
-      {:ok, p} -> probe(client, parent_id, n + 1, [p | acc])
-      {:error, {404, _, _}} -> {:ok, Enum.reverse(acc)}
-      {:error, reason} -> {:error, reason}
+  # Only a 404 ends the journal: byte limits and older engines can return short
+  # pages before the end.
+  defp probe(client, parent_id, n, limit, acc) do
+    case Client.get_journal_page(client, "#{parent_id}/#{n}", limit) do
+      {:ok, page} ->
+        case append(page, parent_id, n, acc) do
+          {:ok, next, acc} -> probe(client, parent_id, next, limit, acc)
+          error -> error
+        end
+
+      {:error, {404, _, _}} ->
+        {:ok, Enum.reverse(acc)}
+
+      # Older Connect servers may reject the unknown request field.
+      {:error, {400, _, _}} when limit != nil ->
+        probe(client, parent_id, n, nil, acc)
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
+
+  defp append([], _parent_id, n, acc), do: {:ok, n, acc}
+
+  defp append([%{id: id, state: state} = promise | rest], parent_id, n, acc)
+       when is_binary(state) and state != "" do
+    if id == "#{parent_id}/#{n}",
+      do: append(rest, parent_id, n + 1, [promise | acc]),
+      else: {:error, {:malformed_reply, :nonconsecutive_journal}}
+  end
+
+  defp append(_page, _parent_id, _n, _acc),
+    do: {:error, {:malformed_reply, :invalid_journal_entry}}
 
   defp probe_markers(client, prefix, n, last) do
     case Client.get_promise(client, "#{prefix}/#{n}") do
