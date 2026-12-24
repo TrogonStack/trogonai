@@ -14,11 +14,15 @@
  *  7. Clear heartbeat in finally.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { performance } from "node:perf_hooks";
 import type { Network, NetworkStatus } from "./network.js";
 import {
   LocalNetwork,
   NatsNetwork,
+  forOrigin,
+  workflowGroup,
+  workflowOrigin,
   versionedQueueGroup,
   versionedWorkerSubject,
   workerSubject,
@@ -263,6 +267,10 @@ export interface WorkerOptions {
   payloadProtection?: PayloadProtection | PayloadProtectionOptions;
   /** Origin forwarded in requests. Defaults to group. */
   origin?: string;
+  /** Route each root and its dot-delimited descendants like Client.forWorkflow. */
+  workflowOrigins?: boolean;
+  /** Share unversioned deliveries across replicas serving the same functions. */
+  unversionedQueue?: boolean;
   /** Maximum number of handlers running at once. Defaults to unlimited. */
   maxConcurrency?: number;
   /** Capabilities that must be reported by the responding engine. */
@@ -294,6 +302,7 @@ export interface WorkerStartOptions {
 
 export type LocalWorkerOptions = Pick<
   WorkerOptions,
+  | "unversionedQueue"
   | "ttl"
   | "codec"
   | "payloadProtection"
@@ -339,6 +348,8 @@ interface ResolvedWorkerOptions {
   ttl: number;
   codec: Codec;
   origin: string;
+  workflowOrigins?: boolean;
+  unversionedQueue: boolean;
   maxConcurrency: number;
   requiredCapabilities: ReadonlySet<string>;
   optionalCapabilities: ReadonlySet<string>;
@@ -426,6 +437,9 @@ export class Worker {
   private readonly providedNetwork: Network | undefined;
   private readonly natsUrl: string;
   private readonly origin: string;
+  private readonly deliveryGroup: string;
+  private readonly deliveryNetwork?: AsyncLocalStorage<Network>;
+  private readonly unversionedQueue: boolean;
   private readonly group: string;
   private readonly pid: string;
   private readonly ttl: number;
@@ -527,6 +541,12 @@ export class Worker {
   ) {
     this.natsUrl = natsUrl;
     this.origin = origin;
+    this.unversionedQueue = opts.unversionedQueue;
+    this.deliveryGroup = opts.workflowOrigins ? workflowGroup(origin, opts.group) : opts.group;
+    if (opts.workflowOrigins) {
+      if (opts.codec.protected) throw new TypeError("Workflow origins do not support protected codecs");
+      this.deliveryNetwork = new AsyncLocalStorage<Network>();
+    }
     if (opts.codec.protected === true && network !== undefined) {
       const exposed = exposedOrigin(network);
       if (exposed !== undefined && exposed !== origin) {
@@ -555,6 +575,11 @@ export class Worker {
       : new WorkerOperationalEventDispatcher(opts.operationalEvents);
   }
 
+  /** NATS subject for workers using workflowOrigins in the given namespace. */
+  static workflowSubject(namespace: string, group: string): string {
+    return workerSubject(workflowGroup(namespace, group));
+  }
+
   static async connect(opts: WorkerOptions): Promise<Worker> {
     const origin = opts.origin ?? opts.group;
     const protection = protectionFor(opts.payloadProtection);
@@ -565,6 +590,8 @@ export class Worker {
       ttl: opts.ttl ?? DEFAULT_TASK_TTL_MS,
       codec: codecFor(origin, opts.codec ?? defaultCodec, protection),
       origin,
+      workflowOrigins: opts.workflowOrigins ?? false,
+      unversionedQueue: opts.unversionedQueue ?? false,
       maxConcurrency: normalizeMaxConcurrency(opts.maxConcurrency),
       requiredCapabilities: normalizeCapabilities(opts.requiredCapabilities, "requiredCapabilities"),
       optionalCapabilities: normalizeCapabilities(opts.optionalCapabilities, "optionalCapabilities"),
@@ -594,6 +621,7 @@ export class Worker {
       ttl: opts.ttl ?? DEFAULT_TASK_TTL_MS,
       codec: codecFor(group, opts.codec ?? defaultCodec, protection),
       origin: group,
+      unversionedQueue: opts.unversionedQueue ?? false,
       maxConcurrency: normalizeMaxConcurrency(opts.maxConcurrency),
       requiredCapabilities: normalizeCapabilities(opts.requiredCapabilities, "requiredCapabilities"),
       optionalCapabilities: normalizeCapabilities(opts.optionalCapabilities, "optionalCapabilities"),
@@ -840,10 +868,13 @@ export class Worker {
       subject: string;
       queueGroup?: string;
     }> = [];
-    if (hasLegacy) subscriptions.push({ subject: workerSubject(this.group) });
+    if (hasLegacy) {
+      const subject = workerSubject(this.deliveryGroup);
+      subscriptions.push(this.unversionedQueue ? { subject, queueGroup: subject } : { subject });
+    }
     for (const registered of versioned) {
       subscriptions.push({
-        subject: versionedWorkerSubject(this.group, registered.version),
+        subject: versionedWorkerSubject(this.deliveryGroup, registered.version),
         queueGroup: versionedQueueGroup(registered.name, registered.version),
       });
     }
@@ -922,7 +953,7 @@ export class Worker {
 
   private announce(network: Network): void {
     const data = {
-      group: this.group,
+      group: this.deliveryGroup,
       ...(this.declaration.length > 0 ? { declaration: this.declaration } : {}),
     };
     void network.send({
@@ -1490,7 +1521,7 @@ export class Worker {
     if (!this.network) {
       throw new Error("Worker not started");
     }
-    return this.requestNetworkFor(this.network);
+    return this.deliveryNetwork?.getStore() ?? this.requestNetworkFor(this.network);
   }
 
   private stopHeartbeat(taskId: string, version?: number): void {
@@ -1690,6 +1721,7 @@ export class Worker {
     }
 
     const { id, version } = msg.data.task;
+    if (typeof id !== "string") return;
 
     const key = deliveryKey(id, version);
     if (this.heldDeliveries.has(key)) {
@@ -1703,7 +1735,16 @@ export class Worker {
       return;
     }
     try {
-      await this.handleDelivery(id, version);
+      if (this.deliveryNetwork) {
+        // Execute envelopes carry only the task ID. All descendants share
+        // their root prefix and must use its origin even across heartbeats.
+        const root = id.split(".", 1)[0];
+        if (!root || root.includes("\0")) return;
+        const network = forOrigin(this.net, workflowOrigin(this.origin, root), this.origin);
+        await this.deliveryNetwork.run(network, () => this.handleDelivery(id, version));
+      } else {
+        await this.handleDelivery(id, version);
+      }
     } finally {
       releaseAdmission();
       this.heldDeliveries.delete(key);

@@ -1,5 +1,6 @@
 import {
   newCorrId,
+  requestOrigin,
   NatsNetwork,
   type NatsNetworkResourceCounts,
 } from "./network.js";
@@ -1228,6 +1229,7 @@ export class ConnectNetwork implements Network {
   ): Promise<ResponseEnvelope<R>> {
     if (options.signal?.aborted) throw abortReason(options.signal);
 
+    const origin = requestOrigin(options, this.origin);
     const corrId = newCorrId();
     const stamped: RequestEnvelope<D> = {
       ...env,
@@ -1235,7 +1237,7 @@ export class ConnectNetwork implements Network {
         ...env.head,
         corrId,
         version: VERSION,
-        "workflow:origin": this.origin,
+        "workflow:origin": origin,
       },
     };
 
@@ -1252,7 +1254,7 @@ export class ConnectNetwork implements Network {
 
     const endpoint = kindToEndpoint(stamped.kind);
     const url = `${this.httpUrl}/durable_nats.v1.${endpoint}`;
-    const httpBody = buildHttpBody(this.origin, stamped.kind, stamped.data);
+    const httpBody = buildHttpBody(origin, stamped.kind, stamped.data);
     const bodyText = JSON.stringify(httpBody);
     const bodyBytes = te.encode(bodyText).length;
     if (bodyBytes > this.httpBodyLimitBytes) {
