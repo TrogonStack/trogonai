@@ -69,12 +69,13 @@ the binding and credential ids when a credential was injected; that no event
 carries a header value, a body or a credential; that the proxy refuses new
 connections with `AUDIT_UNAVAILABLE` when it cannot emit an event; and that a
 deny stands when its event cannot be published. It defers "the audit envelope and
-its stream" to a later ADR. ADR 0084 (enforcement posture, proposed) makes every
-enforcing point refuse to start unenforced and records `would_deny` for DryRun,
-but says nothing about a point that is enforcing and cannot record what it
-enforced. [ADR#0023](./0023-secret-management-and-key-custody-direction.md) makes
-"correct behavior when audit sinks fail" a gate of adopting the secrets service
-and decides nothing about it.
+its stream" to a later ADR. [ADR#0084](./0084-policy-enforcement-posture.md)
+(draft) makes every enforcing point refuse to start unenforced and records
+`would_deny` for DryRun, but says nothing about a point that is enforcing and
+cannot record what it enforced.
+[ADR#0023](./0023-secret-management-and-key-custody-direction.md) makes "correct
+behavior when audit sinks fail" a gate of adopting the secrets service and
+decides nothing about it.
 
 **What this decision does not have a basis for.** There is no content-inspection
 stage in the repository: Tier-3 redaction rewrites responses and no code or ADR
@@ -89,8 +90,8 @@ not invent them.
 A **record** is one `AuditRecord`. A **writer** is one process instance that
 publishes records. A **point** is a process that enforces or releases something,
 such as a policy enforcement point or the secrets service, and a **layer** is
-one of its policy layers. ADR 0084 and ADR 0085 are proposed and not yet
-merged, so they are cited by number only and their terms are used by name.
+one of its policy layers. ADR 0085 is proposed and not yet merged, so it is
+cited by number only and its terms are used by name.
 
 ### 1. One envelope, `trogonai.platform.audit.v1.AuditRecord`, with typed detail
 
@@ -104,37 +105,51 @@ In prose, because field numbers and validation belong to the proto review:
 | `record_id` | A UUIDv7, also the decision identifier ADR 0085 names and the `Nats-Msg-Id` of Decision 3. The workspace already enables `v7`. |
 | `class` | `MUST` or `BEST_EFFORT`, set by the table in Decision 3, never chosen by a caller. |
 | `occurred_at`, `recorded_at` | When the writer observed the event, and when it handed the record to the sink. Their names follow [ADR#0069](./0069-event-envelope-records-issuer-and-times.md) if it lands first. |
-| `tenant`, `project` | Required, as payload fields and not as a subject token for the tenant (Decision 2). The project is the anchor of [ADR#0046](./0046-project-anchored-resource-hierarchy.md). A writer is configured with the one tenant and project it serves, and its own `start` and `chain_reset` records carry those with an `unattributed` actor. A writer that serves several tenants needs a verified source for them and is not designed here. |
+| `tenant`, `project` | Required, as payload fields and not as a subject token for the tenant (Decision 2). The project is the anchor of [ADR#0046](./0046-project-anchored-resource-hierarchy.md). A writer is configured with the one tenant and project it serves, and its own `start`, `chain_reset` and `readiness_probe` records carry those with an `unattributed` actor. A writer that serves several tenants needs a verified source for them and is not designed here. |
 | `actor` | `AuditActor`, below. |
 | `act_chain` | The delegation chain behind the actor, bounded at 16 entries, which is `MAX_CHAIN_DEPTH` in `trogon-aauth-verify`. `flatten_act_chain` already produces it and no consumer writes it. |
 | `trace_id`, `request_id` | The W3C trace id, for correlation with traces, and the id the surface uses for the request. |
 | `attribution` | Present on decisions and credential records: the decision (allow or deny), the `EnforcementMode` (`ENFORCE` or `DRY_RUN`, the values of ADR 0084), `would_deny`, a closed `reason_code` owned by the surface, the rule ids that fired, the `PolicyRuleRef` list, and the policy source and projection revision. |
 | `integrity` | Writer id, per-writer sequence, previous hash and record hash, filled by the sink (Decision 6). |
-| `detail` | A `oneof` of `GatewayDecision`, `CredentialUse` and `Change`. |
+| `detail` | A `oneof` of `GatewayDecision`, `CredentialUse`, `Change`, `WriterLifecycle` and `CredentialActivation`. |
 
-**The actor block is the ADR 0078 shape, extended once.** The new package defines
-its own `AuditActor` with the four arms of ADR 0078 and one more, `agent`, which
+**The actor block is the ADR 0078 shape, extended twice.** The new package
+defines its own `AuditActor` with the four arms of ADR 0078 and two more. `agent`
 holds the platform's `AgentId` (the identity under
 [ADR#0017](./0017-aauth-agent-authentication.md) and the mTLS identity of ADR
-0085). The api-keys package keeps its message until its Rust bindings exist, so
-no existing proto moves. There is deliberately no `system` or `component` arm.
-The comment on `audit_actor.proto`, written for
+0085). `service` holds the id of a platform service acting under its own bus
+principal, which the receiver derives from the subject the service was allowed to
+publish on
+([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
+Decision 1). The runtime service that asks the secrets service for a release is
+such a caller. The api-keys package keeps its message until its Rust bindings
+exist, so no existing proto moves. There is deliberately no `system` or
+`component` arm. The comment on `audit_actor.proto`, written for
 [ADR#0078](./0078-api-key-rotation-grace-and-audit-set.md), explains that a
 synthetic "system" actor "would make the audit log claim an authentication that
-never happened", and that reasoning holds here: the process
-that wrote a record is named by `integrity.writer_id`, which is a statement about
-the writer and not about who caused the act. A runtime point sets `actor` from the
-principal it authenticated, derived from the subject inside the bus
-([ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
-Decision 1) or proved at the edge, never from a header. A projected record
+never happened", and that reasoning holds here. A `service` actor is not that
+kind of actor: the bus authenticated it, so it names a caller and claims no
+authentication that did not happen. The process that wrote a record is named by
+`integrity.writer_id`, which is a statement about the writer and not about who
+caused the act. A runtime point sets `actor` from the principal it authenticated,
+derived from the subject inside the bus (ADR 0082 Decision 1) or proved at the
+edge, never from a header. A projected record
 (Decision 7) carries the actor of the source event when the event envelope has
 one and `unattributed` when it does not, which is today's state; the projector
 never infers one.
 
-**`GatewayDecision`** carries the surface (A2A ingress, egress), the method or
-destination as a registry-style target, request and response sizes, latency, the
-TLS mode (passthrough or intercepted) for egress, and a list of layer verdicts.
-The A2A adapter maps `AuditEnvelopeFields` into it: `rules_fired`, the SpiceDB
+**`GatewayDecision`** carries the surface (A2A ingress, egress, secrets
+release), the method or destination as a registry-style target, request and
+response sizes, latency, the TLS mode (passthrough or intercepted) for egress, a
+list of layer verdicts, and the Session the decision was made for, taken from the
+certificate on egress. An egress decision about an authenticated workload peer
+also carries `workload_peer` evidence: the peer's registration binding, the
+SHA-256 of the leaf certificate verified in the handshake, the expiry of the
+verified path, and the revisions of the registration, trust and verifier material
+that admitted it. The proto allows that evidence only on a must-audit egress
+decision in `ENFORCE` mode that is not `would_deny` and is attributed to an
+`agent` actor, with the tenant, project and agent id the binding names. The A2A
+adapter maps `AuditEnvelopeFields` into it: `rules_fired`, the SpiceDB
 consistency token, and the Tier-1 and Tier-3 decisions become layer verdicts, and
 `caller_id` becomes the actor. `rewrites` and `stream_consumer` are A2A routing
 detail and are not carried.
@@ -146,6 +161,22 @@ the decision it served. It carries no value, placeholder text or digest.
 **`Change`** carries the kind (policy or credential), the resource name, the
 event type, and the source stream, stream sequence and event id. It is a pointer
 to a decider event, not a copy of one (Decision 7).
+
+`WriterLifecycle` is the detail of a record a writer writes about its own chain:
+`start`, `chain_reset` with the reason the chain was not resumed, and
+`readiness_probe` (Decision 2). It is a statement about the writer, not a
+decision, so it carries no attribution, and its actor is `unattributed`.
+
+`CredentialActivation` is the detail of a workload credential activation intent,
+written and acknowledged before the material becomes usable. It is the message of
+`trogonai.platform.workload_identity.v1alpha1` and carries the registration
+binding, the recovery fence and the registration, trust, source and activation
+revisions, the SHA-256 of the leaf certificate, its public key and the trust
+bundle, and a validity window of at most one hour. Every field is an identifier,
+a revision, a time or a fingerprint of public material, so the record holds no
+secret (Decision 5). It is must-audit, it carries an `ENFORCE` allow
+attribution, its tenant and project are the ones the binding names, and it is
+published on the `change.{project}.credential` subject.
 
 The A2A `AuditEnvelope` stays the source type inside `a2a-nats` and the gateway,
 and an adapter builds records from it. The `ApiKeyAuditFact` and
@@ -164,7 +195,7 @@ contract exists.
 {prefix}.v1.audit.decision.{project}.{allow|deny|would_deny}
 {prefix}.v1.audit.credential.{project}.{release|inject}
 {prefix}.v1.audit.change.{project}.{policy|credential}
-{prefix}.v1.audit.integrity.{component}.{start|chain_reset}
+{prefix}.v1.audit.integrity.{component}.{start|chain_reset|readiness_probe}
 {prefix}.v1.audit.checkpoint.{component}.signed
 ```
 
@@ -172,7 +203,12 @@ This is the `<operational-root>.<bounded-entity>.<fixed-terminal>` form of
 [ADR#0055](./0055-nats-subject-design-jsonrpc-bindings.md), with the audit kind
 and the project as entity tokens and a closed terminal vocabulary. The terminals
 describe what happened to the act: `would_deny` is a DryRun refusal that was
-forwarded. Per-request values (agent, tool, host, method) are payload fields,
+forwarded. The `integrity` terminals describe the writer's own chain instead:
+`start` and `chain_reset` open a chain, and `readiness_probe` is the record a
+writer writes when a readiness check needs a fresh durable acknowledgement on its
+chain, as the egress proxy's does. All three are must-audit `WriterLifecycle`
+records with no attribution, because they state something about the writer and
+not a decision. Per-request values (agent, tool, host, method) are payload fields,
 because an entity token must be long lived and the project already scopes
 credential subjects ([ADR#0046](./0046-project-anchored-resource-hierarchy.md)).
 `component` names the kind of writer, such as the A2A gateway or the egress
@@ -213,7 +249,7 @@ admission topology of ADR 0081 Decision 4. Agents and tenant callers hold none.
 
 | Class | Records |
 | --- | --- |
-| `MUST` | Every deny in `ENFORCE` mode, at any layer. Every credential release, every injection and every refused release. Every credential aggregate transition, failures included (write, rotation and destroy requested, completed or failed, activation, revocation). Every policy change: bindings, ceilings and holds under ADR 0071. Every record whose actor is a break-glass actor. Writer start and chain reset. Every allow on a surface that has not declared itself read-only. |
+| `MUST` | Every deny in `ENFORCE` mode, at any layer. Every credential release, every injection and every refused release. Every credential aggregate transition, failures included (write, rotation and destroy requested, completed or failed, activation, revocation). Every policy change: bindings, ceilings and holds under ADR 0071. Every workload credential activation. Every record whose actor is a break-glass actor. Writer start, chain reset and readiness probe. Every allow on a surface that has not declared itself read-only. |
 | `BEST_EFFORT` | An allow on a surface that declares the method read-only. Every DryRun record, `would_deny` included. |
 
 The default is `MUST`, so a surface that says nothing is audited durably. A
@@ -272,14 +308,19 @@ is in DryRun.
   that the sink maps to a distinct reason, so a full stream and an unreachable one
   page differently and refuse identically.
 - **On by default.** When any layer of a point is in `ENFORCE`, audit publishing
-  is on and cannot be turned off. `A2A_GATEWAY_AUDIT_PUBLISH` stops being a
-  default-off switch: with an enforcing layer, setting it false is a startup error
-  of the same typed kind as ADR 0084's missing-policy refusal, and a point with
-  no enforcing layer, which ADR 0084 allows only behind its development escape
-  hatch, keeps it opt-in. Audit configuration that is absent or malformed stops
-  the process at start. A stream that is configured and unreachable at runtime
-  does not crash the process: the point serves what needs no `MUST` record
-  before an effect, such as denies, refuses the rest, and fails readiness.
+  must be on, with no way to turn it off. `A2A_GATEWAY_AUDIT_PUBLISH`
+  must stop being a default-off switch: with an enforcing layer, setting it false
+  becomes a startup error of the same typed kind as ADR 0084's missing-policy
+  refusal, and a point with no enforcing layer, which ADR 0084 allows only behind
+  its development escape hatch, keeps it opt-in. Audit configuration that is
+  absent or malformed stops the process at start. A stream that is configured and
+  unreachable at runtime does not crash the process: the point serves what needs
+  no `MUST` record before an effect, such as denies, refuses the rest, and fails
+  readiness. The egress proxy already works this way: it builds its writer at
+  start and has no setting that turns audit off. The A2A gateway does not yet. It
+  builds its writer only when `A2A_GATEWAY_AUDIT_PUBLISH` is set, whatever its
+  layers enforce, and with the flag unset it forwards allowed requests with no
+  record. Tying the flag to the policy stack is required work (Consequences).
 - **DryRun.** In a DryRun layer a failed decision record changes no verdict,
   because nothing is enforced, and increments the drop counter. Credential and
   change records follow the rules above in every mode.
@@ -460,10 +501,14 @@ every consumer.
   [ADR#0064](./0064-schema-constraints-as-documentation.md), so the validation
   annotations on the new protos decide there whether they become enforced.
 - The A2A gateway is rewired to the sink: decisions are acknowledged before the
-  forward and denies are buffered. `audit_ingress.rs` is deleted, the live
-  emitter stops publishing decisions, and `A2A_GATEWAY_AUDIT_PUBLISH` changes
-  meaning as Decision 4 says. Tests that start a gateway with an enforcing layer
-  need a stream or the sink's fake.
+  forward and denies are buffered, and `audit_ingress.rs` is deleted. That part
+  is implemented, behind `A2A_GATEWAY_AUDIT_PUBLISH`. Two changes are still
+  required: the flag changes meaning as Decision 4 says, so an enforcing layer
+  turns publishing on and refuses a false value at start, and the live emitter
+  stops publishing decisions. Today the flag turns on the platform records and the
+  legacy envelopes together, and is off by default. Once the flag is tied to the
+  policy stack, tests that start a gateway with an enforcing layer need a stream
+  or the sink's fake.
 - Every enforcing request now pays a JetStream acknowledgement, bounded by a short
   timeout, and an unreachable stream refuses must-audit actions. The dev compose
   provisions both streams, and production provisioning sets replicas and alerts.
@@ -523,5 +568,5 @@ every consumer.
 - [ADR#0081: Every NATS Connection Uses TLS Unless Explicitly Disabled, and Clients Enter Operator-Mode Accounts Only Through Platform Credentials or the Auth Callout](./0081-nats-tls-by-default-and-operator-mode-admission.md)
 - [ADR#0082: Inside the Bus the Principal Is Derived from the Subject, and Proof of Possession Is Enforced Only at the External Edge](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
 - [ADR#0083: Credential Material, Claim-Check Blobs, and Sensitive Tenant Streams Under a Customer Managed Key Are Sealed in an Owned AEAD Envelope, and Nothing Else Is](./0083-sealed-content-envelope.md)
-- ADR 0084: Every Policy Enforcement Point Enforces by Default and Refuses to Start Unenforced (proposed, not yet merged)
-- ADR 0085: Agent Egress Proxy (proposed, not yet merged)
+- [ADR#0084: Every Policy Enforcement Point Enforces by Default and Refuses to Start Unenforced](./0084-policy-enforcement-posture.md)
+- [ADR 0085: Agent Egress Proxy (proposal, not yet merged)](https://github.com/TrogonStack/trogonai/pull/746)
