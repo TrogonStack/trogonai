@@ -8,6 +8,26 @@ pub async fn ensure_stream(
     js: &async_nats::jetstream::Context,
     partitions: usize,
 ) -> anyhow::Result<()> {
+    ensure_stream_with_replicas(js, partitions, None).await
+}
+
+fn check_replicas(name: &str, requested: Option<u8>, actual: usize) -> anyhow::Result<()> {
+    if let Some(replicas) = requested {
+        anyhow::ensure!(
+            usize::from(replicas) == actual,
+            "{name} replica count is {actual}, expected {replicas}. Change replication before starting the engine"
+        );
+    }
+    Ok(())
+}
+
+/// An explicit replica count is a requirement, never an instruction to resize a live stream.
+pub async fn ensure_stream_with_replicas(
+    js: &async_nats::jetstream::Context,
+    partitions: usize,
+    replicas: Option<u8>,
+) -> anyhow::Result<()> {
+    validate_replicas(replicas)?;
     anyhow::ensure!(
         partitions > 0,
         "at least one workflow partition is required"
@@ -19,6 +39,7 @@ pub async fn ensure_stream(
 
     let cfg = async_nats::jetstream::stream::Config {
         name: STREAM_NAME.to_owned(),
+        num_replicas: usize::from(replicas.unwrap_or(1)),
         subjects: vec![transform_src.clone(), "workflow.timeouts.>".to_owned()],
         subject_transform: Some(async_nats::jetstream::stream::SubjectTransform {
             source: transform_src,
@@ -43,6 +64,7 @@ pub async fn ensure_stream(
     let existing = info.get("error").is_none();
     if existing {
         let live: async_nats::jetstream::stream::Config = serde_json::from_value(config.clone())?;
+        check_replicas(STREAM_NAME, replicas, live.num_replicas)?;
         let mut live_subjects = live.subjects;
         let mut want_subjects = cfg.subjects.clone();
         live_subjects.sort();
@@ -50,6 +72,9 @@ pub async fn ensure_stream(
         if live_subjects != want_subjects || live.subject_transform != cfg.subject_transform {
             anyhow::bail!("workflow stream subjects or partition routing differ from the requested configuration");
         }
+    }
+    if existing && config["allow_msg_schedules"] == true && config["allow_direct"] == true {
+        return Ok(());
     }
     config["allow_msg_schedules"] = true.into();
     config["allow_direct"] = true.into();
@@ -63,6 +88,16 @@ pub async fn ensure_stream(
     anyhow::ensure!(
         response["config"]["allow_msg_schedules"].as_bool() == Some(true),
         "workflow stream requires message scheduling support; use NATS 2.14 or newer"
+    );
+    let live: async_nats::jetstream::stream::Config =
+        serde_json::from_value(response["config"].clone())?;
+    check_replicas(STREAM_NAME, replicas, live.num_replicas)
+}
+
+fn validate_replicas(replicas: Option<u8>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        replicas.is_none_or(|n| (1..=5).contains(&n)),
+        "replicas must be between 1 and 5"
     );
     Ok(())
 }
@@ -85,6 +120,19 @@ pub async fn subscribe_with_max_deliver(
     partitions: &[usize],
     max_deliver: Option<i64>,
 ) -> anyhow::Result<Vec<async_nats::jetstream::consumer::PullConsumer>> {
+    subscribe_with_limits(js, partitions, max_deliver, 1).await
+}
+
+pub(crate) async fn subscribe_with_limits(
+    js: &async_nats::jetstream::Context,
+    partitions: &[usize],
+    max_deliver: Option<i64>,
+    concurrency: u8,
+) -> anyhow::Result<Vec<async_nats::jetstream::consumer::PullConsumer>> {
+    anyhow::ensure!(
+        (1..=64).contains(&concurrency),
+        "partition concurrency must be between 1 and 64"
+    );
     validate_max_deliver(max_deliver)?;
     let mut consumers = Vec::with_capacity(partitions.len());
     for &p in partitions {
@@ -98,11 +146,9 @@ pub async fn subscribe_with_max_deliver(
                     filter_subject: subject,
                     ack_policy: async_nats::jetstream::consumer::AckPolicy::Explicit,
                     deliver_policy: async_nats::jetstream::consumer::DeliverPolicy::All,
-                    // Keep one retryable failure from occupying the only
-                    // acknowledgement slot on a partition. The request loop
-                    // still processes one message at a time, so this does not
-                    // introduce concurrent state transitions.
-                    max_ack_pending: 2,
+                    // Leave room for delayed retries while other origins run.
+                    // The limit applies across all engines sharing this durable.
+                    max_ack_pending: i64::from(concurrency) * 2,
                     max_deliver: max_deliver.unwrap_or(-1),
                     ..Default::default()
                 },
@@ -173,28 +219,44 @@ pub fn versioned_queue_group(function: &str, version: &str) -> String {
 pub async fn ensure_kv(
     js: &async_nats::jetstream::Context,
 ) -> anyhow::Result<async_nats::jetstream::kv::Store> {
-    match js.get_key_value(KV_BUCKET).await {
-        Ok(store) => Ok(store),
-        Err(e) => {
-            // KeyValueErrorKind::GetBucket indicates the bucket does not exist.
-            // We match on the error string as a fallback since kind comparison
-            // requires importing the private error type.
-            let msg = e.to_string();
-            if msg.contains("not found")
-                || msg.contains("failed to get")
-                || msg.contains("GetBucket")
-            {
+    ensure_kv_with_replicas(js, None).await
+}
+
+/// Require the requested replication factor on the backing KV stream too.
+pub async fn ensure_kv_with_replicas(
+    js: &async_nats::jetstream::Context,
+    replicas: Option<u8>,
+) -> anyhow::Result<async_nats::jetstream::kv::Store> {
+    validate_replicas(replicas)?;
+    let store = match js.get_key_value(KV_BUCKET).await {
+        Ok(store) => store,
+        Err(error) => {
+            // The client wraps missing buckets and permission failures alike.
+            // Only create when the server actually reports stream not found.
+            let info: serde_json::Value = js
+                .request(format!("STREAM.INFO.KV_{KV_BUCKET}"), &())
+                .await?;
+            if info["error"]["err_code"].as_u64() == Some(10059) {
                 js.create_key_value(async_nats::jetstream::kv::Config {
                     bucket: KV_BUCKET.to_owned(),
+                    num_replicas: usize::from(replicas.unwrap_or(1)),
                     ..Default::default()
                 })
-                .await
-                .map_err(|ce| anyhow::anyhow!("create kv: {ce}"))
+                .await?
+            } else if info.get("config").is_some() {
+                // A peer may have completed bootstrap between lookups.
+                js.get_key_value(KV_BUCKET).await?
             } else {
-                Err(anyhow::anyhow!("kv lookup: {e}"))
+                anyhow::bail!("kv lookup: {error}");
             }
         }
-    }
+    };
+    check_replicas(
+        KV_BUCKET,
+        replicas,
+        store.stream.cached_info().config.num_replicas,
+    )?;
+    Ok(store)
 }
 
 // ---- Timeout subject helpers ----
