@@ -284,7 +284,7 @@ fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<(&plan::ResolvedMo
     let provider = match route.protocol.and_then(|value| value.as_known()) {
         Some(ProviderProtocol::OpenaiResponses) => "openai",
         Some(ProviderProtocol::AnthropicMessages) => "anthropic",
-        Some(ProviderProtocol::BedrockConverse) => "bedrock",
+        Some(ProviderProtocol::BedrockConverse | ProviderProtocol::BedrockModelInvoke) => "bedrock",
         _ => return Err(PlanError::UnsupportedRuntime),
     };
     if route.provider_subject.is_set() {

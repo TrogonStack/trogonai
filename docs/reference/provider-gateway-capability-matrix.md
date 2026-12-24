@@ -35,10 +35,35 @@ table are refused until they receive their own driver and evidence.
 | Anthropic | Messages | `https://api.anthropic.com`, reviewed catalog pin | Stored credential | `x-api-key` | `MVP runtime` | Typed release, validation, activation, required version header, streaming dispatch and local fixtures. Hosted provider acceptance and broader Messages features remain open |
 | Google Gemini | Gemini `generateContent` | `https://generativelanguage.googleapis.com/v1beta`, reviewed catalog pin | Stored credential | `x-goog-api-key` | `MVP runtime` | Typed release, validation, activation, bounded request/response decoding and managed dispatch are locally covered. Hosted provider acceptance remains open |
 | Bedrock | Converse | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` | Stored credential | Bearer token | `MVP runtime` | Typed release, validation, activation and local streaming lifecycle. Hosted provider acceptance remains open |
+| Bedrock | `InvokeModel` | `https://bedrock-runtime.us-east-1.amazonaws.com`, `us-east-1`, `amazon.nova-micro-v1:0` with the Nova `messages-v1` body | Stored credential (Bedrock API key) | Bearer token | `MVP runtime` | Typed release, validation, activation, finite response decoding and the managed Session lifecycle against a local TLS fixture. Hosted provider acceptance remains open |
+
+The two Bedrock rows do not share approvals, validation receipts, drivers or
+grants.
+
+### Open decision: the next Bedrock model or region
+
+`amazon.nova-micro-v1:0` in `us-east-1` is the only reviewed Bedrock model and
+region. AWS offering another one does not review it. Every other value is
+refused until an owner makes the choice below.
+
+| Choice | What the current contracts already cover | What the owner has to decide and what then changes |
+| --- | --- | --- |
+| Another model in `us-east-1`, for example `amazon.nova-lite-v1:0` | Same host, custody endpoint policy and bearer key. Converse request and response shapes are model independent | Which model ID, its catalog pin and its spend. The model ID is a single constant used by URI admission, `ApprovedModel::bedrock`, registration, the credential directory and Session replies. `InvokeModel` also needs a reviewed body schema for that model family |
+| Another region | Nothing. The custody inventory, validator endpoint and egress policy name `us-east-1` | Which region and data residency rule. Needs a new enrolled endpoint, release policy, validator endpoint and probe evidence. An API key does not carry over between regions for short-term keys |
+
+### Bedrock combinations that are refused
+
+| Combination | Status | Reason |
+| --- | --- | --- |
+| `InvokeModel` or Converse with another region, endpoint host, inference profile or model ID | Refused | No reviewed catalog pin, egress policy or body schema. `InvokeModel` bodies differ between model families |
+| Bedrock with `x-api-key`, `x-goog-api-key`, HEC or Cloudflare AI Gateway | Not applicable, refused | The Bedrock runtime API key is a bearer token |
+| Bedrock workload identity, federation or AWS access keys with SigV4 | `Not implemented`, refused | [ADR 0032](../adr/0032-model-route-and-credential-binding.md) makes workload identity the default. It needs a deployment-attested identity, role assumption and request signing, none of which exist |
+| `InvokeModelWithResponseStream` and `ConverseStream` | `Not implemented`, refused | No AWS event stream decoder. No `ProviderProtocol` value separates streaming from finite calls |
+| The operator `model-request` command with either Bedrock API | Refused | The command serves streaming routes only. The managed Session is the only typed dispatch path for Bedrock |
 
 The current managed implementation accepts stored API keys with bearer
-authorization for OpenAI Responses, OpenAI Chat Completions and Bedrock
-Converse, `x-api-key` for the reviewed Anthropic Messages route and
+authorization for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse
+and Bedrock `InvokeModel`, `x-api-key` for the reviewed Anthropic Messages route and
 `x-goog-api-key` for the reviewed Gemini route. Provider-specific compatibility
 beyond those rows, process acceptance and hosted provider evidence remain open.
 The bearer path
@@ -46,15 +71,15 @@ requires managed access scope and injects an `Authorization: Bearer` header
 through the custody release path in
 `rsworkspace/crates/provider/trogon-model-access/src/provider_connection/credential_release.rs:558-580`.
 Managed route dispatch currently accepts OpenAI Responses, OpenAI Chat
-Completions, Bedrock Converse, the reviewed Anthropic Messages route and the
-reviewed Gemini `generateContent` route in
-`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session.rs:440-489`.
+Completions, Bedrock Converse, Bedrock `InvokeModel`, the reviewed Anthropic
+Messages route and the reviewed Gemini `generateContent` route in
+`rsworkspace/crates/provider/trogon-model-access/src/provider_connection/validation/session.rs:445-523`.
 
 ## Authentication methods
 
 | Authentication method | Current status | Current runtime scope | Work required |
 | --- | --- | --- | --- |
-| Stored credential | `MVP runtime` | Stored API keys with bearer authorization for OpenAI Responses, OpenAI Chat Completions and Bedrock Converse, `x-api-key` for Anthropic Messages and `x-goog-api-key` for Gemini `generateContent` | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
+| Stored credential | `MVP runtime` | Stored API keys with bearer authorization for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse and Bedrock `InvokeModel`, `x-api-key` for Anthropic Messages and `x-goog-api-key` for Gemini `generateContent` | Add the remaining authorization schemes, provider drivers, rotation and revocation evidence |
 | Subscription | `Authoring only` | Provider-management authoring preserves a client-owned subscription choice | Define client-owned subscription forwarding and provider-specific lifecycle without platform-token fallback |
 | Passthrough | `Authoring only` | Provider-management authoring preserves caller credential forwarding | Authenticate the caller, forward only the permitted credential and prove omission, mismatch and revocation behavior |
 | No authentication | `Authoring only` | Binding validation permits no credential only for a deployment-local endpoint shape | Define the approved no-auth endpoint policy or narrow the advertised capability, then prove egress and no-injection behavior |
@@ -71,7 +96,7 @@ runtime paths and do not change the managed status above.
 
 | Authorization scheme | Current status | Current managed use | Work required |
 | --- | --- | --- | --- |
-| Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses, OpenAI Chat Completions and Bedrock Converse | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
+| Bearer token | `MVP runtime` | Stored API key release for OpenAI Responses, OpenAI Chat Completions, Bedrock Converse and Bedrock `InvokeModel` | Generalize to every applicable auth method and protocol, then add rotation, revocation and hosted evidence |
 | `x-api-key` | `MVP runtime` | Anthropic Messages uses a sensitive `x-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to other compatible providers |
 | `x-goog-api-key` | `MVP runtime` | Gemini `generateContent` uses a sensitive `x-goog-api-key` release, reviewed static enrollment policy and managed route admission | Add process and hosted lifecycle evidence, then extend to Google `generateContent` and `rawPredict` rows |
 | HEC token | `Partial` | Typed release injects `Authorization: Splunk <value>`; no managed HEC-compatible protocol driver exists | Define the supported provider row, inventory policy and lifecycle checks |
@@ -101,7 +126,7 @@ presence in this table does not admit a provider route.
 | OpenAI Responses | `MVP runtime` | Personal OAuth Responses | Managed route is limited to the reviewed OpenAI endpoint. Bearer is the qualified managed scheme. Other authorization schemes still need provider compatibility and hosted acceptance |
 | Anthropic Messages | `MVP runtime` | Personal OAuth Messages | Complete process and hosted acceptance, then add tools, count behavior and additional credential compatibility |
 | Gemini `generateContent` | `MVP runtime` | None recorded | Complete process and hosted acceptance, then add streaming semantics and OAuth compatibility |
-| Bedrock `InvokeModel` | `Not implemented` | None recorded | Add the protocol driver and the approved AWS identity or credential path |
+| Bedrock `InvokeModel` | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro, one text turn, a finite response and the bearer release path. Add hosted acceptance, workload identity and further model body schemas |
 | Bedrock Converse | `MVP runtime` | None recorded | Managed route is limited to `us-east-1`, Nova Micro and the qualified bearer release path. Generalize model, region and applicable credential support |
 | Google `generateContent` | `Not implemented` | None recorded | This is the separate Google protocol enum. The current Gemini row targets the public Generative Language API and does not implement this protocol. Add its endpoint, request, response, streaming and credential compatibility |
 | Google `rawPredict` | `Not implemented` | None recorded | Add endpoint, body, response and credential compatibility |
@@ -119,7 +144,7 @@ credential compatibility and acceptance evidence exist.
 | OpenAI | `MVP runtime` | `https://api.openai.com/v1` | Add the remaining protocols and credential modes, then qualify the live managed route |
 | Anthropic | `MVP runtime` | `https://api.anthropic.com`, reviewed static `x-api-key` enrollment policy | Add hosted evidence and broader Messages features |
 | Google Gemini | `MVP runtime` | `https://generativelanguage.googleapis.com/v1beta`, reviewed static `x-goog-api-key` enrollment policy | Add hosted evidence and Google `generateContent` or `rawPredict` rows |
-| Bedrock `us-east-1` | `MVP runtime` | `https://bedrock-runtime.us-east-1.amazonaws.com`, Nova Micro Converse | Add InvokeModel, additional reviewed models or regions and applicable identity paths |
+| Bedrock `us-east-1` | `MVP runtime` | `https://bedrock-runtime.us-east-1.amazonaws.com`, Nova Micro Converse and `InvokeModel` | Add hosted evidence, additional reviewed models or regions and applicable identity paths |
 | Other declared or future providers | `Not implemented` | No enrolled endpoint in the current provider-key inventory | Add reviewed endpoint inventory, model catalog pins, egress policy and provider-specific drivers |
 
 The current enrollment inventory contains OpenAI, Anthropic Messages, Google Gemini and Bedrock `us-east-1`
@@ -142,7 +167,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Add the reviewed Anthropic Messages static enrollment policy for `x-api-key`.
 - [x] Admit `x-api-key` and `x-goog-api-key` through compatible custody inventory, enrollment and provider drivers.
 - [ ] Admit HEC and Cloudflare AI Gateway through compatible custody inventory and provider or gateway drivers.
-- [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent` and Bedrock Converse driver pairs.
+- [x] Keep managed route admission fail-closed for the reviewed OpenAI Responses, Anthropic Messages, Gemini `generateContent`, Bedrock Converse and Bedrock `InvokeModel` driver pairs.
 - [ ] Prove `x-api-key` and `x-goog-api-key` against approved provider routes with process and hosted evidence.
 - [ ] Enforce provider and protocol compatibility, destination pinning, header conflict checks, redaction, rotation, revocation and version pins for every scheme.
 - [ ] Add negative tests for wrong scheme, wrong host, wrong protocol, missing material, expired material and revoked material.
@@ -162,7 +187,7 @@ in `rsworkspace/crates/credential/trogon-secrets-service/src/provider_key/provid
 - [x] Add OpenAI Chat Completions.
 - [x] Add managed Anthropic Messages.
 - [x] Add Gemini `generateContent`.
-- [ ] Add Bedrock `InvokeModel`.
+- [x] Add Bedrock `InvokeModel`.
 - [ ] Generalize Bedrock Converse beyond Nova Micro in `us-east-1`.
 - [ ] Add Google `generateContent`.
 - [ ] Add Google `rawPredict`.

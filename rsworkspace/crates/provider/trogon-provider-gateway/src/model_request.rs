@@ -437,6 +437,12 @@ fn request_endpoint(
     if !configured_driver_supports_binding(connection, configuration) {
         return Err(ModelRequestError::RouteDenied);
     }
+    // This command only relays event streams. Both Bedrock APIs reply with one finite document.
+    if configured_protocol(state, v1alpha1::ProviderProtocol::BedrockModelInvoke)
+        || configured_protocol(state, v1alpha1::ProviderProtocol::BedrockConverse)
+    {
+        return Err(ModelRequestError::RouteDenied);
+    }
     if configured_protocol(state, v1alpha1::ProviderProtocol::AnthropicMessages) {
         let uri = configured_anthropic_uri(state, model)?;
         if !anthropic::validate_request(request, model) {
@@ -503,13 +509,16 @@ fn configured_uri(state: &ProviderConnectionState, model: &str, management: bool
         return Err(ModelRequestError::RouteDenied);
     };
     if configuration.provider.value == "bedrock" {
-        if management
-            && configuration.supported_protocols.len() == 1
-            && configuration.supported_protocols[0].as_known() == Some(v1alpha1::ProviderProtocol::BedrockConverse)
-            && configuration.allowed_models.len() == 1
-        {
-            return trogon_model_access::provider_connection::bedrock::converse_uri(&endpoint.base_url, model)
-                .ok_or(ModelRequestError::RouteDenied);
+        if management && configuration.supported_protocols.len() == 1 && configuration.allowed_models.len() == 1 {
+            use trogon_model_access::provider_connection::bedrock;
+            let uri = match configuration.supported_protocols[0].as_known() {
+                Some(v1alpha1::ProviderProtocol::BedrockConverse) => bedrock::converse_uri(&endpoint.base_url, model),
+                Some(v1alpha1::ProviderProtocol::BedrockModelInvoke) => {
+                    bedrock::invoke_model_uri(&endpoint.base_url, model)
+                }
+                _ => None,
+            };
+            return uri.ok_or(ModelRequestError::RouteDenied);
         }
         return Err(ModelRequestError::RouteDenied);
     }
@@ -606,6 +615,10 @@ fn configured_driver_supports_binding(
         ) | (
             Some("bedrock"),
             Some(v1alpha1::ProviderProtocol::BedrockConverse),
+            Some(v1alpha1::AuthorizationScheme::BearerToken),
+        ) | (
+            Some("bedrock"),
+            Some(v1alpha1::ProviderProtocol::BedrockModelInvoke),
             Some(v1alpha1::AuthorizationScheme::BearerToken),
         ) | (
             Some("anthropic"),

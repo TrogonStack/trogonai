@@ -31,14 +31,21 @@ impl PrimaryInvocation<'_> {
     }
 
     pub(super) fn check_converse(&self) -> Result<[u8; 32], GrantError> {
+        self.check_bedrock(super::bedrock::request_body)
+    }
+
+    pub(super) fn check_invoke_model(&self) -> Result<[u8; 32], GrantError> {
+        self.check_bedrock(super::bedrock::invoke_request_body)
+    }
+
+    fn check_bedrock(&self, encode: fn(&str, u32) -> serde_json::Result<Vec<u8>>) -> Result<[u8; 32], GrantError> {
         // Bedrock addresses the model in the URI. Only the host's canonical
         // encoding of a single text prompt is eligible for this grant.
         let request: serde_json::Value = serde_json::from_slice(self.body).map_err(|_| GrantError::Request)?;
         let text = request["messages"][0]["content"][0]["text"]
             .as_str()
             .ok_or(GrantError::Request)?;
-        let canonical =
-            super::bedrock::request_body(text, PRIMARY_MAX_OUTPUT_TOKENS as u32).map_err(|_| GrantError::Request)?;
+        let canonical = encode(text, PRIMARY_MAX_OUTPUT_TOKENS as u32).map_err(|_| GrantError::Request)?;
         if text.is_empty() || self.body != canonical {
             return Err(GrantError::Request);
         }

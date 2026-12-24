@@ -195,6 +195,22 @@ fn managed_route_supports_only_declared_driver_pairs() {
         v1alpha1::ProviderProtocol::AnthropicMessages,
         Some(v1alpha1::AuthorizationScheme::BearerToken),
     ));
+    assert!(managed_route_supports_scheme(
+        "bedrock",
+        v1alpha1::ProviderProtocol::BedrockModelInvoke,
+        Some(v1alpha1::AuthorizationScheme::BearerToken),
+    ));
+    for scheme in [
+        None,
+        Some(v1alpha1::AuthorizationScheme::XApiKey),
+        Some(v1alpha1::AuthorizationScheme::XGoogApiKey),
+    ] {
+        assert!(!managed_route_supports_scheme(
+            "bedrock",
+            v1alpha1::ProviderProtocol::BedrockModelInvoke,
+            scheme,
+        ));
+    }
 
     for scheme in [
         None,
@@ -213,7 +229,7 @@ fn managed_route_supports_only_declared_driver_pairs() {
     for (provider, protocol) in [
         ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages),
         ("google", v1alpha1::ProviderProtocol::GoogleGenerateContent),
-        ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke),
+        ("anthropic", v1alpha1::ProviderProtocol::BedrockModelInvoke),
         ("unknown", v1alpha1::ProviderProtocol::OpenaiResponses),
     ] {
         assert!(!managed_route_supports_scheme(

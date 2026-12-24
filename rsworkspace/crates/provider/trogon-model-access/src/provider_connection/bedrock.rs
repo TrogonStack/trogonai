@@ -1,10 +1,15 @@
-//! The managed Bedrock route supports one text turn and a fixed model ID.
-//! Converse identifies the model in the request path, not in its response.
+//! The managed Bedrock routes support one text turn and a fixed model ID.
+//! Both APIs identify the model in the request path, not in the response.
+//! `InvokeModel` bodies are model-specific, so only the reviewed Nova Micro
+//! `messages-v1` schema is encoded here. Its finite response has the same
+//! message, stop reason and usage members as Converse.
 
 use axum::http::Uri;
 use serde::{Deserialize, Serialize};
 
 pub use super::constants::{BEDROCK_BASE_URL as BASE_URL, BEDROCK_MODEL as MODEL};
+
+const NOVA_SCHEMA_VERSION: &str = "messages-v1";
 
 pub fn base_url(region: &str) -> Option<&'static str> {
     match region {
@@ -14,10 +19,18 @@ pub fn base_url(region: &str) -> Option<&'static str> {
 }
 
 pub fn converse_uri(base_url: &str, model: &str) -> Option<Uri> {
+    runtime_uri(base_url, model, "converse")
+}
+
+pub fn invoke_model_uri(base_url: &str, model: &str) -> Option<Uri> {
+    runtime_uri(base_url, model, "invoke")
+}
+
+fn runtime_uri(base_url: &str, model: &str, operation: &str) -> Option<Uri> {
     if base_url != BASE_URL || model != MODEL {
         return None;
     }
-    format!("{base_url}/model/{}/converse", model.replace(':', "%3A"))
+    format!("{base_url}/model/{}/{operation}", model.replace(':', "%3A"))
         .parse()
         .ok()
 }
@@ -31,21 +44,41 @@ struct ConverseRequest<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct NovaInvokeRequest<'a> {
+    schema_version: &'static str,
+    messages: [Message<&'a str>; 1],
+    inference_config: InferenceConfig,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct InferenceConfig {
     max_tokens: u32,
 }
 
+fn user_turn(text: &str) -> [Message<&str>; 1] {
+    [Message {
+        role: "user",
+        content: [Text { text }],
+    }]
+}
+
 pub(crate) fn request_body(text: &str, max_tokens: u32) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(&ConverseRequest {
-        messages: [Message {
-            role: "user",
-            content: [Text { text }],
-        }],
+        messages: user_turn(text),
         inference_config: InferenceConfig { max_tokens },
     })
 }
 
-pub(crate) struct ConverseReply {
+pub(crate) fn invoke_request_body(text: &str, max_tokens: u32) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&NovaInvokeRequest {
+        schema_version: NOVA_SCHEMA_VERSION,
+        messages: user_turn(text),
+        inference_config: InferenceConfig { max_tokens },
+    })
+}
+
+pub(crate) struct Reply {
     pub(crate) text: String,
     pub(crate) input_tokens: u32,
     pub(crate) output_tokens: u32,
@@ -85,7 +118,7 @@ struct Usage {
     total_tokens: u32,
 }
 
-pub(crate) fn decode_response(bytes: &[u8]) -> Option<ConverseReply> {
+pub(crate) fn decode_response(bytes: &[u8]) -> Option<Reply> {
     // Serde also accepts positional arrays for structs. Require the object
     // shape as well as the typed decode, which rejects duplicate fields.
     let document: serde_json::Value = serde_json::from_slice(bytes).ok()?;
@@ -111,7 +144,7 @@ pub(crate) fn decode_response(bytes: &[u8]) -> Option<ConverseReply> {
     {
         return None;
     }
-    Some(ConverseReply {
+    Some(Reply {
         text,
         input_tokens,
         output_tokens,

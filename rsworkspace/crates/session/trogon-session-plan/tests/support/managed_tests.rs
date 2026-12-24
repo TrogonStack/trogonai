@@ -217,7 +217,7 @@ async fn managed_create_and_ready_reject_tampered_runtime_pins() {
 async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_digest() {
     let (source, original, _live) = fixture_material();
     let admission = managed(source);
-    for mutation in 0..10 {
+    for mutation in 0..11 {
         let mut model = primary();
         let route = model.route.get_or_insert_default();
         let error = match mutation {
@@ -260,6 +260,11 @@ async fn managed_create_and_ready_refuse_substitutions_even_with_a_fresh_plan_di
             }
             8 => {
                 route.protocol = Some(ProviderProtocol::BedrockConverse.into());
+                PlanError::OriginalSourceMismatch
+            }
+            // An admitted protocol still has to match the approved source.
+            9 => {
+                route.protocol = Some(ProviderProtocol::BedrockModelInvoke.into());
                 PlanError::OriginalSourceMismatch
             }
             _ => {

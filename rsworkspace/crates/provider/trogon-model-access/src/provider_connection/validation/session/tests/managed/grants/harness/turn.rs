@@ -47,7 +47,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     let authority = Arc::new(sealing_authority(&actor.tenant, PRIMARY_COMPLETIONS_STREAM));
     let host = TurnHost {
         outcome_writer: session.history.caller.clone(),
-        installed_driver: plan::driver(&access.model),
+        installed_driver: access.driver.clone(),
         audience: NatsToken::new("model-access").unwrap(),
         supervisor: session.supervisor.clone(),
         custody: custody.client(),
@@ -156,7 +156,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         }
         let (listener, connector, acceptor) = local_tls_fixture(BEDROCK_HOST).await;
         *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
-            bedrock::converse_uri(bedrock::base_url("us-east-1").unwrap(), bedrock::MODEL).unwrap(),
+            plan::bedrock_wire(&access.driver, request.text).0,
             listener.local_addr().unwrap(),
             ServerName::try_from(BEDROCK_HOST).unwrap(),
             connector,
@@ -164,9 +164,9 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         ));
         let (socket, _) = listener.accept().await.unwrap();
         let mut tls = acceptor.accept(socket).await.unwrap();
-        let expected = bedrock::request_body(request.text, 4096).unwrap();
+        let (uri, expected) = plan::bedrock_wire(&access.driver, request.text);
         let (headers, body) = read_request(&mut tls, expected.len()).await;
-        assert!(headers.starts_with(b"POST /model/amazon.nova-micro-v1%3A0/converse HTTP/1.1\r\n"));
+        assert!(headers.starts_with(format!("POST {} HTTP/1.1\r\n", uri.path()).as_bytes()));
         assert!(body == expected);
         let reply = serde_json::json!({
             "output":{"message":{"role":"assistant","content":[{"text":"hi"}]}},

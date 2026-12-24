@@ -193,6 +193,7 @@ fn encode(
     }
     let bytes = match target {
         PrimaryTarget::Converse(_) => bedrock::request_body(content, PRIMARY_MAX_OUTPUT_TOKENS as u32),
+        PrimaryTarget::InvokeModel(_) => bedrock::invoke_request_body(content, PRIMARY_MAX_OUTPUT_TOKENS as u32),
         PrimaryTarget::ChatCompletions(_, output_limit) => {
             chat_completions::request_body(model, content, PRIMARY_MAX_OUTPUT_TOKENS, *output_limit)
         }
@@ -502,7 +503,7 @@ where
                     &grant.route.identity.primary().route.provider_model.value,
                 )),
                 PrimaryTarget::GoogleGemini(_) => Ok(google_events(Box::pin(bytes))),
-                PrimaryTarget::Converse(_) => Ok(converse_events(Box::pin(bytes))),
+                PrimaryTarget::Converse(_) | PrimaryTarget::InvokeModel(_) => Ok(converse_events(Box::pin(bytes))),
                 PrimaryTarget::OAuth(_) | PrimaryTarget::OAuthStream(_) => {
                     Err(DispatchError::Admission(GrantError::Denied))
                 }

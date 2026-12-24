@@ -38,7 +38,7 @@ impl PrimaryTarget {
             Self::ChatCompletions(uri, _) => Ok((uri.clone(), "text/event-stream")),
             Self::AnthropicMessages(uri) => Ok((uri.clone(), "text/event-stream")),
             Self::GoogleGemini(uri) => Ok((uri.clone(), "application/json")),
-            Self::Converse(uri) => Ok((uri.clone(), "application/json")),
+            Self::Converse(uri) | Self::InvokeModel(uri) => Ok((uri.clone(), "application/json")),
             Self::OAuth(_) | Self::OAuthStream(_) => Err(GrantError::Denied),
         }
     }

@@ -227,6 +227,34 @@ fn bedrock_requires_the_exact_approved_region_protocol_and_model() {
     assert!(approval.command().is_err());
     approval.served_model = "gpt-4.1-2025-04-14".into();
     assert!(approval.command().is_err());
+
+    let mut invoke = parse("endpoint = 'bedrock-us-east-1-invoke-model'").unwrap();
+    let command = invoke.command().unwrap();
+    assert_eq!(
+        command.registration().configuration.supported_protocols[0].as_known(),
+        Some(wire::ProviderProtocol::BedrockModelInvoke)
+    );
+    invoke.served_model = "amazon.nova-lite-v1:0".into();
+    assert!(invoke.command().is_err());
+
+    for endpoint in ["bedrock-us-east-1", "bedrock-us-east-1-invoke-model"] {
+        let mut approval = parse(&format!("endpoint = '{endpoint}'")).unwrap();
+        for model in [
+            "amazon.nova-lite-v1:0",
+            "amazon.nova-pro-v1:0",
+            "us.amazon.nova-micro-v1:0",
+        ] {
+            approval.served_model = model.into();
+            assert!(approval.command().is_err(), "{endpoint} {model}");
+        }
+    }
+    for endpoint in [
+        "bedrock-us-west-2",
+        "bedrock-us-west-2-invoke-model",
+        "bedrock-eu-west-2",
+    ] {
+        assert!(parse(&format!("endpoint = '{endpoint}'")).is_err(), "{endpoint}");
+    }
 }
 
 #[test]

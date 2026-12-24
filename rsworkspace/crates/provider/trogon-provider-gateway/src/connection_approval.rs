@@ -103,7 +103,12 @@ impl Approval {
 
     fn model(&self, pin: Sha256Digest) -> Result<ApprovedModel, SettingsError> {
         if let Some(region) = self.endpoint.region() {
-            return ApprovedModel::bedrock(
+            let approve = if self.endpoint == Endpoint::BedrockEastInvokeModel {
+                ApprovedModel::bedrock_invoke_model
+            } else {
+                ApprovedModel::bedrock
+            };
+            return approve(
                 region,
                 self.served_model.clone(),
                 self.catalog_model_id.clone(),
@@ -234,9 +239,10 @@ impl Approval {
             authorization: match self.endpoint {
                 Endpoint::AnthropicMessages => wire::AuthorizationScheme::XApiKey,
                 Endpoint::GoogleGemini => wire::AuthorizationScheme::XGoogApiKey,
-                Endpoint::OpenAi | Endpoint::OpenAiChatCompletions | Endpoint::BedrockEast => {
-                    wire::AuthorizationScheme::BearerToken
-                }
+                Endpoint::OpenAi
+                | Endpoint::OpenAiChatCompletions
+                | Endpoint::BedrockEast
+                | Endpoint::BedrockEastInvokeModel => wire::AuthorizationScheme::BearerToken,
             }
             .into(),
         };

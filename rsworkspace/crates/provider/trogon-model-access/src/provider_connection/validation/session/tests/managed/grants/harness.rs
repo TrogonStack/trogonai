@@ -84,7 +84,7 @@ pub(super) async fn check_backend(
         (
             format!("bedrock/{}", bedrock::MODEL),
             BEDROCK_HOST,
-            Uri::from_static("https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-micro-v1%3A0/converse"),
+            plan::bedrock_wire(&policy.driver, "hello").0,
         )
     } else {
         (
@@ -103,7 +103,7 @@ pub(super) async fn check_backend(
         PrimaryHostOperation {
             turn_id: turn.to_owned(),
             outcome_writer: session.history.caller.clone(),
-            installed_driver: plan::driver(&policy.model),
+            installed_driver: policy.driver.clone(),
             supervisor: session.supervisor.clone(),
             audience: policy.audience.clone(),
             custody: custody.client(),
@@ -168,7 +168,7 @@ pub(super) async fn check_backend(
         evidence().await.assistant_outcome(&cancelled.to_string()),
         Some(AssistantOutcome::Failed)
     );
-    let request = bedrock::request_body("hello", 4096).unwrap();
+    let request = plan::bedrock_wire(&policy.driver, "hello").1;
     let cancelled_request = PrimaryInvocation {
         id: cancelled,
         body: if converse { &request } else { invocation().body },
@@ -251,14 +251,18 @@ pub(super) async fn check_backend(
         let upstream = async {
             let (socket, _) = listener.accept().await.unwrap();
             let mut stream = acceptor.accept(socket).await.unwrap();
-            let expected = if converse {
+            let mut expected = if converse {
                 serde_json::json!({"messages":[{"role":"user","content":[{"text":"hello"}]}],"inferenceConfig":{"maxTokens":4096}})
             } else {
                 serde_json::json!({"model":"gpt-4.1-2025-04-14","stream":true,"input":"hello","store":false,"max_output_tokens":4096})
             };
+            if plan::invokes_model(&policy.driver) {
+                expected["schemaVersion"] = "messages-v1".into();
+            }
             let (headers, body) = read_request(&mut stream, serde_json::to_vec(&expected).unwrap().len()).await;
             if converse {
-                assert!(headers.starts_with(b"POST /model/amazon.nova-micro-v1%3A0/converse HTTP/1.1\r\n"));
+                let line = format!("POST {} HTTP/1.1\r\n", uri.path());
+                assert!(headers.starts_with(line.as_bytes()));
                 let headers = std::str::from_utf8(&headers).unwrap();
                 assert!(
                     headers

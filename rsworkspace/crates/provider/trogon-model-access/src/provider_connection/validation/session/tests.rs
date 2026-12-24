@@ -18,7 +18,7 @@ use super::super::{
     PROVIDER_VALIDATION_STREAM, PROVIDER_VALIDATION_SUBJECTS,
     issuer::{
         OpenAiResponsesValidator,
-        tests::{BEDROCK_HOST, local_probe, local_tls_fixture, validator_registration},
+        tests::{BEDROCK_HOST, invoke_model_registration, local_probe, local_tls_fixture, validator_registration},
     },
 };
 use super::*;
@@ -49,6 +49,11 @@ async fn managed_session_bedrock_converse_uses_validated_custody_and_records_com
 }
 
 #[tokio::test]
+async fn managed_session_bedrock_invoke_model_uses_validated_custody_and_records_completion() {
+    managed_session_over(None, bedrock::MODEL, true).await;
+}
+
+#[tokio::test]
 async fn managed_session_anthropic_messages_uses_validated_x_api_key_custody() {
     managed_session(None, "claude-sonnet-4-5-20250929").await;
 }
@@ -66,6 +71,10 @@ async fn managed_session_delivers_through_bound_guest() {
 }
 
 async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
+    managed_session_over(guest, model, false).await;
+}
+
+async fn managed_session_over(guest: Option<Arc<ManagedComponent>>, model: &str, invoke: bool) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -96,7 +105,11 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
         (
             BEDROCK_HOST,
             bedrock::base_url("us-east-1").unwrap(),
-            "PROVIDER_PROTOCOL_BEDROCK_CONVERSE",
+            if invoke {
+                "PROVIDER_PROTOCOL_BEDROCK_MODEL_INVOKE"
+            } else {
+                "PROVIDER_PROTOCOL_BEDROCK_CONVERSE"
+            },
         )
     } else if model.starts_with("claude-") {
         (
@@ -112,7 +125,11 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
         )
     };
     let reference = "A".repeat(43);
-    let registration = validator_registration(model, &reference);
+    let registration = if invoke {
+        invoke_model_registration(&reference)
+    } else {
+        validator_registration(model, &reference)
+    };
     let project = &registration.configuration.parent.value;
     let connection = ProviderConnectionId::try_from(registration.id.as_option().unwrap()).unwrap();
     let binding = &registration.initial_binding;
@@ -155,7 +172,9 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
     )
     .unwrap();
     let digest = Sha256Digest::of(b"catalog definition");
-    let approved = if model == bedrock::MODEL {
+    let approved = if invoke {
+        ApprovedModel::bedrock_invoke_model("us-east-1", model.into(), "nova-micro".into(), "1".into(), digest)
+    } else if model == bedrock::MODEL {
         ApprovedModel::bedrock("us-east-1", model.into(), "nova-micro".into(), "1".into(), digest)
     } else if model.starts_with("claude-") {
         ApprovedModel::anthropic(model.into(), "claude-sonnet".into(), "1".into(), digest)
@@ -257,8 +276,11 @@ async fn managed_session(guest: Option<Arc<ManagedComponent>>, model: &str) {
             6 => other.provider_subject.get_or_insert_default().value = "unexpected".into(),
             7 => {
                 other.protocol = Some(
-                    if model == bedrock::MODEL {
-                        ProviderProtocol::OpenaiResponses
+                    // The other Bedrock API needs its own registration, validation and grant.
+                    if invoke {
+                        ProviderProtocol::BedrockConverse
+                    } else if model == bedrock::MODEL {
+                        ProviderProtocol::BedrockModelInvoke
                     } else {
                         ProviderProtocol::BedrockConverse
                     }

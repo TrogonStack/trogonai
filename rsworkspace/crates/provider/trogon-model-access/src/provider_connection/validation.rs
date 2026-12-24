@@ -224,6 +224,8 @@ enum ValidationKind {
     OpenaiChatCompletionsBearerActivationV3,
     BedrockConverseBearerActivationV1,
     BedrockConverseBearerActivationV2,
+    BedrockInvokeModelBearerActivationV1,
+    BedrockInvokeModelBearerActivationV2,
     AnthropicMessagesXApiKeyActivationV2,
     AnthropicMessagesXApiKeyActivationV3,
     GeminiGenerateContentXGoogApiKeyActivationV2,
@@ -287,7 +289,9 @@ impl ReceiptRecord {
                 | ValidationKind::OpenaiChatCompletionsBearerActivationV2
                 | ValidationKind::OpenaiChatCompletionsBearerActivationV3
                 | ValidationKind::BedrockConverseBearerActivationV1
-                | ValidationKind::BedrockConverseBearerActivationV2,
+                | ValidationKind::BedrockConverseBearerActivationV2
+                | ValidationKind::BedrockInvokeModelBearerActivationV1
+                | ValidationKind::BedrockInvokeModelBearerActivationV2,
                 Some(pin),
             ) => Ok(Some(ValidatedCredentialPin {
                 version: CredentialVersion::new(pin.version).map_err(|_| Error::Malformed)?,
@@ -341,6 +345,7 @@ fn receipt_record(
         ValidationKind::OpenaiResponsesBearerActivationV3
             | ValidationKind::OpenaiChatCompletionsBearerActivationV3
             | ValidationKind::BedrockConverseBearerActivationV2
+            | ValidationKind::BedrockInvokeModelBearerActivationV2
             | ValidationKind::AnthropicMessagesXApiKeyActivationV3
             | ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3
     ) != record.command_id.is_some()
@@ -469,6 +474,10 @@ impl ResponsesRoute<'_> {
             ValidationKind::BedrockConverseBearerActivationV1 | ValidationKind::BedrockConverseBearerActivationV2 => {
                 self.provider == "bedrock" && self.protocol == v1alpha1::ProviderProtocol::BedrockConverse
             }
+            ValidationKind::BedrockInvokeModelBearerActivationV1
+            | ValidationKind::BedrockInvokeModelBearerActivationV2 => {
+                self.provider == "bedrock" && self.protocol == v1alpha1::ProviderProtocol::BedrockModelInvoke
+            }
             ValidationKind::AnthropicMessagesXApiKeyActivationV2
             | ValidationKind::AnthropicMessagesXApiKeyActivationV3 => {
                 self.provider == "anthropic" && self.protocol == v1alpha1::ProviderProtocol::AnthropicMessages
@@ -550,6 +559,9 @@ fn responses_route(
             ("bedrock", v1alpha1::ProviderProtocol::BedrockConverse) => {
                 super::bedrock::converse_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
             }
+            ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke) => {
+                super::bedrock::invoke_model_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
+            }
             ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages) => {
                 anthropic::messages_uri(&endpoint.base_url, &offering.identifier.as_option()?.value).is_some()
             }
@@ -607,6 +619,10 @@ fn managed_route_supports_scheme(
         ) | (
             "bedrock",
             v1alpha1::ProviderProtocol::BedrockConverse,
+            Some(v1alpha1::AuthorizationScheme::BearerToken)
+        ) | (
+            "bedrock",
+            v1alpha1::ProviderProtocol::BedrockModelInvoke,
             Some(v1alpha1::AuthorizationScheme::BearerToken)
         ) | (
             "anthropic",

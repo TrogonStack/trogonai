@@ -40,6 +40,8 @@ pub enum Endpoint {
     OpenAiChatCompletions,
     #[serde(rename = "bedrock-us-east-1")]
     BedrockEast,
+    #[serde(rename = "bedrock-us-east-1-invoke-model")]
+    BedrockEastInvokeModel,
     #[serde(rename = "anthropic-messages")]
     AnthropicMessages,
     #[serde(rename = "google-gemini")]
@@ -51,7 +53,7 @@ impl Endpoint {
         match self {
             Self::OpenAi => "openai",
             Self::OpenAiChatCompletions => "openai",
-            Self::BedrockEast => "bedrock",
+            Self::BedrockEast | Self::BedrockEastInvokeModel => "bedrock",
             Self::AnthropicMessages => "anthropic",
             Self::GoogleGemini => "google-gemini",
         }
@@ -61,7 +63,7 @@ impl Endpoint {
         match self {
             Self::OpenAi => None,
             Self::OpenAiChatCompletions => None,
-            Self::BedrockEast => Some("us-east-1"),
+            Self::BedrockEast | Self::BedrockEastInvokeModel => Some("us-east-1"),
             Self::AnthropicMessages => None,
             Self::GoogleGemini => None,
         }
@@ -71,7 +73,7 @@ impl Endpoint {
         match self {
             Self::OpenAi => OPENAI_BASE_URL,
             Self::OpenAiChatCompletions => OPENAI_BASE_URL,
-            Self::BedrockEast => bedrock::BASE_URL,
+            Self::BedrockEast | Self::BedrockEastInvokeModel => bedrock::BASE_URL,
             Self::AnthropicMessages => anthropic::BASE_URL,
             Self::GoogleGemini => google::BASE_URL,
         }
@@ -82,6 +84,7 @@ impl Endpoint {
             Self::OpenAi => v1alpha1::ProviderProtocol::OpenaiResponses,
             Self::OpenAiChatCompletions => v1alpha1::ProviderProtocol::OpenaiChatCompletions,
             Self::BedrockEast => v1alpha1::ProviderProtocol::BedrockConverse,
+            Self::BedrockEastInvokeModel => v1alpha1::ProviderProtocol::BedrockModelInvoke,
             Self::AnthropicMessages => v1alpha1::ProviderProtocol::AnthropicMessages,
             Self::GoogleGemini => v1alpha1::ProviderProtocol::GeminiGenerateContent,
         }
@@ -165,6 +168,19 @@ impl ApprovedModel {
             catalog_version,
             catalog_digest,
         })
+    }
+
+    /// Separate from [`Self::bedrock`] so a Converse approval never admits `InvokeModel`.
+    pub fn bedrock_invoke_model(
+        region: &str,
+        served_model: String,
+        catalog_model_id: String,
+        catalog_version: String,
+        catalog_digest: Sha256Digest,
+    ) -> Result<Self, ProviderProbeError> {
+        let mut approved = Self::bedrock(region, served_model, catalog_model_id, catalog_version, catalog_digest)?;
+        approved.endpoint = Endpoint::BedrockEastInvokeModel;
+        Ok(approved)
     }
 
     pub fn anthropic(
@@ -281,6 +297,7 @@ enum ProbeKind {
     OpenAi,
     OpenAiChat,
     Bedrock,
+    BedrockInvokeModel,
     Anthropic,
     GoogleGemini,
 }
@@ -383,6 +400,13 @@ where
                     .map_err(|_| ProviderProbeError::Request)?;
                 (ProbeKind::Bedrock, uri.clone(), json_request(&uri, payload)?)
             }
+            ("bedrock", v1alpha1::ProviderProtocol::BedrockModelInvoke) => {
+                let uri =
+                    bedrock::invoke_model_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
+                let payload = bedrock::invoke_request_body("Reply with OK.", MAX_OUTPUT_TOKENS.into())
+                    .map_err(|_| ProviderProbeError::Request)?;
+                (ProbeKind::BedrockInvokeModel, uri.clone(), json_request(&uri, payload)?)
+            }
             ("anthropic", v1alpha1::ProviderProtocol::AnthropicMessages) => {
                 let uri =
                     anthropic::messages_uri(route.base_url, route.served_model).ok_or(ProviderProbeError::Request)?;
@@ -457,6 +481,8 @@ where
             kind: match (kind, command) {
                 (ProbeKind::Bedrock, Some(_)) => ValidationKind::BedrockConverseBearerActivationV2,
                 (ProbeKind::Bedrock, None) => ValidationKind::BedrockConverseBearerActivationV1,
+                (ProbeKind::BedrockInvokeModel, Some(_)) => ValidationKind::BedrockInvokeModelBearerActivationV2,
+                (ProbeKind::BedrockInvokeModel, None) => ValidationKind::BedrockInvokeModelBearerActivationV1,
                 (ProbeKind::Anthropic, Some(_)) => ValidationKind::AnthropicMessagesXApiKeyActivationV3,
                 (ProbeKind::Anthropic, None) => ValidationKind::AnthropicMessagesXApiKeyActivationV2,
                 (ProbeKind::GoogleGemini, Some(_)) => ValidationKind::GeminiGenerateContentXGoogApiKeyActivationV3,
@@ -580,7 +606,7 @@ async fn read_probe(
         body.extend_from_slice(&chunk);
     }
     match kind {
-        ProbeKind::Bedrock => bedrock::decode_response(&body)
+        ProbeKind::Bedrock | ProbeKind::BedrockInvokeModel => bedrock::decode_response(&body)
             .filter(|reply| reply.output_tokens <= u32::from(MAX_OUTPUT_TOKENS))
             .map(drop)
             .ok_or(ProviderProbeError::Response),

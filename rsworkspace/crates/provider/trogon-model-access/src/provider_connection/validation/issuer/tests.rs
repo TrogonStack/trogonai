@@ -276,7 +276,7 @@ async fn validates_a_pending_route_and_issues_the_attested_credential_version() 
         ));
         let (listener, connector, acceptor) = local_openai_fixture().await;
         let address = listener.local_addr().unwrap();
-        let serve = serve_probe(listener, acceptor, model, |bearer| !bearer.is_empty());
+        let serve = serve_probe(listener, acceptor, model, false, |bearer| !bearer.is_empty());
         let command = CommandId::new(Uuid::new_v4());
         let linked = std::cell::OnceCell::new();
         let probe = validator.probe_and_issue(
@@ -337,7 +337,8 @@ where
     } else {
         "api.openai.com"
     };
-    let serve = serve_probe(listener, acceptor, model, matches);
+    let invoke = validator.approved.endpoint == Endpoint::BedrockEastInvokeModel;
+    let serve = serve_probe(listener, acceptor, model, invoke, matches);
     let checks = std::cell::Cell::new(0);
     let linked = std::cell::OnceCell::new();
     let probe = validator.probe_and_issue(
@@ -480,7 +481,26 @@ pub(in crate::provider_connection::validation) async fn local_tls_fixture(
     )
 }
 
-async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, matches: impl FnOnce(&str) -> bool) {
+/// The fixture registration moved from Converse to `InvokeModel`, nothing else changed.
+pub(in crate::provider_connection::validation) fn invoke_model_registration(
+    reference: &str,
+) -> v1alpha1::ProviderConnectionRegistration {
+    let mut registration = validator_registration(bedrock::MODEL, reference);
+    let mut configuration = registration.configuration.as_option().unwrap().clone();
+    configuration.supported_protocols = vec![v1alpha1::ProviderProtocol::BedrockModelInvoke.into()];
+    registration.configuration_bytes = configuration.encode_to_vec();
+    registration.configuration_digest = MessageField::some(digest(&registration.configuration_bytes));
+    registration.configuration = MessageField::some(configuration);
+    registration
+}
+
+async fn serve_probe(
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    model: &str,
+    invoke: bool,
+    matches: impl FnOnce(&str) -> bool,
+) {
     let (socket, _) = listener.accept().await.unwrap();
     let mut stream = acceptor.accept(socket).await.unwrap();
     let mut received = Vec::new();
@@ -496,7 +516,10 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, 
     };
     let headers = std::str::from_utf8(&received[..header_end]).unwrap();
     if model == bedrock::MODEL {
-        assert!(headers.starts_with("POST /model/amazon.nova-micro-v1%3A0/converse HTTP/1.1\r\n"));
+        let operation = if invoke { "invoke" } else { "converse" };
+        assert!(headers.starts_with(&format!(
+            "POST /model/amazon.nova-micro-v1%3A0/{operation} HTTP/1.1\r\n"
+        )));
         assert!(
             headers
                 .lines()
@@ -547,6 +570,7 @@ async fn serve_probe(listener: TcpListener, acceptor: TlsAcceptor, model: &str, 
         assert_eq!(body["inferenceConfig"]["maxTokens"], MAX_OUTPUT_TOKENS);
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["messages"][0]["content"][0]["text"], "Reply with OK.");
+        assert_eq!(body["schemaVersion"].as_str(), invoke.then_some("messages-v1"));
         serde_json::json!({
             "output":{"message":{"role":"assistant","content":[{"text":"OK"}]}},
             "stopReason":"end_turn","usage":{"inputTokens":4,"outputTokens":1,"totalTokens":5}

@@ -130,6 +130,7 @@ enum PrimaryTarget {
     AnthropicMessages(Uri),
     GoogleGemini(Uri),
     Converse(Uri),
+    InvokeModel(Uri),
 }
 
 #[derive(PartialEq, Eq)]
@@ -495,6 +496,13 @@ fn match_route(
             (
                 PrimaryTarget::Converse(uri),
                 ApprovedModel::bedrock("us-east-1", model, catalog_id, version, definition),
+            )
+        }
+        Some(ProviderProtocol::BedrockModelInvoke) => {
+            let uri = bedrock::invoke_model_uri(active.base_url, &model).ok_or(SessionRouteError::Route)?;
+            (
+                PrimaryTarget::InvokeModel(uri),
+                ApprovedModel::bedrock_invoke_model("us-east-1", model, catalog_id, version, definition),
             )
         }
         _ => return Err(SessionRouteError::Route),

@@ -336,6 +336,13 @@ async fn validate(
             settings.catalog_version,
             catalog_digest,
         ),
+        Endpoint::BedrockEastInvokeModel => ApprovedModel::bedrock_invoke_model(
+            "us-east-1",
+            settings.served_model,
+            settings.catalog_model_id,
+            settings.catalog_version,
+            catalog_digest,
+        ),
         Endpoint::AnthropicMessages => ApprovedModel::anthropic(
             settings.served_model,
             settings.catalog_model_id,

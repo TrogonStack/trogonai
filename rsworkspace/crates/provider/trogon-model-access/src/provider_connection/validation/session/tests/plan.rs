@@ -51,6 +51,37 @@ pub(super) fn driver(model: &str) -> plan::ModelDriverRef {
     }
 }
 
+/// The Bedrock model ID alone does not name the API, so the route's protocol does.
+pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDriverRef {
+    let invoke = route.protocol.and_then(|value| value.as_known()) == Some(super::ProviderProtocol::BedrockModelInvoke);
+    let mut driver = driver(&route.provider_model.value);
+    if invoke {
+        driver.driver_id = Some("invoke-model".into());
+        driver.definition_digest = digest(b"invoke-model").into();
+    }
+    driver
+}
+
+pub(super) fn invokes_model(driver: &plan::ModelDriverRef) -> bool {
+    driver.driver_id.as_deref() == Some("invoke-model")
+}
+
+/// The exact URI and body the selected Bedrock API must put on the wire.
+pub(super) fn bedrock_wire(driver: &plan::ModelDriverRef, text: &str) -> (axum::http::Uri, Vec<u8>) {
+    use super::bedrock;
+    if invokes_model(driver) {
+        (
+            bedrock::invoke_model_uri(bedrock::BASE_URL, bedrock::MODEL).unwrap(),
+            bedrock::invoke_request_body(text, 4096).unwrap(),
+        )
+    } else {
+        (
+            bedrock::converse_uri(bedrock::BASE_URL, bedrock::MODEL).unwrap(),
+            bedrock::request_body(text, 4096).unwrap(),
+        )
+    }
+}
+
 pub(super) fn managed(
     project: &str,
     mut route: plan::ResolvedModelRoute,
@@ -68,7 +99,7 @@ pub(super) fn managed(
     route.contract_version = Some(1);
     route.contract = contract(plan::ResolvedModelRoute::FULL_NAME).into();
     route.model_selection_digest = settings.configuration_digest.clone();
-    route.driver = driver(&route.provider_model.value).into();
+    route.driver = route_driver(&route).into();
 
     let implementation: agent::AgentImplementation = serde_json::from_value(json!({
         "registeredExtension":{"extensionId":"runtime","version":"1"},

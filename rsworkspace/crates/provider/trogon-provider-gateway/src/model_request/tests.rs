@@ -310,6 +310,26 @@ fn managed_drivers_refuse_unreviewed_destinations_and_models() {
         );
     }
 
+    let nova = "amazon.nova-micro-v1:0";
+    let east = "https://bedrock-runtime.us-east-1.amazonaws.com";
+    let bedrock = |protocol, base_url: &str, model: &str, management| {
+        configured_uri(&state("bedrock", protocol, base_url, model), model, management)
+    };
+    let invoke = v1alpha1::ProviderProtocol::BedrockModelInvoke;
+    assert_eq!(
+        bedrock(invoke, east, nova, true).unwrap(),
+        format!("{east}/model/amazon.nova-micro-v1%3A0/invoke")
+            .parse::<Uri>()
+            .unwrap()
+    );
+    for denied in [
+        bedrock(invoke, east, nova, false),
+        bedrock(invoke, "https://bedrock-runtime.us-west-2.amazonaws.com", nova, true),
+        bedrock(invoke, east, "amazon.nova-lite-v1:0", true),
+        bedrock(v1alpha1::ProviderProtocol::AnthropicMessages, east, nova, true),
+    ] {
+        assert!(matches!(denied, Err(ModelRequestError::RouteDenied)));
+    }
     let legacy = "claude-3-7-sonnet-20250219";
     assert!(matches!(
         configured_uri(
@@ -324,6 +344,82 @@ fn managed_drivers_refuse_unreviewed_destinations_and_models() {
         ),
         Err(ModelRequestError::RouteDenied)
     ));
+}
+
+#[test]
+fn the_operator_stream_command_refuses_both_bedrock_apis() {
+    let model = "amazon.nova-micro-v1:0";
+    let state = |protocol: v1alpha1::ProviderProtocol| {
+        let authentication = v1alpha1::StoredApiKeyAuthentication {
+            authorization: EnumValue::from(v1alpha1::AuthorizationScheme::BearerToken),
+            ..Default::default()
+        };
+        ProviderConnectionState::from(state_v1::State {
+            state: Some(state_v1::state::State::Present(Box::new(
+                state_v1::ProviderConnection {
+                    lifecycle: EnumValue::from(v1alpha1::ProviderConnectionLifecycle::Active),
+                    routing_policy: MessageField::some(v1alpha1::ProviderRoutingPolicy {
+                        eligibility: EnumValue::from(v1alpha1::ProviderRoutingEligibility::Enabled),
+                        ..Default::default()
+                    }),
+                    configuration: MessageField::some(v1alpha1::ProviderConnectionConfiguration {
+                        provider: MessageField::some(v1alpha1::ProviderId {
+                            value: "bedrock".to_owned(),
+                        }),
+                        access_scope: EnumValue::from(v1alpha1::ProviderAccessScope::Managed),
+                        endpoint: MessageField::some(v1alpha1::ProviderEndpoint {
+                            endpoint: Some(v1alpha1::provider_endpoint::Endpoint::Network(Box::new(
+                                v1alpha1::NetworkEndpoint {
+                                    base_url: "https://bedrock-runtime.us-east-1.amazonaws.com".to_owned(),
+                                },
+                            ))),
+                        }),
+                        allowed_models: vec![v1alpha1::ProviderModelOffering {
+                            identifier: MessageField::some(v1alpha1::ProviderModelIdentifier {
+                                value: model.to_owned(),
+                            }),
+                            ..Default::default()
+                        }],
+                        supported_protocols: vec![EnumValue::from(protocol)],
+                        ..Default::default()
+                    }),
+                    bindings: vec![state_v1::BindingState {
+                        lifecycle: EnumValue::from(v1alpha1::CredentialBindingLifecycle::Active),
+                        binding: MessageField::some(v1alpha1::CredentialBinding {
+                            configuration: MessageField::some(v1alpha1::CredentialBindingConfiguration {
+                                authentication: Some(
+                                    v1alpha1::credential_binding_configuration::Authentication::StoredApiKey(Box::new(
+                                        authentication,
+                                    )),
+                                ),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        }),
+                    }],
+                    ..Default::default()
+                },
+            ))),
+        })
+    };
+    // Neither a Bedrock body nor a Responses-shaped one may reach the provider.
+    let bedrock_body = br#"{"messages":[{"role":"user","content":[{"text":"hi"}]}]}"#.as_slice();
+    let responses_body = br#"{"model":"amazon.nova-micro-v1:0","stream":true,"input":"hi"}"#.as_slice();
+    for protocol in [
+        v1alpha1::ProviderProtocol::BedrockModelInvoke,
+        v1alpha1::ProviderProtocol::BedrockConverse,
+        v1alpha1::ProviderProtocol::OpenaiResponses,
+    ] {
+        for body in [bedrock_body, responses_body] {
+            assert!(
+                matches!(
+                    request_endpoint(&state(protocol), model, body),
+                    Err(ModelRequestError::RouteDenied)
+                ),
+                "{protocol:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -366,6 +462,7 @@ fn hec_and_cloudflare_bindings_are_unsupported_by_every_configured_driver() {
     for (provider, protocol, reviewed) in [
         ("openai", Protocol::OpenaiResponses, Scheme::BearerToken),
         ("bedrock", Protocol::BedrockConverse, Scheme::BearerToken),
+        ("bedrock", Protocol::BedrockModelInvoke, Scheme::BearerToken),
         ("anthropic", Protocol::AnthropicMessages, Scheme::XApiKey),
         ("google-gemini", Protocol::GeminiGenerateContent, Scheme::XGoogApiKey),
         ("openai", Protocol::OpenaiChatCompletions, Scheme::BearerToken),

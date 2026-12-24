@@ -21,6 +21,7 @@ pub(super) struct ManagedSession {
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
     pub(super) history: History,
+    pub(super) driver: trogon_session_plan::wire::plan::ModelDriverRef,
     digest: wire::Digest,
     supervisor: Arc<SupervisorReady>,
     relay_key: trogon_connector_relay::RelayConfirmationKey,
@@ -36,6 +37,7 @@ impl ManagedSession {
         provider: ProviderConnectionHistory,
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
+        let driver = plan::route_driver(&route);
         let (admission, command, plan) = plan::managed(project, route);
         let mut history = History::create(js, tenant, admission, &command).await;
         let started = history.start().await;
@@ -130,6 +132,7 @@ impl ManagedSession {
                 guest,
                 js: js.clone(),
                 history,
+                driver,
                 digest,
                 supervisor: Arc::new(supervisor),
                 signature,

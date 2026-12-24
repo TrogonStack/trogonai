@@ -289,6 +289,7 @@ where
                 matches!(self.ticket.target, PrimaryTarget::OAuthStream(_)),
             )?,
             PrimaryTarget::Converse(_) => invocation.check_converse()?,
+            PrimaryTarget::InvokeModel(_) => invocation.check_invoke_model()?,
         };
         self.revalidate_invocation(invocation.id).await?;
         if !self.route.turns.matches_prompt(invocation.id, prompt) {

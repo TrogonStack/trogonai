@@ -36,7 +36,7 @@ pub(super) async fn check_grants(
         tenant: routes.tenant.clone(),
         key: session.history.key.clone(),
         attempt: "attempt".into(),
-        driver: plan::driver(model),
+        driver: session.driver.clone(),
         plan_digest: session.digest.value.as_slice().try_into().unwrap(),
         model: model.to_owned(),
         audience: NatsToken::new("model-access").unwrap(),
@@ -51,7 +51,7 @@ pub(super) async fn check_grants(
     policy.plan_digest[0] ^= 1;
     policy.driver.version = Some("other".into());
     assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
-    policy.driver = plan::driver(model);
+    policy.driver = session.driver.clone();
     policy.deadline = Instant::now();
     assert!(matches!(issue(&policy).await, Err(GrantError::Expired)));
     policy.deadline = Instant::now() + AUTHORITY_LIFETIME;
@@ -69,7 +69,25 @@ pub(super) async fn check_grants(
             Err(GrantError::Request)
         ));
         let id = grant.primary_invocation_id("same-grant").unwrap();
-        let body = bedrock::request_body("different", 4096).unwrap();
+        // A signed body for the other Bedrock API cannot spend this grant.
+        let mut other_api = policy.driver.clone();
+        other_api.driver_id = Some(
+            if plan::invokes_model(&policy.driver) {
+                "converse"
+            } else {
+                "invoke-model"
+            }
+            .into(),
+        );
+        let foreign = plan::bedrock_wire(&other_api, "test").1;
+        let foreign = PrimaryInvocation { id, body: &foreign };
+        let proof = session
+            .supervisor
+            .prove_primary(grant.ticket(), policy.audience(), &foreign)
+            .await
+            .unwrap();
+        assert!(matches!(grant.admit(&foreign, &proof).await, Err(GrantError::Request)));
+        let body = plan::bedrock_wire(&policy.driver, "different").1;
         let changed = PrimaryInvocation { id, body: &body };
         let proof = session
             .supervisor
@@ -81,7 +99,7 @@ pub(super) async fn check_grants(
         harness::check_backend(session, routes, &policy, custody).await;
         // Provider grants are capped, and the checks above can outlast the first one.
         let grant = issue(&policy).await.unwrap();
-        let body = bedrock::request_body("test", 4096).unwrap();
+        let body = plan::bedrock_wire(&policy.driver, "test").1;
         let request = PrimaryInvocation { id, body: &body };
         let proof = session
             .supervisor
