@@ -290,10 +290,12 @@ impl ChangeTracker {
             _ => change.path().to_path_buf(),
         };
         let state = EntryState::observe(files, &path).await;
-        let extra = match &change {
-            FileChange::Renamed { to, .. } => Some((to.clone(), EntryState::observe(files, to).await)),
-            _ => None,
-        };
+        // A rename's destination is validated by `MovedEntry::is_at` in
+        // `take_back`.  Observing its bytes here would compare the post-move
+        // entry with a content snapshot that can differ for hosts which
+        // preserve identity across the move, and would reject every unchanged
+        // rename before that identity check runs.
+        let extra = None;
         self.push(RecordedChange {
             at,
             change,

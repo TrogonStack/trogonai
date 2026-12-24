@@ -759,6 +759,54 @@ fn an_observed_rename_leaves_a_new_entry_at_the_old_name_alone() {
 }
 
 #[test]
+fn an_observed_rename_still_undoes_when_the_destination_is_unchanged() {
+    let files = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("the unchanged rename is undoable"),
+        Undone::Restored(PathBuf::from("/w/old.txt"))
+    );
+    assert_eq!(contents(&files, "/w/old.txt").as_deref(), Some("moved"));
+    assert!(contents(&files, "/w/new.txt").is_none());
+}
+
+#[test]
+fn an_observed_rename_rejects_a_replacement_at_the_destination() {
+    let files = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/new.txt"), b"user replacement")).expect("a replacement");
+
+    let refused = block_on(tracker.undo_last(&files));
+    assert!(matches!(refused, Err(UndoError::Replaced(path)) if path == Path::new("/w/new.txt")));
+    assert_eq!(contents(&files, "/w/new.txt").as_deref(), Some("user replacement"));
+}
+
+#[test]
 fn an_observed_move_taken_half_back_is_finished_by_the_next_undo() {
     let inner = MemoryFileSystem::new().with_file("/w/new.txt", "moved");
     let mut tracker = ChangeTracker::new();
