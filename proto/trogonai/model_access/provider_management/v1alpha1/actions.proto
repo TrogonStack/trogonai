@@ -1,0 +1,51 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+
+enum ProviderManagementActionKind {
+  PROVIDER_MANAGEMENT_ACTION_KIND_UNSPECIFIED = 0;
+  PROVIDER_MANAGEMENT_ACTION_KIND_EDIT_CONFIGURATION = 1;
+  PROVIDER_MANAGEMENT_ACTION_KIND_DELETE_CONFIGURATION = 2;
+  PROVIDER_MANAGEMENT_ACTION_KIND_TEST_CONNECTION = 3;
+  PROVIDER_MANAGEMENT_ACTION_KIND_TEST_MODEL_ACCESS = 4;
+  PROVIDER_MANAGEMENT_ACTION_KIND_BILLING = 5;
+  PROVIDER_MANAGEMENT_ACTION_KIND_REFRESH = 6;
+  PROVIDER_MANAGEMENT_ACTION_KIND_DISABLE = 7;
+}
+
+enum ProviderManagementActionAvailability {
+  PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_UNSPECIFIED = 0;
+  PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED = 1;
+  PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_DISABLED = 2;
+}
+
+// An observed control state, distinct from whether a probe has run or succeeded.
+// Enabled is neither mutation authorization nor evidence of driver support.
+// A model-access control names its exact native model; other actions do not.
+message ProviderManagementActionCapability {
+  option (buf.validate.message).cel = {
+    id: "provider_management_action.model_target"
+    message: "a model target is present exactly for model-access tests"
+    expression: "(this.kind == 4) == has(this.model)"
+  };
+  ProviderManagementActionKind kind = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  ProviderManagementActionAvailability availability = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.model_access.provider_connections.v1alpha1.ProviderModelIdentifier model = 3;
+  // Safe display text only, never an error classifier or provider response body.
+  string disable_detail = 4;
+}

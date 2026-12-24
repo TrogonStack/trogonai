@@ -14,6 +14,13 @@ This crate has no dependency on any specific storage backend; `trogon-decider-na
 adapter that implements its traits against NATS JetStream, and `#[cfg(feature =
 "test-support")]`'s `InMemoryStore` is another used only in tests.
 
+The [retained store contract](../../../../projects/decider-store-contract/README.md)
+defines the guarantees a command relies on and shows how to run the
+same conformance checks against a new adapter. If a caller retained the
+original conditional append, it can use [`stream::recover_append`](src/stream/recover_append.rs)
+to resolve a lost reply. This may resend the exact batch once with its
+original guard. `CommandExecution` does not invoke recovery automatically.
+
 See `src/lib.rs` for a runnable example, and
 [Decider Platform](../../../../docs/architecture/decider.md) for the full `CommandExecution` flow,
 including snapshot failure recovery and the header/[ADR#0013](../../../../docs/adr/0013-origin-stream-sequence-header.md) interaction.

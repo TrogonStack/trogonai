@@ -1,0 +1,84 @@
+package trogonstack:trogonai@0.1.0;
+
+/// One-call file changes retained and committed by the admitted host.
+interface host-mutations {
+  use host-tools.{tool-call, tool-error, tool-result};
+
+  enum entry-kind { file, directory, sym-link, other }
+  record identity { device: u64, inode: u64, kind: entry-kind }
+  record span { start: u32, end: u32 }
+  record anchor { path-end: u32, identity: identity, components: list<span> }
+  variant directory-state { existing(identity), create(u32) }
+  record directory { component-index: u32, path-end: u32, state: directory-state }
+  enum target-kind { target, parent }
+  enum disposition { target-entry, existing-parent, create-parent }
+  record target { kind: target-kind, disposition: disposition, path-end: u32, expected: option<identity> }
+
+  /// Read-only projection for the shared agent's target classification.
+  /// The host never accepts a projection back as permission to write.
+  record target-proof { canonical-path: string, anchor: anchor, directories: list<directory>, targets: list<target> }
+  enum row-kind { context, addition, deletion, elision, notice }
+  record preview-row { kind: row-kind, old-line: option<u32>, new-line: option<u32>, text: string }
+  record preview {
+    proof: target-proof,
+    display-path: string,
+    basename-start: u32,
+    path-truncated: bool,
+    rows: list<preview-row>,
+    additions: u32,
+    deletions: u32,
+    truncated: bool,
+    before-sha256: option<list<u8>>,
+    after-sha256: list<u8>,
+    after-bytes: u64,
+  }
+  variant publication {
+    not-applied(tool-error),
+    applied(tool-result),
+    indeterminate(tool-error),
+  }
+  enum cleanup-reason { not-empty, identity-changed, remove-failed }
+  record cleanup-residue {
+    path: string,
+    observed: option<identity>,
+    reason: cleanup-reason,
+  }
+
+  /// How much damage the reviewer judged the change could do.
+  enum review-risk { low, medium, high, critical }
+  /// A reviewer's clear verdict on the exact change shown by preview.
+  ///
+  /// Only a clear verdict approves; a cautious one leaves the change for a
+  /// person. The rationale is the reviewer's own, at most 240 bytes
+  /// (`MAX_RATIONALE_BYTES` in trogonai-harness-contracts).
+  record review { risk: review-risk, rationale: string }
+  /// Who approved a staged change, which the host checks and records.
+  variant approval {
+    /// A person approved this change once.
+    person-once,
+    /// A person approved this change and changes like it for the session.
+    person-always,
+    /// The automatic reviewer the guest's permission ladder consulted.
+    reviewer(review),
+    /// A configured rule, a session grant or the permission mode admitted it
+    /// without anyone being asked.
+    rule,
+  }
+
+  resource staged-mutation {
+    preview: func() -> result<preview, tool-error>;
+    /// One approval of the exact resource shown by preview, naming who gave it.
+    /// A second approval, or one the host's policy does not accept, is denied.
+    approve: func(by: approval) -> result<_, tool-error>;
+    cancel: func();
+    /// Directories created by a failed commit that could not be removed safely.
+    cleanup: func() -> list<cleanup-residue>;
+    /// No replacement call, target, precondition or contents are accepted.
+    commit: async func() -> publication;
+  }
+
+  /// Whether the declared host tool requires this retained mutation protocol.
+  required: func(name: string) -> bool;
+
+  stage: async func(request: tool-call) -> result<staged-mutation, tool-error>;
+}

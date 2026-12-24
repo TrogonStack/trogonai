@@ -1,9 +1,7 @@
-use std::time::Duration;
-
 use chrono::{DateTime, Utc};
 
 use super::*;
-use crate::commands::domain::{MessageContent, ScheduleHeaders, TtlDuration};
+use crate::commands::domain::{MessageContent, SamplingSource, ScheduleHeaders, TtlDuration};
 
 fn schedule_id(raw: &str) -> ScheduleId {
     ScheduleId::parse(raw).unwrap()
@@ -28,6 +26,16 @@ fn header_value<'a>(request: &'a ScheduleRequest, name: &str) -> Option<&'a str>
         .map(|header| header.value().as_str())
 }
 
+fn occurrence(delivery: &Delivery, message: &ScheduleMessage) -> Result<DispatchRequest, ScheduleRequestError> {
+    DispatchRequest::build_occurrence(
+        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05"),
+        ScheduleOccurrenceSequence::try_new(1).unwrap(),
+        at("2026-01-01T00:00:00Z"),
+        delivery,
+        message,
+    )
+}
+
 fn dispatch_header_value<'a>(request: &'a DispatchRequest, name: &str) -> Option<&'a str> {
     request
         .headers()
@@ -37,60 +45,10 @@ fn dispatch_header_value<'a>(request: &'a DispatchRequest, name: &str) -> Option
 }
 
 #[test]
-fn build_at_uses_one_shot_schedule_headers() {
-    let id = schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01");
-    let request = ScheduleRequest::build_at(
-        &id,
-        at("2026-01-01T00:00:00Z"),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message(),
-    )
-    .unwrap();
-
-    assert_eq!(
-        header_value(&request, "Nats-Schedule"),
-        Some("@at 2026-01-01T00:00:00Z")
-    );
-    assert_eq!(header_value(&request, "Nats-Schedule-Target"), Some("agent.run"));
-    assert_eq!(request.subject().as_str(), ScheduleSubject::execution(&id).as_str());
-}
-
-#[test]
-fn at_schedule_maps_to_an_at_header_and_correlation_headers() {
-    let id = schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01");
-    let request = ScheduleRequest::build(
-        &id,
-        &Schedule::At {
-            at: at("2026-01-01T00:00:00Z"),
-        },
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message(),
-    )
-    .unwrap();
-
-    assert_eq!(
-        header_value(&request, "Nats-Schedule"),
-        Some("@at 2026-01-01T00:00:00Z")
-    );
-    assert_eq!(header_value(&request, "Nats-Schedule-Target"), Some("agent.run"));
-    assert_eq!(header_value(&request, "Content-Type"), Some("application/json"));
-    assert_eq!(
-        header_value(&request, "Trogon-Schedule-Id").map(str::to_owned),
-        Some(id.to_string())
-    );
-    assert_eq!(request.payload(), br#"{"ok":true}"#);
-    assert_eq!(request.subject().as_str(), ScheduleSubject::execution(&id).as_str());
-}
-
-#[test]
-fn at_schedule_preserves_subsecond_precision() {
-    let request = ScheduleRequest::build(
+fn wakeup_preserves_subsecond_precision() {
+    let request = ScheduleRequest::build_rrule_wakeup(
         &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01"),
-        &Schedule::At {
-            at: at("2026-01-01T00:00:00.123456789Z"),
-        },
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message(),
+        at("2026-01-01T00:00:00.123456789Z"),
     )
     .unwrap();
 
@@ -101,76 +59,9 @@ fn at_schedule_preserves_subsecond_precision() {
 }
 
 #[test]
-fn every_schedule_formats_a_go_duration() {
-    let request = ScheduleRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c19"),
-        &Schedule::every(Duration::from_secs(90)).unwrap(),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message(),
-    )
-    .unwrap();
-
-    assert_eq!(header_value(&request, "Nats-Schedule"), Some("@every 1m30s"));
-}
-
-#[test]
-fn cron_schedule_emits_expression_and_optional_timezone() {
-    let request = ScheduleRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c16"),
-        &Schedule::cron("0 0 * * * *", Some("America/New_York".to_string())).unwrap(),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message(),
-    )
-    .unwrap();
-
-    assert_eq!(header_value(&request, "Nats-Schedule"), Some("0 0 * * * *"));
-    assert_eq!(
-        header_value(&request, "Nats-Schedule-Time-Zone"),
-        Some("America/New_York")
-    );
-}
-
-#[test]
-fn delivery_ttl_and_source_become_headers() {
-    let delivery = Delivery::NatsEvent {
-        route: crate::commands::domain::DeliveryRoute::new("agent.run").unwrap(),
-        ttl: Some(crate::commands::domain::TtlDuration::from_secs(60).unwrap()),
-        source: Some(SamplingSource::latest_from_subject("agent.events").unwrap()),
-    };
-    let request = ScheduleRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c1a"),
-        &Schedule::every(Duration::from_secs(30)).unwrap(),
-        &delivery,
-        &message(),
-    )
-    .unwrap();
-
-    assert_eq!(header_value(&request, "Nats-Schedule-TTL"), Some("1m"));
-    assert_eq!(header_value(&request, "Nats-Schedule-Source"), Some("agent.events"));
-}
-
-#[test]
-fn rrule_schedule_is_unsupported() {
-    let error = ScheduleRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c15"),
-        &Schedule::rrule("2026-01-01T00:00:00Z", "FREQ=DAILY;COUNT=2", None).unwrap(),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message(),
-    )
-    .unwrap_err();
-
-    assert!(matches!(error, ScheduleRequestError::UnsupportedSchedule));
-}
-
-#[test]
-fn rrule_wakeup_targets_scheduler_owned_subject_and_carries_ttl() {
+fn wakeup_targets_scheduler_owned_subject_without_a_ttl() {
     let id = schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c1b");
-    let delivery = Delivery::NatsEvent {
-        route: DeliveryRoute::new("agent.run").unwrap(),
-        ttl: Some(TtlDuration::from_secs(45).unwrap()),
-        source: None,
-    };
-    let request = ScheduleRequest::build_rrule_wakeup(&id, at("2026-06-15T18:00:00Z"), &delivery).unwrap();
+    let request = ScheduleRequest::build_rrule_wakeup(&id, at("2026-06-15T18:00:00Z")).unwrap();
     let key = id.clone();
 
     assert_eq!(request.subject().as_str(), ScheduleSubject::execution(&key).as_str());
@@ -182,7 +73,7 @@ fn rrule_wakeup_targets_scheduler_owned_subject_and_carries_ttl() {
         header_value(&request, "Nats-Schedule-Target"),
         Some(ScheduleSubject::rrule_wakeup(&key).as_str())
     );
-    assert_eq!(header_value(&request, "Nats-Schedule-TTL"), Some("45s"));
+    assert_eq!(header_value(&request, "Nats-Schedule-TTL"), None);
     assert_eq!(header_value(&request, "Content-Type"), Some("application/json"));
     assert_eq!(
         request.payload(),
@@ -191,17 +82,12 @@ fn rrule_wakeup_targets_scheduler_owned_subject_and_carries_ttl() {
 }
 
 #[test]
-fn dispatch_request_targets_user_subject_without_schedule_headers() {
+fn dispatch_request_targets_user_subject_with_user_headers() {
     let message = ScheduleMessage {
         content: MessageContent::json(r#"{"ok":true}"#),
         headers: ScheduleHeaders::new([("x-kind", "0198fa2f6d0a7b1a8cf9f762e73a1c19")]).unwrap(),
     };
-    let request = DispatchRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01"),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message,
-    )
-    .unwrap();
+    let request = occurrence(&Delivery::nats_event("agent.run").unwrap(), &message).unwrap();
 
     assert_eq!(request.subject().as_str(), "agent.run");
     assert_eq!(
@@ -210,17 +96,28 @@ fn dispatch_request_targets_user_subject_without_schedule_headers() {
     );
     assert_eq!(
         dispatch_header_value(&request, "Trogon-Schedule-Id").map(str::to_owned),
-        Some(schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01").to_string())
+        Some(schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05").to_string())
     );
-    assert_eq!(
-        dispatch_header_value(&request, "Trogon-Schedule-Occurrence-Sequence"),
-        None
-    );
+    assert_eq!(dispatch_header_value(&request, "Nats-Schedule"), None);
+    assert_eq!(dispatch_header_value(&request, "Nats-TTL"), None);
     assert_eq!(
         dispatch_header_value(&request, "x-kind"),
         Some("0198fa2f6d0a7b1a8cf9f762e73a1c19")
     );
     assert_eq!(request.payload(), br#"{"ok":true}"#);
+}
+
+#[test]
+fn dispatch_ttl_becomes_a_message_ttl_header() {
+    let delivery = Delivery::NatsEvent {
+        route: DeliveryRoute::new("agent.run").unwrap(),
+        ttl: Some(TtlDuration::from_secs(90).unwrap()),
+        source: None,
+    };
+    let request = occurrence(&delivery, &message()).unwrap();
+
+    assert_eq!(dispatch_header_value(&request, "Nats-TTL"), Some("1m30s"));
+    assert_eq!(dispatch_header_value(&request, "Nats-Schedule-TTL"), None);
 }
 
 #[test]
@@ -245,26 +142,23 @@ fn occurrence_dispatch_request_carries_read_model_identity_headers() {
 }
 
 #[test]
-fn dispatch_request_rejects_sampling_and_scheduler_owned_headers() {
+fn dispatch_request_rejects_internal_sampling_and_scheduler_owned_headers() {
     let delivery = Delivery::NatsEvent {
         route: DeliveryRoute::new("agent.run").unwrap(),
         ttl: None,
-        source: Some(SamplingSource::latest_from_subject("agent.events").unwrap()),
+        source: Some(SamplingSource::latest_from_subject("trogon.scheduler.cache").unwrap()),
     };
-    let sampling =
-        DispatchRequest::build(&schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01"), &delivery, &message()).unwrap_err();
-    assert!(matches!(sampling, ScheduleRequestError::UnsupportedDispatchSource));
+    let sampling = occurrence(&delivery, &message()).unwrap_err();
+    assert!(matches!(
+        sampling,
+        ScheduleRequestError::SourceIsSchedulerInternal { .. }
+    ));
 
     let message = ScheduleMessage {
         content: MessageContent::json("{}"),
         headers: ScheduleHeaders::new([("Nats-Msg-Id", "value")]).unwrap(),
     };
-    let reserved = DispatchRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c01"),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &message,
-    )
-    .unwrap_err();
+    let reserved = occurrence(&Delivery::nats_event("agent.run").unwrap(), &message).unwrap_err();
     assert!(matches!(reserved, ScheduleRequestError::ReservedUserHeader { .. }));
 }
 
@@ -278,6 +172,7 @@ fn nats_reserved_headers_are_detected() {
         "Nats-Schedule-Target",
         "Nats-Schedule-Time-Zone",
         "Nats-Schedule-TTL",
+        "Nats-TTL",
     ] {
         assert!(is_reserved_header(reserved), "{reserved}");
     }
@@ -296,15 +191,7 @@ fn reserved_user_headers_are_rejected() {
             content: MessageContent::json("{}"),
             headers: ScheduleHeaders::new([(reserved, "value")]).unwrap(),
         };
-        let error = ScheduleRequest::build(
-            &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05"),
-            &Schedule::At {
-                at: at("2026-01-01T00:00:00Z"),
-            },
-            &Delivery::nats_event("agent.run").unwrap(),
-            &with_reserved,
-        )
-        .unwrap_err();
+        let error = occurrence(&Delivery::nats_event("agent.run").unwrap(), &with_reserved).unwrap_err();
 
         assert!(
             matches!(error, ScheduleRequestError::ReservedUserHeader { .. }),
@@ -319,18 +206,14 @@ fn user_headers_are_copied_through_after_the_scheduler_headers() {
         content: MessageContent::json("{}"),
         headers: ScheduleHeaders::new([("x-kind", "0198fa2f6d0a7b1a8cf9f762e73a1c19")]).unwrap(),
     };
-    let request = ScheduleRequest::build(
-        &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05"),
-        &Schedule::At {
-            at: at("2026-01-01T00:00:00Z"),
-        },
-        &Delivery::nats_event("agent.run").unwrap(),
-        &with_user,
-    )
-    .unwrap();
+    let request = occurrence(&Delivery::nats_event("agent.run").unwrap(), &with_user).unwrap();
 
     assert_eq!(
-        header_value(&request, "x-kind"),
+        request.headers().last().map(|header| header.name().as_str()),
+        Some("x-kind")
+    );
+    assert_eq!(
+        dispatch_header_value(&request, "x-kind"),
         Some("0198fa2f6d0a7b1a8cf9f762e73a1c19")
     );
 }
@@ -349,15 +232,7 @@ fn delivery_target_inside_a_scheduler_namespace_is_rejected() {
         "trogon.scheduler.corrupt-checkpoint",
         "trogon.scheduler.anything",
     ] {
-        let error = ScheduleRequest::build(
-            &id,
-            &Schedule::At {
-                at: at("2026-01-01T00:00:00Z"),
-            },
-            &Delivery::nats_event(target).unwrap(),
-            &message(),
-        )
-        .unwrap_err();
+        let error = occurrence(&Delivery::nats_event(target).unwrap(), &message()).unwrap_err();
 
         assert!(
             matches!(error, ScheduleRequestError::TargetIsSchedulerInternal { .. }),
@@ -380,10 +255,12 @@ fn delivery_target_outside_scheduler_namespaces_is_accepted() {
 
 #[test]
 fn request_errors_display_and_expose_sources() {
-    let unsupported = ScheduleRequestError::UnsupportedSchedule;
+    let unsupported = ScheduleRequestError::SourceIsSchedulerInternal {
+        subject: "trogon.scheduler.cache".into(),
+    };
     assert_eq!(
         unsupported.to_string(),
-        "schedule kind is not supported by NATS message scheduling"
+        "sampling source 'trogon.scheduler.cache' is inside a scheduler-owned namespace"
     );
     assert!(std::error::Error::source(&unsupported).is_none());
 

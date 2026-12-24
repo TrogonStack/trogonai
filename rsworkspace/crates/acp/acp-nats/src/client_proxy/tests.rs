@@ -32,22 +32,66 @@ async fn request_permission_publishes_to_correct_subject() {
     assert_eq!(result.unwrap().outcome, RequestPermissionOutcome::Cancelled);
 }
 
-#[tokio::test]
-async fn session_notification_publishes_to_correct_subject() {
-    let nats = AdvancedMockNatsClient::new();
-    let p = proxy(nats.clone());
+const UPDATE_SUBJECT: &str = "acp.v1.session.s1.client.session.update";
 
-    let notif = SessionNotification::new(
+fn hello() -> SessionNotification {
+    SessionNotification::new(
         "s1",
         SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from("hello"))),
-    );
-    let result = p.session_notification(notif).await;
+    )
+}
 
-    assert!(result.is_ok());
-    assert_eq!(
-        nats.published_messages(),
-        vec!["acp.v1.session.s1.client.session.update"]
+fn message_id(headers: &async_nats::HeaderMap) -> String {
+    headers
+        .get(async_nats::header::NATS_MESSAGE_ID)
+        .expect("a stored update carries a message id")
+        .to_string()
+}
+
+#[tokio::test]
+async fn session_notification_is_stored_in_the_stream_and_waits_for_its_acknowledgement() {
+    let nats = AdvancedMockNatsClient::new();
+    nats.set_response(UPDATE_SUBJECT, r#"{"stream":"ACP_CLIENT_OPS","seq":7}"#.into());
+
+    proxy(nats.clone()).session_notification(hello()).await.expect("stored");
+
+    let requests = nats.requested_headers();
+    assert_eq!(requests.len(), 1);
+    assert!(!message_id(&requests[0]).is_empty());
+    assert!(
+        nats.published_messages().is_empty(),
+        "it is not also published to core NATS"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_notification_sent_again_after_a_lost_acknowledgement_keeps_its_message_id() {
+    let nats = AdvancedMockNatsClient::new();
+    nats.set_response(UPDATE_SUBJECT, r#"{"stream":"ACP_CLIENT_OPS","seq":7}"#.into());
+    nats.fail_next_request();
+
+    proxy(nats.clone()).session_notification(hello()).await.expect("stored");
+
+    let ids: Vec<String> = nats.requested_headers().iter().map(message_id).collect();
+    assert_eq!(ids.len(), 2, "one failed try, then the one that was stored");
+    assert_eq!(ids[0], ids[1], "the stream stores the two tries once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_notification_the_stream_keeps_refusing_fails_at_the_proxy_timeout() {
+    let nats = AdvancedMockNatsClient::new();
+    nats.set_response(
+        UPDATE_SUBJECT,
+        r#"{"error":{"code":503,"err_code":10077,"description":"stream store failed"}}"#.into(),
+    );
+
+    let error = proxy(nats.clone())
+        .session_notification(hello())
+        .await
+        .expect_err("never stored");
+
+    assert_eq!(error.code, ErrorCode::INTERNAL_ERROR, "{error}");
+    assert!(nats.requested_headers().len() > 1, "it tried again before giving up");
 }
 
 #[tokio::test]
@@ -183,18 +227,24 @@ async fn elicitation_create_publishes_to_correct_subject() {
 }
 
 #[tokio::test]
-async fn elicitation_complete_publishes_to_correct_subject() {
+async fn elicitation_complete_is_stored_in_the_stream() {
     let nats = AdvancedMockNatsClient::new();
-    let p = proxy(nats.clone());
+    nats.set_response(
+        "acp.v1.session.s1.client.elicitation.complete",
+        r#"{"stream":"ACP_CLIENT_OPS","seq":3}"#.into(),
+    );
 
-    let result = p
+    proxy(nats.clone())
         .elicitation_complete(CompleteElicitationNotification::new("elicitation-1"))
-        .await;
+        .await
+        .expect("stored");
 
-    assert!(result.is_ok());
-    assert_eq!(
-        nats.published_messages(),
-        vec!["acp.v1.session.s1.client.elicitation.complete"]
+    let requests = nats.requested_headers();
+    assert_eq!(requests.len(), 1);
+    assert!(!message_id(&requests[0]).is_empty());
+    assert!(
+        nats.published_messages().is_empty(),
+        "it is not also published to core NATS"
     );
 }
 
@@ -203,4 +253,65 @@ fn to_acp_error_preserves_message() {
     let err = to_acp_error("something went wrong");
     assert_eq!(err.code, ErrorCode::INTERNAL_ERROR);
     assert_eq!(err.message, "something went wrong");
+}
+
+fn raw(json: &str) -> std::sync::Arc<serde_json::value::RawValue> {
+    serde_json::value::RawValue::from_string(json.to_string())
+        .unwrap()
+        .into()
+}
+
+#[tokio::test]
+async fn ext_method_requests_on_the_session_ext_subject_with_the_exact_name() {
+    let nats = AdvancedMockNatsClient::new();
+    set_wire_json_response(
+        &nats,
+        "acp.v1.session.s1.client.ext._vendor/x",
+        &serde_json::json!({"ok": true}),
+    );
+
+    let p = proxy(nats.clone());
+    let response = p
+        .ext_method(ExtRequest::new("_vendor/x", raw(r#"{"sessionId":"s1"}"#)))
+        .await
+        .unwrap();
+
+    assert_eq!(response.0.get(), r#"{"ok":true}"#);
+    let body: serde_json::Value = serde_json::from_slice(&nats.requested_payloads()[0]).unwrap();
+    assert_eq!(body["params"], serde_json::json!({"sessionId": "s1"}));
+}
+
+#[tokio::test]
+async fn ext_method_adds_the_leading_underscore_only_when_missing() {
+    let nats = AdvancedMockNatsClient::new();
+    set_wire_json_response(
+        &nats,
+        "acp.v1.session.s1.client.ext._vendor/x",
+        &serde_json::json!(null),
+    );
+
+    let p = proxy(nats.clone());
+    p.ext_method(ExtRequest::new("vendor/x", raw("{}"))).await.unwrap();
+}
+
+#[tokio::test]
+async fn ext_method_refuses_a_name_no_subject_can_carry() {
+    let p = proxy(AdvancedMockNatsClient::new());
+    let error = p.ext_method(ExtRequest::new("_bad name", raw("{}"))).await.unwrap_err();
+    assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn ext_notification_publishes_on_the_session_ext_subject() {
+    let nats = AdvancedMockNatsClient::new();
+    let p = proxy(nats.clone());
+
+    p.ext_notification(ExtNotification::new("_vendor/x", raw(r#"{"sessionId":"s1"}"#)))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        nats.published_messages(),
+        vec!["acp.v1.session.s1.client.ext._vendor/x"]
+    );
 }

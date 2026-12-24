@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -180,16 +180,8 @@ fn executable() -> io::Result<PathBuf> {
         return Ok(path.into());
     }
     let current = std::env::current_exe()?;
-    let directory = current
-        .parent()
-        .ok_or_else(|| io::Error::other("missing test executable directory"))?;
-    let directory = if directory.file_name().is_some_and(|name| name == "deps") {
-        directory
-            .parent()
-            .ok_or_else(|| io::Error::other("missing Cargo binary directory"))?
-    } else {
-        directory
-    };
+    let directory =
+        cargo_binary_directory(&current).ok_or_else(|| io::Error::other("missing test executable directory"))?;
     let worker = directory.join("supervisor-kernel-test-worker");
     if !worker.is_file() {
         return Err(io::Error::other(
@@ -197,6 +189,24 @@ fn executable() -> io::Result<PathBuf> {
         ));
     }
     Ok(worker)
+}
+
+/// Finds the directory where Cargo places binaries for the profile that built `test_executable`.
+///
+/// Older Cargo builds test executables in `<profile>/deps/`; Cargo's build-dir layout builds
+/// them in `<profile>/build/<package>/<hash>/out/`. Both uplift binaries into `<profile>/`.
+fn cargo_binary_directory(test_executable: &Path) -> Option<&Path> {
+    let directory = test_executable.parent()?;
+    if directory.file_name().is_some_and(|name| name == "deps") {
+        return directory.parent();
+    }
+    if directory.file_name().is_some_and(|name| name == "out") {
+        let build = directory.parent()?.parent()?.parent()?;
+        if build.file_name().is_some_and(|name| name == "build") {
+            return build.parent();
+        }
+    }
+    Some(directory)
 }
 
 fn log(file: &mut File) -> io::Result<String> {
@@ -334,4 +344,22 @@ fn stale_worker_is_rejected_before_the_case_runs() -> TestResult {
         .ok_or_else(|| io::Error::other("stale worker executed the case"))?;
     assert!(error.to_string().contains("stale kernel worker"), "{error}");
     Ok(())
+}
+
+#[test]
+fn worker_directory_follows_cargo_test_executable_layouts() {
+    for (test_executable, expected) in [
+        ("/target/debug/deps/crate-0123", "/target/debug"),
+        (
+            "/target/debug/build/sandbox-command-supervisor/0123/out/crate-0123",
+            "/target/debug",
+        ),
+        ("/bazel-out/bin/crate_test", "/bazel-out/bin"),
+    ] {
+        assert_eq!(
+            cargo_binary_directory(Path::new(test_executable)),
+            Some(Path::new(expected)),
+            "{test_executable}"
+        );
+    }
 }

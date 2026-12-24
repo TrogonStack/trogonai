@@ -6,6 +6,7 @@ import "buf/validate/validate.proto";
 import "trogonai/connections/account_claims/v1alpha1/lifecycle.proto";
 import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/provisioning.proto";
 import "trogonai/connections/types/v1alpha1/resource_parent.proto";
 
 // resource_parent is the immutable custody project. Dispatch resolves holder
@@ -48,6 +49,20 @@ message HoldProviderAccount {
   trogonai.connections.types.v1alpha1.AuthorizationAttemptId attempt_id = 4 [features.field_presence = LEGACY_REQUIRED];
 
   trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Uses the same NoStream/Released CAS as HoldProviderAccount. Verify the
+// current sealed-custody qualification, registry epoch, canonical claim id
+// and fingerprint for this operation. Only first activation takes a hold.
+message HoldProvisionedAccount {
+  option (buf.validate.message).cel = {
+    id: "hold_provisioned_account.first_generation"
+    message: "only first activation takes a provisioned account hold"
+    expression: "this.provisioning.authorization_generation == 1u"
+  };
+  trogonai.connections.types.v1alpha1.ProviderAccountClaimId claim_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProviderAccountFingerprint fingerprint = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProvisioningRef provisioning = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // Held only, by the holder. Issued with ActivateConnection, whose activation

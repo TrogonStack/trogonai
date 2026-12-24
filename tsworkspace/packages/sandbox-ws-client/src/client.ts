@@ -8,7 +8,14 @@ import {
   retainCommandLaunchAuthority,
 } from './command-launch.ts';
 import type { CancelCommandLaunchResponse } from './command-launch.ts';
-import { errorFromCode, SandboxWsError, TimeoutError, TransportError } from './errors.ts';
+import {
+  errorFromCode,
+  LeaseDeniedError,
+  SandboxWsError,
+  TerminalCleanupError,
+  TimeoutError,
+  TransportError,
+} from './errors.ts';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -20,7 +27,7 @@ import {
   parseFileOpResponse,
   throwOnRefusal,
 } from './fileops.ts';
-import type { Digest, ExecutionId, LeaseId, StdinSeq } from './ids.ts';
+import type { CheckpointId, Digest, ExecutionId, LeaseId, StdinSeq } from './ids.ts';
 import { parseNativeSnapshotDeleteResponse, parseNativeSnapshotReference } from './native-snapshots.ts';
 import type {
   CancelOperationOptions,
@@ -133,6 +140,8 @@ import type {
   WireFileStat,
   WireFileWatchEvent,
   WireSearchMatch,
+  WireSkippedFile,
+  TerminalAttachRequest,
   TerminalOpenRequest,
   TerminalOutputEvent,
 } from './wire.ts';
@@ -257,6 +266,9 @@ function checkRequestTimeout(ms: number | undefined): void {
 /** The client deadline when `requestTimeoutMs` is unset, matching the Rust client. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
+// Keep this aligned with the Docker deletion-confirmation budget in the Rust protocol.
+const COMMAND_RETIREMENT_WAIT_MS = 30_000;
+
 /**
  * Seconds added to the default deadline when a request leaves
  * `timeout_seconds` unset: the gateway's own waits for these tools. The
@@ -265,6 +277,10 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
  */
 const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
   sandbox_run_command: 60,
+  // FILE_TRANSFER_TIMEOUT and FILE_OP_TIMEOUT in the gateway's Rust client.
+  sandbox_write_files: 30,
+  sandbox_read_file: 30,
+  sandbox_file_op: 60,
   sandbox_wait_ready: 30,
   sandbox_wait_sandbox_ready: 30,
   sandbox_lease: 30,
@@ -274,6 +290,8 @@ const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
   sandbox_resume_lease: 30,
   sandbox_suspend_lease: 30,
   sandbox_wake_lease: 30,
+  sandbox_checkpoint_lease: 30,
+  sandbox_reset_lease: 30,
   sandbox_snapshot_lease: 30,
   sandbox_snapshot_delete: 30,
   sandbox_native_snapshot_delete: 30,
@@ -297,11 +315,16 @@ const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
 function requestDeadlineMs(defaultMs: number, tool: string, payload: unknown): number {
   const fields = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
   const op = typeof fields.op === 'object' && fields.op !== null ? (fields.op as Record<string, unknown>) : {};
-  const seconds =
-    typeof fields.timeout_seconds === 'number' ? fields.timeout_seconds : (SERVER_DEFAULT_WAIT_SECONDS[tool] ?? 0);
+  // Match the gateway's Rust client deadline for ordinary lease deletion.
+  const serverWait =
+    tool === 'sandbox_delete_lease' && fields.creation_key === undefined
+      ? 110
+      : (SERVER_DEFAULT_WAIT_SECONDS[tool] ?? 0);
+  const seconds = typeof fields.timeout_seconds === 'number' ? fields.timeout_seconds : serverWait;
   const waitMs =
     (typeof fields.wait_ms === 'number' ? fields.wait_ms : 0) + (typeof op.wait_ms === 'number' ? op.wait_ms : 0);
-  return defaultMs + seconds * 1000 + waitMs;
+  const retirementWaitMs = tool === 'sandbox_run_command' && fields.detached !== true ? COMMAND_RETIREMENT_WAIT_MS : 0;
+  return defaultMs + seconds * 1000 + waitMs + retirementWaitMs;
 }
 
 /** The gateway takes `entity_id` or `name`, never both. */
@@ -328,7 +351,7 @@ interface PendingRequest {
 }
 
 interface EventQueue {
-  push: (event: unknown) => void;
+  push(event: unknown): void;
   end: () => void;
 }
 
@@ -337,6 +360,8 @@ const MAX_UNCLAIMED_TERMINAL_EVENTS = 256;
 
 /** A terminal the gateway opened: its id and the stream of its output. */
 export interface OpenedTerminal {
+  readOnly?: boolean;
+  persistent?: boolean;
   terminalId: string;
   events: AsyncIterable<TerminalOutputEvent>;
 }
@@ -375,6 +400,7 @@ export class SandboxWsClient {
    * id (the gateway subscribes before it opens, so the first prompt can beat
    * the reply). Bounded so unclaimed streams cannot grow without limit.
    */
+  private pendingTerminalOpens = 0;
   private readonly unclaimedTerminalEvents = new Map<string, unknown[]>();
   private closed = false;
   private readonly retryPolicy: ResolvedRetryPolicy;
@@ -483,7 +509,7 @@ export class SandboxWsClient {
         queue.push(frame.event);
         return;
       }
-      this.stashUnclaimedTerminalEvent(frame.stream_id, frame.event);
+      if (this.pendingTerminalOpens > 0) this.stashUnclaimedTerminalEvent(frame.stream_id, frame.event);
     }
   }
 
@@ -596,10 +622,44 @@ export class SandboxWsClient {
 
   async lease(request: LeaseRequest, opts?: { timeoutSeconds?: number }): Promise<LeaseGranted> {
     const payload: Record<string, unknown> = { ...request };
-    if (opts?.timeoutSeconds !== undefined) {
-      payload.timeout_seconds = opts.timeoutSeconds;
+    // Cold VM boots can use the broker's full provider dispatch budget.
+    const coldBoot =
+      request.spec?.platform?.guest?.os === 'darwin' ||
+      (request.provider_pref?.length === 1 && request.provider_pref[0] === 'virtax');
+    const timeoutSeconds = opts?.timeoutSeconds ?? (coldBoot ? 600 : undefined);
+    if (timeoutSeconds !== undefined) {
+      payload.timeout_seconds = timeoutSeconds;
     }
-    return this.dispatch<LeaseGranted>('sandbox_lease', payload);
+    const grant = await this.dispatch<LeaseGranted>('sandbox_lease', payload);
+    if (
+      request.required_capabilities?.needs_cpu_time_limit &&
+      !(Array.isArray(grant.capabilities) && grant.capabilities.includes('cpu_time_limit'))
+    ) {
+      const details = { variant: 'no_worker_satisfies_capabilities', leaseId: grant.lease_id };
+      if (grant.created === true) {
+        try {
+          await this.cancel(grant.lease_id);
+        } catch (cause) {
+          throw new LeaseDeniedError(
+            'The lease lacks the required CPU time limit and its cancellation was not confirmed',
+            {
+              ...details,
+              outcomeUnknown: true,
+              hint: 'Check the lease before retrying.',
+              cause,
+            },
+          );
+        }
+        // Older gateways acknowledged cancellation before the broker confirmed it.
+        throw new LeaseDeniedError('The lease lacks the required CPU time limit and cancellation was requested', {
+          ...details,
+          outcomeUnknown: true,
+          hint: 'Check that the lease was released before retrying.',
+        });
+      }
+      throw new LeaseDeniedError('The lease lacks the required CPU time limit', details);
+    }
+    return grant;
   }
 
   async cancel(leaseId: LeaseId): Promise<void> {
@@ -751,17 +811,100 @@ export class SandboxWsClient {
    * no PTY support (`unsupported`) or the terminal cannot start.
    */
   async openTerminal(request: TerminalOpenRequest): Promise<OpenedTerminal> {
-    const result = await this.dispatch<{ outcome: 'opened'; terminal_id: string }>('sandbox_terminal_open', {
-      ...request,
-    });
+    const sent = { ...request };
+    let result: { outcome: 'opened'; terminal_id: string; persistent?: boolean };
+    let held: unknown[] | undefined;
+    this.pendingTerminalOpens++;
+    try {
+      result = await this.dispatch('sandbox_terminal_open', sent);
+      if (result?.outcome !== 'opened' || typeof result.terminal_id !== 'string' || !result.terminal_id) {
+        throw new SandboxWsError('invalid_response', 'invalid terminal receipt', { outcomeUnknown: true });
+      }
+      held = this.unclaimedTerminalEvents.get(result.terminal_id);
+      this.unclaimedTerminalEvents.delete(result.terminal_id);
+    } finally {
+      this.pendingTerminalOpens--;
+      if (this.pendingTerminalOpens === 0) this.unclaimedTerminalEvents.clear();
+    }
     const terminalId = result.terminal_id;
+    if (sent.persistent && result.persistent !== true) {
+      try {
+        await this.terminalClose(terminalId);
+      } catch (cause) {
+        throw new TerminalCleanupError(sent.lease_id, terminalId, cause);
+      } finally {
+        this.unclaimedTerminalEvents.delete(terminalId);
+      }
+      throw new SandboxWsError('unsupported', 'the gateway did not acknowledge terminal persistence');
+    }
     const queue = this.createQueue<TerminalOutputEvent>(terminalId);
-    const held = this.unclaimedTerminalEvents.get(terminalId);
-    this.unclaimedTerminalEvents.delete(terminalId);
     for (const event of held ?? []) {
       queue.push(event as TerminalOutputEvent);
     }
-    return { terminalId, events: this.iterateTerminal(terminalId, queue) };
+    return {
+      terminalId,
+      persistent: result.persistent === true,
+      readOnly: false,
+      events: this.iterateTerminal(terminalId, queue),
+    };
+  }
+
+  /** Resume a persistent terminal on the same lease, without starting another shell. */
+  async attachTerminal(request: TerminalAttachRequest): Promise<OpenedTerminal> {
+    const { terminal_id: terminalId, resume_from: offset, read_only: readOnly = false } = request;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(terminalId)) {
+      throw new SandboxWsError('invalid_request', 'invalid terminal ID');
+    }
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
+      throw new SandboxWsError('invalid_request', 'resume_from must be a non-negative safe integer');
+    }
+    if (this.eventQueues.has(terminalId)) {
+      throw new SandboxWsError('invalid_request', 'this stream already has a reader on this socket');
+    }
+    // Register before dispatch: a replay can arrive before the receipt and exceed the early prompt buffer.
+    this.unclaimedTerminalEvents.delete(terminalId);
+    const queue = this.createQueue<TerminalOutputEvent>(terminalId);
+    try {
+      const result = await this.dispatch<{
+        outcome: 'opened';
+        terminal_id: string;
+        persistent: boolean;
+        read_only?: boolean;
+      }>('sandbox_terminal_attach', { ...request });
+      if (result?.outcome !== 'opened' || result.terminal_id !== terminalId || result.persistent !== true) {
+        throw new SandboxWsError('invalid_response', 'invalid terminal attachment receipt', { outcomeUnknown: true });
+      }
+      if ((result.read_only ?? false) !== readOnly) {
+        // Older gateways may silently grant the writer slot to an intended observer.
+        try {
+          await this.terminalDetach(terminalId);
+        } catch (cause) {
+          throw new SandboxWsError('unsupported', 'terminal access and detach were not confirmed', {
+            outcomeUnknown: true,
+            hint: 'Retry terminalDetach(terminalId) on the same connection.',
+            cause,
+          });
+        }
+        throw new SandboxWsError('unsupported', 'the gateway did not confirm the requested terminal access');
+      }
+      return { terminalId, persistent: true, readOnly, events: this.iterateTerminal(terminalId, queue) };
+    } catch (error) {
+      queue.end();
+      if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);
+      throw error;
+    }
+  }
+
+  /** Stop receiving output while leaving the shell running. */
+  async terminalDetach(terminalId: string): Promise<void> {
+    const queue = this.eventQueues.get(terminalId);
+    const result = await this.dispatch<{ outcome: 'done' }>('sandbox_terminal_detach', { terminal_id: terminalId });
+    if (result?.outcome !== 'done') {
+      throw new SandboxWsError('invalid_response', 'invalid terminal detach receipt', { outcomeUnknown: true });
+    }
+    queue?.end();
+    if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);
+    this.unclaimedTerminalEvents.delete(terminalId);
   }
 
   private async *iterateTerminal(
@@ -776,7 +919,7 @@ export class SandboxWsClient {
         }
       }
     } finally {
-      this.eventQueues.delete(terminalId);
+      if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);
     }
   }
 
@@ -951,6 +1094,7 @@ export class SandboxWsClient {
   ): Promise<{
     matches: WireSearchMatch[];
     truncated: boolean;
+    skipped: WireSkippedFile[];
     filesScanned: number;
   }> {
     const reply = await this.fileOp(
@@ -971,6 +1115,7 @@ export class SandboxWsClient {
     return {
       matches: reply.matches,
       truncated: reply.truncated,
+      skipped: reply.skipped,
       filesScanned: reply.files_scanned,
     };
   }
@@ -1676,10 +1821,29 @@ export class SandboxWsClient {
     });
   }
 
-  async deleteLease(leaseId: LeaseId): Promise<DeleteLeaseResponse> {
-    return this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
+  async deleteLease(leaseId: LeaseId, opts: { creationKey?: string } = {}): Promise<DeleteLeaseResponse> {
+    const reply = await this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
       lease_id: leaseId,
+      ...(opts.creationKey === undefined ? {} : { creation_key: opts.creationKey }),
     });
+    if (opts.creationKey !== undefined && (reply.outcome !== 'deleted' || reply.lease_id !== leaseId)) {
+      throw new SandboxWsError('invalid_response', 'invalid workspace deletion receipt', { outcomeUnknown: true });
+    }
+    return reply;
+  }
+
+  async deleteWorkspaceReservation(
+    creationKey: string,
+    workspacePath: string,
+  ): Promise<{ outcome: 'deleted'; lease_id: LeaseId }> {
+    const reply = await this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
+      creation_key: creationKey,
+      workspace_path: workspacePath,
+    });
+    if (reply.outcome !== 'deleted' || typeof reply.lease_id !== 'string' || reply.lease_id.length === 0) {
+      throw new SandboxWsError('invalid_response', 'invalid workspace deletion receipt', { outcomeUnknown: true });
+    }
+    return { outcome: reply.outcome, lease_id: reply.lease_id };
   }
 
   async extendLeaseTimeout(leaseId: LeaseId, additionalSeconds: number): Promise<ExtendLeaseTimeoutResponse> {
@@ -1817,6 +1981,26 @@ export class SandboxWsClient {
       lease_id: leaseId,
       ...(opts?.acceptNative === true ? { accept_native: true } : {}),
     });
+  }
+
+  async checkpointLease(leaseId: LeaseId): Promise<CheckpointId> {
+    const response = await this.dispatch<unknown>('sandbox_checkpoint_lease', { lease_id: leaseId });
+    const parsed = z
+      .object({ outcome: z.literal('checkpointed'), checkpoint_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
+      .safeParse(response);
+    if (!parsed.success)
+      throw new SandboxWsError('invalid_response', 'invalid checkpoint receipt', { outcomeUnknown: true });
+    return parsed.data.checkpoint_id as CheckpointId;
+  }
+
+  async resetLease(leaseId: LeaseId, checkpointId?: CheckpointId): Promise<void> {
+    const response = await this.dispatch<unknown>('sandbox_reset_lease', {
+      lease_id: leaseId,
+      ...(checkpointId === undefined ? {} : { checkpoint_id: checkpointId }),
+    });
+    if (!z.object({ outcome: z.literal('reset') }).safeParse(response).success) {
+      throw new SandboxWsError('invalid_response', 'invalid reset receipt', { outcomeUnknown: true });
+    }
   }
 
   /** Deletes a snapshot by digest. A repeat resolves `{ outcome: 'not_found' }`. */
@@ -2044,10 +2228,7 @@ export class SandboxWsClient {
 
   private createQueue<T>(streamId: string): AsyncQueue<T> {
     const queue = new AsyncQueue<T>();
-    this.eventQueues.set(streamId, {
-      push: (event) => queue.push(event as T),
-      end: () => queue.end(),
-    });
+    this.eventQueues.set(streamId, queue);
     return queue;
   }
 

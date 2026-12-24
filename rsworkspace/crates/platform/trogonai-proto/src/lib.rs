@@ -10,18 +10,34 @@
 )]
 #[cfg(any(
     feature = "gateway",
+    feature = "board",
+    feature = "board-issues",
+    feature = "tenants",
     feature = "schedules",
     feature = "decider",
     feature = "peers",
+    feature = "teams",
+    feature = "files",
     feature = "grpc-nats-micro",
+    feature = "rex",
     feature = "policy",
     feature = "model-access",
     feature = "audit",
-    feature = "secrets-exchange"
+    feature = "sealing",
+    feature = "secrets-exchange",
+    feature = "evaluation"
 ))]
 mod r#gen;
 
-#[cfg(any(feature = "gateway", feature = "schedules", feature = "peers"))]
+#[cfg(any(
+    feature = "gateway",
+    feature = "board",
+    feature = "tenants",
+    feature = "schedules",
+    feature = "peers",
+    feature = "teams",
+    feature = "files"
+))]
 mod codec;
 
 pub mod constants;
@@ -46,14 +62,27 @@ pub mod convert;
 #[cfg(feature = "gateway")]
 pub mod gateway;
 
+#[cfg(feature = "board")]
+pub mod board;
+
+#[cfg(feature = "board-issues")]
+pub mod issues;
 #[cfg(feature = "schedules")]
 pub mod scheduler;
+#[cfg(feature = "tenants")]
+pub mod tenants;
 
 #[cfg(feature = "decider")]
 pub mod decider;
 
 #[cfg(feature = "peers")]
 pub mod peers;
+
+#[cfg(feature = "teams")]
+pub mod teams;
+
+#[cfg(feature = "files")]
+pub mod files;
 
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;
@@ -65,35 +94,51 @@ pub use crate::r#gen::trogon::nats;
     feature = "schedules",
     feature = "decider",
     feature = "grpc-nats-micro",
+    feature = "rex",
     feature = "policy"
 ))]
 pub mod google;
 
-#[cfg(feature = "policy")]
+#[cfg(feature = "rex")]
+pub use crate::r#gen::trogonai::rex;
+
+#[cfg(any(feature = "policy", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::policy;
 
 #[cfg(feature = "model-access")]
 pub use crate::r#gen::trogonai::model_access;
 
-#[cfg(feature = "audit")]
+#[cfg(any(feature = "audit", feature = "policy"))]
 pub use crate::r#gen::trogonai::platform;
 
-#[cfg(feature = "audit")]
+#[cfg(feature = "sealing")]
+pub use crate::r#gen::trogonai::platform::sealing;
+
+#[cfg(feature = "key-custody")]
+pub use crate::r#gen::trogonai::platform::key_custody;
+
+#[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::session;
 
 #[cfg(feature = "secrets-exchange")]
 pub use crate::r#gen::trogonai::secrets;
 
-#[cfg(feature = "policy")]
+#[cfg(feature = "evaluation")]
+pub mod evaluation;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
 pub use crate::r#gen::trogonai::connections;
 
-#[cfg(feature = "policy")]
+#[cfg(feature = "credential-broker")]
+pub use crate::r#gen::trogonai::tools;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
 pub use crate::r#gen::trogonai::projects;
 
-#[cfg(any(feature = "policy", feature = "model-access"))]
+#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
 pub use crate::r#gen::trogon::hierarchy;
 
-#[cfg(any(feature = "policy", feature = "model-access"))]
+#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::agents;
 
 #[cfg(feature = "grpc-nats-micro")]
@@ -158,7 +203,8 @@ mod tests;
         feature = "policy",
         feature = "model-access",
         feature = "audit",
-        feature = "secrets-exchange"
+        feature = "secrets-exchange",
+        feature = "evaluation"
     )
 ))]
 mod codec_conformance_tests;

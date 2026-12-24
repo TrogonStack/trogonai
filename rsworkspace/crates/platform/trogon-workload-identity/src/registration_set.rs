@@ -1,6 +1,8 @@
 use std::num::NonZeroU64;
 use std::time::SystemTime;
 
+use spiffe::SpiffeId;
+
 use crate::constants::{MAX_BINDINGS, MAX_ROOTS};
 use crate::{RegistrationBinding, RegistrationError};
 
@@ -60,6 +62,13 @@ impl RegistrationSet {
     }
     pub fn bindings(&self) -> &[RegistrationBinding] {
         &self.bindings
+    }
+    /// The binding registered for `spiffe_id`, found by binary search over the sorted bindings.
+    pub fn binding(&self, spiffe_id: &SpiffeId) -> Option<&RegistrationBinding> {
+        self.bindings
+            .binary_search_by(|binding| binding.spiffe_id().cmp(spiffe_id))
+            .ok()
+            .and_then(|index| self.bindings.get(index))
     }
     pub fn approved_roots(&self) -> &[[u8; 32]] {
         &self.approved_roots

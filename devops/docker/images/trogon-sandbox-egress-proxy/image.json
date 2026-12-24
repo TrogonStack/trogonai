@@ -1,0 +1,6 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd"
+  ]
+}

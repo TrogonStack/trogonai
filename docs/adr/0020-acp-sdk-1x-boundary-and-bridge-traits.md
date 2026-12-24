@@ -58,7 +58,7 @@ At each byte-stream boundary, a thin adapter registers one `on_receive_*`
 callback per routed method and delegates to the `AgentHandler`/`ClientHandler`
 implementation. Outbound calls from the bridge to the peer go through the
 connection handle (`ConnectionTo<...>`). Adapters contain no logic beyond
-delegation, per the zero-cost passthrough rule in `rsworkspace/crates/AGENTS.md`.
+delegation, per the zero-cost passthrough rule in [Rust crate conventions](../architecture/rust-crate-conventions.md).
 
 > Amended 2026-07-09: the inbound adapter is now a single
 > `on_receive_dispatch` handler typed over the SDK's

@@ -2,57 +2,20 @@ use std::time::Duration;
 
 use async_nats::jetstream::{self};
 use bytes::Bytes;
-use testcontainers_modules::nats::{Nats, NatsServerCmd};
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
+use trogon_nats::test_support::JetStreamTestServer;
 
 use super::*;
 use crate::constants::SCHEDULE_EXECUTION_STREAM;
 use crate::processor::execution::reconciliation::EVENT_SUBJECT_PREFIX;
 use crate::processor::execution::worker::dispatcher::DeliveredMessage;
 
-struct NatsServer {
-    _container: ContainerAsync<Nats>,
-    url: String,
-}
-
-impl NatsServer {
-    async fn start() -> Self {
-        let cmd = NatsServerCmd::default().with_jetstream();
-        let container = Nats::default()
-            .with_cmd(&cmd)
-            .with_tag("2.14.2-alpine")
-            .start()
-            .await
-            .expect("start NATS testcontainer for JetStream unit tests");
-        let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = container
-            .get_host_port_ipv4(4222)
-            .await
-            .expect("get NATS testcontainer port");
-        let url = format!("{host}:{port}");
-        Self {
-            _container: container,
-            url,
-        }
-    }
-
-    fn url(&self) -> &str {
-        &self.url
-    }
-}
-
 fn js_ack_reply(delivered: u64) -> String {
     format!("$JS.ACK._.hash.STREAM.consumer.{delivered}.10.1.1704000000000000000.0.tok")
 }
 
-async fn jetstream_message(delivered: u64) -> (NatsServer, jetstream::Message) {
-    let server = NatsServer::start().await;
-    let client = async_nats::ConnectOptions::new()
-        .connection_timeout(Duration::from_secs(2))
-        .connect(server.url())
-        .await
-        .expect("connect to NATS testcontainer");
-    let context = jetstream::new(client);
+async fn jetstream_message(delivered: u64) -> (JetStreamTestServer, jetstream::Message) {
+    let server = JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
     let message = jetstream::Message {
         message: async_nats::Message {
             subject: "scheduler.test".into(),
@@ -93,8 +56,6 @@ fn scheduling_support_requires_nats_2_14_or_newer() {
     assert!(verify_message_scheduling_support("2.15.1-beta.2", &stream).is_ok());
     assert!(verify_message_scheduling_support("3.0.0", &stream).is_ok());
 
-    // 2.12/2.13 only deliver `@at` schedules; cron and `@every` would
-    // publish successfully and never fire.
     assert!(matches!(
         verify_message_scheduling_support("2.12.0", &stream),
         Err(SchedulingSupportError::ServerTooOld { version }) if version == "2.12.0"
@@ -150,7 +111,7 @@ fn consumer_config_matches_the_scheduler_contract() {
     assert!(matches!(config.replay_policy, ReplayPolicy::Instant));
     assert_eq!(config.ack_wait, Duration::from_secs(120));
     assert_eq!(config.max_deliver, -1);
-    assert_eq!(config.filter_subject, "scheduler.schedules.events.v1.>");
+    assert_eq!(config.filter_subject, crate::constants::EVENTS_SUBJECT_PATTERN);
     // max_ack_pending bounds concurrency but is intentionally not 1: global
     // serialization is not wanted.
     assert_eq!(config.max_ack_pending, 256);

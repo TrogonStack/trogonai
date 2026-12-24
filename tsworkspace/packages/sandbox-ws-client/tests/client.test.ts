@@ -116,7 +116,128 @@ describe('SandboxWsClient tool dispatch over a fake gateway', () => {
     expect(sentPayload.idempotency_key).toBe('idem-1');
     expect(sentPayload.timeout_seconds).toBe(45);
 
+    const latestPayload = () => (receivedFrame as { payload: Record<string, unknown> }).payload;
+    await client.lease(request);
+    expect(latestPayload()).not.toHaveProperty('timeout_seconds');
+    const guestRequest: LeaseRequest = {
+      ...request,
+      spec: { ...request.spec, platform: { guest: { os: 'darwin', architecture: 'arm64', execution_mode: 'native' } } },
+    };
+    await client.lease(guestRequest);
+    expect(latestPayload().timeout_seconds).toBe(600);
+    await client.lease(guestRequest, { timeoutSeconds: 90 });
+    expect(latestPayload().timeout_seconds).toBe(90);
+
+    const virtaxRequest: LeaseRequest = { ...request, provider_pref: ['virtax'] };
+    await client.lease(virtaxRequest);
+    expect(latestPayload().timeout_seconds).toBe(600);
+    await client.lease(virtaxRequest, { timeoutSeconds: 60 });
+    expect(latestPayload().timeout_seconds).toBe(60);
+    await client.lease({ ...request, provider_pref: ['mock', 'virtax'] });
+    expect(latestPayload()).not.toHaveProperty('timeout_seconds');
+
     client.close();
+  });
+
+  it.each([true, false, undefined])(
+    'rejects an older grant without a required CPU limit (created=%s)',
+    async (created) => {
+      const calls: string[] = [];
+      ctx.wss.on('connection', (socket) => {
+        socket.on('message', (raw) => {
+          const frame = JSON.parse(String(raw)) as WsFrame;
+          if (frame.kind !== 'request') return;
+          calls.push(frame.tool);
+          const result =
+            frame.tool === 'sandbox_cancel'
+              ? { cancelled: true }
+              : { lease_id: 'older-grant', created, capabilities: ['exec'] };
+          send(socket, { kind: 'response', id: frame.id, result });
+        });
+      });
+      const client = await connectTestClient(ctx);
+      try {
+        const request: LeaseRequest = {
+          tenant: tenantId('tenant-a'),
+          provider_pref: ['mock'],
+          ttl_seconds: 60,
+          idempotency_key: 'strict-create',
+          spec: {
+            image: { kind: 'registry', reference: { registry: 'r', repository: 'repo' } },
+            workspace: { empty: {} },
+            env: {},
+            cpu_seconds: 3,
+            memory_mib: 128,
+            mounts: [],
+          },
+          required_capabilities: { needs_cpu_time_limit: true },
+          host_imports: [],
+          prewarm: false,
+        };
+        await expect(client.lease(request)).rejects.toMatchObject({
+          code: 'lease_denied',
+          variant: 'no_worker_satisfies_capabilities',
+          leaseId: 'older-grant',
+          outcomeUnknown: created === true,
+        });
+        expect(calls).toEqual(created ? ['sandbox_lease', 'sandbox_cancel'] : ['sandbox_lease']);
+      } finally {
+        client.close();
+      }
+    },
+  );
+
+  it('keeps an unconfirmed cancellation explicit when a new grant lacks the required CPU limit', async () => {
+    const calls: string[] = [];
+    ctx.wss.on('connection', (socket) => {
+      socket.on('message', (raw) => {
+        const frame = JSON.parse(String(raw)) as WsFrame;
+        if (frame.kind !== 'request') return;
+        calls.push(frame.tool);
+        if (frame.tool === 'sandbox_cancel') {
+          send(socket, {
+            kind: 'response',
+            id: frame.id,
+            error: { code: 'lease_denied', message: 'fixture cancellation refused' },
+          });
+        } else {
+          send(socket, {
+            kind: 'response',
+            id: frame.id,
+            result: { lease_id: 'new-grant', created: true, capabilities: [] },
+          });
+        }
+      });
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const request: LeaseRequest = {
+        tenant: tenantId('tenant-a'),
+        provider_pref: ['mock'],
+        ttl_seconds: 60,
+        idempotency_key: 'strict-create',
+        spec: {
+          image: { kind: 'registry', reference: { registry: 'r', repository: 'repo' } },
+          workspace: { empty: {} },
+          env: {},
+          cpu_seconds: 3,
+          memory_mib: 128,
+          mounts: [],
+        },
+        required_capabilities: { needs_cpu_time_limit: true },
+        host_imports: [],
+        prewarm: false,
+      };
+      await expect(client.lease(request)).rejects.toMatchObject({
+        code: 'lease_denied',
+        variant: 'no_worker_satisfies_capabilities',
+        leaseId: 'new-grant',
+        outcomeUnknown: true,
+      });
+      expect(calls).toEqual(['sandbox_lease', 'sandbox_cancel']);
+    } finally {
+      client.close();
+    }
   });
 
   it('sends tags on sandbox_list_leases only when a filter is given', async () => {
@@ -312,6 +433,34 @@ describe('SandboxWsClient tool dispatch over a fake gateway', () => {
     });
 
     client.close();
+  });
+
+  it('allows time for lease retirement after an attached command times out', async () => {
+    ctx.wss.on('connection', (socket) => {
+      socket.on('message', (raw) => {
+        const frame = JSON.parse(String(raw)) as WsFrame;
+        if (frame.kind === 'request' && frame.tool === 'sandbox_run_command') {
+          send(socket, {
+            kind: 'response',
+            id: frame.id,
+            result: { outcome: 'completed', exit_code: 124, stdout: [], stderr: [], timed_out: true },
+          });
+        }
+      });
+    });
+
+    const client = await connectTestClient(ctx);
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await client.runCommand(leaseId('lease-run'), ['sleep', '20'], { timeoutSeconds: 10 });
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), 50_000);
+      timers.mockClear();
+      await client.runCommand(leaseId('lease-run'), ['sleep', '20'], { timeoutSeconds: 10, detached: true });
+      expect(timers).toHaveBeenCalledWith(expect.any(Function), 20_000);
+    } finally {
+      timers.mockRestore();
+      client.close();
+    }
   });
 
   it('sends a correctly shaped sandbox_create_user request frame and resolves to a SandboxUser', async () => {

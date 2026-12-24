@@ -385,12 +385,13 @@ fn refuses_a_missing_expiry() {
 #[test]
 fn refuses_a_lifetime_over_the_ceiling() {
     let key = ec_key("ec-1");
-    let claims = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 301});
+    let claims = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 331});
     assert_eq!(
         refused(&verifier_for(&[&key]), &ec_token(&key, &claims)),
         JwtSvidError::LifetimeTooLong
     );
-    let at_ceiling = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 300});
+    // A verifier clock up to the 30-second leeway behind the issuer's still accepts a token at the ceiling.
+    let at_ceiling = json!({"sub": SUB, "aud": [AUD], "exp": NOW + 330});
     assert!(
         verifier_for(&[&key])
             .verify(&ec_token(&key, &at_ceiling), &hop())
@@ -1168,6 +1169,100 @@ fn a_spiffe_audience_needs_an_authority_and_carries_no_query_or_fragment() {
     }
 }
 
+#[test]
+fn an_audience_whose_authority_names_no_host_cannot_be_built() {
+    for value in [
+        "https://?service=gateway",
+        "https://#gateway",
+        "https://@/gateway",
+        "https://:443/gateway",
+        "https://user@:443/gateway",
+        "https://[]/gateway",
+        "spiffe://@/reports",
+        "spiffe://:443/reports",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceNotSpecific,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn an_audience_whose_authority_is_not_a_uri_authority_cannot_be_built() {
+    for value in [
+        "https://\\gateway.example/svc",
+        "https://\\:[v1.x][/svc",
+        "https://gateway.example:a/svc",
+        "https://gateway.example:443:1/svc",
+        "https://gateway.example:65536/svc",
+        "https://gateway.example:+443/svc",
+        "https://gate%/svc",
+        "https://gate%zzway/svc",
+        "https://gate%41way.example/svc",
+        "https://gateway.example%40evil.example/svc",
+        "https://gateway.443/svc",
+        "https://gateway.0x7f/svc",
+        "https://1.2.3.4.5/svc",
+        "https://xn--..-xn--/svc",
+        "https://[gateway]/svc",
+        "https://[::1/svc",
+        "https://[v1.x]/svc",
+        "https://[::1]x/svc",
+        "https://a@b@gateway.example/svc",
+        "https://gate<way>/svc",
+        "spiffe://example.test\\x/svc",
+        "x-svc://gateway.example:+443/svc",
+        "x-svc://gateway.example:65536/svc",
+        "x-svc://us%4zer@gateway.example/svc",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceInvalid,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn an_audience_with_a_well_formed_authority_is_accepted() {
+    for value in [
+        "https://[::1]:8443/gateway",
+        "https://svc-user@gateway.example:8443/gateway",
+        "https://gateway.example:/gateway",
+        "https://10.0.0.7:8443/gateway",
+        "x-svc://svc%41user@gateway.example:8443/gateway",
+        "spiffe://example.test/service/gateway",
+    ] {
+        assert_eq!(JwtAudience::new(value).unwrap().as_str(), value);
+    }
+}
+
+#[test]
+fn an_audience_whose_host_the_url_parser_rewrites_cannot_be_built() {
+    for value in [
+        "https://0x7f.1/svc",
+        "https://0177.0.0.1/svc",
+        "https://127.1/svc",
+        "https://2130706433/svc",
+        "wss://010.0.0.7:8443/svc",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceInvalid,
+            "{value}"
+        );
+    }
+    for value in [
+        "https://Gateway.Example/svc",
+        "https://[0:0::1]/svc",
+        "x-svc://127.1/svc",
+    ] {
+        assert_eq!(JwtAudience::new(value).unwrap().as_str(), value);
+    }
+}
+
 fn rsa_modulus_jwk(first: u8, length: usize, padding: usize) -> Value {
     let mut modulus = vec![0; padding];
     modulus.push(first);
@@ -1327,4 +1422,37 @@ fn a_signature_segment_that_is_not_a_base64url_encoding_is_a_malformed_segment()
     }
     let unsigned = format!("{}.{}.A", b64(&json!({"alg": "none"})), b64(&claims()));
     assert_eq!(refused(&verifier, &unsigned), JwtSvidError::AlgorithmNotAllowed);
+}
+
+#[test]
+fn a_verified_token_returns_its_jti_and_refuses_a_malformed_one() {
+    let key = ec_key("ec-1");
+    let verifier = verifier_for(&[&key]);
+    let verified = verifier.verify(&ec_token(&key, &claims()), &hop()).unwrap();
+    assert_eq!(verified.jwt_id(), None);
+
+    let mut with_id = claims();
+    with_id["jti"] = json!("8f2c1b0e");
+    let verified = verifier.verify(&ec_token(&key, &with_id), &hop()).unwrap();
+    assert_eq!(verified.jwt_id(), Some("8f2c1b0e"));
+
+    for jti in [json!(""), json!(7), json!("x".repeat(257))] {
+        let mut malformed = claims();
+        malformed["jti"] = jti;
+        assert_eq!(
+            refused(&verifier, &ec_token(&key, &malformed)),
+            JwtSvidError::MalformedClaims
+        );
+    }
+}
+
+#[test]
+fn a_nats_tls_hop_carries_no_peer_and_verifies_a_token() {
+    let hop = ConfidentialHop::nats_tls();
+    assert!(hop.peer_evidence().is_none());
+    assert!(hop.unix_peer().is_none());
+    let key = ec_key("ec-1");
+    let verified = verifier_for(&[&key]).verify(&ec_token(&key, &claims()), &hop).unwrap();
+    assert_eq!(verified.hop(), HopKind::NatsTls);
+    assert_eq!(verified.hop().as_str(), "nats_tls");
 }

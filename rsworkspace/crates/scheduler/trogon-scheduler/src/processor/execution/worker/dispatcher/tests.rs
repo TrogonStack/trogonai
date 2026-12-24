@@ -116,8 +116,8 @@ impl DeliveredMessage for MockMessage {
     }
 }
 
-fn created(id: &str, schedule: Schedule) -> v1::ScheduleEvent {
-    v1::ScheduleEvent {
+fn created(store: &MemoryEventStore, id: &str, schedule: Schedule) -> v1::ScheduleEvent {
+    let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleCreated {
                 schedule_id: ScheduleId::parse(id).unwrap().to_string(),
@@ -136,7 +136,11 @@ fn created(id: &str, schedule: Schedule) -> v1::ScheduleEvent {
             }
             .into(),
         ),
+    };
+    if store.events(id).is_empty() {
+        store.seed(&stream_event(&event, id, 1));
     }
+    event
 }
 
 fn paused(id: &str) -> v1::ScheduleEvent {
@@ -174,18 +178,19 @@ fn removed(id: &str) -> v1::ScheduleEvent {
 
 type Processor = ScheduleProcessor<InMemoryExecution, InMemoryExecution, InMemoryKv, MemoryEventStore>;
 
-fn build() -> (Arc<Processor>, InMemoryKv, InMemoryExecution) {
+fn build() -> (Arc<Processor>, InMemoryKv, InMemoryExecution, MemoryEventStore) {
+    let store = MemoryEventStore::default();
     let kv = InMemoryKv::new();
     let execution = InMemoryExecution::new();
     let writer = ExecutionScheduleWriter::new(execution.clone(), execution.clone());
     let processor = ScheduleProcessor::new(
         writer,
         ScheduleCheckpointStore::new(kv.clone()),
-        MemoryEventStore::default(),
+        store.clone(),
         "SCHEDULER_SCHEDULE_EVENTS",
         Arc::new(ProcessorMetrics::new()),
     );
-    (Arc::new(processor), kv, execution)
+    (Arc::new(processor), kv, execution, store)
 }
 
 fn clock() -> Clock {
@@ -193,7 +198,7 @@ fn clock() -> Clock {
 }
 
 fn key_for_stream(id: &str) -> String {
-    ScheduleId::parse(id).unwrap().to_string()
+    ScheduleId::parse(id).unwrap().storage_key()
 }
 
 async fn drain(mut reports: mpsc::Receiver<DispatchReport>, expected: usize) -> Vec<DispatchReport> {
@@ -209,7 +214,7 @@ async fn drain(mut reports: mpsc::Receiver<DispatchReport>, expected: usize) -> 
 
 #[tokio::test]
 async fn records_for_one_schedule_are_processed_in_submission_order() {
-    let (processor, kv, execution) = build();
+    let (processor, kv, execution, store) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -220,7 +225,7 @@ async fn records_for_one_schedule_are_processed_in_submission_order() {
     let message = mock_message(log.clone());
 
     let events = [
-        created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap()),
+        created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap()),
         paused(id),
         resumed(id),
         removed(id),
@@ -257,7 +262,7 @@ async fn records_for_one_schedule_are_processed_in_submission_order() {
 
 #[tokio::test]
 async fn distinct_schedules_all_make_progress_and_lanes_are_evicted() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -277,7 +282,7 @@ async fn distinct_schedules_all_make_progress_and_lanes_are_evicted() {
         "0198fa2f6d0a7b1a8cf9f762e73a1c0c",
     ];
     for (offset, id) in ids.iter().enumerate() {
-        let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+        let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
         handle
             .submit(stream_event(&event, id, offset as u64 + 1), message.clone())
             .await
@@ -298,24 +303,15 @@ async fn distinct_schedules_all_make_progress_and_lanes_are_evicted() {
 
 #[tokio::test]
 async fn transient_failure_is_retried_not_acked() {
-    let kv = InMemoryKv::new();
-    let execution = InMemoryExecution::new();
-    execution.fail_next_publish();
-    let writer = ExecutionScheduleWriter::new(execution.clone(), execution.clone());
-    let processor = Arc::new(ScheduleProcessor::new(
-        writer,
-        ScheduleCheckpointStore::new(kv.clone()),
-        MemoryEventStore::default(),
-        "SCHEDULER_SCHEDULE_EVENTS",
-        Arc::new(ProcessorMetrics::new()),
-    ));
+    let (processor, kv, _, store) = build();
+    kv.fail_next_create();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
     let log = Arc::new(Mutex::new(Vec::new()));
     let message = mock_message(log.clone());
-    let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+    let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
     handle.submit(stream_event(&event, id, 1), message).await.unwrap();
     drop(handle);
 
@@ -329,7 +325,7 @@ async fn transient_failure_is_retried_not_acked() {
 
 #[tokio::test]
 async fn paused_create_does_not_publish() {
-    let (processor, kv, execution) = build();
+    let (processor, kv, execution, _) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -379,7 +375,7 @@ async fn paused_create_does_not_publish() {
 
 #[tokio::test(start_paused = true)]
 async fn full_report_channel_does_not_block_dispatcher_completion() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, _reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -395,7 +391,7 @@ async fn full_report_channel_does_not_block_dispatcher_completion() {
         .into_iter()
         .enumerate()
     {
-        let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+        let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
         handle
             .submit(stream_event(&event, id, position as u64 + 1), message.clone())
             .await
@@ -412,7 +408,7 @@ async fn full_report_channel_does_not_block_dispatcher_completion() {
 
 #[tokio::test]
 async fn active_lanes_is_zero_when_idle() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let (handle, join, _reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -423,7 +419,7 @@ async fn active_lanes_is_zero_when_idle() {
 
 #[tokio::test]
 async fn malformed_event_is_terminated() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -443,13 +439,13 @@ async fn malformed_event_is_terminated() {
 
 #[tokio::test]
 async fn redelivered_record_is_processed() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
     let log = Arc::new(Mutex::new(Vec::new()));
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
-    let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+    let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
     handle
         .submit(
             stream_event(&event, id, 1),
@@ -473,7 +469,7 @@ async fn redelivered_record_is_processed() {
 
 #[tokio::test]
 async fn missing_checkpoint_is_retried_below_the_delivery_ceiling() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -494,7 +490,7 @@ async fn missing_checkpoint_is_retried_below_the_delivery_ceiling() {
 
 #[tokio::test]
 async fn missing_checkpoint_is_poisoned_at_the_delivery_ceiling() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -585,12 +581,12 @@ async fn delivered_message_defaults_describe_first_delivery() {
 
 #[tokio::test]
 async fn settlement_panic_does_not_abort_dispatcher() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, PanickingMessage>(processor, clock(), DispatcherConfig::default());
 
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
-    let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+    let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
     handle
         .submit(stream_event(&event, id, 1), PanickingMessage)
         .await
@@ -656,7 +652,7 @@ async fn selective_panicking_message_inert_paths_are_exercised() {
 
 #[tokio::test]
 async fn settlement_panic_on_term_does_not_abort_dispatcher() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, SelectivePanickingMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -678,7 +674,7 @@ async fn settlement_panic_on_term_does_not_abort_dispatcher() {
 
 #[tokio::test]
 async fn settlement_panic_on_retry_does_not_abort_dispatcher() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, SelectivePanickingMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -701,7 +697,7 @@ async fn settlement_panic_on_retry_does_not_abort_dispatcher() {
 
 #[tokio::test]
 async fn processor_panic_is_recovered_and_settled() {
-    let (processor, kv, _execution) = build();
+    let (processor, kv, _execution, store) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -711,7 +707,7 @@ async fn processor_panic_is_recovered_and_settled() {
     handle
         .submit(
             stream_event(
-                &created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap()),
+                &created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap()),
                 id,
                 1,
             ),
@@ -729,7 +725,7 @@ async fn processor_panic_is_recovered_and_settled() {
 
 #[tokio::test]
 async fn poison_failure_panic_falls_back_to_retry() {
-    let (processor, kv, _execution) = build();
+    let (processor, kv, _execution, _) = build();
     kv.panic_on_next_failure_record();
 
     let failure = processor.failure_record(
@@ -782,7 +778,7 @@ async fn selective_panicking_message_ack_is_inert() {
 
 #[tokio::test]
 async fn settlement_error_is_reported() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, FailingMessage>(processor, clock(), DispatcherConfig::default());
 
@@ -790,7 +786,7 @@ async fn settlement_error_is_reported() {
     handle
         .submit(
             stream_event(
-                &created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap()),
+                &created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap()),
                 id,
                 1,
             ),
@@ -837,7 +833,7 @@ async fn retry_settlement_error_is_reported() {
 #[test]
 #[should_panic(expected = "max_active_lanes must be at least 1")]
 fn zero_max_active_lanes_is_rejected() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, _) = build();
     let _ = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -850,7 +846,7 @@ fn zero_max_active_lanes_is_rejected() {
 
 #[tokio::test]
 async fn dispatcher_finishes_when_report_receiver_is_dropped() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, _reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -870,7 +866,7 @@ async fn dispatcher_finishes_when_report_receiver_is_dropped() {
     .into_iter()
     .enumerate()
     {
-        let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+        let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
         handle
             .submit(stream_event(&event, id, index as u64 + 1), message.clone())
             .await
@@ -887,7 +883,7 @@ async fn dispatcher_finishes_when_report_receiver_is_dropped() {
 
 #[tokio::test]
 async fn slow_report_consumer_still_receives_all_reports() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -907,7 +903,7 @@ async fn slow_report_consumer_still_receives_all_reports() {
     .into_iter()
     .enumerate()
     {
-        let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+        let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
         handle
             .submit(stream_event(&event, id, index as u64 + 1), message.clone())
             .await
@@ -925,7 +921,7 @@ async fn slow_report_consumer_still_receives_all_reports() {
 
 #[tokio::test]
 async fn mismatched_stream_ids_for_one_schedule_stay_on_one_lane() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -939,12 +935,12 @@ async fn mismatched_stream_ids_for_one_schedule_stay_on_one_lane() {
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
     let message = mock_message(Arc::new(Mutex::new(Vec::new())));
 
-    let mut first = stream_event(&created(id, schedule.clone()), id, 1);
+    let mut first = stream_event(&created(&store, id, schedule.clone()), id, 1);
     first.stream_id = "wrong/create".to_string();
     handle.submit(first, message.clone()).await.unwrap();
 
     let second = stream_event(
-        &created("0198fa2f6d0a7b1a8cf9f762e73a1c21", schedule),
+        &created(&store, "0198fa2f6d0a7b1a8cf9f762e73a1c21", schedule),
         "0198fa2f6d0a7b1a8cf9f762e73a1c21",
         2,
     );
@@ -973,7 +969,7 @@ async fn mismatched_stream_ids_for_one_schedule_stay_on_one_lane() {
 
 #[tokio::test]
 async fn same_lane_resumes_after_the_first_record_finishes() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
         clock(),
@@ -987,7 +983,7 @@ async fn same_lane_resumes_after_the_first_record_finishes() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let message = mock_message(log);
     for position in 1..=2 {
-        let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+        let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
         handle
             .submit(stream_event(&event, id, position), message.clone())
             .await
@@ -1042,7 +1038,7 @@ impl DeliveredMessage for GatedMessage {
 #[tokio::test]
 async fn queued_same_lane_records_resume_after_a_blocked_acknowledgment() {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let (processor, _kv, _execution) = build();
+        let (processor, _kv, _execution, store) = build();
         let (handle, join, reports) = spawn_dispatcher::<_, _, _, _, GatedMessage>(
             processor,
             clock(),
@@ -1055,7 +1051,7 @@ async fn queued_same_lane_records_resume_after_a_blocked_acknowledgment() {
         let release = Arc::new(tokio::sync::Notify::new());
         let acknowledged = Arc::new(Mutex::new(Vec::new()));
         let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
-        let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+        let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
         let first = stream_event(&event, id, 1);
         let first_position = first.stream_position;
         handle
@@ -1123,7 +1119,7 @@ async fn queued_same_lane_records_resume_after_a_blocked_acknowledgment() {
 
 #[tokio::test(start_paused = true)]
 async fn record_queued_behind_a_busy_lane_runs_once_the_lane_finishes() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     // A one-slot submission channel makes `submit` return only after the
     // dispatcher has taken the previous record off the channel.
     let (handle, join, reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
@@ -1140,7 +1136,7 @@ async fn record_queued_behind_a_busy_lane_runs_once_the_lane_finishes() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let first_gate = Arc::new(SettlementGate::default());
 
-    let create = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+    let create = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
     handle
         .submit(stream_event(&create, id, 1), gated_message(log.clone(), &first_gate))
         .await
@@ -1194,7 +1190,7 @@ async fn record_queued_behind_a_busy_lane_runs_once_the_lane_finishes() {
 
 #[tokio::test(start_paused = true)]
 async fn report_held_back_by_a_full_report_channel_is_sent_once_the_receiver_frees_capacity() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     // One report slot: the second report finds it taken by the first.
     let (handle, join, mut reports) = spawn_dispatcher::<_, _, _, _, MockMessage>(
         processor,
@@ -1210,7 +1206,7 @@ async fn report_held_back_by_a_full_report_channel_is_sent_once_the_receiver_fre
     let log = Arc::new(Mutex::new(Vec::new()));
     let gates: [Arc<SettlementGate>; 3] = Default::default();
 
-    let create = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+    let create = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
     handle
         .submit(stream_event(&create, id, 1), gated_message(log.clone(), &gates[0]))
         .await
@@ -1273,12 +1269,12 @@ async fn report_held_back_by_a_full_report_channel_is_sent_once_the_receiver_fre
 
 #[tokio::test]
 async fn dropped_report_receiver_stops_drain_early() {
-    let (processor, _kv, _execution) = build();
+    let (processor, _kv, _execution, store) = build();
     let (handle, join, reports) =
         spawn_dispatcher::<_, _, _, _, MockMessage>(processor, clock(), DispatcherConfig::default());
 
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
-    let event = created(id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
+    let event = created(&store, id, Schedule::every(std::time::Duration::from_secs(30)).unwrap());
     handle
         .submit(
             stream_event(&event, id, 1),

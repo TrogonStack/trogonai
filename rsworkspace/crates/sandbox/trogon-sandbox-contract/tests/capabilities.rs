@@ -85,6 +85,8 @@ fn snapshot_and_volume_capabilities_round_trip_with_optional_fields() -> Result<
         layered_deltas: CapabilitySupport::Supported,
         max_snapshot_size_bytes: None,
         supports_native_snapshots: CapabilitySupport::Supported,
+        can_checkpoint: CapabilitySupport::Unsupported,
+        can_reset: CapabilitySupport::Unsupported,
         supports_in_place_rollback: CapabilitySupport::Unsupported,
     };
     let volume = VolumeCapability {

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Select native Darwin release binaries only for the macOS ARM64 archive"
+set -euo pipefail
+
+: "${PLATFORM:?PLATFORM is required}"
+: "${SANDBOX_DEV_BINARIES:?SANDBOX_DEV_BINARIES is required}"
+: "${GITHUB_ENV:?GITHUB_ENV is required}"
+
+if [[ "$PLATFORM" == macos-arm64 ]]; then
+    printf 'SANDBOX_DEV_BINARIES=%s trogon-sandbox-darwin-worker trogon-sandbox-darwin-vm-host trogon-sandbox-darwin-image trogon-sandbox-workspace-slots trogon-sandbox-workspace-slot-service\n' "$SANDBOX_DEV_BINARIES" >>"$GITHUB_ENV"
+fi

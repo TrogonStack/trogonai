@@ -32,6 +32,7 @@ impl From<ReleaseFaultError> for Refusal {
 impl From<SecretStoreError> for Refusal {
     fn from(error: SecretStoreError) -> Self {
         match error {
+            SecretStoreError::StaticVersionMismatch => Self::Denied(DenialReason::StaticVersionMismatch),
             SecretStoreError::Unreadable { .. } => Self::Denied(DenialReason::VersionUnreadable),
             SecretStoreError::Missing { credential } => Self::Faulted(ReleaseFaultError::StoreMissing { credential }),
             error @ SecretStoreError::BackendUnavailable { .. } => {

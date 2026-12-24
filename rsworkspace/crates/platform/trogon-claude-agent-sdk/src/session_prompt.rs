@@ -208,14 +208,11 @@ pub(crate) fn command_name(text: &str, typescript: bool) -> Option<&str> {
     let mut from = 0;
     while let Some(start) = text[from..].find(OPEN) {
         let inner_start = from + start + OPEN.len();
-        if let Some(end) = text[inner_start..].find(CLOSE) {
-            let inner = &text[inner_start..inner_start + end];
-            let line_break = |ch: char| ch == '\n' || (typescript && matches!(ch, '\r' | '\u{2028}' | '\u{2029}'));
-            if !inner.contains(line_break) {
-                return Some(inner);
-            }
-        } else {
-            return None;
+        let end = text[inner_start..].find(CLOSE)?;
+        let inner = &text[inner_start..inner_start + end];
+        let line_break = |ch: char| ch == '\n' || (typescript && matches!(ch, '\r' | '\u{2028}' | '\u{2029}'));
+        if !inner.contains(line_break) {
+            return Some(inner);
         }
         from += start + OPEN.len();
     }

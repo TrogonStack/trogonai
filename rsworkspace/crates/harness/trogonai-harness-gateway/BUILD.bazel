@@ -1,0 +1,9 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # include_str! and include_bytes! read these fixtures while compiling the integration tests.
+    compile_data = [
+        "tests/fixtures/**",
+        "tests/parity/**",
+    ],
+)

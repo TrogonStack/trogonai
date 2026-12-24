@@ -1,0 +1,164 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+
+// CancelService exposes durable run cancellation. It is additive to the
+// promise, task, and signal services and uses the same origin CAS pipeline.
+service CancelService {
+  rpc Request(CancelServiceRequestRequest) returns (CancelServiceRequestResponse);
+  rpc Get(CancelServiceGetRequest) returns (CancelServiceGetResponse);
+  rpc Ack(CancelServiceAckRequest) returns (CancelServiceAckResponse);
+  rpc Reconcile(CancelServiceReconcileRequest) returns (CancelServiceReconcileResponse);
+}
+
+message CancelReasonInput {
+  uint32 version = 1;
+  string code = 2;
+  string detail = 3;
+}
+
+message CancelReason {
+  uint32 version = 1;
+  string code = 2;
+  string detail = 3;
+  optional string requester = 4;
+  bool requester_authenticated = 5;
+  int64 requested_at = 6;
+}
+
+message CancelLease {
+  string pid = 1;
+  int32 version = 2;
+}
+
+message CancelEffect {
+  // none, completed, or unknown
+  string certainty = 1;
+  optional string evidence = 2;
+}
+
+message CancelCleanup {
+  // completed, failed, skipped, or timed_out
+  string outcome = 1;
+}
+
+message CancelWorkerAck {
+  string pid = 1;
+  int32 version = 2;
+  CancelEffect effect = 3;
+  CancelCleanup cleanup = 4;
+  int64 acknowledged_at = 5;
+}
+
+message CancelChildSummary {
+  string id = 1;
+  string state = 2;
+  bool canceled = 3;
+  optional string cancel_id = 4;
+  optional string stage = 5;
+}
+
+message CancelDetachedSummary {
+  string id = 1;
+  string state = 2;
+}
+
+message CancelReconciliation {
+  // no_effect, effect_kept, or effect_reverted
+  string outcome = 1;
+  string evidence = 2;
+  int64 reconciled_at = 3;
+}
+
+message CancellationRecord {
+  string id = 1;
+  string cancel_id = 2;
+  string root_id = 3;
+  string root_cancel_id = 4;
+  // accepted, worker_observed, acknowledged, or reconciled
+  string stage = 5;
+  // canceled or completed_before_cancel
+  string winner = 6;
+  CancelReason reason = 7;
+  CancelLease lease = 8;
+  CancelWorkerAck worker = 9;
+  CancelEffect effect = 10;
+  repeated CancelChildSummary children = 11;
+  repeated CancelDetachedSummary detached = 12;
+  bool children_truncated = 13;
+  bool detached_truncated = 14;
+  int64 accepted_at = 15;
+  optional int64 worker_observed_at = 16;
+  optional int64 acknowledged_at = 17;
+  optional int64 reconciled_at = 18;
+  CancelReconciliation reconciliation = 19;
+  string root_state = 20;
+  optional int64 settled_at = 21;
+  string intent_digest = 22;
+  optional string ack_digest = 23;
+  optional string reconcile_digest = 24;
+}
+
+message CancelServiceRequestRequest {
+  string origin = 1;
+  string id = 2;
+  string cancel_id = 3;
+  CancelReasonInput reason = 4;
+  optional string requester = 5;
+}
+
+message CancelServiceRequestResponse {
+  CancellationRecord cancellation = 1;
+  Promise promise = 2;
+  bool created = 3;
+}
+
+message CancelServiceGetRequest {
+  string origin = 1;
+  string id = 2;
+}
+
+message CancelServiceGetResponse {
+  CancellationRecord cancellation = 1;
+  Promise promise = 2;
+}
+
+message CancelServiceAckRequest {
+  string origin = 1;
+  string id = 2;
+  string pid = 3;
+  int32 version = 4;
+  CancelEffect effect = 5;
+  CancelCleanup cleanup = 6;
+}
+
+message CancelServiceAckResponse {
+  CancellationRecord cancellation = 1;
+  Promise promise = 2;
+}
+
+message CancelServiceReconcileRequest {
+  string origin = 1;
+  string id = 2;
+  // no_effect, effect_kept, or effect_reverted
+  string outcome = 3;
+  string evidence = 4;
+}
+
+message CancelServiceReconcileResponse {
+  CancellationRecord cancellation = 1;
+  Promise promise = 2;
+}
+
+message CancellationNotice {
+  string id = 1;
+  string cancel_id = 2;
+  string stage = 3;
+  CancelReason reason = 4;
+  CancelLease lease = 5;
+  CancelEffect effect = 6;
+  int64 accepted_at = 7;
+  optional int64 worker_observed_at = 8;
+}

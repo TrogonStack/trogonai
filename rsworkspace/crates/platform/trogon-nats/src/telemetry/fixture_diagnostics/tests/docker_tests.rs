@@ -1,6 +1,7 @@
 use std::future::{pending, ready};
 
 use super::*;
+use crate::test_support::START_TIMEOUT;
 use testcontainers_modules::testcontainers::bollard::API_DEFAULT_VERSION;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -13,6 +14,7 @@ enum Reply {
     Unavailable,
     Logs(Vec<u8>),
     Pending,
+    SlowJson(Duration, Value),
 }
 
 struct Exchange {
@@ -60,13 +62,18 @@ impl DockerPeer {
                     ),
                     Reply::Logs(bytes) => (200, "application/vnd.docker.raw-stream", bytes),
                     Reply::Pending => pending().await,
+                    Reply::SlowJson(delay, value) => {
+                        tokio::time::sleep(delay).await;
+                        (200, "application/json", serde_json::to_vec(&value).unwrap())
+                    }
                 };
                 socket.write_all(format!("HTTP/1.1 {status} response\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await.unwrap();
                 socket.write_all(&body).await.unwrap();
             }
         });
         Self {
-            docker: Docker::connect_with_http(&format!("http://{address}"), 10, API_DEFAULT_VERSION).unwrap(),
+            // Longer than the collection budget, so the budget is what cancels a stalled reply.
+            docker: Docker::connect_with_http(&format!("http://{address}"), 60, API_DEFAULT_VERSION).unwrap(),
             task,
         }
     }
@@ -170,13 +177,17 @@ async fn docker_initialization_failure_preserves_the_owned_handle_and_suppresses
 
 #[tokio::test]
 async fn ownership_checks_fail_closed_before_any_log_or_image_read() {
-    for field in ["name", "label", "image"] {
+    for field in ["name", "label", "image", "registry"] {
         let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
         let mut response = inspected(&diagnostics);
         match field {
             "name" => response["Name"] = json!("/sensitive-fixture-marker"),
             "label" => response["Config"]["Labels"][constants::LABEL] = json!("sensitive-fixture-marker"),
             "image" => response["Config"]["Image"] = json!("sensitive-fixture-marker"),
+            "registry" => {
+                response["Config"]["Image"] =
+                    json!(format!("sensitive-fixture-marker.io/library/{}", diagnostics.image));
+            }
             _ => unreachable!(),
         }
         let mut peer = DockerPeer::start(vec![inspect(&diagnostics, Reply::Json(response))]).await;
@@ -190,6 +201,24 @@ async fn ownership_checks_fail_closed_before_any_log_or_image_read() {
         assert!(!report.contains("owned-container="));
         assert!(!report.contains("sensitive-fixture-marker"));
     }
+}
+
+#[tokio::test]
+async fn podman_fully_qualified_image_name_is_owned() {
+    let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
+    let mut response = inspected(&diagnostics);
+    response["Config"]["Image"] = json!(format!("docker.io/library/{}", diagnostics.image));
+    let mut peer = DockerPeer::start(vec![
+        inspect(&diagnostics, Reply::Json(response)),
+        logs(Reply::Logs(Vec::new())),
+        image(Reply::Unavailable),
+    ])
+    .await;
+    diagnostics.snapshot(ready(Ok(peer.docker.clone()))).await;
+    peer.finish().await;
+    let report = diagnostics.report();
+    assert!(report.contains(&format!("owned-container={}", "a".repeat(64))));
+    assert_eq!(observations(&report)[0]["size_rw"], 321);
 }
 
 #[tokio::test]
@@ -342,31 +371,77 @@ async fn stalled_failure_tail_is_cancelled_at_the_original_collection_budget() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn observer_uses_request_relative_times_and_a_finite_budget_without_completing() {
+#[tokio::test]
+async fn a_size_inspect_slower_than_a_second_still_reaches_the_failure_evidence() {
     let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
-    let calls = std::cell::RefCell::new(Vec::new());
+    let slow = Reply::SlowJson(Duration::from_secs(2), inspected(&diagnostics));
+    let mut peer = DockerPeer::start(vec![
+        logs(Reply::Logs(Vec::new())),
+        inspect(&diagnostics, slow),
+        logs(Reply::Logs(Vec::new())),
+        image(Reply::Unavailable),
+    ])
+    .await;
+    let report = diagnostics
+        .capture_owned(&"a".repeat(64), &|| ready(Ok(peer.docker.clone())))
+        .await;
+    assert_eq!(observations(&report)[1]["size_rw"], 321, "{report}");
+    peer.finish().await;
+}
+
+/// Marks the container as found, as a snapshot that sees it does.
+fn find_container(diagnostics: &FixtureDiagnostics) {
+    diagnostics.evidence.lock().unwrap().container_id = Some("a".repeat(64));
+}
+
+#[tokio::test(start_paused = true)]
+async fn observer_spreads_snapshots_over_the_budget_of_a_created_container() {
+    let shared = plain().with_startup_timeout(START_TIMEOUT).startup_timeout();
+    for (startup_timeout, created, expected) in [
+        (shared, 0, &[1_000, 30_000, 120_000, 230_000][..]),
+        // testcontainers' own default.
+        (None, 0, &[1_000, 7_500, 30_000, 50_000]),
+        // The looks at 1, 6 and 11 s find no container and the one at 16 s does, so the 60 s budget runs from 11 s.
+        (None, 13_000, &[1_000, 6_000, 11_000, 16_000, 18_500, 41_000, 61_000]),
+    ] {
+        let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
+        // Tying the request to the lifeline can hold the start back; the budget runs from the start.
+        tokio::time::advance(Duration::from_secs(100)).await;
+        let began = Instant::now();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let connect = || {
+            calls.borrow_mut().push(began.elapsed());
+            if began.elapsed() >= Duration::from_millis(created) {
+                find_container(&diagnostics);
+            }
+            ready(Err(ClientError::InvalidDockerHost(String::new())))
+        };
+        let observer = diagnostics.observe_startup(startup_timeout, &connect);
+        assert!(timeout(START_TIMEOUT * 2, observer).await.is_err());
+        // The paused timer fires a millisecond late, and each poll before the creation adds to that.
+        let calls = calls.borrow();
+        let on_time = calls.iter().zip(expected).all(|(call, &expected)| {
+            let expected = Duration::from_millis(expected);
+            (expected..expected + Duration::from_millis(10)).contains(call)
+        });
+        assert!(
+            on_time && calls.len() == expected.len(),
+            "{calls:?}, not {expected:?} ms"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_snapshot_is_cancelled_so_the_later_ones_still_run() {
+    let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
     let connect = || {
-        calls.borrow_mut().push(diagnostics.started.elapsed());
+        find_container(&diagnostics);
         pending::<Result<Docker, ClientError>>()
     };
-    let observer = diagnostics.observe_startup(&connect);
-    tokio::pin!(observer);
-    for seconds in [1, 30, 55] {
-        tokio::time::advance(diagnostics.started + Duration::from_secs(seconds) - Instant::now()).await;
-        assert!(futures::poll!(&mut observer).is_pending());
-        tokio::time::advance(constants::COLLECTION_BUDGET).await;
-        assert!(futures::poll!(&mut observer).is_pending());
-    }
-    assert_eq!(
-        *calls.borrow(),
-        vec![Duration::from_secs(1), Duration::from_secs(30), Duration::from_secs(55)]
-    );
+    let observer = diagnostics.observe_startup(Some(START_TIMEOUT), &connect);
+    assert!(timeout(START_TIMEOUT * 2, observer).await.is_err());
     assert_eq!(
         observations(&diagnostics.report()),
-        vec![json!({"kind":"collection", "operation":"startup_snapshot", "outcome":"collection_timeout"}); 3]
+        vec![json!({"kind":"collection", "operation":"startup_snapshot", "outcome":"collection_timeout"}); 4]
     );
-    tokio::time::advance(Duration::from_secs(60)).await;
-    assert!(futures::poll!(&mut observer).is_pending());
-    assert_eq!(calls.borrow().len(), 3);
 }

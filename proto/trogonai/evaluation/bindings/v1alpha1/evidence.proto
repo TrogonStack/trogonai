@@ -1,0 +1,65 @@
+edition = "2024";
+
+package trogonai.evaluation.bindings.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// The field of a run history item that evidence points into. The names match
+// the fields of RunMessage and RunToolCall in the session run-history query,
+// which this package does not import, so it names them itself.
+enum EvidenceField {
+  EVIDENCE_FIELD_UNSPECIFIED = 0;
+  // RunMessage.text.
+  EVIDENCE_FIELD_TEXT = 1;
+  // RunToolCall.input_json.
+  EVIDENCE_FIELD_INPUT_JSON = 2;
+  // RunToolCall.result_text.
+  EVIDENCE_FIELD_RESULT_TEXT = 3;
+}
+
+// One field of one item in the evaluated run. The ordinal is the item's
+// RunHistoryItem.ordinal, the same position as the session ordinal in
+// SessionPositionRef, so no new identifier is needed to point at it.
+message EvidenceLocation {
+  uint64 ordinal = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  EvidenceField field = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+// Text a judge says appears at a location in the evaluated run. Dispatch checks
+// the quote against the full field, not the clipped view the judge read, after
+// collapsing each run of whitespace to one space on both sides and, for
+// input_json and result_text, decoding JSON string escapes. A quote that does
+// not match is refused, so a recorded citation is always one the run contains.
+message EvidenceCitation {
+  EvidenceLocation location = 1 [features.field_presence = LEGACY_REQUIRED];
+  string quote = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_bytes: 512
+    }
+  ];
+}
+
+// Evidence a judge asked to read before deciding: either one field in full, or
+// a literal search over the run's fields that returns a bounded set of hits.
+message EvidenceRequest {
+  oneof request {
+    option (buf.validate.oneof).required = true;
+
+    EvidenceLocation location = 1;
+    string literal_search = 2 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 200
+    }];
+  }
+}

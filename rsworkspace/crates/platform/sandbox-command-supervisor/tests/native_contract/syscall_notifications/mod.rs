@@ -398,7 +398,7 @@ fn observe(descriptor: OwnedFd, mut policy: Policy, stop: &AtomicBool) -> io::Re
             Action::Continue => report.continued += 1,
             Action::Refuse(_) => report.refused += 1,
         }
-        if report.first.len() < 3 {
+        if report.first.len() < 4 {
             report.first.push(Observation {
                 tid: request.pid,
                 action,

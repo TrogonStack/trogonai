@@ -40,7 +40,12 @@ describe('structured file facade', () => {
 
   it('searches literal text with explicit limits and preserves search metadata', async () => {
     const { client, sandbox } = await fixture();
-    const result = { matches: [{ path: '/work/a.ts', line: 2, text: 'needle' }], truncated: true, filesScanned: 7 };
+    const result = {
+      matches: [{ path: '/work/a.ts', line: 2, text: 'needle' }],
+      truncated: true,
+      skipped: [],
+      filesScanned: 7,
+    };
     const searchFiles = vi.fn(async () => result);
     Object.assign(client, { searchFiles });
     expect(await sandbox.fs.search('needle', { path: '/work', glob: '**/*.ts', maxResults: 1 })).toEqual(result);

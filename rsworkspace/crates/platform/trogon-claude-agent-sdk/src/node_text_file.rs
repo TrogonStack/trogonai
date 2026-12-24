@@ -16,7 +16,7 @@ pub(crate) fn read_node_text(bytes: &[u8]) -> String {
     if !bytes.starts_with(UTF16LE_BOM) {
         return String::from_utf8_lossy(bytes).into_owned();
     }
-    let units = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    let units = bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair));
     let mut text = String::with_capacity(bytes.len());
     let mut backslashes = 0_usize;
     for decoded in char::decode_utf16(units) {

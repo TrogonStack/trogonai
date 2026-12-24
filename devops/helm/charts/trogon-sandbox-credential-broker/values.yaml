@@ -1,0 +1,49 @@
+replicaCount: 1
+# Prometheus scrape port; the credential broker serves GET /metrics here.
+metricsPort: 9091
+# Secret holding the broker's root key: the standard base64 encoding of 32 random bytes.
+# Create it before installing (`kubectl create secret generic sandbox-credential-root-key
+# --from-literal=root-key="$(openssl rand -base64 32)"`); the pod does not start without it.
+rootKeySecret:
+  name: sandbox-credential-root-key
+  key: root-key
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+# Refuse a credential request that carries no policy fence (`required`), or accept it (`optional`).
+# `required` needs every client (the broker control plane and every worker) to stamp the
+# committed policy revision on its requests.
+fenceMode: required
+
+# The image this chart deploys, as <repository>:<tag>@<digest>. An empty
+# repository means <global.imageRegistry>/<chart name>. Tag and digest have no
+# default: the chart published for a commit carries that commit's image, and a
+# checkout must set both (see docs/how-to/sandbox/deploy.md).
+serviceImage:
+  repository: ""
+  tag: ""
+  digest: ""
+
+# Workload grants (ADR#0106): the broker signs a Workload Authorization Grant only for a caller whose
+# SPIRE JWT-SVID attests the agent it asks for. Empty `spiffeId` turns grants off; every grant request
+# is then refused. When set:
+# - NATS must require TLS on every listener (ADR#0081). The broker connects with TLS required and does
+#   not start against a server that does not offer it, so a plaintext listener means no grants. The
+#   NATS server's CA must be trusted by the image, or named with SSL_CERT_FILE.
+# - The broker streams JWT bundles from the node's SPIRE agent, so key rotation needs no restart. Its
+#   own SPIRE entry must federate with every trust domain whose agents call it.
+# - Agents' SPIRE entries need `jwt_svid_include_jti` and a JWT-SVID TTL of 60 seconds or less.
+# - `replicaCount` must stay 1: accepted JWT-SVID IDs are remembered in memory.
+workloadGrants:
+  # The broker's own SPIFFE ID, the audience agents request their JWT-SVID for.
+  spiffeId: ""
+  # Host directory holding the SPIRE agent's Workload API socket, mounted read-only.
+  socketDirectory: /run/spire/agent-sockets
+  socketName: spire-agent.sock
+  # Registration scopes whose agents may get grants, each "tenant/project@recovery-fence" as the
+  # registration producer publishes them (ADR#0098). The broker follows each scope's live snapshot.
+  registrations: []

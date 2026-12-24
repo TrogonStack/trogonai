@@ -17,13 +17,25 @@ session-contracts = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "de
 # nothing enforces them.
 chrono = ["dep:buffa-types", "dep:chrono"]
 gateway = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
+board = ["dep:base64", "dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:serde_json", "dep:trogon-decider", "dep:trogon-decider-runtime"]
+board-issues = ["dep:hex", "dep:sha2", "dep:base64", "dep:serde_json", "dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
+tenants = ["dep:serde_json", "dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
 schedules = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "chrono"]
 # Generated types for the grpc-nats-micro binding (ADR 0016): google.rpc.Status/Code,
 # the trogon.nats.micro.v1alpha1 options, and the echo conformance fixture. Deliberately
 # excludes the decider/scheduler domain deps so the binding does not couple to them.
 grpc-nats-micro = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
+# Generated types for the Rex adapter contract (trogonai.rex.v1). Types only:
+# the Rex WebSocket and NATS runtime live in the rex-nats crate.
+rex = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
 # Peer application contracts reuse decider policy types for scoped failures.
 peers = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider"]
+peers-runtime = ["peers", "dep:trogon-decider-runtime"]
+teams = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider"]
+teams-runtime = ["teams", "dep:trogon-decider-runtime"]
+# Files domain contracts (ADR 0108): FileImport commands, events, state and the
+# GetFileImport query, with event and snapshot codecs for the decider runtime.
+files = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime", "chrono"]
 runtime-snapshot = ["schedules", "dep:trogon-decider-runtime"]
 runtime-host = ["schedules", "dep:trogon-decider-runtime"]
 decider = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "chrono"]
@@ -37,19 +49,34 @@ model-access = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:ser
 # like `policy`. A record names policy by `PolicyRuleRef`, so it enables `policy` for a
 # writer to name that type and the agent, tenant and project identifiers.
 audit = ["policy"]
+key-custody = ["audit"]
+# Generated ADR 0083 sealed-content envelope. DekWrap's KeyRef also requires
+# the key-custody types.
+sealing = ["key-custody"]
 # Generated types for the secrets exchange contract (trogonai.secrets.exchange.v1alpha1)
 # that the release path serves. Types only, like `policy`. A release request names its
 # destination by `EgressHost` and its correlation by `AuditCorrelationId`, so it enables
 # `policy` for a caller to name those types.
 secrets-exchange = ["policy"]
+# Native Connector control, broker acquisition, and protected custody contracts.
+credential-broker = ["secrets-exchange"]
+# Generated types for the evaluation bindings stream (ADR 0072). Types only, like `policy`.
+# A binding names its subject by `PolicySubject` and its judge by `AgentId`, and a result
+# points at a `SessionPositionRef` and a `CandidateRef`, so the generated tree carries the
+# policy subjects, agents, hierarchy and session packages those imports reach.
+evaluation = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
 
 [dependencies]
+hex = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 buffa = { workspace = true, optional = true }
 buffa-types = { workspace = true, optional = true }
 buffa-descriptor = { workspace = true, optional = true }
 chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
+base64 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 trogon-decider = { version = "0.1.0", path = "../../decider/trogon-decider", optional = true }
 trogon-decider-runtime = { workspace = true, optional = true }
 

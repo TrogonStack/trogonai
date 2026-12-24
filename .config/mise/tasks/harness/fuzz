@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Fuzz every harness property target from its committed seeds for FUZZ_SECONDS each (default 30)"
+set -euo pipefail
+
+seconds="${FUZZ_SECONDS:-30}"
+
+for target in terminal_grid url_policy command_lex command_classification mcp_wire acp_frames chat_completions_stream gateway_stream markdown_inline markdown_stream; do
+  FUZZ_TARGET="${target}" FUZZ_SECONDS="${seconds}" mise run harness:fuzz-run
+done

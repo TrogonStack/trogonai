@@ -1,5 +1,5 @@
 import { AuthorizationScheme, ProviderAccessScope } from '@trogonai/proto';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { RadioCards, SelectField, TextField, type RadioCardOption, type SelectOption } from '@/components/field';
 
@@ -51,9 +51,18 @@ interface BindingFieldsProps {
   onChange: (value: BindingFormValues) => void;
   showErrors: boolean;
   lockedBindingId?: boolean;
+  credentialSelection?: (error: string | undefined) => ReactNode;
 }
 
-export function BindingFields({ idPrefix, value, context, onChange, showErrors, lockedBindingId }: BindingFieldsProps) {
+export function BindingFields({
+  idPrefix,
+  value,
+  context,
+  onChange,
+  showErrors,
+  lockedBindingId,
+  credentialSelection,
+}: BindingFieldsProps) {
   const errors = useMemo(() => (showErrors ? bindingErrors(value, context) : {}), [showErrors, value, context]);
   const patch = (next: Partial<BindingFormValues>) => onChange({ ...value, ...next });
 
@@ -113,19 +122,21 @@ export function BindingFields({ idPrefix, value, context, onChange, showErrors, 
             error={errors.authorization}
           />
         ) : null}
-        {secretVisible ? (
-          <TextField
-            id={`${idPrefix}-secret-ref`}
-            label={secretOptional ? 'Secret reference (optional)' : 'Secret reference'}
-            value={value.secretRef}
-            onChange={(secretRef) => patch({ secretRef })}
-            error={errors.secretRef}
-            mono
-            placeholder="secret://providers/openai/prod"
-            hint="An opaque reference. Credentials are never entered or stored here."
-            className={value.authenticationKind === 'gateway' ? undefined : 'md:col-span-2'}
-          />
-        ) : null}
+        {secretVisible
+          ? (credentialSelection?.(errors.secretRef) ?? (
+              <TextField
+                id={`${idPrefix}-secret-ref`}
+                label={secretOptional ? 'Secret reference (optional)' : 'Secret reference'}
+                value={value.secretRef}
+                onChange={(secretRef) => patch({ secretRef })}
+                error={errors.secretRef}
+                mono
+                placeholder="Custody reference"
+                hint="An opaque reference. Credentials are never entered or stored here."
+                className={value.authenticationKind === 'gateway' ? undefined : 'md:col-span-2'}
+              />
+            ))
+          : null}
       </div>
     </div>
   );

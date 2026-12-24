@@ -8,7 +8,8 @@ use agent_client_protocol::v1::schema::{
     ArchiveSessionResponse, AuthStatusResponse, AuthStatusUpdateNotification, CreateElicitationRequest,
     ForkSessionRequest, InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
     LoadSessionRequest, MessageMcpNotification, MessageMcpRequest, MessageMcpResponse, NewSessionRequest,
-    ResumeSessionRequest, SessionNotification, SessionStatusResponse, SetSessionTitleResponse,
+    QuotaStatusResponse, QuotaStatusUpdateNotification, ResumeSessionRequest, SessionNotification,
+    SessionStatusResponse, SetProviderRequest, SetSessionConfigOptionRequest, SetSessionTitleResponse,
     UnarchiveSessionResponse,
 };
 use jsonrpc_nats::{RequestId, ResponseId};
@@ -44,6 +45,11 @@ fn assert_request_round_trip<T: DeserializeOwned + Serialize>(method: &str, fixt
     let forwarded: Value = decode_request_params(method, &outgoing.headers, &outgoing.body).unwrap();
     assert_fixture_preserved(&fixture, &forwarded);
     forwarded
+}
+
+fn assert_request_rejected<T: DeserializeOwned>(method: &str, fixture: Value) {
+    let incoming = encode_request(method, RequestId::Number(1), &fixture).unwrap();
+    assert!(decode_request_params::<T>(method, &incoming.headers, &incoming.body).is_err());
 }
 
 fn assert_notification_round_trip<T: DeserializeOwned + Serialize>(method: &str, fixture: Value) -> Value {
@@ -361,6 +367,49 @@ fn request_scoped_mcp_requests_survive_the_bridge() {
 }
 
 #[test]
+fn mcp_request_attribution_survives_the_bridge() {
+    assert_request_round_trip::<MessageMcpRequest>(
+        "mcp/message",
+        json!({
+            "serverId": "server-1", "requestId": "inner-1", "method": "tools/call",
+            "sessionId": "child-session", "toolCallId": "tool-1"
+        }),
+    );
+}
+
+#[test]
+fn provider_headers_keep_their_wire_order() {
+    let forwarded = assert_request_round_trip::<SetProviderRequest>(
+        "providers/set",
+        json!({
+            "providerId": "main", "apiType": "openai", "baseUrl": "https://example.test/v1",
+            "headers": { "X-Region": "west", "X-Deployment": "test" }
+        }),
+    );
+    let header_names: Vec<_> = forwarded["headers"].as_object().unwrap().keys().collect();
+    assert_eq!(header_names, ["X-Region", "X-Deployment"]);
+}
+
+#[test]
+fn boolean_config_setter_rejects_a_string_value() {
+    assert_request_rejected::<SetSessionConfigOptionRequest>(
+        "session/set_config_option",
+        json!({ "sessionId": "s", "configId": "fast", "type": "boolean", "value": "false" }),
+    );
+}
+
+#[test]
+fn session_new_rejects_an_invalid_explicit_mcp_transport() {
+    assert_request_rejected::<NewSessionRequest>(
+        "session/new",
+        json!({
+            "cwd": "/workspace",
+            "mcpServers": [{ "type": "http", "name": "tools", "command": "/bin/tools", "args": [], "env": [] }]
+        }),
+    );
+}
+
+#[test]
 fn request_scoped_mcp_notifications_survive_the_bridge() {
     assert_notification_round_trip::<MessageMcpNotification>(
         "mcp/message",
@@ -431,6 +480,51 @@ fn auth_status_accounts_survive_the_bridge() {
 #[test]
 fn auth_status_update_payloads_survive_the_wire_codec() {
     assert_notification_round_trip::<AuthStatusUpdateNotification>("auth/status_update", auth_status_fixture());
+}
+
+fn quota_fixture() -> Value {
+    json!({
+        "pools": [
+            {
+                "poolId": "plan", "label": "Plan usage", "description": "Resets every week",
+                "url": "https://provider.example/settings/usage", "state": "exhausted",
+                "meters": [{
+                    "meterId": "five_hour", "label": "5-hour limit", "usedPercent": 100.0,
+                    "window": "PT5H", "resetsAt": "2026-10-06T18:00:00Z", "status": "exceeded",
+                    "_meta": { "probe": "meter" }
+                }],
+                "_meta": { "probe": "pool" }
+            },
+            {
+                "poolId": "extra_usage", "state": "available",
+                "meters": [{
+                    "meterId": "monthly_cap", "used": 12.5, "limit": 50.0, "remaining": 37.5,
+                    "unit": "USD", "status": "ok"
+                }]
+            },
+            { "poolId": "credits", "state": "_provider_state", "meters": [] }
+        ],
+        "_meta": { "source": "agent" }
+    })
+}
+
+#[test]
+fn quota_capability_survives_the_bridge() {
+    assert_response_round_trip::<InitializeResponse>(json!({
+        "protocolVersion": 1,
+        "agentCapabilities": { "quota": { "_meta": { "probe": "quota" } } }
+    }));
+}
+
+#[test]
+fn quota_pools_survive_the_bridge() {
+    assert_response_round_trip::<QuotaStatusResponse>(quota_fixture());
+    assert_response_round_trip::<QuotaStatusResponse>(json!({ "pools": [] }));
+}
+
+#[test]
+fn quota_status_update_payloads_survive_the_wire_codec() {
+    assert_notification_round_trip::<QuotaStatusUpdateNotification>("quota/status_update", quota_fixture());
 }
 
 #[test]

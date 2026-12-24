@@ -32,7 +32,12 @@ Ingress auth/policy/audit hooks are **`[P]`** (see [A2A architecture §Decisions
 
 ## Routes
 
-Serve JSON-RPC **`POST`** on **`/`** (`application/json`); streaming SSE paths are wired in **`src/router.rs`** and **`src/handlers`**.
+Speaks A2A protocol **v1.0** on two bindings:
+
+- **JSON-RPC**: **`POST /`** with the v1.0 method names (`SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`, `*TaskPushNotificationConfig(s)`, `GetExtendedAgentCard`). A2A errors carry a `google.rpc.ErrorInfo` in `error.data`.
+- **HTTP+JSON**: `POST /message:send`, `POST /message:stream`, `GET /tasks`, `GET /tasks/{id}`, `POST /tasks/{id}:cancel`, `POST /tasks/{id}:subscribe`, `/tasks/{id}/pushNotificationConfigs[/{configId}]`, `GET /extendedAgentCard`. Failures are `google.rpc.Status` bodies; streams carry bare `StreamResponse` frames.
+
+Every request except **`GET /.well-known/agent-card.json`** must name its version in the **`A2A-Version`** header (or query parameter). A request without one is read as `0.3` and refused with `VersionNotSupportedError`, as the spec requires.
 
 ## Related
 

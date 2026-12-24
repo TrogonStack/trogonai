@@ -31,6 +31,7 @@ filegroup(
     name = "app_config",
     srcs = [
         "components.json",
+        "dashboard.toml",
         "index.html",
         "package.json",
         "tsconfig.json",
@@ -113,6 +114,7 @@ vitest_bin.vitest_test(
     data = [
         ":node_modules",
         ":test_inputs",
+        "//rsworkspace/crates/board/board-domain:src/constants.rs",
         "//tsworkspace:node_modules/vitest",
     ],
     env = VITEST_ENV,
@@ -134,6 +136,9 @@ copy_file(
     name = "discovery_undeclared",
     src = "discovery/undeclared.fixture.tsx",
     out = "src/discovery/declared1.test.tsx",
+    # The check reads this file from the output tree without declaring it, and a
+    # cache hit under --remote_download_outputs=minimal never writes it there.
+    tags = ["no-cache"],
 )
 
 # Builds the undeclared sibling before the check without making it a check input.
@@ -173,6 +178,7 @@ oxlint_bin.oxlint_test(
     data = [
         ":app_config",
         ":sources",
+        "//tsworkspace:oxlint_config",
     ],
 )
 

@@ -1,0 +1,49 @@
+package trogonstack:trogonai-hook@0.3.0;
+
+/// Guest export: one handler for any of the eight lifecycle events.
+interface hook {
+  use types.{
+    registration,
+    pre-tool-use-input,
+    pre-tool-use-action,
+    stop-input,
+    stop-action,
+    post-turn-end-input,
+    attention-required-input,
+    turn-start-input,
+    session-start-input,
+    session-end-input,
+    prepare-request-input,
+    prepare-request-action,
+    handler-error,
+  };
+
+  /// Describes this handler before activation. The host validates the complete
+  /// registration before adding any event, and invokes only advertised events.
+  describe: func() -> registration;
+
+  /// Handler errors, traps, timeouts, cancellation, and invalid rewrites deny
+  /// this tool effect. A failed guard can never silently permit execution.
+  pre-tool-use: async func(input: pre-tool-use-input) -> result<pre-tool-use-action, handler-error>;
+  /// Handler errors, traps, timeouts, cancellation, and invalid continuation
+  /// output skip this handler so later handlers may still request continuation.
+  stop: async func(input: stop-input) -> result<stop-action, handler-error>;
+  /// Observer failures are diagnosed and skipped without changing the accepted
+  /// turn outcome or suppressing later handlers.
+  post-turn-end: async func(input: post-turn-end-input) -> result<_, handler-error>;
+  /// Observer failures are diagnosed and skipped without changing the active
+  /// attention request or suppressing later handlers.
+  attention-required: async func(input: attention-required-input) -> result<_, handler-error>;
+  /// Observer failures are diagnosed and skipped without delaying or
+  /// stopping the turn.
+  turn-start: async func(input: turn-start-input) -> result<_, handler-error>;
+  /// Observer failures are diagnosed and skipped without changing which
+  /// session is live.
+  session-start: async func(input: session-start-input) -> result<_, handler-error>;
+  /// Observer failures are diagnosed and skipped; the session ends anyway.
+  session-end: async func(input: session-end-input) -> result<_, handler-error>;
+  /// Handler errors, traps, timeouts, cancellation, and oversized replacements
+  /// skip this handler: the turn keeps the instructions it already had, and
+  /// later handlers still run.
+  prepare-request: async func(input: prepare-request-input) -> result<prepare-request-action, handler-error>;
+}

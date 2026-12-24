@@ -1,0 +1,15 @@
+version: v2
+inputs:
+  - directory: ../../../proto
+    paths:
+      - ../../../proto/trogonai/decider/v1/decider_service.proto
+      - ../../../proto/trogonai/scheduler/schedules/v1
+      - ../../../proto/trogonai/scheduler/schedules/queries/v1
+      - ../../../proto/trogonai/scheduler/schedules/projections/v1
+plugins:
+  - local: node_modules/.bin/protoc-gen-es
+    out: .
+    include_imports: true
+    opt:
+      - target=js+dts
+      - import_extension=js

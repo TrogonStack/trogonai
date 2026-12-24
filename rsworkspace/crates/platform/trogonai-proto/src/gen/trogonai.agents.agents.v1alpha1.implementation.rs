@@ -1196,6 +1196,4 @@ pub mod agent_implementation {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::agent_implementation::Implementation;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::agent_implementation::Implementation as ImplementationView;
 }

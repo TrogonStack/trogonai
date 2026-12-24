@@ -4,7 +4,7 @@ use a2a::types::TaskState;
 
 use crate::agent_id::A2aAgentId;
 
-/// Emitted when a streaming task transitions to a new `TaskState` (`message/stream`).
+/// Emitted when a streaming task transitions to a new `TaskState` (`SendStreamingMessage`).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TaskLifecycleEnvelope {
     pub agent_id: String,

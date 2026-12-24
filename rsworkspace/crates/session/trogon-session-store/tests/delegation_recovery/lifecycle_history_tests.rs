@@ -1,5 +1,5 @@
 use super::*;
-use trogon_session_store::{AttemptSource, SessionError};
+use trogon_session_store::{AttemptSource, ReadyPlanAdmission, ReadyPlanAuthority, SessionError};
 
 fn encoded<T: Message + MessageName>(value: T) -> (&'static str, Vec<u8>) {
     (T::FULL_NAME, value.encode_to_vec())
@@ -24,6 +24,26 @@ impl Harness {
                 stream_id: parent_key,
                 stream_write_precondition: StreamWritePrecondition::NoStream,
                 events,
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn append_lifecycle_fact<T: Message + MessageName>(&self, key: &SessionKey, value: &T) {
+        let current = self
+            .store
+            .read_stream(ReadStreamRequest {
+                stream_id: key,
+                from: ReadFrom::Beginning,
+            })
+            .await
+            .unwrap();
+        let event = self.fact(key, command_id(), 0, value).await;
+        self.store
+            .append_stream(AppendStreamRequest {
+                stream_id: key,
+                stream_write_precondition: StreamWritePrecondition::At(current.current_position.unwrap()),
+                events: vec![event],
             })
             .await
             .unwrap();
@@ -79,6 +99,149 @@ fn ended(session: &str, id: &str) -> wire::ExecutionAttemptEnded {
             ..Default::default()
         }
         .into(),
+    }
+}
+
+impl ReadyPlanAuthority for FixtureAdmission {
+    type PlanIdentity = String;
+
+    async fn authorize_ready_plan(
+        &self,
+        material: ReadyPlanAdmission<'_>,
+    ) -> Result<(Self::PlanIdentity, Self::Lease), Self::Error> {
+        Ok((material.session.session_id.clone(), FixtureLease::new(self, false)))
+    }
+}
+
+#[tokio::test]
+async fn ready_attempt_proof_requires_the_live_source_and_exact_current_plan() {
+    let harness = Harness::new().await;
+    let parent_key = key("parent");
+    let parent = started("parent", b"original parent plan");
+    let first = attempt(&parent, "first", 1, None);
+    let mut second = attempt(&parent, "second", 2, Some("first"));
+    second.authenticated_remote_subject = Some("supervisor".into());
+    second.host_artifact_ref = claim_check(b"second host artifact").into();
+    // Move the first protobuf field to the end. A re-encoding would restore
+    // the original field order and produce a different digest.
+    let mut plaintext = second.encode_to_vec();
+    let session_field = b"\x0a\x06parent";
+    assert!(plaintext.starts_with(session_field));
+    plaintext.rotate_left(session_field.len());
+    assert_eq!(
+        wire::ExecutionAttemptStarted::decode_from_slice(&plaintext).unwrap(),
+        second
+    );
+    let expected_start: [u8; 32] = Sha256::digest(&plaintext).into();
+    let expected_host: [u8; 32] = Sha256::digest(b"second host artifact").into();
+    let pinned = parent.execution_plan.plan_digest.as_option().unwrap().clone();
+    harness
+        .append_original_history(
+            &parent_key,
+            vec![
+                encoded(parent),
+                encoded(first),
+                encoded(ready("parent", "first")),
+                encoded(ended("parent", "first")),
+                (wire::ExecutionAttemptStarted::FULL_NAME, plaintext),
+            ],
+        )
+        .await;
+    let runtime = harness.runtime();
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    harness
+        .append_lifecycle_fact(&parent_key, &ready("parent", "second"))
+        .await;
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let evidence = runtime
+        .authorize_ready_evidence(&caller(), &parent_key, "second", &pinned)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(evidence.identity(), "parent");
+    assert_eq!(evidence.start_digest(), &expected_start);
+    assert_eq!(evidence.host_artifact_digest(), &expected_host);
+    assert_eq!(evidence.remote_subject(), Some("supervisor"));
+    assert!(evidence.matches_attestation(b"original ready evidence"));
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "first", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let different_plan = wire::Digest {
+        value: vec![0; 32],
+        ..pinned.clone()
+    };
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &different_plan)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    harness
+        .append_lifecycle_fact(&parent_key, &ended("parent", "second"))
+        .await;
+    assert!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    harness.admission.expired_source.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        runtime
+            .verify_ready_attempt(&caller(), &parent_key, "second", &pinned)
+            .await,
+        Err(SessionError::AuthorityExpired)
+    ));
+}
+
+#[tokio::test]
+async fn ready_evidence_rejects_a_malformed_host_artifact_digest() {
+    let harness = Harness::new().await;
+    for (session, algorithm, length) in [("wrong-algorithm", "sha512", 32), ("short", "sha256", 31)] {
+        let session_key = key(session);
+        let parent = started(session, b"original parent plan");
+        let pinned = parent.execution_plan.plan_digest.as_option().unwrap().clone();
+        let mut start = attempt(&parent, "first", 1, None);
+        let mut claim = claim_check(b"host artifact");
+        claim.digest = wire::Digest {
+            algorithm: algorithm.into(),
+            value: vec![0; length],
+        }
+        .into();
+        start.host_artifact_ref = claim.into();
+        harness
+            .append_original_history(
+                &session_key,
+                vec![encoded(parent), encoded(start), encoded(ready(session, "first"))],
+            )
+            .await;
+        assert!(matches!(
+            harness
+                .runtime()
+                .authorize_ready_evidence(&caller(), &session_key, "first", &pinned)
+                .await,
+            Err(SessionError::UnsupportedHistory)
+        ));
     }
 }
 

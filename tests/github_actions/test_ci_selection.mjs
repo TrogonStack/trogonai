@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -28,8 +29,8 @@ function selected(name, files) {
 
 test('canary and automation changes skip CodeQL', () => {
   const files = [
-    '.config/mise/tasks/github/workflows/canary-container-images/canary-is-branch-tip',
-    'tests/github_actions/test_canary_is_branch_tip.py', 'buf.gen.yaml',
+    '.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target',
+    'tests/github_actions/test_canary_publish.py', '.config/buf/buf.gen.yaml',
     '.github/workflows/codeql.yml', '.github/workflows/ci-selection.yml',
     '.github/filters/codeql.yml', 'tests/github_actions/test_ci_selection.mjs',
   ];
@@ -44,7 +45,7 @@ for (const [file, language] of [
 ]) test(`CodeQL language: ${file}`, () => assert.deepEqual(selected('codeql', [file]), [language]));
 
 test('automation changes cannot hide Rust changes from CodeQL', () => {
-  const files = ['.config/mise/tasks/github/workflows/canary-container-images/canary-is-branch-tip', 'rsworkspace/crates/platform/trogonai-proto/src/gen/mod.rs'];
+  const files = ['.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target', 'rsworkspace/crates/platform/trogonai-proto/src/gen/mod.rs'];
   assert.deepEqual(selected('codeql', files), ['rust']);
 });
 
@@ -93,11 +94,12 @@ test('selection always runs with conservative fallback defaults', async () => {
 test('CodeQL preserves the baseline configuration set for each selected language', async () => {
   const matrix = workflows.codeql.jobs.analyze.strategy.matrix.language;
   const baseline = ['go', 'javascript-typescript', 'rust'];
-  for (const language of baseline) {
-    const context = { needs: { changes: { outputs: { changes: JSON.stringify([language]) } } } };
-    const actual = Array.isArray(matrix) ? matrix
-      : (await evaluate(matrix, context)).values().map((item) => item.coerceString());
-    assert.deepEqual(actual, baseline, `${language} changes retain every baseline configuration`);
+  for (const [event, expected] of [['schedule', baseline], ['workflow_dispatch', baseline], ['push', ['go', 'javascript-typescript']], ['pull_request', ['go', 'javascript-typescript']], ['merge_group', ['go', 'javascript-typescript']]]) {
+    for (const language of baseline) {
+      const context = { github: { event_name: event }, needs: { changes: { outputs: { changes: JSON.stringify([language]) } } } };
+      const actual = (await evaluate(matrix, context)).values().map((item) => item.coerceString());
+      assert.deepEqual(actual, expected, `${event}: ${language} changes keep the configurations for that event`);
+    }
   }
 });
 
@@ -109,7 +111,6 @@ test('empty CodeQL matrices are skipped and selected build modes are preserved',
   for (const [language, expected] of [['go', 'autobuild'], ['rust', 'none'], ['javascript-typescript', 'none']]) {
     assert.equal((await evaluate(init.with['build-mode'], { matrix: { language } })).coerceString(), expected);
   }
-  assert.deepEqual(job.strategy.matrix.language, ['go', 'javascript-typescript', 'rust']);
 });
 
 function runResult(workflow, step, env) {
@@ -147,8 +148,14 @@ test('CodeQL result reports every outcome so branch rules can require it', async
 
 test('automation changes exercise the selection tests, canary regression, and task syntax', () => {
   const workflow = load('.github/workflows/ci-automation.yml');
-  const files = ['tests/github_actions/test_canary_is_branch_tip.py', '.github/workflows/ci-selection.yml', '.github/filters/codeql.yml', '.config/mise/tasks/rust/coverage'];
-  for (const event of ['push', 'pull_request']) assert.equal(matches(workflow.on[event].paths, files), true);
+  const files = ['tests/github_actions/test_canary_publish.py', '.github/workflows/ci-selection.yml', '.github/filters/codeql.yml', '.config/mise/tasks/rust/coverage'];
+  const catalogFiles = [
+    'devops/docker/images/trogon-sandbox-celesto-worker/image.json',
+    'devops/docker/images/trogon-sandbox-celesto-worker/Dockerfile',
+  ];
+  for (const event of ['push', 'pull_request']) {
+    for (const file of [...files, ...catalogFiles]) assert.equal(matches(workflow.on[event].paths, [file]), true, file);
+  }
   assert.equal(workflow.jobs.verify.steps.at(-1).run, 'mise run --skip-tools github:workflows:ci-automation:verify');
   const task = fs.readFileSync(path.join(root, '.config/mise/tasks/github/workflows/ci-automation/verify'), 'utf8');
   assert.match(task, /node --test tests\/github_actions\/test_ci_selection.mjs/);
@@ -176,12 +183,19 @@ test('selection starts with approved actions and the repo-owned CLI', () => {
 // Python tasks keep the language they were written in; their parsing logic has
 // no reasonable bash equivalent.
 const pythonTasks = new Set([
+  '.config/mise/tasks/github/workflows/container-artifacts/image-matrices',
+  '.config/mise/tasks/github/workflows/ci-bazel/cache-report',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-report',
+  '.config/mise/tasks/github/workflows/ci-bazel/coverage-changed-lines',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-context',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-fork',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/compare',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/publish',
+  '.config/mise/tasks/github/workflows/ci-bazel-result/report',
   '.config/mise/tasks/github/workflows/ci-cargo/bazel-manual-tests',
+  '.config/mise/tasks/github/workflows/ci-cargo/find-component-cache',
+  '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/file-sizes',
+  '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/ignored-tests',
 ]);
 
 function assertOwnedTask(run, kind, owner, where) {
@@ -215,4 +229,137 @@ test('workflow and action steps each run one task owned by that workflow or acti
     }
   }
   assert.equal(fs.existsSync(path.join(root, '.config/mise/tasks/github-actions')), false);
+});
+
+test('the Cargo-only matrix runs every shard of the manual tests task and no other', () => {
+  const task = fs.readFileSync(path.join(root, '.config/mise/tasks/github/workflows/ci-cargo/bazel-manual-tests'), 'utf8');
+  const shards = [...task.match(/^SHARDS = \{\n([\s\S]*?)^\}/m)[1].matchAll(/^    "([^"]+)":/gm)].map((match) => match[1]);
+  assert.ok(shards.length > 0);
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  assert.deepEqual([...jobs['manual-tests'].strategy.matrix.shard].sort(), [...shards, 'rest'].sort());
+});
+
+// Evaluating with no `runner`, `env` or `steps` context fails a rule that reads
+// one, so a job saves on whichever runner it lands (#3683).
+async function assertOnlyMainPushSaves(saveIf, context, savesOnMain, id) {
+  const runs = [
+    ['push', 'refs/heads/main', savesOnMain],
+    ['pull_request', 'refs/pull/1/merge', false],
+    ['merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', false],
+    ['push', 'refs/heads/feature', false],
+    ['workflow_dispatch', 'refs/heads/main', false],
+  ];
+  for (const [event_name, ref, saves] of runs) {
+    const value = await evaluate(saveIf, { ...context, github: { event_name, ref } });
+    assert.equal(value.coerceString(), String(saves), `${id}: ${event_name} ${ref}`);
+  }
+}
+
+test('each Cargo-only job keeps its rust-cache key and save rule through setup-cargo-only', async () => {
+  const action = load('.github/actions/setup-cargo-only/action.yml');
+  assert.deepEqual(Object.fromEntries(Object.entries(action.inputs).map(([name, input]) => [name, input.default])), {
+    key: undefined, 'add-job-id-key': 'true', save: 'false',
+  });
+  const cache = action.runs.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  const { 'save-if': saveIf } = cache.with;
+  assert.deepEqual(cache.with, {
+    'prefix-key': 'v1-cargo',
+    key: '${{ inputs.key }}',
+    'add-job-id-key': '${{ inputs.add-job-id-key }}',
+    workspaces: 'rsworkspace -> target',
+    'save-if': saveIf,
+  });
+  // A composite action reads every input as a string.
+  await assertOnlyMainPushSaves(saveIf, { inputs: { save: 'true' } }, true, 'save: true');
+  await assertOnlyMainPushSaves(saveIf, { inputs: { save: 'false' } }, false, 'save: false');
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  const expected = {
+    'wasm-components': { key: 'wasm-components' },
+    'component-tests': { key: 'component-tests', 'add-job-id-key': false },
+    'manual-tests': { key: 'manual-tests-${{ matrix.shard }}' },
+    demo: { key: 'component-tests', 'add-job-id-key': false, save: false },
+  };
+  for (const [id, inputs] of Object.entries(expected)) {
+    const setup = jobs[id].steps.filter((step) => step.uses === './.github/actions/setup-cargo-only');
+    assert.equal(setup.length, 1, id);
+    assert.deepEqual(setup[0].with, inputs, id);
+    assert.equal(jobs[id].steps.some((step) => step.uses?.startsWith('Swatinem/rust-cache@')), false, id);
+  }
+});
+
+test('Dylint saves its rust-cache from a push to main only', async () => {
+  const { jobs } = load('.github/workflows/ci-dylint.yml');
+  const cache = jobs.dylint.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  await assertOnlyMainPushSaves(cache.with['save-if'], {}, true, 'dylint');
+});
+
+test('only a main push that found no harness components uploads them, under the key the build restores', async () => {
+  const { steps } = load('.github/workflows/ci-cargo.yml').jobs['wasm-components'];
+  const at = (predicate) => steps.findIndex(predicate);
+  const find = at((step) => step.run?.endsWith('ci-cargo:find-component-cache'));
+  const download = at((step) => step.uses?.startsWith('actions/download-artifact@'));
+  const build = at((step) => step.run?.endsWith('ci-cargo:wasm-components'));
+  const verify = at((step) => step.run?.endsWith('ci-cargo:verify-component-provenance'));
+  const upload = at((step) => step.with?.name?.startsWith('harness-components-') && step.uses.startsWith('actions/upload-artifact@'));
+  assert.ok(find >= 0 && find < download && download < build && build < verify && verify < upload);
+  assert.equal(steps[find].id, 'component-cache');
+  assert.equal(steps[download].id, 'component-download');
+  assert.equal(steps[download]['continue-on-error'], true);
+  assert.equal(steps[upload]['continue-on-error'], true);
+  for (const field of ['name', 'path']) assert.equal(steps[upload].with[field], steps[download].with[field]);
+  assert.equal(steps[upload].with.path, `${steps[build].env.TROGONAI_COMPONENT_CACHE}/\${{ steps.component-cache.outputs.key }}`);
+  const found = (key, outcome) => ({ steps: { 'component-cache': { outputs: { key } }, 'component-download': { outcome } } });
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'skipped'), true, 'miss');
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'failure'), true, 'failed download');
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'success'), false, 'hit');
+  await assertOnlyMainPushSaves(steps[upload].if, found('', 'skipped'), false, 'no key');
+});
+
+test('every Cargo-only job that loads the Wasm components verifies their provenance first', () => {
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  for (const id of ['component-tests', 'manual-tests', 'demo']) {
+    assert.equal(jobs[id].needs, 'wasm-components', id);
+    const runs = jobs[id].steps.map((step) => step.run ?? '');
+    const verify = runs.findIndex((run) => run.endsWith('ci-cargo:verify-component-provenance'));
+    const download = jobs[id].steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
+    const tests = runs.findIndex((run) => /ci-cargo:(component-tests|bazel-manual-tests|demo)$/.test(run));
+    assert.ok(download >= 0 && download < verify && verify < tests, id);
+  }
+});
+
+test('InstaBox teardown preserves state until each ownership sweep succeeds', (t) => {
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'instabox-recovery-'));
+  t.after(() => fs.rmSync(runnerTemp, { recursive: true, force: true }));
+  const bin = path.join(runnerTemp, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'cargo'), [
+    '#!/bin/sh',
+    'state="${TROGON_SANDBOX_INSTABOX_STATE_DIR##*/}"',
+    'echo "$state" >> "$RUNNER_TEMP/recovered"',
+    'test "$state" != instabox-worker-state',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const stackState = path.join(runnerTemp, 'instabox-worker-state');
+  const liveState = path.join(runnerTemp, 'instabox-live-state');
+  const dockerState = path.join(runnerTemp, 'docker-worker-state');
+  for (const state of [stackState, liveState, dockerState]) fs.mkdirSync(state);
+  for (const state of [stackState, liveState]) fs.writeFileSync(path.join(state, 'owner'), 'fixture');
+
+  const tasks = path.join(root, '.config/mise/tasks/github/workflows/sandbox-live-verification');
+  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: runnerTemp };
+  const teardown = spawnSync('bash', [path.join(tasks, 'teardown')], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(teardown.status, 0, teardown.stderr);
+  assert.ok(fs.existsSync(path.join(stackState, 'owner')));
+  assert.equal(fs.existsSync(dockerState), false);
+
+  const recovery = spawnSync('bash', [path.join(tasks, 'instabox-live')], {
+    cwd: root,
+    env: { ...env, TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY: '1' },
+    encoding: 'utf8',
+  });
+  assert.equal(recovery.status, 1, recovery.stderr);
+  assert.equal(fs.readFileSync(path.join(runnerTemp, 'recovered'), 'utf8'), 'instabox-worker-state\ninstabox-live-state\n');
+  assert.ok(fs.existsSync(path.join(stackState, 'owner')));
+  assert.equal(fs.existsSync(liveState), false);
 });

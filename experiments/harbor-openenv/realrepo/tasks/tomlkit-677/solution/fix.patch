@@ -1,0 +1,20 @@
+diff --git a/tomlkit/container.py b/tomlkit/container.py
+index 0d60a1fd1bd0779fc8dfb9d2e4dbd851bd7d26ec..95ef73b2761e9dba5c6212d6002180970fa7884f 100644
+--- a/tomlkit/container.py
++++ b/tomlkit/container.py
+@@ -1223,11 +1223,13 @@ class OutOfOrderTableProxy(_CustomDict):  # type: ignore[type-arg]
+         _key: Key = key if isinstance(key, Key) else SingleKey(key)
+ 
+         if _key in self._tables_map:
+-            # Overwrite the first table and remove others
++            # Overwrite the first occurrence and remove this key from later parts.
+             map_indices = self._tables_map[_key]
+             while len(map_indices) > 1:
+                 table = self._tables[map_indices.pop()]
+-                self._remove_table(table)
++                del table[key]
++                if not table:
++                    self._remove_table(table)
+             old_value = self._tables[map_indices[0]][key]
+             if _is_table_or_aot(old_value) and not _is_table_or_aot(value):
+                 # Remove the entry from the map and set value again.

@@ -1,0 +1,30 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e6e32c3d621416eefe9762a878c2013d25814b00..d2e8c49c6a246d289eab6e5a05524dd79b88c041 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@
+ 
+ ### Fixed
+ 
++- `item()` and `dumps()` now write the underlying characters of a `str` subclass instead of calling its `__str__` method, so `str`-based `Enum` members and custom string wrappers round-trip again instead of being serialized as e.g. `"Color.RED"` or producing invalid TOML. This was a regression from the single-pass escaping added in 0.15.3. ([#725](https://github.com/python-poetry/tomlkit/issues/725))
+ - The parser now rejects numbers with non-ASCII digits, such as `1٠` or `1０`. Previously `int()` and `float()` converted them, so an invalid document parsed to a wrong value. ([#728](https://github.com/python-poetry/tomlkit/pull/728))
+ - Fix deleting one of several nested dotted keys inside an inline table writing invalid TOML: deleting `c` from `x = {a.b.c = 1, a.b.d = 2}` gave `x = {a.b = {}, a.b.d = 2}`, which defines `a.b` twice. The emptied part is now removed from the document, as it already was for a single-level dotted key. ([#732](https://github.com/python-poetry/tomlkit/pull/732))
+ 
+diff --git a/tomlkit/_utils.py b/tomlkit/_utils.py
+index 1aa374f9c359d37a31e622577d4d84c2b57563eb..3f9a79a06aa3370e799cfa6987f262f80f16334e 100644
+--- a/tomlkit/_utils.py
++++ b/tomlkit/_utils.py
+@@ -147,7 +147,12 @@ def escape_string(s: str, escape_sequences: Collection[str] = _basic_escapes) ->
+     found_sequences = [seq for seq in escape_sequences if seq in s]
+     if not found_sequences:
+         # always return a plain str, also for str subclasses such as String
+-        return str(s)
++        # NOTE: calling `str(s)` here would dispatch to an overridden
++        # `__str__` on a str subclass (e.g. `enum.StrEnum` or a custom
++        # wrapper) and serialize that representation instead of the
++        # underlying characters. `str.__str__` unboxes to a plain `str`
++        # without invoking the subclass implementation.
++        return str.__str__(s)
+ 
+     # Replace every sequence in a single left-to-right pass. Longer sequences
+     # come first so that '"""' is matched as a whole.

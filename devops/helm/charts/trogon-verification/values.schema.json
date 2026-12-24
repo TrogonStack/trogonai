@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["serviceImage", "verification", "scheduler", "dashboard"],
+  "definitions": {
+    "secret": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+    },
+    "natsUrl": {
+      "type": "string",
+      "pattern": "^tls://[a-zA-Z0-9.-]+:[1-9][0-9]{0,4}(,tls://[a-zA-Z0-9.-]+:[1-9][0-9]{0,4})*$"
+    }
+  },
+  "properties": {
+    "serviceImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
+        },
+        "tag": { "type": "string", "pattern": "^(pr-([1-9][0-9]*-)?)?[0-9a-f]{40}$" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "$ref": "#/definitions/secret" } }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project", "incarnation", "target", "trustSecret", "natsUrl", "credentialsSecret"],
+      "properties": {
+        "project": { "type": "string", "pattern": "^[a-z0-9_][a-z0-9_-]{0,95}$" },
+        "incarnation": { "type": "string", "pattern": "^[0-9][0-9T:Z.+ -]{1,95}$" },
+        "target": { "type": "string", "pattern": "^[a-z0-9_][a-z0-9_-]{0,95}$" },
+        "trustSecret": { "$ref": "#/definitions/secret" },
+        "natsUrl": { "$ref": "#/definitions/natsUrl" },
+        "credentialsSecret": { "$ref": "#/definitions/secret" },
+        "resources": { "type": "object" }
+      }
+    },
+    "scheduler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["natsUrl", "credentialsSecret"],
+      "properties": {
+        "natsUrl": { "$ref": "#/definitions/natsUrl" },
+        "credentialsSecret": { "$ref": "#/definitions/secret" },
+        "resources": { "type": "object" }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "credentialsSecret": { "type": "string" },
+        "resources": { "type": "object" }
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": {
+        "required": ["credentialsSecret"],
+        "properties": { "credentialsSecret": { "$ref": "#/definitions/secret" } }
+      }
+    }
+  }
+}

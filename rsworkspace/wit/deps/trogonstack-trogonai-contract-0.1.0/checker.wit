@@ -1,0 +1,15 @@
+//@ async = true
+package trogonstack:trogonai-contract@0.1.0;
+
+/// Guest export: digest protected files and judge a contract.
+interface checker {
+  use types.{baseline, checker-error, contract, verdict, workspace};
+
+  /// The digests of every file the contract protects, as they are now.
+  take-baseline: async func(workspace: workspace, contract: contract) -> result<baseline, checker-error>;
+
+  /// Whether the contract holds. Protected files are compared with
+  /// `baseline` first; when they differ the verdict is `tampered` and no
+  /// check runs.
+  evaluate: async func(workspace: workspace, contract: contract, baseline: baseline) -> result<verdict, checker-error>;
+}

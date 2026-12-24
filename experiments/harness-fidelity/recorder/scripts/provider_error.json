@@ -1,0 +1,11 @@
+{
+  "case_id": "provider-error",
+  "replies": [
+    {
+      "type": "error",
+      "status": 500,
+      "code": "server_error",
+      "message": "synthetic provider failure"
+    }
+  ]
+}

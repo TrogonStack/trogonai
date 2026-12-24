@@ -1,0 +1,479 @@
+use super::*;
+use crate::subagent_execution::tool_host_runtime::harness::{Harness, defaults, session, store_holding};
+use crate::subagent_execution::tool_host_runtime::managed::{
+    ManagedChildStart, ManagedExecutionPersistence, NativeManagedExecutionPersistence,
+};
+use crate::subagent_execution::tool_host_runtime::runtime::RuntimeBackend;
+use std::future::Future as _;
+use std::task::{Context, Poll, Waker};
+use trogonai_harness_permissions::PromptAnswer;
+use trogonai_harness_session::store::SessionStore;
+use trogonai_harness_subagent::approval_persistence::DurableRegistry;
+use trogonai_harness_subagent::approval_registry::{PendingRoute, Registry};
+use trogonai_harness_subagent::authority::{HostAuthority, HostAuthorityInput, HostResolveError, HostResolver};
+use trogonai_harness_subagent::communication::ApprovalStatus;
+use trogonai_harness_subagent::communication::Ledger;
+use trogonai_harness_subagent::scheduler_persistence::{SchedulerPersistence, SchedulerTransaction};
+use trogonai_harness_types::ToolName;
+
+struct Authority;
+impl HostResolver for Authority {
+    fn resolve(&self, _: &SessionId) -> Result<HostAuthority, HostResolveError> {
+        Ok(HostAuthority::capture(HostAuthorityInput {
+            tools: vec![ToolName::new("read_file").unwrap()],
+            integrations: Vec::new(),
+            rules: trogonai_harness_permissions::PermissionRuleSet::new(Vec::new()),
+            grants: trogonai_harness_permissions::SessionGrants::new(),
+            permission_state: trogonai_harness_permissions::SessionPermissions::new(),
+            mcp_view: None,
+        }))
+    }
+}
+
+struct ForwardScheduler<'a> {
+    sessions: &'a SessionStore,
+    locks: Cell<usize>,
+}
+#[async_trait(?Send)]
+impl SchedulerPersistence for ForwardScheduler<'_> {
+    async fn read_control(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        Option<trogonai_harness_subagent::control_store::Record>,
+        trogonai_harness_subagent::communication_manager::Error,
+    > {
+        self.sessions.read_control(id).await
+    }
+    async fn read_ledger(
+        &self,
+        id: &SessionId,
+    ) -> Result<
+        trogonai_harness_subagent::communication::Ledger,
+        trogonai_harness_subagent::scheduler_persistence::RoutingReadError,
+    > {
+        self.sessions.read_ledger(id).await
+    }
+    async fn lock<'a>(
+        &'a self,
+        host: &trogonai_harness_session::writable::SessionHost<'_>,
+        id: &SessionId,
+    ) -> Result<Box<dyn SchedulerTransaction + 'a>, trogonai_harness_subagent::communication_manager::Error> {
+        self.locks.set(self.locks.get() + 1);
+        self.sessions.lock(host, id).await
+    }
+}
+
+struct Parent<'a> {
+    scheduler: &'a ForwardScheduler<'a>,
+    precommit: Option<&'a trogonai_harness_session::writable::SessionHost<'a>>,
+    calls: Cell<usize>,
+    answer: Option<PromptAnswer>,
+    cancel: &'a CancelToken,
+}
+#[async_trait(?Send)]
+impl Prompter for Parent<'_> {
+    async fn request(
+        &self,
+        _: PermissionRequest,
+        call: &ToolCall,
+        _: Option<&FileReview<'_>>,
+        _: &[SessionGrant],
+    ) -> Result<PromptResponse, PromptFailed> {
+        self.calls.set(self.calls.get() + 1);
+        assert_eq!(call.id.as_str(), "sensitive-read");
+        let record = self.scheduler.read_control(&session("child")).await.unwrap().unwrap();
+        assert_eq!(
+            record.state,
+            trogonai_harness_subagent::lifecycle::State::AwaitingApproval
+        );
+        let ledger = self.scheduler.read_ledger(&session("child")).await.unwrap();
+        assert_eq!(ledger.approvals().len(), 1);
+        assert_eq!(ledger.approvals()[0].status(), ApprovalStatus::Pending);
+        match self.answer {
+            Some(answer) => {
+                if let Some(host) = self.precommit {
+                    let approval = &ledger.approvals()[0];
+                    trogonai_harness_subagent::approval_persistence::DurableRegistry::new(self.scheduler, host)
+                        .commit_response(
+                            &trogonai_harness_subagent::communication::ApprovalResponse {
+                                request_id: approval.id.clone(),
+                                child_id: approval.child_id.clone(),
+                                decision: answer,
+                                timestamp_ms: UnixMillis::new(3),
+                            },
+                            approval.identity_fingerprint,
+                        )
+                        .await
+                        .unwrap();
+                }
+                Ok(PromptResponse::new(answer, None))
+            }
+            None => {
+                self.cancel.cancel();
+                futures_util::future::pending().await
+            }
+        }
+    }
+}
+
+#[test]
+fn forwarding_child_approvals_commit_before_allow_deny_and_cancel_without_reasking() {
+    forwarding_answers(false);
+}
+
+#[test]
+fn host_precommitted_child_answers_continue_once_without_reasking() {
+    forwarding_answers(true);
+}
+
+fn forwarding_answers(precommit: bool) {
+    for answer in [
+        Some(PromptAnswer::Once),
+        Some(PromptAnswer::Always),
+        Some(PromptAnswer::Deny),
+        None,
+    ] {
+        let harness = Harness::new();
+        let sessions = store_holding(&["root"], &harness);
+        futures_executor::block_on(async {
+            let host = harness.host();
+            let start = harness.child_session_start();
+            let defaults = defaults();
+            let request = trogonai_harness_subagent::model_contract::ModelRequest::Run {
+                task: "read one approved file".to_owned(),
+                model: None,
+                effort: None,
+                access: trogonai_harness_subagent::ChildAccess::Full,
+                isolation: trogonai_harness_subagent::ChildIsolation::Shared,
+            };
+            NativeManagedExecutionPersistence::new(&sessions, &start)
+                .ensure_child(
+                    &host,
+                    ManagedChildStart {
+                        root_id: &session("root"),
+                        child_id: &session("child"),
+                        work_id: "work",
+                        defaults: &defaults,
+                        timestamp_ms: UnixMillis::new(1),
+                        request: &request,
+                        permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
+                        worktree: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let scheduler = ForwardScheduler {
+                sessions: &sessions,
+                locks: Cell::new(0),
+            };
+            {
+                let mut held = scheduler.lock(&host, &session("child")).await.unwrap();
+                let mut record = held.control().load().await.unwrap();
+                trogonai_harness_subagent::execution::work::admit_work(&mut record, 0, UnixMillis::new(2)).unwrap();
+                held.control().save(&record).await.unwrap();
+            }
+            let mut backend = RuntimeBackend::native(&sessions, &start);
+            backend.scheduler = &scheduler;
+            let runtime = Runtime::with_backend(backend, &host, session("root"), &Authority);
+            let cancel = CancelToken::new();
+            let parent = Parent {
+                scheduler: &scheduler,
+                precommit: precommit.then_some(&host),
+                calls: Cell::new(0),
+                answer,
+                cancel: &cancel,
+            };
+            let prompter =
+                runtime.permission_prompter(&parent, session("child"), WorkId::new("work").unwrap(), &cancel);
+            let call = ToolCall::local(
+                trogonai_harness_types::ToolCallId::new("sensitive-read").unwrap(),
+                ToolName::new("read_file").unwrap(),
+                "{}".into(),
+            );
+            let question = || PermissionRequest::new(7, "read an approved file").unwrap();
+            let response = prompter.request(question(), &call, None, &[]).await;
+            let ledger = scheduler.read_ledger(&session("child")).await.unwrap();
+            let status = ledger.approvals()[0].status();
+            match answer {
+                Some(answer) => {
+                    assert_eq!(response.unwrap().answer(), answer);
+                    assert_eq!(
+                        status,
+                        match answer {
+                            PromptAnswer::Once => ApprovalStatus::AllowedOnce,
+                            PromptAnswer::Always => ApprovalStatus::AllowedAlways,
+                            PromptAnswer::Deny => ApprovalStatus::Denied,
+                        }
+                    );
+                    assert!(
+                        prompter.request(question(), &call, None, &[]).await.is_err(),
+                        "an answered durable question must not ask the parent twice"
+                    );
+                }
+                None => {
+                    assert!(response.is_err());
+                    assert_eq!(status, ApprovalStatus::Cancelled);
+                }
+            }
+            assert_eq!(parent.calls.get(), 1);
+            assert!(runtime.approvals.pending_routes(0, 8).routes.is_empty());
+            assert!(
+                scheduler.locks.get() >= 5,
+                "registration and response use forwarded canonical locks"
+            );
+        });
+    }
+}
+
+#[test]
+fn an_old_native_withdrawal_cannot_retire_a_reused_request_for_another_child() {
+    struct PausedWithdrawal<'a> {
+        inner: &'a ForwardScheduler<'a>,
+        armed: Cell<bool>,
+        entered: Cell<bool>,
+        released: Cell<bool>,
+    }
+
+    #[async_trait(?Send)]
+    impl SchedulerPersistence for PausedWithdrawal<'_> {
+        async fn read_control(
+            &self,
+            id: &SessionId,
+        ) -> Result<
+            Option<trogonai_harness_subagent::control_store::Record>,
+            trogonai_harness_subagent::communication_manager::Error,
+        > {
+            self.inner.read_control(id).await
+        }
+
+        async fn read_ledger(
+            &self,
+            id: &SessionId,
+        ) -> Result<Ledger, trogonai_harness_subagent::scheduler_persistence::RoutingReadError> {
+            self.inner.read_ledger(id).await
+        }
+
+        async fn lock<'a>(
+            &'a self,
+            host: &trogonai_harness_session::writable::SessionHost<'_>,
+            id: &SessionId,
+        ) -> Result<Box<dyn SchedulerTransaction + 'a>, trogonai_harness_subagent::communication_manager::Error>
+        {
+            if id == &session("child-a") && self.armed.replace(false) {
+                self.entered.set(true);
+                std::future::poll_fn(|_| {
+                    if self.released.get() {
+                        Poll::Ready(())
+                    } else {
+                        Poll::Pending
+                    }
+                })
+                .await;
+            }
+            self.inner.lock(host, id).await
+        }
+    }
+
+    let harness = Harness::new();
+    let sessions = store_holding(&["root"], &harness);
+    futures_executor::block_on(async {
+        let host = harness.host();
+        let start = harness.child_session_start();
+        let defaults = defaults();
+        let scheduler = ForwardScheduler {
+            sessions: &sessions,
+            locks: Cell::new(0),
+        };
+        let paused = PausedWithdrawal {
+            inner: &scheduler,
+            armed: Cell::new(false),
+            entered: Cell::new(false),
+            released: Cell::new(false),
+        };
+        for (child, work) in [("child-a", "work-a"), ("child-b", "work-b")] {
+            NativeManagedExecutionPersistence::new(&sessions, &start)
+                .ensure_child(
+                    &host,
+                    ManagedChildStart {
+                        root_id: &session("root"),
+                        child_id: &session(child),
+                        work_id: work,
+                        defaults: &defaults,
+                        timestamp_ms: UnixMillis::new(1),
+                        request: &trogonai_harness_subagent::model_contract::ModelRequest::Run {
+                            task: "read one approved file".to_owned(),
+                            model: None,
+                            effort: None,
+                            access: trogonai_harness_subagent::ChildAccess::Full,
+                            isolation: trogonai_harness_subagent::ChildIsolation::Shared,
+                        },
+                        permission_mode: trogonai_harness_contracts::PermissionMode::Ask,
+                        worktree: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let mut held = scheduler.lock(&host, &session(child)).await.unwrap();
+            let mut record = held.control().load().await.unwrap();
+            trogonai_harness_subagent::execution::work::admit_work(&mut record, 0, UnixMillis::new(2)).unwrap();
+            held.control().save(&record).await.unwrap();
+        }
+        {
+            let mut held = scheduler.lock(&host, &session("root")).await.unwrap();
+            held.ledger().save(&Ledger::new(session("root"))).await.unwrap();
+        }
+        let registry = Registry::new(DurableRegistry::new(&paused, &host));
+        let reused_id = OperationId::new("reused-approval").unwrap();
+        let child_a = session("child-a");
+        let child_b = session("child-b");
+        let cancel_a = CancelToken::new();
+        let cancel_b = CancelToken::new();
+        let waiter_a = Rc::new(ForwardedAnswer {
+            request_id: 11,
+            response: RefCell::new(None),
+            cancelled: Cell::new(false),
+            cancel: cancel_a.clone(),
+        });
+        let waiter_b = Rc::new(ForwardedAnswer {
+            request_id: 12,
+            response: RefCell::new(None),
+            cancelled: Cell::new(false),
+            cancel: cancel_b.clone(),
+        });
+        let question_a = PermissionRequest::new(11, "read child A file")
+            .unwrap()
+            .showing_arguments(r#"{"path":"/records/child-a"}"#)
+            .unwrap();
+        let question_b = PermissionRequest::new(12, "read child B file")
+            .unwrap()
+            .showing_arguments(r#"{"path":"/records/child-b"}"#)
+            .unwrap();
+        let grant_a = SessionGrant::new("read_file", "/records/child-a");
+        let grant_b = SessionGrant::new("read_file", "/records/child-b");
+        registry
+            .register_tool(
+                host.tracer,
+                ToolRegistration {
+                    stable_request_id: reused_id.clone(),
+                    child_id: child_a.clone(),
+                    root_id: session("root"),
+                    work_id: OperationId::new("work-a").unwrap(),
+                    request: &question_a,
+                    grants: vec![grant_a.clone()],
+                    worker: waiter_a.clone(),
+                    timestamp_ms: UnixMillis::new(3),
+                },
+            )
+            .await
+            .unwrap();
+        paused.armed.set(true);
+        let mut withdrawing =
+            Box::pin(registry.withdraw_tool_request(host.tracer, &reused_id, &child_a, UnixMillis::new(4)));
+        assert!(
+            withdrawing
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        assert!(paused.entered.get());
+        registry
+            .invalidate_child(host.tracer, &child_a, Invalidation::Cancelled, UnixMillis::new(5))
+            .await
+            .unwrap();
+        assert!(cancel_a.is_cancelled());
+        let a_cancelled = scheduler.read_ledger(&child_a).await.unwrap().approvals()[0].clone();
+        assert_eq!(a_cancelled.id, reused_id);
+        assert_eq!(a_cancelled.child_id, child_a);
+        assert_eq!(a_cancelled.root_id, session("root"));
+        assert_eq!(a_cancelled.status(), ApprovalStatus::Cancelled);
+        registry
+            .register_tool(
+                host.tracer,
+                ToolRegistration {
+                    stable_request_id: reused_id.clone(),
+                    child_id: child_b.clone(),
+                    root_id: session("root"),
+                    work_id: OperationId::new("work-b").unwrap(),
+                    request: &question_b,
+                    grants: vec![grant_b.clone()],
+                    worker: waiter_b.clone(),
+                    timestamp_ms: UnixMillis::new(6),
+                },
+            )
+            .await
+            .unwrap();
+        let b_pending = registry.pending_routes(0, 8);
+        assert_eq!(
+            b_pending.routes,
+            vec![PendingRoute {
+                request_id: reused_id.clone(),
+                child_id: child_b.clone(),
+                tool_arguments_preview: Some(r#"{"path":"/records/child-b"}"#.to_owned()),
+            }]
+        );
+        let b_approval = scheduler.read_ledger(&child_b).await.unwrap().approvals()[0].clone();
+        assert_eq!(b_approval.id, reused_id);
+        assert_eq!(b_approval.child_id, child_b);
+        assert_eq!(b_approval.root_id, session("root"));
+        assert_eq!(b_approval.subject.work_id(), Some(&OperationId::new("work-b").unwrap()));
+        assert_eq!(
+            b_approval.prepared_fingerprint,
+            PreparedFingerprint::of_request(&question_b)
+        );
+        assert_eq!(b_approval.status(), ApprovalStatus::Pending);
+        paused.released.set(true);
+        withdrawing.await.unwrap();
+        assert_eq!(
+            scheduler.read_ledger(&child_a).await.unwrap().approvals(),
+            &[a_cancelled]
+        );
+        assert_eq!(
+            scheduler.read_ledger(&child_b).await.unwrap().approvals(),
+            &[b_approval]
+        );
+        assert!(
+            scheduler
+                .read_ledger(&session("root"))
+                .await
+                .unwrap()
+                .authority_grants()
+                .grants()
+                .is_empty()
+        );
+        assert!(!cancel_b.is_cancelled());
+        assert!(waiter_b.response.borrow().is_none());
+        assert_eq!(
+            registry.pending_routes(0, 8),
+            b_pending,
+            "an old child-A withdrawal must preserve the exact child-B route and revision after approval-ID reuse"
+        );
+        assert_eq!(
+            registry
+                .resolve(
+                    host.tracer,
+                    &reused_id,
+                    &child_b,
+                    PromptAnswer::Always,
+                    None,
+                    UnixMillis::new(7)
+                )
+                .await
+                .unwrap(),
+            ResolveResult::Accepted
+        );
+        assert_eq!(
+            waiter_b.response.borrow().as_ref().unwrap().answer(),
+            PromptAnswer::Always
+        );
+        assert!(!cancel_b.is_cancelled());
+        assert!(registry.pending_routes(0, 8).routes.is_empty());
+        assert_eq!(
+            scheduler.read_ledger(&child_b).await.unwrap().approvals()[0].status(),
+            ApprovalStatus::AllowedAlways
+        );
+        let root = scheduler.read_ledger(&session("root")).await.unwrap();
+        assert_eq!(root.authority_grants().grants(), &[grant_b]);
+        assert!(!root.authority_grants().grants().contains(&grant_a));
+    });
+}

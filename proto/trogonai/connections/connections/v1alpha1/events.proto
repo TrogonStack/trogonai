@@ -87,9 +87,29 @@ message ConnectionReserved {
 // carries from here on.
 message ConnectionActivated {
   option (buf.validate.message).cel = {
+    id: "connection_activated.provisioned_binding"
+    message: "qualification must identify the exact connection, release, configuration and custody parent"
+    expression: "!has(this.authorization.provisioning) || (this.authorization.provisioning.connection.connection_id == this.connection_id && this.authorization.provisioning.connection.resource_parent == this.resource_parent && this.authorization.provisioning.connection.configuration_digest == this.configuration.configuration_digest && this.authorization.provisioning.connection.connector_release_ref == this.configuration.configuration.connector_release_ref)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_activated.exchange_bindings"
+    message: "the exchange actor app is in the platform or custody project and any linked source is a different Connection"
+    expression: "(!has(this.configuration.configuration.authentication.user_exchange.actor_app_ref.resource_parent.project) || this.configuration.configuration.authentication.user_exchange.actor_app_ref.resource_parent.project == this.resource_parent) && (!has(this.configuration.configuration.authentication.user_exchange.linked_grant) || this.configuration.configuration.authentication.user_exchange.linked_grant.connection_id != this.connection_id || this.configuration.configuration.authentication.user_exchange.linked_grant.resource_parent != this.resource_parent)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_activated.qualified_subject"
+    message: "qualified access has the configured provider subject and own-grant activation has separate source and access roles"
+    expression: "(!(has(this.authorization.provisioning) || has(this.configuration.configuration.authentication.user_exchange)) || (has(this.authorization.provider_account) && this.authorization.provider_account.subject_kind == this.configuration.configuration.actor_subject_kind)) && (!has(this.configuration.configuration.authentication.user_exchange.own_grant) || this.authorization.bindings.size() >= 2)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_activated.provisioned_method"
+    message: "headless exchange requires custody qualification and a machine qualification pins a non-user account and provider app"
+    expression: "(!has(this.configuration.configuration.authentication.user_exchange) || has(this.configuration.configuration.authentication.user_exchange.own_grant) || has(this.authorization.provisioning)) && (!has(this.authorization.provisioning) || ((!has(this.configuration.configuration.authentication.client_credentials) || (has(this.configuration.configuration.provider_app_ref) && this.configuration.configuration.actor_subject_kind != 1 && !has(this.authorization.provisioning.owner.person))) && (!has(this.configuration.configuration.authentication.user_exchange) || has(this.authorization.provisioning.owner.person))))"
+  };
+  option (buf.validate.message).cel = {
     id: "connection_activated.attempt_for_oauth"
     message: "the OAuth, MCP and app installation methods name their attempt"
-    expression: "(has(this.configuration.configuration.authentication.oauth_authorization_grant) || has(this.configuration.configuration.authentication.mcp_oauth) || has(this.configuration.configuration.authentication.app_installation)) == has(this.authorization.attempt_id)"
+    expression: "(has(this.configuration.configuration.authentication.oauth_authorization_grant) || has(this.configuration.configuration.authentication.mcp_oauth) || has(this.configuration.configuration.authentication.app_installation) || has(this.configuration.configuration.authentication.user_exchange.own_grant)) == has(this.authorization.attempt_id)"
   };
   option (buf.validate.message).cel = {
     id: "connectionactivated.stage_promotion_target"
@@ -121,7 +141,14 @@ message ConnectionActivated {
 // present (ADR#0094 Decision 6). The account fingerprint equals the recorded
 // one and the generation is the recorded one plus one; both were decided, and
 // the first is repeated here so a reader sees it without the prior event.
+// Replay verifies any provisioning owner and configuration/release digests
+// against the current fold before replacing the authorization record.
 message ConnectionReconnected {
+  option (buf.validate.message).cel = {
+    id: "connection_reconnected.provisioned_binding"
+    message: "requalification identifies the same connection and custody parent"
+    expression: "!has(this.authorization.provisioning) || (this.authorization.provisioning.connection.connection_id == this.connection_id && this.authorization.provisioning.connection.resource_parent == this.resource_parent)"
+  };
   option (buf.validate.message).cel = {
     id: "connectionreconnected.stage_promotion_target"
     message: "authorization protection requires this exact connection and custody parent"

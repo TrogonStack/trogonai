@@ -1,5 +1,6 @@
 use trogon_credential_domain::{
-    AuditCorrelationIdError, CredentialIdError, CredentialOwnerIdError, InjectionLocationError, ReleaseHostError,
+    AuditCorrelationIdError, CredentialIdError, CredentialOwnerIdError, CredentialVersionError, InjectionLocationError,
+    ReleaseHostError,
 };
 
 /// Why a release request payload is not a call the release core can judge.
@@ -36,4 +37,6 @@ pub enum ReleaseCallError {
     MissingRequesterXkey,
     #[error("release request requester xkey is not an X followed by 55 base32 characters")]
     RequesterXkeyPattern,
+    #[error("expected static credential version is invalid")]
+    StaticCredentialVersion(#[source] CredentialVersionError),
 }

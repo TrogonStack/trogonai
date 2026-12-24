@@ -1,0 +1,625 @@
+pub use crate::constants::GRAPH_ID;
+use crate::constants::{MAX_CHILDREN, MAX_SUB_LEVELS};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider_runtime::{
+    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
+    SnapshotTypeName,
+};
+
+pub use trogonai_proto::board::relationships::{RelationshipEventCase, state_v1, v1};
+
+pub type RelationshipEvent = v1::RelationshipEvent;
+
+pub mod legacy_json;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RelationshipAction {
+    SetParent { parent: String, before: Option<String> },
+    RemoveParent,
+    ReorderChild { child: String, before: Option<String> },
+    AddBlockedBy { blocker: String },
+    RemoveBlockedBy { blocker: String },
+    AddBlocks { blocked: String },
+    RemoveBlocks { blocked: String },
+    MarkDuplicate { canonical: String },
+    UnmarkDuplicate,
+    AddRelated { issue_id: String },
+    RemoveRelated { issue_id: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub total: u32,
+    pub completed: u32,
+    pub percent_completed: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HierarchyIssue {
+    pub board_id: String,
+    pub issue_id: String,
+    pub number: u64,
+    pub title: String,
+    #[serde(default)]
+    pub closed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueRelationships {
+    #[serde(default)]
+    pub hierarchy_issues: BTreeMap<String, HierarchyIssue>,
+    pub issue_id: String,
+    pub parent: Option<String>,
+    pub children: Vec<String>,
+    pub blocked_by: Vec<String>,
+    pub blocks: Vec<String>,
+    pub duplicate_of: Option<String>,
+    pub duplicates: Vec<String>,
+    pub related: Vec<String>,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct IssueGraph(state_v1::IssueGraphSnapshot);
+
+impl Eq for IssueGraph {}
+
+impl Deref for IssueGraph {
+    type Target = state_v1::IssueGraphSnapshot;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<state_v1::IssueGraphSnapshot> for IssueGraph {
+    fn from(value: state_v1::IssueGraphSnapshot) -> Self {
+        Self(value)
+    }
+}
+
+impl From<IssueGraph> for state_v1::IssueGraphSnapshot {
+    fn from(value: IssueGraph) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<state_v1::IssueGraphSnapshot> for IssueGraph {
+    fn as_ref(&self) -> &state_v1::IssueGraphSnapshot {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct GraphIndex {
+    parents: BTreeMap<String, String>,
+    children: BTreeMap<String, Vec<String>>,
+    blockers: BTreeMap<String, BTreeSet<String>>,
+    related: BTreeSet<(String, String)>,
+}
+
+impl From<&IssueGraph> for GraphIndex {
+    fn from(graph: &IssueGraph) -> Self {
+        let state = &graph.0;
+        Self {
+            parents: state
+                .parents
+                .iter()
+                .map(|entry| (entry.child.clone(), entry.parent_issue_id.clone()))
+                .collect(),
+            children: state
+                .children
+                .iter()
+                .map(|entry| (entry.parent_issue_id.clone(), entry.children.clone()))
+                .collect(),
+            blockers: state
+                .blockers
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.blocked.clone(),
+                        entry.blockers.iter().cloned().collect::<BTreeSet<_>>(),
+                    )
+                })
+                .collect(),
+            related: state
+                .related
+                .iter()
+                .map(|entry| (entry.issue.clone(), entry.other.clone()))
+                .collect(),
+        }
+    }
+}
+
+impl From<GraphIndex> for IssueGraph {
+    fn from(index: GraphIndex) -> Self {
+        Self(state_v1::IssueGraphSnapshot {
+            transfers: Vec::new(),
+            parents: index
+                .parents
+                .into_iter()
+                .map(|(child, parent)| state_v1::ParentEntry {
+                    child,
+                    parent_issue_id: parent,
+                })
+                .collect(),
+            children: index
+                .children
+                .into_iter()
+                .map(|(parent, children)| state_v1::ChildrenEntry {
+                    parent_issue_id: parent,
+                    children,
+                })
+                .collect(),
+            blockers: index
+                .blockers
+                .into_iter()
+                .map(|(blocked, blockers)| state_v1::BlockerEntry {
+                    blocked,
+                    blockers: blockers.into_iter().collect(),
+                })
+                .collect(),
+            related: index
+                .related
+                .into_iter()
+                .map(|(issue, other)| state_v1::RelatedEntry { issue, other })
+                .collect(),
+        })
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum RelationshipError {
+    #[error("the issue hierarchy changed concurrently")]
+    ParentChanged,
+    #[error("issue relationship would create a cycle")]
+    Cycle,
+    #[error("maximum of eight nested sub-issue levels exceeded")]
+    HierarchyDepth,
+    #[error("a parent can have at most 100 direct children")]
+    ChildLimit,
+    #[error("ordering anchor must be a different child of this parent")]
+    InvalidAnchor,
+    #[error("the issue relationship does not exist")]
+    Missing,
+    #[error("the issue relationship already exists")]
+    AlreadyExists,
+    #[error("protobuf relationship event is missing its event")]
+    InvalidEvent,
+}
+
+impl GraphIndex {
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.min(b).into(), a.max(b).into())
+    }
+
+    fn parent(&self, child: &str) -> Option<&str> {
+        self.parents.get(child).map(String::as_str)
+    }
+
+    fn relationships(&self, id: &str) -> IssueRelationships {
+        IssueRelationships {
+            related: self
+                .related
+                .iter()
+                .filter_map(|(a, b)| {
+                    if a == id {
+                        Some(b.clone())
+                    } else if b == id {
+                        Some(a.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+            issue_id: id.into(),
+            parent: self.parent(id).map(str::to_owned),
+            children: self.children.get(id).cloned().unwrap_or_default(),
+            blocked_by: self.blockers.get(id).into_iter().flatten().cloned().collect(),
+            blocks: self
+                .blockers
+                .iter()
+                .filter(|(_, blockers)| blockers.contains(id))
+                .map(|(issue, _)| issue.clone())
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn subtree_height(&self, issue: &str) -> usize {
+        self.children
+            .get(issue)
+            .into_iter()
+            .flatten()
+            .map(|child| 1 + self.subtree_height(child))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn reaches(&self, start: &str, target: &str) -> bool {
+        let mut pending = vec![start];
+        let mut visited = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if id == target {
+                return true;
+            }
+            if visited.insert(id) {
+                pending.extend(self.blockers.get(id).into_iter().flatten().map(String::as_str));
+            }
+        }
+        false
+    }
+
+    fn validate(&self, event: &RelationshipEventCase) -> Result<(), RelationshipError> {
+        match event {
+            RelationshipEventCase::TransferDecided(_) => return Err(RelationshipError::InvalidEvent),
+            RelationshipEventCase::Relocated(event) => {
+                if event.previous == event.current {
+                    return Err(RelationshipError::AlreadyExists);
+                }
+            }
+            RelationshipEventCase::RelatedAdded(event) => {
+                if event.issue == event.other {
+                    return Err(RelationshipError::Cycle);
+                }
+                if self.related.contains(&Self::pair(&event.issue, &event.other)) {
+                    return Err(RelationshipError::AlreadyExists);
+                }
+            }
+            RelationshipEventCase::RelatedRemoved(event) => {
+                if !self.related.contains(&Self::pair(&event.issue, &event.other)) {
+                    return Err(RelationshipError::Missing);
+                }
+            }
+            RelationshipEventCase::ChildPlaced(event) => {
+                if self.parent(&event.child) != event.previous_parent_issue_id.as_deref() {
+                    return Err(RelationshipError::ParentChanged);
+                }
+                if event
+                    .before
+                    .as_ref()
+                    .is_some_and(|id| id == &event.child || self.parent(id) != Some(&event.parent_issue_id))
+                {
+                    return Err(RelationshipError::InvalidAnchor);
+                }
+                let mut depth = 0;
+                let mut ancestor = Some(event.parent_issue_id.as_str());
+                while let Some(id) = ancestor {
+                    if id == event.child {
+                        return Err(RelationshipError::Cycle);
+                    }
+                    depth += 1;
+                    ancestor = self.parent(id);
+                }
+                if depth + self.subtree_height(&event.child) > MAX_SUB_LEVELS {
+                    return Err(RelationshipError::HierarchyDepth);
+                }
+                if self.parent(&event.child) != Some(&event.parent_issue_id)
+                    && self
+                        .children
+                        .get(&event.parent_issue_id)
+                        .is_some_and(|children| children.len() >= MAX_CHILDREN)
+                {
+                    return Err(RelationshipError::ChildLimit);
+                }
+            }
+            RelationshipEventCase::ChildRemoved(event) => {
+                if self.parent(&event.child) != Some(&event.parent_issue_id) {
+                    return Err(RelationshipError::ParentChanged);
+                }
+            }
+            RelationshipEventCase::DependencyAdded(event) => {
+                if self.reaches(&event.blocker, &event.blocked) {
+                    return Err(RelationshipError::Cycle);
+                }
+                if self
+                    .blockers
+                    .get(&event.blocked)
+                    .is_some_and(|ids| ids.contains(&event.blocker))
+                {
+                    return Err(RelationshipError::AlreadyExists);
+                }
+            }
+            RelationshipEventCase::DependencyRemoved(event) => {
+                if !self
+                    .blockers
+                    .get(&event.blocked)
+                    .is_some_and(|ids| ids.contains(&event.blocker))
+                {
+                    return Err(RelationshipError::Missing);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn detach(&mut self, child: &str) {
+        if let Some(old) = self.parents.remove(child)
+            && let Some(children) = self.children.get_mut(&old)
+        {
+            children.retain(|id| id != child);
+            if children.is_empty() {
+                self.children.remove(&old);
+            }
+        }
+    }
+
+    fn apply(&mut self, event: &RelationshipEventCase) {
+        match event {
+            RelationshipEventCase::TransferDecided(_) => unreachable!(),
+            RelationshipEventCase::Relocated(event) => {
+                let relocate = |id: String| {
+                    if id == event.previous {
+                        event.current.clone()
+                    } else {
+                        id
+                    }
+                };
+                self.parents = std::mem::take(&mut self.parents)
+                    .into_iter()
+                    .map(|(child, parent)| (relocate(child), relocate(parent)))
+                    .collect();
+                self.children = std::mem::take(&mut self.children)
+                    .into_iter()
+                    .map(|(parent, children)| (relocate(parent), children.into_iter().map(&relocate).collect()))
+                    .collect();
+                self.blockers = std::mem::take(&mut self.blockers)
+                    .into_iter()
+                    .map(|(blocked, blockers)| (relocate(blocked), blockers.into_iter().map(&relocate).collect()))
+                    .collect();
+                self.related = std::mem::take(&mut self.related)
+                    .into_iter()
+                    .map(|(a, b)| Self::pair(&relocate(a), &relocate(b)))
+                    .collect();
+            }
+            RelationshipEventCase::RelatedAdded(event) => {
+                self.related.insert(Self::pair(&event.issue, &event.other));
+            }
+            RelationshipEventCase::RelatedRemoved(event) => {
+                self.related.remove(&Self::pair(&event.issue, &event.other));
+            }
+            RelationshipEventCase::ChildPlaced(event) => {
+                self.detach(&event.child);
+                self.parents.insert(event.child.clone(), event.parent_issue_id.clone());
+                let siblings = self.children.entry(event.parent_issue_id.clone()).or_default();
+                let index = event
+                    .before
+                    .as_ref()
+                    .and_then(|id| siblings.iter().position(|sibling| sibling == id))
+                    .unwrap_or(siblings.len());
+                siblings.insert(index, event.child.clone());
+            }
+            RelationshipEventCase::ChildRemoved(event) => self.detach(&event.child),
+            RelationshipEventCase::DependencyAdded(event) => {
+                self.blockers
+                    .entry(event.blocked.clone())
+                    .or_default()
+                    .insert(event.blocker.clone());
+            }
+            RelationshipEventCase::DependencyRemoved(event) => {
+                if let Some(ids) = self.blockers.get_mut(&event.blocked) {
+                    ids.remove(&event.blocker);
+                    if ids.is_empty() {
+                        self.blockers.remove(&event.blocked);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl IssueGraph {
+    /// Check the redundant hierarchy indexes before trusting a persisted replay position.
+    pub fn has_consistent_hierarchy(&self) -> bool {
+        let parents: BTreeMap<_, _> = self
+            .parents
+            .iter()
+            .map(|edge| (edge.child.as_str(), edge.parent_issue_id.as_str()))
+            .collect();
+        if parents.len() != self.parents.len() {
+            return false;
+        }
+        let mut child_lists = BTreeSet::new();
+        let mut children = BTreeSet::new();
+        for entry in &self.children {
+            if !child_lists.insert(entry.parent_issue_id.as_str()) || entry.children.len() > MAX_CHILDREN {
+                return false;
+            }
+            for child in &entry.children {
+                if parents.get(child.as_str()) != Some(&entry.parent_issue_id.as_str())
+                    || !children.insert(child.as_str())
+                {
+                    return false;
+                }
+            }
+        }
+        children.len() == parents.len()
+            && parents.keys().all(|child| {
+                let mut ancestor = *child;
+                for _ in 0..MAX_SUB_LEVELS {
+                    let Some(parent) = parents.get(ancestor) else {
+                        return true;
+                    };
+                    ancestor = parent;
+                }
+                !parents.contains_key(ancestor)
+            })
+    }
+
+    pub fn parent(&self, child: &str) -> Option<&str> {
+        self.0
+            .parents
+            .iter()
+            .rev()
+            .find(|entry| entry.child == child)
+            .map(|entry| entry.parent_issue_id.as_str())
+    }
+
+    pub fn relationships(&self, id: &str) -> IssueRelationships {
+        GraphIndex::from(self).relationships(id)
+    }
+
+    fn validate(&self, event: &RelationshipEvent) -> Result<(), RelationshipError> {
+        let event = event.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
+        GraphIndex::from(self).validate(event)
+    }
+}
+
+impl Evolve<RelationshipEvent> for IssueGraph {
+    type Error = RelationshipError;
+
+    fn evolve(self, event: &RelationshipEvent) -> Result<Self, Self::Error> {
+        let event = event.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
+        let mut index = GraphIndex::from(&self);
+        let mut receipts = self.0.transfers;
+        if let RelationshipEventCase::TransferDecided(receipt) = event {
+            if receipts
+                .iter()
+                .any(|r| r.transfer_id == receipt.transfer_id && r.step == receipt.step)
+            {
+                return Err(RelationshipError::InvalidEvent);
+            }
+            for mutation in &receipt.applied {
+                let change = mutation.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
+                index.validate(change)?;
+                index.apply(change);
+            }
+            receipts.push((**receipt).clone());
+        } else {
+            index.validate(event)?;
+            index.apply(event);
+        }
+        let mut next = IssueGraph::from(index);
+        next.0.transfers = receipts;
+        Ok(next)
+    }
+}
+
+pub mod edge_copy;
+
+pub struct TransferGraphCommand {
+    pub transfer_id: String,
+    pub step: String,
+    pub input_digest: Vec<u8>,
+    pub changes: Vec<RelationshipEvent>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TransferGraphError {
+    #[error("transfer graph step already recorded")]
+    Recorded(v1::TransferRelationshipDecision),
+    #[error("conflicting transfer graph input")]
+    Conflict,
+    #[error(transparent)]
+    Graph(#[from] RelationshipError),
+}
+
+impl Decider for TransferGraphCommand {
+    type StreamId = str;
+    type State = IssueGraph;
+    type Event = RelationshipEvent;
+    type DecideError = TransferGraphError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        GRAPH_ID
+    }
+    fn decide(graph: &IssueGraph, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+        Ok(Decision::event(RelationshipEvent {
+            event: Some(cmd.receipt(graph)?.into()),
+        }))
+    }
+}
+
+impl TransferGraphCommand {
+    pub fn receipt(&self, graph: &IssueGraph) -> Result<v1::TransferRelationshipDecision, TransferGraphError> {
+        let cmd = self;
+        if let Some(prior) = graph
+            .transfers
+            .iter()
+            .find(|r| r.transfer_id == cmd.transfer_id && r.step == cmd.step)
+        {
+            return Err(if prior.input_digest == cmd.input_digest {
+                TransferGraphError::Recorded(prior.clone())
+            } else {
+                TransferGraphError::Conflict
+            });
+        }
+        let copy = edge_copy::copy_edges(graph, cmd.changes.clone())?;
+        let receipt = v1::TransferRelationshipDecision {
+            transfer_id: cmd.transfer_id.clone(),
+            step: cmd.step.clone(),
+            input_digest: cmd.input_digest.clone(),
+            applied: copy.applied,
+            quarantined: copy
+                .quarantined
+                .into_iter()
+                .map(|r| v1::TransferEdgeQuarantined {
+                    edge_kind: r.edge.kind,
+                    from_id: r.edge.from,
+                    to_id: r.edge.to,
+                    conflicting_path: r.conflicting_path,
+                    reason: v1::transfer_edge_quarantined::Reason::Cycle,
+                })
+                .collect(),
+        };
+        Ok(receipt)
+    }
+}
+
+pub struct RelationshipCommand {
+    pub event: RelationshipEvent,
+}
+
+impl Decider for RelationshipCommand {
+    type StreamId = str;
+    type State = IssueGraph;
+    type Event = RelationshipEvent;
+    type DecideError = RelationshipError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        GRAPH_ID
+    }
+
+    fn decide(state: &IssueGraph, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.validate(&command.event)?;
+        Ok(Decision::event(command.event.clone()))
+    }
+}
+
+impl StateSnapshot for IssueGraph {
+    type Payload = state_v1::IssueGraphSnapshot;
+}
+
+impl SnapshotType for IssueGraph {
+    type Error = InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
+        <state_v1::IssueGraphSnapshot as SnapshotType>::snapshot_type()
+    }
+}
+
+impl SnapshotPayloadEncode for IssueGraph {
+    type Error = <state_v1::IssueGraphSnapshot as SnapshotPayloadEncode>::Error;
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        self.0.encode()
+    }
+}
+
+impl SnapshotPayloadDecode for IssueGraph {
+    type Error = <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::Error;
+
+    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        <state_v1::IssueGraphSnapshot as SnapshotPayloadDecode>::decode(payload).map(Self)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="Delete only the stopped provider demo data after preserving its public registrations"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+demo=devops/docker/compose/provider-demo
+compose=(docker compose -f "$demo/compose.yaml" --profile worker)
+if [[ $# -ne 1 || "$1" != "--delete-data" ]]; then
+  echo 'This removes local demo grants and history. Use mise run provider-demo:reset -- --delete-data to confirm.' >&2
+  exit 2
+fi
+"${compose[@]}" down
+# Fail closed if the saved installation cannot be read.
+node "$demo/prepare.mjs" --save-registrations
+# Include previous Keycloak volumes only when explicitly resetting the demo.
+exec "${compose[@]}" -f - down --volumes <<'YAML'
+services:
+  keycloak:
+    volumes:
+      - issuer-data:/legacy-data:ro
+      - issuer-import:/legacy-import:ro
+      - issuer-dev-data:/dev-v1-data:ro
+      - issuer-dev-import:/dev-v1-import:ro
+      - issuer-dev-data-v2:/dev-v2-data:ro
+volumes:
+  issuer-data:
+  issuer-import:
+  issuer-dev-data:
+  issuer-dev-import:
+  issuer-dev-data-v2:
+YAML

@@ -21,16 +21,17 @@ runtime-snapshot = ["dep:trogon-decider-runtime", "trogonai-proto/runtime-snapsh
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
+chrono-tz = { workspace = true }
 cron = "0.17"
-rrule = { version = "0.14", optional = true }
+rrule = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true, optional = true }
+trogon_object_id = { workspace = true, features = ["alloc", "macros", "uuid"] }
 trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
-uuid = { version = "=1.24.0", default-features = false }
+uuid = { version = "=1.29.3", default-features = false }
 
 [dev-dependencies]
 proptest = "1"

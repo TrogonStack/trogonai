@@ -1,0 +1,52 @@
+{
+ "repo": "tobymao/sqlglot",
+ "pr": 8733,
+ "issue": 8715,
+ "base": "2b57c00a114ad74f8d016f499b0cc97c7ffca9d5",
+ "merge": "83c09cdf3cdd42a6a28a9e7514fdef0a9e202d77",
+ "srcdir": "",
+ "pytest": [
+  "tests/dialects/test_oracle.py"
+ ],
+ "fail_to_pass": [
+  "tests.dialects.test_oracle.TestOracle::test_nonreserved_keywords_as_identifiers"
+ ],
+ "pass_to_pass": [
+  "tests.dialects.test_oracle.TestOracle::test_alternative_quoting",
+  "tests.dialects.test_oracle.TestOracle::test_analyze",
+  "tests.dialects.test_oracle.TestOracle::test_chr",
+  "tests.dialects.test_oracle.TestOracle::test_connect_by",
+  "tests.dialects.test_oracle.TestOracle::test_create_table_physical_properties",
+  "tests.dialects.test_oracle.TestOracle::test_create_table_storage",
+  "tests.dialects.test_oracle.TestOracle::test_create_table_tablespace",
+  "tests.dialects.test_oracle.TestOracle::test_create_trigger",
+  "tests.dialects.test_oracle.TestOracle::test_datetrunc",
+  "tests.dialects.test_oracle.TestOracle::test_flashback",
+  "tests.dialects.test_oracle.TestOracle::test_full_procedure",
+  "tests.dialects.test_oracle.TestOracle::test_grant",
+  "tests.dialects.test_oracle.TestOracle::test_hints",
+  "tests.dialects.test_oracle.TestOracle::test_insert_partition",
+  "tests.dialects.test_oracle.TestOracle::test_join_marker",
+  "tests.dialects.test_oracle.TestOracle::test_json_functions",
+  "tests.dialects.test_oracle.TestOracle::test_json_table",
+  "tests.dialects.test_oracle.TestOracle::test_listagg",
+  "tests.dialects.test_oracle.TestOracle::test_match_recognize",
+  "tests.dialects.test_oracle.TestOracle::test_merge",
+  "tests.dialects.test_oracle.TestOracle::test_merge_builder_alias",
+  "tests.dialects.test_oracle.TestOracle::test_multitable_inserts",
+  "tests.dialects.test_oracle.TestOracle::test_national_alternative_quoting",
+  "tests.dialects.test_oracle.TestOracle::test_oracle",
+  "tests.dialects.test_oracle.TestOracle::test_partition_selection",
+  "tests.dialects.test_oracle.TestOracle::test_pivot_syntax_restrictions",
+  "tests.dialects.test_oracle.TestOracle::test_prior",
+  "tests.dialects.test_oracle.TestOracle::test_pseudocolumns",
+  "tests.dialects.test_oracle.TestOracle::test_query_restrictions",
+  "tests.dialects.test_oracle.TestOracle::test_recursive_cte",
+  "tests.dialects.test_oracle.TestOracle::test_revoke",
+  "tests.dialects.test_oracle.TestOracle::test_trunc",
+  "tests.dialects.test_oracle.TestOracle::test_trunc_type_inference",
+  "tests.dialects.test_oracle.TestOracle::test_unrecognized_query_restriction",
+  "tests.dialects.test_oracle.TestOracle::test_utc_time",
+  "tests.dialects.test_oracle.TestOracle::test_xml_table"
+ ]
+}

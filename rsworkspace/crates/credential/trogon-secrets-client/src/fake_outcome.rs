@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime};
 
+use trogon_credential_domain::CredentialVersion;
 use trogon_std::SecretString;
 use trogonai_proto::secrets::exchange::v1alpha1::ResolveFailureCategory as Category;
 
@@ -20,6 +21,17 @@ impl FakeOutcome {
             value,
             valid_until,
             bundle_generation,
+            credential_version: None,
+        })
+    }
+
+    /// Releases a value with an authenticated static credential version.
+    pub fn release_static_version(value: SecretString, valid_until: SystemTime, version: CredentialVersion) -> Self {
+        Self::answering(FakeAnswer::Release {
+            value,
+            valid_until,
+            bundle_generation: 0,
+            credential_version: Some(version),
         })
     }
 

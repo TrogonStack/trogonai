@@ -755,6 +755,4 @@ pub mod peer_event {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::peer_event::Event;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::peer_event::Event as EventView;
 }

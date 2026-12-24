@@ -1,0 +1,52 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-agent_bs",
+    # The build script checks this directory and marks the tests that load a
+    # missing component ignored. Bazel builds the components from the same
+    # sources, and fails the build instead of skipping them when one is missing.
+    build_script_env = {
+        "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath //rsworkspace/crates/harness:release_tool_components)",
+        "TROGONAI_REQUIRE_TOOL_COMPONENTS": "1",
+    },
+    crate_root = "build.rs",
+    data = ["//rsworkspace/crates/harness:release_tool_components"],
+    srcs = [
+        "build.rs",
+        "build/constants.rs",
+        # The list of component names `build/constants.rs` includes.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
+    ],
+    edition = "2024",
+)
+
+filegroup(
+    name = "portable_journal_fixtures",
+    srcs = glob(["tests/fixtures/portable_journal/**"]),
+    visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-acp:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-journal-nats:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-rap-host:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-session:__pkg__",
+    ],
+)
+
+# The acp crate's burst conformance test fingerprints this source file.
+filegroup(
+    name = "portable_journal_source",
+    srcs = ["src/portable_journal.rs"],
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-acp:__pkg__"],
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-agent_bs",
+    compile_data = ["tests/fixtures/**"],
+    # The component-backed tests read the built file-tool components through
+    # `trogonai_harness_tool_roles::test_components`, whose directory is
+    # `rsworkspace/target/components` in the runfiles.
+    data = [
+        "//rsworkspace/crates/harness:components",
+        "tests/fixtures/**",
+    ],
+)

@@ -1,0 +1,47 @@
+[
+  [
+    {
+      "type": "pull_request_observed",
+      "data": {
+        "repository_id": 42,
+        "number": 7,
+        "state": "closed",
+        "draft": false,
+        "merged": true,
+        "base_branch": "main",
+        "head_sha": "head-1",
+        "merge_commit_sha": "merge-1",
+        "updated_at": "2026-12-02T09:00:00Z",
+        "last_trigger": "merged",
+        "last_fingerprint": "9bd1bd5c3fcfb9f9b5fb264cd3dbe1115c08a9934f73fe8030eaa4cffe53c416",
+        "order": {
+          "updated_at_ms": 1796202000000,
+          "rank": 100,
+          "delivery_id": "delivery-1"
+        }
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 5,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "merged",
+        "outcome": "skipped",
+        "reason": "no_confirmed_link",
+        "previous_status": "in_progress",
+        "resulting_status": null,
+        "step_id": null,
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "delivery-1",
+        "observed_at_ms": 1796202000000,
+        "recorded_at_ms": 10,
+        "dedupe_key": "no-closing:1:42:7:issue-1"
+      }
+    }
+  ]
+]

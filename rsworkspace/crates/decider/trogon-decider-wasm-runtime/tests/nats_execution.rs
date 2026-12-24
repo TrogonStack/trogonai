@@ -71,6 +71,7 @@ fn create_command(id: &str) -> CommandEnvelope {
                 kind: Some(v1::schedule_status::Scheduled {}.into()),
             }),
             schedule: buffa::MessageField::some(v1::Schedule {
+                catchup_window: Default::default(),
                 kind: Some(
                     v1::schedule::Every {
                         every: buffa::MessageField::some(buffa_types::google::protobuf::Duration {
@@ -78,6 +79,7 @@ fn create_command(id: &str) -> CommandEnvelope {
                             nanos: 0,
                             ..buffa_types::google::protobuf::Duration::default()
                         }),
+                        starts_at: buffa::MessageField::none(),
                     }
                     .into(),
                 ),

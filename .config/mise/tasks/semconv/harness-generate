@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="Generate the harness OTLP exporter's name constants from the otel/semconv/harness Weaver registry"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT"
+
+# WEAVER overrides how Weaver is run, for a machine its release binary does
+# not run on, e.g. WEAVER="docker run --rm -v $PWD:/repo -w /repo otel/weaver:v0.24.2".
+read -r -a weaver <<< "${WEAVER:-weaver}"
+out="rsworkspace/crates/harness/trogonai-harness-otlp-exporter/src/semconv"
+
+rm -rf "$out"
+"${weaver[@]}" registry generate \
+  --registry otel/semconv/harness/registry \
+  --templates otel/semconv/harness/templates \
+  rust "$out"
+(cd rsworkspace && rustfmt --edition 2024 --config-path rustfmt.toml "crates/harness/trogonai-harness-otlp-exporter/src/semconv/mod.rs")

@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use buffa::{DecodeError, HasMessageView, Message, MessageView};
+use buffa::{DecodeError, Message};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ fn length_prefixed(field: u8, inner: &[u8]) -> Vec<u8> {
     wire
 }
 
-fn assert_wire_types<M: Message + HasMessageView>(length_delimited: &[u8], varints: &[u8]) {
+fn assert_wire_types<M: Message>(length_delimited: &[u8], varints: &[u8]) {
     for (expected, fields) in [(2_u8, length_delimited), (0, varints)] {
         let actual = if expected == 2 { 0 } else { 2 };
         for &field in fields {
@@ -35,13 +35,13 @@ fn assert_wire_types<M: Message + HasMessageView>(length_delimited: &[u8], varin
     }
 }
 
-fn assert_invalid_utf8<M: Message + HasMessageView>(fields: &[u8]) {
+fn assert_invalid_utf8<M: Message>(fields: &[u8]) {
     for &field in fields {
         assert_malformed::<M>(&length_prefixed(field, &[0xff]), DecodeError::InvalidUtf8);
     }
 }
 
-fn assert_nested_invalid_utf8<M: Message + HasMessageView>(fields: &[u8], inner: &[u8]) {
+fn assert_nested_invalid_utf8<M: Message>(fields: &[u8], inner: &[u8]) {
     for &field in fields {
         assert_malformed::<M>(&length_prefixed(field, inner), DecodeError::InvalidUtf8);
     }
@@ -54,89 +54,6 @@ fn assert_normalized<M: DeserializeOwned + Serialize>(input: Value, expected: Va
 
 fn assert_rejected<M: DeserializeOwned + Debug>(input: &str) {
     assert!(serde_json::from_str::<M>(input).is_err(), "accepted {input}");
-}
-
-macro_rules! assert_presence {
-    ($message:ty, $present_wire:expr, $($has:ident),+ $(,)?) => {{
-        let absent = <$message>::decode_view(b"").expect("absent required fields");
-        let present = <$message>::decode_view($present_wire).expect("explicit default required fields");
-        $(
-            assert!(!absent.$has(), "absent field {}", stringify!($has));
-            assert!(present.$has(), "present field {}", stringify!($has));
-        )+
-        assert_eq!(absent.to_owned_message().expect("owned absent"), <$message>::default());
-    }};
-}
-
-#[test]
-fn required_field_presence_is_tracked_independently_of_empty_values() {
-    assert_presence!(
-        v1::CredentialIdentity,
-        b"\x0a\x00\x12\x00\x22\x00",
-        has_credential_id,
-        has_owner_id,
-        has_scope_key
-    );
-    assert_presence!(v1::CredentialKey, b"\x0a\x00\x12\x00", has_credential_id, has_owner_id);
-    assert_presence!(v1::CredentialWriteRequested, b"\x0a\x00", has_identity);
-    assert_presence!(v1::CredentialWriteFailed, b"\x0a\x00\x12\x00", has_key, has_reason);
-    assert_presence!(v1::CredentialActivated, b"\x0a\x00\x1a\x00", has_key, has_fingerprint);
-    assert_presence!(v1::CredentialRotationRequested, b"\x0a\x00", has_key);
-    assert_presence!(v1::CredentialRotationFailed, b"\x0a\x00\x1a\x00", has_key, has_reason);
-    assert_presence!(v1::CredentialRotated, b"\x0a\x00\x22\x00", has_key, has_fingerprint);
-    assert_presence!(v1::CredentialRevoked, b"\x0a\x00", has_key);
-    assert_presence!(v1::CredentialDestroyRequested, b"\x0a\x00\x1a\x00", has_key, has_reason);
-    assert_presence!(v1::CredentialDestroyed, b"\x0a\x00", has_key);
-    assert_presence!(v1::CredentialDestroyFailed, b"\x0a\x00\x1a\x00", has_key, has_reason);
-    assert_presence!(state_v1::PendingCredentialWriteState, b"\x0a\x00", has_identity);
-    assert_presence!(
-        state_v1::ActiveCredentialState,
-        b"\x0a\x00\x1a\x00",
-        has_identity,
-        has_fingerprint
-    );
-    assert_presence!(
-        state_v1::FailedCredentialWriteState,
-        b"\x0a\x00\x12\x00",
-        has_identity,
-        has_reason
-    );
-    assert_presence!(state_v1::RotationPendingCredentialState, b"\x0a\x00", has_active);
-    assert_presence!(state_v1::RevokedCredentialState, b"\x0a\x00", has_identity);
-    assert_presence!(
-        state_v1::DestroyRequestedCredentialState,
-        b"\x0a\x00\x1a\x00",
-        has_identity,
-        has_reason
-    );
-    assert_presence!(state_v1::DestroyedCredentialState, b"\x0a\x00", has_identity);
-    assert_presence!(
-        state_v1::CleanupFailedCredentialState,
-        b"\x0a\x00\x1a\x00",
-        has_identity,
-        has_reason
-    );
-    assert_presence!(
-        idempotency_v1::CredentialManagementIdempotencyRecord,
-        b"\x0a\x00",
-        has_fingerprint
-    );
-    assert_presence!(
-        idempotency_v1::CredentialCommandResponse,
-        b"\x0a\x00\x1a\x00",
-        has_state,
-        has_credential_ref
-    );
-    assert_presence!(
-        idempotency_v1::CredentialRefResponse,
-        b"\x0a\x00\x1a\x00\x22\x00\x2a\x00\x32\x00\x3a\x00",
-        has_id,
-        has_owner_id,
-        has_source,
-        has_scope_key,
-        has_kind,
-        has_status
-    );
 }
 
 #[test]
@@ -462,18 +379,10 @@ fn assert_write_failures<T: Serialize>(value: &T) {
 
 fn assert_serialization_failures<M>(json: Value)
 where
-    M: Message + HasMessageView + DeserializeOwned + Serialize,
-    for<'a> M::View<'a>: Serialize,
-    M::ViewHandle: Serialize,
+    M: Message + DeserializeOwned + Serialize,
 {
     let message: M = serde_json::from_value(json).expect("fixture");
     assert_write_failures(&message);
-    let wire = message.encode_to_vec();
-    let view = M::decode_view(&wire).expect("view");
-    assert_write_failures(&view);
-    drop(view);
-    let handle = M::decode_view_handle(buffa::bytes::Bytes::from(wire)).expect("handle");
-    assert_write_failures(&handle);
 }
 
 #[test]

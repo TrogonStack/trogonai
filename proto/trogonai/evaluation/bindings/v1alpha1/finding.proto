@@ -5,6 +5,7 @@ package trogonai.evaluation.bindings.v1alpha1;
 import "buf/validate/validate.proto";
 import "trogonai/agents/agents/v1alpha1/editable_surface.proto";
 import "trogonai/evaluation/bindings/v1alpha1/claim_check.proto";
+import "trogonai/evaluation/bindings/v1alpha1/evidence.proto";
 
 // One thing a judge found worth changing. A score says how good a run was; a
 // finding says what to change and where. The category is meaningful only
@@ -27,6 +28,9 @@ message Finding {
   ];
   // The judge's reasoning for this finding, held out of line.
   ClaimCheck rationale_ref = 4;
+  // Where in the run the finding rests. Each quote is verified against the
+  // run when the result is recorded.
+  repeated EvidenceCitation citations = 5 [(buf.validate.field).repeated.max_items = 4];
 }
 
 // The surface a finding says to change, expressed in the same terms as the
@@ -53,4 +57,11 @@ message JudgeInputCoverage {
   uint32 withheld_count = 2 [features.field_presence = LEGACY_REQUIRED];
   // Items clamped away by contract negotiation.
   uint32 contract_clamped_count = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Fields the judge received clipped and never read in full, because no
+  // location fetch named them. effective_through alone cannot say this.
+  uint32 clipped_unread_count = 4 [features.field_presence = LEGACY_REQUIRED];
+  // What the judge asked to read after its first pass, in order. A location
+  // fetch reads that field in full; a search returns windows around its hits.
+  // Empty means the judge decided from the first read.
+  repeated EvidenceRequest fetches = 5 [(buf.validate.field).repeated.max_items = 8];
 }

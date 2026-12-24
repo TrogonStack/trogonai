@@ -17,6 +17,10 @@ impl Digest {
         Self::from_str(&value)
     }
 
+    pub fn from_sha256(hash: [u8; 32]) -> Self {
+        Self(format!("{DIGEST_PREFIX}{}", hex::encode(hash)))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

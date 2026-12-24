@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "durable-nats-sdk"
+version = "0.1.0"
+description = "Python SDK for the durable-nats server"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "croniter>=6.2.3",
+    "httpx>=0.27",
+    "nats-py>=2.7",
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+protection = [
+    "cryptography>=42",
+]
+dev = [
+    "cryptography>=42",
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff==0.15.2",
+    "testcontainers>=4",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/durable_nats_sdk"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py311"

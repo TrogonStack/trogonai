@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Spell check the harness crates, fuzz crate, script sandbox and WIT tree"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+typos --config .config/typos/harness.toml \
+  rsworkspace/crates/harness \
+  rsworkspace/fuzz/trogonai-harness-fuzz \
+  rsworkspace/standalone/trogonai-harness-script-sandbox \
+  rsworkspace/wit

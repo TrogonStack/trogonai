@@ -29,9 +29,9 @@ type Group = {
 
 const groups: Group[] = [
   {
-    title: "NATS keeps the timer",
+    title: "One timer per occurrence",
     icon: "timer",
-    text: "The scheduler hands the rule to NATS, and NATS sends your message every time it comes due.",
+    text: "The scheduler calculates each due time and sets a one-time NATS wakeup for it.",
     strategies: [
       {
         name: "One time",
@@ -63,7 +63,13 @@ const groups: Group[] = [
           { label: "09:52", mark: "sent" },
           { label: "10:07", mark: "sent" },
         ],
-        timers: [{ from: 0.5, to: 6, open: true }],
+        timers: [
+          { from: 0.5, to: 1.5 },
+          { from: 1.5, to: 2.5, afterSend: true },
+          { from: 2.5, to: 3.5, afterSend: true },
+          { from: 3.5, to: 4.5, afterSend: true },
+          { from: 4.5, to: 5.5, afterSend: true },
+        ],
       },
       {
         name: "Cron expression",
@@ -80,14 +86,21 @@ const groups: Group[] = [
           { label: "Sat", mark: "none" },
           { label: "Sun", mark: "none" },
         ],
-        timers: [{ from: 0, to: 7, open: true }],
+        timers: [
+          { from: 0, to: 0.5 },
+          { from: 0.5, to: 1.5, afterSend: true },
+          { from: 1.5, to: 2.5, afterSend: true },
+          { from: 2.5, to: 3.5, afterSend: true },
+          { from: 3.5, to: 4.5, afterSend: true },
+          { from: 4.5, to: 7, open: true, afterSend: true },
+        ],
       },
     ],
   },
   {
-    title: "The scheduler sets each timer",
+    title: "Calendar exceptions",
     icon: "calendar-clock",
-    text: "NATS cannot read a recurrence rule. The scheduler works out the next date and sets one timer for it. When that timer fires, it sends your message and sets the next.",
+    text: "The scheduler applies extra and skipped dates before setting each wakeup.",
     strategies: [
       {
         name: "Recurrence rule",

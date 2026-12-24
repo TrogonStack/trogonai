@@ -1,0 +1,126 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Bounded search over a host-admitted workspace. Semantic search remains a
+/// host operation so the guest never receives filesystem authority merely to
+/// score candidates.
+interface workspace-search {
+  use types.{page-request, workspace-error, workspace-path};
+
+  enum pattern-syntax {
+    literal,
+    regular-expression,
+  }
+
+  enum case-sensitivity {
+    sensitive,
+    insensitive,
+  }
+
+  record text-pattern {
+    text: string,
+    syntax: pattern-syntax,
+    case: case-sensitivity,
+  }
+
+  variant query {
+    glob(string),
+    grep(text-pattern),
+    semantic(string),
+    candidates,
+  }
+
+  /// What a grep answers with: matching lines, the files that hold them, or
+  /// only how many there are.
+  enum output-mode {
+    matches,
+    files-with-matches,
+    count,
+  }
+
+  /// Grep shaping. `context-lines` applies to `matches` and is capped by
+  /// the host. `offset` skips results from the start and is refused together
+  /// with a cursor.
+  ///
+  /// A `glob` reads only `mode`, and only `matches` or `count`: `count`
+  /// answers how many paths match, with no matches and no candidate ceiling
+  /// on the count beyond the host's own.
+  record grep-options {
+    mode: output-mode,
+    context-lines: u32,
+    offset: u32,
+  }
+
+  record search-request {
+    root: workspace-path,
+    query: query,
+    glob-filter: option<string>,
+    max-result-bytes: u32,
+    page: page-request,
+    /// Absent means `matches` with no context and no offset. Read for `grep`,
+    /// and for `glob` as `grep-options` says; ignored for the other queries.
+    grep-options: option<grep-options>,
+  }
+
+  record context-line {
+    line: u32,
+    text: string,
+  }
+
+  record match {
+    path: workspace-path,
+    line: option<u32>,
+    excerpt: option<string>,
+    score: option<f64>,
+    context-before: list<context-line>,
+    context-after: list<context-line>,
+  }
+
+  /// Where a page sits in the whole result: zero-based `start` and the `total`
+  /// results of the requested mode the search collected.
+  record result-window {
+    start: u32,
+    total: u32,
+  }
+
+  record match-counts {
+    matching-lines: u32,
+    matching-files: u32,
+  }
+
+  record search-page {
+    matches: list<match>,
+    next: option<string>,
+    truncated: bool,
+    /// The search stopped at a host limit or skipped content, so results may
+    /// be missing regardless of paging.
+    incomplete: bool,
+    window: result-window,
+    /// Present only for the `count` mode, which returns no matches.
+    counts: option<match-counts>,
+  }
+
+  /// The host caps entries, bytes, path length, and work even when the request
+  /// asks for more. The async operation observes cancellation. Cursors are
+  /// host-minted and bound to the workspace, query, filters, output mode, context, and index revision.
+  search: async func(request: search-request) -> result<search-page, workspace-error>;
+
+  /// The one search root this call named outside the primary workspace, as
+  /// the host resolved it and permission policy approved it.
+  record search-target {
+    /// Where to search: a workspace id the host admitted for this call alone,
+    /// and the path within it that names the approved root.
+    root: workspace-path,
+    /// The canonical path of that root, to name results back to the model. A
+    /// label for output, never authority: no function takes it.
+    shown: string,
+  }
+
+  /// The external search root admitted for this call, if any.
+  ///
+  /// The id reaches the approved directory and what lies below it, or the
+  /// approved file alone, through `search` only. Match paths under it are
+  /// relative to the directory, or to the file's parent. A call that named no
+  /// external path, or one the host did not admit, has none, and every other
+  /// root stays confined to its own workspace.
+  target: func() -> option<search-target>;
+}

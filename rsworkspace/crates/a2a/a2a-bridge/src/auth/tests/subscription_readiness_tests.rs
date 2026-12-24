@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
 
-use futures_util::StreamExt as _;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;

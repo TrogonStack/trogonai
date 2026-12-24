@@ -63,3 +63,16 @@ async fn provision_reports_a_mutation_time_ownership_refusal() {
 
     assert!(matches!(error, ProvisionError::OwnershipMismatch { stream, .. } if stream == "ACP_COMMANDS"));
 }
+
+#[tokio::test]
+async fn provision_refuses_a_stream_with_another_retention_without_writing() {
+    let ctx = MockJetStreamContext::new();
+    let mut limits = crate::nats::AcpStream::Commands.config(&p("acp"));
+    limits.retention = async_nats::jetstream::stream::RetentionPolicy::Limits;
+    ctx.get_or_create_stream(limits.clone()).await.unwrap();
+
+    let result = provision_streams(&ctx, &p("acp")).await;
+
+    assert!(matches!(result, Err(ProvisionError::RetentionMismatch { .. })));
+    assert_eq!(ctx.created_streams(), [limits]);
+}

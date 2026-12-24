@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate the WASI 0.3 async component proof"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+cargo build --release --target wasm32-unknown-unknown -p trogonai-harness-wasi-p3-proof
+mkdir -p target/components
+"$wasm_tools_bin" component new \
+  target/wasm32-unknown-unknown/release/trogonai_harness_wasi_p3_proof.wasm \
+  -o target/components/trogonai-wasi-p3-proof.wasm
+"$wasm_tools_bin" validate --features cm-async target/components/trogonai-wasi-p3-proof.wasm
+"$wasm_tools_bin" component wit target/components/trogonai-wasi-p3-proof.wasm

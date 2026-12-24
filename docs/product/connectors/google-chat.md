@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: googlechat
   capabilities:
-    events: preview
+    events: in_progress
 ---
 
 <ConnectorHeader />
@@ -16,7 +16,8 @@ connector:
 Receive messages that @mention your Chat app in a space and direct messages
 sent to the app. Google Chat publishes these interactions to a Cloud Pub/Sub
 topic. The gateway pulls them from a subscription and publishes them to NATS
-JetStream for consumers.
+JetStream for consumers. Live delivery of space mentions and direct messages
+still needs verification.
 
 To connect a space, configure your Chat app to publish to Cloud Pub/Sub, add
 the app to the space, and create a dedicated pull subscription on that topic for

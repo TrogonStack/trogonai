@@ -1,0 +1,24 @@
+diff --git a/tests/test_parser.py b/tests/test_parser.py
+index f3335e6acaa38bde7e435344b0b19131e0dd17c2..265a6a53cd849dd164e9d4f3951e84374681b091 100644
+--- a/tests/test_parser.py
++++ b/tests/test_parser.py
+@@ -351,3 +351,19 @@ def test_parser_preserves_valid_numeric_literals(raw: str, expected: float) -> N
+     else:
+         assert value == expected
+     assert dumps(document) == content
++
++
++@pytest.mark.parametrize(
++    "value",
++    [
++        "1\u0660",
++        "0x1\u0660",
++        "1.\u0660",
++        "1e\u0661",
++        "1\uff10",
++        "1_\u0660",
++    ],
++)
++def test_parser_rejects_non_ascii_digits_in_numbers(value: str) -> None:
++    with pytest.raises(ParseError):
++        parse(f"x = {value}\n")

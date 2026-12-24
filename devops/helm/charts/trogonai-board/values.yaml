@@ -1,0 +1,91 @@
+nameOverride: ""
+fullnameOverride: ""
+
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogonai-board
+  tag: ""
+  digest: ""
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+board:
+  tenant: ""
+  nats:
+    url: ""
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+  oidc:
+    issuer: ""
+    audience: ""
+    # Further audiences a bearer token may carry, such as the Console's OIDC client id.
+    acceptedAudiences: []
+  signIn:
+    # Empty accepts bearer tokens only.
+    # Use trusted-proxy with publicUrl when an ingress signs people in and forwards their identity.
+    mode: ""
+    publicUrl: ""
+  spicedb:
+    endpoint: ""
+    tokenSecret:
+      name: ""
+      key: token
+    caSecret:
+      name: ""
+      key: ca.crt
+  watcherNatsPrefixes:
+    - board.watchers.targets
+  watcherPrivateHttpOrigins: []
+  auditProject: ""
+  telemetry:
+    otlpMetricsEndpoint: ""
+
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/board/nats-tls
+
+podAnnotations: {}
+podLabels: {}
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+extraContainers: []
+
+service:
+  # Defaults to private, or public when the chart creates an Ingress.
+  # Set public when a separate deployment manages the edge route.
+  audience: ""
+  port: 8080
+
+containerPort: 8080
+terminationGracePeriodSeconds: 60
+logFilter: info
+
+serviceAccount:
+  create: true
+  name: ""
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecretName: ""
+  # Ingress requires a separate Service in this namespace that answers
+  # operational requests with HTTP 404 without forwarding them to Board.
+  notFoundBackend:
+    name: ""
+    port: 80
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

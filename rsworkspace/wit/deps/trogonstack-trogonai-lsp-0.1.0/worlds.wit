@@ -1,0 +1,15 @@
+package trogonstack:trogonai-lsp@0.1.0;
+
+/// A Language Server Protocol client. Servers are started through the
+/// host-owned `process` import, which the host serves under a policy that
+/// admits only its own configured server commands and keeps their stdio open
+/// for the session. Files are read through host-opened workspace handles. No
+/// `wasi:filesystem`, sockets or HTTP.
+world language-server {
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import trogonstack:trogonai-tool/execution-values@0.2.0;
+  import trogonstack:trogonai-tool/process@0.2.0;
+  import trogonstack:trogonai-tool/workspace-read@0.2.0;
+  export language-services;
+}

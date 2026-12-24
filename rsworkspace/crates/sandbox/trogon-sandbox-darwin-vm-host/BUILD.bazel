@@ -1,0 +1,14 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    crate_root = "build.rs",
+    data = glob(["native/*"]),
+    edition = "2024",
+    deps = all_crate_deps(build = True),
+)
+
+workspace_crate(build_script = ":build_script")

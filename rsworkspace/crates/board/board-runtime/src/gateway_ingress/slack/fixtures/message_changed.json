@@ -1,0 +1,31 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "subtype": "message_changed",
+    "hidden": true,
+    "channel": "C0123",
+    "ts": "1730000002.000300",
+    "message": {
+      "type": "message",
+      "user": "U0123",
+      "ts": "1730000000.000100",
+      "text": "edited text",
+      "edited": {
+        "user": "U0123",
+        "ts": "1730000002.000300"
+      }
+    },
+    "previous_message": {
+      "type": "message",
+      "user": "U0123",
+      "ts": "1730000000.000100",
+      "text": "hello from Slack"
+    },
+    "event_ts": "1730000002.000300"
+  },
+  "event_id": "Ev0125",
+  "event_time": 1730000002
+}

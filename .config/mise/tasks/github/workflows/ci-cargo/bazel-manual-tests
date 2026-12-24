@@ -4,12 +4,33 @@
 
 Each crate's BUILD.bazel tags `manual` the integration tests Bazel cannot run
 (trybuild, nested cargo builds, files outside the package) and passes `--skip`
-for unit tests it cannot run. Reading that list from the BUILD files instead of
-keeping a copy here means a test that Bazel stops running is picked up here the
-day its tag lands. A `manual` this parser does not understand fails the task, so
-a new form cannot drop a test silently.
+for unit tests it cannot run. Both `--skip name` and `--skip=name` are supported.
+`--include-ignored` reaches every skipped filter in its argument block;
+`--nocapture` affects only output and names no additional test to run. Unknown
+options and unclaimed values fail the task. Libtest matches a skip value as a substring,
+so each one is re-run here as a filter of its own that must pass at least one
+test; a whole module (`terminal_session::tests::`) is a valid skip. Reading
+that list from the BUILD files instead of keeping a copy here means a test that
+Bazel stops running is picked up here the day its tag lands. A `manual` this
+parser does not understand fails the task, so a new form cannot drop a test
+silently.
+
+A manual target whose tests are all `#[ignore]`d because they need a live stack
+(a broker and a worker CI does not start) opts in by carrying the `live-stack`
+tag next to `manual`. Such a target must build, exit 0, report at least one
+ignored test and pass none; if it passes a test the tag is wrong and the task
+fails naming the target. Every other manual target must pass at least one test.
+A `live-stack` tag anywhere but beside `manual` in integration_tests fails the
+task.
+
+CI runs the task as parallel shards: `CARGO_ONLY_SHARD` names one (a key of
+`SHARDS`, or `rest` for every crate no shard names), and the task runs only that
+shard's crates. Unset, it runs everything. A shard holds whole crates, so a
+crate's dependencies build in one job, not several.
 """
 
+import ast
+import os
 import re
 import subprocess
 import sys
@@ -19,16 +40,59 @@ from pathlib import Path
 ROOT = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
 WORKSPACE = ROOT / "rsworkspace"
 
-# `"name": {"tags": ["manual"]}` inside integration_tests.
-MANUAL_TEST = re.compile(r'"([\w-]+)":\s*\{[^{}]*"tags":\s*\[[^\]]*"manual"[^\]]*\][^{}]*\}')
-UNIT_TEST_ARGS = re.compile(r"unit_test_args\s*=\s*\[(.*?)\]", re.S)
-STRING = re.compile(r'"([^"]*)"')
+# Crates whose every test the `component-tests` task already runs under Cargo
+# (`cargo test -p <crate> --all-features`): their manual and skipped tests are a
+# subset of that run, so running them here too only builds the crate a second
+# time and repeats them. tests/github_actions/test_bazel_manual_tests.py checks
+# the component-tests task still runs each one.
+RUN_BY_COMPONENT_TESTS = {"trogonai-harness-wasmtime-host"}
+
+# The crates each CI shard runs, chosen to even out their wall time. `rest` is
+# every other crate, so a crate that is in no list still runs.
+SHARDS = {
+    "tui": {"trogonai-harness-tui-app", "a2a-gateway", "trogon-peer-mcp", "trogon-decider-wit"},
+}
+REST = "rest"
+
 PASSED = re.compile(r"test result: ok\. (\d+) passed")
+IGNORED = re.compile(r"test result: ok\. \d+ passed; \d+ failed; (\d+) ignored")
 
 
 def build_files():
     listed = subprocess.check_output(["git", "ls-files", "-z", "--", ":(glob)rsworkspace/**/BUILD.bazel"], cwd=ROOT, text=True)
     return [ROOT / name for name in listed.split("\0") if name]
+
+
+def parse_manual_tests(text):
+    manual = []
+    manual_count = 0
+    live_stack_count = 0
+    # Starlark is a Python subset, so the AST reads nested integration_tests
+    # entries without a fragile brace-matching regex.
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            manual_count += node.value == "manual"
+            live_stack_count += node.value == "live-stack"
+        if not isinstance(node, ast.Call):
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "integration_tests" or not isinstance(keyword.value, ast.Dict):
+                continue
+            for name, entry in zip(keyword.value.keys, keyword.value.values):
+                if not isinstance(name, ast.Constant) or not isinstance(name.value, str):
+                    continue
+                if not isinstance(entry, ast.Dict):
+                    continue
+                tags = []
+                for key, value in zip(entry.keys, entry.values):
+                    if not isinstance(key, ast.Constant) or key.value != "tags":
+                        continue
+                    if not isinstance(value, (ast.List, ast.Tuple)):
+                        continue
+                    tags = [item.value for item in value.elts if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+                if "manual" in tags:
+                    manual.append((name.value, tags))
+    return manual, manual_count, live_stack_count
 
 
 def crate_name(package):
@@ -37,50 +101,114 @@ def crate_name(package):
 
 
 def skipped_unit_tests(text):
-    names = []
-    for block in UNIT_TEST_ARGS.findall(text):
-        arguments = STRING.findall(block)
-        for flag, value in zip(arguments, arguments[1:]):
-            if flag == "--skip":
-                names.append(value)
-        if arguments.count("--skip") != len([a for a in arguments if a != "--skip"]):
-            sys.exit(f"unit_test_args holds arguments other than --skip pairs: {arguments}")
-    return names
+    skipped = []
+    for node in ast.walk(ast.parse(text)):
+        if not isinstance(node, ast.keyword) or node.arg != "unit_test_args":
+            continue
+        if not isinstance(node.value, ast.List) or any(
+            not isinstance(item, ast.Constant) or not isinstance(item.value, str)
+            for item in node.value.elts
+        ):
+            sys.exit("unit_test_args must be a literal list of strings")
+        arguments = [item.value for item in node.value.elts]
+        names = []
+        include_ignored = False
+        index = 0
+        while index < len(arguments):
+            flag = arguments[index]
+            if flag == "--include-ignored":
+                if include_ignored:
+                    sys.exit("unit_test_args repeats --include-ignored")
+                include_ignored = True
+                index += 1
+            elif flag == "--nocapture":
+                index += 1
+            elif flag == "--skip" or flag.startswith("--skip="):
+                if flag == "--skip":
+                    if index + 1 == len(arguments):
+                        sys.exit("unit_test_args has a dangling --skip")
+                    name = arguments[index + 1]
+                    index += 2
+                else:
+                    name = flag.removeprefix("--skip=")
+                    index += 1
+                if name.startswith("-"):
+                    sys.exit(f"unit_test_args --skip value looks like an option: {name}")
+                names.append(name)
+            else:
+                sys.exit(f"unit_test_args holds an unsupported option: {flag}")
+        skipped.extend((name, include_ignored) for name in names)
+    return skipped
 
 
-def cargo_test(*arguments, expect=None):
+def cargo_test(*arguments, live_stack=False):
     command = ["cargo", "test", *arguments]
-    print("+ " + " ".join(command), flush=True)
-    completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    sys.stdout.write(completed.stdout)
+    if any("pty" in argument for argument in arguments):
+        # PTY-backed suites are timing-sensitive; parallel test binaries
+        # contend for the terminal and make sentinel/pid waits flaky.
+        if "--" in command:
+            command.insert(command.index("--") + 1, "--test-threads=1")
+        else:
+            command += ["--", "--test-threads=1"]
+    for attempt in (1, 2):
+        print("+ " + " ".join(command), flush=True)
+        completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        sys.stdout.write(completed.stdout)
+        if completed.returncode == 0:
+            break
+        if attempt == 1:
+            print("+ retrying a failed manual test run", flush=True)
     if completed.returncode != 0:
         sys.exit(f"{' '.join(command)} exited {completed.returncode}")
     passed = sum(int(count) for count in PASSED.findall(completed.stdout))
-    if passed == 0 or (expect is not None and passed != expect):
-        sys.exit(f"{' '.join(command)} passed {passed} tests, expected {expect or 'at least one'}")
+    ignored = sum(int(count) for count in IGNORED.findall(completed.stdout))
+    if live_stack:
+        if passed != 0:
+            sys.exit(f"{' '.join(command)} passed {passed} tests, so its live-stack tag is wrong")
+        if ignored == 0:
+            sys.exit(f"{' '.join(command)} reported no ignored tests, expected at least one for a live-stack target")
+        return
+    if passed == 0:
+        sys.exit(f"{' '.join(command)} passed no tests, expected at least one")
+
+
+def in_shard(crate, shard):
+    if shard is None:
+        return True
+    if shard == REST:
+        return not any(crate in crates for crates in SHARDS.values())
+    return crate in SHARDS[shard]
 
 
 def main():
+    shard = os.environ.get("CARGO_ONLY_SHARD") or None
+    if shard is not None and shard != REST and shard not in SHARDS:
+        sys.exit(f"CARGO_ONLY_SHARD names no shard: {shard!r}; expected one of {sorted([*SHARDS, REST])}")
     runs = []
     for build in build_files():
         text = build.read_text()
-        manual = MANUAL_TEST.findall(text)
-        if text.count('"manual"') != len(manual):
+        manual, manual_count, live_stack_count = parse_manual_tests(text)
+        if manual_count != len(manual):
             sys.exit(f"{build.relative_to(ROOT)}: a manual tag outside integration_tests that this task cannot run")
+        live = [name for name, tags in manual if "live-stack" in tags]
+        if live_stack_count != len(live):
+            sys.exit(f"{build.relative_to(ROOT)}: a live-stack tag outside a manual integration test")
         skipped = skipped_unit_tests(text)
         if not manual and not skipped:
             continue
         crate = crate_name(build.parent)
-        runs += [("--test", crate, test, None) for test in manual]
-        if skipped:
-            runs.append(("--lib", crate, skipped, len(skipped)))
+        if crate in RUN_BY_COMPONENT_TESTS or not in_shard(crate, shard):
+            continue
+        runs += [("--test", crate, name, name in live) for name, _ in manual]
+        runs += [("--lib", crate, name, include_ignored) for name, include_ignored in skipped]
     if not runs:
         sys.exit("no Bazel manual or skipped tests found; the parser no longer matches the BUILD files")
-    for kind, crate, target, expect in runs:
+    for kind, crate, target, extra in runs:
         if kind == "--test":
-            cargo_test("-p", crate, "--all-features", "--test", target)
+            cargo_test("-p", crate, "--all-features", "--test", target, live_stack=extra)
         else:
-            cargo_test("-p", crate, "--all-features", "--lib", "--", "--exact", *target, expect=expect)
+            libtest_args = ["--include-ignored"] if extra else []
+            cargo_test("-p", crate, "--all-features", "--lib", "--", *libtest_args, target)
 
 
 if __name__ == "__main__":

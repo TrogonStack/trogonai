@@ -1,0 +1,121 @@
+{
+  "templates": {
+    "lookup": {
+      "type": "trogonai.secrets.broker.custody.v1alpha1.GetCustodyOperationResponse",
+      "payload": {
+        "receipt": {
+          "operation": {
+            "acquisitionRef": {
+              "tenantId": { "value": "tenant-example" },
+              "resourceParent": { "projectId": { "value": "execution" } },
+              "acquisitionId": { "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+            },
+            "credentialOperationId": { "value": "custody-1" }
+          },
+          "succeeded": {
+            "credentialGeneration": "3",
+            "providerExpiry": { "reportedExpiresAt": "2030-01-01T00:05:00Z" },
+            "validUntil": "2030-01-01T00:04:00Z"
+          }
+        }
+      }
+    },
+    "event": {
+      "type": "trogonai.secrets.broker.custody.v1alpha1.CustodyOperationEvent",
+      "payload": {
+        "operation": {
+          "acquisitionRef": {
+            "tenantId": { "value": "tenant-example" },
+            "resourceParent": { "projectId": { "value": "execution" } },
+            "acquisitionId": { "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+          },
+          "credentialOperationId": { "value": "custody-1" }
+        },
+        "refreshLinked": {
+          "resourceParent": { "projectId": { "value": "custody" } },
+          "secretRef": { "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+          "refreshOperationId": { "value": "shared-refresh" }
+        }
+      }
+    }
+  },
+  "cases": [
+    { "name": "custody lookup recovers successful metadata", "template": "lookup" },
+    {
+      "name": "custody lookup distinguishes a missing receipt from settlement",
+      "template": "lookup",
+      "patch": [
+        { "op": "remove", "path": "/receipt" },
+        {
+          "op": "add", "path": "/unobserved",
+          "value": {
+            "acquisitionRef": {
+              "tenantId": { "value": "tenant-example" },
+              "resourceParent": { "projectId": { "value": "execution" } },
+              "acquisitionId": { "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+            },
+            "credentialOperationId": { "value": "custody-1" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "custody lookup keeps an ambiguous exchange open",
+      "template": "lookup",
+      "patch": [
+        { "op": "remove", "path": "/receipt/succeeded" },
+        { "op": "add", "path": "/receipt/outcomeUnknown", "value": {} }
+      ]
+    },
+    {
+      "name": "custody receipt records a definite key policy veto",
+      "template": "lookup",
+      "patch": [
+        { "op": "remove", "path": "/receipt/succeeded" },
+        { "op": "add", "path": "/receipt/failed", "value": { "reason": "ACQUISITION_FAILURE_REASON_KEY_DENIED" } }
+      ]
+    },
+    {
+      "name": "custody lookup failure is distinct from operation failure",
+      "template": "lookup",
+      "patch": [
+        { "op": "remove", "path": "/receipt" },
+        { "op": "add", "path": "/requestFailure", "value": "CUSTODY_REQUEST_FAILURE_UNAVAILABLE" }
+      ]
+    },
+    {
+      "name": "custody lookup cannot substitute an unspecified read failure",
+      "template": "lookup",
+      "patch": [
+        { "op": "remove", "path": "/receipt" },
+        { "op": "add", "path": "/requestFailure", "value": "CUSTODY_REQUEST_FAILURE_UNSPECIFIED" }
+      ],
+      "violations": ["request_failure: must not be in list"]
+    },
+    {
+      "name": "custody success cannot exceed actual provider expiry",
+      "template": "lookup",
+      "patch": [{ "op": "replace", "path": "/receipt/succeeded/validUntil", "value": "2030-01-01T00:06:00Z" }],
+      "violations": ["local validity cannot outlive known provider expiry"]
+    },
+    {
+      "name": "custody receipt must state whether settlement is pending or known",
+      "template": "lookup",
+      "patch": [{ "op": "remove", "path": "/receipt/succeeded" }],
+      "violations": ["receipt.settlement: exactly one field is required"]
+    },
+    { "name": "custody links a shared refresh in the selected credential project", "template": "event" },
+    {
+      "name": "custody receipt requires an actual event",
+      "template": "event",
+      "patch": [{ "op": "remove", "path": "/refreshLinked" }],
+      "violations": ["event: exactly one field is required"]
+    },
+    {
+      "name": "custody facts require an exact credential operation identity",
+      "template": "event",
+      "patch": [{ "op": "replace", "path": "/operation/credentialOperationId/value", "value": "" }],
+      "violations": ["operation.credential_operation_id.value: must be at least 1 characters"]
+    }
+  ]
+}

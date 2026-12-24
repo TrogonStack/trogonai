@@ -1,0 +1,88 @@
+edition = "2024";
+
+package trogonai.connections.control.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "trogonai/connections/control/v1alpha1/status.proto";
+import "trogonai/connections/control/v1alpha1/types.proto";
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/owner.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+import "trogonai/connections/types/v1alpha1/resource_parent.proto";
+
+// The service resolves active, eligible apps from the trusted Connector
+// configuration. A linked source is already authorized for this exact
+// person. Neither form accepts an assertion or selects a represented user.
+message NewGrantConnection {
+  option (buf.validate.message).cel = {
+    id: "new_grant_connection.apps"
+    message: "project apps belong to this custody project and a machine grant has no actor"
+    expression: "(!has(this.apps.requester.resource_parent.project) || this.apps.requester.resource_parent.project == this.parent) && (!has(this.apps.actor.resource_parent.project) || this.apps.actor.resource_parent.project == this.parent) && (!has(this.client_credentials) || !has(this.apps.actor))"
+  };
+  option (buf.validate.message).cel = {
+    id: "new_grant_connection.owner"
+    message: "machine grants require a non-person owner and delegated grants require a person"
+    expression: "has(this.client_credentials) != has(this.owner.person)"
+  };
+  option (buf.validate.message).cel = {
+    id: "new_grant_connection.project_owner"
+    message: "the project owner is the custody parent"
+    expression: "!has(this.owner.project) || this.owner.project.project_id == this.parent.project_id"
+  };
+  option (buf.validate.message).cel = {
+    id: "new_grant_connection.scopes"
+    message: "requested optional scopes are unique"
+    expression: "this.optional_scopes.map(s, s.value).unique()"
+  };
+  trogonai.connections.types.v1alpha1.ProjectResourceParent parent = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionOwner owner = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectorReleaseRef connector_release = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated trogonai.connections.types.v1alpha1.ProviderScope optional_scopes = 4 [(buf.validate.field).repeated.max_items = 128];
+  oneof method {
+    option (buf.validate.oneof).required = true;
+    google.protobuf.Empty client_credentials = 5;
+    google.protobuf.Empty federated_user_exchange = 6;
+    trogonai.connections.types.v1alpha1.ConnectionRef linked_user_exchange = 7;
+  }
+  GrantAppSelection apps = 8;
+}
+
+// Recheck an existing machine, federated or linked grant under its current
+// immutable configuration. Require the same owner, provider subject and
+// account claim. A change of source, actor or requester needs a new binding.
+message RequalifyGrantConnection {
+  trogonai.connections.resources.v1alpha1.ConnectionResourceName connection = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 expected_authorization_generation = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+}
+
+message ProvisionGrantConnectionRequest {
+  option (buf.validate.message).cel = {
+    id: "provision_grant_connection.revision"
+    message: "only requalification requires the observed Connection revision"
+    expression: "has(this.requalify) == has(this.mutation.expected_revision)"
+  };
+  ControlMutation mutation = 1 [features.field_presence = LEGACY_REQUIRED];
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    NewGrantConnection create = 2;
+    RequalifyGrantConnection requalify = 3;
+  }
+}
+
+// COMMITTED means the Connection recorded matching account, authority,
+// binding and authorization generation after its protected custody/probe
+// workflow. ACCEPTED or OUTCOME_UNKNOWN are recoverable without replaying
+// an unclassified provider effect or exposing material.
+message ProvisionGrantConnectionResponse {
+  option (buf.validate.message).cel = {
+    id: "provision_grant_connection_response.action"
+    message: "the receipt identifies noninteractive grant provisioning"
+    expression: "this.receipt.action == 5"
+  };
+  ControlRequestRecord receipt = 1 [features.field_presence = LEGACY_REQUIRED];
+}

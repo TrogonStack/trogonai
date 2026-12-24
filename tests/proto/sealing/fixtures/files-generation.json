@@ -1,0 +1,72 @@
+{
+  "templates": {
+    "files-generation": {
+      "type": "trogonai.platform.sealing.v1.FilesGenerationRecord",
+      "payload": {
+        "keyRef": {
+          "seriesId": { "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.OBJ_files" },
+          "generation": 1
+        },
+        "wrappedDeks": [
+          {
+            "kekRef": { "value": "platform_key" },
+            "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+            "wrappedDek": "AQI="
+          },
+          {
+            "kekRef": { "value": "customer_key" },
+            "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+            "wrappedDek": "AwQ="
+          }
+        ],
+        "createdAt": "2030-01-01T00:00:00Z",
+        "reservedUnits": "17",
+        "sealingState": "SEALING_STATE_SEALED",
+        "cutover": "CUTOVER_AT_CREATION",
+        "lastReservedAt": "2030-01-01T00:00:01Z"
+      }
+    }
+  },
+  "cases": [
+    { "name": "Files series sealed at creation", "template": "files-generation" },
+    {
+      "name": "a newly initialized series has zero units reserved and one platform wrap",
+      "template": "files-generation",
+      "patch": [
+        { "op": "remove", "path": "/wrappedDeks/1" },
+        { "op": "replace", "path": "/reservedUnits", "value": "0" },
+        { "op": "replace", "path": "/lastReservedAt", "value": "2030-01-01T00:00:00Z" }
+      ]
+    },
+    {
+      "name": "refuse a non-Files store",
+      "template": "files-generation",
+      "patch": [{ "op": "replace", "path": "/keyRef/seriesId/value", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.KV_files" }],
+      "expectedViolations": [{ "ruleId": "files_generation_record.series", "fieldPath": [] }]
+    },
+    {
+      "name": "refuse duplicate ordered key references",
+      "template": "files-generation",
+      "patch": [{ "op": "replace", "path": "/wrappedDeks/1/kekRef/value", "value": "platform_key" }],
+      "expectedViolations": [{ "ruleId": "files_generation_record.wraps", "fieldPath": [] }]
+    },
+    {
+      "name": "refuse a reservation timestamp before creation",
+      "template": "files-generation",
+      "patch": [{ "op": "replace", "path": "/lastReservedAt", "value": "2029-12-31T23:59:59Z" }],
+      "expectedViolations": [{ "ruleId": "files_generation_record.time", "fieldPath": [] }]
+    },
+    {
+      "name": "refuse units over the generation cap",
+      "template": "files-generation",
+      "patch": [{ "op": "replace", "path": "/reservedUnits", "value": "1073741825" }],
+      "expectedViolations": [{ "ruleId": "uint64.lte", "fieldPath": [{ "fieldName": "reserved_units" }] }]
+    },
+    {
+      "name": "refuse unspecified cutover",
+      "template": "files-generation",
+      "patch": [{ "op": "replace", "path": "/cutover", "value": "CUTOVER_UNSPECIFIED" }],
+      "expectedViolations": [{ "ruleId": "enum.not_in", "fieldPath": [{ "fieldName": "cutover" }] }]
+    }
+  ]
+}

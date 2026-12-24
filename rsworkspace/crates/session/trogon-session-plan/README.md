@@ -13,9 +13,9 @@ fields, repeated singular fields, conflicting oneofs and duplicate map keys are
 refused before a decoder can discard them. Alternate legal encodings retain
 their distinct original artifact identity.
 
-## Supported admission profile
+## Default admission profile
 
-The executable profile admits native runtime settings interpreted by an exact
+The default `PlanAdmission` profile admits native runtime settings interpreted by an exact
 registered `RuntimePlanInterpreter`, immutable checkout projections, bounded
 closed variable bindings and original root delegate declarations. Delegation
 joins the original parent configuration, selected binding, parent plan digest,
@@ -29,6 +29,49 @@ platform harness execution and candidate execution are also refused. Adding a
 capability requires its actual resource and runtime adapters with their complete
 source and interpretation checks.
 
+## Managed primary model admission
+
+`ManagedPlanAdmission::new` requires a host registration matching
+`RegisteredPlanDecoder::managed_primary_contract()`. The separate digest binds
+the default structural contract and the managed profile. Each admission path
+rejects plans registered for the other profile.
+
+A registered extension can use one primary OpenAI Responses route with no
+provider subject. This profile refuses auxiliary models, dependencies,
+delegation, platform compaction, work, candidates and platform harness plans.
+It checks the same original Session inputs, checkout and native settings on
+creation and when authorizing a Ready attempt.
+
+The host supplies a `ManagedPlanSourceLease`. Its `primary_model` method must
+derive the selection and parameters from the authenticated Agent configuration
+and resolve the route independently against the approved catalog, driver,
+connection and credential binding. The lease must cover that policy and those
+sources until the operation completes. The plan must match the entire result.
+
+Implement `ManagedUserMessageWriter` for prompt submission. Its lease
+must authorize this caller to supply this user message for the current
+attempt. Grant this permission independently from generation authority.
+
+To record a generation, implement `ManagedAssistantWriter` on the plan
+owner. Authorize the caller for the current attempt and generation, and
+return a live policy lease. The managed profile accepts only the pinned
+OpenAI model with provider defaults. Reading a Ready plan alone grants
+no write permission.
+
+Implement `ManagedOutcomeWriter` for the trusted runtime that records
+terminal results. Check the authenticated writer, attempt, original
+command and observed result against the admitted start. The admission
+adapter checks the pinned model and default settings again. A grant to
+start generation alone cannot settle its outcome.
+
+`ManagedReadyPlanIdentity` exposes the Session key, project, Agent revision,
+resolved primary model and SHA-256 digests. The selection and route digests
+cover their original nested protobuf payloads, excluding field tags and length
+prefixes. The plan digest covers the entire original plan. The Session runtime
+must verify the live execution attempt. A grant issuer must bind the identity
+to that attempt and the caller's proof key, and the model gateway must recheck
+authority and current provider standing at use.
+
 ## Host integration obligations
 
 `PlanOwners` has no production default. Its adapters must read authenticated
@@ -38,6 +81,26 @@ leases. Checkout admission must establish the actual immutable checkout root,
 filesystem contract and symlink containment. A revision, digest, relative path
 or copied plan declaration cannot establish those facts.
 
+## Checked owner composition
+
+`ReadyPlanOwners::new(namespace, source, plans)` is the narrow Broker-facing
+startup boundary. It requires a `SessionSourceAuthority` and a `ReadyPlanSource`
+bound to the same `NatsToken`, rejects a cross-namespace Session key before
+calling either owner, and requires the plan's Session id, Agent revision,
+configuration digest, project and candidate to match the authenticated owner
+lease. `PlanOwnerSet` adds a `DelegationAuthority` for hosts that support
+delegation. `ReadyPlanOwners` refuses delegation instead of weakening it.
+
+`VerifiedPlanSourceLease` checks the retained original configuration digest and
+runtime registration before exposing owner-provided bytes. `CombinedLease`
+retains independent source, registry and policy leases with the earliest
+deadline and withdrawal from any member. Neither type supplies an owner.
+
+No production Agent registry/configuration, policy or runtime-interpreter client
+is included yet, so this is a checked composition API, not a deployable Broker
+authority. The owner adapters must be real transports or stores; fixture
+implementations are test-only.
+
 `PlanSourceLease` exposes the original configuration and the exact runtime
 registration under that retained authority. `RuntimePlanInterpreter` must
 validate the complete native settings against its registered descriptor and
@@ -45,6 +108,73 @@ semantics, validate its supported integrations, and derive the exact effective
 configuration. Matching hashes alone cannot implement an interpreter. A future
 candidate adapter must additionally prove the original delta and eligibility;
 matching a candidate reference does not supply that proof.
+
+## Agent configuration artifact storage
+
+`AgentConfigurationArtifactStoreConfig` is an explicit stream name, subject
+prefix and replica requirement. It has no production default. The provisioning
+helper creates or validates a file-backed, non-expiring stream with delete,
+purge, rollup and eviction protections. Writer and reader opens never provision
+or repair that stream, and both revalidate its current profile before use.
+
+`AgentConfigurationArtifactWriter::store_once` is the write capability for the
+real Agent configuration owner. After authenticating the artifact owner and
+validating the configuration contract, that owner can store an admitted
+`StoredAgentConfiguration` before issuing its `AgentConfigurationRef`. No such
+production Agent configuration service exists in this checkout, so this crate
+does not supply the caller identity, contract admission, Agent revision or
+lifecycle authority. Holding the writer and its JetStream credentials is the
+only storage authority represented here.
+
+Writes require non-empty configuration bytes up to 65536 bytes, an exact
+`sha256` digest declaration of 32 bytes, and a match with the actual SHA-256 of
+those original bytes. The subject is derived from that digest and the write uses
+`Nats-Expected-Stream` plus `Nats-Expected-Last-Subject-Sequence: 0`. Retries
+reconcile the exact subject and payload: identical bytes are idempotent, while
+different bytes at the same content address conflict. The original
+`configuration_bytes` are never decoded or re-encoded for identity.
+
+`AgentConfigurationArtifactReader` is independently opened and lookup-only. It
+requires the requested reference and stored declaration to match, verifies the
+stored bytes against their actual SHA-256, rejects malformed or ambiguous
+records, and returns only `StoredAgentConfiguration`. It does not claim Agent
+revision, lifecycle, caller, plan, checkout, dependency or runtime authority,
+and it does not decode `AgentConfiguration`.
+
+## Agent revision history owner
+
+`AgentRevisionHistoryConfig` is an explicit stream name, subject prefix and
+replica requirement. It has no production default. The subject binding is
+`{prefix}.{hex(agent_id)}`, exposed through `AgentRevisionSubjects` for a real
+writer and reader to share. This is a proposed storage contract, not an
+observed production convention: no Agent registry service or event producer
+exists in this checkout.
+
+A real Agent writer must provision the protected stream with
+`provision_agent_revision_history_stream` or an equivalent operator path,
+authenticate contract admission and lifecycle commands, append
+`AgentRegistryEvent` payloads through the decider runtime under that exact
+binding, and use expected-revision concurrency. It must also invoke the real
+configuration owner, which stores the original artifact and retains its lease
+before issuing an `AgentConfigurationRef`. Opening a reader never provisions or
+repairs either stream.
+
+`AgentRevisionReader` reads the complete subject history from the beginning,
+requires the observed high-watermark to match the last replayed event, rejects
+unknown event types, malformed or truncated history, illegal lifecycle
+transitions, non-contiguous revisions, duplicate proposal activations, and
+inexact revert targets. Unknown lifecycle values and missing history fail
+closed. `resolve` returns the exact recorded revision and current lifecycle;
+`read` additionally verifies the complete `AgentRevisionRef`, including its
+configuration digest; `read_active` gates new work on ACTIVE; and
+`read_configuration` joins the exact original bytes through an independently
+opened `AgentConfigurationArtifactReader`.
+
+The artifact reader remains a content-addressed byte lookup, not revision or
+lifecycle authority. Real caller/Session source authority, current
+project/checkout/target policy, a registered `RuntimePlanInterpreter`, the
+authenticated Session fact codec, and standalone Broker composition remain
+separate owners. The parent owns the Broker wiring.
 
 The admission result retains the original leases across subsequent Session
 sealing, native append and reconciliation. Original deadlines never renew, and

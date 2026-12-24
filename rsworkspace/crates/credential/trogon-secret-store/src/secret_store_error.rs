@@ -4,6 +4,8 @@ use super::GeneratedValueError;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SecretStoreError {
+    #[error("the active static secret no longer matches the requested version")]
+    StaticVersionMismatch,
     #[error("credential not found: {credential}")]
     Missing { credential: CredentialRef },
     #[error("credential is not readable: {credential} is {status}")]
@@ -26,6 +28,14 @@ pub enum SecretStoreError {
 }
 
 impl SecretStoreError {
+    // No ingress identity exists for a static key. Missing, retired and
+    // unconfirmed versions all fail closed without exposing backend content.
+    pub(super) fn static_unavailable() -> Self {
+        Self::BackendUnavailable {
+            message: "static secret version unavailable".to_owned(),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn invalid_generated(error: impl Into<GeneratedValueError>) -> Self {
         Self::InvalidGenerated { source: error.into() }

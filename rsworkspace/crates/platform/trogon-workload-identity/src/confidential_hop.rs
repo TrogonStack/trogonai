@@ -9,6 +9,7 @@ use crate::PeerEvidence;
 pub enum HopKind {
     MutualTls,
     UnixSocket,
+    NatsTls,
 }
 
 impl HopKind {
@@ -16,15 +17,16 @@ impl HopKind {
         match self {
             Self::MutualTls => "mutual_tls",
             Self::UnixSocket => "unix_socket",
+            Self::NatsTls => "nats_tls",
         }
     }
 }
 
 /// Proof that a JWT-SVID arrived over a confidential hop. A JWT-SVID is a
 /// bearer token, so [`crate::JwtSvidVerifier::verify`] takes one of these with
-/// every token. The only constructors are an authenticated mutual-TLS peer and a
-/// local Unix domain socket peer; there is no way to assert confidentiality
-/// without one of them.
+/// every token. The constructors are an authenticated mutual-TLS peer, a local
+/// Unix domain socket peer, and a NATS server that requires TLS of every client;
+/// there is no way to assert confidentiality without one of them.
 #[derive(Debug, Clone)]
 pub struct ConfidentialHop(Hop);
 
@@ -36,6 +38,7 @@ enum Hop {
         uid: u32,
         pid: Option<i32>,
     },
+    NatsTls,
 }
 
 impl ConfidentialHop {
@@ -58,11 +61,26 @@ impl ConfidentialHop {
         }))
     }
 
+    /// The token arrived in a NATS message on a client connected with TLS
+    /// required (async-nats `ConnectOptions::require_tls(true)`), which refuses
+    /// every server that does not offer TLS on each connect and reconnect.
+    ///
+    /// NATS is a layer-7 intermediary that terminates TLS, the hop ADR#0098
+    /// allows a JWT-SVID on, provided every network hop is confidential. The
+    /// receiver's client guarantees its own leg; deployments must keep TLS
+    /// required on every NATS listener (ADR#0081) so the publisher's leg is TLS
+    /// as well. Call this only for such a client: what a server reports at run
+    /// time cannot say which connection carried a given message.
+    pub fn nats_tls() -> Self {
+        Self(Hop::NatsTls)
+    }
+
     pub fn kind(&self) -> HopKind {
         match &self.0 {
             Hop::MutualTls(_) => HopKind::MutualTls,
             #[cfg(unix)]
             Hop::UnixSocket { .. } => HopKind::UnixSocket,
+            Hop::NatsTls => HopKind::NatsTls,
         }
     }
 
@@ -72,6 +90,7 @@ impl ConfidentialHop {
             Hop::MutualTls(peer) => Some(peer),
             #[cfg(unix)]
             Hop::UnixSocket { .. } => None,
+            Hop::NatsTls => None,
         }
     }
 
@@ -80,7 +99,7 @@ impl ConfidentialHop {
     pub fn unix_peer(&self) -> Option<(u32, Option<i32>)> {
         match &self.0 {
             Hop::UnixSocket { uid, pid } => Some((*uid, *pid)),
-            Hop::MutualTls(_) => None,
+            Hop::MutualTls(_) | Hop::NatsTls => None,
         }
     }
 

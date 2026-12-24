@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, EnvDigest, IsolationTier, SuspendLevel,
+    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, EnvDigest, ImageKind, IsolationTier, SuspendLevel,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -75,6 +75,7 @@ fn populated_requirements_round_trip_with_exact_json() -> TestResult {
     let requirements = CapabilityRequirements {
         needs_snapshot: CapabilityNeed::Required,
         needs_browser: CapabilityNeed::Required,
+        needs_cpu_time_limit: CapabilityNeed::Required,
         min_isolation_tier: Some(IsolationTier::MicroVm),
         max_cold_restore_p50_ms: Some(250),
         exposed_port_count: Some(3),
@@ -85,12 +86,14 @@ fn populated_requirements_round_trip_with_exact_json() -> TestResult {
         env_digest: Some(EnvDigest::new(ENV_DIGEST)?),
         region: Some("eu-west".to_owned()),
         lease_lifetime_seconds: Some(CapabilityRequirements::NO_TTL_LIFETIME),
+        image_kind: Some(ImageKind::WasmComponent),
         ..CapabilityRequirements::default()
     };
     let mut expected = all_needs_false();
     for (key, value) in object(json!({
         "needs_snapshot": true,
         "needs_browser": true,
+        "needs_cpu_time_limit": true,
         "min_isolation_tier": "micro_vm",
         "max_cold_restore_p50_ms": 250,
         "exposed_port_count": 3,
@@ -101,6 +104,7 @@ fn populated_requirements_round_trip_with_exact_json() -> TestResult {
         "env_digest": ENV_DIGEST,
         "region": "eu-west",
         "lease_lifetime_seconds": 4_294_967_295_u32,
+        "image_kind": "wasm_component",
     }))? {
         expected.insert(key, value);
     }
@@ -137,5 +141,24 @@ fn capability_need_serializes_as_a_json_boolean() -> TestResult {
     assert_eq!(CapabilityNeed::default(), CapabilityNeed::NotRequired);
     assert_eq!(CapabilityNeed::from(true), CapabilityNeed::Required);
     assert!(bool::from(CapabilityNeed::Required));
+    Ok(())
+}
+
+#[test]
+fn cpu_limit_requirement_defaults_without_changing_older_wire_inputs() -> Result<(), Box<dyn std::error::Error>> {
+    let requirements: trogon_sandbox_contract::CapabilityRequirements = serde_json::from_str("{}")?;
+    assert!(!requirements.needs_cpu_time_limit.is_required());
+    assert!(
+        serde_json::to_value(&requirements)?
+            .get("needs_cpu_time_limit")
+            .is_none()
+    );
+    let resources: trogon_sandbox_contract::ResourceCapability = serde_json::from_str("{}")?;
+    assert!(!resources.enforces_cpu_time_limit.is_supported());
+    assert!(
+        serde_json::to_value(resources)?
+            .get("enforces_cpu_time_limit")
+            .is_none()
+    );
     Ok(())
 }

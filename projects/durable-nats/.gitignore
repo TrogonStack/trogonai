@@ -1,0 +1,11 @@
+target/
+node_modules/
+dist/
+.worker-tests/
+.venv/
+__pycache__/
+.pytest_cache/
+_build/
+deps/
+.DS_Store
+Cargo.lock.bak

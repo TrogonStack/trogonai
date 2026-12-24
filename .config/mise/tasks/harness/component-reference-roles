@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate reference provider, hook, and MCP-server components"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+cargo build --release --target wasm32-unknown-unknown \
+  -p trogonai-harness-reference-provider \
+  -p trogonai-harness-reference-hook \
+  -p trogonai-harness-reference-mcp-server
+mkdir -p target/components
+for role in provider hook mcp-server; do
+  binary="trogonai_harness_reference_${role//-/_}"
+  artifact="target/components/trogonai-reference-${role}.wasm"
+  "$wasm_tools_bin" component new \
+    "target/wasm32-unknown-unknown/release/${binary}.wasm" -o "$artifact"
+  "$wasm_tools_bin" component wit "$artifact" >/dev/null
+  "$wasm_tools_bin" validate --features cm-async "$artifact"
+done

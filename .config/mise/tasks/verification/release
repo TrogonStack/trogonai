@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run a private Scheduler release with independent signatures and a reviewed source build"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+exec python3 -B projects/verification-platform/release.py "$@"

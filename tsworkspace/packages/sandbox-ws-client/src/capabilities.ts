@@ -18,6 +18,8 @@ export const SANDBOX_FEATURES = [
   'drives',
   'evidence_streaming',
   'snapshots',
+  'checkpoint',
+  'reset',
   'change_tracking',
   'file_watch',
   'dir_transfer',
@@ -35,6 +37,7 @@ export const SANDBOX_FEATURES = [
   'browser',
   'output_streaming',
   'usage_gauges',
+  'cpu_time_limit',
   'native_auto_stop',
   'native_passthrough',
 ] as const;

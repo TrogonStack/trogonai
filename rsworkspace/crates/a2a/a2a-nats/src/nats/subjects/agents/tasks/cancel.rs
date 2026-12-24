@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/cancel` — request cancellation of a running task.
+/// `CancelTask` — request cancellation of a running task.
 #[derive(Debug)]
 pub struct TasksCancelSubject {
     prefix: A2aPrefix,

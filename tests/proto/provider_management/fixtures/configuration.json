@@ -1,0 +1,485 @@
+[
+  {
+    "name": "specification-complete",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "connectionId": {
+        "value": "connection-example"
+      },
+      "parent": {
+        "value": "project-example"
+      },
+      "provider": {
+        "value": "provider-example"
+      },
+      "endpoint": {
+        "network": {
+          "baseUrl": "https://api.example.invalid/v1/",
+          "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_API_BASE"
+        }
+      },
+      "authentication": {
+        "storedCredential": {
+          "secretRef": {
+            "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "modelSelection": {
+        "listedModels": {
+          "models": [
+            {
+              "value": "Example/Model:alias"
+            }
+          ]
+        }
+      },
+      "compatibility": {
+        "defaultFormats": {
+          "formats": [
+            "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+          ]
+        }
+      },
+      "profile": {
+        "displayName": "Example connection",
+        "description": "Example purpose"
+      },
+      "routingPolicy": {
+        "preference": 0,
+        "eligibility": "PROVIDER_ROUTING_ELIGIBILITY_ENABLED"
+      }
+    }
+  },
+  {
+    "name": "specification-empty-authoring-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1"
+    }
+  },
+  {
+    "name": "specification-future-version-is-not-current-behavior",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": false,
+    "message": {
+      "contractVersion": "2"
+    },
+    "violations": [
+      "must equal"
+    ]
+  },
+  {
+    "name": "specification-present-empty-connection-id-is-invalid",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": false,
+    "message": {
+      "contractVersion": "1",
+      "connectionId": {
+        "value": ""
+      }
+    },
+    "violations": [
+      "at least 1"
+    ]
+  },
+  {
+    "name": "specification-blank-endpoint-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "endpoint": {
+        "network": {
+          "baseUrl": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "deployment-endpoint-is-a-reference",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderEndpointSpecification",
+    "valid": true,
+    "message": {
+      "deployment": {
+        "endpointId": "deployment-endpoint-example"
+      }
+    }
+  },
+  {
+    "name": "deployment-endpoint-incomplete-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderEndpointSpecification",
+    "valid": true,
+    "message": {
+      "deployment": {
+        "endpointId": ""
+      }
+    }
+  },
+  {
+    "name": "endpoint-arm-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderEndpointSpecification",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "endpoint-path-convention-known",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": true,
+    "message": {
+      "baseUrl": "https://api.example.invalid/",
+      "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+    }
+  },
+  {
+    "name": "endpoint-authored-http-is-not-admission",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": true,
+    "message": {
+      "baseUrl": "http://127.0.0.1:41891"
+    }
+  },
+  {
+    "name": "endpoint-query-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://api.example.invalid?key=reference"
+    },
+    "violations": [
+      "without credentials, query, fragment"
+    ]
+  },
+  {
+    "name": "endpoint-user-info-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://reference@[2001:db8::1]"
+    },
+    "violations": [
+      "without credentials, query, fragment"
+    ]
+  },
+  {
+    "name": "endpoint-fragment-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://api.example.invalid/#reference"
+    },
+    "violations": [
+      "without credentials, query, fragment"
+    ]
+  },
+  {
+    "name": "endpoint-whitespace-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://api.example .invalid/v1"
+    },
+    "violations": [
+      "whitespace or control characters"
+    ]
+  },
+  {
+    "name": "endpoint-line-break-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://api.example.invalid/v1\r\nX-Injected: 1"
+    },
+    "violations": [
+      "whitespace or control characters"
+    ]
+  },
+  {
+    "name": "endpoint-unknown-path-convention",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "pathConvention": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "artifact-current-envelope",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationArtifact",
+    "valid": true,
+    "message": {
+      "specificationVersion": "1",
+      "configurationBytes": "CgExYiYKJHByb3ZpZGVyX21hbmFnZW1lbnQuc3BlY2lmaWNhdGlvbi52MQ==",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "sS2WZ5SM3Nfj3qlqecffE1V/m9jf3Th/FqHciwShxao="
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    }
+  },
+  {
+    "name": "artifact-future-version-is-relayable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationArtifact",
+    "valid": true,
+    "message": {
+      "specificationVersion": "future-version",
+      "configurationBytes": "Cg5mdXR1cmUtdmVyc2lvbmIYChZleGFtcGxlLmZ1dHVyZS1mZWF0dXJl+AcB",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "X5KJaJ/a8zja7wSTwYzmtWttKchnyf6pg0akd99bGKk="
+      },
+      "requiredFeatures": [
+        {
+          "value": "example.future-feature"
+        }
+      ]
+    }
+  },
+  {
+    "name": "artifact-current-version-requires-baseline-feature",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationArtifact",
+    "valid": false,
+    "message": {
+      "specificationVersion": "1",
+      "configurationBytes": "CgEx",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "k4owXnSpodXrnQGg6es746+YlKlSwqJ7UMoHCu4sPsI="
+      },
+      "requiredFeatures": []
+    },
+    "violations": [
+      "requires its baseline feature"
+    ]
+  },
+  {
+    "name": "artifact-required-features-unique",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationArtifact",
+    "valid": false,
+    "message": {
+      "specificationVersion": "1",
+      "configurationBytes": "CgExYiYKJHByb3ZpZGVyX21hbmFnZW1lbnQuc3BlY2lmaWNhdGlvbi52MWImCiRwcm92aWRlcl9tYW5hZ2VtZW50LnNwZWNpZmljYXRpb24udjE=",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "IKuKJlx9H9TyNUnz9goiZTjpXagHGWE+y4p6E0Nl9Ac="
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  },
+  {
+    "name": "artifact-bytes-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationArtifact",
+    "valid": false,
+    "message": {
+      "specificationVersion": "1",
+      "configurationBytes": "",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "sS2WZ5SM3Nfj3qlqecffE1V/m9jf3Th/FqHciwShxao="
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    },
+    "violations": [
+      "at least 1"
+    ]
+  },
+  {
+    "name": "artifact-digest-algorithm-known",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationArtifact",
+    "valid": false,
+    "message": {
+      "specificationVersion": "1",
+      "configurationBytes": "CgExYiYKJHByb3ZpZGVyX21hbmFnZW1lbnQuc3BlY2lmaWNhdGlvbi52MQ==",
+      "configurationDigest": {
+        "algorithm": "other",
+        "value": "sS2WZ5SM3Nfj3qlqecffE1V/m9jf3Th/FqHciwShxao="
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    },
+    "violations": [
+      "must equal"
+    ]
+  },
+  {
+    "name": "specification-described-disabled-preferred",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "connectionId": {
+        "value": "connection-example"
+      },
+      "parent": {
+        "value": "project-example"
+      },
+      "provider": {
+        "value": "provider-example"
+      },
+      "endpoint": {
+        "network": {
+          "baseUrl": "https://api.example.invalid/v1/",
+          "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_API_BASE"
+        }
+      },
+      "authentication": {
+        "storedCredential": {
+          "secretRef": {
+            "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "modelSelection": {
+        "listedModels": {
+          "models": [
+            {
+              "value": "Example/Model:alias"
+            }
+          ]
+        }
+      },
+      "compatibility": {
+        "defaultFormats": {
+          "formats": [
+            "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+          ]
+        }
+      },
+      "profile": {
+        "displayName": "Example configuration",
+        "description": "Example configuration purpose"
+      },
+      "routingPolicy": {
+        "preference": 7,
+        "eligibility": "PROVIDER_ROUTING_ELIGIBILITY_DISABLED"
+      }
+    }
+  },
+  {
+    "name": "specification-negative-routing-preference",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "connectionId": {
+        "value": "connection-example"
+      },
+      "parent": {
+        "value": "project-example"
+      },
+      "provider": {
+        "value": "provider-example"
+      },
+      "endpoint": {
+        "network": {
+          "baseUrl": "https://api.example.invalid/v1/",
+          "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_API_BASE"
+        }
+      },
+      "authentication": {
+        "storedCredential": {
+          "secretRef": {
+            "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "modelSelection": {
+        "listedModels": {
+          "models": [
+            {
+              "value": "Example/Model:alias"
+            }
+          ]
+        }
+      },
+      "compatibility": {
+        "defaultFormats": {
+          "formats": [
+            "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+          ]
+        }
+      },
+      "profile": {
+        "displayName": "Example configuration",
+        "description": "Example configuration purpose"
+      },
+      "routingPolicy": {
+        "preference": -7,
+        "eligibility": "PROVIDER_ROUTING_ELIGIBILITY_ENABLED"
+      }
+    }
+  },
+  {
+    "name": "specification-required-features-committed-in-payload",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "example.additional-feature"
+        }
+      ]
+    }
+  },
+  {
+    "name": "specification-duplicate-required-feature-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": false,
+    "message": {
+      "contractVersion": "1",
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  }
+]

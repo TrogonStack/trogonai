@@ -213,6 +213,26 @@ fn a_listener_refuses_an_over_long_client_certificate_in_the_handshake() {
 }
 
 #[test]
+fn server_config_prefers_hybrid_post_quantum_key_exchange() {
+    let anchor = ca("anchor");
+    let key = KeyPair::generate().expect("key");
+    let certificate = server_params().signed_by(&key, &anchor).expect("server certificate");
+    let config = server_config(
+        vec![certificate.der().clone()],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+        vec![anchor.der().clone()],
+        Path::new("test-ca.pem"),
+        domain(),
+    )
+    .expect("server config");
+
+    assert_eq!(
+        config.crypto_provider().kx_groups.first().map(|group| group.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
+}
+
+#[test]
 fn startup_refuses_a_server_certificate_outside_the_svid_profile_or_lifetime() {
     let anchor = ca("anchor");
     let mut too_long = server_params();

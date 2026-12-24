@@ -20,7 +20,10 @@ use crate::protocol::{
 };
 
 mod constants;
-use constants::{ACK_TIMEOUT, CLEANUP_NOTICE, INIT_TIMEOUT, QUEUED_CONTROL_LIMIT, QUEUED_DATA_LIMIT};
+use constants::{
+    ACK_TIMEOUT, CLEANUP_NOTICE, FAMILY_REPORT_DELIVERY_ATTEMPTS, FAMILY_REPORT_DELIVERY_PAUSE, INIT_TIMEOUT,
+    QUEUED_CONTROL_LIMIT, QUEUED_DATA_LIMIT,
+};
 static EXTERNAL_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn remember_signal(signal: i32) {
@@ -217,6 +220,56 @@ unsafe fn disposition(signal: i32, handler: libc::sighandler_t) -> Result<(), Er
     Ok(())
 }
 
+/// Held children inherit `PR_SET_DUMPABLE=0` until exec, and their identity is read from
+/// `/proc/{pid}/stat`. When `/proc` is mounted with `hidepid` and this process is neither
+/// in the mount's `gid=` group nor holds `CAP_SYS_PTRACE`, that read fails, so every init
+/// would fail with `IdentityUnknown`. Check it with a live non-dumpable child instead of
+/// parsing mount options, so exemptions the kernel honours are honoured here too.
+fn nondumpable_child_visible(read: impl FnOnce(i32) -> Result<(), ErrorCode>) -> Result<(), ErrorCode> {
+    let parent = unsafe { libc::getpid() };
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(ErrorCode::KernelPrerequisite);
+    }
+    if pid == 0 {
+        // Only async-signal-safe calls: stay alive, non-dumpable and unexeced until killed.
+        unsafe {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) < 0 || libc::getppid() != parent {
+                libc::_exit(0);
+            }
+            loop {
+                libc::pause();
+            }
+        }
+    }
+    let visible = read(pid);
+    let killed = unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
+    let mut status = 0;
+    let reaped = loop {
+        let result = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if result >= 0 || errno() != libc::EINTR {
+            break result == pid;
+        }
+    };
+    match (visible, killed, reaped) {
+        (Ok(()), true, true) => Ok(()),
+        _ => Err(ErrorCode::KernelPrerequisite),
+    }
+}
+
+/// Makes the capability-reporting process non-dumpable, the same protection `probe` gives itself,
+/// so a same-uid process in the container cannot read or change its report through ptrace while
+/// it runs. The window between exec and this call cannot be closed by the report itself; the
+/// worker treats every other inconsistency as a failure to prove the container safe.
+pub fn hide_capability_report() -> Result<(), ErrorCode> {
+    unsafe {
+        if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) < 0 {
+            return Err(ErrorCode::KernelPrerequisite);
+        }
+    }
+    Ok(())
+}
+
 pub fn probe() -> Result<(), ErrorCode> {
     unsafe {
         if libc::getpid() <= 1
@@ -244,6 +297,7 @@ pub fn probe() -> Result<(), ErrorCode> {
         if !children.children.is_empty() || children.has_more {
             return Err(ErrorCode::KernelPrerequisite);
         }
+        nondumpable_child_visible(|pid| identity(pid).map(drop))?;
         let own = pidfd(libc::getpid())?;
         signal_pidfd(&own, 0)?;
         // Child descriptor isolation uses the same syscall before any user exec.
@@ -296,6 +350,9 @@ struct Supervisor {
     pending_errors: VecDeque<(ErrorCode, bool)>,
     pending_root_exit: Option<RootStatus>,
     release_requested: bool,
+    /// The identities of family members already reported to the holder: the root at its spawn plus every
+    /// member since adopted as the family's subreaper. Only members missing from it trigger a `family` report.
+    reported: BTreeMap<u32, u64>,
 }
 
 impl Supervisor {
@@ -329,6 +386,7 @@ impl Supervisor {
             pending_errors: VecDeque::new(),
             pending_root_exit: None,
             release_requested: false,
+            reported: BTreeMap::new(),
         }
     }
 
@@ -474,6 +532,9 @@ impl Supervisor {
                             process_group: root.pid,
                             session: root.pid,
                         };
+                        // The root is the family's first member; reporting starts from it, so the first census
+                        // after release reports nothing until the kernel reparents a descendant to the helper.
+                        self.reported.insert(root.identity.pid, root.identity.start_time);
                         self.root = Some(root);
                         self.phase = Phase::Held;
                         self.command_timeout = prepared.timeout;
@@ -747,6 +808,81 @@ impl Supervisor {
         }
     }
 
+    /// Reports the family to the holder when the kernel has reparented a new member to this supervisor since
+    /// the last report. A descendant whose own parent died is adopted here — this process is the family's
+    /// subreaper — and the holder must know that member's exact identity to retire the family if this
+    /// supervisor is destroyed. Members that leave are never reported: the holder pins what it was told and
+    /// checks each pin's liveness at retirement. An unreadable member is left for the census below, which
+    /// turns it into a failure instead of reporting a partial family.
+    fn report_family(&mut self, children: &[i32]) {
+        // Reporting follows an initialized launch that is actually running: the root was recorded at Init, and
+        // nothing can be adopted below a command still held before exec. A supervisor driven without an
+        // initialized launch (state contracts) reports nothing.
+        if self.root.is_none() || self.reported.is_empty() || !matches!(self.phase, Phase::Running | Phase::Draining) {
+            return;
+        }
+        let mut members = Vec::with_capacity(children.len());
+        let mut grown = false;
+        for child in children {
+            let Ok((member, _, _)) = identity(*child) else {
+                return;
+            };
+            // Growth is a member whose pinned identity differs from the one last reported for that PID, so a
+            // PID the kernel reused for a newly adopted descendant is reported again.
+            grown |= self.reported.get(&member.pid) != Some(&member.start_time);
+            members.push(member);
+        }
+        if !grown {
+            return;
+        }
+        let event = Event::Family {
+            execution_id: self.execution.clone(),
+            members: members.clone(),
+        };
+        // The report must reach the holder before this supervisor can die: queue it and write it out now,
+        // retrying briefly while output frames ahead of it drain, so transient backpressure never drains a
+        // healthy command. A closed output pipe, or a report that still cannot be written after the bounded
+        // wait, leaves the holder unable to retire this member after the supervisor is destroyed, so the
+        // supervisor fails closed by draining the family itself while its subreaper authority still holds
+        // every member.
+        let mut queued = false;
+        let mut delivered = false;
+        for _ in 0..FAMILY_REPORT_DELIVERY_ATTEMPTS {
+            if !queued {
+                if self.writer.closed {
+                    break;
+                }
+                if self.writer.queue(event.clone()).is_ok() {
+                    queued = true;
+                } else {
+                    self.writer.flush();
+                    if self.writer.closed {
+                        break;
+                    }
+                    std::thread::sleep(FAMILY_REPORT_DELIVERY_PAUSE);
+                    continue;
+                }
+            }
+            self.writer.flush();
+            if self.writer.closed {
+                break;
+            }
+            if self.writer.pending.is_empty() {
+                delivered = true;
+                break;
+            }
+            std::thread::sleep(FAMILY_REPORT_DELIVERY_PAUSE);
+        }
+        if delivered {
+            self.reported = members.iter().map(|member| (member.pid, member.start_time)).collect();
+        } else {
+            // Fail closed now, not on the next census: the drain's first sweep kills the root and every
+            // direct child — the unreported member among them — while this supervisor still holds them.
+            self.begin_drain();
+            let _ = self.hard_signal();
+        }
+    }
+
     fn tick_family(&mut self) -> Result<(), ErrorCode> {
         self.admit_control();
         if self.pending_terminal.is_some() {
@@ -763,6 +899,8 @@ impl Supervisor {
             if let Err(code) = self.hard_signal() {
                 failure.get_or_insert(code);
             }
+        } else {
+            self.report_family(&children.children);
         }
         for child in &children.children {
             let observed = (|| {
@@ -1054,7 +1192,7 @@ pub fn run(execution: ExecutionId, family_limit: usize) -> i32 {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
 mod state_tests;

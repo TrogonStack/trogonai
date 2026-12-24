@@ -1,0 +1,17 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # The kernel test includes the agent crate's portable journal fixture, and
+    # every integration test pulls in tests/support by #[path].
+    compile_data = [
+        "tests/support/*.rs",
+        "//rsworkspace/crates/harness/trogonai-harness-agent:portable_journal_fixtures",
+    ],
+    # These start NATS in a container through Docker.
+    integration_tests = {
+        "journal_store": {"tags": ["requires-network"]},
+        "kernel": {"tags": ["requires-network"]},
+        "scope_lifecycle": {"tags": ["requires-network"]},
+        "worker_admission": {"tags": ["requires-network"]},
+    },
+)

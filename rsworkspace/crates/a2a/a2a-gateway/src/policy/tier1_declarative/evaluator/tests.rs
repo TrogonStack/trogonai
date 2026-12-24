@@ -44,7 +44,7 @@ fn matching_rule_returns_effect() {
         Tier1DeclarativeEffect::Deny,
         vec![
             m(Tier1ResourceKind::AgentId, "planner", false),
-            m(Tier1ResourceKind::AgentMethod, "message/send", false),
+            m(Tier1ResourceKind::AgentMethod, "SendMessage", false),
         ],
     )]));
 
@@ -121,8 +121,8 @@ fn priority_order_is_respected() {
 
 #[test]
 fn exact_and_glob_patterns_work() {
-    assert!(pattern_matches("message/send", "message/send"));
-    assert!(!pattern_matches("message/send", "message/stream"));
+    assert!(pattern_matches("SendMessage", "SendMessage"));
+    assert!(!pattern_matches("SendMessage", "SendStreamingMessage"));
     assert!(pattern_matches("user/*", "user/alice"));
     assert!(pattern_matches(
         "a2a.v1.gateway.*.*.*.message.send",

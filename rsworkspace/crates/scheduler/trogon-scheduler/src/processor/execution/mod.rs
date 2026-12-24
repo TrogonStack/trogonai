@@ -1,10 +1,5 @@
-//! The execution-schedule processor.
-//!
-//! This processor consumes persisted `v1::ScheduleEvent` records and reconciles
-//! enabled `At`/`Every`/`Cron` definitions into NATS execution schedules. It
-//! owns everything for that one concern: recorded event decoding, pure
-//! reconciliation rules, execution schedule writes, checkpoint persistence, and
-//! the durable worker.
+//! Reconciles persisted schedule events into one-shot JetStream wakeups.
+//! At, Every, Cron and RRule share the same recorded delivery path.
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(
@@ -21,3 +16,6 @@ pub mod worker;
 
 #[cfg(test)]
 mod nats_execution_tests;
+
+mod runtime;
+pub use runtime::{ExecutionRuntime, ExecutionRuntimeError};

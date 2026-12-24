@@ -1,0 +1,97 @@
+edition = "2024";
+
+package trogonai.board.inbox.v1;
+
+// InboxEvent is the durable event stream for one recipient's Board Inbox.
+// The stream is keyed by tenant, board, principal kind, principal id and
+// optional profile, so human and agent identities keep independent state.
+message InboxEvent {
+  oneof event {
+    InboxAttentionObserved attention_observed = 1;
+    InboxScanAdvanced scan_advanced = 2;
+    InboxRead read = 3;
+    InboxDismissed dismissed = 4;
+    InboxSnoozed snoozed = 5;
+    InboxReminderScheduled reminder_scheduled = 6;
+    InboxReminderSurfaced reminder_surfaced = 7;
+    InboxReminderSuppressed reminder_suppressed = 8;
+    InboxReviewRetracted review_retracted = 9;
+  }
+}
+
+// InboxReason explains one source of attention. Its key is stable within the
+// item, so repeated delivery cannot duplicate a reason.
+message InboxReason {
+  string kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  string source_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 4 [features.field_presence = LEGACY_REQUIRED];
+  string comment_id = 5 [features.field_presence = LEGACY_REQUIRED];
+  string cursor = 6 [features.field_presence = LEGACY_REQUIRED];
+  string preview = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 occurred_at_ms = 8 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 9 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// InboxAttentionObserved records one deduplicated source observation. The
+// revision is the recipient-local order used by acknowledgement.
+message InboxAttentionObserved {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string source_key = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated InboxReason reasons = 4;
+  repeated string assignees = 5;
+  bool assignees_known = 6 [features.field_presence = LEGACY_REQUIRED];
+  string mention_origin = 7 [features.field_presence = LEGACY_REQUIRED];
+  bool mentioned = 8 [features.field_presence = LEGACY_REQUIRED];
+  bool wake = 9 [features.field_presence = LEGACY_REQUIRED];
+  string review_source_id = 10 [features.field_presence = LEGACY_REQUIRED];
+  uint64 review_revision = 11 [features.field_presence = LEGACY_REQUIRED];
+  bool review_active = 12 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxScanAdvanced {
+  string cursor = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxRead {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 through_revision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxDismissed {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 through_revision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxSnoozed {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Zero clears the snooze.
+  uint64 until_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxReminderScheduled {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string reminder_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 remind_at_ms = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxReminderSurfaced {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string reminder_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  InboxReason reason = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message InboxReminderSuppressed {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string reminder_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// InboxReviewRetracted resolves a review request without changing issue,
+// triage, approval or task state.
+message InboxReviewRetracted {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string source_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+}

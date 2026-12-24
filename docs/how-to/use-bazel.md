@@ -1,31 +1,72 @@
 # Build and test with Bazel
 
-Bazel is the repository's CI. The `CI Bazel` workflow builds, lints, and tests
-every target with `bazel coverage //...`, and its `Bazel result` check covers the
-Rust, Go, protobuf, TypeScript, documentation, ADR, workload identity, and
-workflow checks that used to run in one workflow per language.
+On a pull request, the `Bazel PR validation` job loads all Bazel packages with
+`bazel query //...`, runs the workflow linter and builds the crates whose
+manifests changed. The required `Bazel result` check is reported by the
+`CI Bazel Result` continuation from the run's job results: it passes only when
+`Bazel PR validation`, Dylint, the journal source proof and the sandbox file
+size and ignored-test ratchets succeed. It is pending while a newer CI Bazel run
+for the same commit is queued or running. A cancelled run reports failure, and a
+superseded run's handler reports the newest eligible run's state, which may be
+success. If the continuation could not report (for example its runner failed),
+re-run the `CI Bazel Result` workflow run or the CI Bazel run to reconcile the
+check. Other source compilation, workspace tests, Rust lint and coverage run on
+pushes to `main`.
+
+For full verification before merge, add the `ci:full` label to the PR. Adding it
+starts full verification of the current PR merge commit. Opening a PR that
+already carries `ci:full` leaves the opened event a no-op and starts full
+verification from the label event, so it does not start two full runs. Later
+pushes also get full verification while the label is present. A labeled event
+for any other label starts no work (adding `rust:coverage-baseline-reset`
+re-runs to apply the coverage waiver). The full run covers Bazel coverage and lint, Cargo, Dylint,
+sandbox conformance, Windows and the substrate bindings check in parallel where
+their dependencies allow. `Bazel result` requires all selected jobs to pass.
+CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
 ## What runs outside Bazel
 
-A few checks cannot run inside Bazel, so each keeps a small workflow of its own:
-
 | Workflow | Check | Why it is not a Bazel target |
 | --- | --- | --- |
-| `CI Dylint` | Repository Rust policy lints and their tests | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
+| `CI Dylint` | Repository Rust policy lints, and that their crate builds from its lockfile | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
 | `CI Cargo` | Rust tests tagged `manual` or skipped in a `BUILD.bazel` | They shell out to Cargo, load components built by `cargo component`, or read files outside their Bazel package. |
 | `CI Buf Breaking` | `buf breaking` against the base branch | It compares against another revision of the repository. |
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
 | `CI Automation` | CI selection tests, the canary helper tests, and `bash -n` over the mise tasks | `.bazelignore` leaves `.config/mise/tasks` out of Bazel. |
 | `CI Bazel Fork Coverage` | Independently compare a fork's report and publish its PR comment | Publishing needs a trusted default-branch workflow with separate token permissions. |
+| `CI Bazel Result` | Reports the required `Bazel result` check from the completed run's job results | A `workflow_run` continuation outside the CI Bazel concurrency group, so a cancelled run releases the group without waiting for a runner. |
+| `CI FOSSA` | Dependency license and vulnerability scan | It uploads dependency metadata to the hosted FOSSA service, which cannot run inside a Bazel target. |
 
-Fork coverage comparison also gates `Bazel result` using a read-only job in
+`CI FOSSA` uploads one dependency report per revision to the TrogonAI
+repository project. FOSSA stops looking for Cargo workspaces when it finds
+`rsworkspace/Cargo.toml`. The scan temporarily links the harness fuzz and
+script sandbox workspaces under `fossa-cargo/` at the repository root so the
+same report includes both. CI fails if any of these Cargo scans is missing.
+
+The workflow needs the `FOSSA_API_KEY` repository secret, a push-only token that
+can upload results but cannot read the FOSSA account. It downloads the pinned
+FOSSA CLI directly because the organization's Actions allowlist does not
+include the FOSSA action. The first scans only upload the dependency graph, so
+the baseline and the license policy can be reviewed in FOSSA. After that
+review, set the `FOSSA_BASELINE_READY` repository secret to `true` to turn
+on policy testing: `main` then tests the whole project, and pull requests test
+only the issues they introduce.
+
+Each push to `main` has its own scan queue. The policy
+test waits up to ten minutes for FOSSA to process the exact PR base and
+merge revision and return the comparison. If the base is missing, find the
+`CI FOSSA` push run on `main` for the SHA in the error. Wait for the report
+or rerun that push workflow if the upload failed. Then
+rerun the PR check. If the original run is unavailable, update the PR branch
+against a successfully scanned `main` and let the new PR run compare against
+its new base. A later upload alone cannot repair an older missing revision.
+
+On full PR runs, fork coverage comparison also gates `Bazel result` using a read-only job in
 `CI Bazel`. See the [fork coverage contract](../reference/bazel-fork-coverage.md)
 for policy, provenance, publishing boundaries and stale-run handling.
 
 `CI Cargo` reads the `manual` tags and `--skip` arguments from each crate's
 `BUILD.bazel`, so tagging a test `manual` moves it there with no list to update.
-CodeQL, release, PR title, and Pages workflows are unrelated to the build and
-stay as they are.
 
 ## Run the native targets
 
@@ -44,8 +85,8 @@ each tool pinned there from mise's installs into its own Bazel repository, fetch
 only when a target uses it, and provides Go and Rust as native toolchains. Their compiler, standard-library, and
 executable files become hashed build inputs, so cached results follow the
 installed versions rather than an arbitrary `buf` or `go` on `PATH`. Missing tools
-fail with an installation hint. The Rust toolchain supports macOS ARM64 and Linux
-x86-64 execution hosts.
+fail with an installation hint. The Rust toolchain supports macOS ARM64, Linux
+ARM64, and Linux x86-64 execution hosts.
 
 Only rule sets remain Bazel dependencies. Buf compiles the scheduler schema into
 its descriptor set and runs the WIT plugin, so Bazel builds no protobuf compiler.
@@ -131,8 +172,8 @@ WIT feature build) are tagged `manual` and run in the `CI Cargo` workflow.
 The dylint library in `rsworkspace/dylints/trogonai_dylint` has no Bazel
 target. It is a separate Cargo workspace with its own lockfile that links
 `rustc_private` crates from a pinned nightly toolchain with `rustc-dev`, which
-the Bazel Rust toolchain does not provide; the `CI Dylint` workflow builds and
-tests it.
+the Bazel Rust toolchain does not provide; the `CI Dylint` workflow checks that
+it builds from that lockfile.
 
 ## Inspect dependencies
 
@@ -155,10 +196,11 @@ and actual cache results as well.
 
 ## GitHub Actions caching
 
-The `CI Bazel` workflow restores the repository download cache and action disk
-cache from GitHub Actions. Successful pushes to `main` publish cache entries.
-Pull requests can restore available entries and run all checks, but do not save
-them.
+Full verification on hosted runners restores the repository download cache and
+action disk cache from GitHub Actions. Only pushes to `main` save those caches.
+Self-hosted runners with the sunny-go remote cache fetch outputs for local
+actions, the combined coverage report and test logs. Cached top-level binaries
+and lint markers stay on the cache server.
 
 Cache archives have an immutable key for each commit and workflow
 attempt, with a restore prefix partitioned by runner operating system,
@@ -168,10 +210,9 @@ to managed tool configuration start a new cache namespace. Source-only updates
 can add new action results to a later archive. Bazel's own content keys decide
 which entries in a restored archive remain reusable.
 
-This cache follows GitHub's repository and branch access rules and eviction
-limits. It accelerates Actions jobs; it is not a globally writable cache endpoint
-for developer machines or agents. A future self-hosted remote cache can use the
-same native targets without replacing the build graph.
+GitHub Actions cache archives follow GitHub's branch access rules and eviction
+limits. Writes to the sunny-go remote cache use a separate credential supplied
+only on pushes to `main`.
 
 ## Configure a separate remote cache
 

@@ -1,0 +1,80 @@
+{{- if ne (int .Values.replicaCount) 1 }}
+{{- fail "KubeVirt requires one replica per stable worker identity and custody volume" }}
+{{- end }}
+{{- $claim := required "KubeVirt requires persistence.existingClaim for durable custody" .Values.persistence.existingClaim }}
+{{- $mount := clean .Values.persistence.mountPath }}
+{{- $state := clean .Values.stateDir }}
+{{- if or (not (hasPrefix "/" $mount)) (eq $mount "/") (not (hasPrefix (printf "%s/" $mount) $state)) }}
+{{- fail "KubeVirt stateDir must be a private subdirectory of persistence.mountPath" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "trogon-sandbox-kubevirt-worker.fullname" . }}
+  labels:
+    {{- include "trogon-sandbox-kubevirt-worker.labels" . | nindent 4 }}
+    sandbox.trogonai.io/egress-enforcement: {{ .Values.egressEnforcement | quote }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sandbox-kubevirt-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "trogon-sandbox-kubevirt-worker.labels" . | nindent 8 }}
+        sandbox.trogonai.io/egress-enforcement: {{ .Values.egressEnforcement | quote }}
+    spec:
+      serviceAccountName: {{ include "trogon-sandbox-kubevirt-worker.fullname" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "trogon-sandbox-library.image" (dict "image" .Values.serviceImage "name" "trogon-sandbox-kubevirt-worker" "global" .Values.global "path" "trogon-sandbox-kubevirt-worker.serviceImage") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: custody
+              mountPath: {{ $mount | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "trogon-sandbox-kubevirt-worker.fullname" . }}
+          # Audience: private only: this service has no client listener; the port serves /-/liveness, /-/readiness and /metrics to the cluster only.
+          ports:
+            - name: private
+              containerPort: {{ .Values.metricsPort }}
+          {{- with .Values.global.dispatchAuth }}
+          env:
+            - name: SANDBOX_DISPATCH_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secretName }}
+                  key: {{ .publicKeysKey }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /-/liveness
+              port: private
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /-/liveness
+              port: private
+            periodSeconds: 30
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /-/readiness
+              port: private
+            periodSeconds: 10
+      volumes:
+        - name: custody
+          persistentVolumeClaim:
+            claimName: {{ $claim | quote }}

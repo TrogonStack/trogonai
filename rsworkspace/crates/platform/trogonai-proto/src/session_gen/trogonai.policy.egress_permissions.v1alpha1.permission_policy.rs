@@ -330,8 +330,6 @@ pub mod egress_destination {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::egress_destination::Destination;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::egress_destination::Destination as DestinationView;
 }
 /// A permission widens; it is the grant that lets a Session of the subject open
 /// a network connection to a destination. Absence is deny: a Session whose Agent

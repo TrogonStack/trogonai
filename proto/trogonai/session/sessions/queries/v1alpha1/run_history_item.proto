@@ -46,6 +46,11 @@ message RunMessage {
     message: "generation_outcome must be set for assistant messages and only for them"
     expression: "(this.role == 2) == has(this.generation_outcome)"
   };
+  option (buf.validate.message).cel = {
+    id: "run_message.truncated_iff_clipped"
+    message: "truncated must be set exactly when a clip is reported"
+    expression: "this.truncated == has(this.text_clip)"
+  };
   string turn_id = 1 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).string.min_len = 1
@@ -58,8 +63,9 @@ message RunMessage {
     }
   ];
   string text = 3 [features.field_presence = LEGACY_REQUIRED];
-  // The text was shortened for transport. The full content is not recoverable
-  // from this response.
+  // The text was shortened for transport. `text_clip` says where and by how
+  // much.
+  // The full content is not recoverable from this response.
   bool truncated = 4 [features.field_presence = LEGACY_REQUIRED];
   // How the assistant generation ended, so interrupted or in-flight work never
   // reads as finished output. Unset for user messages.
@@ -67,6 +73,8 @@ message RunMessage {
     defined_only: true
     not_in: [0]
   }];
+  // What was cut from the text. Unset when nothing was.
+  FieldClip text_clip = 6;
 }
 
 enum RunMessageRole {
@@ -77,6 +85,11 @@ enum RunMessageRole {
 
 // RunToolCall is one tool call and where it stopped.
 message RunToolCall {
+  option (buf.validate.message).cel = {
+    id: "run_tool_call.truncated_iff_clipped"
+    message: "truncated must be set exactly when a clip is reported"
+    expression: "this.truncated == (has(this.input_clip) || has(this.result_clip))"
+  };
   string turn_id = 1 [
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).string.min_len = 1
@@ -94,12 +107,33 @@ message RunToolCall {
   string input_json = 5 [features.field_presence = LEGACY_REQUIRED];
   // Unset while the call has not produced a result.
   string result_text = 6;
-  // Input or result was shortened for transport. The full content is not
-  // recoverable from this response.
+  // Input or result was shortened for transport. `input_clip` and
+  // `result_clip` say which, where, and by how much. The full content is not recoverable from this response.
   bool truncated = 7 [features.field_presence = LEGACY_REQUIRED];
   // True when the call started and no terminal outcome was ever recorded, as on
   // ToolCallItem.
   bool unreconciled = 8 [features.field_presence = LEGACY_REQUIRED];
+  // What was cut from input_json. Unset when nothing was.
+  FieldClip input_clip = 9;
+  // What was cut from result_text. Unset when nothing was.
+  FieldClip result_clip = 10;
+}
+
+// FieldClip is the one span cut from a field. The server keeps the head and
+// the tail and cuts the middle, as TRUNCATION_SHAPE_MIDDLE_DROPPED does for
+// command output, never the end, because a run's closing summary,
+// such as a test result line, usually sits at the end of its output. The
+// rendered field carries an in-band marker where the span was cut. Offsets and
+// lengths count Unicode scalar values of the full field.
+message FieldClip {
+  // Where the cut span starts in the full field, which is also how much of
+  // the head was kept.
+  uint64 clipped_start = 1 [features.field_presence = LEGACY_REQUIRED];
+  // How long the cut span is.
+  uint64 clipped_length = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
 }
 
 // RunArtifact names an artifact produced during the run. Its content is not

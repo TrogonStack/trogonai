@@ -1,0 +1,115 @@
+[
+  [
+    {
+      "type": "pull_request_observed",
+      "data": {
+        "repository_id": 42,
+        "number": 7,
+        "state": "open",
+        "draft": false,
+        "merged": false,
+        "base_branch": "main",
+        "head_sha": "head-1",
+        "merge_commit_sha": null,
+        "updated_at": "2026-12-02T09:00:00Z",
+        "last_trigger": "ready_for_review",
+        "last_fingerprint": "f1a8641267427c8155c279c85747688436563532820850ab8353a086f5288ebb",
+        "order": {
+          "updated_at_ms": 1796202000000,
+          "rank": 70,
+          "delivery_id": "delivery-1"
+        }
+      }
+    },
+    {
+      "type": "transition_planned",
+      "data": {
+        "id": "ca6ab001cb171d09d6a8e1a4888cfe132a0a0e6af8ab526f8f8a457535a460cd",
+        "issue_id": "issue-1",
+        "link_key": "42:7:issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_id": "github-default",
+        "rule_version": 1,
+        "trigger": "ready_for_review",
+        "expected_issue_revision": 3,
+        "previous_status": "in_progress",
+        "previous_step_id": "wfs_in-progress",
+        "target": {
+          "base_status": "in_review",
+          "step_id": "wfs_review"
+        },
+        "state": "pending",
+        "blocked_reason": null,
+        "resulting_issue_revision": null,
+        "actor": "workload:connector",
+        "delivery_id": "delivery-1",
+        "observed_at_ms": 1796202000000,
+        "created_at_ms": 10,
+        "settled_at_ms": null
+      }
+    }
+  ],
+  [
+    {
+      "type": "transition_blocked",
+      "data": {
+        "operation_id": "ca6ab001cb171d09d6a8e1a4888cfe132a0a0e6af8ab526f8f8a457535a460cd",
+        "reason": "permission_changed",
+        "blocked_at_ms": 11
+      }
+    },
+    {
+      "type": "audit_recorded",
+      "data": {
+        "sequence": 6,
+        "issue_id": "issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_version": 1,
+        "trigger": "ready_for_review",
+        "outcome": "skipped",
+        "reason": "permission_changed",
+        "previous_status": "in_progress",
+        "resulting_status": null,
+        "step_id": "wfs_review",
+        "previous_step_id": "wfs_in-progress",
+        "actor": "workload:connector",
+        "delivery_id": "delivery-1",
+        "observed_at_ms": 1796202000000,
+        "recorded_at_ms": 11,
+        "dedupe_key": "operation-blocked:ca6ab001cb171d09d6a8e1a4888cfe132a0a0e6af8ab526f8f8a457535a460cd:permission_changed"
+      }
+    }
+  ],
+  [
+    {
+      "type": "transition_planned",
+      "data": {
+        "id": "a337a20b6c088cfab89abf4992afcb4a6fa63150ae0f10ee100f851f7cd0282b",
+        "issue_id": "issue-1",
+        "link_key": "42:7:issue-1",
+        "repository_id": 42,
+        "pull_number": 7,
+        "rule_id": "github-default",
+        "rule_version": 1,
+        "trigger": "reevaluation",
+        "expected_issue_revision": 3,
+        "previous_status": "in_progress",
+        "previous_step_id": "wfs_in-progress",
+        "target": {
+          "base_status": "in_review",
+          "step_id": "wfs_review"
+        },
+        "state": "pending",
+        "blocked_reason": null,
+        "resulting_issue_revision": null,
+        "actor": "workload:connector",
+        "delivery_id": "delivery-1",
+        "observed_at_ms": 1796202000000,
+        "created_at_ms": 10,
+        "settled_at_ms": null
+      }
+    }
+  ]
+]

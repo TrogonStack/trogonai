@@ -80,9 +80,13 @@ mod staleness_budget;
 mod stream_revision;
 mod subject;
 mod view;
+mod workload_role;
 
 #[cfg(feature = "proto")]
 mod proto;
+
+#[cfg(feature = "egress-history")]
+pub mod egress_history;
 
 #[cfg(feature = "decider")]
 mod action_mapper;
@@ -129,6 +133,7 @@ pub use staleness_budget::{StalenessBudget, StalenessBudgetError};
 pub use stream_revision::StreamRevision;
 pub use subject::Subject;
 pub use view::PolicyView;
+pub use workload_role::WorkloadRole;
 
 #[cfg(feature = "proto")]
 pub use proto::ProtoConversionError;

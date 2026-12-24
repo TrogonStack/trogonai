@@ -1,9 +1,6 @@
-import { Link } from '@tanstack/react-router';
-import { PlusIcon } from 'lucide-react';
-
 import { FaultAlert } from '@/components/fault-alert';
 import { PageHeader } from '@/components/page-header';
-import { buttonVariants } from '@/components/ui/button';
+import { AddProviderMenu } from '@/features/provider-connections/components/add-provider-menu';
 import { ConnectionStats, ConnectionStatsSkeleton } from '@/features/provider-connections/components/connection-stats';
 import {
   ConnectionsTable,
@@ -19,13 +16,8 @@ export function ProvidersScreen() {
       <PageHeader
         eyebrow="Model access"
         title="Provider connections"
-        description="Registered model provider connections, their credential bindings and routing state."
-        actions={
-          <Link to="/providers/new" className={buttonVariants({ size: 'lg' })}>
-            <PlusIcon data-icon="inline-start" />
-            New connection
-          </Link>
-        }
+        description="Connect model providers, review their models and manage how requests are routed."
+        actions={<AddProviderMenu />}
       />
       {query.isError ? <FaultAlert error={query.error} title="Could not load connections" /> : null}
       {query.isPending ? (
@@ -35,7 +27,7 @@ export function ProvidersScreen() {
         </>
       ) : query.data ? (
         <>
-          <ConnectionStats connections={query.data} />
+          {query.data.length > 0 ? <ConnectionStats connections={query.data} /> : null}
           <ConnectionsTable connections={query.data} />
         </>
       ) : null}

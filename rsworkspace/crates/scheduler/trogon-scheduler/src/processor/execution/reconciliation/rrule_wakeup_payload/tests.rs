@@ -20,6 +20,18 @@ fn encode_decode_round_trips() {
 }
 
 #[test]
+fn a_wakeup_armed_before_ids_were_prefixed_still_decodes() {
+    let decoded = RRuleWakeupPayload::decode(
+        br#"{"schedule_id":"0198fa2f6d0a7b1a8cf9f762e73a1c04","occurrence_at":"2026-06-15T18:00:00Z"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        decoded,
+        RRuleWakeupPayload::new(schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c04"), occurrence_at())
+    );
+}
+
+#[test]
 fn decode_rejects_invalid_json() {
     let err = RRuleWakeupPayload::decode(b"not json").unwrap_err();
     assert!(matches!(err, RRuleWakeupPayloadDecodeError::Json { .. }));

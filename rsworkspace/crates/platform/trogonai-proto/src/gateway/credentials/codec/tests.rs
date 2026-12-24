@@ -1,4 +1,4 @@
-use buffa::{Message as _, MessageField};
+use buffa::MessageField;
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
     SnapshotPayloadEncode,

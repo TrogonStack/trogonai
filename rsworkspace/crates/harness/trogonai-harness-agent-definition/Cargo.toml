@@ -1,0 +1,16 @@
+[package]
+name = "trogonai-harness-agent-definition"
+description = "The agent definition the harness ships: its named parts and their text, with no dependencies."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -12,6 +12,10 @@ pub enum CapabilitySupport {
 }
 
 impl CapabilitySupport {
+    pub const fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Unsupported)
+    }
+
     pub const fn is_supported(self) -> bool {
         matches!(self, Self::Supported)
     }

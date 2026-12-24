@@ -1,3 +1,4 @@
+export type CheckpointId = string & { readonly __brand: 'CheckpointId' };
 export type LeaseId = string & { readonly __brand: 'LeaseId' };
 export type TenantId = string & { readonly __brand: 'TenantId' };
 export type Digest = string & { readonly __brand: 'Digest' };

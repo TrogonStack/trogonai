@@ -41,7 +41,7 @@ fn enabled_redaction_with_a_bundle_dir_boots_a_real_gate() {
     env.set(ENV_POLICY_BUNDLE_DIR, root.path().to_string_lossy());
     let stack = boot_stack(&env);
     let payload = serde_json::json!({"private": "unchanged"});
-    let mut context = Tier3EvaluationContext::new("message/send", None, payload.clone(), BTreeMap::new());
+    let mut context = Tier3EvaluationContext::new("SendMessage", None, payload.clone(), BTreeMap::new());
     assert_eq!(
         stack.tier3_gate.redact(&mut context),
         Tier3RedactionDecision::Allow { rewrites: Vec::new() }
@@ -94,7 +94,12 @@ fn configured_cel_rules_control_ingress_and_broken_reloads_deny() {
     assert_eq!(evaluate(), Tier2Decision::Allow);
     std::fs::write(&rule, "false").unwrap();
     let deny_mtime = original_mtime + std::time::Duration::from_secs(5);
-    filetime::set_file_mtime(&rule, filetime::FileTime::from_system_time(deny_mtime)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&rule)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(deny_mtime))
+        .unwrap();
     assert_eq!(
         evaluate(),
         Tier2Decision::Deny {
@@ -103,7 +108,12 @@ fn configured_cel_rules_control_ingress_and_broken_reloads_deny() {
     );
     std::fs::write(&rule, "(broken").unwrap();
     let broken_mtime = original_mtime + std::time::Duration::from_secs(10);
-    filetime::set_file_mtime(&rule, filetime::FileTime::from_system_time(broken_mtime)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&rule)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(broken_mtime))
+        .unwrap();
     assert_eq!(
         evaluate(),
         Tier2Decision::Deny {
@@ -169,7 +179,7 @@ fn configured_skills_load_usable_bundles() {
     let stack = boot_stack(&env);
     assert_eq!(stack.tier3_manifests.keys().collect::<Vec<_>>(), vec![&skill]);
     let payload = serde_json::json!({"message": "preserved by the guest"});
-    let mut context = Tier3EvaluationContext::new("message/send", None, payload.clone(), stack.tier3_manifests);
+    let mut context = Tier3EvaluationContext::new("SendMessage", None, payload.clone(), stack.tier3_manifests);
     assert_eq!(
         stack.tier3_gate.redact(&mut context),
         Tier3RedactionDecision::Allow { rewrites: Vec::new() }

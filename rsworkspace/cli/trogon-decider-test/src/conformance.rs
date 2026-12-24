@@ -11,11 +11,44 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use anyhow::{Result, bail};
-use trogon_decider_sim::{ExpectedOutcome, ScenarioIr, SimHost};
+use trogon_decider_sim::{
+    ExpectedOutcome, ScenarioIr, ScenarioStep, SimHost, StepOutcome, StreamIdOutcome, WireEnvelope,
+};
 
 use crate::codec;
 use crate::codec::{any_type_url, normalize_type_url};
 use crate::{Suite, Then};
+
+/// Capture a single initial-state decision for comparison with a live application's first event.
+/// Check the resolved stream and event type independently of the event payload.
+pub fn initial_event(
+    wasm_bytes: &[u8],
+    command_type: &str,
+    command: &[u8],
+    stream_id: &str,
+    event_type: &str,
+) -> Result<Vec<u8>> {
+    let mut instance = SimHost::load(wasm_bytes)?.instantiate(())?;
+    let mut scenario = ScenarioIr::new("initial decision");
+    scenario.steps.push(ScenarioStep {
+        when: WireEnvelope::new(command_type, command),
+        expect: ExpectedOutcome::Accepted,
+    });
+    let observed = scenario.run_wasm(&mut instance)?;
+    if observed.stream_id != Some(StreamIdOutcome::Resolved(stream_id.to_owned())) {
+        bail!("command resolves to a different stream");
+    }
+    let [StepOutcome::Events(events)] = observed.steps.as_slice() else {
+        bail!("component did not accept the command");
+    };
+    let [event] = events.as_slice() else {
+        bail!("expected exactly one event");
+    };
+    if event.type_url != event_type {
+        bail!("unexpected event type");
+    }
+    Ok(event.payload.clone())
+}
 
 /// How a run reports each scenario.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -25,6 +58,8 @@ pub enum OutputFormat {
     Human,
     /// Test Anything Protocol, for a CI collector.
     Tap,
+    /// Reserve stdout for a caller’s structured result. Failures still go to stderr.
+    Quiet,
 }
 
 impl FromStr for OutputFormat {
@@ -120,7 +155,7 @@ pub fn run_suite(wasm_bytes: &[u8], suite: &Suite, format: OutputFormat, strictn
             Ok(()) => {
                 if matches!(format, OutputFormat::Tap) {
                     println!("ok {} - {}", suite.suite, scenario.name);
-                } else {
+                } else if matches!(format, OutputFormat::Human) {
                     println!("PASS {}", scenario.name);
                 }
             }

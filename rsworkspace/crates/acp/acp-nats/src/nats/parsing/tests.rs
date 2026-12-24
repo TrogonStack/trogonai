@@ -50,6 +50,14 @@ fn parse_agent_session_list() {
 }
 
 #[test]
+fn parse_agent_session_options() {
+    assert_eq!(
+        parse_agent_subject("acp.v1.global.agent.session.options").unwrap(),
+        ParsedAgentSubject::Global(GlobalAgentMethod::SessionOptions)
+    );
+}
+
+#[test]
 fn parse_agent_providers_list() {
     assert_eq!(
         parse_agent_subject("acp.v1.global.agent.providers.list").unwrap(),
@@ -87,6 +95,20 @@ fn parse_agent_ext_dotted() {
         parse_agent_subject("acp.v1.global.agent.ext.vendor.op").unwrap(),
         ParsedAgentSubject::Global(GlobalAgentMethod::Ext(ExtMethodName::new("vendor.op").unwrap()))
     );
+}
+
+#[test]
+fn agent_ext_keeps_the_sdk_name_with_slash_and_underscore() {
+    let subject = "acp.v1.global.agent.ext._vendor/method";
+    let Some(ParsedAgentSubject::Global(method)) = parse_agent_subject(subject) else {
+        panic!("{subject} must parse as a global agent ext method");
+    };
+    assert_eq!(
+        method,
+        GlobalAgentMethod::Ext(ExtMethodName::new("_vendor/method").unwrap())
+    );
+    assert_eq!(method.wire_method(), "ext._vendor/method");
+    assert_eq!(method.protocol_method(), "_vendor/method");
 }
 
 // Session-scoped agent methods
@@ -295,7 +317,10 @@ fn parse_client_ext_prompt_response_is_a_generic_extension() {
     // than a decode-and-drop.
     let parsed = parse_client_subject("acp.v1.session.s1.client.ext.session.prompt_response").unwrap();
     assert_eq!(parsed.session_id.as_str(), "s1");
-    assert_eq!(parsed.method, ClientMethod::Ext("session.prompt_response".to_string()));
+    assert_eq!(
+        parsed.method,
+        ClientMethod::Ext(ExtMethodName::new("session.prompt_response").unwrap())
+    );
 }
 
 #[test]
@@ -365,7 +390,17 @@ fn parse_agent_prefix_containing_session_falls_through_to_global() {
 fn parse_client_ext_method() {
     let parsed = parse_client_subject("acp.v1.session.s1.client.ext.my_tool").unwrap();
     assert_eq!(parsed.session_id.as_str(), "s1");
-    assert_eq!(parsed.method, ClientMethod::Ext("my_tool".to_string()));
+    assert_eq!(parsed.method, ClientMethod::Ext(ExtMethodName::new("my_tool").unwrap()));
+}
+
+#[test]
+fn client_ext_keeps_the_sdk_name_with_slash_and_underscore() {
+    let parsed = parse_client_subject("acp.v1.session.s1.client.ext._vendor/method").unwrap();
+    assert_eq!(
+        parsed.method,
+        ClientMethod::Ext(ExtMethodName::new("_vendor/method").unwrap())
+    );
+    assert_eq!(parsed.method.protocol_method(), "_vendor/method");
 }
 
 #[test]
@@ -376,6 +411,7 @@ fn global_agent_methods_round_trip_through_subject_terminal() {
         GlobalAgentMethod::Logout,
         GlobalAgentMethod::SessionNew,
         GlobalAgentMethod::SessionList,
+        GlobalAgentMethod::SessionOptions,
         GlobalAgentMethod::ProvidersList,
         GlobalAgentMethod::ProvidersSet,
         GlobalAgentMethod::ProvidersDisable,
@@ -391,6 +427,7 @@ fn global_agent_methods_round_trip_through_subject_terminal() {
 fn global_agent_protocol_methods_match_acp_vocabulary() {
     assert_eq!(GlobalAgentMethod::SessionNew.protocol_method(), "session/new");
     assert_eq!(GlobalAgentMethod::SessionList.protocol_method(), "session/list");
+    assert_eq!(GlobalAgentMethod::SessionOptions.protocol_method(), "session/options");
     assert_eq!(GlobalAgentMethod::ProvidersList.protocol_method(), "providers/list");
     assert_eq!(GlobalAgentMethod::ProvidersSet.protocol_method(), "providers/set");
     assert_eq!(
@@ -401,7 +438,7 @@ fn global_agent_protocol_methods_match_acp_vocabulary() {
     assert_eq!(GlobalAgentMethod::Authenticate.protocol_method(), "authenticate");
     assert_eq!(GlobalAgentMethod::Logout.protocol_method(), "logout");
     let ext = GlobalAgentMethod::Ext(crate::ext_method_name::ExtMethodName::new("custom").unwrap());
-    assert_eq!(ext.wire_method(), "ext.custom");
+    assert_eq!(ext.wire_method(), "ext._custom");
     assert_eq!(ext.protocol_method(), "_custom");
 }
 
@@ -456,7 +493,7 @@ fn client_methods_round_trip_through_subject_suffix() {
 
 #[test]
 fn client_ext_method_maps_protocol_to_subject_terminal() {
-    let method = ClientMethod::Ext("custom".to_string());
+    let method = ClientMethod::Ext(ExtMethodName::new("custom").unwrap());
     assert_eq!(method.protocol_method(), "_custom");
     assert_eq!(ClientMethod::from_subject_suffix("ext.custom"), Some(method));
 }
@@ -464,4 +501,14 @@ fn client_ext_method_maps_protocol_to_subject_terminal() {
 #[test]
 fn parse_client_subject_rejects_agent_subjects() {
     assert!(parse_client_subject("acp.v1.session.s1.agent.prompt").is_none());
+}
+
+#[test]
+fn client_notifications_are_the_methods_that_expect_no_answer() {
+    assert!(ClientMethod::SessionUpdate.is_notification(false));
+    assert!(ClientMethod::ElicitationComplete.is_notification(false));
+    assert!(ClientMethod::Ext(ExtMethodName::new("my_tool").unwrap()).is_notification(false));
+    assert!(!ClientMethod::Ext(ExtMethodName::new("my_tool").unwrap()).is_notification(true));
+    assert!(!ClientMethod::SessionRequestPermission.is_notification(false));
+    assert!(!ClientMethod::FsReadTextFile.is_notification(true));
 }

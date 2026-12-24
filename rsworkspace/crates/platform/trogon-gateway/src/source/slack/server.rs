@@ -604,9 +604,9 @@ impl<P: JetStreamPublisher, S: ObjectStorePut, R: RequestClient> SlackBridge<P, 
         budget: Duration,
     ) -> Acknowledgement {
         request_headers.apply(&mut headers);
-        let request = self
-            .requester
-            .request_with_headers(respond_subject.as_str().to_owned(), headers, body);
+        let request =
+            self.requester
+                .request_with_headers_and_timeout(respond_subject.as_str().to_owned(), headers, body, budget);
         match tokio::time::timeout(budget, request).await {
             Ok(Ok(message)) => match ConsumerReply::from_message(&message) {
                 Some(reply) => Acknowledgement::Reply(reply),

@@ -33,3 +33,22 @@ path "secret/data/trogonai/+/credentials/*" {
 path "secret/subkeys/trogonai/+/credentials/*" {
   capabilities = ["deny"]
 }
+
+# OAuth token sets follow the same rule. The staging subtree
+# (`token-sets/staged/<attempt_id>`) is under the same glob.
+
+path "secret/metadata/trogonai/+/token-sets/*" {
+  capabilities = ["read", "list"]
+}
+
+path "secret/metadata/trogonai/+/token-sets/" {
+  capabilities = ["list"]
+}
+
+path "secret/data/trogonai/+/token-sets/*" {
+  capabilities = ["deny"]
+}
+
+path "secret/subkeys/trogonai/+/token-sets/*" {
+  capabilities = ["deny"]
+}

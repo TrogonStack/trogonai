@@ -1,0 +1,54 @@
+{
+  "suspend_resume_plateau": {
+    "process": {
+      "pending_tasks": 1,
+      "active_timers": 0,
+      "heartbeat_loops": 0
+    },
+    "network": {
+      "subscriptions": 1,
+      "live_subscriptions": 1,
+      "listener_addresses": 0,
+      "callbacks": 0,
+      "connection_listeners": 1,
+      "queued_messages": 0
+    },
+    "worker": {
+      "active_tasks": 0,
+      "queued_tasks": 0,
+      "held_deliveries": 0,
+      "unsubscribe_tasks": 0,
+      "failed_attempts": 0,
+      "suspensions": 0,
+      "running_handlers": 0,
+      "subscription_live": 1,
+      "drain_finalizer_pending": 0,
+      "event_thread_alive": 0
+    }
+  },
+  "empty_network": {
+    "subscriptions": 0,
+    "live_subscriptions": 0,
+    "listener_addresses": 0,
+    "callbacks": 0,
+    "connection_listeners": 0,
+    "queued_messages": 0
+  },
+  "empty_process": {
+    "pending_tasks": 0,
+    "active_timers": 0,
+    "heartbeat_loops": 0
+  },
+  "empty_worker": {
+    "active_tasks": 0,
+    "queued_tasks": 0,
+    "held_deliveries": 0,
+    "unsubscribe_tasks": 0,
+    "failed_attempts": 0,
+    "suspensions": 0,
+    "running_handlers": 0,
+    "subscription_live": 0,
+    "drain_finalizer_pending": 0,
+    "event_thread_alive": 0
+  }
+}

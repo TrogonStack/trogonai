@@ -1,0 +1,188 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+# The one list of the file-tool component names, `include!`d by this crate's
+# library, by the build scripts of this crate, trogonai-harness-agent and
+# trogonai-harness-tui-app, and by the unit tests of trogonai-harness-sdk-native,
+# trogonai-harness-tool-roles and trogonai-harness-wasmtime-host that check their
+# own lists against it.
+exports_files(
+    ["tool_components/constants.rs"],
+    visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-agent:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-sdk-native:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-tool-roles:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:__pkg__",
+    ],
+)
+
+# The interactive binary in trogonai-harness-tui-app compiles these binary
+# modules into itself by path.
+filegroup(
+    name = "binary_sources",
+    srcs = [
+        "src/binary.rs",
+        "src/launcher.rs",
+        "src/launcher/tests.rs",
+        "src/terminal_modes.rs",
+        "src/terminal_modes/tests.rs",
+    ],
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
+)
+
+# The terminal tests in trogonai-harness-tui-app include these helpers by path.
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**/*.rs"]),
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
+)
+
+# The MCP servers the tests start, shared with trogonai-harness-tui-app.
+filegroup(
+    name = "test_fixtures",
+    srcs = glob(["tests/fixtures/**"]),
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
+)
+
+# An optimized build is the release build, and it carries the tool components
+# and their precompiled code the way a release does; every other build leaves
+# them out, as `cargo build` does before `mise run harness:components` has run.
+config_setting(
+    name = "release_build",
+    values = {"compilation_mode": "opt"},
+)
+
+_RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
+
+_RELEASE_PRECOMPILED = "//rsworkspace/crates/harness:release_precompiled_tool_components"
+
+# The list of component names `src/constants.rs` includes.
+_TOOL_COMPONENT_NAMES = ":tool_components/constants.rs"
+
+cargo_build_script(
+    name = "trogonai-harness-cli_bs",
+    srcs = [
+        "build.rs",
+        "src/constants.rs",
+        _TOOL_COMPONENT_NAMES,
+    ],
+    build_script_env = select({
+        ":release_build": {
+            "TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_PRECOMPILED),
+            "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS),
+        },
+        "//conditions:default": {},
+    }) | {
+        "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath {})".format(_RELEASE_COMPONENTS),
+        "TROGONAI_REQUIRE_TOOL_COMPONENTS": "1",
+        "TROGONAI_EXACT_TOOL_COMPONENTS": "1",
+    },
+    crate_root = "build.rs",
+    data = [_RELEASE_COMPONENTS] + select({
+        ":release_build": [_RELEASE_PRECOMPILED],
+        "//conditions:default": [],
+    }),
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-cli_bs",
+    compile_data = [_TOOL_COMPONENT_NAMES] + select({
+        ":release_build": [
+            _RELEASE_COMPONENTS,
+            _RELEASE_PRECOMPILED,
+        ],
+        "//conditions:default": [],
+    }),
+    data = ["tests/fixtures/**"],
+    # The tests drive the whole agent on one thread, deeper than the default
+    # stack allows; `cargo test` runs them with the same stack size.
+    env = {"RUST_MIN_STACK": "67108864"},
+    integration_tests = {
+        # The tests tagged `manual` below do not run, or do not check anything, in
+        # the default Bazel build that `bazel test //...` uses.
+        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
+        # cargo after building the components they need.
+        #
+        # These use the agent's file tools, which only a `-c opt` build carries
+        # (see `release_build` above). To run one under Bazel, pass `-c opt`.
+        "anthropic_messages_wire": {"tags": ["manual"]},
+        "ask_exit_codes": {"tags": ["manual"]},
+        "ask_loaded_files": {"tags": ["manual"]},
+        "ask_native_images": {"tags": ["manual"]},
+        "native_context_assembly": {
+            # The paired format-resume experiment writes this fixture into its
+            # workspace with `include_bytes!`.
+            "compile_data": ["tests/fixtures/format_receipt.py"],
+            "tags": ["manual"],
+        },
+        "native_mcp_absent": {"tags": ["manual"]},
+        "native_prompt_cache": {"tags": ["manual"]},
+        "native_protocol_wire": {"tags": ["manual"]},
+        "native_request_budget": {"tags": ["manual"]},
+        "openai_responses_wire": {"tags": ["manual"]},
+        "policy_enforcement_entry": {"tags": ["manual"]},
+        "production_auth_entry_point": {"tags": ["manual"]},
+        # This starts NATS in a container through Docker.
+        "acp_nats_journal": {"tags": [
+            "manual",
+            "requires-network",
+        ]},
+        # This runs the completion scripts in real shells, and skips each shell
+        # that the Bazel sandbox does not have.
+        "native_config_surface": {"tags": ["manual"]},
+        # These load components from `target/components`, which the Bazel sandbox
+        # does not have: the tests that need one are ignored, or fail naming it.
+        "native_code_mode": {"tags": ["manual"]},
+        "native_tool_components": {"tags": ["manual"]},
+        # On macOS this starts the agent under a nested sandbox-exec profile,
+        # which the Bazel sandbox there refuses.
+        "shell_approval_state_backend_refusals": {"tags": ["manual"]},
+        # This serves the file tools from the components themselves, so it needs
+        # no embedded copy and runs in any build.
+        "file_search_contract": {
+            "data": [_RELEASE_COMPONENTS],
+            "rustc_env": {"TROGONAI_HARNESS_COMPONENTS_DIR": "{package}/../release_tool_components"},
+        },
+        "configured_provider_routing": {
+            "args": [
+                # These start the agent under a nested sandbox-exec profile, which
+                # the Bazel sandbox on macOS refuses. They pass under `cargo test`.
+                "--skip",
+                "a_native_acp_prompt_completes_without_an_extra_client_frame_or_stdin_eof",
+                "--skip",
+                "a_native_ask_retries_a_cut_connection_without_leaving_a_token_request_open",
+                "--skip",
+                "native_ask_accepts_a_bound_no_auth_configured_route_without_a_bearer",
+                "--skip",
+                "native_ask_uses_the_bound_configured_chat_completions_endpoint_not_gateway",
+                "--skip",
+                "trogonai_usage_shows_what_a_native_ask_on_a_configured_provider_recorded",
+                "--skip",
+                "trogonai_usage_shows_what_an_acp_prompt_on_a_configured_provider_recorded",
+            ],
+        },
+        "herdr_socket_policy": {
+            "args": [
+                # These start the agent under a nested sandbox-exec profile, which
+                # the Bazel sandbox on macOS refuses. They pass under `cargo test`.
+                "--skip",
+                "an_explicit_fixture_grant_never_admits_the_unrelated_existing_unix_socket",
+                "--skip",
+                "an_explicit_owned_fixture_endpoint_is_reachable_under_the_actual_policy",
+                "--skip",
+                "ordinary_command_ignores_a_dedicated_policy_even_when_the_variable_is_present",
+                "--skip",
+                "ordinary_driver_discards_ambient_herdr_and_dedicated_policy_variables",
+            ],
+        },
+    },
+    # The tests start the fixture servers through CARGO_MANIFEST_DIR, relative
+    # to the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    unit_test_data = [
+        "//rsworkspace:wit",
+        "//rsworkspace/crates/harness:components",
+    ],
+)

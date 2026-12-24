@@ -1,0 +1,102 @@
+package trogonstack:trogonai-script@0.3.0;
+
+/// What a program asks its host for while it runs.
+///
+/// The guest holds no authority. The host decides whether each call may run,
+/// runs it under its own policy, and answers.
+interface host {
+  /// Runs one tool call and answers with its result as JSON, or with why it
+  /// did not run. The program sees an error as a thrown exception it can
+  /// catch.
+  ///
+  /// Async so a program can hold several calls open at once: `Promise.all`
+  /// over tool calls asks for all of them before waiting on any. Dropping an
+  /// unfinished call, as a program does when it stops waiting for it, tells
+  /// the host its answer is no longer wanted.
+  call-tool: async func(name: string, arguments-json: string) -> result<string, string>;
+
+  /// Says the program has nothing left to run until a call it already made
+  /// is answered.
+  ///
+  /// Calls start as the guest asks for them, so the host cannot tell on its
+  /// own whether more are coming. This is the guest saying none are, which
+  /// is when the core can stop waiting for requests and wait for answers.
+  blocked: func();
+
+  /// Writes one line the program printed with `console.log`, `console.warn`
+  /// or `console.error`, already formatted.
+  ///
+  /// Sent as it is printed rather than returned with the result, so a host
+  /// still has it when it stops a program for its fuel or its deadline,
+  /// which is when it most often explains what went wrong. The guest stops
+  /// sending after a few KiB and sends one line saying so; the host bounds
+  /// what it keeps on its own as well.
+  write-console: func(line: string);
+
+  /// How much a search says about each tool it finds.
+  enum search-detail {
+    /// `[{"name"}]`
+    name,
+    /// `[{"name", "server", "description"}]`
+    description,
+    /// `[{"name", "server", "description", "inputSchema"}]`
+    schema,
+  }
+
+  /// A search of the tool catalogue.
+  record tool-search {
+    /// The words to match; empty with a server lists that server's tools.
+    query: string,
+    /// Only this server's tools, when set.
+    server: option<string>,
+    /// How many matches to return; zero means the host's default.
+    limit: u32,
+    detail: search-detail,
+  }
+
+  /// The servers the program can reach, as JSON:
+  /// `[{"server", "description", "tools"}]`.
+  ///
+  /// Discovery answers are for the program only. Nothing it looks up is shown
+  /// to the model, so browsing a large catalogue costs the model nothing.
+  list-servers: func() -> result<string, string>;
+
+  /// The tools that answer `search`, best first, as JSON shaped by its
+  /// `detail`.
+  search-tools: func(search: tool-search) -> result<string, string>;
+
+  /// One tool with its input schema, as JSON:
+  /// `{"name", "server", "description", "inputSchema"}`.
+  describe-tool: func(name: string) -> result<string, string>;
+}
+
+/// Running one program.
+interface runner {
+  /// How a program ended without a result.
+  variant run-error {
+    /// It threw, or did not parse; the engine's message.
+    threw(string),
+    /// It tried to hold more than `memory-bytes`.
+    out-of-memory,
+    /// Its result could not be serialized as JSON.
+    invalid-result,
+  }
+
+  /// Runs `code` as the body of an async function, holding at most
+  /// `memory-bytes` of script memory, and returns its result as JSON.
+  ///
+  /// Async because the guest waits on its own open `call-tool`s. A result
+  /// returned while calls are still open abandons them.
+  ///
+  /// `seed` seeds `Math.random`, and the host's clocks give the program the
+  /// time the run started at, so the same seed, clock and answers replay a
+  /// run to the same calls.
+  run: async func(code: string, memory-bytes: u64, seed: u64) -> result<string, run-error>;
+}
+
+/// A JavaScript engine with nothing to reach but its host's tools and their
+/// catalogue.
+world script-sandbox {
+  import host;
+  export runner;
+}

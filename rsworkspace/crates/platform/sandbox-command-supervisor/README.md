@@ -71,8 +71,11 @@ overflow controls. The production supervisor always retains a capacity of 4096,
 including builds with all features enabled.
 
 Kernel tests run in a fresh executable worker so each case owns its process
-family. Full `cargo test` builds that worker automatically. Before a focused
-`cargo test --lib` run, build it explicitly. The harness rejects a worker whose
+family. A full `cargo test` or `cargo nextest run` builds that worker automatically,
+and the harness finds it in Cargo's profile directory under both the `deps/` and
+the build-dir test executable layouts, so `SUPERVISOR_KERNEL_WORKER` is only needed
+for other layouts such as Bazel. Before a focused `cargo test --lib` run, build it
+explicitly. The harness rejects a worker whose
 embedded source fingerprint differs from the test binary and prints the rebuild
 command. The fingerprint checks source freshness rather than authenticity:
 

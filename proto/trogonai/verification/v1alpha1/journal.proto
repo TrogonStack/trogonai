@@ -1,0 +1,153 @@
+syntax = "proto3";
+
+package trogonai.verification.v1alpha1;
+
+import "trogonai/verification/v1alpha1/common.proto";
+import "trogonai/verification/v1alpha1/lifecycle.proto";
+import "trogonai/verification/v1alpha1/proof.proto";
+
+message Command {
+  string project = 1;
+  string id = 2;
+  string kind = 3;
+  string key = 4;
+  uint64 expected_version = 5;
+  string correlation = 6;
+  string cause = 7;
+  repeated ObjectPin pins = 8;
+  oneof action {
+    RegisterProject register_project = 10;
+    ReplacePolicy replace_policy = 11;
+    WithdrawEvidence withdraw_evidence = 12;
+    ProofCommand proof = 13;
+    LifecycleCommand lifecycle = 14;
+    BeginDelivery begin_delivery = 15;
+    FlagDeliveryUncertainty flag_delivery_uncertainty = 16;
+    AuthorizeRedelivery authorize_redelivery = 17;
+    SettleDelivery settle_delivery = 18;
+    RetireObject retire_object = 19;
+    AuthorizeRoute authorize_route = 20;
+  }
+}
+
+// A publisher signs one destination and one qualified release at a specific journal head.
+message AuthorizeRoute {
+  string target = 1;
+  uint64 release_position = 2;
+  string release_digest = 3;
+  uint64 generation = 4;
+  string deployment = 5;
+  string artifact = 6;
+  string base = 7;
+  string merged = 8;
+  string candidate = 9;
+  string report = 10;
+  uint64 expires_at = 11;
+}
+
+message RegisterProject {
+  string name = 1;
+  string source_scope = 2;
+  string policy = 3;
+}
+
+message ReplacePolicy {
+  string previous = 1;
+  string policy = 2;
+  string reason = 3;
+}
+
+message WithdrawEvidence {
+  string target = 1;
+  string reason = 2;
+}
+
+message ObjectPin {
+  string generation = 1;
+  string digest = 2;
+  uint64 length = 3;
+}
+
+message RetireObject {
+  ObjectPin object = 1;
+  string policy = 2;
+  string eligibility_proof = 3;
+  uint64 staging_expires = 4;
+}
+
+message BeginDelivery {
+  string source = 1;
+  string digest = 2;
+  string worker = 3;
+  uint64 cutoff = 4;
+}
+
+message FlagDeliveryUncertainty {
+  uint64 attempt = 1;
+  string reason = 2;
+}
+
+message AuthorizeRedelivery {
+  uint64 attempt = 1;
+  string absence_ref = 2;
+  string fence_ref = 3;
+  string worker = 4;
+  uint64 cutoff = 5;
+}
+
+message SettleDelivery {
+  uint64 attempt = 1;
+  string provider_ref = 2;
+  string disposition = 3;
+  string digest = 4;
+}
+
+message Fact {
+  oneof value {
+    RegisterProject project_registered = 1;
+    ReplacePolicy policy_replaced = 2;
+    WithdrawEvidence evidence_withdrawn = 3;
+    ProofEvent proof = 4;
+    LifecycleEvent lifecycle = 5;
+    BeginDelivery delivery_started = 6;
+    FlagDeliveryUncertainty delivery_uncertain = 7;
+    AuthorizeRedelivery redelivery_authorized = 8;
+    SettleDelivery delivery_settled = 9;
+    RetireObject object_retired = 10;
+    AuthorizeRoute route_authorized = 11;
+  }
+}
+
+message Decision {
+  uint32 schema = 1;
+  string project = 2;
+  string id = 3;
+  string kind = 4;
+  string key = 5;
+  string actor = 6;
+  string role = 7;
+  bytes intent = 8;
+  uint64 expected_version = 9;
+  uint64 version = 10;
+  uint64 position = 11;
+  uint64 previous_sequence = 12;
+  bytes previous_digest = 13;
+  uint64 decided_at = 14;
+  string correlation = 15;
+  string cause = 16;
+  repeated Work work = 17;
+  repeated ObjectPin pins = 18;
+  oneof outcome {
+    Fact accepted = 19;
+    string refused = 20;
+  }
+}
+
+message Receipt {
+  string id = 1;
+  string event = 2;
+  string refusal = 3;
+  uint64 version = 4;
+  uint64 position = 5;
+  uint64 sequence = 6;
+}

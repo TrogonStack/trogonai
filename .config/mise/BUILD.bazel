@@ -1,4 +1,17 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
 exports_files([
     "config.toml",
     "mise.lock",
 ])
+
+exports_files(
+    ["lib/proto-typescript.sh"],
+    visibility = ["//tsworkspace/packages/proto:__pkg__"],
+)
+
+copy_to_bin(
+    name = "proto_validation_worker",
+    srcs = ["lib/proto-validation.mjs"],
+    visibility = ["//tsworkspace/packages/proto:__pkg__"],
+)

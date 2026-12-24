@@ -33,6 +33,7 @@ use crate::constants::MISSING_CHECKPOINT_DELIVERY_CEILING;
 use crate::processor::execution::checkpoints::ProcessingFailureRecord;
 use crate::processor::execution::reconciliation::{DecodedScheduleEvent, lane_route_from_stream_event};
 
+use super::dispatcher_stopped_error::DispatcherStoppedError;
 use super::processor::{AckAction, PoisonReasonError, Processed, ProcessedOutcome, RetryableError, ScheduleProcessor};
 
 /// A delivered NATS message the dispatcher settles after a durable outcome.
@@ -97,8 +98,11 @@ pub struct DispatcherHandle<M> {
 
 impl<M> DispatcherHandle<M> {
     /// Submits a delivered record. Back-pressures when the channel is full.
-    pub async fn submit(&self, event: StreamEvent, message: M) -> Result<(), ()> {
-        self.submit.send((event, message)).await.map_err(|_| ())
+    pub async fn submit(&self, event: StreamEvent, message: M) -> Result<(), DispatcherStoppedError> {
+        self.submit
+            .send((event, message))
+            .await
+            .map_err(|_| DispatcherStoppedError)
     }
 
     /// Number of lanes currently processing a record.
@@ -116,7 +120,33 @@ pub fn spawn_dispatcher<P, U, S, E, M>(
 ) -> (DispatcherHandle<M>, JoinHandle<()>, mpsc::Receiver<DispatchReport>)
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
+    S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
+    E: trogon_decider_runtime::StreamRead<ScheduleId>
+        + trogon_decider_runtime::StreamAppend<ScheduleId>
+        + ::core::marker::Send
+        + ::core::marker::Sync
+        + 'static,
+    <E as trogon_decider_runtime::StreamRead<ScheduleId>>::Error: ::std::error::Error + Send + Sync + 'static,
+    <E as trogon_decider_runtime::StreamAppend<ScheduleId>>::Error: ::std::error::Error + Send + Sync + 'static,
+    M: DeliveredMessage + Sync,
+{
+    let (handle, task, reports) = dispatcher(processor, clock, config);
+    (handle, tokio::spawn(task), reports)
+}
+
+pub(in crate::processor::execution) fn dispatcher<P, U, S, E, M>(
+    processor: Arc<ScheduleProcessor<P, U, S, E>>,
+    clock: Clock,
+    config: DispatcherConfig,
+) -> (
+    DispatcherHandle<M>,
+    impl Future<Output = ()> + Send,
+    mpsc::Receiver<DispatchReport>,
+)
+where
+    P: JetStreamPublisher,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -141,9 +171,9 @@ where
         active_lanes: active_lanes.clone(),
     };
 
-    let join = tokio::spawn(run(processor, clock, config, submit_rx, reports_tx, active_lanes));
+    let task = run(processor, clock, config, submit_rx, reports_tx, active_lanes);
 
-    (handle, join, reports_rx)
+    (handle, task, reports_rx)
 }
 
 async fn run<P, U, S, E, M>(
@@ -155,7 +185,7 @@ async fn run<P, U, S, E, M>(
     active_lanes: Arc<AtomicUsize>,
 ) where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -257,7 +287,7 @@ async fn process_one<P, U, S, E, M>(
 ) -> DispatchReport
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>
@@ -340,7 +370,7 @@ async fn poison_record<P, U, S, E, M>(
 ) -> DispatchReport
 where
     P: JetStreamPublisher,
-    U: JetStreamSubjectPurger,
+    U: JetStreamSubjectPurger + super::super::execution_schedules::LatestPayload,
     S: JetStreamKvEntry + JetStreamKvGet + JetStreamKvCreate + JetStreamKeyValueUpdate + JetStreamKvKeys,
     E: trogon_decider_runtime::StreamRead<ScheduleId>
         + trogon_decider_runtime::StreamAppend<ScheduleId>

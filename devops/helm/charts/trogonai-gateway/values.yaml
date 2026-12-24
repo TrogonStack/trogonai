@@ -1,0 +1,30 @@
+fullnameOverride: ""
+replicaCount: 1
+
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogonai-gateway
+  tag: ""
+  digest: ""
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+config:
+  existingConfigMap: ""
+  key: gateway.toml
+envFrom: []
+env: []
+
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/trogonai-gateway/nats
+
+containerPort: 8080
+service:
+  port: 8080
+serviceAccount:
+  name: ""
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

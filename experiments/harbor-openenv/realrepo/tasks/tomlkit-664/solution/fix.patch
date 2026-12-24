@@ -1,0 +1,26 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index a41b28d4e0790503bb1b4339182015fcd4d8e6ff..c24bf2baca2e7df827be195179851354054fd094 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -22,6 +22,7 @@
+ 
+ ### Fixed
+ 
++- Fix invalid output after deleting the last key under a dotted key inside an inline table; the emptied table now renders as `b = {}`. ([#664](https://github.com/python-poetry/tomlkit/pull/664))
+ - Fix valid TOML being rejected when an out-of-order table reopens an implicit super-table with a dotted key: `[a.b.c]` then `[a]` with `b.z = 1` extends the implicit `a.b` super-table rather than redefining it (stdlib `tomllib` accepts it), so it now parses and round-trips instead of raising `Redefinition of an existing table`. The concrete-table case (`[a.b]` then `[a]` `b.z = 1`) stays rejected. ([#565](https://github.com/python-poetry/tomlkit/pull/565))
+ - Fix uppercase `E` exponent after a leading-zero mantissa (e.g. `0E2`) being rejected as an invalid number while `0e2` parsed fine. ([#586](https://github.com/python-poetry/tomlkit/pull/586))
+ - Fix non-lowercase special floats (e.g. `Inf`, `NaN`, `-INF`) being accepted; TOML only allows lowercase `inf` and `nan`, so they now raise `ParseError`. ([#628](https://github.com/python-poetry/tomlkit/pull/628))
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index c505efcf998ba4154d4f45b40b126e46e44e1971..4c28af95fb6ec21e3af8fe33067aa9a8290967bc 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -2234,6 +2234,9 @@ class InlineTable(AbstractTable):
+                     f"{prefix}{v.trivia.indent}{k.as_string()}{k.sep}{v.as_string()}"
+                     f"{v.trivia.comment_ws}{v.trivia.comment}{trail}"
+                 )
++        if not parts:
++            # every key under the prefix was removed, keep it as an empty table
++            return [f"{key.as_string()} = {{}}"]
+         return parts
+ 
+     def __setitem__(self, key: Key | str, value: Any) -> None:

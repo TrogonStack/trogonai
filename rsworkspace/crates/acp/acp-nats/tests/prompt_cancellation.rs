@@ -90,6 +90,16 @@ impl RequestClient for ControlledNats {
             self.client.request_with_headers(subject, headers, payload).await
         }
     }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 impl PublishClient for ControlledNats {
@@ -385,16 +395,19 @@ async fn cancellation_waits_for_permission_settlement_and_the_runners_final_upda
     assert!(futures::poll!(permission.as_mut()).is_pending());
     fixture.settle_permission()?;
     assert!(matches!(permission.await?.outcome, RequestPermissionOutcome::Cancelled));
+    fixture
+        .nats
+        .client
+        .set_response(UPDATE, r#"{"stream":"CANCEL_CONTRACT_CLIENT_OPS","seq":1}"#.into());
     client
         .session_notification(SessionNotification::new(
             SESSION,
             SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from("Final update."))),
         ))
         .await?;
-    let subjects = fixture.nats.client.published_messages();
-    assert_eq!(subjects.last().ok_or("final update was not published")?, UPDATE);
-    let payloads = fixture.nats.client.published_payloads();
-    let body: serde_json::Value = serde_json::from_slice(payloads.last().ok_or("final update has no payload")?)?;
+    // The final update was stored: answered by the stream on its own subject.
+    let payloads = fixture.nats.client.requested_payloads();
+    let body: serde_json::Value = serde_json::from_slice(payloads.last().ok_or("final update was not stored")?)?;
     assert_eq!(body["method"], "session/update");
     assert_eq!(body["params"]["sessionId"], SESSION);
     assert_eq!(body["params"]["update"]["content"]["text"], "Final update.");

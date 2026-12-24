@@ -1,0 +1,456 @@
+[
+  {
+    "name": "managed-oauth2-draft-connection-absent",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "managed-oauth2-pinned-connection-bearer",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection-example"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release-example"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector-example"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project-example"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "managed-oauth2-pinned-connection-header",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "apiKeyHeader": {
+            "name": "Authorization",
+            "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER",
+            "prefix": "Bearer"
+          }
+        },
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection-example"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release-example"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector-example"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project-example"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "managed-oauth2-empty-presentation",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": false,
+    "message": {
+      "managedOauth2": {
+        "presentation": {}
+      }
+    },
+    "expectedViolations": [
+      {
+        "ruleId": "required",
+        "fieldPath": [
+          {
+            "fieldName": "managed_oauth2"
+          },
+          {
+            "fieldName": "presentation"
+          },
+          {
+            "fieldName": "presentation"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "managed-oauth2-connection-id-empty",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": false,
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "connectionRef": {
+          "connectionId": {
+            "value": ""
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release-example"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector-example"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project-example"
+            }
+          }
+        }
+      }
+    },
+    "expectedViolations": [
+      {
+        "ruleId": "string.min_len",
+        "fieldPath": [
+          {
+            "fieldName": "managed_oauth2"
+          },
+          {
+            "fieldName": "connection_ref"
+          },
+          {
+            "fieldName": "connection_id"
+          },
+          {
+            "fieldName": "value"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "managed-oauth2-configuration-digest-invalid",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": false,
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection-example"
+          },
+          "configurationDigest": {
+            "algorithm": "unsupported",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release-example"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector-example"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project-example"
+            }
+          }
+        }
+      }
+    },
+    "expectedViolations": [
+      {
+        "ruleId": "string.const",
+        "fieldPath": [
+          {
+            "fieldName": "managed_oauth2"
+          },
+          {
+            "fieldName": "connection_ref"
+          },
+          {
+            "fieldName": "configuration_digest"
+          },
+          {
+            "fieldName": "algorithm"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "managed-oauth2-configuration-digest-short",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": false,
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection-example"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AA=="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release-example"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector-example"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project-example"
+            }
+          }
+        }
+      }
+    },
+    "expectedViolations": [
+      {
+        "ruleId": "bytes.len",
+        "fieldPath": [
+          {
+            "fieldName": "managed_oauth2"
+          },
+          {
+            "fieldName": "connection_ref"
+          },
+          {
+            "fieldName": "configuration_digest"
+          },
+          {
+            "fieldName": "value"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "managed-oauth2-capability-advertised",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementSupport",
+    "valid": true,
+    "message": {
+      "specificationVersions": [
+        "1"
+      ],
+      "authenticationMethods": [
+        "PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2"
+      ]
+    }
+  },
+  {
+    "name": "managed-oauth2-draft-features-omitted",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "managedOauth2": {
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "managed-oauth2-draft-features-empty",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "managedOauth2": {
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "requiredFeatures": []
+    }
+  },
+  {
+    "name": "managed-oauth2-declared-feature-present",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "managedOauth2": {
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        },
+        {
+          "value": "provider_management.authentication.managed_oauth2.v1"
+        }
+      ]
+    }
+  },
+  {
+    "name": "managed-oauth2-managed-feature-only",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "managedOauth2": {
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.authentication.managed_oauth2.v1"
+        }
+      ]
+    }
+  },
+  {
+    "name": "managed-oauth2-declared-feature-missing",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": false,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "managedOauth2": {
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    },
+    "expectedViolations": [
+      {
+        "ruleId": "provider_specification.managed_oauth2_feature",
+        "fieldPath": []
+      }
+    ]
+  },
+  {
+    "name": "managed-oauth2-unrelated-feature-insufficient",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": false,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "managedOauth2": {
+          "presentation": {
+            "bearerToken": {}
+          }
+        }
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.reference_feature.v1"
+        }
+      ]
+    },
+    "expectedViolations": [
+      {
+        "ruleId": "provider_specification.managed_oauth2_feature",
+        "fieldPath": []
+      }
+    ]
+  },
+  {
+    "name": "managed-oauth2-other-auth-does-not-require-feature",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "valid": true,
+    "message": {
+      "contractVersion": "1",
+      "authentication": {
+        "passthrough": {}
+      },
+      "requiredFeatures": [
+        {
+          "value": "provider_management.specification.v1"
+        }
+      ]
+    }
+  }
+]

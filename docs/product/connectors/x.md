@@ -6,7 +6,7 @@ connector:
   category: Communication
   icon: x
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

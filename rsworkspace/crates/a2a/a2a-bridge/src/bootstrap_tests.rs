@@ -85,13 +85,14 @@ fn callout_xkey() -> Result<CalloutXkey, TestError> {
 }
 
 fn rpc_request() -> Result<Request<Body>, TestError> {
-    rpc_request_with(r#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"message/send","params":{}}"#)
+    rpc_request_with(r#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"SendMessage","params":{}}"#)
 }
 
 fn rpc_request_with(body: &str) -> Result<Request<Body>, TestError> {
     Ok(Request::post("/")
         .header("authorization", "Bearer caller-fixture")
         .header("x-a2a-agent-id", "planner")
+        .header("a2a-version", "1.0")
         .body(Body::from(body.to_owned()))?)
 }
 
@@ -139,7 +140,7 @@ impl SigningFixture {
     }
 
     fn request(&self) -> Result<Request<Body>, TestError> {
-        let body = br#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"message/send","params":{}}"#;
+        let body = br#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"SendMessage","params":{}}"#;
         let agent_token = self.agent_token()?;
         let signature_key = format!("sig=jwt;jwt=\"{agent_token}\"");
         let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(body)));
@@ -156,6 +157,7 @@ impl SigningFixture {
         Ok(Request::post("/")
             .header("authorization", format!("Bearer {agent_token}"))
             .header("x-a2a-agent-id", "planner")
+            .header("a2a-version", "1.0")
             .header(SIGNATURE_KEY, signature_key)
             .header(SIGNATURE_INPUT, format!("sig={params}"))
             .header(SIGNATURE, format!("sig=:{signature}:"))
@@ -803,12 +805,12 @@ async fn nats_bootstrap_bounds_caller_connections_by_the_connect_timeout_not_the
 
     for (body, relayed_connections, failure) in [
         (
-            r#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"message/send","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"SendMessage","params":{}}"#,
             1,
             "NATS gateway publish failed",
         ),
         (
-            r#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"tasks/resubscribe","params":{"id":"task-1"}}"#,
+            r#"{"jsonrpc":"2.0","id":"bootstrap-request","method":"SubscribeToTask","params":{"id":"task-1"}}"#,
             2,
             "JetStream SSE consumer attach failed",
         ),

@@ -1,0 +1,15 @@
+diff --git a/more_itertools/recipes.py b/more_itertools/recipes.py
+index e03eaa47946aee1b56dba9a89b0ef16224bf8107..34ac8e34007d7154655e7d853895c8c90441d5cc 100644
+--- a/more_itertools/recipes.py
++++ b/more_itertools/recipes.py
+@@ -1429,9 +1429,9 @@ def _windowed_running_mean(iterator, n):
+     running_sum = 0
+     for value in iterator:
+         window.append(value)
+-        running_sum += value
+         if len(window) > n:
+             running_sum -= window.popleft()
++        running_sum += value
+         yield running_sum / len(window)
+ 
+ 

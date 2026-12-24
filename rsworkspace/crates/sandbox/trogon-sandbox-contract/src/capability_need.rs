@@ -12,6 +12,10 @@ pub enum CapabilityNeed {
 }
 
 impl CapabilityNeed {
+    pub const fn is_optional(&self) -> bool {
+        matches!(self, Self::NotRequired)
+    }
+
     pub const fn is_required(self) -> bool {
         matches!(self, Self::Required)
     }

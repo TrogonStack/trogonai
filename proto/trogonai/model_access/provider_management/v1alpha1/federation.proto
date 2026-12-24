@@ -1,0 +1,212 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agents/agents/v1alpha1/digest.proto";
+
+// Blank target identifiers are draft configuration, not valid exchange authority.
+message AnthropicProviderFederation {
+  string federation_rule_id = 1 [(buf.validate.field).string.max_len = 2048];
+  string organization_id = 2 [(buf.validate.field).string.max_len = 2048];
+  string service_account_id = 3 [(buf.validate.field).string.max_len = 2048];
+  string workspace_id = 4 [(buf.validate.field).string.max_len = 2048];
+}
+
+message GoogleProviderFederation {
+  // Preserve the authored audience URL or resource name. Normalization for an
+  // exchange is a separately qualified driver behavior, never digest rewriting.
+  string workload_identity_provider = 1 [(buf.validate.field).string.max_len = 2048];
+  string project_id = 2 [(buf.validate.field).string.max_len = 2048];
+}
+
+enum ProviderFederationTargetKind {
+  PROVIDER_FEDERATION_TARGET_KIND_UNSPECIFIED = 0;
+  PROVIDER_FEDERATION_TARGET_KIND_ANTHROPIC = 1;
+  PROVIDER_FEDERATION_TARGET_KIND_GOOGLE = 2;
+}
+
+// An exact reference value may use HTTP or be blank during authoring. This is
+// not an approved platform issuer, trust registration or signing configuration.
+message ProviderFederationConfiguration {
+  string issuer_url = 1 [(buf.validate.field).string = {
+    max_len: 2048
+    pattern: "^$|^https?://[^/?#@\\x00-\\x20\\x7f]+(/[^?#\\x00-\\x20\\x7f]*)?$"
+  }];
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    AnthropicProviderFederation anthropic = 2;
+    GoogleProviderFederation google = 3;
+  }
+}
+
+enum ProviderConditionEnvironment {
+  PROVIDER_CONDITION_ENVIRONMENT_UNSPECIFIED = 0;
+  PROVIDER_CONDITION_ENVIRONMENT_ANTHROPIC_CLAIMS = 1;
+  PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION = 2;
+}
+
+// Public provider setup text. Presence does not enable a CEL evaluator or admit
+// a caller. Evaluation requires a supported, qualified environment and version.
+message ProviderPublicCondition {
+  string expression = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 16384
+    }
+  ];
+  ProviderConditionEnvironment environment = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // Absence preserves setup guidance whose provider did not expose a version.
+  string environment_version = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 128
+  }];
+}
+
+message ProviderClaimMapping {
+  string target_attribute = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  ProviderPublicCondition expression = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Public JWK Set external-format boundary only. The reader parses RFC 7517,
+// refuses private/symmetric key material and enforces size/algorithm limits
+// before publishing or trusting it. No arbitrary provider configuration lives here.
+message ProviderPublicJwksDocument {
+  bytes jwks_json = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes = {
+      min_len: 1
+      max_len: 262144
+    }
+  ];
+}
+
+message ProviderPublicJwksReference {
+  string artifact_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  trogonai.agents.agents.v1alpha1.Digest artifact_digest = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ProviderPublicJwkMetadata {
+  string key_id = 1 [(buf.validate.field).string.max_len = 256];
+  string key_type = 2 [(buf.validate.field).string.max_len = 128];
+  string algorithm = 3 [(buf.validate.field).string.max_len = 128];
+  string public_key_use = 4 [(buf.validate.field).string.max_len = 128];
+}
+
+message ProviderPublicJwks {
+  oneof source {
+    option (buf.validate.oneof).required = true;
+    ProviderPublicJwksDocument inline_jwks = 1;
+    ProviderPublicJwksReference artifact_ref = 2;
+  }
+  repeated ProviderPublicJwkMetadata keys = 3 [(buf.validate.field).repeated.max_items = 128];
+}
+
+enum ProviderJwksPublication {
+  PROVIDER_JWKS_PUBLICATION_UNSPECIFIED = 0;
+  PROVIDER_JWKS_PUBLICATION_INLINE_TO_PROVIDER = 1;
+  PROVIDER_JWKS_PUBLICATION_UPLOAD_TO_PROVIDER = 2;
+}
+
+message ProviderFederationPrincipal {
+  oneof selector {
+    option (buf.validate.oneof).required = true;
+    string principal_uri = 1 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 4096
+    }];
+    string principal_set_uri = 2 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 4096
+    }];
+  }
+  repeated string role_ids = 3 [(buf.validate.field).repeated = {
+    max_items: 64
+    unique: true
+    items: {
+      string: {
+        min_len: 1
+        max_len: 512
+      }
+    }
+  }];
+}
+
+enum ProviderFederationSetupStepKind {
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_UNSPECIFIED = 0;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_ISSUER = 1;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_PUBLISH_PUBLIC_KEYS = 2;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_CLAIM_MAPPING = 3;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_CONDITION = 4;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_TARGET = 5;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_GRANT_ROLE = 6;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_VERIFY_FEDERATION = 7;
+  PROVIDER_FEDERATION_SETUP_STEP_KIND_ROTATE_PUBLIC_KEYS = 8;
+}
+
+message ProviderFederationSetupInstruction {
+  ProviderFederationSetupStepKind kind = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  string guidance = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 16384
+    }
+  ];
+}
+
+// Read projection of public setup information. Neither copied setup values nor
+// a matching configuration digest establish approval, caller identity or trust.
+message ProviderFederationSetup {
+  option (buf.validate.message).cel = {
+    id: "provider_federation_setup.condition_target"
+    message: "condition environment must match the federation target"
+    expression: "!has(this.configuration) || !has(this.condition) || ((!has(this.configuration.anthropic) || this.condition.environment == 1) && (!has(this.configuration.google) || this.condition.environment == 2))"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_federation_setup.mapping_target"
+    message: "claim mapping environments must match the federation target"
+    expression: "!has(this.configuration) || this.claim_mappings.all(m, (!has(this.configuration.anthropic) || m.expression.environment == 1) && (!has(this.configuration.google) || m.expression.environment == 2))"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_federation_setup.mapping_targets"
+    message: "claim mapping target attributes must be unique"
+    expression: "this.claim_mappings.map(m, m.target_attribute).unique()"
+  };
+  trogonai.agents.agents.v1alpha1.Digest configuration_digest = 1;
+  ProviderFederationConfiguration configuration = 2;
+  repeated ProviderClaimMapping claim_mappings = 3 [(buf.validate.field).repeated.max_items = 64];
+  ProviderPublicCondition condition = 4;
+  ProviderPublicJwks public_keys = 5;
+  ProviderJwksPublication key_publication = 6 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  ProviderFederationPrincipal principal = 7;
+  repeated ProviderFederationSetupInstruction instructions = 8 [(buf.validate.field).repeated.max_items = 64];
+}

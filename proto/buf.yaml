@@ -1,0 +1,68 @@
+version: v2
+
+deps:
+  # protovalidate is a documentation dependency. The agents, session, and usage
+  # contracts state their invariants in prose, and ADR#0064 records the decision
+  # to also declare them as constraints so `buf lint` type-checks them. No
+  # plugin in .config/buf/buf.gen.yaml emits validators and no Rust crate takes a validation
+  # runtime, so nothing enforces these constraints yet. Enabling enforcement
+  # starts here and in .config/buf/buf.gen.yaml, not in the annotated files.
+  - buf.build/bufbuild/protovalidate
+  - buf.build/googleapis/googleapis:c17df5b2beca46928cc87d5656bd5343
+  - buf.build/protocolbuffers/wellknowntypes:122a3d2fdc814e0bb6fcf821bcce7957
+  - buf.build/trogonstack/trogon-proto:v0.17.0
+
+modules:
+  - path: .
+    name: buf.build/trogonstack/trogonai
+
+plugins:
+  - plugin:
+      - sh
+      - -c
+      - 'if [ -d proto ]; then cd proto || exit 1; fi; exec ./buf-plugin-trogonai "$@"'
+      - buf-plugin-trogonai
+
+lint:
+  use:
+    - STANDARD
+    - HTTP_PATH_PACKAGE_VERSION
+  except:
+    - FIELD_NOT_REQUIRED
+  # `status.proto`, `code.proto`, and `error_details.proto` carry what travels
+  # on `DeciderService`'s error channel rather than anything this schema names
+  # by type, so no field references them and IMPORT_USED cannot see the
+  # dependency. Importing them is what puts them in the transitive closure,
+  # which is what gives a generated client the types it needs to read an error
+  # without being told out of band which ones to expect.
+  ignore_only:
+    # The Rex wire contract publishes enum spellings such as PLACED, TEXT and PRESS.
+    ENUM_VALUE_PREFIX:
+      - trogonai/rex/v1/common.proto
+      - trogonai/rex/v1/events.proto
+      - trogonai/rex/v1/requests.proto
+    # Preserve the public Board RPC message names and shared resource responses.
+    RPC_REQUEST_STANDARD_NAME:
+      - trogonai/board/v1alpha1/board.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - trogonai/board/v1alpha1/board.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - trogonai/board/v1alpha1/board.proto
+    # ADR#0108 names the ticket service FileDownloads, not FileDownloadService.
+    SERVICE_SUFFIX:
+      - trogonai/files/downloads/v1alpha1/downloads.proto
+      # The RexAdapter service name is part of the NATS subject contract.
+      - trogonai/rex/v1/rex_adapter_service.proto
+    # Stored artifact events already encode ARTIFACT_KIND_GENERIC as 0, so
+    # renaming or renumbering the zero value would change what they decode to.
+    ENUM_ZERO_VALUE_SUFFIX:
+      - trogonai/board/artifacts/v1/values.proto
+    IMPORT_USED:
+      - trogonai/decider/v1/decider_service.proto
+      # The audit import root retains the existing Rust policy-feature types.
+      - trogonai/platform/audit/v1/policy_bindings.proto
+
+breaking:
+  use:
+    - FILE
+    - NEW_MESSAGE_REQUIRES_ALPHA

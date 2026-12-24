@@ -1,6 +1,6 @@
 _doc = """
-Method allowlist: permits the common A2A caller methods (message/send,
-message/stream, tasks/get, tasks/list, tasks/pushNotificationConfig/set) and
+Method allowlist: permits the common A2A caller methods (SendMessage,
+SendStreamingMessage, GetTask, ListTasks, CreateTaskPushNotificationConfig) and
 denies everything else via a catch-all `agent_method *` rule at priority 100.
 High-priority allow rules at priority 200 take precedence over the catch-all.
 """
@@ -12,7 +12,7 @@ effect = "allow"
 
 [[rule.matches]]
 kind = "agent_method"
-pattern = "message/send"
+pattern = "SendMessage"
 
 [[rule]]
 id = "allow-message-stream"
@@ -21,7 +21,7 @@ effect = "allow"
 
 [[rule.matches]]
 kind = "agent_method"
-pattern = "message/stream"
+pattern = "SendStreamingMessage"
 
 [[rule]]
 id = "allow-tasks-get"
@@ -30,7 +30,7 @@ effect = "allow"
 
 [[rule.matches]]
 kind = "agent_method"
-pattern = "tasks/get"
+pattern = "GetTask"
 
 [[rule]]
 id = "allow-tasks-list"
@@ -39,7 +39,7 @@ effect = "allow"
 
 [[rule.matches]]
 kind = "agent_method"
-pattern = "tasks/list"
+pattern = "ListTasks"
 
 [[rule]]
 id = "allow-push-set"
@@ -48,7 +48,7 @@ effect = "allow"
 
 [[rule.matches]]
 kind = "agent_method"
-pattern = "tasks/pushNotificationConfig/set"
+pattern = "CreateTaskPushNotificationConfig"
 
 [[rule]]
 id = "deny-other-methods"

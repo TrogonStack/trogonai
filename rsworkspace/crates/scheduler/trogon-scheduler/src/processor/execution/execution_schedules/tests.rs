@@ -7,24 +7,31 @@ use async_nats::subject::ToSubject;
 use trogon_nats::jetstream::{MockJetStreamPublisher, MockJetStreamPurger};
 
 use super::*;
-use crate::commands::domain::{Delivery, MessageContent, Schedule, ScheduleHeaders, ScheduleMessage};
+use crate::commands::domain::{Delivery, MessageContent, ScheduleHeaders, ScheduleMessage};
+
+impl LatestPayload for MockJetStreamPurger {
+    async fn latest_payload(&self, _: &SamplingSubject) -> Result<Bytes, ExecutionScheduleWriteError> {
+        panic!("unexpected sampling on a static delivery")
+    }
+}
 
 fn request() -> ScheduleRequest {
-    ScheduleRequest::build(
+    ScheduleRequest::build_rrule_wakeup(
         &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap(),
-        &Schedule::every(std::time::Duration::from_secs(30)).unwrap(),
-        &Delivery::nats_event("agent.run").unwrap(),
-        &ScheduleMessage {
-            content: MessageContent::json(r#"{"ok":true}"#),
-            headers: ScheduleHeaders::new([("x-kind", "heartbeat")]).unwrap(),
-        },
+        chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc),
     )
     .unwrap()
 }
 
 fn dispatch_request() -> DispatchRequest {
-    DispatchRequest::build(
+    DispatchRequest::build_occurrence(
         &crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c01").unwrap(),
+        crate::commands::domain::ScheduleOccurrenceSequence::try_new(1).unwrap(),
+        chrono::DateTime::parse_from_rfc3339("2026-06-03T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc),
         &Delivery::nats_event("agent.run").unwrap(),
         &ScheduleMessage {
             content: MessageContent::json(r#"{"ok":true}"#),
@@ -55,11 +62,24 @@ async fn upsert_purges_then_publishes_with_msg_id_scheduler_and_trace_headers() 
     assert_eq!(published.len(), 1);
     let message = &published[0];
     assert_eq!(message.subject, request.subject().as_str());
-    assert_eq!(message.headers.get("Nats-Msg-Id").unwrap().as_str(), "event-7");
-    assert_eq!(message.headers.get("Nats-Schedule").unwrap().as_str(), "@every 30s");
+    assert!(
+        message
+            .headers
+            .get("Nats-Msg-Id")
+            .unwrap()
+            .as_str()
+            .starts_with("event-7:")
+    );
+    assert_eq!(
+        message.headers.get("Nats-Schedule").unwrap().as_str(),
+        "@at 2026-06-03T00:00:00Z"
+    );
     assert_eq!(message.headers.get("traceparent").unwrap().as_str(), "00-trace-span-01");
-    assert_eq!(message.headers.get("x-kind").unwrap().as_str(), "heartbeat");
-    assert_eq!(message.payload, Bytes::from_static(br#"{"ok":true}"#));
+    assert_eq!(
+        message.headers.get("Trogon-Schedule-Id").unwrap().as_str(),
+        "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01"
+    );
+    assert_eq!(message.payload.as_ref(), request.payload());
 }
 
 #[tokio::test]

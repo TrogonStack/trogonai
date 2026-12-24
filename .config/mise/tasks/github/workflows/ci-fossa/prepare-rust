@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Install the workspace Rust toolchain before FOSSA runs Cargo in parallel"
+set -euo pipefail
+
+# Concurrent cargo metadata calls can race on rustup's partial downloads.
+cd rsworkspace
+rustup toolchain install --no-self-update

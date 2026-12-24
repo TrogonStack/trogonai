@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use acp_nats::{AcpPrefix, nats::AcpStream};
 use async_nats::jetstream::context::GetStreamErrorKind;
-use async_nats::jetstream::stream::{Config, Source, StorageType};
+use async_nats::jetstream::stream::{Config, RetentionPolicy, Source, StorageType};
 use bytes::Bytes;
 use tokio::process::Command;
 use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
@@ -50,7 +50,7 @@ async fn provision_as(address: &str, prefix: &str, credentials: Option<(&str, &s
 async fn provisioning_requires_the_operator_role_instead_of_runtime_credentials() -> TestResult {
     let prefix = AcpPrefix::new("cli_authorized")?;
     let password = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos().to_string();
-    let permissions = acp_nats::jetstream::streams::all_configs(&prefix)
+    let permissions = acp_nats::nats::AcpStream::all_configs(&prefix)
         .iter()
         .flat_map(|config| {
             ["INFO", "CREATE", "UPDATE"].map(|action| format!("$JS.API.STREAM.{action}.{}", config.name))
@@ -83,7 +83,7 @@ authorization {{ users: [
         .connect(server.address())
         .await?;
     let js = async_nats::jetstream::new(client);
-    for expected in acp_nats::jetstream::streams::all_configs(&prefix) {
+    for expected in acp_nats::nats::AcpStream::all_configs(&prefix) {
         assert_eq!(
             js.get_stream(&expected.name).await?.cached_info().config.subjects,
             expected.subjects
@@ -99,7 +99,7 @@ async fn provisioning_creates_a_fresh_installation_and_exits() -> TestResult {
     let result = provision(server.address(), prefix.as_str()).await?;
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let js = server.jetstream().await;
-    for config in acp_nats::jetstream::streams::all_configs(&prefix) {
+    for config in acp_nats::nats::AcpStream::all_configs(&prefix) {
         let stream = js.get_stream(&config.name).await?;
         assert_eq!(stream.cached_info().config.subjects, config.subjects);
     }
@@ -143,6 +143,29 @@ async fn provisioning_upgrades_an_existing_stream_without_replacing_operator_set
     let repeated = provision(server.address(), prefix.as_str()).await?;
     assert!(repeated.status.success());
     assert_eq!(js.get_stream(&old.name).await?.cached_info().created, created);
+    Ok(())
+}
+
+#[tokio::test]
+async fn provisioning_refuses_a_commands_stream_with_another_retention() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let prefix = AcpPrefix::new("cli_limits")?;
+    let mut old = AcpStream::Commands.config(&prefix);
+    old.retention = RetentionPolicy::Limits;
+    let stream = js.create_stream(old.clone()).await?;
+    let created = stream.cached_info().created;
+
+    let result = provision(server.address(), prefix.as_str()).await?;
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("delete it and provision again"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let info = js.get_stream(&old.name).await?.cached_info().clone();
+    assert_eq!(info.config.retention, RetentionPolicy::Limits);
+    assert_eq!(info.created, created, "the stream is left as it was");
     Ok(())
 }
 

@@ -29,6 +29,20 @@ message BasicAuthentication {}
 // provider subject is the client, not a person.
 message ClientCredentialsGrant {}
 
+// The release fixes the protocol and permitted sources. Provisioning binds
+// the exact approved source and optional actor once. Acquisition rechecks
+// source authority, application standing and same tenant/person at each use.
+message UserExchangeGrant {
+  oneof subject_source {
+    option (buf.validate.oneof).required = true;
+    google.protobuf.Empty federated_user = 1;
+    trogonai.connections.types.v1alpha1.ConnectionRef linked_grant = 2;
+    google.protobuf.Empty own_grant = 3;
+  }
+  // Required exactly when the pinned RFC 8693 profile requires an actor.
+  trogonai.connections.types.v1alpha1.ProviderAppRef actor_app_ref = 4;
+}
+
 // A service account authenticates with a signed JWT assertion. Only the broker
 // in custody signs it (R1); the private key is material behind a
 // CredentialBinding's SecretRef.
@@ -68,6 +82,7 @@ message Authentication {
     // The release needs no credential. The connection still records the
     // consented account where the release can probe one.
     google.protobuf.Empty none = 8;
+    UserExchangeGrant user_exchange = 9;
   }
 }
 
@@ -90,6 +105,11 @@ message ConnectionConfiguration {
     id: "connection_configuration.app_required"
     message: "OAuth, MCP and app installation methods require a provider app"
     expression: "!(has(this.authentication.oauth_authorization_grant) || has(this.authentication.mcp_oauth) || has(this.authentication.app_installation)) || has(this.provider_app_ref)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_configuration.user_exchange"
+    message: "user exchange has a user subject and own-grant consent pins a provider app"
+    expression: "!has(this.authentication.user_exchange) || (this.actor_subject_kind == 1 && (!has(this.authentication.user_exchange.own_grant) || has(this.provider_app_ref)))"
   };
 
   // Version of this exact nonsecret configuration contract, included in the

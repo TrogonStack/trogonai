@@ -1,0 +1,104 @@
+edition = "2024";
+
+package trogonai.connections.administration.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/connections/provider_apps/state/v1alpha1/state.proto";
+import "trogonai/connections/provider_apps/v1alpha1/app.proto";
+import "trogonai/connections/provider_apps/v1alpha1/lifecycle.proto";
+import "trogonai/connections/resources/v1alpha1/names.proto";
+import "trogonai/connections/types/v1alpha1/client_authentication.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+
+enum ClientRegistrationKind {
+  CLIENT_REGISTRATION_KIND_UNSPECIFIED = 0;
+  CLIENT_REGISTRATION_KIND_OAUTH_CLIENT = 1;
+  CLIENT_REGISTRATION_KIND_METADATA_DOCUMENT = 2;
+  CLIENT_REGISTRATION_KIND_DYNAMIC_CLIENT = 3;
+  CLIENT_REGISTRATION_KIND_GRANT_CLIENT = 4;
+}
+
+// Project only public registration details for the verified administrator.
+// Exclude discovery payloads, credential references and provider management
+// URIs. Callback URIs come from the verified registration, never a redirect.
+message OAuthRegistrationStatus {
+  option (buf.validate.message).cel = {
+    id: "oauth_registration_status.unique"
+    message: "registered redirect URIs and scopes must be unique"
+    expression: "this.redirect_uris.unique() && this.scope_ceiling.map(s, s.value).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "oauth_registration_status.headless"
+    message: "a headless grant client requires confidential authentication and has no redirect URIs"
+    expression: "this.kind != 4 || (this.client_authentication_method in [2, 3, 4] && this.redirect_uris.size() == 0)"
+  };
+  string client_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  trogonai.connections.types.v1alpha1.ClientAuthenticationMethod client_authentication_method = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  repeated string redirect_uris = 3 [(buf.validate.field).repeated.items.string.pattern = "^(https://[^/?#@*]+(/[^?#*]*)?|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(:[0-9]{1,5})?(/[^?#*]*)?)$"];
+  repeated trogonai.connections.types.v1alpha1.ProviderScope scope_ceiling = 4;
+  ClientRegistrationKind kind = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+message ProviderAppStatus {
+  option (buf.validate.message).cel = {
+    id: "provider_app_status.origin_parent"
+    message: "public app origin must match its immutable parent"
+    expression: "(this.origin == 1) == has(this.resource.resource_parent.platform)"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_app_status.registration"
+    message: "pending apps have no client identity and usable apps have one"
+    expression: "this.lifecycle == 5 || ((this.lifecycle != 1) == (has(this.oauth) || has(this.installation_app_id)))"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_app_status.cleanup"
+    message: "only retired apps have cleanup records and each step appears once"
+    expression: "(this.lifecycle == 5 || this.cleanup.size() == 0) && this.cleanup.map(c, c.step).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_app_status.oauth_origin"
+    message: "an activated dynamic app must come from registration and a metadata document belongs to the platform"
+    expression: "(!has(this.oauth) || (this.oauth.kind == 3) == (this.origin == 3)) && (!has(this.installation_app_id) || this.origin != 3) && (!has(this.oauth) || this.oauth.kind != 2 || this.origin == 1)"
+  };
+  trogonai.connections.resources.v1alpha1.ProviderAppResourceName resource = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectorId connector_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.Issuer issuer = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.provider_apps.v1alpha1.ProviderAppOrigin origin = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.connections.provider_apps.v1alpha1.ProviderAppLifecycle lifecycle = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  uint64 stream_revision = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  oneof registration {
+    OAuthRegistrationStatus oauth = 7;
+    string installation_app_id = 8 [(buf.validate.field).string.min_len = 1];
+  }
+  repeated trogonai.connections.provider_apps.state.v1alpha1.CleanupRecord cleanup = 9;
+}

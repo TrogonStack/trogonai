@@ -1,6 +1,7 @@
 use super::{AcpStream, StreamAssignment, client_ops, commands, global, responses, subscriptions};
 use crate::acp_prefix::AcpPrefix;
 use crate::ext_method_name::ExtMethodName;
+use crate::nats::{ClientMethod, GlobalAgentMethod, SessionAgentMethod};
 use crate::session_id::AcpSessionId;
 use async_nats::subject::ToSubject;
 
@@ -57,6 +58,14 @@ fn agent_session_list() {
 }
 
 #[test]
+fn agent_session_options() {
+    assert_eq!(
+        global::SessionOptionsSubject::new(&p("acp")).to_string(),
+        "acp.v1.global.agent.session.options"
+    );
+}
+
+#[test]
 fn agent_providers_list() {
     assert_eq!(
         global::ProvidersListSubject::new(&p("acp")).to_string(),
@@ -84,7 +93,7 @@ fn agent_providers_disable() {
 fn agent_ext() {
     assert_eq!(
         global::ExtSubject::new(&p("acp"), &method("my_tool")).to_string(),
-        "acp.v1.global.agent.ext.my_tool"
+        "acp.v1.global.agent.ext._my_tool"
     );
 }
 
@@ -92,7 +101,7 @@ fn agent_ext() {
 fn agent_ext_dotted() {
     assert_eq!(
         global::ExtSubject::new(&p("acp"), &method("vendor.op")).to_string(),
-        "acp.v1.global.agent.ext.vendor.op"
+        "acp.v1.global.agent.ext._vendor.op"
     );
 }
 
@@ -409,6 +418,7 @@ fn stream_assignments() {
     assert_eq!(commands::StatusSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(commands::SetTitleSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(global::AuthStatusSubject::STREAM, None);
+    assert_eq!(global::QuotaStatusSubject::STREAM, None);
     assert_eq!(commands::ForkSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(commands::ResumeSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(commands::SetModeSubject::STREAM, Some(AcpStream::Commands));
@@ -419,6 +429,7 @@ fn stream_assignments() {
     assert_eq!(global::LogoutSubject::STREAM, Some(AcpStream::Global));
     assert_eq!(global::SessionNewSubject::STREAM, Some(AcpStream::Global));
     assert_eq!(global::SessionListSubject::STREAM, None);
+    assert_eq!(global::SessionOptionsSubject::STREAM, None);
     assert_eq!(global::ProvidersListSubject::STREAM, None);
     assert_eq!(global::ProvidersSetSubject::STREAM, None);
     assert_eq!(global::ProvidersDisableSubject::STREAM, None);
@@ -429,26 +440,23 @@ fn stream_assignments() {
     assert_eq!(responses::ExtReadySubject::STREAM, Some(AcpStream::Responses));
     assert_eq!(responses::ResponseSubject::STREAM, Some(AcpStream::Responses));
 
-    assert_eq!(client_ops::FsReadTextFileSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(
-        client_ops::SessionRequestPermissionSubject::STREAM,
-        Some(AcpStream::ClientOps)
-    );
+    // Only the client notifications are stored; the requests (and extension
+    // calls, which share a subject with extension notifications) stay core,
+    // so no stream answers a request first.
     assert_eq!(client_ops::SessionUpdateSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::ElicitationCreateSubject::STREAM, Some(AcpStream::ClientOps));
     assert_eq!(
         client_ops::ElicitationCompleteSubject::STREAM,
         Some(AcpStream::ClientOps)
     );
-    assert_eq!(client_ops::TerminalCreateSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalKillSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalOutputSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalReleaseSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(
-        client_ops::TerminalWaitForExitSubject::STREAM,
-        Some(AcpStream::ClientOps)
-    );
+    assert_eq!(client_ops::FsReadTextFileSubject::STREAM, None);
+    assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, None);
+    assert_eq!(client_ops::SessionRequestPermissionSubject::STREAM, None);
+    assert_eq!(client_ops::ElicitationCreateSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalCreateSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalKillSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalOutputSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalReleaseSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalWaitForExitSubject::STREAM, None);
 
     assert_eq!(subscriptions::AllAgentSubject::STREAM, None);
     assert_eq!(subscriptions::AllAgentExtSubject::STREAM, None);
@@ -637,7 +645,7 @@ fn to_subject_produces_correct_nats_subject() {
     // ExtNotifySubject doesn't impl ToSubject — verify via Display
     assert_eq!(
         global::ExtNotifySubject::new(&prefix, &method("my_tool")).to_string(),
-        "acp.v1.global.agent.ext.my_tool"
+        "acp.v1.global.agent.ext._my_tool"
     );
 
     // Subscription subjects
@@ -671,4 +679,188 @@ fn to_subject_produces_correct_nats_subject() {
         responses::ResponseSubject::new(&prefix, &sid).to_subject().as_str(),
         "acp.v1.session.s1.agent.response"
     );
+}
+
+#[test]
+fn session_agent_method_subjects_match_the_command_subjects() {
+    let (prefix, s) = (p("my.multi.part"), sid("s1"));
+    let cases = [
+        (
+            SessionAgentMethod::Load,
+            commands::LoadSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Prompt,
+            commands::PromptSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Cancel,
+            commands::CancelSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::SetMode,
+            commands::SetModeSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::SetConfigOption,
+            commands::SetConfigOptionSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Fork,
+            commands::ForkSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Resume,
+            commands::ResumeSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Close,
+            commands::CloseSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Delete,
+            commands::DeleteSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Archive,
+            commands::ArchiveSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Unarchive,
+            commands::UnarchiveSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Status,
+            commands::StatusSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::SetTitle,
+            commands::SetTitleSubject::new(&prefix, &s).to_string(),
+        ),
+    ];
+    for (method, subject) in cases {
+        assert_eq!(method.subject(&prefix, &s), subject, "{method:?}");
+    }
+}
+
+#[test]
+fn global_agent_method_subjects_match_the_global_subjects() {
+    let prefix = p("my.multi.part");
+    let ext = method("vendor.op");
+    let cases = [
+        (
+            GlobalAgentMethod::Initialize,
+            global::InitializeSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Authenticate,
+            global::AuthenticateSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::AuthStatus,
+            global::AuthStatusSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::QuotaStatus,
+            global::QuotaStatusSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Logout,
+            global::LogoutSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::SessionNew,
+            global::SessionNewSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::SessionList,
+            global::SessionListSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::SessionOptions,
+            global::SessionOptionsSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::ProvidersList,
+            global::ProvidersListSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::ProvidersSet,
+            global::ProvidersSetSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::ProvidersDisable,
+            global::ProvidersDisableSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Ext(ext.clone()),
+            global::ExtSubject::new(&prefix, &ext).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Ext(ext.clone()),
+            global::ExtNotifySubject::new(&prefix, &ext).to_string(),
+        ),
+    ];
+    for (method, subject) in cases {
+        assert_eq!(method.subject(&prefix), subject, "{method:?}");
+    }
+}
+
+#[test]
+fn client_method_subjects_match_the_client_op_subjects() {
+    let (prefix, s) = (p("my.multi.part"), sid("s1"));
+    let ext = method("_vendor/op");
+    let cases = [
+        (
+            ClientMethod::FsReadTextFile,
+            client_ops::FsReadTextFileSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::FsWriteTextFile,
+            client_ops::FsWriteTextFileSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::SessionRequestPermission,
+            client_ops::SessionRequestPermissionSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::SessionUpdate,
+            client_ops::SessionUpdateSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalCreate,
+            client_ops::TerminalCreateSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalKill,
+            client_ops::TerminalKillSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalOutput,
+            client_ops::TerminalOutputSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalRelease,
+            client_ops::TerminalReleaseSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalWaitForExit,
+            client_ops::TerminalWaitForExitSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::ElicitationCreate,
+            client_ops::ElicitationCreateSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::ElicitationComplete,
+            client_ops::ElicitationCompleteSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::Ext(ext.clone()),
+            client_ops::ExtSubject::new(&prefix, &s, &ext).to_string(),
+        ),
+    ];
+    for (method, subject) in cases {
+        assert_eq!(method.subject(&prefix, &s), subject, "{method:?}");
+    }
 }

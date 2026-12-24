@@ -1,0 +1,38 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-tool-roles_bs",
+    srcs = ["build.rs"],
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-tool-roles_bs",
+    # The wasmtime bindgen! macros read the shared WIT tree while compiling.
+    compile_data = [
+        "//rsworkspace:wit",
+        # lib.rs includes the artifact helper from tests/support by path.
+        "tests/support/**/*.rs",
+        # The unit test of the test components includes the shared list of them.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
+    ],
+    # These run the built tool components too.
+    integration_tests = {
+        "check_tool_component": {"data": ["//rsworkspace/crates/harness:components"]},
+        "file_tool_components": {"data": ["//rsworkspace/crates/harness:components"]},
+    },
+    # The artifact helper reads the built components and the WIT tree from
+    # rsworkspace, relative to the runfiles root.
+    rustc_env = {
+        "CARGO_MANIFEST_DIR": "{package}",
+        # Dependent tests do not carry this crate's source directory in runfiles.
+        "TROGONAI_HARNESS_COMPONENTS_DIR": "rsworkspace/target/components",
+    },
+    # These run the built tool components. Bazel builds them from the same
+    # sources, with the provenance record the helper checks.
+    unit_test_data = [
+        "//rsworkspace:wit",
+        "//rsworkspace/crates/harness:components",
+    ],
+)

@@ -1,0 +1,29 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+_PROXYD = "//rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd"
+
+_EGRESS_PROXY = {
+    "data": [_PROXYD],
+    "tags": ["requires-bwrap"],
+    "target_compatible_with": ["@platforms//os:linux"],
+    "rustc_env": {"EGRESS_PROXYD_BIN": "$(rootpath {})".format(_PROXYD)},
+}
+
+workspace_crate(
+    compile_data = ["README.md"],
+    integration_tests = {
+        "mount_plan_cases": {"compile_data": ["tests/data/mount-plan-cases.txt"]},
+        # These need bubblewrap, so they are Linux only and tagged requires-bwrap. The tests start the egress proxy and the worker
+        # from Bazel's runfiles, as absolute paths.
+        "egress_relay": _EGRESS_PROXY,
+        "masked_secrets": _EGRESS_PROXY,
+        "proxy_env": _EGRESS_PROXY,
+        "user_defined_egress": _EGRESS_PROXY,
+        # These start a NATS server in a container through Docker.
+        "live_user_rpc": {"tags": ["requires-network"]},
+        "ssh_stream": {"tags": ["requires-network"]},
+        "worker_identity": {"tags": ["requires-network"]},
+    },
+    # Some tests start a NATS server in a container through Docker.
+    unit_test_tags = ["requires-network"],
+)

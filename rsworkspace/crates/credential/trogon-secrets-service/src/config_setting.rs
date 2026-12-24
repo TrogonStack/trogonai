@@ -19,6 +19,11 @@ pub enum ConfigSetting {
     NatsTlsKey,
     NatsTlsCa,
     NatsTlsDisabled,
+    BrokerEnabled,
+    BrokerAcquisitionStream,
+    BrokerCustodyStream,
+    BrokerRestoreNatsUrl,
+    BrokerRestoreNatsCreds,
     OpenBaoAddress,
     OpenBaoTlsDisabled,
     OpenBaoMount,
@@ -35,11 +40,12 @@ pub enum ConfigSetting {
     AuditTenant,
     AuditProject,
     AuditInstance,
+    BrokerConnectorAuthoritiesFile,
 }
 
 impl ConfigSetting {
     /// Every setting, in the order they are declared.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 34] = [
         Self::NatsUrl,
         Self::NatsCreds,
         Self::NatsNkey,
@@ -52,6 +58,11 @@ impl ConfigSetting {
         Self::NatsTlsKey,
         Self::NatsTlsCa,
         Self::NatsTlsDisabled,
+        Self::BrokerEnabled,
+        Self::BrokerAcquisitionStream,
+        Self::BrokerCustodyStream,
+        Self::BrokerRestoreNatsUrl,
+        Self::BrokerRestoreNatsCreds,
         Self::OpenBaoAddress,
         Self::OpenBaoTlsDisabled,
         Self::OpenBaoMount,
@@ -68,6 +79,7 @@ impl ConfigSetting {
         Self::AuditTenant,
         Self::AuditProject,
         Self::AuditInstance,
+        Self::BrokerConnectorAuthoritiesFile,
     ];
 
     /// The key of the setting in the configuration file, when the file may
@@ -86,6 +98,12 @@ impl ConfigSetting {
             Self::NatsTlsKey => "nats.tls_key",
             Self::NatsTlsCa => "nats.tls_ca",
             Self::NatsTlsDisabled | Self::OpenBaoTlsDisabled => return None,
+            Self::BrokerEnabled => "broker.enabled",
+            Self::BrokerAcquisitionStream => "broker.acquisition_stream",
+            Self::BrokerCustodyStream => "broker.custody_stream",
+            Self::BrokerRestoreNatsUrl => "broker.restore_nats_url",
+            Self::BrokerRestoreNatsCreds => "broker.restore_nats_creds",
+            Self::BrokerConnectorAuthoritiesFile => "broker.connector_authorities_file",
             Self::OpenBaoAddress => "openbao.address",
             Self::OpenBaoMount => "openbao.mount",
             Self::OpenBaoRoleId => "openbao.role_id",
@@ -119,6 +137,12 @@ impl ConfigSetting {
             Self::NatsTlsKey => "NATS_KEY",
             Self::NatsTlsCa => "NATS_CA",
             Self::NatsTlsDisabled => "NATS_TLS_DISABLED",
+            Self::BrokerEnabled => "TROGON_SECRETS_BROKER_ENABLED",
+            Self::BrokerAcquisitionStream => "TROGON_SECRETS_BROKER_ACQUISITION_STREAM",
+            Self::BrokerCustodyStream => "TROGON_SECRETS_BROKER_CUSTODY_STREAM",
+            Self::BrokerRestoreNatsUrl => "TROGON_SECRETS_BROKER_RESTORE_NATS_URL",
+            Self::BrokerRestoreNatsCreds => "TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS",
+            Self::BrokerConnectorAuthoritiesFile => "TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE",
             Self::OpenBaoAddress => "OPENBAO_ADDR",
             Self::OpenBaoTlsDisabled => "OPENBAO_TLS_DISABLED",
             Self::OpenBaoMount => "OPENBAO_MOUNT",

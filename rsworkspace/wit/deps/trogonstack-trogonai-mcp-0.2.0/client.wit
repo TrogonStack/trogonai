@@ -1,0 +1,172 @@
+package trogonstack:trogonai-mcp@0.2.0;
+
+/// Host-owned broker for configured MCP clients. The host retains transport,
+/// authentication, trust, retry, continuation, and catalog authority.
+interface client {
+  use types.{
+    server-info,
+    capabilities,
+    mcp-tool,
+    tool-page,
+    tool-call-result,
+    resource-page,
+    template-page,
+    resource-content,
+    prompt-page,
+    prompt-get,
+    prompt-result,
+    complete-request,
+    complete-result,
+    elicitation-request,
+    elicitation-response,
+    progress-event,
+    mcp-error,
+  };
+
+  record server-id { value: string }
+  enum server-state { disconnected, connecting, ready, failed }
+  enum authentication-state { unknown, signed-out, ready, expired, failed }
+  record configured-server {
+    id: server-id,
+    state: server-state,
+    authentication: authentication-state,
+    info: option<server-info>,
+    capabilities: capabilities,
+  }
+
+  enum catalog-kind { tools, resources, templates, prompts }
+  record watch-filter {
+    catalogs: list<catalog-kind>,
+    resource-uris: list<string>,
+  }
+  variant change {
+    catalog(catalog-kind),
+    resource-updated(string),
+    state(server-state),
+    authentication(authentication-state),
+    invalidated,
+  }
+  record change-event {
+    server: server-id,
+    sequence: u64,
+    connection-generation: u64,
+    catalog-generation: u64,
+    auth-generation: u64,
+    value: change,
+  }
+
+  variant feature-request {
+    list-resources(option<string>),
+    list-resource-templates(option<string>),
+    read-resource(string),
+    list-prompts(option<string>),
+    get-prompt(prompt-get),
+    complete(complete-request),
+  }
+  variant response {
+    tool(tool-call-result),
+    resources(resource-page),
+    templates(template-page),
+    resource-contents(list<resource-content>),
+    prompts(prompt-page),
+    prompt(prompt-result),
+    completion(complete-result),
+  }
+
+  variant broker-error {
+    protocol(mcp-error),
+    stale,
+    conflict,
+    overflow,
+    denied,
+    cancelled,
+    unavailable,
+  }
+  variant validation { valid, invalid(string), unavailable }
+  record input-answer { id: string, response: elicitation-response }
+  enum input-phase { awaiting-consent, awaiting-completion, completed, cancelled }
+  record input-progress { id: string, phase: input-phase }
+
+  /// Answers are single-use and validated against retained runtime, connection,
+  /// client, catalog, request, and authentication generations.
+  resource pending-input {
+    requests: func() -> list<elicitation-request>;
+    respond: async func(answers: list<input-answer>) -> result<_, broker-error>;
+    cancel: func();
+  }
+
+  variant operation-event {
+    progress(progress-event),
+    input-required(own<pending-input>),
+    input-progress(input-progress),
+    /// The host-engine handle the operation runs under, sent at most once
+    /// before the terminal response so the session can correlate it.
+    engine-request(u64),
+    completed(response),
+  }
+
+  record selected-tool-info {
+    advertised-name: string,
+    server: server-id,
+    definition: mcp-tool,
+    runtime-generation: u64,
+    connection-generation: u64,
+    catalog-generation: u64,
+    auth-generation: u64,
+    authority-id: u64,
+    definition-digest: list<u8>,
+  }
+  record advertisement-payload { model-output: string, notice: option<string> }
+  variant advertisement {
+    selected(advertisement-payload),
+    rejected(advertisement-payload),
+  }
+
+  /// What a tool call's request `_meta` says about the call that made it.
+  record call-meta {
+    /// The calling tool call's W3C trace context, sent as
+    /// `_meta.traceparent` (MCP SEP-414) so a traced server joins the turn's
+    /// trace.
+    traceparent: option<string>,
+    /// A key that stays the same for every attempt at one tool call, sent as
+    /// `_meta["live.trogon/idempotencyKey"]` so a server can recognise a rerun.
+    idempotency-key: option<string>,
+  }
+
+  /// One selected definition and its bounded server-instruction snapshot.
+  resource selected-tool {
+    describe: func() -> selected-tool-info;
+    advertise: async func() -> result<advertisement, broker-error>;
+    validate: async func(arguments-json: string) -> result<validation, broker-error>;
+    /// Runs the tool, with `meta` sent in the request's `_meta`.
+    call: async func(arguments-json: string, meta: call-meta) -> result<stream<result<operation-event, broker-error>>, broker-error>;
+  }
+
+  record search-result {
+    model-output: string,
+    notice: option<string>,
+    selected-tools: list<own<selected-tool>>,
+  }
+
+  /// One session-scoped broker. Dropping a stream cancels its operation or
+  /// subscription, and overflow fails instead of discarding interactive work.
+  resource broker {
+    configured: async func() -> result<list<configured-server>, broker-error>;
+    list-tools: async func(server: server-id, cursor: option<string>) -> result<tool-page, broker-error>;
+    search-tools: async func(query: string, limit: u32) -> result<search-result, broker-error>;
+    select-tool: async func(server: server-id, name: string) -> result<option<selected-tool>, broker-error>;
+    feature: async func(server: server-id, request: feature-request) -> result<stream<result<operation-event, broker-error>>, broker-error>;
+    watch: async func(server: server-id, filter: watch-filter) -> result<stream<result<change-event, broker-error>>, broker-error>;
+  }
+
+  open: async func() -> result<broker, broker-error>;
+}
+//@ async = true
+
+/// Separately granted configured-server management operations.
+interface management {
+  use client.{server-id, broker-error};
+  enum control-action { connect, disconnect, refresh-catalog }
+  control: async func(server: server-id, action: control-action) -> result<_, broker-error>;
+}
+//@ async = true

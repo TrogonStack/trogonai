@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+
+// SignalService exposes the durable logical signal inbox. It is additive to
+// the promise and task services and uses the same origin CAS pipeline.
+service SignalService {
+  rpc Send(SignalServiceSendRequest) returns (SignalServiceSendResponse);
+  rpc Receive(SignalServiceReceiveRequest) returns (SignalServiceReceiveResponse);
+  rpc Bind(SignalServiceBindRequest) returns (SignalServiceBindResponse);
+  rpc Receipt(SignalServiceReceiptRequest) returns (SignalServiceReceiptResponse);
+  rpc Close(SignalServiceCloseRequest) returns (SignalServiceCloseResponse);
+}
+
+// Structured Connect error detail for a signal refusal. The fields mirror
+// the engine data carried by the NATS response so a Connect caller can make
+// the same decision without parsing the human-readable error message.
+message SignalErrorDetail {
+  string code = 1;
+  string message = 2;
+  SignalReceipt receipt = 3;
+  optional bool retryable = 4;
+  optional uint64 active_generation = 5;
+  string task_id = 6;
+}
+
+message SignalReceipt {
+  string inbox = 1;
+  string signal = 2;
+  string message_id = 3;
+  uint64 sequence = 4;
+  // accepted, delivered, or expired
+  string state = 5;
+  string payload_hash = 6;
+  optional int64 timeout_at = 7;
+  int64 accepted_at = 8;
+  optional int64 delivered_at = 9;
+  uint64 delivery_count = 10;
+  uint64 generation = 11;
+}
+
+message SignalDelivery {
+  SignalReceipt receipt = 1;
+  Value payload = 2;
+}
+
+message SignalServiceSendRequest {
+  string origin = 1;
+  string inbox = 2;
+  string signal = 3;
+  string message_id = 4;
+  Value payload = 5;
+  optional int64 timeout_at = 6;
+  optional uint64 generation = 7;
+  optional uint64 inbox_capacity = 8;
+  optional uint64 signal_capacity = 9;
+}
+
+message SignalServiceSendResponse {
+  SignalReceipt receipt = 1;
+  bool duplicate = 2;
+  uint64 active_generation = 3;
+}
+
+message SignalServiceReceiveRequest {
+  string origin = 1;
+  string inbox = 2;
+  string signal = 3;
+  string task_id = 4;
+  optional int32 version = 5;
+  optional uint64 generation = 6;
+  uint64 cursor = 7;
+  bool wait = 8;
+}
+
+message SignalServiceReceiveResponse {
+  SignalDelivery message = 1;
+  bool waiting = 2;
+  bool replay = 3;
+  uint64 active_generation = 4;
+  bool compacted = 5;
+  SignalReceipt receipt = 6;
+}
+
+message SignalServiceBindRequest {
+  string origin = 1;
+  string inbox = 2;
+  uint64 generation = 3;
+  string task_id = 4;
+}
+
+message SignalServiceBindResponse {
+  string inbox = 1;
+  uint64 active_generation = 2;
+  string task_id = 3;
+}
+
+message SignalServiceReceiptRequest {
+  string origin = 1;
+  string inbox = 2;
+  string signal = 3;
+  string message_id = 4;
+}
+
+message SignalServiceReceiptResponse {
+  SignalReceipt receipt = 1;
+  uint64 active_generation = 2;
+}
+
+message SignalServiceCloseRequest {
+  string origin = 1;
+  string inbox = 2;
+}
+
+message SignalServiceCloseResponse {
+  string inbox = 1;
+  string state = 2;
+}

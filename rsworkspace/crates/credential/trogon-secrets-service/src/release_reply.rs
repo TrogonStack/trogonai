@@ -2,7 +2,7 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::{Duration, Timestamp};
 use grpc_nats_micro::{ContentType, ServiceFault};
 use trogonai_proto::secrets::exchange::v1alpha1::{
-    ResolveFailure, ResolveFailureCategory, ResolveForReleaseResponse, SealedAccess,
+    ResolveFailure, ResolveFailureCategory, ResolveForReleaseResponse, SealedAccess, VersionedStaticAccess,
 };
 
 use super::constants::THROTTLED_RETRY_AFTER;
@@ -18,12 +18,22 @@ pub(crate) struct ReleaseReply(ResolveForReleaseResponse);
 impl ReleaseReply {
     pub(crate) fn of(result: Result<SealedRelease, CredentialReleaseError>) -> Self {
         let result = match result {
-            Ok(release) => SealedAccess {
-                xkey_sealed_value: release.sealed_value().as_bytes().to_vec(),
-                bundle_generation: release.bundle_generation(),
-                valid_until: MessageField::some(Timestamp::from(release.valid_until())),
+            Ok(release) => {
+                let access = SealedAccess {
+                    xkey_sealed_value: release.sealed_value().as_bytes().to_vec(),
+                    bundle_generation: release.bundle_generation(),
+                    delivery_profile: None,
+                    valid_until: MessageField::some(Timestamp::from(release.valid_until())),
+                };
+                if release.static_version_attested() {
+                    VersionedStaticAccess {
+                        access: MessageField::some(access),
+                    }
+                    .into()
+                } else {
+                    access.into()
+                }
             }
-            .into(),
             Err(error) => ResolveFailure {
                 category: category(error).into(),
                 retry_after: MessageField::none(),

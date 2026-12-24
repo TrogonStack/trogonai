@@ -6,7 +6,7 @@ product:
   name: Agents
   tagline: Define an agent once, revise it safely and run any revision on demand.
   order: 2
-  status: preview
+  status: public_preview
   icon: bot
   color: "#14B8A6"
 guarantees:
@@ -119,6 +119,9 @@ a model to remember.
 
 <AgentWorkflow />
 
+[Explore agent teams](./agent-teams.md) to see how a lead could assign work,
+ask for independent reviews and recover a task after a tester disconnects.
+
 ## What we promise
 
 <FeatureGrid :items="$frontmatter.guarantees" />
@@ -137,6 +140,7 @@ a model to remember.
 
 **Connecting and protecting**
 
+- [Embed the Harness in Rust or Wasm and choose which tools it can use](/product/harness)
 - [ACP Conformance](/architecture/acp-conformance)
 - [Third-party Connections](/architecture/third-party-connections)
 - [Keys & Secrets](/product/keys-and-secrets)

@@ -20,6 +20,9 @@ where
     router.layer(
         TraceLayer::new_for_http()
             .make_span_with(|request: &Request<Body>| {
+                if crate::http::is_operational_path(request.uri().path()) {
+                    return Span::none();
+                }
                 let span = tracing::info_span!(
                     span::HTTP_SERVER_REQUEST,
                     otel.kind = "server",

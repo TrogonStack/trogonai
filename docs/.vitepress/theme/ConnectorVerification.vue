@@ -56,6 +56,16 @@ const checks: Check[] = [
     how: "Signature",
     text: "Signature over the timestamp and body, inside a five minute window. Zoom's URL validation is answered on the spot.",
   },
+  {
+    slug: "livekit",
+    how: "Signed token",
+    text: "A token signed with your API secret, tied to the body by its SHA-256, and checked before anything is read.",
+  },
+  {
+    slug: "enroute",
+    how: "Signed key",
+    text: "An Ed25519 signature over the method, URL and body digest, checked against your hook public key inside a five minute window.",
+  },
 ];
 
 const outbound: Pick<Check, "slug" | "how">[] = [

@@ -23,7 +23,7 @@ impl ScheduleSubject {
     }
 
     fn with_prefix(prefix: &str, schedule_id: &ScheduleId) -> Self {
-        let subject = format!("{prefix}.{schedule_id}");
+        let subject = format!("{prefix}.{}", schedule_id.storage_key());
         Self {
             subject,
             schedule_id: schedule_id.clone(),

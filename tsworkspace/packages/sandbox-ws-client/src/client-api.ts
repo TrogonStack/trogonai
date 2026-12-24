@@ -37,6 +37,8 @@ export type SandboxClientApi = Pick<
   | 'resumeLease'
   | 'suspendLease'
   | 'wakeLease'
+  | 'checkpointLease'
+  | 'resetLease'
   | 'snapshotLease'
   | 'snapshotDelete'
   | 'nativeSnapshotDelete'
@@ -80,4 +82,5 @@ export type SandboxClientApi = Pick<
   | 'removeUserFromGroup'
   | 'evidenceStream'
   | 'subscribeEvidence'
->;
+> &
+  Partial<Pick<SandboxWsClient, 'attachTerminal' | 'terminalDetach'>>;

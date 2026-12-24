@@ -17,7 +17,7 @@ pub struct DecisionEvent<'a> {
     /// The principal the ingress subject carried, never a header or a payload.
     pub caller: &'a SubjectPrincipal,
     pub agent_id: &'a A2aAgentId,
-    /// The method in its `message/send` spelling.
+    /// The method in its `SendMessage` spelling.
     pub method: &'a str,
     pub read_only: ReadOnly,
     /// The gateway's trace id, a UUID.

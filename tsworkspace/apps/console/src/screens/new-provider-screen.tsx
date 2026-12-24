@@ -4,9 +4,10 @@ import { PageHeader } from '@/components/page-header';
 import { useNotify } from '@/components/ui/toaster';
 import { RegistrationForm } from '@/features/provider-connections/components/registration-form';
 import type { RegistrationDraft } from '@/features/provider-connections/domain/draft';
+import type { Preset } from '@/features/provider-connections/forms/presets';
 import { useRegisterConnection } from '@/features/provider-connections/queries';
 
-export function NewProviderScreen() {
+export function NewProviderScreen({ initialPreset }: { initialPreset?: Preset }) {
   const navigate = useNavigate();
   const register = useRegisterConnection();
   const notify = useNotify();
@@ -27,9 +28,9 @@ export function NewProviderScreen() {
       <PageHeader
         eyebrow="Model access"
         title="New provider connection"
-        description="The configuration is committed by digest at registration and cannot be edited afterwards."
+        description="Configure the endpoint, models and authentication for your provider. Endpoint and model settings are fixed after registration."
       />
-      <RegistrationForm onSubmit={submit} submitError={register.error} />
+      <RegistrationForm onSubmit={submit} submitError={register.error} initialPreset={initialPreset} />
     </div>
   );
 }
