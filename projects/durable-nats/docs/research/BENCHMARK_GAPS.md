@@ -55,6 +55,11 @@ DURABLE_NATS_E2E=1 DURABLE_NATS_LIVE_REQUIRED=1 mise exec -- pnpm exec vitest ru
   test/journalPageE2E.test.ts test/remoteFanoutE2E.test.ts --maxWorkers=1
 ```
 
+`DURABLE_NATS_E2E=1` selects these live suites. The harness reads
+`DURABLE_NATS_LIVE_REQUIRED=1` when a required container, broker or engine
+prerequisite is unavailable and turns that prerequisite skip into a failure.
+It does not change the suite-level `DURABLE_NATS_E2E` gate.
+
 The A1 check preloads 256 keys, issues 500 logical increments and repeats
 selected IDs. Set `DURABLE_NATS_A1_FULL=1` on the Vitest command for a
 million keys and a million increments. Both use ten signed counters per key
