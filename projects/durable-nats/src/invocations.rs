@@ -308,6 +308,15 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+impl Inbox {
+    pub fn open_calls(&self) -> usize {
+        self.records
+            .values()
+            .filter(|entry| !entry.terminal())
+            .count()
+    }
+}
+
 impl Invocation {
     // Unlike mark_pending, releasing a lease for a wait or continuation does
     // not end the current attempt.

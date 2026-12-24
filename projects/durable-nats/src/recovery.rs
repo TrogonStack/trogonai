@@ -22,7 +22,7 @@ use crate::pipeline::{flush_outbox, has_sendable, NatsIo, OutboxStatus, Pipeline
 use crate::protocol::OutgoingTimeout;
 use crate::store::{load_state_bounded, save_state_bounded, Cache, PayloadLimit, StoreError};
 
-const MAX_TIMER_RECONCILIATION_CANDIDATES: usize = 64;
+const TIMER_REPAIR_BATCH: usize = 64;
 
 /// Origins whose outbox is waiting to be resent, shared by every transport of
 /// one process.
@@ -166,17 +166,28 @@ impl OutboxRecovery {
                     continue;
                 }
                 let mut cache = HashMap::new();
-                if let Err(e) = io.reconcile_timers(&mut cache, &origin, clock).await {
-                    tracing::warn!(err = %e, origin = %origin, "timer reconciliation stalled");
-                    match retries.get(&origin).and_then(|r| r.next(Instant::now())) {
-                        Some(next) => {
-                            retries.insert(origin, next);
+                let repaired = match io.reconcile_timers(&mut cache, &origin, clock).await {
+                    Ok(repaired) => repaired,
+                    Err(e) => {
+                        tracing::warn!(err = %e, origin = %origin, "timer reconciliation stalled");
+                        match retries.get(&origin).and_then(|r| r.next(Instant::now())) {
+                            Some(next) => {
+                                retries.insert(origin, next);
+                            }
+                            None => {
+                                tracing::warn!(origin = %origin, "timer reconciliation gave up; leaving it to the sweep");
+                                retries.remove(&origin);
+                            }
                         }
-                        None => {
-                            tracing::warn!(origin = %origin, "timer reconciliation gave up; leaving it to the sweep");
-                            retries.remove(&origin);
-                        }
+                        continue;
                     }
+                };
+                if repaired {
+                    // A repair can fill only one bounded batch. Retry
+                    // immediately after flushing so the next batch does not
+                    // wait for the periodic sweep.
+                    let status = flush_outbox(io, &mut cache, &origin, clock).await;
+                    schedule_timer_repair_retry(&mut retries, origin, Instant::now(), status);
                     continue;
                 }
                 if flush_outbox(io, &mut cache, &origin, clock).await == OutboxStatus::Empty {
@@ -252,6 +263,28 @@ fn backoff(attempt: u32) -> Duration {
         .min(OUTBOX_RETRY_MAX)
 }
 
+fn schedule_timer_repair_retry(
+    retries: &mut HashMap<String, Retry>,
+    origin: String,
+    now: Instant,
+    status: OutboxStatus,
+) {
+    if status == OutboxStatus::Empty {
+        retries.insert(origin, Retry::first(now));
+        return;
+    }
+
+    match retries.get(&origin).and_then(|retry| retry.next(now)) {
+        Some(next) => {
+            retries.insert(origin, next);
+        }
+        None => {
+            tracing::warn!(origin = %origin, "timer repair outbox flush gave up; leaving it to the sweep");
+            retries.remove(&origin);
+        }
+    }
+}
+
 /// When the server holding the cluster's outbox sweep gives it up, in
 /// milliseconds on the shared [`ServerClock`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,65 +349,36 @@ pub async fn claim_sweep(kv: &Store, clock: &ServerClock) -> bool {
 /// Origins holding outbox entries a request could claim now. Reads every
 /// origin's state, so callers keep it off any hot path.
 pub async fn origins_with_sendable_outbox(kv: &Store, clock: &ServerClock) -> Vec<String> {
-    let keys = match crate::server::collect_kv_keys(kv).await {
-        Ok(keys) => keys,
-        Err(e) => {
-            tracing::error!(err = %e, "outbox scan: kv keys");
-            return Vec::new();
-        }
-    };
+    matching_origins(kv, |state| has_sendable(state, clock.now())).await
+}
+
+async fn matching_origins(
+    kv: &Store,
+    matches: impl Fn(&crate::store::OriginState) -> bool,
+) -> Vec<String> {
     let mut origins = Vec::new();
-    for key in keys {
-        if crate::constants::is_reserved_key(&key) {
-            continue;
+    if let Err(error) = crate::inventory::scan(kv, |state| {
+        if matches(state) {
+            origins.push(state.origin.clone());
         }
-        match crate::store::load_state_at_key(kv, &key).await {
-            Ok(Some((state, _))) if has_sendable(&state, clock.now()) => origins.push(state.origin),
-            Ok(_) => {}
-            Err(e) => tracing::error!(err = %e, key = %key, "outbox scan: unmarshal"),
-        }
+    })
+    .await
+    {
+        tracing::error!(%error, "incomplete origin scan");
     }
     origins
 }
 
-/// Origins whose retained state has scoped timer candidates but no queued
-/// timer outbox. This bounded scan runs only from the periodic recovery sweep.
-pub async fn origins_with_timer_candidates(kv: &Store) -> Vec<String> {
-    let keys = match crate::server::collect_kv_keys(kv).await {
-        Ok(keys) => keys,
-        Err(e) => {
-            tracing::error!(err = %e, "timer scan: kv keys");
-            return Vec::new();
-        }
-    };
-    let mut origins = Vec::new();
-    for key in keys {
-        if crate::constants::is_reserved_key(&key) {
-            continue;
-        }
-        let Ok(Some((state, _))) = crate::store::load_state_at_key(kv, &key).await else {
-            continue;
-        };
-        if !state.timeouts.is_empty()
-            || matches!(
-                &state.timeout_namespace,
-                crate::timer_migration::TimeoutNamespace::Legacy { .. }
-            )
-            || crate::schedules::has_pending_catch_up(&state)
-            || expected_timer_outbox(&state).is_empty()
-        {
-            continue;
-        }
-        origins.push(state.origin);
-        if origins.len() == MAX_TIMER_RECONCILIATION_CANDIDATES {
-            tracing::warn!(
-                limit = MAX_TIMER_RECONCILIATION_CANDIDATES,
-                "timer reconciliation candidate scan reached its bound"
-            );
-            break;
-        }
-    }
-    origins
+fn has_timer_candidates(state: &crate::store::OriginState) -> bool {
+    state.timeouts.is_empty()
+        && !matches!(
+            &state.timeout_namespace,
+            crate::timer_migration::TimeoutNamespace::Legacy { .. }
+        )
+        && !crate::schedules::has_pending_catch_up(state)
+        && (!state.schedules.is_empty()
+            || state.promises.values().any(|promise| promise.is_pending()))
+        && !expected_timer_outbox(state).is_empty()
 }
 
 /// Reconciles scoped timer registrations after an outbox was cleared. A
@@ -447,14 +451,6 @@ async fn reconcile_missing_timers_inner(
         return Ok(false);
     }
     *items_examined = u64::try_from(expected.len()).unwrap_or(u64::MAX);
-    if expected.len() > MAX_TIMER_RECONCILIATION_CANDIDATES {
-        return Err(StoreError::Kv(format!(
-            "timer reconciliation candidate count {} exceeds {}",
-            expected.len(),
-            MAX_TIMER_RECONCILIATION_CANDIDATES
-        )));
-    }
-
     let stream = io
         .js
         .get_stream(STREAM_NAME)
@@ -476,7 +472,11 @@ async fn reconcile_missing_timers_inner(
             Err(error)
                 if error.kind() == async_nats::jetstream::stream::DirectGetErrorKind::NotFound =>
             {
-                missing.push(timer)
+                // Check the full set for mismatches before publishing any repair.
+                // A later pass skips restored subjects and advances to the next batch.
+                if missing.len() < TIMER_REPAIR_BATCH {
+                    missing.push(timer);
+                }
             }
             Err(error) => {
                 return Err(StoreError::Kv(format!(
@@ -622,11 +622,16 @@ async fn sweep(
                 if debug_mode.is_active() || !claim_sweep(&kv, &clock).await {
                     continue;
                 }
-                for origin in origins_with_sendable_outbox(&kv, &clock).await {
-                    recovery.schedule(&origin);
-                }
-                for origin in origins_with_timer_candidates(&kv).await {
-                    recovery.schedule(&origin);
+                let scan = crate::inventory::scan(&kv, |state| {
+                    if has_sendable(state, clock.now()) || has_timer_candidates(state) {
+                        recovery.schedule(&state.origin);
+                    }
+                });
+                tokio::select! {
+                    _ = shutdown(ctx.clone()) => return,
+                    result = scan => if let Err(error) = result {
+                        tracing::error!(%error, "incomplete recovery scan");
+                    }
                 }
             }
             changed = ctx.changed() => {
@@ -659,6 +664,19 @@ mod tests {
             attempts += 1;
         }
         assert_eq!(attempts, OUTBOX_RETRY_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_stalled_timer_repair_flush_uses_backoff() {
+        let now = Instant::now();
+        let origin = "timer-repair".to_owned();
+        let mut retries = HashMap::from([(origin.clone(), Retry::first(now))]);
+
+        schedule_timer_repair_retry(&mut retries, origin.clone(), now, OutboxStatus::Stalled);
+
+        let retry = retries.get(&origin).unwrap();
+        assert_eq!(retry.attempt, 1);
+        assert_eq!(retry.due, now + OUTBOX_RETRY_BASE * 2);
     }
 
     #[test]

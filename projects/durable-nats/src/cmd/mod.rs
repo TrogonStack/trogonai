@@ -5,6 +5,7 @@ pub mod connect_serve;
 pub mod dev;
 pub mod invoke;
 pub mod journal;
+pub mod pending;
 pub mod promises;
 pub mod repair;
 pub mod schedules;
@@ -33,6 +34,7 @@ enum Command {
     ConnectServe(connect_serve::Args),
     Dev(dev::Args),
     Serve(serve::Args),
+    Pending(pending::Args),
     Promises(promises::Args),
     Repair(repair::Args),
     Tasks(tasks::Args),
@@ -51,6 +53,7 @@ pub async fn execute() -> anyhow::Result<()> {
         Command::ConnectServe(args) => connect_serve::run(args).await,
         Command::Dev(args) => dev::run(args).await,
         Command::Serve(args) => serve::run(args).await,
+        Command::Pending(args) => pending::run(args).await,
         Command::Promises(args) => promises::run(args).await,
         Command::Repair(args) => repair::run(args).await,
         Command::Tasks(args) => tasks::run(args).await,

@@ -364,3 +364,64 @@ async fn recovery_delivers_an_overdue_legacy_deadline_without_request_traffic() 
 
     timeout_message(&sub, "promise.timeout", &state.origin).await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker with NATS direct-get and scheduler support"]
+async fn recovery_repairs_more_than_one_batch_of_missing_timers() -> anyhow::Result<()> {
+    let (_container, nc, js) = broker().await?;
+    let kv = durable_nats::stream::ensure_kv(&js).await?;
+    let mut state = OriginState::new("scoped.reconcile.batches");
+    let deadline = chrono::Utc::now().timestamp_millis() + 120_000;
+    for i in 0..65 {
+        request(
+            &mut state,
+            "promise.create",
+            json!({
+                "id": format!("timer-{i}"), "timeoutAt": deadline,
+                "tags": {"workflow:timer": "true"}
+            }),
+        );
+    }
+    assert_eq!(state.timeouts.len(), 65);
+    state.timeouts.clear();
+    kv.put(
+        durable_nats::store::kv_key(&state.origin),
+        serde_json::to_vec(&state)?.into(),
+    )
+    .await?;
+    let io = NatsIo {
+        nc: &nc,
+        js: &js,
+        kv: &kv,
+    };
+    let mut cache = HashMap::new();
+    let clock = ServerClock::new();
+    for count in [64, 1] {
+        assert!(
+            io.reconcile_timers(&mut cache, &state.origin, &clock)
+                .await?
+        );
+        let (saved, _) = durable_nats::store::load_state_at_key(
+            &kv,
+            &durable_nats::store::kv_key(&state.origin),
+        )
+        .await?
+        .unwrap();
+        assert_eq!(saved.timeouts.len(), count);
+        assert_eq!(
+            flush_outbox(&io, &mut cache, &state.origin, &clock).await,
+            OutboxStatus::Empty
+        );
+    }
+    assert!(
+        !io.reconcile_timers(&mut cache, &state.origin, &clock)
+            .await?
+    );
+    let stream = js.get_stream(durable_nats::stream::STREAM_NAME).await?;
+    for i in 0..65 {
+        let subject =
+            durable_nats::stream::promise_timeout_subject(&state.origin, &format!("timer-{i}"));
+        stream.direct_get_last_for_subject(subject).await?;
+    }
+    Ok(())
+}
