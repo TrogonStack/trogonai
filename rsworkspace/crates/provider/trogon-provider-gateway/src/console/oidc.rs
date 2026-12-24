@@ -45,12 +45,12 @@ pub(super) struct Oidc {
     pub(super) authentication: PublicDashboardAuthentication,
 }
 
-fn transport() -> oidc_reqwest::ClientBuilder {
-    oidc_reqwest::Client::builder()
+fn transport() -> otlp_reqwest::ClientBuilder {
+    otlp_reqwest::Client::builder()
         .https_only(true)
         .no_proxy()
-        .redirect(oidc_reqwest::redirect::Policy::none())
-        .retry(oidc_reqwest::retry::never())
+        .redirect(otlp_reqwest::redirect::Policy::none())
+        .retry(otlp_reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
 }
@@ -98,7 +98,7 @@ impl Oidc {
         }
         let mut builder = transport();
         if let Some(pem) = ca_pem {
-            let roots = oidc_reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
+            let roots = otlp_reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
             let [root] = roots.try_into().map_err(|_| OidcError::Configuration)?;
             builder = builder.tls_certs_only([root]);
         }

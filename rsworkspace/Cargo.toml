@@ -394,6 +394,8 @@ regress = { version = "=0.12.0", features = ["utf16"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls", "stream"] }
 # The reqwest that opentelemetry-http implements its HTTP client for. An OTLP
 # exporter that needs its own TLS roots builds its client from this one.
+# trogon_oidc also takes its HTTP client from this version. Bazel cannot resolve a
+# second alias for it, so every member shares this one.
 otlp-reqwest = { package = "reqwest", version = "=0.13.4", default-features = false, features = ["blocking", "rustls"] }
 rrule = "=0.14.0"
 rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
