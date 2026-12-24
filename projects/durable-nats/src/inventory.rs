@@ -31,11 +31,22 @@ pub async fn scan(kv: &Store, mut observe: impl FnMut(&OriginState)) -> anyhow::
     let mut entries = kv.watch_with_history(">").await?;
     let mut failure = None;
     loop {
-        let entry = tokio::time::timeout(std::time::Duration::from_secs(30), entries.try_next())
-            .await??
-            .ok_or_else(|| {
+        let entry = match tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            entries.try_next(),
+        )
+        .await
+        {
+            Ok(entry) => entry?.ok_or_else(|| {
                 anyhow::anyhow!("KV inventory ended before reaching the current state")
-            })?;
+            })?,
+            Err(_) if kv.stream.get_info().await?.state.messages == 0 => {
+                // The stream may have become empty after the initial check
+                // and before the history consumer was created.
+                return failure.map_or(Ok(()), Err);
+            }
+            Err(error) => return Err(error.into()),
+        };
         if entry.operation == Operation::Put && !crate::constants::is_reserved_key(&entry.key) {
             match decode(kv, &entry).await {
                 Ok(state) => observe(&state),

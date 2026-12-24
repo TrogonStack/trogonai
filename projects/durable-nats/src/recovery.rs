@@ -166,17 +166,28 @@ impl OutboxRecovery {
                     continue;
                 }
                 let mut cache = HashMap::new();
-                if let Err(e) = io.reconcile_timers(&mut cache, &origin, clock).await {
-                    tracing::warn!(err = %e, origin = %origin, "timer reconciliation stalled");
-                    match retries.get(&origin).and_then(|r| r.next(Instant::now())) {
-                        Some(next) => {
-                            retries.insert(origin, next);
+                let repaired = match io.reconcile_timers(&mut cache, &origin, clock).await {
+                    Ok(repaired) => repaired,
+                    Err(e) => {
+                        tracing::warn!(err = %e, origin = %origin, "timer reconciliation stalled");
+                        match retries.get(&origin).and_then(|r| r.next(Instant::now())) {
+                            Some(next) => {
+                                retries.insert(origin, next);
+                            }
+                            None => {
+                                tracing::warn!(origin = %origin, "timer reconciliation gave up; leaving it to the sweep");
+                                retries.remove(&origin);
+                            }
                         }
-                        None => {
-                            tracing::warn!(origin = %origin, "timer reconciliation gave up; leaving it to the sweep");
-                            retries.remove(&origin);
-                        }
+                        continue;
                     }
+                };
+                if repaired {
+                    // A repair can fill only one bounded batch. Retry
+                    // immediately after flushing so the next batch does not
+                    // wait for the periodic sweep.
+                    let _ = flush_outbox(io, &mut cache, &origin, clock).await;
+                    retries.insert(origin, Retry::first(Instant::now()));
                     continue;
                 }
                 if flush_outbox(io, &mut cache, &origin, clock).await == OutboxStatus::Empty {
@@ -317,10 +328,6 @@ pub async fn claim_sweep(kv: &Store, clock: &ServerClock) -> bool {
 /// origin's state, so callers keep it off any hot path.
 pub async fn origins_with_sendable_outbox(kv: &Store, clock: &ServerClock) -> Vec<String> {
     matching_origins(kv, |state| has_sendable(state, clock.now())).await
-}
-
-pub async fn origins_with_timer_candidates(kv: &Store) -> Vec<String> {
-    matching_origins(kv, has_timer_candidates).await
 }
 
 async fn matching_origins(
