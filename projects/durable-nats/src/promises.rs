@@ -328,9 +328,11 @@ pub(crate) fn get_with_journal(
     if limit <= 1 || ordinary.len() >= JOURNAL_REPLY_BYTES {
         return ordinary;
     }
-    let Some((parent, suffix)) = data.id.rsplit_once('/') else {
+    let Some(split) = data.id.rfind(['/', '.']) else {
         return ordinary;
     };
+    let (parent, rest) = data.id.split_at(split);
+    let (separator, suffix) = rest.split_at(1);
     let Ok(start) = suffix.parse::<u32>() else {
         return ordinary;
     };
@@ -349,7 +351,7 @@ pub(crate) fn get_with_journal(
         let Some(index) = start.checked_add(offset) else {
             break;
         };
-        let Some(child) = state.promises.get(&format!("{parent}/{index}")) else {
+        let Some(child) = state.promises.get(&format!("{parent}{separator}{index}")) else {
             break;
         };
         if !tail.is_empty() {

@@ -1,10 +1,10 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "15523bceb1bd64063a4ac27e473dc6a994252c18"
+REVISION = "472f58e199bf101aa9e38088dcb613c146e958e0"
 
 SOURCES = {
     "store": "aa107a22e8085b441a4551a859eb33db73a79aff98aad5a0c18c59eca7a86b2b",
-    "promises": "aef4eaca16128f7ef993a0ed8c78328bf4dd003e7cc5cb2b201dfc5ede216073",
+    "promises": "33ba1a409fcab9befd1bff10faf71eef99292a45d1b7ade1016dd76f3d8d8cac",
     "tasks": "046f1ae2c5dbf6ce418214e7dff67b4c14f8912933c101e6ac6f61362b378285",
     "handler": "40edb67f719028eeb47f1745c597a73b62fc389540b9072bec7a6943e8c54f60",
     "protocol": "339044bced08409e84f4c01fb298dc368666b241e13f7e2ef003ccc431f96863",

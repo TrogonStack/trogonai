@@ -264,6 +264,8 @@ interface ResultWaitFailure {
 }
 
 export interface ResultWaitOptions {
+  /** Delay between authoritative reads when no completion arrives. Defaults to 500 ms. */
+  pollIntervalMs?: number;
   /** Total caller-side wait budget. Defaults to 60 seconds. */
   timeoutMs?: number;
   /** Cancels only the local wait. The durable run is not changed. */
@@ -387,6 +389,10 @@ export class Handle<T> {
    */
   async result(options: ResultWaitOptions = {}): Promise<T> {
     const timeoutMs = normalizeWaitMs(options.timeoutMs, RESULT_WAIT_MS, "Handle.result()");
+    const pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
+    if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1 || pollIntervalMs > 2_147_483_647) {
+      throw new RangeError("Handle.result(): pollIntervalMs must be a positive 32-bit timer interval");
+    }
     if (options.signal?.aborted) throw abortError("Handle.result()");
 
     const resources = waitState(this.promises);
@@ -411,10 +417,9 @@ export class Handle<T> {
       signal.addEventListener("abort", onAbort, { once: true });
       removeAbortListener = () => signal.removeEventListener("abort", onAbort);
     });
-    const pollAttempts = Math.max(1, Math.ceil(timeoutMs / POLL_INTERVAL_MS));
     const pollingPromise = this.resultViaPolling(
       retirement.signal,
-      pollAttempts,
+      pollIntervalMs,
       timeoutMs,
       failure,
       resources,
@@ -552,11 +557,12 @@ export class Handle<T> {
 
   private async resultViaPolling(
     signal: AbortSignal,
-    pollAttempts: number,
+    pollIntervalMs: number,
     timeoutMs: number,
     failure: ResultWaitFailure,
     resources: WaitResourceState,
   ): Promise<T> {
+    const pollAttempts = Math.max(1, Math.ceil(timeoutMs / pollIntervalMs));
     for (let i = 0; i < pollAttempts; i++) {
       signal.throwIfAborted();
       let p: DurablePromise;
@@ -566,7 +572,7 @@ export class Handle<T> {
         if (signal.aborted) throw abortError("Handle.result()");
         if (!isCallerWaitTransportError(error)) throw error;
         failure.firstError ??= error;
-        await waitForPoll(signal, resources);
+        await waitForPoll(signal, resources, pollIntervalMs);
         continue;
       }
       signal.throwIfAborted();
@@ -575,7 +581,7 @@ export class Handle<T> {
         return this.decodeSettled(p);
       }
 
-      await waitForPoll(signal, resources);
+      await waitForPoll(signal, resources, pollIntervalMs);
     }
 
     signal.throwIfAborted();
@@ -1497,9 +1503,9 @@ function isCallerWaitTransportError(error: unknown): boolean {
   return status === 401 || status === 403 || status === 408 || status === 429;
 }
 
-function waitForPoll(signal: AbortSignal, resources: WaitResourceState): Promise<void> {
+function waitForPoll(signal: AbortSignal, resources: WaitResourceState, pollIntervalMs: number): Promise<void> {
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(finish, POLL_INTERVAL_MS);
+    const timer = setTimeout(finish, pollIntervalMs);
     resources.pollTimers++;
     signal.addEventListener("abort", finish, { once: true });
     if (signal.aborted) finish();
