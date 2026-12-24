@@ -75,7 +75,10 @@ Edits to one file run one at a time, in the order the program asked, even under
 ### 5. A rerun never repeats a change, and never trusts a stale read
 
 A rerun of an interrupted script is answered from the script journal, as today,
-with these rules for built-ins:
+with these rules for built-ins. A change here is a file change or a shell command.
+An MCP call is not one: a rerun that makes it again sends the same idempotency
+key, so it keeps the rules it has today, even when it changes something on its
+server.
 
 - **Reads run again.** A read-only file call is safe to repeat, so a rerun makes
   it and compares the answer with the recorded one. When they match, the rerun
@@ -137,6 +140,10 @@ rules. A program uses the tools, which already have a gate.
   opts in must be one whose effects Decision 4 can report.
 - The script journal records when a change starts, which is a format change under
   the session's documented codecs. Journals written before it still load.
+- The decision lands in steps: read-only file tools first, then file changes,
+  then the shell. Until file changes land, no script can hold a change as
+  Decision 5 defines it, so a stale read always continues live and the two stop
+  rules have nothing to apply to.
 - A rerun of a script that read a file and then edited it stops, because the
   script's own edit makes the read stale. The report tells the model what was
   done, and it continues with a new script.
