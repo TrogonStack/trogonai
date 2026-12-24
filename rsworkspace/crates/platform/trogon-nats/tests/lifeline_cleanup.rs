@@ -1,0 +1,196 @@
+#![cfg(feature = "test-support")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    clippy::disallowed_methods,
+    reason = "tests drive the daemon directly"
+)]
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use testcontainers_modules::testcontainers::bollard::{
+    Docker,
+    models::ContainerCreateBody,
+    query_parameters::{CreateContainerOptions, StartContainerOptions},
+};
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, Command};
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
+
+const CHILD: &str = "LIFELINE_CLEANUP_CHILD";
+const IDS_FILE: &str = "LIFELINE_CLEANUP_IDS_FILE";
+const RELEASE_FILE: &str = "LIFELINE_CLEANUP_RELEASE_FILE";
+const READY_LIMIT: Duration = Duration::from_secs(120);
+const GONE_LIMIT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(50);
+
+/// Starts this process's lifeline and a container that carries only its label, then ends in `mode`. Writes the
+/// container id and lifeline id to `IDS_FILE` before ending.
+#[tokio::test]
+async fn labelled_only_child() -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(mode) = std::env::var(CHILD) else {
+        return Ok(());
+    };
+    let ids_file = PathBuf::from(std::env::var(IDS_FILE)?);
+    let lifeline = trogon_nats::test_support::process_lifeline().await;
+    let docker = Docker::connect_with_defaults()?;
+    let image = docker
+        .inspect_container(lifeline, None)
+        .await?
+        .image
+        .ok_or("the lifeline has no image")?;
+    let container = create_container(&docker, &image, Some(lifeline)).await?;
+    std::fs::write(&ids_file, format!("{container}\n{lifeline}\n"))?;
+    match mode.as_str() {
+        "exit" => {
+            let release = PathBuf::from(std::env::var(RELEASE_FILE)?);
+            let deadline = Instant::now() + READY_LIMIT;
+            while !release.exists() {
+                if Instant::now() >= deadline {
+                    panic!("the release file never appeared");
+                }
+                tokio::time::sleep(POLL).await;
+            }
+        }
+        "kill" => tokio::time::sleep(Duration::from_secs(300)).await,
+        other => panic!("unknown child mode {other}"),
+    }
+    Ok(())
+}
+
+async fn create_container(
+    docker: &Docker,
+    image: &str,
+    lifeline: Option<&str>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let labels = lifeline.map(|id| HashMap::from([(TEST_LIFELINE_LABEL.to_owned(), id.to_owned())]));
+    let created = docker
+        .create_container(
+            None::<CreateContainerOptions>,
+            ContainerCreateBody {
+                image: Some(image.to_owned()),
+                entrypoint: Some(vec!["sleep".to_owned()]),
+                cmd: Some(vec!["300".to_owned()]),
+                labels,
+                ..Default::default()
+            },
+        )
+        .await?;
+    docker
+        .start_container(&created.id, None::<StartContainerOptions>)
+        .await?;
+    Ok(created.id)
+}
+
+async fn spawn_child(mode: &str, directory: &Path) -> Result<(Child, PathBuf, PathBuf), Box<dyn std::error::Error>> {
+    let ids_file = directory.join(format!("ids-{mode}"));
+    let release_file = directory.join(format!("release-{mode}"));
+    let child = Command::new(std::env::current_exe()?)
+        .args(["--exact", "labelled_only_child", "--nocapture"])
+        .env(CHILD, mode)
+        .env(IDS_FILE, &ids_file)
+        .env(RELEASE_FILE, &release_file)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    Ok((child, ids_file, release_file))
+}
+
+async fn wait_for_ids(path: &Path, child: &mut Child) -> Result<(String, String), Box<dyn std::error::Error>> {
+    let deadline = Instant::now() + READY_LIMIT;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let mut lines = text.lines();
+            if let (Some(container), Some(lifeline)) = (lines.next(), lines.next()) {
+                return Ok((container.to_owned(), lifeline.to_owned()));
+            }
+        }
+        if let Some(status) = child.try_wait()? {
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = pipe.read_to_string(&mut stderr).await;
+            }
+            return Err(format!("the child ended ({status}) before it wrote its ids: {stderr}").into());
+        }
+        if Instant::now() >= deadline {
+            return Err("the child did not write its ids in time".into());
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn wait_gone(docker: &Docker, id: &str) -> bool {
+    let deadline = Instant::now() + GONE_LIMIT;
+    loop {
+        match docker.inspect_container(id, None).await {
+            Err(error) if is_missing_container(&error, id) => return true,
+            Ok(_) => {}
+            Err(error) => eprintln!("inspect {id} while waiting for cleanup: {error}"),
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn exists(docker: &Docker, id: &str) -> bool {
+    matches!(docker.inspect_container(id, None).await, Ok(_))
+}
+
+async fn check_cleanup(kill: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let (mut child, ids_file, release_file) = spawn_child(if kill { "kill" } else { "exit" }, directory.path()).await?;
+    let (own, lifeline) = wait_for_ids(&ids_file, &mut child).await?;
+    let docker = Docker::connect_with_defaults()?;
+    let image = docker
+        .inspect_container(&lifeline, None)
+        .await?
+        .image
+        .ok_or("the child lifeline has no image")?;
+    let other_lifeline = uuid::Uuid::new_v4().to_string();
+    let other = create_container(&docker, &image, Some(&other_lifeline)).await?;
+    let plain = create_container(&docker, &image, None).await?;
+
+    if kill {
+        child.kill().await?;
+        let _ = child.wait_with_output().await?;
+    } else {
+        std::fs::write(&release_file, b"go\n")?;
+        let output = tokio::time::timeout(READY_LIMIT, child.wait_with_output()).await??;
+        assert!(
+            output.status.success(),
+            "the child failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let own_gone = wait_gone(&docker, &own).await;
+    let other_left = exists(&docker, &other).await;
+    let plain_left = exists(&docker, &plain).await;
+    for id in [&own, &other, &plain, &lifeline] {
+        let _ = trogon_nats::test_support::kill_then_remove(&docker, id).await;
+    }
+    assert!(
+        own_gone,
+        "the container labelled with the test lifeline {own} outlived its test process"
+    );
+    assert!(other_left, "cleanup removed another lifeline's container {other}");
+    assert!(plain_left, "cleanup removed the unlabelled container {plain}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_labelled_only_container_goes_when_its_test_process_exits() -> Result<(), Box<dyn std::error::Error>> {
+    check_cleanup(false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_labelled_only_container_goes_when_its_test_process_is_killed() -> Result<(), Box<dyn std::error::Error>> {
+    check_cleanup(true).await
+}

@@ -19,10 +19,13 @@
 //! container is reset by killing every process but its PID 1, which there would end the lifeline. Nor can a container
 //! a test stops while an exec runs in it, such as an open terminal: without its own PID namespace the exec outlives
 //! the container's first process, and Podman 4.9 does not remove a container with a running exec. They carry the
-//! lifeline's label instead, and so does every tied container. Test networks carry the same label. The next test
-//! process on the host to start a lifeline removes every labelled container whose lifeline no longer runs and every
-//! labelled network with no container left on it ([`reclaim`]), the containers and networks Docker did not remove
-//! on its own included.
+//! lifeline's label instead, and so does every tied container. Test networks carry the same label. When the test
+//! process ends, a cleanup scoped to its lifeline id removes the containers and unused networks carrying that label,
+//! and the lifeline itself. On an orderly exit or a termination signal it runs in the process; a detached watcher
+//! runs it when the process is killed or aborts. Neither touches another lifeline's containers or an unlabelled
+//! container. Should the watcher not survive either (the whole process tree was killed, or the `docker` command is
+//! unavailable), the next test process on the host to start a lifeline removes every labelled container whose
+//! lifeline no longer runs and every labelled network with no container left on it ([`reclaim`]).
 //!
 //! Observed: rootless Podman leaves the lifeline as an exited container after a SIGKILL (still there 15 s later)
 //! although it was started to be removed on exit; Docker removes it. Podman 4.9 refuses the removal while a tied
@@ -43,6 +46,12 @@ use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+#[cfg(unix)]
+use std::process::{ChildStdin, Command, Stdio};
+#[cfg(unix)]
+use std::sync::{Mutex, Once};
 
 use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
@@ -96,9 +105,55 @@ const RETRY_PAUSE: Duration = Duration::from_millis(50);
 /// Docker's default stop timeout.
 #[cfg(unix)]
 const WATCHDOG_GRACE: Duration = Duration::from_secs(10);
+/// How long an orderly exit or a termination signal may take to clean up this lifeline's containers.
+#[cfg(unix)]
+const EXIT_CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 
 /// Held for the whole process and never dropped: the process exiting is what closes the connection.
 static LIFELINE: OnceCell<Lifeline> = OnceCell::const_new();
+
+/// The lifeline whose containers this process cleans up when it exits, and the input of the detached watcher that
+/// does the same when the process cannot run its own cleanup.
+#[cfg(unix)]
+static EXIT_LIFELINE: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(unix)]
+static WATCHDOG_STDIN: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+/// Runs after the process exits, when it cannot clean up in-process, until it gets `done` from the process. It only
+/// touches resources labelled with the exact lifeline id it was started for.
+#[cfg(unix)]
+const CLEANUP_WATCHDOG: &str = r#"
+read -r marker
+if [ "$marker" = "done" ]; then
+  exit 0
+fi
+command -v docker >/dev/null 2>&1 || exit 0
+lifeline="$1"
+lifeline_label="$2"
+if ids=$(docker ps -aq --filter "label=$lifeline_label" 2>/dev/null); then
+  :
+else
+  ids=""
+  for state in created running paused exited dead stopping; do
+    listed=$(docker ps -aq --filter "label=$lifeline_label" --filter "status=$state" 2>/dev/null) || continue
+    ids="$ids $listed"
+  done
+fi
+if [ -n "$ids" ]; then
+  for id in $ids; do
+    docker kill "$id" >/dev/null 2>&1 || true
+  done
+  for id in $ids; do
+    docker rm -f -v "$id" >/dev/null 2>&1 || true
+  done
+fi
+if networks=$(docker network ls -q --filter "label=$lifeline_label" 2>/dev/null); then
+  for network in $networks; do
+    docker network rm "$network" >/dev/null 2>&1 || true
+  done
+fi
+docker rm -f -v "$lifeline" >/dev/null 2>&1 || true
+"#;
 
 struct Lifeline {
     id: String,
@@ -201,6 +256,9 @@ pub(super) async fn start_listener_container(
 
 async fn start_listener() -> Lifeline {
     let container = start_listener_container(listener_request).await;
+    let id = container.id().to_owned();
+    #[cfg(unix)]
+    prepare_exit_cleanup(&id);
     let host = container.get_host().await.expect("get lifeline container host");
     let port = published_port(&container, PORT).await;
     let connection = tokio::time::timeout(READY_TIMEOUT, async {
@@ -216,9 +274,109 @@ async fn start_listener() -> Lifeline {
     #[cfg(unix)]
     end_on_termination_signal();
     Lifeline {
-        id: container.id().to_owned(),
+        id,
         _container: container,
         _connection: connection,
+    }
+}
+
+/// Registers the in-process exit cleanup and starts the detached watcher for this lifeline id. A failed start is
+/// retried by the next process's reclaim; it never fails the test.
+#[cfg(unix)]
+fn prepare_exit_cleanup(id: &str) {
+    let previous = {
+        let mut current = EXIT_LIFELINE.lock().unwrap_or_else(|error| error.into_inner());
+        current.replace(id.to_owned())
+    };
+    if previous.as_deref() == Some(id) {
+        return;
+    }
+    install_watchdog(id);
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| unsafe {
+        unsafe extern "C" {
+            fn atexit(callback: extern "C" fn()) -> i32;
+        }
+        let _ = atexit(cleanup_at_exit);
+    });
+}
+
+/// Starts the detached watcher and keeps its stdin open until the process exits, or tells it cleanup is done.
+#[cfg(unix)]
+fn install_watchdog(id: &str) {
+    let watchdog = start_cleanup_watchdog(id);
+    *WATCHDOG_STDIN.lock().unwrap_or_else(|error| error.into_inner()) = watchdog;
+}
+
+/// Starts a shell that waits on its stdin until this process exits, however it exits, and then cleans up this
+/// lifeline's labelled resources with the Docker CLI. Its own process group keeps it out of a group termination.
+#[cfg(unix)]
+fn start_cleanup_watchdog(id: &str) -> Option<ChildStdin> {
+    let label = format!("{TEST_LIFELINE_LABEL}={id}");
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(CLEANUP_WATCHDOG)
+        .arg("trogonai-test-lifeline-watchdog")
+        .arg(id)
+        .arg(&label)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut child = command.spawn().ok()?;
+    child.stdin.take()
+}
+
+/// Cleanup on an orderly process exit. The watcher takes over when this fails.
+#[cfg(unix)]
+extern "C" fn cleanup_at_exit() {
+    let id = EXIT_LIFELINE.lock().unwrap_or_else(|error| error.into_inner()).clone();
+    let Some(id) = id else {
+        return;
+    };
+    if cleanup_blocking(&id) {
+        finish_watchdog();
+    }
+}
+
+/// Runs the lifeline-scoped cleanup synchronously, with a bound, for an exit or a termination signal.
+#[cfg(unix)]
+fn cleanup_blocking(id: &str) -> bool {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return false;
+    };
+    let outcome = runtime.block_on(async {
+        tokio::time::timeout(EXIT_CLEANUP_LIMIT, async {
+            let docker = Docker::connect_with_defaults()?;
+            cleanup_lifeline(&docker, id).await
+        })
+        .await
+    });
+    match outcome {
+        Ok(Ok(true)) => true,
+        Ok(Ok(false)) => {
+            eprintln!("clean up containers of this test lifeline: some removals failed");
+            false
+        }
+        Ok(Err(error)) => {
+            eprintln!("clean up containers of this test lifeline: {error}");
+            false
+        }
+        Err(_) => {
+            eprintln!("clean up containers of this test lifeline: still running after {EXIT_CLEANUP_LIMIT:?}");
+            false
+        }
+    }
+}
+
+/// Tells the watcher that the in-process cleanup already finished, so it exits without asking the engine again.
+#[cfg(unix)]
+fn finish_watchdog() {
+    let mut watchdog = WATCHDOG_STDIN.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(mut stdin) = watchdog.take() {
+        let _ = stdin.write_all(b"done\n");
+        let _ = stdin.flush();
     }
 }
 
@@ -302,6 +460,52 @@ async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
         Err(error) if prune_running(&error) => Ok(()),
         pruned => pruned,
     }
+}
+
+/// Removes the containers and unused networks labelled with exactly `id`, then the lifeline container `id` itself.
+/// Another lifeline's resources and unlabelled containers are never touched. Reports whether every removal
+/// succeeded, and logs each failure so one cleanup pass does not hide the rest.
+async fn cleanup_lifeline(docker: &Docker, id: &str) -> Result<bool, DockerError> {
+    let lifeline_label = format!("{TEST_LIFELINE_LABEL}={id}");
+    let filters = HashMap::from([("label".to_owned(), vec![lifeline_label.clone()])]);
+    let listed = list_by_state(&filters, |options| docker.list_containers(options)).await?;
+    let owned = listed
+        .into_iter()
+        .filter(|container| label(container.labels.as_ref(), TEST_LIFELINE_LABEL) == Some(id));
+    let mut complete = true;
+    for container in owned {
+        if let Some(container_id) = container.id.as_deref() {
+            if let Err(error) = remove(docker, container_id).await {
+                eprintln!("remove container {container_id} of this test lifeline: {error}");
+                complete = false;
+            }
+        }
+    }
+    for network in labelled_networks_exact(docker, &lifeline_label, id).await? {
+        let Some(name) = network.name.as_deref().or(network.id.as_deref()) else {
+            continue;
+        };
+        if let Err(error) = remove_if_unused(docker, name).await {
+            eprintln!("remove network {name} of this test lifeline: {error}");
+            complete = false;
+        }
+    }
+    if let Err(error) = remove(docker, id).await {
+        eprintln!("remove the test lifeline container {id}: {error}");
+        complete = false;
+    }
+    Ok(complete)
+}
+
+/// Lists networks labelled with exactly `id`, filtering by the label value and checking it again in the reply.
+async fn labelled_networks_exact(docker: &Docker, label_filter: &str, id: &str) -> Result<Vec<Network>, DockerError> {
+    let filters = HashMap::from([("label".to_owned(), vec![label_filter.to_owned()])]);
+    let options = ListNetworksOptionsBuilder::default().filters(&filters).build();
+    let networks = settled(|| docker.list_networks(Some(options.clone()))).await?;
+    Ok(networks
+        .into_iter()
+        .filter(|network| label(network.labels.as_ref(), TEST_LIFELINE_LABEL) == Some(id))
+        .collect())
 }
 
 /// Has the engine remove the containers with `label` that do not run and are older than `age`. Not a listing and
@@ -455,7 +659,15 @@ fn end_on_termination_signal() {
     };
     std::thread::spawn(move || {
         for signal in signals.forever() {
-            std::thread::sleep(WATCHDOG_GRACE);
+            let started = std::time::Instant::now();
+            let id = EXIT_LIFELINE.lock().unwrap_or_else(|error| error.into_inner()).clone();
+            if let Some(id) = id {
+                let _ = cleanup_blocking(&id);
+            }
+            let remaining = WATCHDOG_GRACE.saturating_sub(started.elapsed());
+            if !remaining.is_zero() {
+                std::thread::sleep(remaining);
+            }
             let _ = emulate_default_handler(signal);
         }
     });
