@@ -438,7 +438,7 @@ export class Worker {
   private readonly natsUrl: string;
   private readonly origin: string;
   private readonly deliveryGroup: string;
-  private readonly deliveryNetwork?: AsyncLocalStorage<Network>;
+  private readonly deliveryNetwork?: AsyncLocalStorage<string>;
   private readonly unversionedQueue: boolean;
   private readonly group: string;
   private readonly pid: string;
@@ -545,7 +545,7 @@ export class Worker {
     this.deliveryGroup = opts.workflowOrigins ? workflowGroup(origin, opts.group) : opts.group;
     if (opts.workflowOrigins) {
       if (opts.codec.protected) throw new TypeError("Workflow origins do not support protected codecs");
-      this.deliveryNetwork = new AsyncLocalStorage<Network>();
+      this.deliveryNetwork = new AsyncLocalStorage<string>();
     }
     if (opts.codec.protected === true && network !== undefined) {
       const exposed = exposedOrigin(network);
@@ -1521,7 +1521,9 @@ export class Worker {
     if (!this.network) {
       throw new Error("Worker not started");
     }
-    return this.deliveryNetwork?.getStore() ?? this.requestNetworkFor(this.network);
+    const origin = this.deliveryNetwork?.getStore();
+    const current = this.requestNetworkFor(this.network);
+    return origin === undefined ? current : forOrigin(current, origin, this.origin);
   }
 
   private stopHeartbeat(taskId: string, version?: number): void {
@@ -1736,12 +1738,13 @@ export class Worker {
     }
     try {
       if (this.deliveryNetwork) {
-        // Execute envelopes carry only the task ID. All descendants share
-        // their root prefix and must use its origin even across heartbeats.
+        // New engines include the authoritative state origin in execute
+        // messages. Keep the root-derived fallback for older engines.
+        const taskOrigin = msg.data.task.origin;
         const root = id.split(".", 1)[0];
-        if (!root || root.includes("\0")) return;
-        const network = forOrigin(this.net, workflowOrigin(this.origin, root), this.origin);
-        await this.deliveryNetwork.run(network, () => this.handleDelivery(id, version));
+        if (!taskOrigin && (!root || root.includes("\0"))) return;
+        const origin = taskOrigin ?? workflowOrigin(this.origin, root!);
+        await this.deliveryNetwork.run(origin, () => this.handleDelivery(id, version));
       } else {
         await this.handleDelivery(id, version);
       }

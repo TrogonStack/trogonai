@@ -1456,6 +1456,8 @@ pub struct DebugTickAction {
 pub struct ExecuteMsgTaskRef {
     pub id: String,
     pub version: i32,
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub origin: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

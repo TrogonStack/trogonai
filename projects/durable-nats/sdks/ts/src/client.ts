@@ -970,13 +970,21 @@ export class Client {
   }
 
   actor(name: string, key: string): ActorClient {
-    return new ActorClient(this.network, name, key, this.codec, `nats://${deliverySubject(this.group, this.network)}`);
+    return new ActorClient(
+      this.network,
+      name,
+      key,
+      this.codec,
+      `nats://${deliverySubject(this.group, this.network)}`,
+      this.scopedRoot,
+    );
   }
 
   actorWorker<S>(name: string, initialState: S, options?: ActorWorkerOptions): ActorWorker<S> {
     return new ActorWorker(this.network, name, initialState, {
       ...options,
       workflowTarget: options?.workflowTarget ?? `nats://${deliverySubject(this.group, this.network)}`,
+      ...(this.scopedRoot === undefined ? {} : { workflowRoot: this.scopedRoot }),
     }, this.codec);
   }
 

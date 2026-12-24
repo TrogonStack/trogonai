@@ -63,7 +63,7 @@ pub fn upsert_execute_msg(state: &mut OriginState, task_id: &str) {
 /// Upserts the execute intent and, for a versioned task, records the parked
 /// diagnostics for this dispatch. The task version and lease are untouched.
 pub fn upsert_execute_msg_at(state: &mut OriginState, task_id: &str, now: i64) {
-    let (addr, version, parking) = {
+    let (addr, version, origin, parking) = {
         let p = match state.promises.get(task_id) {
             Some(p) => p,
             None => return,
@@ -91,7 +91,7 @@ pub fn upsert_execute_msg_at(state: &mut OriginState, task_id: &str, now: i64) {
             dispatch_count: 0,
             last_dispatch_at: now,
         });
-        (addr, version, parking)
+        (addr, version, state.origin.clone(), parking)
     };
 
     let msg = ExecuteMsg {
@@ -103,6 +103,7 @@ pub fn upsert_execute_msg_at(state: &mut OriginState, task_id: &str, now: i64) {
             task: ExecuteMsgTaskRef {
                 id: task_id.to_owned(),
                 version,
+                origin,
             },
         },
     };

@@ -92,6 +92,9 @@ describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("workflow origins", () 
           }));
         }
         expect(worker.resourceCountsForTest().deliverySubscriptions).toBe(1);
+        await expect(client.workflows.get(idFor(0))).rejects.toMatchObject({
+          response: { head: { status: 404 } },
+        });
         await client.close();
         client = await connect();
         for (const value of [0, 757, 799]) {

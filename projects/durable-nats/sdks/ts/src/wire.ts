@@ -435,6 +435,8 @@ export interface EngineInfo {
 export interface ExecuteMsgTaskRef {
   id: string;
   version: number;
+  /** Origin containing the task state, when sent by a current engine. */
+  origin?: string;
 }
 
 export interface ExecuteMsgData {
