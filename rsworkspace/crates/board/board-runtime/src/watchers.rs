@@ -5,6 +5,7 @@ use crate::{
     Store,
     feed::{Cursor, Feed, FeedEvent},
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
+    stream_probe::next_sequence,
     subject_journal::Journal,
 };
 use anyhow::{Context, Result, ensure};
@@ -19,7 +20,7 @@ use board_domain::{
     watcher::{Owner, Target, Watcher},
     watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery},
 };
-use constants::{ATTEMPT_LEASE, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
+use constants::{ATTEMPT_LEASE, BOARD_EVENTS, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
 pub use egress::Egress;
 use futures_util::StreamExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -133,23 +134,23 @@ impl Watchers {
 
     async fn refresh(&self) -> Result<()> {
         let mut cache = self.registrations.lock().await;
-        let start_sequence = cache
+        let from = cache
             .last
             .checked_add(1)
             .context("watcher projection sequence exhausted")?;
+        let Some(start_sequence) = next_sequence(self.store.stream(), BOARD_EVENTS, from).await? else {
+            return Ok(());
+        };
         let consumer = self
             .store
             .stream()
             .create_consumer(pull::OrderedConfig {
-                filter_subject: "trogonai.board.v1.events.*.board.*".into(),
+                filter_subject: BOARD_EVENTS.into(),
                 deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
                 ..Default::default()
             })
             .await?;
         let count = consumer.cached_info().num_pending;
-        if count == 0 {
-            return Ok(());
-        }
         let mut events = consumer.messages().await?;
         for _ in 0..count {
             let record = events.next().await.context("watcher registration consumer ended")??;

@@ -233,6 +233,82 @@ async fn watcher_delivers_to_nats_and_suppresses_its_authenticated_callback() {
     );
 }
 
+async fn consumer_count(server: &common::Server, stream: &str) -> usize {
+    let js = server.jetstream().await;
+    js.get_stream(stream).await.unwrap().cached_info().state.consumer_count
+}
+
+/// Every consumer a tick opens is ephemeral and outlives it, so a tick that finds nothing new must
+/// not open one.
+#[tokio::test]
+async fn idle_ticks_open_no_consumers() {
+    let (server, store, who) = setup().await;
+    let schedules = Box::pin(Schedules::open(&store)).await.unwrap();
+    let watchers = Watchers::open(&store).await.unwrap();
+    let hour_from_now: u64 = (SystemTime::now() + Duration::from_secs(3600))
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        .try_into()
+        .unwrap();
+    let spec = ScheduleSpec {
+        first_at_ms: hour_from_now,
+        every_ms: None,
+        times: None,
+        until_ms: None,
+        target: ScheduleTarget::Post {
+            channel: "dev".parse().unwrap(),
+        },
+        content: content(),
+        labels: Labels::new(),
+    };
+    schedules.create(BOARD, SCH, &who, spec).await.unwrap();
+    let watcher = Watcher {
+        id: "notifications".into(),
+        owner: who.owner(),
+        filter: EventFilter::default(),
+        target: Target::Nats("board.watchers.targets.notifications".into()),
+    };
+    store
+        .mutate_board(BOARD, &who, BoardAction::RegisterWatcher(Box::new(watcher)))
+        .await
+        .unwrap();
+    // An event the watcher never sees moves the stream past its cursor for good.
+    store
+        .mutate_board(
+            "brd_01jd0000000000000000000009",
+            &who,
+            BoardAction::Create {
+                name: "Elsewhere".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let tick = async || {
+        assert!(schedules.due().await.unwrap().is_empty());
+        assert_eq!(
+            watchers.active().await.unwrap(),
+            [(BOARD.to_owned(), "notifications".to_owned())]
+        );
+        let step = watchers.step(
+            BOARD,
+            "notifications",
+            async |_| Ok(Some(who.access.clone())),
+            1,
+            Duration::ZERO,
+        );
+        assert_eq!(Box::pin(step).await.unwrap(), DeliveryOutcome::Idle);
+    };
+    tick().await;
+    let events = consumer_count(&server, "BOARD_EVENTS").await;
+    let timers = consumer_count(&server, "KV_scheduler_schedules").await;
+    for _ in 0..3 {
+        tick().await;
+    }
+    assert_eq!(consumer_count(&server, "BOARD_EVENTS").await, events);
+    assert_eq!(consumer_count(&server, "KV_scheduler_schedules").await, timers);
+}
+
 /// Registers watcher "hook" against a refused loopback port and posts one message for it.
 async fn refused_hook(store: &Store, who: &Caller) -> board_runtime::watchers::Egress {
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();

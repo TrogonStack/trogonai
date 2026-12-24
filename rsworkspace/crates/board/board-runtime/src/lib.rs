@@ -61,12 +61,14 @@ pub mod schedules;
 pub mod schema;
 mod snapshot;
 mod state_cache;
+mod stream_probe;
 pub mod tasks;
 pub mod tenant_definitions;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod thread_history;
 mod thread_revision;
+mod tracked_bucket;
 pub mod views;
 pub mod watchers;
 

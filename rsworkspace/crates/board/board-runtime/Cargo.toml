@@ -21,6 +21,7 @@ trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
 async-trait = { workspace = true }
+bytes = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }
 ulid = { workspace = true }

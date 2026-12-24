@@ -29,6 +29,7 @@ use crate::{
     access::WORKFLOW_REPOSITORY_HEADER,
     board_id,
     issues::{LedgerEvent, transfers::feed::stage_subject_filter},
+    stream_probe::has_next,
     thread_id,
 };
 
@@ -208,6 +209,11 @@ struct RecentWindow {
     pending: u64,
 }
 
+struct Selection {
+    filter: EventFilter,
+    subjects: Vec<String>,
+}
+
 #[derive(Clone, Copy)]
 struct OpenOptions {
     scoped: bool,
@@ -260,6 +266,24 @@ impl<'a> Feed<'a> {
         initial: DeliverPolicy,
         options: OpenOptions,
     ) -> Result<(Tail, u64)> {
+        let selection = self.select(board, caller, filter, options).await?;
+        let deliver_policy = match after {
+            Some(cursor) => DeliverPolicy::ByStartSequence {
+                start_sequence: cursor.next_sequence(board)?,
+            },
+            None => initial,
+        };
+        self.consume(board, caller, selection, deliver_policy).await
+    }
+
+    /// The subjects that can hold events `filter` selects, with its thread id resolved.
+    async fn select(
+        &self,
+        board: &str,
+        caller: &AccessContext,
+        filter: &EventFilter,
+        options: OpenOptions,
+    ) -> Result<Selection> {
         board_id(board)?;
         let mut filter = filter.clone();
         let mut subjects = if let Some(id) = &mut filter.thread {
@@ -295,12 +319,16 @@ impl<'a> Feed<'a> {
                     .as_deref(),
             ));
         }
-        let deliver_policy = match after {
-            Some(cursor) => DeliverPolicy::ByStartSequence {
-                start_sequence: cursor.next_sequence(board)?,
-            },
-            None => initial,
-        };
+        Ok(Selection { filter, subjects })
+    }
+
+    async fn consume(
+        &self,
+        board: &str,
+        caller: &AccessContext,
+        Selection { filter, subjects }: Selection,
+        deliver_policy: DeliverPolicy,
+    ) -> Result<(Tail, u64)> {
         let consumer = self
             .store
             .stream()
@@ -440,19 +468,17 @@ impl<'a> Feed<'a> {
     where
         A: AsyncFn() -> Result<Option<AccessContext>>,
     {
-        let (mut tail, pending) = self
-            .open(
-                board,
-                caller,
-                Some(after),
-                filter,
-                DeliverPolicy::All,
-                OpenOptions {
-                    scoped: false,
-                    include_history: false,
-                },
-            )
-            .await?;
+        let options = OpenOptions {
+            scoped: false,
+            include_history: false,
+        };
+        let selection = Box::pin(self.select(board, caller, filter, options)).await?;
+        let start_sequence = after.next_sequence(board)?;
+        if !has_next(self.store.stream(), &selection.subjects, start_sequence).await? {
+            return Ok((None, None));
+        }
+        let deliver_policy = DeliverPolicy::ByStartSequence { start_sequence };
+        let (mut tail, pending) = Box::pin(self.consume(board, caller, selection, deliver_policy)).await?;
         let mut last = None;
         for _ in 0..pending.min(128) {
             let message = tail.messages.next().await.context("watcher consumer ended")??;

@@ -58,3 +58,6 @@ pub(crate) const INVALID_THREAD_ID: &str = concat!(
     ulid_form!(),
     ", such as thr_01hzx3k5m7n9p1q3r5s7t9v0w2. ListTasks or ListThreads returns the thread IDs of a board"
 );
+
+/// The header a KV write carries when it is not a plain value.
+pub(crate) const KV_OPERATION: &str = "KV-Operation";

@@ -1,11 +1,11 @@
 use anyhow::{Result, anyhow};
 use async_nats::jetstream::kv::{self, CreateErrorKind, Operation, UpdateErrorKind};
-use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use trogon_decider_nats::ensure_bucket;
 
 use super::constants::{INDEX_BUCKET, INDEX_RETRIES};
+use crate::tracked_bucket::TrackedBucket;
 
 /// What an index entry holds: only the attachment's retry floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +99,7 @@ pub(crate) fn scan_error(context: &str, failures: &[IndexFailure]) -> anyhow::Er
 #[derive(Clone)]
 pub(crate) struct AttachmentIndex {
     bucket: Arc<kv::Store>,
+    keys: TrackedBucket,
 }
 
 impl AttachmentIndex {
@@ -112,8 +113,10 @@ impl AttachmentIndex {
             },
         )
         .await?;
+        let bucket = Arc::new(bucket);
         Ok(Self {
-            bucket: Arc::new(bucket),
+            keys: TrackedBucket::new(bucket.clone()),
+            bucket,
         })
     }
 
@@ -180,10 +183,8 @@ impl AttachmentIndex {
     }
 
     pub(crate) async fn scan(&self, file_import_id: Option<&str>) -> Result<IndexScan> {
-        let mut keys: Vec<String> = self.bucket.keys().await?.try_collect().await?;
-        keys.sort();
         let mut scan = IndexScan::default();
-        for key in keys {
+        for key in self.keys.live_keys().await? {
             let Some(parsed) = IndexKey::parse(&key) else {
                 continue;
             };

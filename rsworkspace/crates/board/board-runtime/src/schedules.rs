@@ -3,7 +3,10 @@ use crate::{
     access::{AccessError, Caller, actor_id},
     board_id,
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
-    thread_id, valid_schedule_id,
+    stream_probe::next_sequence,
+    thread_id,
+    tracked_bucket::TrackedBucket,
+    valid_schedule_id,
 };
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
@@ -42,6 +45,7 @@ pub struct Schedules {
     store: Store,
     reactor: ProcessManager,
     timers: Arc<trogon_scheduler::Store>,
+    timer_keys: TrackedBucket,
     repaired: Arc<tokio::sync::Mutex<u64>>,
     attempt_lease: Duration,
 }
@@ -73,7 +77,7 @@ struct TimerTarget {
 }
 
 pub(crate) mod constants;
-use constants::{ATTEMPT_LEASE, SCHEDULE_RETRIES, SCHEDULER_ACTOR, VERCEL_OCCURRENCE};
+use constants::{ATTEMPT_LEASE, SCHEDULE_EVENTS, SCHEDULE_RETRIES, SCHEDULER_ACTOR, VERCEL_OCCURRENCE};
 
 pub use crate::schedule_occurrence::ScheduleOccurrence;
 pub(crate) use crate::schedule_occurrence::occurrence_header;
@@ -93,11 +97,13 @@ fn timer_id(board: &str, id: &str, due: u64) -> ScheduleId {
 
 impl Schedules {
     pub async fn open(store: &Store) -> Result<Self> {
+        let timers = Box::pin(trogon_scheduler::connect_store(store.js.client())).await?;
         Ok(Self {
             store: store.clone(),
             reactor: ProcessManager::open(store, ReactorKind::Schedules).await?,
             repaired: Default::default(),
-            timers: Arc::new(Box::pin(trogon_scheduler::connect_store(store.js.client())).await?),
+            timer_keys: TrackedBucket::new(Arc::new(timers.schedules_bucket.clone())),
+            timers: Arc::new(timers),
             attempt_lease: ATTEMPT_LEASE,
         })
     }
@@ -116,21 +122,21 @@ impl Schedules {
     /// Repair the gap between a Board aggregate append and its native scheduler command.
     async fn repair_timers(&self) -> Result<()> {
         let mut last = self.repaired.lock().await;
-        let start_sequence = last.checked_add(1).context("schedule projection exhausted")?;
+        let from = last.checked_add(1).context("schedule projection exhausted")?;
+        let Some(start_sequence) = next_sequence(self.store.stream(), SCHEDULE_EVENTS, from).await? else {
+            return Ok(());
+        };
         let consumer = self
             .store
             .stream()
             .create_consumer(pull::OrderedConfig {
-                filter_subject: "trogonai.board.v1.events.*.schedule.*".into(),
+                filter_subject: SCHEDULE_EVENTS.into(),
                 headers_only: true,
                 deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
                 ..Default::default()
             })
             .await?;
         let count = consumer.cached_info().num_pending.min(128);
-        if count == 0 {
-            return Ok(());
-        }
         let mut messages = consumer.messages().await?;
         for _ in 0..count {
             let message = messages.next().await.context("schedule repair consumer ended")??;
@@ -161,8 +167,7 @@ impl Schedules {
     /// Read due one-shot occurrences from the upstream scheduler's KV projection.
     pub async fn due(&self) -> Result<Vec<(String, String)>> {
         self.repair_timers().await?;
-        let jobs =
-            trogon_scheduler::list_schedules(&self.timers.schedules_bucket, trogon_scheduler::ListSchedules).await?;
+        let jobs = trogon_scheduler::list_schedules(&self.timer_keys, trogon_scheduler::ListSchedules).await?;
         let now = chrono::Utc::now();
         let mut due = Vec::new();
         for job in jobs {

@@ -70,3 +70,22 @@ async fn concurrent_readds_keep_the_highest_floor() {
     assert!(matches!(second, FloorWrite::Written | FloorWrite::Unchanged));
     assert_eq!(index.get(&key).await.unwrap().unwrap().1.floor, 6);
 }
+
+#[tokio::test]
+async fn rescanning_an_unchanged_index_opens_no_consumer() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await)
+        .await
+        .unwrap()
+        .with_parent("tenant-a");
+    let index = AttachmentIndex::open(&store.tenant_store().js).await.unwrap();
+    let key = key_fixture();
+    index.write_floor(&key, 1).await.unwrap();
+    let consumers = async || index.bucket.stream.get_info().await.unwrap().state.consumer_count;
+    assert_eq!(index.scan(None).await.unwrap().into_result().unwrap().len(), 1);
+    let caught_up = consumers().await;
+    for _ in 0..3 {
+        assert_eq!(index.scan(None).await.unwrap().into_result().unwrap().len(), 1);
+    }
+    assert_eq!(consumers().await, caught_up);
+}
