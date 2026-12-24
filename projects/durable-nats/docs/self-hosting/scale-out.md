@@ -27,8 +27,10 @@ durable-nats connect-serve --nats-url "$NATS_URL" \
 - `--partition-concurrency` accepts 1 through 64 and defaults to 1. Four lets
   an engine overlap independent origins while waiting for broker replies. It
   caps active and queued NATS deliveries at four per partition per process.
-  The shared consumer allows twice that many unacknowledged requests in total,
-  leaving room for delayed retries. Same-origin work can occupy all slots.
+  The shared consumer allows twice that many unacknowledged requests across
+  the entire engine fleet, leaving room for delayed retries. Adding engines
+  does not increase this fleet-wide ceiling. Same-origin work can occupy all
+  slots.
   Keep concurrency and `--max-deliver` identical across the fleet because
   the last consumer configuration applies to every engine.
 - Each local partition loop serializes deliveries for an origin. HTTP calls
