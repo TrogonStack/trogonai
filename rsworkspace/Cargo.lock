@@ -13256,7 +13256,6 @@ dependencies = [
  "bytes",
  "futures",
  "hex",
- "libc",
  "log",
  "nkeys",
  "opentelemetry",
