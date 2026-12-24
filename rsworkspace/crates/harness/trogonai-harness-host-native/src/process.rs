@@ -38,8 +38,10 @@ use crate::bounded::{EVENT_BACKLOG, FULL_QUEUE_RETRY, send_sleeping};
 mod constants;
 use constants::{CAPTURE_STOP_POLL, READ_CHUNK_BYTES, TERMINATION_SETTLE};
 mod leader_wait;
+mod marked;
 pub use constants::{DEFAULT_POLL_INTERVAL, NATURAL_COMPLETION_DRAIN_MAX_BYTES, NATURAL_COMPLETION_WAIT};
 use leader_wait::LeaderWait;
+use marked::CommandMark;
 
 /// Commands run as children of this process.
 #[derive(Debug, Clone, Copy)]
@@ -101,14 +103,15 @@ impl NativeProcessSpawn {
         if stop.is_some_and(|stop| stop.token.is_cancelled()) {
             return Err(ProcessError::Cancelled);
         }
-        let mut child = spawn(&command)?;
+        let mark = CommandMark::wanted(command.detached);
+        let mut child = spawn(&command, mark.as_ref())?;
         let feeding = feed(&mut child, command.stdin);
         let captures = Captures {
             stdout: Capture::start(child.stdout.take()),
             stderr: Capture::start(child.stderr.take()),
         };
 
-        let ended = self.wait_captured(&mut child, command.timeout, stop, &captures);
+        let ended = self.wait_captured(&mut child, command.timeout, stop, &captures, mark.as_ref());
 
         // A writer still blocked is feeding a detached process that kept the
         // input open and is not reading it; nothing here waits for that.
@@ -158,6 +161,7 @@ impl NativeProcessSpawn {
         limit: Option<Duration>,
         stop: Option<&RunStop>,
         captures: &Captures,
+        mark: Option<&CommandMark>,
     ) -> Result<(ExitStatus, OutputCompleteness), ProcessError> {
         let cancel = stop.map(|stop| &stop.token);
         let deadline = limit.map(|limit| Instant::now() + limit);
@@ -165,18 +169,18 @@ impl NativeProcessSpawn {
         let watch = (!unbounded).then(|| LeaderWait::watch(child));
         loop {
             match leader_exited(child, unbounded) {
-                Ok(true) => return self.complete_naturally(child, deadline, cancel, captures),
+                Ok(true) => return self.complete_naturally(child, deadline, cancel, captures, mark),
                 Ok(false) => {}
                 Err(error) => return Err(ProcessError::SpawnFailed(error.to_string())),
             }
             if cancel.is_some_and(CancelToken::is_cancelled) {
-                self.end_the_group(child, captures);
+                self.end_the_group(child, captures, mark);
                 return Err(ProcessError::Cancelled);
             }
             if let Some(limit) = limit
                 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
             {
-                self.end_the_group(child, captures);
+                self.end_the_group(child, captures, mark);
                 return Err(ProcessError::Timeout(limit));
             }
             if let Some(watch) = &watch {
@@ -190,16 +194,20 @@ impl NativeProcessSpawn {
     ///
     /// What is left in the command's process group is a job it owned and did not wait for, so
     /// it goes with the command. A daemon that moved to a session of its own has already left
-    /// the group and is kept. The leader stays unreaped until then, so the group's number
-    /// cannot have been handed to anyone else.
+    /// the group and is kept, unless the command carries a `mark` to end it by. The leader
+    /// stays unreaped until then, so the group's number cannot have been handed to anyone else.
     fn complete_naturally(
         &self,
         child: &mut Child,
         deadline: Option<Instant>,
         cancel: Option<&CancelToken>,
         captures: &Captures,
+        mark: Option<&CommandMark>,
     ) -> Result<(ExitStatus, OutputCompleteness), ProcessError> {
         signal_group(child, Escalation::Told);
+        if let Some(mark) = mark {
+            mark.end_all();
+        }
         let status = child
             .wait()
             .map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
@@ -279,7 +287,7 @@ impl NativeProcessSpawn {
         let _ = child.wait();
     }
 
-    fn end_the_group(&self, child: &mut Child, captures: &Captures) {
+    fn end_the_group(&self, child: &mut Child, captures: &Captures, mark: Option<&CommandMark>) {
         signal_group(child, Escalation::Asked);
         // Keep the leader unreaped until escalation so its process-group
         // identity cannot be reused while descendants still hold our pipes.
@@ -289,6 +297,9 @@ impl NativeProcessSpawn {
         self.wait_for_captures(captures, TERMINATION_GRACE);
         signal_group(child, Escalation::Told);
         let _ = child.wait();
+        if let Some(mark) = mark {
+            mark.end_all();
+        }
         // A process that left the group can still hold a pipe after the group
         // is gone. Its output is not worth waiting forever for.
         self.wait_for_captures(captures, TERMINATION_SETTLE);
@@ -469,14 +480,15 @@ impl NativeProcessSpawn {
         let mut carried: Option<ChildStdout> = None;
         let mut leader: Option<u32> = None;
 
+        let mark = CommandMark::wanted(pipeline.detached());
         let mut feed = pipeline.input.clone();
         let mut writers = Vec::new();
         for (index, stage) in pipeline.stages.iter().enumerate() {
             let fed = index == 0 && feed.is_some();
-            let started = match self.stage(stage, carried.take(), leader, fed) {
+            let started = match self.stage(stage, carried.take(), leader, fed, mark.as_ref()) {
                 Ok(started) => started,
                 Err(error) => {
-                    end_group(&mut children, leader);
+                    end_group(&mut children, leader, mark.as_ref());
                     return Err(error);
                 }
             };
@@ -487,7 +499,7 @@ impl NativeProcessSpawn {
             }
             let Some(stderr) = child.stderr.take() else {
                 children.push(child);
-                end_group(&mut children, leader);
+                end_group(&mut children, leader, mark.as_ref());
                 return Err(ProcessError::SpawnFailed(
                     "a stage started without its error pipe".to_owned(),
                 ));
@@ -515,7 +527,7 @@ impl NativeProcessSpawn {
         drop(writers);
 
         let dropped = Arc::new(AtomicBool::new(false));
-        let supervisor = self.supervise(pipeline, children, leader, readers, outlet, &dropped);
+        let supervisor = self.supervise(pipeline, children, leader, readers, outlet, &dropped, mark);
 
         Ok(Box::pin(RunningPipeline {
             events: receiver,
@@ -530,8 +542,12 @@ impl NativeProcessSpawn {
         input: Option<ChildStdout>,
         leader: Option<u32>,
         fed: bool,
+        mark: Option<&CommandMark>,
     ) -> Result<Child, ProcessError> {
         let mut os = program(stage)?;
+        if let Some(mark) = mark {
+            mark.put_on(&mut os);
+        }
         match input {
             Some(carried) => os.stdin(Stdio::from(carried)),
             None if fed => os.stdin(Stdio::piped()),
@@ -546,6 +562,10 @@ impl NativeProcessSpawn {
         started(os, stage)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "everything one supervising thread takes over from the caller that started the stages"
+    )]
     fn supervise(
         &self,
         pipeline: Pipeline,
@@ -554,6 +574,7 @@ impl NativeProcessSpawn {
         readers: Vec<JoinHandle<Option<ProcessError>>>,
         outlet: Outlet,
         dropped: &Arc<AtomicBool>,
+        mark: Option<CommandMark>,
     ) -> JoinHandle<()> {
         let poll_interval = self.poll_interval;
         let dropped = Arc::clone(dropped);
@@ -572,7 +593,17 @@ impl NativeProcessSpawn {
             let mut read = outlet.read();
             let mut quiet = Duration::ZERO;
 
-            while !readers.iter().all(JoinHandle::is_finished) {
+            // A run that must leave nothing running is watched until its stages
+            // have exited, not only until its pipes have closed: one that closed
+            // its own output and ran on would otherwise be waited for with
+            // nobody holding it to its deadline.
+            let ends_everything = mark.is_some();
+            loop {
+                let stopped = interruption.is_some() || dropped.load(Ordering::Acquire);
+                let running = ends_everything && natural.is_none() && !(stopped && every_stage_exited(&children));
+                if readers.iter().all(JoinHandle::is_finished) && !running {
+                    break;
+                }
                 // The stages are watched before any deadline or cancel, so a
                 // pipeline that already ended on its own is never signalled or
                 // reported late. What is left in its group is a job it owned.
@@ -582,6 +613,9 @@ impl NativeProcessSpawn {
                     && every_stage_exited(&children)
                 {
                     signal_leader(leader, Escalation::Told);
+                    if let Some(mark) = &mark {
+                        mark.end_all();
+                    }
                     natural = Some(NaturalDrain::default());
                     // The drain's byte budget is for what the command left in
                     // its pipes. Everything read while it ran is already
@@ -665,6 +699,11 @@ impl NativeProcessSpawn {
                 }
             }
 
+            // The last moment the group can be signalled safely: its number is
+            // free again once the leader is reaped.
+            if ends_everything && natural.is_none() {
+                signal_leader(leader, Escalation::Told);
+            }
             let mut status = ExitStatus::Code(-1);
             for child in &mut children {
                 match child.wait() {
@@ -675,6 +714,11 @@ impl NativeProcessSpawn {
                         }
                     }
                 }
+            }
+
+            // A run that ended on its own was looked over when it did.
+            if let Some(mark) = mark.filter(|_| natural.is_none()) {
+                mark.end_all();
             }
 
             outlet.close(match failure {
@@ -866,12 +910,15 @@ fn reader<R: Read + Send + 'static>(
 }
 
 /// Ends every stage that started before one of them could not.
-fn end_group(children: &mut Vec<Child>, leader: Option<u32>) {
+fn end_group(children: &mut Vec<Child>, leader: Option<u32>, mark: Option<&CommandMark>) {
     signal_leader(leader, Escalation::Told);
     for child in children.iter_mut() {
         let _ = child.wait();
     }
     children.clear();
+    if let Some(mark) = mark {
+        mark.end_all();
+    }
 }
 
 #[cfg(unix)]
@@ -919,8 +966,11 @@ fn spawn_attached(command: &Command) -> Result<Child, ProcessError> {
     started(os, command)
 }
 
-fn spawn(command: &Command) -> Result<Child, ProcessError> {
+fn spawn(command: &Command, mark: Option<&CommandMark>) -> Result<Child, ProcessError> {
     let mut os = program(command)?;
+    if let Some(mark) = mark {
+        mark.put_on(&mut os);
+    }
     os.stdin(if command.stdin.is_some() {
         Stdio::piped()
     } else {
