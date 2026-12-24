@@ -11,6 +11,17 @@ single-process, single-broker configuration only.
 
 ## What a finished run retains
 
+Operators can inspect a conservative retention report without mutating state:
+
+```sh
+durable-nats promises retention-report --older-than 30d --json
+```
+
+The report is deliberately advisory. Pending records are retained, terminal
+records without a settlement timestamp are unknown, and child records remain
+unknown until their origin journal proves that no parent, retry, or operator
+recovery path needs them. This command does not archive or delete anything.
+
 ### Logical origin state
 
 Settled promises and fulfilled tasks stay in the origin state. The engine does

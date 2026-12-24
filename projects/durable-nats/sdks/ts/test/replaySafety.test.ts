@@ -9,6 +9,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { defaultCodec } from "../src/codec.js";
 import { NetworkError } from "../src/errors.js";
 import { Context } from "../src/context.js";
+import { loadJournal } from "../src/coroutine.js";
 import { FunctionRegistry } from "../src/registry.js";
 import { Never } from "../src/retry.js";
 import type { RequestEnvelope } from "../src/wire.ts";
@@ -1110,6 +1111,52 @@ describe("transient journal errors", () => {
     const data = created[0] as { param: unknown; timeoutAt: number };
     expect(defaultCodec.decode(data.param as never)).toBe(4);
     expect(data.timeoutAt).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+describe("batched journal recovery", () => {
+  it("uses a journal page and preserves detached child IDs", async () => {
+    class PageNetwork extends SpyNetwork {
+      pageRequests = 0;
+
+      override async send<D, R>(env: RequestEnvelope<D>) {
+        if (env.kind !== "promise.get" || !(env.data as { journalLimit?: number }).journalLimit) {
+          return super.send<D, R>(env);
+        }
+        this.pageRequests += 1;
+        const id = (env.data as { id: string }).id;
+        const first = await super.send<{ id: string }, { promise: import("../src/wire.js").DurablePromise }>({
+          ...env,
+          data: { id },
+        });
+        const journalTail: import("../src/wire.js").DurablePromise[] = [];
+        for (const childId of ["paged.1", "paged.d2", "paged.3"]) {
+          try {
+            journalTail.push((await super.send({
+              kind: "promise.get",
+              head: { corrId: "", version: "" },
+              data: { id: childId },
+            })).data.promise);
+          } catch {
+            break;
+          }
+        }
+        return {
+          ...first,
+          data: { ...first.data, journalTail, journalComplete: true },
+        } as unknown as import("../src/wire.js").ResponseEnvelope<R>;
+      }
+    }
+
+    const network = new PageNetwork();
+    for (const id of ["paged.0", "paged.1", "paged.d2", "paged.3"]) {
+      await createPromise(network, id, { "workflow:fn": "charge" });
+    }
+    const cache = new Map<string, import("../src/wire.js").DurablePromise>();
+    const journal = await loadJournal("paged", network, cache);
+    expect(journal.length).toBe(4);
+    expect([...journal.ids]).toEqual(["paged.0", "paged.1", "paged.d2", "paged.3"]);
+    expect(network.pageRequests).toBe(1);
   });
 });
 

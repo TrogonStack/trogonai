@@ -328,13 +328,27 @@ pub(crate) fn get_with_journal(
     if limit <= 1 || ordinary.len() >= JOURNAL_REPLY_BYTES {
         return ordinary;
     }
-    let Some((parent, suffix)) = data.id.rsplit_once('/') else {
+    let (parent, separator, suffix) = if let Some((parent, suffix)) = data.id.rsplit_once('/') {
+        (parent, '/', suffix)
+    } else if let Some((parent, suffix)) = data.id.rsplit_once('.') {
+        (parent, '.', suffix)
+    } else {
         return ordinary;
     };
-    let Ok(start) = suffix.parse::<u32>() else {
+    let (detached, numeric) = suffix
+        .strip_prefix('d')
+        .map_or((false, suffix), |numeric| (true, numeric));
+    let Ok(start) = numeric.parse::<u32>() else {
         return ordinary;
     };
-    if parent.is_empty() || suffix != start.to_string() {
+    if parent.is_empty()
+        || suffix
+            != if detached {
+                format!("d{start}")
+            } else {
+                start.to_string()
+            }
+    {
         return ordinary;
     }
 
@@ -345,11 +359,24 @@ pub(crate) fn get_with_journal(
     let mut scratch = vec![0u8; available];
     let mut remaining = scratch.as_mut_slice();
     let mut tail = Vec::new();
+    let mut complete = false;
     for offset in 1..limit {
         let Some(index) = start.checked_add(offset) else {
+            complete = true;
             break;
         };
-        let Some(child) = state.promises.get(&format!("{parent}/{index}")) else {
+        let normal_id = format!("{parent}{separator}{index}");
+        let detached_id = format!("{parent}{separator}d{index}");
+        let Some(child) = state
+            .promises
+            .get(if detached { &detached_id } else { &normal_id })
+            .or_else(|| {
+                state
+                    .promises
+                    .get(if detached { &normal_id } else { &detached_id })
+            })
+        else {
+            complete = true;
             break;
         };
         if !tail.is_empty() {
@@ -367,6 +394,7 @@ pub(crate) fn get_with_journal(
         return ordinary;
     }
     body["journalTail"] = serde_json::json!(tail);
+    body["journalComplete"] = serde_json::json!(complete);
     crate::protocol::response("promise.get", &head.corr_id, 200, body)
 }
 

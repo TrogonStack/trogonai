@@ -1,10 +1,13 @@
 # Durable actor capability matrix
 
-**P0 is implemented in Rust, Python, TypeScript and Elixir over NATS and
-Connect.** [Submit a durable call](../durable-actors.md) for work that must
+The [project roadmap](../../ROADMAP.md) tracks cross-SDK gaps and priorities.
+The priorities below apply to actor milestones only.
+
+**Accepted-call recovery is implemented in Rust, Python, TypeScript and Elixir
+over NATS and Connect.** [Submit a durable call](../durable-actors.md) for work that must
 survive caller or worker loss. A [live FIFO turn](../durable-objects.md#which-caller-goes-first)
-still runs in the caller. The next milestone is [P1](#p1-compose-actors-workflows-and-messages),
-including suspension while an actor waits for another operation.
+still runs in the caller. See [actor composition](#p1-compose-actors-workflows-and-messages)
+for suspension, steering and child calls.
 
 This matrix compares Durable NATS with the [Restate Durable Actors developer
 preview](https://restate.dev/blog/durable-actors) and its

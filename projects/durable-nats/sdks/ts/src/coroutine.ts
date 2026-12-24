@@ -439,42 +439,103 @@ export async function loadJournal(
   cache: Map<string, DurablePromise>,
 ): Promise<Journal> {
   const ids = new Set<string>();
-  for (let seq = 0; ; seq++) {
+  let batchSupport: boolean | undefined;
+  let complete = false;
+  for (let seq = 0; ; ) {
     let hit: string | undefined;
+    let pageLength = 0;
     for (const id of [`${parentId}.${seq}`, `${parentId}.d${seq}`]) {
-      let found: DurablePromise | undefined;
+      let page: PromisePage | undefined;
       try {
-        found = cache.get(id) ?? (await fetchPromiseStrict(id, network));
+        const cached = cache.get(id);
+        page = cached === undefined
+          ? await fetchPromisePageStrict(id, network, batchSupport === false ? undefined : 32)
+          : { promise: cached };
       } catch (err) {
         if (isUnrecognizedReply(err)) throw err;
-        if (statusOf(err) !== undefined && !isInfrastructureError(err)) throw err;
-        throw new JournalLoadError(id, err);
+        if (statusOf(err) === 400) {
+          batchSupport = false;
+          try {
+            const cached = cache.get(id);
+            page = cached === undefined
+              ? await fetchPromisePageStrict(id, network)
+              : { promise: cached };
+          } catch (fallbackErr) {
+            if (isNotFound(fallbackErr)) continue;
+            if (statusOf(fallbackErr) !== undefined && !isInfrastructureError(fallbackErr)) throw fallbackErr;
+            throw new JournalLoadError(id, fallbackErr);
+          }
+        } else if (isNotFound(err)) {
+          continue;
+        } else if (statusOf(err) !== undefined && !isInfrastructureError(err)) {
+          throw err;
+        } else {
+          throw new JournalLoadError(id, err);
+        }
       }
-      if (found) {
-        cache.set(id, found);
+      if (page?.promise) {
+        if (page.journalTail !== undefined) batchSupport = true;
+        complete = page.journalComplete === true;
+        cache.set(id, page.promise);
         ids.add(id);
+        const tail = page.journalTail ?? [];
+        pageLength = tail.length;
+        for (const [offset, child] of tail.entries()) {
+          const expected = seq + offset + 1;
+          const expectedIds = new Set([
+            `${parentId}.${expected}`,
+            `${parentId}.d${expected}`,
+          ]);
+          if (!expectedIds.has(child.id)) {
+            throw new JournalLoadError(
+              id,
+              new Error(`journal tail id ${child.id} does not match position ${expected}`),
+            );
+          }
+          cache.set(child.id, child);
+          ids.add(child.id);
+        }
         hit = id;
         break;
       }
     }
     if (!hit) break;
+    if (complete) break;
+    seq += 1 + pageLength;
   }
   return { length: ids.size, ids };
 }
 
-async function fetchPromiseStrict(id: string, network: Network): Promise<DurablePromise | undefined> {
-  const getEnv: RequestEnvelope<{ id: string }> = {
+interface PromisePage {
+  promise?: DurablePromise;
+  journalTail?: DurablePromise[];
+  journalComplete?: boolean;
+}
+
+async function fetchPromisePageStrict(
+  id: string,
+  network: Network,
+  journalLimit?: number,
+): Promise<PromisePage | undefined> {
+  const getEnv: RequestEnvelope<{ id: string; journalLimit?: number }> = {
     kind: "promise.get",
     head: { corrId: "", version: "" },
-    data: { id },
+    data: journalLimit === undefined ? { id } : { id, journalLimit },
   };
   try {
-    const resp = await network.send<{ id: string }, { promise: DurablePromise }>(getEnv);
-    return resp.data.promise;
+    const resp = await network.send<
+      { id: string; journalLimit?: number },
+      { promise: DurablePromise; journalTail?: DurablePromise[]; journalComplete?: boolean }
+    >(getEnv);
+    return resp.data;
   } catch (err) {
     if (isNotFound(err)) return undefined;
     throw err;
   }
+}
+
+async function fetchPromiseStrict(id: string, network: Network): Promise<DurablePromise | undefined> {
+  return (await fetchPromisePageStrict(id, network))?.promise;
 }
 
 async function createMarker(

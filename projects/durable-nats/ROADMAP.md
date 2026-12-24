@@ -1,50 +1,138 @@
-# Roadmap
+# Durable NATS roadmap
 
-Version removal is supported by `durable-nats versions check`, which conservatively checks pending runs before removing a branch or the call itself. It uses ordinary version-marker promises without changing the protocol. See [`docs/removing-version-branches.md`](./docs/removing-version-branches.md).
+Start with **history retention**. A checkpoint lets a worker skip earlier
+effects during recovery, but each finished run still adds records to its
+origin. Before deleting anything, we need to know which records a retry,
+a pending caller or an operator will still need.
 
-The Wasmtime worker prototype in [`runtimes/wasm-worker`](./runtimes/wasm-worker) runs guest modules with journaled host imports only. Coarse calls use child promises; fine-grained clock and random values are batched in the next child's param headers. The server treats those headers as opaque, so this adds no state-machine operation. Current capabilities, test coverage, and remaining design questions are in [`docs/wasm-runtime.md`](./docs/wasm-runtime.md).
+This is the project checklist for functional gaps. Priorities are proposed
+work order. Each unchecked item describes the evidence needed to close it.
+When a capability ships, update the matrix, link its tests and remove the
+open item. Keep protocol details in the linked specifications and deployment
+checks in the [release gate](docs/release-gate.md).
 
-Run inspection is available through `promises journal`, `promises runs`, and the SDK replay debuggers. See [`docs/inspect-a-run.md`](./docs/inspect-a-run.md).
+## SDK coverage
 
-## Build
+These entries describe public workflow APIs and worker behavior. A shared
+API name does not guarantee identical branch types or failure handling.
 
-### `race` / `select`
+| Capability | [Rust](sdks/rust/durable-nats-sdk/src/context.rs) | [TypeScript](sdks/ts/src/context.ts) | [Python](sdks/python/src/durable_nats_sdk/context.py) | [Elixir](sdks/elixir/durable_nats_sdk/lib/durable_nats/context.ex) |
+| --- | --- | --- | --- | --- |
+| First branch to settle | `race` | `race` | `race` | `race` |
+| Wait with a deadline | `timed_wait_until` | `waitFor` | `wait_for` | `wait_for` |
+| [Actor checkpoints](docs/durable-actors.md) | Yes | Yes | Yes | Yes |
+| [Application checkpoints for workflow loops](docs/wasm-runtime.md#application-checkpoints) | Opt-in | Missing | Missing | Missing |
+| [Batched workflow journal reads](sdks/rust/durable-nats-sdk/tests/journal_batch_test.rs) | Up to 32 | Single reads | Single reads | Single reads |
+| [Durable compensation plans](docs/compensation.md) | [Manual example](sdks/rust/durable-nats-sdk/tests/booking_compensation_test.rs) | `compensate` | `compensate` | `compensate` |
 
-A first-one-wins counterpart to the Futures join, in every SDK.
+An actor checkpoint saves a turn's state and progress. An application
+checkpoint saves enough state for a workflow to resume a loop. The Wasm
+worker uses the Rust SDK, but guests can only call operations exposed by
+the [guest interface](runtimes/wasm-worker/wit/worker.wit).
 
-- Protocol impact: none for the race itself. Cancelling the losing branches may need a cancel primitive; check the spec's `rejected_canceled` path before designing one.
-- Open decision: cancel the losers or let them run detached.
+## P0. Protect retained data
 
-### `sleepUntil` and per-step `timeout`
+### History retention and garbage collection
 
-Absolute-time sleep and a deadline on a single step.
+[Finished workflows](docs/resource-bounds.md) retain settled promises and
+fulfilled tasks. [Actors](docs/durable-actors.md) retain invocation inputs,
+progress and results. Collecting obsolete storage chunks leaves those
+logical records intact.
 
-- Protocol impact: none. Both map onto the existing timer promise and promise `timeoutAt`.
+- [ ] Define the retention window for each record type, including receipts
+  and deduplication keys. Provide a dry run that explains what can expire
+  and why a pending run or actor still needs a record.
+- [ ] Archive a completed run, retrieve it by ID and replay it after removing
+  its live history. Verify the recorded result without repeating effects.
+- [ ] Interrupt cleanup, restart it and race it against a retry and a pending
+  parent. Verify that live references survive, retries cannot repeat a
+  committed effect, and expired data stops accumulating across cycles.
 
-### `tryStep` / `try`
+### Protected actor payloads
 
-Return a step's failure as a value instead of throwing it.
+[Actor invocations](docs/durable-actors.md) currently require trusted
+clients and do not support protected codecs.
 
-- Protocol impact: none. SDK-side only.
+- [ ] Apply the [payload protection contract](docs/payload-protection.md)
+  to inputs, checkpoints, outgoing messages and results. Document which
+  routing fields remain visible.
+- [ ] Replace the worker and rotate keys during a suspended turn. Verify
+  recovery across SDKs on NATS and Connect. Reject tampering and missing
+  keys without exposing cleartext or committing a new turn.
 
-### Saga compensation and `onError`
+## P1. Recover and operate workflows
 
-Per-step rollback functions run when a later step fails, plus a workflow-level error hook.
+### Structured Wasm checkpoints
 
-- Protocol impact: none expected; compensations are ordinary steps.
+The guest currently saves and restores one signed 64-bit integer.
 
-### Typed queues
+- [ ] Round-trip bounded, versioned application state containing multiple
+  fields. Resume after worker loss without repeating earlier effects.
+  Test existing integer guests, unknown versions and oversize state.
+  Keep [guest version pinning](docs/wasm-runtime.md#module-identity) intact.
 
-A typed wrapper over one promise per message, with request/response and batch reads.
+### SDK parity and durable loops
 
-- Protocol impact: none if built on promises. Check whether the spec's listeners or callbacks give a cheaper fan-in than polling.
+- [ ] Bring workflow checkpoint and restore support to the missing SDKs
+  in the matrix. Run the same loop through worker replacement, including
+  an interrupted marker, a pending child and a protected payload.
+- [ ] Verify [paged recovery](docs/wasm-runtime.md#application-checkpoints)
+  in every SDK on both transports. Cover short pages, older engines,
+  malformed responses and the first missing child. Replay existing
+  [TypeScript](sdks/ts/src/coroutine.ts) histories with `.N` and `.dN`
+  children as well as the `/N` children used by
+  [Python](sdks/python/src/durable_nats_sdk/durable.py) and
+  [Elixir](sdks/elixir/durable_nats_sdk/lib/durable_nats/journal.ex).
+- [ ] Resolve Rust compensation API parity. Demonstrate recovery after a
+  rollback action succeeds but its reply is lost. Verify the same action
+  identity, outcome and intervention state as the other SDKs.
 
-### Durable loops
+### Wasm deadlines and cancellation
 
-Loops whose state is checkpointed so replay does not walk every past iteration.
+An [external guest wait](docs/wasm-runtime.md#release-policy-for-this-prototype)
+uses the existing promise deadline. The guest cannot choose it or cancel
+the wait.
 
-- Protocol impact: unknown; depends on how checkpoints are stored.
+- [ ] Expose both operations to guests. Verify that a reply, deadline and
+  cancellation racing across worker replacement produce one durable
+  outcome. A late reply must not reopen the wait or imply provider rollback.
 
 ### Inspector UI
 
-A UI over the existing journal, run-listing commands, and SDK replay reports.
+The [CLI and replay tools](docs/inspect-a-run.md) already explain waits,
+list runs and show journal entries.
+
+- [ ] Find a run by ID or function, identify the blocking child or approval,
+  and compare a replay divergence with its recorded entry. Distinguish
+  retained evidence from inferred causes. Cover parked work and missing
+  history. Use the [actor matrix](docs/research/DURABLE_ACTOR_MATRIX.md#p2-operate-actors-and-integrate-agent-frameworks)
+  for per-key controls.
+
+## P2. Simplify workflow authoring
+
+### Typed queues
+
+- [ ] Specify typed request and reply messages, batch reads, ordering and
+  acknowledgement. Test a consumer crash between processing and acknowledgement,
+  redelivery and duplicate suppression. Compare the contract with existing
+  [signal inboxes](docs/signal-inbox.md) and per-key actor queues.
+
+### Workflow helpers
+
+- [ ] Decide whether absolute sleep and per-step deadlines need dedicated
+  helpers beyond timed waits. Test the exact deadline boundary and document
+  what happens to losing branches and external effects.
+- [ ] Evaluate failure-as-value helpers (`tryStep`) and workflow error hooks
+  (`onError`) against [error decisions](docs/error-decisions.md) and
+  [compensation](docs/compensation.md). Show which failures a handler may
+  catch and which must still suspend or retry the run.
+
+## Related references
+
+- [Benchmark gaps and qualification plan](docs/research/BENCHMARK_GAPS.md) records measured evidence and release qualification requirements.
+- [Actor capability matrix](docs/research/DURABLE_ACTOR_MATRIX.md) covers
+  actor-specific implementation status, acceptance cases and integrations.
+- [Removing version branches](docs/removing-version-branches.md) explains
+  how to check pending runs before retiring a version marker.
+- [Wasm runtime](docs/wasm-runtime.md) covers guest imports, replay,
+  checkpoints and runtime limits.

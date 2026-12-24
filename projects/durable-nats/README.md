@@ -5,6 +5,8 @@ Durable-execution server (promises, tasks, schedules) on
 Connect-RPC HTTP transport (Connect + gRPC + gRPC-Web) sharing state with the
 NATS path. Four first-party SDKs (Rust, TypeScript, Python, Elixir).
 
+See the [roadmap](ROADMAP.md) for SDK coverage, open work and acceptance criteria.
+
 [Durable objects](docs/durable-objects.md) keep application state under a
 stable key across workflow runs. All four SDKs can read and update the same
 object over NATS or Connect. Supply a command ID to recover the original
@@ -406,7 +408,7 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `dev` | Start with a containerized NATS server and a fresh state KV |
 | `serve` | Connect to an existing NATS server (NATS-only transport) |
 | `connect-serve` | Run NATS server AND Connect-RPC HTTP server side-by-side, sharing state |
-| `promises` | Create, get, settle, register-callback, register-listener, journal, runs |
+| `promises` | Create, get, settle, register-callback, register-listener, journal, runs, retention-report |
 | `tasks` | Create, acquire, release, heartbeat, fulfill, suspend, fence, halt, continue |
 | `schedules` | Create, get, delete |
 | `invoke` | Invoke a target with a promise (convenience for function-style calls) |
@@ -415,6 +417,11 @@ cargo test -- --include-ignored --skip regenerate_conformance_fixtures --test-th
 | `status` | Read-only readiness and retained-origin progress status, with bounded `--all` aggregation |
 
 Run any subcommand with `--help` for full flag documentation. To look at a run before replaying it, see [docs/inspect-a-run.md](docs/inspect-a-run.md). To build a guest from the [WIT interface](runtimes/wasm-worker/wit/worker.wit), see [Build and test the Rust component](docs/wasm-runtime.md#build-and-test-the-rust-component). To compare a Wasm patch without a broker, see [Replay a Wasm run offline](docs/how-to/replay-a-wasm-run.md).
+
+`promises retention-report` is a read-only dry run. It classifies records as
+`retain`, `eligible`, or `unknown` using a requested age window and never
+deletes history. Child reachability remains `unknown` until an origin-scoped
+journal check proves that no live parent or retry needs the record.
 
 ## License
 

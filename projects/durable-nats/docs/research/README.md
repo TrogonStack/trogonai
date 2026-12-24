@@ -7,3 +7,4 @@
 - [Findings](DURABLE_EXECUTION_FINDINGS_RESEARCH.md) tracks the evidence and outstanding guarantees behind each lifecycle finding.
 - [Design questions](DESIGN_QUESTIONS.md) examines addressable state, cancellation during external work, resumable output and long-running sessions.
 - [What a durable agent should survive](DURABLE_ACTORS.md) compares the Restate preview with current capabilities and proposes crash scenarios for agents, workflows and sandboxes.
+- [Benchmark gaps and qualification plan](BENCHMARK_GAPS.md) records the evidence required before performance and roadmap items close.
