@@ -431,6 +431,21 @@ it('mounts the production NATS Administration client after hosted Console sign-i
   });
 });
 
+it('provides capabilities for NATS Administration in trusted proxy mode', async () => {
+  configure(relay, proxy);
+  natsClient.loadInventory.mockResolvedValue(populateNatsAdministrationInventory());
+  const request = vi.fn(async (path: RequestInfo | URL) =>
+    String(path) === '/api/capabilities' ? capabilities('nats-administration') : new Response(null, { status: 404 }),
+  );
+  vi.stubGlobal('fetch', request);
+
+  await openConsole('/nats-administration?environmentId=production', async () => {
+    expect(await screen.findByRole('heading', { name: 'NATS Administration' })).toBeVisible();
+    expect(natsClient.loadInventory).toHaveBeenCalledWith('production', expect.anything());
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/capabilities']);
+  });
+});
+
 it('mounts the production NATS Administration client in the local Console branch', async () => {
   natsClient.loadInventory.mockResolvedValue(populateNatsAdministrationInventory());
   compose()
