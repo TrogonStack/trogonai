@@ -24,7 +24,7 @@ fn membership_event(
 
 /// Seats the first administrator of a project. Issued only by the platform
 /// process that applies `ProjectCreated`, on behalf of the project's creator
-/// (ADR#0066, ADR#0117); the service refuses every other caller.
+/// (ADR#0066, ADR#0120); the service refuses every other caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EstablishProjectMembership {
     pub project_id: ProjectId,

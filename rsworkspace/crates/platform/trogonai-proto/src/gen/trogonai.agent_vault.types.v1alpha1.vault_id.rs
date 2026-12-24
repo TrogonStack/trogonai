@@ -3,7 +3,7 @@
 
 /// VaultId names one AgentVault stream. It is a UUIDv5 under the fixed Agent Vault namespace
 /// over the custody project and the owner principal, so one owner has at most one
-/// vault stream per project (ADR#0116, section 3).
+/// vault stream per project (ADR#0119, section 3).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]

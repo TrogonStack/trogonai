@@ -1,4 +1,4 @@
-//! Project membership decider (ADR#0066, ADR#0117): who holds which role on a
+//! Project membership decider (ADR#0066, ADR#0120): who holds which role on a
 //! project. One stream per project; the stream is the boundary that keeps the
 //! "never revoke the last administrator" rule race free.
 //!

@@ -22,7 +22,7 @@ use trogon_agent_vault_trusted_fill_worker::worker::TrustedFillWorker;
 #[derive(Debug, Parser)]
 #[command(
     name = "trogon-agent-vault-trusted-fill-worker",
-    about = "Agent Vault trusted-fill worker (ADR#0116)"
+    about = "Agent Vault trusted-fill worker (ADR#0119)"
 )]
 struct Cli {
     #[arg(long, env = "AGENT_VAULT_NATS_URL", default_value = "nats://127.0.0.1:4222")]

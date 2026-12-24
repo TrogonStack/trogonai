@@ -1,6 +1,6 @@
 //! [`RoleReader`] over the project membership projection.
 //!
-//! ADR#0117 records project roles as events and projects them into the
+//! ADR#0120 records project roles as events and projects them into the
 //! `PROJECT_MEMBERSHIPS` key-value bucket. This reader turns the current role
 //! of the acting person on one project into Connector control grants.
 //!

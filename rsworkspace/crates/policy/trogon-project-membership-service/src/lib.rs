@@ -1,4 +1,4 @@
-//! Project membership service (ADR#0066, ADR#0117): the NATS command endpoint
+//! Project membership service (ADR#0066, ADR#0120): the NATS command endpoint
 //! over the membership decider, and the projector that maintains the
 //! `PROJECT_MEMBERSHIPS` bucket the Agent Vault service reads administrators
 //! from.

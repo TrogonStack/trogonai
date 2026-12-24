@@ -36,10 +36,10 @@ teams-runtime = ["teams", "dep:trogon-decider-runtime"]
 # Files domain contracts (ADR 0108): FileImport commands, events, state and the
 # GetFileImport query, with event and snapshot codecs for the decider runtime.
 files = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime", "chrono"]
-# Agent Vault contracts (ADR 0116): four event envelopes and four state snapshots, with
+# Agent Vault contracts (ADR 0119): four event envelopes and four state snapshots, with
 # event and snapshot codecs for the decider runtime. No chrono: events carry no timestamps.
 agent-vault = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
-# Project membership contracts (ADR 0066, ADR 0117): the policy plane's per-project membership
+# Project membership contracts (ADR 0066, ADR 0120): the policy plane's per-project membership
 # events, state and service requests, with event and snapshot codecs for the decider runtime.
 project-memberships = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
 runtime-snapshot = ["schedules", "dep:trogon-decider-runtime"]

@@ -2,7 +2,7 @@
 // source: trogonai/agent_vault/types/v1alpha1/vault_use_kind.proto
 
 /// How an agent may use an item. Each use kind belongs to exactly one item kind
-/// (ADR#0116, section 7).
+/// (ADR#0119, section 7).
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]

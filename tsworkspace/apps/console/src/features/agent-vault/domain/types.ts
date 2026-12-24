@@ -6,7 +6,7 @@ export const itemKinds: readonly ItemKind[] = ['login', 'payment_card', 'contact
 
 export const useKinds: readonly UseKind[] = ['login_sign_in', 'environment_bind', 'contact_fill', 'card_charge'];
 
-/** ADR 0116 section 7: a grant's use kind is bound to its item's kind. */
+/** ADR 0119 section 7: a grant's use kind is bound to its item's kind. */
 export const useKindOf: Record<ItemKind, UseKind> = {
   login: 'login_sign_in',
   contact: 'contact_fill',

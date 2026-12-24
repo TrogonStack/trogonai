@@ -1,4 +1,4 @@
-//! Agent Vault contracts (ADR#0116): four event envelopes and four state
+//! Agent Vault contracts (ADR#0119): four event envelopes and four state
 //! snapshots, one pair per stream, with event and snapshot codecs for the
 //! decider runtime.
 

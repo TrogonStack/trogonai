@@ -25,7 +25,7 @@ pub struct ProjectCreationProjector {
 
 impl ProjectCreationProjector {
     /// Opens existing resources only. The account's membership bucket and
-    /// command endpoint must be dedicated to this tenant (ADR 0117).
+    /// command endpoint must be dedicated to this tenant (ADR 0120).
     pub async fn open(
         nats: Client,
         tenant: &str,

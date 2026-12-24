@@ -1,6 +1,6 @@
 //! Item-stream commands. First events use `NoStream` so an item id is created
 //! once; every later transition uses `StreamUnchanged` so two writers cannot both
-//! move the same item (ADR#0116, section 5).
+//! move the same item (ADR#0119, section 5).
 
 use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;

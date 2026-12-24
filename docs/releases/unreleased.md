@@ -166,7 +166,7 @@ lease to it.
 ## Connector control can read project roles from the membership projection
 
 `trogon-connector-control` has a `RoleReader`, `KvProjectRoleReader`, over the `PROJECT_MEMBERSHIPS` bucket that the
-project membership service maintains (ADR 0117). It serves a snapshot that a background task refreshes (every second by
+project membership service maintains (ADR 0120). It serves a snapshot that a background task refreshes (every second by
 default) and answers "unavailable" once the snapshot is older than the maximum age (five seconds by default), so an
 unreachable bucket never extends a role.
 

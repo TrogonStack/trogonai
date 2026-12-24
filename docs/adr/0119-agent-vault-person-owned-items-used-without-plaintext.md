@@ -276,12 +276,12 @@ with a reason.
     unreachable store is an error that refuses the command, never an empty
     membership, and the service never creates the bucket. The policy-plane
     writer of this projection is the project membership service of
-    [ADR 0117](./0117-project-membership-is-an-event-sourced-policy-plane-capability.md),
+    [ADR 0120](./0120-project-membership-is-an-event-sourced-policy-plane-capability.md),
     which creates the bucket and keeps it from membership events. A project
     whose first administrator has not been established has no administrators.
     Until an automatic bootstrap exists, an operator names the first
     administrator with the membership service's `establish` subcommand
-    (ADR 0117), sent as the service principal.
+    (ADR 0120), sent as the service principal.
   - A static `--project-admin project=principal` list is an explicit local-dev
     fallback behind `--static-project-admins`. It is off by default and the
     service refuses `--project-admin` without the flag.

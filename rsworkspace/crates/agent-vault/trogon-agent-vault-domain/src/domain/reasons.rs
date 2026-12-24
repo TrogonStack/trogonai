@@ -106,7 +106,7 @@ impl UseFailureReason {
     /// Whether a processor of `use_kind` may record this reason.
     /// `ItemUnavailable` and `GrantRevoked` apply to every kind: they are what a
     /// processor records when its re-check at use time finds the item or the
-    /// grant changed (ADR#0116, section 5).
+    /// grant changed (ADR#0119, section 5).
     pub const fn applies_to(self, use_kind: UseKind) -> bool {
         match self {
             Self::ItemUnavailable | Self::GrantRevoked => true,

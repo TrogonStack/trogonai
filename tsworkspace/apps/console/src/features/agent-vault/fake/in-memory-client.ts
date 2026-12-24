@@ -723,7 +723,7 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
 
   /**
    * Trusted processor. It re-reads the grant, item and vault streams before any use
-   * (ADR 0116 section 5) and completes the attempt as failed if any of them changed.
+   * (ADR 0119 section 5) and completes the attempt as failed if any of them changed.
    */
   private runProcessor(attemptId: string, grantId: string): void {
     const attempt = this.attemptState(attemptId)!;

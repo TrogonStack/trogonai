@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use trogon_decider::SnapshotCadence;
 use uuid::Uuid;
 
-/// Namespace of every derived `VaultId` and `GrantId` (ADR#0116, section 3).
+/// Namespace of every derived `VaultId` and `GrantId` (ADR#0119, section 3).
 ///
 /// Fixed forever: changing it would give every existing vault and grant a new
 /// id, so each owner would get a second vault and each live grant would be

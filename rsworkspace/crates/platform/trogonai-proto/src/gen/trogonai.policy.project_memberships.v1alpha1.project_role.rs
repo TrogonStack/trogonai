@@ -3,7 +3,7 @@
 
 /// ProjectRole is what a principal holds on one project. ADMINISTRATOR is the
 /// only role other services act on (the Agent Vault revokes grants and closes
-/// vaults for it, ADR#0116 section 8); MEMBER admits the principal to a
+/// vaults for it, ADR#0119 section 8); MEMBER admits the principal to a
 /// MEMBERS_ONLY project and grants nothing else.
 ///
 /// A new role is a new value, never a reshape. An unspecified or unknown value

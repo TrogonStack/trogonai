@@ -40,7 +40,7 @@ use trogon_agent_vault_service::{serve, topology};
 use trogon_decider_nats::JetStreamStore;
 
 #[derive(Debug, Parser)]
-#[command(name = "trogon-agent-vault-service", about = "Agent Vault service (ADR#0116)")]
+#[command(name = "trogon-agent-vault-service", about = "Agent Vault service (ADR#0119)")]
 struct Cli {
     #[arg(long, env = "AGENT_VAULT_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,

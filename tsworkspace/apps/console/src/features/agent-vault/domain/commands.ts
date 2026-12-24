@@ -19,7 +19,7 @@ export type VaultCommand =
   | { readonly type: 'ReleaseVaultItem'; readonly vaultId: string; readonly itemId: string }
   | { readonly type: 'CloseAgentVault'; readonly vaultId: string; readonly caller: Caller };
 
-/** Evidence the service read from other streams (ADR 0116 section 5). */
+/** Evidence the service read from other streams (ADR 0119 section 5). */
 export interface ReserveEvidence {
   readonly admitted: boolean;
   readonly callerIsOwner: boolean;

@@ -1,4 +1,4 @@
-//! Agent Vault application service (ADR#0116).
+//! Agent Vault application service (ADR#0119).
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 pub mod adapters;

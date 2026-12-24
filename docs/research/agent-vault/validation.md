@@ -94,14 +94,14 @@ profile. Secret inputs are remembered only as store or processor refs.
 
 **PASS WITH WARNINGS**
 
-The model is ready to drive ADR 0116 and later implementation. It is not a
+The model is ready to drive ADR 0119 and later implementation. It is not a
 claim that the product exists. Warnings 3 and 4 are delivery gaps, not model
 holes. Warning 2 must be designed before concurrent env-secret adds ship.
 
 Delivery notes on identity and administration:
 
 - Project administrator membership is written by the project membership
-  service (ADR 0117), which keeps the `PROJECT_MEMBERSHIPS` projection the
+  service (ADR 0120), which keeps the `PROJECT_MEMBERSHIPS` projection the
   service reads live and fails closed on. A project's first administrator is
   established by a service principal; the process that applies
   `ProjectCreated` and calls it does not exist yet, because the projects domain
@@ -113,5 +113,5 @@ Delivery notes on identity and administration:
 - The Console takes the person from the relay session, not from configuration.
   A fixed principal is a local-dev override only.
 
-Ready for implementation after ADR 0116 accepts the stream names, PII split,
+Ready for implementation after ADR 0119 accepts the stream names, PII split,
 and trusted-use paths.

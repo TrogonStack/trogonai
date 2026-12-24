@@ -182,7 +182,7 @@ macro_rules! uuid_id {
 
 uuid_id!(
     /// Names one `AgentVault` stream: a UUIDv5 of the project and the owner, so
-    /// "one vault per owner and project" is the stream itself (ADR#0116, section 3).
+    /// "one vault per owner and project" is the stream itself (ADR#0119, section 3).
     VaultId,
     VaultId,
     "vault_id",

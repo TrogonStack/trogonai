@@ -1,16 +1,16 @@
 ---
-number: "0117"
+number: "0120"
 slug: project-membership-is-an-event-sourced-policy-plane-capability
 status: draft
 date: 2026-12-20
 ---
 
-# ADR#0117: Project Membership Is an Event-Sourced Policy-Plane Capability Projected to PROJECT_MEMBERSHIPS
+# ADR#0120: Project Membership Is an Event-Sourced Policy-Plane Capability Projected to PROJECT_MEMBERSHIPS
 
 ## Context
 
 The Agent Vault service asks, live, whether a principal is an administrator of a
-project (ADR 0116). It reads the `PROJECT_MEMBERSHIPS` KV bucket, but nothing
+project (ADR 0119). It reads the `PROJECT_MEMBERSHIPS` KV bucket, but nothing
 wrote it, so every check answered no. ADR 0066 gives "current access, members,
 grants" to the policy plane, not to the projects domain. The projects domain
 has only protos: `CreateProject` and `ProjectCreated` carry no creator, and

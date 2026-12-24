@@ -3,7 +3,7 @@
 
 /// GrantId names one VaultUseGrant stream. It is a UUIDv5 under the fixed Agent Vault
 /// namespace over the item, the agent and the use kind, so a revoked grant is
-/// granted again on the same stream (ADR#0116, section 3).
+/// granted again on the same stream (ADR#0119, section 3).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]

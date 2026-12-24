@@ -1,7 +1,7 @@
 //! The four vault-stream commands. Admission, the variable-name check and close
 //! are all decided against this one stream's state with `StreamUnchanged`, so
 //! two concurrent adds of one name cannot both succeed and an add cannot race a
-//! close (ADR#0116, section 4).
+//! close (ADR#0119, section 4).
 
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;

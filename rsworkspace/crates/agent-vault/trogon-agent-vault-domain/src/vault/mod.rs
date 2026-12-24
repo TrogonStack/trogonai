@@ -1,4 +1,4 @@
-//! The `AgentVault` stream: open, admit, release and close (ADR#0116, sections 3 and 4).
+//! The `AgentVault` stream: open, admit, release and close (ADR#0119, sections 3 and 4).
 
 mod commands;
 mod state;

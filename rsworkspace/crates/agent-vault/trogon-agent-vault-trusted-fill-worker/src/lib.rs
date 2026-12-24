@@ -1,4 +1,4 @@
-//! The Agent Vault trusted-fill worker (ADR#0116).
+//! The Agent Vault trusted-fill worker (ADR#0119).
 //!
 //! It answers the service's `agent_vault.processor.trusted_fill.Execute`
 //! requests: it checks the agent's browser page is on the login's allowed

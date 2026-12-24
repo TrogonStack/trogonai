@@ -8,7 +8,7 @@ export interface AdmittedItem {
   readonly variableName?: string;
 }
 
-/** The vault stream is the membership and uniqueness boundary (ADR 0116 section 4). */
+/** The vault stream is the membership and uniqueness boundary (ADR 0119 section 4). */
 export interface VaultState {
   readonly vaultId: string;
   readonly projectId: string;

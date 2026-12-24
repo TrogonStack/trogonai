@@ -9,7 +9,7 @@ use crate::domain::{
     ReplacementFailureReason, SecretVersion, VaultId,
 };
 
-/// Where an item is in its life (ADR#0116 and the event model's section 10).
+/// Where an item is in its life (ADR#0119 and the event model's section 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ItemLifecycle {
     Reserved,

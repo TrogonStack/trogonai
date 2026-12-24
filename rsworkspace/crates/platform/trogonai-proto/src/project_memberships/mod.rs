@@ -1,4 +1,4 @@
-//! Project membership contracts (ADR#0066, ADR#0117): the policy plane's
+//! Project membership contracts (ADR#0066, ADR#0120): the policy plane's
 //! per-project membership events, state and service requests, with event and
 //! snapshot codecs for the decider runtime.
 

@@ -11,7 +11,7 @@ tenant, principal and project readers have no production implementation yet.
 
 `project_roles::KvProjectRoleReader` is the production `RoleReader` for project
 scopes. It reads the `PROJECT_MEMBERSHIPS` bucket that the project membership
-service maintains ([ADR 0117](../../../../docs/adr/0117-project-membership-is-an-event-sourced-policy-plane-capability.md)).
+service maintains ([ADR 0120](../../../../docs/adr/0120-project-membership-is-an-event-sourced-policy-plane-capability.md)).
 
 | Project role    | Grants on the parent project         |
 |-----------------|--------------------------------------|

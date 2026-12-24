@@ -8,7 +8,7 @@ use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, Vaul
 
 /// Replayed state of one `AgentVault` stream: whether the vault is open, who
 /// owns it and which items it admitted. The membership and uniqueness boundary
-/// of ADR#0116, section 4.
+/// of ADR#0119, section 4.
 #[repr(transparent)]
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultState(state::AgentVaultState);

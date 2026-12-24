@@ -1,4 +1,4 @@
-//! Agent Vault domain (ADR#0116): person-owned items an agent uses without ever
+//! Agent Vault domain (ADR#0119): person-owned items an agent uses without ever
 //! holding the plaintext. Four decider streams (vault, item, grant, attempt),
 //! their value objects, the evidence cross-stream commands carry, and pure
 //! read-model folds.

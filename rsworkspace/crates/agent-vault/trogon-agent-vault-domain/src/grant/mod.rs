@@ -1,4 +1,4 @@
-//! The `VaultUseGrant` stream (ADR#0116, section 6).
+//! The `VaultUseGrant` stream (ADR#0119, section 6).
 
 mod commands;
 mod state;

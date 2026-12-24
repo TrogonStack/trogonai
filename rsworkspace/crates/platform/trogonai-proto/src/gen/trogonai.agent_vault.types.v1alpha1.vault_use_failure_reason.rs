@@ -8,10 +8,10 @@
 pub enum VaultUseFailureReason {
     VAULT_USE_FAILURE_REASON_UNSPECIFIED = 0i32,
     /// The processor re-read the item stream and the item was no longer active in an
-    /// open vault (ADR#0116, section 5).
+    /// open vault (ADR#0119, section 5).
     VAULT_USE_FAILURE_REASON_ITEM_UNAVAILABLE = 1i32,
     /// The processor re-read the grant stream and the grant was no longer live
-    /// (ADR#0116, section 5).
+    /// (ADR#0119, section 5).
     VAULT_USE_FAILURE_REASON_GRANT_REVOKED = 2i32,
     /// The website rejected the credentials.
     VAULT_USE_FAILURE_REASON_CREDENTIALS_REJECTED = 3i32,

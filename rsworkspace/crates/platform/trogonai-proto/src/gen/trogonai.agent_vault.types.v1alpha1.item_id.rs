@@ -2,7 +2,7 @@
 // source: trogonai/agent_vault/types/v1alpha1/item_id.proto
 
 /// ItemId names one VaultItem stream. A minted UUIDv7; its first command requires an
-/// empty stream (ADR#0116, section 3).
+/// empty stream (ADR#0119, section 3).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]

@@ -1,4 +1,4 @@
-//! The `VaultUseAttempt` stream (ADR#0116, section 7).
+//! The `VaultUseAttempt` stream (ADR#0119, section 7).
 
 mod commands;
 mod state;

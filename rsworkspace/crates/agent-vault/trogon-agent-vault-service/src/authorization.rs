@@ -1,4 +1,4 @@
-//! Which kind of principal may send which command (ADR#0116 section 7).
+//! Which kind of principal may send which command (ADR#0119 section 7).
 //!
 //! The kind is a coarse gate checked before the stream is read. Who owns what
 //! is checked by the evidence the service builds from replayed state, and by

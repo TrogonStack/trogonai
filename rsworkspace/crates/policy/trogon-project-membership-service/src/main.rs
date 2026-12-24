@@ -17,7 +17,7 @@ use trogon_project_membership_service::{host, serve, topology};
 #[derive(Debug, Parser)]
 #[command(
     name = "trogon-project-membership-service",
-    about = "Project membership service (ADR#0117)"
+    about = "Project membership service (ADR#0120)"
 )]
 struct Cli {
     #[arg(long, env = "PROJECT_MEMBERSHIP_NATS_URL", default_value = "nats://127.0.0.1:4222")]

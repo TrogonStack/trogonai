@@ -1,5 +1,5 @@
 //! The `VaultItem` stream: reserve, write, verify, activate and destroy
-//! (ADR#0116, section 5).
+//! (ADR#0119, section 5).
 
 mod commands;
 mod state;

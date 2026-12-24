@@ -1,7 +1,7 @@
 # trogon-agent-vault-service
 
 The application service for the Agent Vault bounded context
-([ADR 0116](../../../../docs/adr/0116-agent-vault-person-owned-items-used-without-plaintext.md)).
+([ADR 0119](../../../../docs/adr/0119-agent-vault-person-owned-items-used-without-plaintext.md)).
 It runs the domain deciders from `trogon-agent-vault-domain`, the compensation
 flows around them, the processors that finish asynchronous work, and a NATS
 request-reply host with a protobuf codec.

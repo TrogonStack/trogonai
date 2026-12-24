@@ -2,7 +2,7 @@
 // source: trogonai/agent_vault/v1alpha1/vault_item_admitted.proto
 
 /// An item joined the vault. The vault stream is the membership and uniqueness
-/// boundary (ADR#0116, section 4).
+/// boundary (ADR#0119, section 4).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
