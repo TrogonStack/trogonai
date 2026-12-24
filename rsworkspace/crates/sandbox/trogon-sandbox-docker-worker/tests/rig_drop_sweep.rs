@@ -5,6 +5,8 @@ mod docker_support;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_empty_pass_does_not_end_the_rig_drop_sweep() {
     let rig = docker_support::build_provider("rig-drop-sweep")
@@ -42,7 +44,7 @@ exit 0
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let previous = std::env::var_os("PATH");
+    let previous = SystemEnv.var_os("PATH");
     let path = match &previous {
         Some(path) => format!("{}:{}", bin.display(), path.to_string_lossy()),
         None => bin.display().to_string(),
