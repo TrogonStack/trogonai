@@ -85,8 +85,8 @@ A point starts only if at least one of its admission layers is in Enforce. An
 admission layer is one whose verdict decides whether a request proceeds:
 `TIER1_SPICEDB`, `TIER1_DECLARATIVE` and `TIER2_CEL` at the A2A gateway, and
 the authorizer at the decider host. A layer that authenticates the caller
-(`AAUTH`) or rewrites the payload (`TIER3_REDACTION`) has a mode under Decision
-4 but does not count toward this check, because a gateway that knows who called
+(AAuth, at the HTTP edge) or rewrites the payload (`TIER3_REDACTION`) has a mode
+under Decision 4 but does not count toward this check, because a gateway that knows who called
 and redacts what it forwards still admits every request when no admission layer
 enforces. Otherwise startup fails with a typed error in the manner of
 `RuntimeError::NoPolicyConfigured`, whose message names the environment
@@ -100,9 +100,11 @@ The rule `PolicyStackError` implements for the A2A gateway is the rule for
 every point. Once a layer's mode is anything but `off`, a missing bundle, an
 unreadable directory, an invalid key or a substrate that cannot load stops the
 process. No variant of that failure may degrade to a weaker stack, and no
-log line substitutes for the refusal. A layer that fails after startup, such
-as a hot reload, keeps its last good policy or denies every request; it never
-admits.
+log line substitutes for the refusal. A layer in Enforce that fails after
+startup, such as a hot reload, keeps its last good policy or denies every
+request; it never admits. A layer in DryRun that fails the same way also keeps
+its last good policy, and Decision 4 says what it does with a request it cannot
+evaluate.
 
 An enabled layer that loads nothing is also a load failure. A Tier-1
 declarative directory without a rule file, and a Tier-2 bundle without rules
@@ -132,20 +134,31 @@ a deployment to protect; Decision 8 says which points that is today.
 
 The mode of a layer is one of three values in `A2A_GATEWAY_<LAYER>_MODE`:
 `off`, `dry_run` and `enforce`, with `<LAYER>` one of `TIER1_SPICEDB`,
-`TIER1_DECLARATIVE`, `TIER2_CEL`, `TIER3_REDACTION` or `AAUTH`. `off` means the
+`TIER1_DECLARATIVE`, `TIER2_CEL` or `TIER3_REDACTION`. `off` means the
 layer is not configured; it is not a mode of the enum, because a layer that is
 not configured has no `EnforcementMode`. `shadow` is accepted as an alias of
-`dry_run`, which is the name AAuth uses today. The existing `*_ENABLED`
-boolean variables read as `enforce`, and a boolean and a mode variable that
-disagree are a startup error. Other points name their variables the same way,
-`<POINT>_<LAYER>_MODE`.
+`dry_run`, which is the name AAuth uses today. An existing `*_ENABLED`
+boolean variable maps `true` to `enforce` and `false` to `off`, and a boolean
+and a mode variable that disagree are a startup error. Other points name their
+variables the same way, `<POINT>_<LAYER>_MODE`.
+
+AAuth is not a gateway layer.
+[ADR#0082](./0082-bus-principal-from-subject-and-edge-proof-of-possession.md)
+Decision 4 moved it to the external HTTP edge, the a2a-bridge listener today,
+and retired the gateway's NATS AAuth layer. The edge is its own point: its
+mode is `A2A_BRIDGE_AAUTH_MODE` with the same three values, its Shadow and Off
+stay behind that decision's development flag, and its startup line under
+Decision 6 is the edge's, not the gateway's.
 
 - **Enforce** evaluates the policy and refuses a request it denies, with the
   layer's refusal code, forwarding nothing.
 - **DryRun** evaluates the policy and records an outcome tagged `would_deny`
   (`gateway.<layer>.would_deny` in the audit record's rules) when Enforce would
-  have refused, then forwards the request. An evaluator error in DryRun is
-  recorded and forwarded; in Enforce it denies.
+  have refused, then forwards the request. An evaluator error in DryRun,
+  including a Tier-2 refresh failure that surfaces as one, is recorded as
+  `would_deny`, because Enforce would have refused that request, and the
+  request is forwarded; in Enforce it denies. The never-admits rule of
+  Decision 2 is the Enforce half of this rule, so the two never disagree.
 
 DryRun is an explicit choice for each layer. No layer, point or build
 defaults to it, with the one dated exception of Decision 8. The process logs a
@@ -295,8 +308,8 @@ had evaluated is not.
 ## Consequences
 
 - A gateway with no admission layer in `enforce` stops with
-  `NoPolicyConfigured` where it serves today, whatever its `AAUTH` and
-  `TIER3_REDACTION` modes. Every environment that starts one, the dev compose
+  `NoPolicyConfigured` where it serves today, whatever its `TIER3_REDACTION`
+  mode and whatever AAuth mode its edge runs. Every environment that starts one, the dev compose
   stack included, sets at least one admission layer to `enforce` or sets
   `A2A_GATEWAY_ALLOW_ALL_UNSAFE` under the development flag, and tests that
   start a gateway do the same in their fixture.
