@@ -13,4 +13,6 @@ enum GatewaySurface {
   // The secrets service deciding whether a runtime service receives a
   // credential.
   GATEWAY_SURFACE_SECRETS_RELEASE = 3;
+  // The NATS administration backend admitting a scoped inventory read.
+  GATEWAY_SURFACE_NATS_ADMINISTRATION = 4;
 }

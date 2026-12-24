@@ -74,6 +74,12 @@ pub(crate) enum Command {
         #[arg(long)]
         access: PathBuf,
     },
+    /// Serve scoped, read-only NATS environment health and inventory on NATS.
+    ServeNatsAdministration {
+        /// Operator-managed environment access and monitoring configuration.
+        #[arg(long)]
+        access: PathBuf,
+    },
     /// Serve scoped connection lifecycle and revision reads on NATS.
     ServeProviderConnectionStatus {
         /// Operator-managed connection read grants. Reloaded for every lookup.

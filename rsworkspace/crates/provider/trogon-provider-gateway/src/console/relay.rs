@@ -19,10 +19,14 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
     RevokeConnectionResponse as Revoked, RunSessionTurnRequest, RunSessionTurnResponse,
     ValidateConnectionRequest as Validation, ValidateConnectionResponse as Validated,
 };
+use trogonai_proto::nats_administration::administration::v1alpha1::{
+    GetEnvironmentInventoryRequest as InventoryQuery, GetEnvironmentInventoryResponse as InventoryView,
+};
 
 use super::constants::{
-    ACTIVATION_RPC, CREDENTIAL_RPC, ENROLLMENT_METHOD, ENROLLMENT_RPC, MAX_SESSION_REPLY_BYTES, REGISTRATION_RPC,
-    REVOCATION_RPC, SESSION_METHOD, SESSION_RPC, SESSION_SUBJECT, SESSION_TIMEOUT, STATUS_RPC, VALIDATION_RPC,
+    ACTIVATION_RPC, CREDENTIAL_RPC, ENROLLMENT_METHOD, ENROLLMENT_RPC, MAX_SESSION_REPLY_BYTES,
+    NATS_ADMINISTRATION_RPC, REGISTRATION_RPC, REVOCATION_RPC, SESSION_METHOD, SESSION_RPC, SESSION_SUBJECT,
+    SESSION_TIMEOUT, STATUS_RPC, VALIDATION_RPC,
 };
 use super::{
     Authenticator,
@@ -33,7 +37,11 @@ use crate::constants::{
     ACTIVATION_METHOD, CREDENTIAL_METHOD, MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT, REGISTRATION_METHOD,
     REVOCATION_METHOD, STATUS_METHOD, VALIDATION_METHOD,
 };
-use crate::{activation, connection_status, registration, revocation, validation};
+use crate::{
+    activation, connection_status,
+    nats_administration::{self, METHOD as NATS_ADMINISTRATION_METHOD},
+    registration, revocation, validation,
+};
 
 pub(super) struct Relay {
     pub(super) tenant: TenantAccount,
@@ -89,6 +97,11 @@ impl Relay {
             let observer = observer.clone();
             async move { observer.status(ctx, query).await }
         });
+        let inventor = browser.clone();
+        let inventory = handler_fn(move |ctx: RequestContext, query: InventoryQuery| {
+            let inventor = inventor.clone();
+            async move { inventor.inventory(ctx, query).await }
+        });
         let registrar = browser.clone();
         let register = handler_fn(move |ctx: RequestContext, request: Registration| {
             let registrar = registrar.clone();
@@ -126,6 +139,11 @@ impl Relay {
             .with_route_limits(&format!("{CREDENTIAL_RPC}/{CREDENTIAL_METHOD}"), limits)
             .route(STATUS_RPC, STATUS_METHOD, status)
             .with_route_limits(&format!("{STATUS_RPC}/{STATUS_METHOD}"), limits)
+            .route(NATS_ADMINISTRATION_RPC, NATS_ADMINISTRATION_METHOD, inventory)
+            .with_route_limits(
+                &format!("{NATS_ADMINISTRATION_RPC}/{NATS_ADMINISTRATION_METHOD}"),
+                limits,
+            )
             .route(REGISTRATION_RPC, REGISTRATION_METHOD, register)
             .with_route_limits(&format!("{REGISTRATION_RPC}/{REGISTRATION_METHOD}"), limits)
             .route(VALIDATION_RPC, VALIDATION_METHOD, validate)
@@ -143,9 +161,10 @@ impl Relay {
 }
 
 impl BrowserRelay {
-    async fn request<R: Message + DeserializeOwned>(
+    async fn namespaced_request<R: Message + DeserializeOwned>(
         &self,
         ctx: RequestContext,
+        namespace: &'static str,
         method: &'static str,
         body: Vec<u8>,
         timeout: Duration,
@@ -175,7 +194,7 @@ impl BrowserRelay {
             if !session.is_live() {
                 return Err(unauthenticated());
             }
-            let subject = format!("{tenant}.model_access.v1.{person}.{method}");
+            let subject = format!("{tenant}.{namespace}.v1.{person}.{method}");
             let request = async_nats::Request::new().payload(body.into()).timeout(Some(timeout));
             let reply = client.send_request(subject, request).await.map_err(|_| unavailable())?;
             if method == SESSION_SUBJECT && reply.payload.len() > MAX_SESSION_REPLY_BYTES {
@@ -188,6 +207,27 @@ impl BrowserRelay {
             return Err(unauthenticated());
         }
         result.map_err(|_| unavailable())?
+    }
+
+    async fn request<R: Message + DeserializeOwned>(
+        &self,
+        ctx: RequestContext,
+        method: &'static str,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<R, ConnectError> {
+        self.namespaced_request(ctx, "model_access", method, body, timeout)
+            .await
+    }
+
+    async fn nats_request<R: Message + DeserializeOwned>(
+        &self,
+        ctx: RequestContext,
+        method: &'static str,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<R, ConnectError> {
+        self.namespaced_request(ctx, "nats", method, body, timeout).await
     }
 
     async fn run_turn(
@@ -224,6 +264,27 @@ impl BrowserRelay {
             .await?;
         if !connection_status::matches(&query, &view) {
             return Err(ConnectError::new(ErrorCode::DataLoss, "unexpected connection status"));
+        }
+        Response::ok(view)
+    }
+
+    async fn inventory(&self, ctx: RequestContext, query: InventoryQuery) -> ServiceResult<InventoryView> {
+        if !nats_administration::validate_environment_id(&query.environment_id) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid NATS inventory request",
+            ));
+        }
+        let view: InventoryView = self
+            .nats_request(
+                ctx,
+                "NatsAdministrationService.GetEnvironmentInventory",
+                query.encode_to_vec(),
+                NATS_TIMEOUT,
+            )
+            .await?;
+        if !nats_administration::matches_inventory(&query, &view) {
+            return Err(ConnectError::new(ErrorCode::DataLoss, "unexpected NATS inventory"));
         }
         Response::ok(view)
     }

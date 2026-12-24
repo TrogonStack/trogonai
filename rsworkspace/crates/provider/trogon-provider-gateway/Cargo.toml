@@ -50,10 +50,12 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "sync", "rt-multi-thread", "macros", "net", "signal", "io-std", "io-util", "time"] }
 tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 trogon-connector-control = { workspace = true }
+trogon-audit = { workspace = true }
 trogon-dashboard-auth = { workspace = true }
 zeroize = { workspace = true }
 trogon-credential-domain = { workspace = true }
@@ -69,12 +71,11 @@ trogon-telemetry = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true }
-trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "model-access", "secrets-exchange"] }
+trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro", "model-access", "nats-administration", "secrets-exchange"] }
 url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-trogon-audit = { workspace = true }
 hyper-util = { workspace = true }
 tonic = { workspace = true }
 spiffe = { workspace = true, features = ["workload-api-jwt"] }
@@ -84,7 +85,6 @@ time = { workspace = true, features = ["formatting"] }
 trogon-connection-audit = { workspace = true }
 bytes = { workspace = true }
 testcontainers-modules = { workspace = true }
-tokio-util = { workspace = true, features = ["rt"] }
 trogon-connector-relay = { workspace = true, features = ["test-support"] }
 trogon-key-management = { workspace = true, features = ["test-support"] }
 trogon-key-management-openbao = { workspace = true }

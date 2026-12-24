@@ -5,7 +5,7 @@ use trogon_nats::NatsConfig;
 use trogon_std::env::SystemEnv;
 
 pub(crate) use trogon_model_access::provider_connection::settings_rpc::{
-    Caller, Operation, SettingsError, command_id, fault, serve, unavailable,
+    Caller, Operation, SettingsError, command_id, fault, serve, serve_on, unavailable,
 };
 use trogon_provider_gateway::operator::connect_operator;
 pub(crate) use trogon_provider_gateway::operator::load_policy;

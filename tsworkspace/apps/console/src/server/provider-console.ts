@@ -66,6 +66,7 @@ const posts = new Set([
     'ProviderRevocationService/RevokeConnection',
     'ProviderSessionService/RunSessionTurn',
   ].map((method) => '/trogonai.model_access.provider_management.v1alpha1.' + method),
+  '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory',
 ]);
 
 const assetTypes = new Map([
@@ -99,6 +100,7 @@ const featureEntries: Partial<Record<DashboardFeature, string[]>> = {
     'src/features/provider-settings/event-ledger.tsx',
     'src/features/provider-settings/request-traces.tsx',
   ],
+  'nats-administration': ['src/routes/nats-administration.index.tsx'],
   'sample-dashboard': ['src/demo.tsx'],
 };
 

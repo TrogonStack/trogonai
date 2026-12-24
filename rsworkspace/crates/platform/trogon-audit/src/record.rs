@@ -308,6 +308,7 @@ fn gateway_surface(surface: Surface) -> GatewaySurface {
         Surface::A2aIngress => GatewaySurface::GATEWAY_SURFACE_A2A_INGRESS,
         Surface::Egress => GatewaySurface::GATEWAY_SURFACE_EGRESS,
         Surface::SecretsRelease => GatewaySurface::GATEWAY_SURFACE_SECRETS_RELEASE,
+        Surface::NatsAdministration => GatewaySurface::GATEWAY_SURFACE_NATS_ADMINISTRATION,
     }
 }
 

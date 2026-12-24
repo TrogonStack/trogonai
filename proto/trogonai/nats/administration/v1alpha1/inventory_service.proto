@@ -161,7 +161,12 @@ message Stream {
   ];
   repeated string subjects = 2 [(buf.validate.field).repeated = {
     unique: true
-    items: {string: {min_bytes: 1, max_bytes: 512}}
+    items: {
+      string: {
+        min_bytes: 1
+        max_bytes: 512
+      }
+    }
   }];
   uint64 messages = 3 [features.field_presence = LEGACY_REQUIRED];
   uint64 bytes = 4 [features.field_presence = LEGACY_REQUIRED];
