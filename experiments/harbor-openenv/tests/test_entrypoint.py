@@ -189,6 +189,24 @@ def test_native_cli_round_trip_through_the_adapter(tmp_path) -> None:
         assert "session-fixture" not in json.dumps(saved)
 
 
+@pytest.mark.parametrize(("engine", "seen"), [(None, "off"), ("djs", "djs")])
+def test_the_script_engine_reaches_the_agent_only_when_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: str | None, seen: str
+) -> None:
+    monkeypatch.delenv("TROGONAI_AGENT_SCRIPT_SANDBOX", raising=False)
+    binary = _session_binary(
+        tmp_path,
+        'printf "%s" "${TROGONAI_AGENT_SCRIPT_SANDBOX:-off}" > "$PWD/engine.txt"\n'
+        "printf '%s\\n' '{\"exit_code\": 0}'\n",
+    )
+    environment = LocalEnvironment(tmp_path / "workspace", tmp_path / "logs")
+    agent = _session_agent(tmp_path, binary, script_engine=engine)
+    context = AgentContext()
+    asyncio.run(agent.run("Create answer.txt", environment, context))
+    assert (tmp_path / "workspace" / "engine.txt").read_text() == seen
+    assert context.metadata["trogonai_agent"]["script_engine"] == engine
+
+
 def _session_binary(tmp_path: Path, body: str) -> Path:
     binary = tmp_path / "trogonai"
     binary.write_text("#!/bin/bash\n" + body)

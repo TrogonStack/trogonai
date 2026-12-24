@@ -14,7 +14,7 @@ import os
 import shlex
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, override
+from typing import Annotated, Any, Literal, override
 from urllib.parse import urlsplit
 
 from harbor.agents.capabilities import AgentCapabilities
@@ -24,7 +24,14 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from pydantic import Field
 
-from .seam import CREDENTIAL_ENV, MAX_STEPS_ENV, PROFILE_ENV, PROVIDER_ID, SEAM_NAME
+from .seam import (
+    CREDENTIAL_ENV,
+    MAX_STEPS_ENV,
+    PROFILE_ENV,
+    PROVIDER_ID,
+    SCRIPT_ENGINE_ENV,
+    SEAM_NAME,
+)
 
 DEFAULT_RELEASE_VERSION = "0.0.1"
 DEFAULT_RELEASE_REPOSITORY = "TrogonStack/trogonai"
@@ -79,6 +86,13 @@ class TrogonAIOptions(InstalledAgentOptions):
             "Save native session events under the trial's logs, including on "
             "timeout. Off by default; enabling it drops --no-save."
         ),
+    )
+    script_engine: Annotated[
+        Literal["djs"] | None,
+        Env(SCRIPT_ENGINE_ENV, fallback=SCRIPT_ENGINE_ENV),
+    ] = Field(
+        default=None,
+        description="Engine that runs scripts, which offers `run_script`. Off by default.",
     )
     context_window: int = Field(default=32768, ge=1)
     max_output_tokens: int = Field(default=8192, ge=1)
@@ -413,6 +427,7 @@ class TrogonAIAgent(BaseInstalledAgent):
             "max_agent_steps": self.options.max_agent_steps,
             "max_duration_seconds": self.options.max_duration_seconds,
             "keep_sessions": self.options.keep_sessions,
+            "script_engine": self.options.script_engine,
             "capture_api_base": self._capture_api_base(),
             "credential_env": self.options.credential_env,
             "profile_dir": str(profile),
@@ -541,6 +556,8 @@ class TrogonAIAgent(BaseInstalledAgent):
         }
         if self.options.max_agent_steps is not None:
             env[MAX_STEPS_ENV] = str(self.options.max_agent_steps)
+        if self.options.script_engine is not None:
+            env[SCRIPT_ENGINE_ENV] = self.options.script_engine
         if self.options.ca_file:
             env["TROGONAI_AGENT_EXTRA_CA_FILE"] = str(profile / "extra-ca.pem")
 

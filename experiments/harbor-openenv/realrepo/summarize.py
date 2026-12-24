@@ -196,19 +196,41 @@ def sign_test(wins: int, losses: int) -> float:
     return min(1.0, 2 * tail)
 
 
+# arm -> (task, attempt) -> a count, or None when the trial reported none
+Counts = dict[str, dict[tuple[str, int], int | None]]
+
+
+def load_turns(lines: list[str], excluded: set[str]) -> Counts:
+    """Model calls per trial, which every ``bench.py`` row carries."""
+    turns: Counts = {}
+    for line in lines:
+        row = json.loads(line)
+        if row["task"] not in excluded:
+            key = (row["task"], row["attempt"])
+            turns.setdefault(row["harness"], {})[key] = row.get("turns")
+    return turns
+
+
 def paired_input(usage: Usage) -> dict[tuple[str, str], Paired]:
     """Input tokens of every two arms on the trials both counted."""
+    return paired(
+        {arm: {k: v[0] for k, v in trials.items()} for arm, trials in usage.items()}
+    )
+
+
+def paired(counts: Counts) -> dict[tuple[str, str], Paired]:
+    """One count of every two arms on the trials both reported it for."""
     result = {}
-    for a, b in itertools.combinations(sorted(usage), 2):
+    for a, b in itertools.combinations(sorted(counts), 2):
         shared = sorted(
             key
-            for key in usage[a].keys() & usage[b].keys()
-            if usage[a][key][0] is not None and usage[b][key][0] is not None
+            for key in counts[a].keys() & counts[b].keys()
+            if counts[a][key] is not None and counts[b][key] is not None
         )
         if not shared:
             continue
-        x = [usage[a][key][0] for key in shared]
-        y = [usage[b][key][0] for key in shared]
+        x = [counts[a][key] for key in shared]
+        y = [counts[b][key] for key in shared]
         fewer = sum(i < j for i, j in zip(x, y))
         more = sum(i > j for i, j in zip(x, y))
         # A zero count still pairs and signs; it only has no ratio.
@@ -254,11 +276,12 @@ def token_report(usage: Usage) -> str:
             f"{arm}  {solved}/{len(values)}"
             f"  {_per_solve(values, 0)}  {_per_solve(values, 1)}"
         )
-    lines += [
-        "",
-        "input tokens a/b  median  a fewer  a more  ties  sign-test p  pairs  ratios",
-    ]
-    for (a, b), e in paired_input(usage).items():
+    return "\n".join([*lines, "", paired_report("input tokens", paired_input(usage))])
+
+
+def paired_report(what: str, pairs: dict[tuple[str, str], Paired]) -> str:
+    lines = [f"{what} a/b  median  a fewer  a more  ties  sign-test p  pairs  ratios"]
+    for (a, b), e in pairs.items():
         median = "-" if e.median_ratio is None else f"{e.median_ratio:.2f}x"
         lines.append(
             f"{a} / {b}: {median}  {e.fewer}  {e.more}  {e.ties}"
@@ -294,3 +317,5 @@ if __name__ == "__main__":
     print(report(*load(lines, excluded)))
     if usage := load_usage(lines, excluded):
         print("\n" + token_report(usage))
+    if pairs_of_turns := paired(load_turns(lines, excluded)):
+        print("\n" + paired_report("model calls", pairs_of_turns))

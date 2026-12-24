@@ -29,6 +29,9 @@ Usage (the upstream key comes from ``OPENENV_LLM_API_KEY``)::
 ``--limit`` keeps the first N in name order. ``--keep-sessions`` saves the
 native agent's session events under each trial's logs, including on timeout.
 
+``--harness trogonai-agent trogonai-agent-scripts`` compares the native agent
+with itself, offered ``run_script`` in the second arm only.
+
 The ``oracle`` and ``nop`` harnesses are Harbor's own reference agents. They
 make no model call, so a run of only those needs no endpoint, key or
 artifact; they check that a suite's tasks and verifiers work.
@@ -60,6 +63,10 @@ import suites
 
 HERE = Path(__file__).resolve().parent
 NATIVE = "trogonai-agent"
+# The same agent and artifact, offered `run_script` as well. Run it beside
+# ``NATIVE`` in one run, so the two arms share the model server and the clock.
+NATIVE_SCRIPTS = "trogonai-agent-scripts"
+NATIVE_ARMS = {NATIVE: {}, NATIVE_SCRIPTS: {"script_engine": "djs"}}
 # Harbor's reference agents: no model call, so no capture proxy.
 MODEL_FREE = frozenset({"oracle", "nop"})
 AGENT_TIMEOUT = 2400
@@ -281,10 +288,12 @@ def native_limits(timeout: int = AGENT_TIMEOUT, keep_sessions: bool = False) -> 
     extra = NATIVE_LIMITS | {"max_duration_seconds": timeout}
     if keep_sessions:
         extra["keep_sessions"] = True
-    seams.SEAMS[NATIVE] = dataclasses.replace(
-        seam,
-        kwargs=lambda *a: seam.kwargs(*a) | extra,
-    )
+    for arm, options in NATIVE_ARMS.items():
+        seams.SEAMS[arm] = dataclasses.replace(
+            seam,
+            name=arm,
+            kwargs=lambda *a, options=options: seam.kwargs(*a) | extra | options,
+        )
 
 
 async def run_model_free(
@@ -449,7 +458,7 @@ async def main(args: argparse.Namespace) -> None:
                     harness=harness,
                     sandbox="docker",
                     registry=capture.registry,
-                    intercept_url=https_url if harness == NATIVE else http_url,
+                    intercept_url=https_url if harness in NATIVE_ARMS else http_url,
                     model=args.model,
                     trials_dir=out / harness,
                     session_prefix=f"{task.name}-a{attempt}",

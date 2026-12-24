@@ -76,6 +76,21 @@ def test_the_native_agent_can_opt_into_keeping_sessions() -> None:
         seams.SEAMS.update(previous)
 
 
+def test_only_the_scripts_arm_offers_scripts() -> None:
+    previous = dict(seams.SEAMS)
+    try:
+        bench.native_limits(123, keep_sessions=True)
+        plain = seams.SEAMS[bench.NATIVE].kwargs("http://x", "s", "m")
+        scripts = seams.SEAMS[bench.NATIVE_SCRIPTS].kwargs("http://x", "s", "m")
+        assert "script_engine" not in plain
+        assert scripts == plain | {"script_engine": "djs"}, (
+            "the arms differ in nothing else"
+        )
+    finally:
+        seams.SEAMS.clear()
+        seams.SEAMS.update(previous)
+
+
 TRIAL = "click-3769-a1-click-3769-0123abcd__env"
 
 
