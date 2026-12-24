@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use russh::keys::{PrivateKey, PublicKey, PublicKeyBase64};
-use russh::server::{Auth, Config, Handler, Msg, Session};
-use russh::{Channel, ChannelId, Disconnect};
+use russh::keys::{PrivateKey, PublicKeyBase64};
+use russh::server::{Auth, ChannelOpenHandle, Config, Handler, Msg, Session, VerifiedPublicKey};
+use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -250,7 +250,8 @@ struct GuestHandler {
 impl Handler for GuestHandler {
     type Error = russh::Error;
 
-    async fn auth_publickey(&mut self, user: &str, key: &PublicKey) -> Result<Auth, Self::Error> {
+    async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+        let key = key.public_key;
         let presented = format!("{} {}", key.algorithm().as_str(), key.public_key_base64());
         let mut seen = lock(&self.seen);
         let known = seen.authorized.iter().any(|line| key_body(line) == presented);
@@ -264,9 +265,15 @@ impl Handler for GuestHandler {
     async fn channel_open_session(
         &mut self,
         _channel: Channel<Msg>,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        Ok(!self.faults.refuse_channels.load(Ordering::SeqCst))
+    ) -> Result<(), Self::Error> {
+        if self.faults.refuse_channels.load(Ordering::SeqCst) {
+            reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await;
+        } else {
+            reply.accept().await;
+        }
+        Ok(())
     }
 
     async fn pty_request(

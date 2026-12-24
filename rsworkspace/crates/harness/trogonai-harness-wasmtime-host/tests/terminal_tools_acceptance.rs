@@ -1,4 +1,7 @@
 //! Public built guest terminal tool and human-response journeys.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 #[path = "support/terminal_tools_ui.rs"]
 mod terminal_tools_ui;
@@ -179,7 +182,7 @@ fn dropping_a_journey_preserves_another_with_the_same_stamp() -> anyhow::Result<
 
 async fn journey(journey: Journey) -> anyhow::Result<()> {
     let _admission = terminal_tools_ui::terminal_journey_permit().await;
-    let path = support::required_component("trogonai-term.wasm").expect("built terminal required");
+    let path = support::required_component("trogonai-term.wasm");
     let workspace = journey_workspace(&format!(
         "trogonai-terminal-tools-{}-{}",
         std::process::id(),

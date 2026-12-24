@@ -556,10 +556,12 @@ where
 /// as.
 fn init_failure_code(error: &InitSessionError) -> StructuredErrorCode {
     match error {
-        InitSessionError::Shell(InvocationError::MissingLoginShell) => StructuredErrorCode::ShellUnavailable,
-        InitSessionError::Shell(InvocationError::RelativeShellPath | InvocationError::UnsupportedShell) => {
-            StructuredErrorCode::InvalidRequest
-        }
+        // Every shell refusal, a missing login shell or a named shell the
+        // runtime will not start, says the shell was the problem rather than
+        // leaving the caller with a bare `InvalidRequest`.
+        InitSessionError::Shell(
+            InvocationError::MissingLoginShell | InvocationError::RelativeShellPath | InvocationError::UnsupportedShell,
+        ) => StructuredErrorCode::ShellUnavailable,
         InitSessionError::Store(StoreError::CapacityExceeded) => StructuredErrorCode::CapacityExceeded,
         InitSessionError::Store(_) => StructuredErrorCode::AuthorityDenied,
     }
@@ -569,16 +571,12 @@ fn init_failure_code(error: &InitSessionError) -> StructuredErrorCode {
 /// reported as.
 fn launch_failure_code(error: &LaunchError) -> StructuredErrorCode {
     match error {
-        LaunchError::Native(LaunchNativeError::Invocation(InvocationError::MissingLoginShell))
-        | LaunchError::Tmux(LaunchTmuxError::Invocation(InvocationError::MissingLoginShell)) => {
-            StructuredErrorCode::ShellUnavailable
-        }
         LaunchError::Native(LaunchNativeError::Invocation(
-            InvocationError::RelativeShellPath | InvocationError::UnsupportedShell,
+            InvocationError::MissingLoginShell | InvocationError::RelativeShellPath | InvocationError::UnsupportedShell,
         ))
         | LaunchError::Tmux(LaunchTmuxError::Invocation(
-            InvocationError::RelativeShellPath | InvocationError::UnsupportedShell,
-        )) => StructuredErrorCode::InvalidRequest,
+            InvocationError::MissingLoginShell | InvocationError::RelativeShellPath | InvocationError::UnsupportedShell,
+        )) => StructuredErrorCode::ShellUnavailable,
         _ => StructuredErrorCode::StartupFailed,
     }
 }
@@ -1077,6 +1075,7 @@ where
             .await
         {
             Ok(authorization) => {
+                #[expect(clippy::expect_used, reason = "no accepted bytes is never more than a write carries")]
                 let result = WriteResult::new(projected_facts(guard.durable().facts(), &authorization), 0)
                     .expect("no accepted bytes is never more than a write carries");
                 ActionOutcome::Success(ActionResult::Write(Box::new(result)))

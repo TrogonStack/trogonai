@@ -6,6 +6,8 @@
 //! a pass that half-worked has to leave the host willing to try again, and a
 //! pass that worked has to leave it unwilling to.
 
+#![allow(clippy::expect_used, clippy::panic)]
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Build local verification owners and collect Scheduler design and source receipts"
+set -euo pipefail
+umask 077
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+atlas="${1:?Supply the local Atlas checkout}"
+[[ -d "$atlas/rsworkspace" ]]
+shift
+providers=false
+for option in "$@"; do
+  case "$option" in
+    --providers) providers=true ;;
+    --signed) ;;
+    *) exit 2 ;;
+  esac
+done
+
+(
+  cd "$atlas/rsworkspace"
+  mise exec -- cargo build --locked -p trogon-atlas-cli -p trogon-atlas-server
+)
+mise run --skip-tools harness:file-tool-components
+mise run --skip-tools harness:component-contract-checker
+if "$providers"; then
+  mise run --skip-tools sandbox:wasmcloud-runner
+  (cd rsworkspace && mise exec -- cargo build --locked -p t3code-scheduler -p trogon-sandbox-broker \
+    -p trogon-sandbox-wasmcloud-worker -p trogon-sandbox-k8s-worker)
+fi
+(
+  cd rsworkspace
+  mise exec -- cargo build --locked -p board-demo --bin board-dev -p trogonai-harness-cli --bin trogonai-agent
+  mise exec -- cargo test --locked -p trogon-scheduler-domain --lib resume_schedule::tests
+  mise exec -- cargo build --locked -p trogon-verification --features scheduler-target
+)
+python3 -B projects/verification-platform/evidence.py run scheduler-journal --timeout 1800 \
+  | python3 -c 'import json,sys; record=json.load(sys.stdin);print(record["producer"], record["receipt"])'

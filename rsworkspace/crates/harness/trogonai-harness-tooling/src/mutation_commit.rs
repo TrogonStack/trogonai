@@ -156,6 +156,10 @@ enum StageFailure {
 /// What makes the last window narrow rather than absent is the rename happening through the
 /// same handle the final checks were asked of: the platform will not freeze a directory's
 /// names, so a mover that wins the gap between the last check and the rename still wins.
+#[expect(
+    clippy::expect_used,
+    reason = "realizing the traversal opens the parent; the staged name was recorded above"
+)]
 async fn stage_and_rename<'p>(
     staging: &mut Staging<'p>,
     env: &ApplyEnvironment<'_>,

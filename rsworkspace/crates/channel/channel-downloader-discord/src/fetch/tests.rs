@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use channel_acp_port::one_line;
 use channel_downloader::{FetchError, FetchFile, MediaFile};
 use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 use wiremock::matchers::{method, path};
@@ -107,13 +108,7 @@ async fn a_failure_never_names_the_signed_url() {
     let (_server, mut file) = cdn(ResponseTemplate::new(200)).await;
     file.source = format!("http://127.0.0.1:{port}/attachments/1/555/report.pdf?ex=1&is=2&hm=secret");
     let failure = files().fetch(&file, 10).await.expect_err("unreachable");
-    let mut texts = vec![failure.to_string(), format!("{failure:?}")];
-    let mut cause: Option<&dyn std::error::Error> = std::error::Error::source(&failure);
-    while let Some(error) = cause {
-        texts.push(error.to_string());
-        cause = error.source();
-    }
-    for text in texts {
+    for text in [one_line(&failure), format!("{failure:?}")] {
         assert!(!text.contains("hm=secret") && !text.contains("/attachments/"), "{text}");
     }
     assert!(!format!("{file:?}").contains("hm=secret"), "{file:?}");

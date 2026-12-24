@@ -9,7 +9,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, FreezeOutcome, HeldLease, Provider, ProviderError, PurgeOutcome, ThawOutcome,
-    reject_unsupported_privileged, subjects,
+    reject_unsupported_guest, reject_unsupported_privileged, subjects,
 };
 
 use crate::sandbox_source::SandboxSource;
@@ -158,6 +158,7 @@ impl<H: Hypervisor> HyperlightWorkerProvider<H> {
             return Err(HyperlightError::Retained.into());
         }
         reject_unsupported_privileged(&request.spec, &self.profile)?;
+        reject_unsupported_guest(&request.spec, self.profile.placement.guest)?;
         let source = self.check(request)?;
         let sandbox_id = self
             .runtime

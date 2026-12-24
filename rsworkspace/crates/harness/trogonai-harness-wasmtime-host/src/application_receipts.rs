@@ -16,6 +16,10 @@ pub(super) fn receipts_document(root: &str, receipts: &[serde_json::Value]) -> s
     ])
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a fixed ASCII file name is always a valid managed name"
+)]
 fn receipt_name() -> ManagedName {
     ManagedName::new("application-authority.json").expect("static name")
 }
@@ -129,6 +133,10 @@ async fn retain_live_receipts(
 }
 
 /// These receipts retain host provenance only. Scheduler state still lives in its canonical records.
+#[expect(
+    clippy::expect_used,
+    reason = "a fixed ASCII file name is always a valid managed name"
+)]
 pub(super) async fn remember(
     sessions: &NativeEmbedSessionStore,
     root: &SessionId,

@@ -1,4 +1,5 @@
 //! Both saved presentation shapes survive the public conversation codec.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use trogonai_harness_session::conversation_event::{
     ArtifactCompleteness, ConversationEnvelope, ConversationEvent, ConversationToolResult,

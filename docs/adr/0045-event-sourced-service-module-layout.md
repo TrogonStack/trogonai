@@ -15,7 +15,7 @@ state, and read-side processors project the stream into runtime effects.
 `trogon-scheduler` and `trogon-gateway` both follow this shape.
 
 [ADR#0002](./0002-rust-crate-boundaries.md) governs package boundaries but deliberately stops short of prescribing
-intra-package module structure. `rsworkspace/crates/AGENTS.md` governs value
+intra-package module structure. [Rust crate conventions](../architecture/rust-crate-conventions.md) governs value
 objects, boundary types, and errors, but describes a flat crate-root layout that
 fits value-object and library crates, not an event-sourced service.
 
@@ -108,7 +108,7 @@ credential has two: the workflow that provisions and maintains it over time
 
 Domain value objects for an aggregate live under that aggregate's
 `commands/domain` module, one file per type, with the construction and error
-rules from `rsworkspace/crates/AGENTS.md`. The flat `src/{type}.rs` placement in
+rules from [Rust crate conventions](../architecture/rust-crate-conventions.md). The flat `src/{type}.rs` placement in
 the crate conventions applies to value-object and library crates that own no
 aggregate. The read model depending on the aggregate's `commands/domain` is
 expected, not a layering violation.
@@ -193,7 +193,7 @@ under that processor.
   fully-qualified name is embedded in storage keys ([ADR#0009](./0009-protocol-buffers-wire-contracts.md)), renaming an
   aggregate is a migration. Do it before the contract ships; treat it as
   storage-breaking afterward.
-- Value objects follow `rsworkspace/crates/AGENTS.md`, located under the
+- Value objects follow [Rust crate conventions](../architecture/rust-crate-conventions.md), located under the
   aggregate's `commands/domain`.
 
 ## Consequences
@@ -204,8 +204,8 @@ under that processor.
 - Aggregate names carry domain meaning instead of restating the pattern. The
   credential aggregate is `Credential`; the secret material is `Secret`.
 - The value-object placement contradiction between
-  `rsworkspace/crates/AGENTS.md` and real aggregate crates is resolved.
-- `rsworkspace/crates/AGENTS.md` gains a pointer to this ADR and to
+  [Rust crate conventions](../architecture/rust-crate-conventions.md) and real aggregate crates is resolved.
+- [Rust crate conventions](../architecture/rust-crate-conventions.md) gains a pointer to this ADR and to
   `trogon-scheduler` as the reference.
 - `trogon-gateway` migrates: the credential aggregate consolidates under
   `credential/` with `lifecycle` dropped, and its event and snapshot codec moves
@@ -220,6 +220,6 @@ under that processor.
 
 - [ADR#0002: Rust Crate Boundaries](./0002-rust-crate-boundaries.md)
 - [ADR#0009: Protocol Buffers Wire Contracts](./0009-protocol-buffers-wire-contracts.md)
-- `rsworkspace/crates/AGENTS.md`
+- [Rust crate conventions](../architecture/rust-crate-conventions.md)
 - `rsworkspace/crates/trogonai-proto` (per-domain feature + codec convention)
 - `rsworkspace/crates/trogon-scheduler` (reference implementation)

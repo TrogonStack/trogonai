@@ -5,7 +5,7 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_types::{Disposition, Message, ProviderReplay, StepId, TurnId};
 
 use crate::assistant_stream::{history_text_for_completed_stream, normalize_assistant_text_for_display};
-use crate::constants::{AGENT_TRACE_SCOPE, FINISH_REVIEW_GUIDANCE};
+use crate::constants::AGENT_TRACE_SCOPE;
 use crate::contract_gate::{ActiveContract, ClaimJudgement, ClaimSeams, judge_claim};
 use crate::failure_diagnostic::{REPEATED_SCRIPT_REFUSAL_NOTICE, REPEATED_TERMINAL_VALIDATION_NOTICE};
 use crate::finalization::PromptOutcome;
@@ -85,9 +85,9 @@ pub struct CompletionSeams<'a, 'turn> {
     pub text: &'a dyn TextEmitter,
     /// The task contract a completion claim is judged against, when the run has one.
     pub contract: Option<&'a ActiveContract>,
-    /// The reviews the answer may still be sent back for, when the run asks
-    /// for them and the step is not a last word.
-    pub finish_review: Option<&'a mut FinishReview>,
+    /// What the answer is sent back with and the reviews it may still be sent
+    /// back for, when the run asks for them and the step is not a last word.
+    pub finish_review: Option<(&'a str, &'a mut FinishReview)>,
     /// The check of the agent's notes, when it keeps any and the step is not a
     /// last word.
     pub project_notes: Option<&'a mut NotesCheck>,
@@ -309,7 +309,7 @@ fn keep_answer_as_step(
 /// What judging a completion claim reaches.
 struct ContractClaim<'a, 'turn> {
     contract: Option<&'a ActiveContract>,
-    finish_review: Option<&'a mut FinishReview>,
+    finish_review: Option<(&'a str, &'a mut FinishReview)>,
     project_notes: Option<&'a mut NotesCheck>,
     cancel: &'a CancelToken,
     recording: &'a BatchRecording<'turn>,
@@ -332,7 +332,8 @@ struct ClaimedAnswer<'a> {
 /// A run without a contract finishes, unless its finish review sends the answer
 /// back once more for a check against the request. An answer that would finish
 /// goes back once more when the turn changed files but left the agent's notes
-/// as it found them. With a contract, the answer is
+/// as it found them, or when the notes changed outside the turn after it last
+/// saw them. With a contract, the answer is
 /// a claim: met, it finishes; unmet with room to try again, the answer stays in
 /// history and the report follows it as the next message; unmet without room,
 /// or tampered, the turn finishes unmet with the report after the answer.
@@ -352,7 +353,7 @@ async fn hold_to_contract(
     // answer; the finish review only stands in when there is none.
     let Some(contract) = claim.contract else {
         if claim.can_continue
-            && let Some(review) = claim.finish_review
+            && let Some((guidance, review)) = claim.finish_review
             && review.asks(steps_before(claim.step))
         {
             trace_event!(
@@ -363,10 +364,10 @@ async fn hold_to_contract(
                 "review={}",
                 review.asked()
             );
-            return continue_from_answer(stop_state, suffix, answer, &guidance_note(FINISH_REVIEW_GUIDANCE));
+            return continue_from_answer(stop_state, suffix, answer, &guidance_note(guidance));
         }
-        if notes_left_behind(claim.project_notes, claim.can_continue, claim.recording).await {
-            return continue_from_answer(stop_state, suffix, answer, &guidance_note(&update_note()));
+        if let Some(note) = notes_send_back(claim.project_notes, claim.can_continue, claim.recording).await {
+            return continue_from_answer(stop_state, suffix, answer, &guidance_note(&note));
         }
         return finished(answer.assistant_text, PromptOutcome::Assistant);
     };
@@ -382,8 +383,8 @@ async fn hold_to_contract(
     .await;
     match judgement {
         ClaimJudgement::Accepted => {
-            if notes_left_behind(claim.project_notes, claim.can_continue, claim.recording).await {
-                return continue_from_answer(stop_state, suffix, answer, &guidance_note(&update_note()));
+            if let Some(note) = notes_send_back(claim.project_notes, claim.can_continue, claim.recording).await {
+                return continue_from_answer(stop_state, suffix, answer, &guidance_note(&note));
             }
             finished(answer.assistant_text, PromptOutcome::Assistant)
         }
@@ -423,23 +424,24 @@ fn steps_before(step: StepId) -> usize {
     usize::try_from(step.get().saturating_sub(1)).unwrap_or(usize::MAX)
 }
 
-/// Whether a finishing answer goes back for the agent's notes, which the turn
+/// What sends a finishing answer back for the agent's notes: first a change
+/// made to them outside the turn since it last saw them, then notes the turn
 /// changed files without updating.
-async fn notes_left_behind(notes: Option<&mut NotesCheck>, can_continue: bool, recording: &BatchRecording<'_>) -> bool {
-    let Some(notes) = notes.filter(|_| can_continue) else {
-        return false;
+async fn notes_send_back(
+    notes: Option<&mut NotesCheck>,
+    can_continue: bool,
+    recording: &BatchRecording<'_>,
+) -> Option<String> {
+    let notes = notes.filter(|_| can_continue)?;
+    let (event, note) = if let Some(change) = notes.changed_elsewhere().await {
+        ("project_notes_changed_elsewhere", change)
+    } else if notes.asks().await {
+        ("project_notes_update_requested", update_note())
+    } else {
+        return None;
     };
-    if !notes.asks().await {
-        return false;
-    }
-    trace_event!(
-        recording.tracer,
-        AGENT_TRACE_SCOPE,
-        "project_notes_update_requested",
-        recording.trace_context,
-        ""
-    );
-    true
+    trace_event!(recording.tracer, AGENT_TRACE_SCOPE, event, recording.trace_context, "");
+    Some(note)
 }
 
 /// The note that sends a final answer back with `text` for the model.

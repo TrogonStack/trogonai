@@ -6,6 +6,7 @@
     )
 )]
 #![recursion_limit = "256"]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests drive the daemon directly"))]
 
 mod checkpoint;
 mod file_ops;
@@ -14,6 +15,8 @@ mod hardening_overrides;
 mod launch_guard;
 mod port_forward;
 mod profile;
+#[cfg(test)]
+mod stalled_daemon;
 #[cfg(test)]
 mod support_tests;
 mod telemetry;

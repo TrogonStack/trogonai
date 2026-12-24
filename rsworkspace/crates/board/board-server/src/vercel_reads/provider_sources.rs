@@ -163,29 +163,14 @@ pub(super) async fn access(
         .registration()
         .filter(|registration| registration.sync().iter().any(|entry| entry.key == key.as_str()))
         .ok_or(FORBIDDEN)?;
-    let platform = registered
-        .sync()
-        .iter()
-        .find(|entry| entry.key == key.as_str())
-        .ok_or(FORBIDDEN)?
-        .platform
-        .as_str();
     let bindings: Vec<_> = board
         .connector_sources()
         .filter(|binding| binding.workload_id() == workload && binding.key() == key.as_str())
         .collect();
-    let slack_source = (platform == "slack")
-        .then(|| super::slack_input::external_thread(&body.target))
-        .flatten()
-        .filter(|(target_key, _)| *target_key == key.as_str())
-        .map(|(_, source)| source);
     let mut candidates: Vec<_> = bindings
         .iter()
         .copied()
-        .filter(|binding| {
-            binding.external_channel().as_str() == body.target
-                || slack_source == Some(binding.external_channel().as_str())
-        })
+        .filter(|binding| binding.external_channel().as_str() == body.target)
         .collect();
     if candidates.len() > 1 {
         return Err(FORBIDDEN);
@@ -202,11 +187,19 @@ pub(super) async fn access(
         let imported = state
             .root()
             .filter(|message| connector.authored_message(&message.author))
-            .and_then(|message| message.sync_import.as_ref())
-            .filter(|metadata| metadata.key == key)
-            .and_then(|metadata| metadata.origin.as_ref())
+            .and_then(|message| message.sync_import.as_option())
+            .filter(|metadata| {
+                metadata
+                    .key
+                    .as_option()
+                    .is_some_and(|stored| stored.value == key.as_str())
+            })
+            .and_then(|metadata| metadata.origin.as_option())
             .and_then(|origin| origin.channel());
-        let copies = state.connector_delivery.external(workload);
+        let owner = trogonai_proto::board::v1::PrincipalId {
+            value: workload.as_str().to_owned(),
+        };
+        let copies = state.connector_delivery().external(&owner);
         candidates = bindings
             .iter()
             .copied()

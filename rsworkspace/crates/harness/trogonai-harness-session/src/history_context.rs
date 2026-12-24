@@ -8,7 +8,6 @@
 use crate::constants::COMPACT_CONTINUATION_PREAMBLE;
 use crate::constants::COMPACT_DIRECT_RESUME_INSTRUCTION;
 use crate::constants::COMPACT_RECENT_MESSAGES_NOTE;
-use crate::constants::HISTORY_CONTEXT_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 use std::fmt::Write as _;
 
 use trogonai_harness_types::execution::FileEvidence;
@@ -37,16 +36,15 @@ pub fn format_execution_file_context(files: &[FileEvidence]) -> String {
          Re-read stale paths before relying on exact contents:",
     );
     for file in files {
-        write!(
+        let _ = write!(
             out,
             "\n- action={} status={} path={}",
             file.action.label(),
             file.status.label(),
             file.path
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         if let Some(new_path) = &file.new_path {
-            write!(out, " new_path={new_path}").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, " new_path={new_path}");
         }
         if file.model_view_covers_full_file {
             out.push_str(" model_view=full");
@@ -54,7 +52,7 @@ pub fn format_execution_file_context(files: &[FileEvidence]) -> String {
         if file.stale {
             out.push_str(" stale=true");
         }
-        write!(out, " tool={}", file.tool_name).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " tool={}", file.tool_name);
     }
     out
 }

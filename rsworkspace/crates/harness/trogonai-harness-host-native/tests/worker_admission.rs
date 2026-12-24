@@ -1,5 +1,6 @@
 //! Atomic worker admission through independently opened native store handles.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use cases::Fixture as _;

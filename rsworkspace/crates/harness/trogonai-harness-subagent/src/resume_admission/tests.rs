@@ -461,7 +461,7 @@ fn a_start_that_crashed_before_publish_is_not_there_to_resume_for_a_prompt() {
             preferences(),
         ),
         &Options {
-            crash_points: Arc::new(StopAt(Boundary::AfterAuthorityMarkerRename)),
+            crash_points: Arc::new(StopAt(Boundary::BeforeStagedSessionPublish)),
             ..Options::default()
         },
         harness.wait(),
@@ -473,7 +473,7 @@ fn a_start_that_crashed_before_publish_is_not_there_to_resume_for_a_prompt() {
         Err(StartError::Start(SessionStartError::Interrupted(_)))
     ));
 
-    // The crash lands while the marker is still inside the unpublished
+    // The crash lands while the session is still inside the unpublished
     // staging directory, before the rename that would make this id findable.
     // Nothing was ever there under this name, so that is the true answer.
     assert!(matches!(

@@ -1,5 +1,5 @@
 use trogon_credential_domain::{
-    AuditCorrelationId, CompleteReleaseRequest, CredentialKey, InjectionLocation, RuntimeServiceId,
+    AuditCorrelationId, CompleteReleaseRequest, CredentialKey, CredentialVersion, InjectionLocation, RuntimeServiceId,
 };
 
 use super::{ReleaseDestination, TenantAccount};
@@ -16,6 +16,12 @@ pub struct ReleaseRequest {
     destination: ReleaseDestination,
     location: InjectionLocation,
     correlation_id: AuditCorrelationId,
+    static_version: Option<StaticVersionRequirement>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct StaticVersionRequirement {
+    pub expected: Option<CredentialVersion>,
 }
 
 impl ReleaseRequest {
@@ -34,7 +40,17 @@ impl ReleaseRequest {
             destination,
             location,
             correlation_id,
+            static_version: None,
         }
+    }
+
+    pub(crate) fn requiring_static_version(mut self, requirement: StaticVersionRequirement) -> Self {
+        self.static_version = Some(requirement);
+        self
+    }
+
+    pub(crate) fn static_version(&self) -> Option<StaticVersionRequirement> {
+        self.static_version
     }
 
     pub fn tenant(&self) -> &TenantAccount {

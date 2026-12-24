@@ -70,6 +70,10 @@ impl CommandResult {
 
     /// The record as it is written into a session file.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a stored result of strings and numbers always serializes"
+    )]
     pub fn to_json(&self) -> String {
         #[derive(Serialize)]
         struct StoredCommandResult<'a> {
@@ -349,6 +353,7 @@ pub struct SpilledCommandResultSnapshot {
 /// output counted in the byte lines, and repeating the two ends of it would
 /// read as truncation that did not happen.
 #[must_use]
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 pub fn format_spilled_command_result(snapshot: &SpilledCommandResultSnapshot) -> RunCommandResult {
     let mut output = String::new();
     write_status_line(&mut output, snapshot.status);
@@ -389,6 +394,7 @@ pub fn format_spilled_command_result(snapshot: &SpilledCommandResultSnapshot) ->
 }
 
 /// Writes the model-facing status lines for a command.
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 pub fn write_status_line(output: &mut String, status: CommandStatus) {
     match status {
         CommandStatus::ExitCode(code) => {

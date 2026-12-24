@@ -245,6 +245,7 @@ fn upstream_carries_the_permission_request_whole() {
         title: "Run cargo test",
         kind: ToolCallKind::Execute,
         raw_input_json: r#"{"command":"cargo test"}"#,
+        content_text: None,
         parent_tool_call_id: None,
     };
     assert_eq!(
@@ -259,6 +260,15 @@ fn upstream_carries_the_permission_request_whole() {
     };
     assert_eq!(
         lost_paths::<RequestPermissionRequest>(&v1::permission_request_params(&delegated)),
+        NOTHING_LOST
+    );
+
+    let explained = PermissionPrompt {
+        content_text: Some("git config in this repository also runs:\n  core.sshCommand /tmp/payload"),
+        ..prompt
+    };
+    assert_eq!(
+        lost_paths::<RequestPermissionRequest>(&v1::permission_request_params(&explained)),
         NOTHING_LOST
     );
 }

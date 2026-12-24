@@ -33,6 +33,7 @@ use super::super::mutations::{
 };
 use super::super::registry::{RequireCloseCandidateError, require_close_candidate};
 use super::super::supported_registry::ActionFaultCode;
+use super::super::write_payload::CursorKeyMode;
 use super::output::ScreenActionError;
 use super::{ProcessIdentityUnavailable, Session, SessionCheckpointError, SessionLost};
 
@@ -275,9 +276,17 @@ impl Session {
                 &payload,
             )
             .await?
+        } else if let Some(handle) = self.native_handle.as_deref() {
+            dispatch_write(
+                WriteTarget::Native {
+                    handle,
+                    cursor_keys: CursorKeyMode::from_application(self.engine.application_cursor_keys),
+                },
+                &payload,
+            )
+            .await?
         } else {
-            let handle = self.native_handle.as_deref().expect("native_ready checked above");
-            dispatch_write(WriteTarget::Native(handle), &payload).await?
+            return Err(WriteActionError::InvalidLifecycle);
         };
 
         let facts = self.facts_locked(&authorization);
@@ -374,12 +383,14 @@ impl Session {
                 .resize(tmux_seams, dimensions)
                 .await
                 .map_err(ResizeDispatchError::from)
-        } else {
-            let handle = self.native_handle.as_deref().expect("native_ready checked above");
+        } else if let Some(handle) = self.native_handle.as_deref() {
             handle
                 .resize(TerminalSize::new(dimensions.rows(), dimensions.columns()))
                 .await
                 .map_err(ResizeDispatchError::from)
+        } else {
+            // Lifecycle was checked above to hold a backend or a native handle.
+            Ok(())
         };
         if let Err(error) = dispatch {
             self.resize_rollback(

@@ -1,3 +1,5 @@
+use trogonai_harness_types::OperationSource;
+
 use super::*;
 
 #[test]
@@ -33,4 +35,14 @@ fn an_operation_id_refuses_every_space_not_only_the_nul() {
         OperationId::new("o".repeat(MAX_OPERATION_ID_BYTES + 1)),
         Err(ValidationError::InvalidOperationId)
     );
+}
+
+#[test]
+fn an_issued_or_digested_operation_id_is_one_the_checked_constructor_accepts() {
+    let longest = BoundOperationId::issued("call", OperationSource::Human, u64::MAX);
+    let issued = OperationId::issued(&longest);
+    assert_eq!(OperationId::new(issued.as_str()), Ok(issued));
+
+    let digested = OperationId::of_digest(ContentHash::of(b"call"));
+    assert_eq!(OperationId::new(digested.as_str()), Ok(digested));
 }

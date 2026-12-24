@@ -10,8 +10,9 @@ use tracing::{debug, error};
 
 use crate::constants::{
     CLAIM_CHECK_VERSION, CLAIM_HEADER_PREFIX, HEADER_CLAIM_BUCKET, HEADER_CLAIM_CHECK, HEADER_CLAIM_KEY,
-    HEADER_NATS_MSG_ID, PROTOCOL_OVERHEAD,
+    HEADER_NATS_MSG_ID, HEADER_TRACEPARENT, PROTOCOL_OVERHEAD,
 };
+use crate::messaging::inject_trace_context;
 
 use super::claim_bucket::{ClaimBucket, ClaimBucketError, ClaimBucketHeader};
 use super::object_store::{ClaimBucketBinding, ObjectStoreGet, ObjectStorePut};
@@ -236,10 +237,16 @@ impl<P: JetStreamPublisher, S: ObjectStorePut> ClaimCheckPublisher<P, S> {
     pub async fn publish_event(
         &self,
         subject: String,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         payload: Bytes,
         ack_timeout: Duration,
     ) -> PublishOutcome<P::PublishError> {
+        // The event carries the span it was published under, so a consumer can
+        // continue the trace that received it. A context the caller already
+        // set, such as one forwarded from upstream, is kept.
+        if headers.get(HEADER_TRACEPARENT).is_none() {
+            inject_trace_context(&mut headers);
+        }
         let payload_bytes = payload.len();
         let max_payload = self.max_payload.max_payload();
         let threshold = max_payload.threshold();

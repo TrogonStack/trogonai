@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 channel-acp-port = { workspace = true }
+channel-slack = { workspace = true }
 trogon-channel = { workspace = true }
 trogon-std = { workspace = true, features = ["signal", "tls", "uuid"] }
 trogon-telemetry = { workspace = true }

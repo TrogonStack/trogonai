@@ -18,7 +18,6 @@ pub(crate) use trogonai_harness_acp::resolved_credential::ResolvedCredential;
 pub(crate) use trogonai_harness_acp::server::{ProfileHome, ServerHost, ServerState};
 pub(crate) use trogonai_harness_acp::session_backend::SessionBackend;
 pub(crate) use trogonai_harness_acp::stdio::StandardOutput;
-pub(crate) use trogonai_harness_agent::builtin_prompt;
 pub(crate) use trogonai_harness_agent::context_contract::Registry as ContextRegistry;
 pub(crate) use trogonai_harness_agent::launch_config::LaunchConfig;
 pub(crate) use trogonai_harness_agent::project_context::DefaultContextProvider;

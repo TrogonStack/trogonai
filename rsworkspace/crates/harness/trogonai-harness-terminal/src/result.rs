@@ -384,7 +384,8 @@ pub enum StructuredErrorCode {
     PathOutsideWorkspace,
     /// This host cannot run terminals.
     UnsupportedHost,
-    /// There is no shell to run.
+    /// There is no shell to run: none is configured, or the one named is
+    /// relative or not one the runtime can start.
     ShellUnavailable,
     /// There is no pty to run it in.
     PtyUnavailable,

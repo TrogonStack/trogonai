@@ -8,7 +8,8 @@ fn pagination_uses_issue_number_to_break_each_timestamp_tie() {
             attachment_origin: None,
             pinned: false,
             reopened_at_ms: None,
-            id: format!("thread-{number}"),
+            id: format!("iss_{number:026}"),
+            thread_id: format!("thr_{number:026}"),
             number,
             revision: 1,
             author: "ada".into(),
@@ -26,6 +27,8 @@ fn pagination_uses_issue_number_to_break_each_timestamp_tie() {
                 milestone: None,
                 fields: Default::default(),
             },
+            workflow_step_id: None,
+            started_at_ms: None,
         })
         .collect();
     let mut across = IssueQuery {
@@ -38,10 +41,18 @@ fn pagination_uses_issue_number_to_break_each_timestamp_tie() {
         ("board-b".to_owned(), issues[0].clone()),
         ("board-a".to_owned(), issues[0].clone()),
     ];
-    let first = across.select_located("", "ada", "discover", located.clone()).unwrap();
+    let workflows = BTreeMap::from([
+        ("board-a".to_owned(), Workflow::default()),
+        ("board-b".to_owned(), Workflow::default()),
+    ]);
+    let first = across
+        .select_located_with_workflows("", "ada", "discover", located.clone(), &workflows)
+        .unwrap();
     assert_eq!(first.issues[0].0, "board-a");
     across.token = first.next;
-    let second = across.select_located("", "ada", "discover", located).unwrap();
+    let second = across
+        .select_located_with_workflows("", "ada", "discover", located, &workflows)
+        .unwrap();
     assert_eq!(second.issues[0].0, "board-b");
     assert!(second.next.is_none());
     for (sort, expected) in [
@@ -57,7 +68,9 @@ fn pagination_uses_issue_number_to_break_each_timestamp_tie() {
             token: None,
         };
         for n in expected {
-            let result = query.select("repository", "ada", "search", issues.clone()).unwrap();
+            let result = query
+                .select("repository", "ada", "search", issues.clone(), Workflow::default())
+                .unwrap();
             assert_eq!(result.issues.len(), 1);
             assert_eq!(result.issues[0].1.number, n);
             query.token = result.next;

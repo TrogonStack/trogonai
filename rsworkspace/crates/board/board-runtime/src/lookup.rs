@@ -1,12 +1,11 @@
 //! Rebuildable lookup keys. Rows contain coordinates into the log, never message content.
 
-pub(crate) mod attachments;
 pub mod comments;
-mod reply;
+pub(crate) mod reply;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::{
-    board::{AccessContext, BoardEvent, ChannelPath, ChannelPattern, Permission},
+    board::{AccessContext, BoardEvent, BoardEventCase, ChannelPath, ChannelPattern, Permission},
     filter::LabelFilter,
     thread::Message,
 };
@@ -42,11 +41,12 @@ pub struct ActorObservation {
 
 pub(crate) use crate::lookup_index::LookupBuckets;
 pub use crate::lookup_index::Lookups;
-use crate::lookup_index::{Checkpoint, ProjectionError, bucket, component, dimension, observe, posted, rows, sequence};
+use crate::lookup_index::{dimension, rows};
 
 impl Store {
     pub async fn resolve_thread_id(&self, board: &str, caller: &AccessContext, id: &str) -> Result<String> {
-        if !id.starts_with("msg-") {
+        if !crate::valid_reply_id(id) {
+            crate::thread_id(id)?;
             return Ok(id.into());
         }
         let lookups = Box::pin(Lookups::open(self)).await?;
@@ -86,18 +86,20 @@ impl Lookups {
         for (encoded, seq) in rows(&self.buckets.channels, &format!("v2.{board}"), candidates).await? {
             let record = self.store.stream().get_raw_message(seq).await?;
             ensure!(
-                record.subject.as_str() == format!("board.v1.events.{board}.board.{board}"),
+                record.subject.as_str() == format!("trogonai.board.v1.events.{board}.board.{board}"),
                 "channel index points outside this board"
             );
             let kind = record
                 .headers
                 .get(TROGON_EVENT_TYPE)
                 .context("channel event type missing")?;
-            let Some(BoardEvent::ChannelCreated { path }) =
-                BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded()
-            else {
+            let Some(event) = BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded() else {
                 anyhow::bail!("channel index points to the wrong event")
             };
+            let Some(BoardEventCase::ChannelCreated(event)) = event.event else {
+                anyhow::bail!("channel index points to the wrong event")
+            };
+            let path = ChannelPath::try_from(event.path.as_option().context("channel event missing path")?)?;
             ensure!(
                 dimension(path.as_str()) == encoded,
                 "channel index points to the wrong channel"
@@ -139,7 +141,8 @@ impl Lookups {
                 .await?
                 .into_iter()
                 .filter(|transfer| channels.contains(&&transfer.channel))
-                .map(|transfer| transfer.receipt.destination.id),
+                .map(|transfer| crate::issues::discussion_id(&transfer.receipt.destination.id))
+                .collect::<Result<Vec<_>>>()?,
         );
         Ok(ids)
     }
@@ -214,18 +217,17 @@ impl Lookups {
                 transfers
                     .iter()
                     .filter(|t| &t.channel == channel)
-                    .map(|t| t.receipt.destination.id.clone()),
+                    .map(|t| crate::issues::discussion_id(&t.receipt.destination.id))
+                    .collect::<Result<Vec<_>>>()?,
             );
             for id in ids {
                 let thread = self.store.thread_state(board, &id).await?;
-                let task_state = now_ms
-                    .zip(thread.task.as_ref())
-                    .map(|(now, task)| task.queue_state_at(now));
+                let task_state = now_ms.zip(thread.task()).map(|(now, task)| task.queue_state_at(now));
                 if thread.channel.as_deref() == Some(channel.as_str())
                     && let Some(root) = thread.root()
                     && (!filtered
-                        || thread.messages.values().any(|message| {
-                            message.content.as_ref().is_some_and(|content| {
+                        || thread.messages().any(|message| {
+                            message.content.as_option().is_some_and(|content| {
                                 text.as_ref()
                                     .is_none_or(|needle| content.markdown.to_lowercase().contains(needle))
                                     && labels
@@ -239,7 +241,28 @@ impl Lookups {
                         channel: channel.clone(),
                         root: root.clone(),
                         message_count: thread.messages.len(),
-                        root_reactions: thread.conversation.reactions.get(&root.id).cloned().unwrap_or_default(),
+                        root_reactions: thread
+                            .conversation()
+                            .reactions
+                            .iter()
+                            .find(|saved| saved.message_id == root.id)
+                            .map(|saved| {
+                                saved
+                                    .reactions
+                                    .iter()
+                                    .map(|entry| {
+                                        (
+                                            entry.content.clone(),
+                                            entry
+                                                .actors
+                                                .as_option()
+                                                .map(|actors| actors.values.iter().cloned().collect())
+                                                .unwrap_or_default(),
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                     });
                     if summaries.len() == limit {
                         return Ok(summaries);
@@ -316,23 +339,25 @@ impl Lookups {
                             event.thread_id
                         )
                     };
-                    let imported = event.message.sync_import.as_ref();
+                    let message = event.message().context("thread event is missing its message")?;
+                    let imported = message.sync_import.as_option();
                     let (actor_id, is_workload, profile, connector) = if row_key == event_actor_key(&event.actor) {
-                        let connector = event.connector_actor.clone().or_else(|| {
+                        let connector = event.connector_actor().cloned().or_else(|| {
                             imported
-                                .filter(|_| event.actor == event.message.author)
-                                .map(|metadata| metadata.author.clone())
+                                .filter(|_| event.actor == message.author)
+                                .and_then(|metadata| metadata.author.as_option())
+                                .cloned()
                         });
                         (
                             event.actor.clone(),
                             event.actor_is_workload,
-                            event.actor_profile.clone(),
+                            event.actor_profile().cloned(),
                             connector,
                         )
                     } else {
-                        let (actor, details) = event
-                            .message
+                        let (actor, details) = message
                             .mentioned_profiles()
+                            .into_iter()
                             .find(|(actor, _)| row_key == event_actor_key(actor))
                             .context("actor index points to the wrong event")?;
                         (
@@ -346,7 +371,7 @@ impl Lookups {
                     if includes(&channel)
                         && self
                             .store
-                            .logical_issue_board(&home, &event.thread_id)
+                            .logical_content_board(&home, &event.thread_id)
                             .await?
                             .as_deref()
                             == Some(board)

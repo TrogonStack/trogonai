@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogonai_harness_acp::embedding::SessionRuntime;
-use trogonai_harness_acp::jsonrpc::{FrameSink, RpcError, error_code};
+use trogonai_harness_acp::jsonrpc::{ErrorData, FrameSink, RpcError, error_code};
 use trogonai_harness_acp::prompt::handle_prompt::AcpPromptHandler;
 use trogonai_harness_acp::prompt_seam::{PromptError, PromptHandler, PromptHandles, PromptRequest, TerminalOutcome};
 use trogonai_harness_acp::resolved_credential::ResolvedCredential;
@@ -105,7 +105,7 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         Arc::clone(&tracer),
     )?;
     let read_only = trogonai_harness_tools::builtin_tools::read_only_tools();
-    let mode = ModeId::new("sdk-read-only").expect("static mode name");
+    let mode = const { ModeId::from_static("sdk-read-only") };
     let modes = Modes::new(
         mode.clone(),
         read_only,
@@ -244,22 +244,26 @@ impl PromptHandler<OfflineTransport> for RecordingPrompt {
             )));
         }
         let outcome = AcpPromptHandler.handle_prompt(handles, request).await?;
-        let reason = match &outcome {
+        let stop = match &outcome {
             TerminalOutcome::StopReason(reason) | TerminalOutcome::StopReasonWithUsage(reason, _) => {
-                Some(match reason {
+                Some(Ok(match reason {
                     trogonai_harness_acp::wire::StopReason::EndTurn => StopReason::EndTurn,
                     trogonai_harness_acp::wire::StopReason::MaxOutputTokens => StopReason::MaxOutputTokens,
                     trogonai_harness_acp::wire::StopReason::MaxModelTurns => StopReason::MaxModelTurns,
                     trogonai_harness_acp::wire::StopReason::Refused => StopReason::Refused,
                     trogonai_harness_acp::wire::StopReason::Cancelled => StopReason::Cancelled,
-                })
+                }))
             }
+            TerminalOutcome::RpcError(RpcError {
+                data: Some(ErrorData::ProviderFailure(failure)),
+                ..
+            }) => Some(Err(*failure)),
             _ => None,
         };
-        if let Some(reason) = reason
+        if let Some(stop) = stop
             && let Some(observations) = self.stop.borrow().as_ref()
         {
-            observations.terminal(reason);
+            observations.terminal(stop);
         }
         Ok(outcome)
     }

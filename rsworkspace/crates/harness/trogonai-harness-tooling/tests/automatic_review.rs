@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What an escalated call ends as, for each answer a reviewer can give.
 
 use std::future::Future;
@@ -43,6 +45,7 @@ impl Declared {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target,
+                permission_category: None,
             },
             commands: false,
         }

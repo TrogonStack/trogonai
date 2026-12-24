@@ -20,7 +20,7 @@ use crate::protocol_negotiation::MODERN_PROTOCOL_VERSION;
 
 mod constants;
 pub use constants::NOTIFICATION_FRAME_LIMIT;
-use constants::{SUBSCRIPTION_ID_KEY, TEXT_SERIALIZE_CANNOT_FAIL};
+use constants::SUBSCRIPTION_ID_KEY;
 
 /// What a connection asked to be told about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -221,7 +221,7 @@ pub fn build_listen_request(request_id: u64, filters: &Filters<'_>, app_version:
     out.push_str(&format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{request_id},\"method\":\"subscriptions/listen\",\"params\":{{\"_meta\":{{\"io.modelcontextprotocol/protocolVersion\":\"{MODERN_PROTOCOL_VERSION}\",\"io.modelcontextprotocol/clientInfo\":{{\"name\":\"trogonai\",\"version\":",
     ));
-    out.push_str(&serde_json::to_string(app_version).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(app_version));
     out.push_str("},\"io.modelcontextprotocol/clientCapabilities\":{}},\"notifications\":{");
     let mut first = true;
     let mut separate = |out: &mut String| {
@@ -245,7 +245,14 @@ pub fn build_listen_request(request_id: u64, filters: &Filters<'_>, app_version:
     if !filters.resource_subscriptions.is_empty() {
         separate(&mut out);
         out.push_str("\"resourceSubscriptions\":");
-        out.push_str(&serde_json::to_string(filters.resource_subscriptions).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+        out.push('[');
+        for (index, uri) in filters.resource_subscriptions.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&crate::json_text::string(uri));
+        }
+        out.push(']');
     }
     out.push_str("}}}");
     out

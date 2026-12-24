@@ -1,46 +1,64 @@
 use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX};
-use serde::{Deserialize, Serialize};
+use board_domain::{
+    request_binding::{BindRequest, RequestBinding, RequestBindingError, RequestBindingState},
+    thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
+};
 use sha2::{Digest, Sha256};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogonai_proto::board::requests::v1;
 
-#[derive(Serialize, Deserialize)]
-struct Binding {
-    thread: String,
-    reply: Option<String>,
-    fingerprint: [u8; 32],
+pub(crate) fn reply_id(action: &ThreadAction) -> Option<&str> {
+    match action {
+        ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }
+        | ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
+    }
 }
 
+fn reply_id_mut(action: &mut ThreadAction) -> Option<&mut String> {
+    match action {
+        ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }
+        | ThreadAction::Task {
+            command: TaskCommand::CompleteWithReply { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
+    }
+}
+
+struct Binding(RequestBinding);
+
 impl Binding {
-    fn from_command(command: &ThreadCommand) -> Result<Self> {
-        Ok(Self {
+    fn from_command(command: &ThreadCommand) -> Result<RequestBinding> {
+        Ok(RequestBinding {
             thread: command.thread_id.clone(),
-            reply: match &command.action {
-                ThreadAction::Reply { id, .. }
-                | ThreadAction::ImportSlackReply { id, .. }
-                | ThreadAction::ImportConnectorReply { id, .. } => Some(id.clone()),
-                _ => None,
-            },
+            reply: reply_id(&command.action).map(str::to_owned),
             fingerprint: command.fingerprint()?,
         })
     }
 
     fn resolve(self, mut command: ThreadCommand) -> Result<ThreadCommand> {
+        let Self(binding) = self;
         if command.thread_id.is_empty() {
-            command.thread_id.clone_from(&self.thread);
+            command.thread_id.clone_from(&binding.thread);
         }
-        if let ThreadAction::Reply { id, .. }
-        | ThreadAction::ImportSlackReply { id, .. }
-        | ThreadAction::ImportConnectorReply { id, .. } = &mut command.action
+        if let Some(id) = reply_id_mut(&mut command.action)
             && id.is_empty()
-            && let Some(reply) = self.reply
+            && let Some(reply) = binding.reply
         {
             *id = reply;
         }
         ensure!(
-            self.thread == command.thread_id && self.fingerprint == command.fingerprint()?,
+            binding.thread == command.thread_id && binding.fingerprint == command.fingerprint()?,
             ThreadError::KeyConflict
         );
         Ok(command)
@@ -48,13 +66,11 @@ impl Binding {
 }
 
 fn generate_ids(mut command: ThreadCommand) -> ThreadCommand {
-    let id = |prefix| format!("{prefix}-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
+    let id = |prefix| format!("{prefix}_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase());
     if command.thread_id.is_empty() {
         command.thread_id = id("thr");
     }
-    if let ThreadAction::Reply { id: reply, .. }
-    | ThreadAction::ImportSlackReply { id: reply, .. }
-    | ThreadAction::ImportConnectorReply { id: reply, .. } = &mut command.action
+    if let Some(reply) = reply_id_mut(&mut command.action)
         && reply.is_empty()
     {
         *reply = id("msg");
@@ -67,12 +83,44 @@ fn request_slot(board: &str, owner: &str, key: &str) -> Result<String> {
 }
 
 impl Store {
-    pub(crate) async fn has_owned_request_binding(&self, board: &str, caller: &Caller, key: &str) -> Result<bool> {
-        let Some(value) = self.requests.get(request_slot(board, &caller.actor(), key)?).await? else {
-            return Ok(false);
-        };
-        let _: Binding = serde_json::from_slice(&value)?;
-        Ok(true)
+    /// Appends one binding to a request key stream. Domain rejections come back in the inner result.
+    async fn run_request(&self, command: &BindRequest) -> Result<Result<RequestBindingState, RequestBindingError>> {
+        let store = self.requests.store()?;
+        let result = Box::pin(
+            CommandExecution::new(&store, command)
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(out) => Ok(Ok(out.state)),
+            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn request_binding(&self, slot: &str) -> Result<Option<RequestBinding>> {
+        Ok(self
+            .requests
+            .state::<RequestBindingState, v1::RequestEvent>(slot)
+            .await?
+            .binding()
+            .cloned())
+    }
+
+    /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
+    async fn bind_slot(&self, command: &BindRequest) -> Result<RequestBinding> {
+        match self.run_request(command).await? {
+            Ok(state) => state.binding().cloned().context("missing request binding"),
+            Err(RequestBindingError::AlreadyBound) => self
+                .requests
+                .state::<RequestBindingState, v1::RequestEvent>(&command.key)
+                .await?
+                .binding()
+                .cloned()
+                .context("missing request binding"),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(crate) async fn read_owned_bound_post(
@@ -81,13 +129,13 @@ impl Store {
         caller: &Caller,
         key: &str,
     ) -> Result<Option<(ThreadHistory, String)>> {
-        let Some(value) = self.requests.get(request_slot(board, &caller.actor(), key)?).await? else {
+        let slot = request_slot(board, &caller.actor(), key)?;
+        let Some(binding) = Box::pin(self.request_binding(&slot)).await? else {
             return Ok(None);
         };
-        let binding: Binding = serde_json::from_slice(&value)?;
         let message = binding.reply.unwrap_or_else(|| binding.thread.clone());
         let history = self.read_thread_history(board, caller, &binding.thread).await?;
-        let landed = history.state.messages.get(&message).is_some_and(|message| {
+        let landed = history.state.message(&message).is_some_and(|message| {
             caller.authored_message(&message.author)
                 && history.state.receipt_message_id(&message.author, key) == Some(&message.id)
         });
@@ -111,10 +159,10 @@ impl Store {
         owner: &str,
         key: &str,
     ) -> Result<Option<(ThreadHistory, String)>> {
-        let Some(binding) = self.requests.get(request_slot(board, owner, key)?).await? else {
+        let slot = request_slot(board, owner, key)?;
+        let Some(binding) = Box::pin(self.request_binding(&slot)).await? else {
             return Ok(None);
         };
-        let binding: Binding = serde_json::from_slice(&binding)?;
         let message = binding.reply.unwrap_or_else(|| binding.thread.clone());
         let history = self.read_thread_history(board, caller, &binding.thread).await?;
         let landed = history.state.receipt_message_id(&caller.actor(), key) == Some(&message);
@@ -149,8 +197,8 @@ impl Store {
             }
         });
         let slot = request_slot(board, owner, key)?;
-        if let Some(value) = self.requests.get(&slot).await? {
-            return serde_json::from_slice::<Binding>(&value)?.resolve(command);
+        if let Some(binding) = Box::pin(self.request_binding(&slot)).await? {
+            return Binding(binding).resolve(command);
         }
         let candidate = generate_ids(command.clone());
         self.schemas.check_action(&candidate.action).await?;
@@ -163,15 +211,16 @@ impl Store {
             Err(ThreadError::AlreadyApplied { .. }) => (),
             Err(error) => return Err(error.into()),
         }
-        let value = serde_json::to_vec(&Binding::from_command(&candidate)?)?;
-        // The immutable assignment survives a crash between reserving a destination and appending.
-        match self.requests.create(&slot, value.into()).await {
-            Ok(_) => Ok(candidate),
-            Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => {
-                let winner = self.requests.get(&slot).await?.context("missing request binding")?;
-                serde_json::from_slice::<Binding>(&winner)?.resolve(command)
-            }
-            Err(error) => Err(error.into()),
+        // The immutable binding survives a crash between reserving a destination and appending.
+        let bind = BindRequest {
+            key: slot,
+            binding: Binding::from_command(&candidate)?,
+        };
+        let winner = Box::pin(self.bind_slot(&bind)).await?;
+        if winner == bind.binding {
+            Ok(candidate)
+        } else {
+            Binding(winner).resolve(command)
         }
     }
 }

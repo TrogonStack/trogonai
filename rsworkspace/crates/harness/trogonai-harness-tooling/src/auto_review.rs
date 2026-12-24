@@ -14,7 +14,7 @@ use trogonai_harness_contracts::permission::RuleDecision;
 use trogonai_harness_permissions::target::{CallTarget, CallTargets, RoleTarget, TargetRole};
 use trogonai_harness_workspace::{AccessScope, PathResolver, ResolveMode};
 
-use crate::mutation::FileExecutionAuthorization;
+use crate::mutation::{AuthorizedChange, FileExecutionAuthorization};
 
 mod constants;
 use constants::SENSITIVE_COMPONENTS;
@@ -31,15 +31,17 @@ pub fn targets_contain_configured_ask(targets: &PolicyEvaluatedFileTargets) -> b
         .any(|target| target.rule == RuleDecision::Ask && !target.session_grant_allowed)
 }
 
-/// Whether a reviewer may be asked about this change instead of a person.
-///
-/// Either the change was prepared here, or the host staged it and its preview
-/// is what the reviewer is shown.
+/// The change a reviewer may be asked about instead of a person, if any.
 #[must_use]
-pub fn may_use_auto_review(authorization: &FileExecutionAuthorization<'_>) -> bool {
-    (authorization.prepared().is_some() || authorization.retained().is_some())
-        && authorization.approval_intent() == Some(FileApprovalIntent::Mutation)
-        && !targets_contain_configured_ask(authorization.policy_targets())
+pub fn auto_reviewable_change<'a, 'c>(
+    authorization: &'a FileExecutionAuthorization<'c>,
+) -> Option<AuthorizedChange<'a, 'c>> {
+    if authorization.approval_intent() != Some(FileApprovalIntent::Mutation)
+        || targets_contain_configured_ask(authorization.policy_targets())
+    {
+        return None;
+    }
+    authorization.change()
 }
 
 /// Whether this change may go ahead without a reviewer or a person.
@@ -89,9 +91,27 @@ pub async fn creation_may_bypass_auto_review(
 /// happens.
 #[must_use]
 pub fn sensitive_auto_write_target(path: &str) -> bool {
+    if path_enters_git_control(path) {
+        return true;
+    }
     SENSITIVE_COMPONENTS
         .iter()
         .any(|expected| path_contains_component_sequence(path, expected))
+}
+
+/// Whether the path names a `.git` entry or anything below one.
+///
+/// A repository keeps files that decide what runs next well below the top of
+/// its git directory: a submodule's `.git/modules/<name>/config` and hooks, a
+/// linked worktree's `.git/worktrees/<name>/config.worktree`. A submodule's own
+/// `.git` is a file whose `gitdir:` line says which of those directories git
+/// reads, so rewriting it points git at any config the writer likes. Listing
+/// each of those places would miss the next one, so every path through a `.git`
+/// component counts. The comparison ignores ASCII case because `.GIT/hooks` is
+/// `.git/hooks` on a case-insensitive filesystem.
+fn path_enters_git_control(path: &str) -> bool {
+    path.split(is_separator)
+        .any(|component| component.eq_ignore_ascii_case(".git"))
 }
 
 /// Whether the path walks through these components in order, one after another.
@@ -120,6 +140,7 @@ pub fn path_contains_component_sequence(path: &str, expected: &[&str]) -> bool {
 
 /// The targets a reviewer or a rule writer is shown for this change.
 #[must_use]
+#[expect(clippy::expect_used, reason = "evaluated file targets always name the target itself")]
 pub fn file_mutation_permission_targets(targets: &PolicyEvaluatedFileTargets) -> CallTargets {
     let mut items = targets
         .items()

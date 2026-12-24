@@ -210,6 +210,43 @@ async fn discover_fetches_jwks_via_wiremock() {
 }
 
 #[tokio::test]
+async fn check_keys_reports_whether_the_key_set_loads() {
+    let mock_srv = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/.well-known/openid-configuration"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(
+            format!(
+                r#"{{"issuer":"{}","jwks_uri":"{}/jwks"}}"#,
+                mock_srv.uri(),
+                mock_srv.uri()
+            ),
+            "application/json",
+        ))
+        .mount(&mock_srv)
+        .await;
+    let issuer = OidcIssuerUrl::loopback_for_test(mock_srv.uri());
+    let v = JwksOidcVerifier::discover(issuer, vec!["aud".into()])
+        .await
+        .expect("discover");
+    let failing = wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/jwks"))
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .mount_as_scoped(&mock_srv)
+        .await;
+    assert!(v.check_keys().await.is_err());
+    drop(failing);
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/jwks"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_raw(serde_json::json!({"keys":[]}).to_string(), "application/json"),
+        )
+        .mount(&mock_srv)
+        .await;
+    v.check_keys().await.expect("key set loads once the endpoint serves it");
+}
+
+#[tokio::test]
 async fn discover_rejects_jwks_uri_outside_issuer_origin() {
     let mock_srv = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("GET"))
@@ -672,4 +709,5 @@ fn bearer_token_debug_does_not_leak_the_assertion() {
     assert!(dbg.contains("<redacted>"), "{dbg}");
     assert_eq!(token.as_str(), "hhh.ppp.sss");
 }
+mod roots_tests;
 mod transport_tests;

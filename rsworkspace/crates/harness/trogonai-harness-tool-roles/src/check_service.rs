@@ -434,6 +434,10 @@ struct StoredReceipt {
     output: String,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a struct of numbers and strings always serializes as JSON"
+)]
 fn encode_receipt(receipt: &wit::Receipt) -> Vec<u8> {
     let mut output = receipt.output.clone();
     if output.len() > MAX_RECEIPT_OUTPUT_BYTES {

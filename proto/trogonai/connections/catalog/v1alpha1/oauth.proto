@@ -140,6 +140,9 @@ enum PkceRequirement {
   // The provider cannot do PKCE. Valid only with declared endpoints and a
   // client that authenticates; the platform never downgrades silently.
   PKCE_REQUIREMENT_CONFIDENTIAL_CLIENT_EXEMPTION = 2;
+  // Only for a qualified machine or user-exchange release with no
+  // authorization-code or MCP grant.
+  PKCE_REQUIREMENT_NO_BROWSER_GRANT = 3;
 }
 
 // How a scope list is joined on the wire. Unspecified and unknown values are

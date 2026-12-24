@@ -7,6 +7,14 @@ date: 2026-11-02
 
 # ADR#0092: A Third-Party Connection Is a Consented Provider Authority Pinned to an Immutable Connector Release and Provider App, and Its Aggregates Hold Only Secret References
 
+> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
+> (2026-12-10).** Decision 1's ConnectionGrant row and its rule that a grant's
+> parent is the Session project describe a grant held by a Session execution
+> attempt. A grant held by an attested platform workload, such as the Files
+> workload's `FILE_IMPORT` grant, lives in the connection's custody project
+> instead, and is renewable for as long as the workload's attestation holds
+> rather than lasting one execution attempt.
+
 ## Context
 
 [ADR#0063](./0063-agent-connection-declarations.md) lets an Agent declare the

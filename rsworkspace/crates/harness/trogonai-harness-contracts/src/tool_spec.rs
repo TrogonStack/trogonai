@@ -7,6 +7,7 @@ use trogonai_harness_host::Host;
 use trogonai_harness_types::{SessionId, ToolCallId, ToolName, TurnId};
 
 use crate::permission_mode::PermissionMode;
+use crate::permission_name::{PermissionName, PermissionSubject};
 
 /// How dangerous a tool's effects are.
 ///
@@ -129,6 +130,14 @@ pub struct ToolSpec {
     /// rather than rejected.
     #[serde(default)]
     pub permission_target: PermissionTarget,
+    /// The permission category this tool's calls are filed under, when its name does not say.
+    ///
+    /// A tool playing a role under a name of its own, such as an `edit` that changes files the
+    /// way `edit_file` does, declares the category so the rules written for that role hold it
+    /// too. Omitted from the serialized spec when absent, so a tool that declares none is
+    /// written exactly as it was before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_category: Option<PermissionName>,
 }
 
 /// Why a result held out of the transcript could not be read back.
@@ -147,12 +156,40 @@ pub enum ToolResultError {
 /// The name this error type had before error types carried the `Error` suffix.
 pub type ToolResultFailure = ToolResultError;
 
+/// The active session facts a host can make available to an opted-in shell.
+pub struct ShellSession {
+    /// Absolute location of the session's event log.
+    pub log: std::path::PathBuf,
+    /// Public provider route name.
+    pub provider: String,
+    /// Model selected by the session.
+    pub model: String,
+    /// Named reasoning preference, if one was selected.
+    pub reasoning: Option<String>,
+}
+
 /// Where a session holds the results too large to keep in its transcript.
 ///
 /// A trait because the store belongs to `trogonai-harness-session`, which is built on this
 /// crate: a tool that goes back for a stored result cannot name the type that holds it.
 #[async_trait]
 pub trait ToolResultStore: Send + Sync {
+    /// Facts the host chose to share with this shell call.
+    fn shell_session(&self) -> Option<&ShellSession> {
+        None
+    }
+
+    /// Opens only this session's private shell output directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal if the host did not grant private output storage.
+    async fn bash_output_directory(
+        &self,
+    ) -> Result<(trogonai_harness_host::private_state::PrivateStore, std::path::PathBuf), ToolResultError> {
+        Err(ToolResultError::Refused("no private shell output directory".to_owned()))
+    }
+
     /// A window onto a stored result, framed so the model can ask for the next.
     ///
     /// # Errors
@@ -286,3 +323,16 @@ impl std::fmt::Debug for ToolContext {
             .finish_non_exhaustive()
     }
 }
+
+impl PermissionSubject for ToolSpec {
+    fn subject_name(&self) -> &ToolName {
+        &self.name
+    }
+
+    fn declared_permission(&self) -> Option<&PermissionName> {
+        self.permission_category.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests;

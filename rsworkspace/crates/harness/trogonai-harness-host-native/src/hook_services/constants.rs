@@ -2,13 +2,13 @@ use std::time::Duration;
 
 /// Every import a hosted hook may declare.
 pub(super) const IMPORTS: &[&str] = &[
-    "trogonstack:trogonai-hook/types@0.2.0",
-    "trogonstack:trogonai-hook/multiplexer@0.2.0",
+    "trogonstack:trogonai-hook/types@0.3.0",
+    "trogonstack:trogonai-hook/multiplexer@0.3.0",
 ];
 
 /// How many distinct events the hook world defines, and so the most a
 /// registration may advertise.
-pub(super) const HOOK_EVENTS: usize = 7;
+pub(super) const HOOK_EVENTS: usize = trogonai_harness_contracts::hook::HookKind::ALL.len();
 
 /// How often the engine's epoch advances, and so how promptly a deadline
 /// stops a guest that is computing rather than waiting.

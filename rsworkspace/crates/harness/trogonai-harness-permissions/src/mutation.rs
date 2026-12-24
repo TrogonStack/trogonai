@@ -517,6 +517,7 @@ fn fs_failure(error: FsError) -> ResolutionFailure {
         FsError::NotUtf8(_)
         | FsError::AlreadyExists(_)
         | FsError::NotEmpty(_)
+        | FsError::OutOfDescriptors(_)
         | FsError::Other { .. }
         | FsError::Unsupported => ResolutionFailure::FilesystemUnavailable,
     }

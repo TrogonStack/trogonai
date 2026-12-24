@@ -16,25 +16,11 @@ include!("trogonai.evaluation.rubrics.v1alpha1.rubric_version_ref.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.evaluation.rubrics.v1alpha1.rubric_id.__view.rs");
-        include!("trogonai.evaluation.rubrics.v1alpha1.rubric_version_ref.__view.rs");
-    }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__RUBRIC_ID_JSON_ANY);
         reg.register_json_any(super::__RUBRIC_VERSION_REF_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::RubricIdView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricVersionRefView;
-#[doc(inline)]
-pub use self::__buffa::view::RubricVersionRefOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

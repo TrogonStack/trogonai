@@ -22,7 +22,7 @@ use trogonai_harness_types::{McpToolBinding, ModelId, ToolName};
 use super::context::{AcpContext, CapturedTurnPolicy};
 use super::mcp_bridge::{
     WithoutMcp, mcp_directory_describe, mcp_directory_search, mcp_directory_servers, mcp_has_tool, mcp_search_tools,
-    mcp_tool_schema_json, mcp_validate_tool, query_failed,
+    mcp_tool_schema_json, mcp_upfront_tools, mcp_validate_tool, query_failed,
 };
 use crate::prompt_seam::PromptHandles;
 
@@ -43,6 +43,23 @@ impl<Transport> SessionMcpCatalog<Transport> {
             effective_bytes: resolved.effective_bytes(),
             source: resolved.source.label(),
         }
+    }
+
+    /// The tools this turn offers from its first request, within the session's budget.
+    ///
+    /// Nothing is advertised here; a catalog that cannot be read offers nothing and keeps search.
+    pub(super) async fn upfront_tools(&self) -> trogonai_harness_mcp::runtime::UpfrontTools {
+        if self.cancelled(None) {
+            return trogonai_harness_mcp::runtime::UpfrontTools::default();
+        }
+        let budget = self.bound(Name::McpUpfrontSchemaBytes).effective_bytes;
+        let bounds = SchemaBounds {
+            instructions: self.bound(Name::McpServerInstructionsBytes),
+            schema: self.bound(Name::McpSelectedSchemaBytes),
+        };
+        mcp_upfront_tools(&self.context, budget, bounds)
+            .await
+            .unwrap_or_default()
     }
 
     fn cancelled(&self, cancel: Option<&CancelToken>) -> bool {
@@ -233,10 +250,19 @@ impl StepMcpAdvertisement {
         Ok(())
     }
 
-    pub(super) fn recording(&self, provider: Arc<dyn StreamProvider>) -> Arc<dyn StreamProvider> {
+    /// Wraps a turn's `provider` so each request it sends sets this step's
+    /// advertisement and becomes the session's `last_turn` request.
+    pub(super) fn recording(
+        &self,
+        provider: Arc<dyn StreamProvider>,
+        last_turn: &super::context_compaction::LastTurnRequest,
+        clock: Arc<dyn trogonai_harness_host::Clock>,
+    ) -> Arc<dyn StreamProvider> {
         Arc::new(RecordingProvider {
             provider,
             advertisement: self.clone(),
+            last_turn: last_turn.clone(),
+            clock,
         })
     }
 }
@@ -244,6 +270,8 @@ impl StepMcpAdvertisement {
 struct RecordingProvider {
     provider: Arc<dyn StreamProvider>,
     advertisement: StepMcpAdvertisement,
+    last_turn: super::context_compaction::LastTurnRequest,
+    clock: Arc<dyn trogonai_harness_host::Clock>,
 }
 
 pub(super) struct CallMcpIdentity {
@@ -610,7 +638,11 @@ impl StreamProvider for RecordingProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         // Selection results do not authorize calls until the next step actually offers their schemas.
         self.advertisement.replace(&request)?;
-        self.provider.stream(request).await
+        let sent = request.clone();
+        let sent_at = self.clock.elapsed();
+        let stream = self.provider.stream(request).await?;
+        self.last_turn.record(sent, sent_at);
+        Ok(stream)
     }
 
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {

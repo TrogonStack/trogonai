@@ -1,10 +1,13 @@
 //! A workspace's language servers run only once the person approved that exact
 //! command, through `trogonai-agent lsp`.
+#![allow(clippy::unwrap_used)]
 
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/pty_harness.rs"]
 mod pty_harness_tests;
 #[path = "support/terminal_acceptance.rs"]
@@ -12,7 +15,7 @@ mod terminal_acceptance_tests;
 use terminal_acceptance_tests as terminal_acceptance;
 
 fn lsp(profile: &terminal_acceptance_tests::Profile, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    Command::new(agent_binary::path())
         .arg("lsp")
         .args(args)
         .env_clear()

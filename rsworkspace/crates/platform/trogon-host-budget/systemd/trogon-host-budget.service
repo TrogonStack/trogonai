@@ -1,0 +1,17 @@
+# User unit for the host-budget daemon. Install:
+#   install -Dm755 trogon-host-budget ~/.local/bin/trogon-host-budget
+#   install -Dm644 trogon-host-budget.service ~/.config/systemd/user/trogon-host-budget.service
+#   systemctl --user daemon-reload && systemctl --user enable --now trogon-host-budget
+# To keep it running without a login session: loginctl enable-linger "$USER"
+[Unit]
+Description=One CPU and memory budget for every agent run on this host
+
+[Service]
+ExecStart=%h/.local/bin/trogon-host-budget serve --log %S/trogon-host-budget/leases.jsonl
+StateDirectory=trogon-host-budget
+# Leases live in memory: a restart forgets them (commands in their own scopes keep running).
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

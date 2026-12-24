@@ -29,12 +29,10 @@ pub fn failure_diagnostic_value(code: &str, detail: &str) -> CancellationReason 
         ""
     };
     if safe_detail.is_empty() {
-        CancellationReason::new(prefix)
-            .unwrap_or_else(|| CancellationReason::new("failed").expect("the fallback reason is bounded"))
+        CancellationReason::new(prefix).unwrap_or(const { CancellationReason::from_static("failed") })
     } else {
         CancellationReason::new(format!("{prefix}: {safe_detail}")).unwrap_or_else(|| {
-            CancellationReason::new(prefix)
-                .unwrap_or_else(|| CancellationReason::new("failed").expect("the fallback reason is bounded"))
+            CancellationReason::new(prefix).unwrap_or(const { CancellationReason::from_static("failed") })
         })
     }
 }
@@ -57,6 +55,13 @@ pub enum ServiceError {
     /// The turn spent every step its budget allows without finishing.
     #[error("that turn reached its step limit before finishing")]
     StepLimitReached,
+    /// The turn's replies used every token its budget, its session's ceiling
+    /// or a ceiling above it allows.
+    #[error("that turn reached its token limit before finishing")]
+    TokenLimitReached,
+    /// The report the delegating agent was waiting on fell due before the turn finished.
+    #[error("that turn's report fell due before it finished")]
+    ReportDue,
 }
 
 /// Why starting a child could not be started.
@@ -127,6 +132,8 @@ pub fn service_failure_reason(error: ServiceError) -> &'static str {
         ServiceError::Cancelled => "cancelled",
         ServiceError::ToolProgressStalled => "tool_progress_stalled",
         ServiceError::StepLimitReached => "step_limit_reached",
+        ServiceError::TokenLimitReached => "token_limit",
+        ServiceError::ReportDue => "report_due",
     }
 }
 

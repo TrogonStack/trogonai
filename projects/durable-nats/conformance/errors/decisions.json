@@ -1,0 +1,874 @@
+{
+  "format_version": "1.0",
+  "description": "Decision table for engine and SDK errors on the NATS and Connect/HTTP transports. safe_action is one of correct_request, retry_same_identity, reconcile, park, stop. irreversible_effect_authorized is false for every unrecognized or ambiguous reply.",
+  "conditions": [
+    "malformed_input",
+    "quota_or_limit",
+    "unavailable_engine",
+    "missing_evidence",
+    "lease_conflict",
+    "corrupt_payload",
+    "unknown_future_error",
+    "local_wait_timeout"
+  ],
+  "entries": [
+    {
+      "id": "malformed_input_request",
+      "condition": "malformed_input",
+      "operation": "promise.settle",
+      "nats": {
+        "kind": "promise.settle",
+        "status": 400,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 400,
+        "code": "invalid_argument",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 400 (network.ts NatsNetwork.send; connectNetwork.ts ConnectNetwork.send)",
+        "python": "ServerError(status=400, kind, data) (network.py); ConnectNetwork raises ServerError(400, ...) (connect_network.py)",
+        "rust": "ClientError::ServerError { code: 400, message } (network.rs Transport.send; connect_network.rs)",
+        "elixir": "{:error, {400, kind, data}} from Client.raw_request; DurableNats.RequestError when raised through Context.refused! (context.ex)"
+      },
+      "notes": "The engine validates before dispatch and does not write state for this rejection."
+    },
+    {
+      "id": "malformed_input_envelope",
+      "condition": "malformed_input",
+      "operation": "raw request envelope",
+      "nats": {
+        "kind": "",
+        "corrId": "",
+        "status": 400,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 400,
+        "code": "invalid_argument",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 400 when the reply is an envelope; a body that is not JSON is an UnrecognizedReplyError from decodeReply or ConnectNetwork HTTP handling",
+        "python": "ServerError(400, ...) when the reply is an envelope; MalformedReplyError when the reply body cannot be parsed",
+        "rust": "ClientError::ServerError { code: 400, .. } when the reply is an envelope; ClientError::MalformedReply when parsing fails",
+        "elixir": "{:error, {400, kind, data}} when the reply is an envelope; {:error, {:malformed_reply, reason}} when JSON decoding fails"
+      },
+      "notes": "NATS replies with empty kind and corrId when the request bytes cannot be parsed. HTTP rejects malformed Connect JSON before dispatch."
+    },
+    {
+      "id": "quota_state_payload_limit",
+      "condition": "quota_or_limit",
+      "operation": "promise.create",
+      "nats": {
+        "kind": "promise.create",
+        "status": 400,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 400,
+        "code": "invalid_argument",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 400; no payload-limit type",
+        "python": "ServerError(status=400, kind, data); no payload-limit type",
+        "rust": "ClientError::ServerError { code: 400, message }; no payload-limit type",
+        "elixir": "{:error, {400, kind, data}} or DurableNats.RequestError; no payload-limit type"
+      },
+      "notes": "The limit is the origin state write bound derived from the broker max_payload minus KV overhead. NATS and Connect return the same engine status. The reply message contains the observed size and limit."
+    },
+    {
+      "id": "unavailable_engine_nats_no_responder",
+      "condition": "unavailable_engine",
+      "operation": "any request",
+      "nats": {
+        "status_header": 503,
+        "payload_shape": "empty"
+      },
+      "http": null,
+      "mutation_may_have_applied": false,
+      "safe_action": "retry_same_identity",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "NetworkError with message 'NATS request failed: no responders' (network.ts)",
+        "python": "MalformedReplyError because the empty 503 status body is parsed as a response envelope (network.py NatsNetwork.send); is_infrastructure_error treats it as infrastructure",
+        "rust": "ClientError::ServerError { code: 503, message } from the NATS no-responders status message (network.rs decode_nats_message)",
+        "elixir": "{:error, {503, kind, description}} because NatsTransport handles the NATS status frame first (nats_transport.ex)"
+      },
+      "notes": "Observed with the NATS protocol reply subject on a broker with no engine stream or responder. The application request header alone does not ask the broker for a no-responder status. A broker with a retained JetStream stream but no running engine can accept the publish and leave the caller waiting instead of returning 503."
+    },
+    {
+      "id": "unavailable_engine_http_connect",
+      "condition": "unavailable_engine",
+      "operation": "any request",
+      "nats": null,
+      "http": {
+        "status": null,
+        "code": null,
+        "error": "connection_refused",
+        "body_shape": "none"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "retry_same_identity",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "NetworkError wrapping the fetch failure (connectNetwork.ts)",
+        "python": "httpx.ConnectError, a subclass of httpx.TransportError (connect_network.py does not wrap it)",
+        "rust": "ClientError::NetworkError from the HTTP send failure (connect_network.rs)",
+        "elixir": "{:error, %Req.TransportError{reason: :econnrefused}} from bounded_request (client.ex)"
+      },
+      "notes": "No HTTP response exists. A connect refusal means the request did not reach an HTTP handler."
+    },
+    {
+      "id": "unavailable_engine_http_503",
+      "condition": "unavailable_engine",
+      "operation": "any request; engine CAS exhaustion",
+      "nats": null,
+      "http": {
+        "status": 503,
+        "code": "unavailable",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "retry_same_identity",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 503; isInfrastructureError returns true (errors.ts)",
+        "python": "ServerError(status=503, kind, data); is_infrastructure_error returns true (network.py)",
+        "rust": "ClientError::ServerError { code: 503, .. }; is_infrastructure returns true. task_fulfill retries this case up to five times (promises.rs)",
+        "elixir": "{:error, {503, kind, data}}; Client.infrastructure_error? returns true (client.ex)"
+      },
+      "notes": "Source-only: cas_dispatch maps ExecuteError::CasExhausted to Connect ErrorCode::Unavailable. The Rust SDK comment states that nothing was persisted for this path. A 503 produced by an intermediary is not covered by that guarantee and must be reconciled for mutations."
+    },
+    {
+      "id": "missing_evidence_promise_get",
+      "condition": "missing_evidence",
+      "operation": "promise.get",
+      "nats": {
+        "kind": "promise.get",
+        "status": 404,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 404,
+        "code": "not_found",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 404; isNotFound(err) is the only helper and there is no NotFoundError class (errors.ts)",
+        "python": "ServerError(status=404, kind, data); no NotFoundError class",
+        "rust": "ClientError::ServerError { code: 404, .. } from Transport; ClientError::NotFound { id } exists but is constructed by replay code, not by the transport (replay.rs)",
+        "elixir": "{:error, {404, kind, data}} from Client.raw_request; no distinct not-found exception"
+      },
+      "notes": "Absence is evidence about the current origin state, not proof that a requested mutation never happened."
+    },
+    {
+      "id": "missing_evidence_task_acquire",
+      "condition": "missing_evidence",
+      "operation": "task.acquire",
+      "nats": {
+        "kind": "task.acquire",
+        "status": 404,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 404,
+        "code": "not_found",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "LeaseLostError only wraps 409 in Worker.acquireTask; a 404 remains an Error with response status 404",
+        "python": "ServerError(status=404, kind, data); Worker._execute_task logs and clears failed attempts for 404",
+        "rust": "ClientError::ServerError { code: 404, .. } from task_acquire; TaskLease::classify is not applied by task_acquire (promises.rs)",
+        "elixir": "{:error, {404, kind, data}}; Worker logs 'task already acquired or not found' and clears attempts (worker.ex)"
+      },
+      "notes": "A worker should read or wait for the task rather than treating 404 as a successful acquisition."
+    },
+    {
+      "id": "lease_conflict_fulfill",
+      "condition": "lease_conflict",
+      "operation": "task.fulfill",
+      "nats": {
+        "kind": "task.fulfill",
+        "status": 409,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": true,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "LeaseLostError from Worker.fulfillTask when isLeaseConflict sees 409 (worker.ts)",
+        "python": "ServerError(status=409, kind, data) in Worker._fulfill; it logs the refusal, forgets the failed-attempt count, and returns False without a lease-specific type (worker.py)",
+        "rust": "ClientError::LeaseLost(TaskLease) via TaskLease::classify in task_fulfill (promises.rs)",
+        "elixir": "{:error, {409, kind, data}} from Client.raw_request; Worker.fulfill_value logs it. Client.lease_lost?/1 recognizes only task.fence and task.suspend, so no DurableNats.LeaseLostError is raised for fulfill (client.ex, worker.ex)"
+      },
+      "notes": "A 409 can follow a lost successful reply or a takeover. Read the task and its promise before any further settlement attempt."
+    },
+    {
+      "id": "lease_conflict_suspend",
+      "condition": "lease_conflict",
+      "operation": "task.suspend",
+      "nats": {
+        "kind": "task.suspend",
+        "status": 409,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": true,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "LeaseLostError via isLeaseConflict in the coroutine suspend path (coroutine.ts sendTaskSuspend)",
+        "python": "SuspendRefusedError(task_id, status=409) from CoroutineEngine.suspend_on (durable.py)",
+        "rust": "ClientError::LeaseLost(TaskLease) via TaskLease::classify in DurableEngine.suspend_task (durable.rs)",
+        "elixir": "DurableNats.LeaseLostError via Client.lease_lost?/1 for task.suspend (context.ex, client.ex)"
+      },
+      "notes": "A prior suspend may have committed before the reply was lost. Read the task to distinguish suspended from acquired by another worker."
+    },
+    {
+      "id": "lease_conflict_heartbeat",
+      "condition": "lease_conflict",
+      "operation": "task.heartbeat",
+      "nats": {
+        "kind": "task.heartbeat",
+        "status": 200,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 200,
+        "code": null,
+        "body_shape": "object"
+      },
+      "mutation_may_have_applied": true,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "No error: Worker.sendHeartbeat treats the 200 as success (worker.ts)",
+        "python": "No error: _heartbeat_loop treats the 200 as success (worker.py)",
+        "rust": "Ok(()) from task_heartbeat (promises.rs); stale items are invisible",
+        "elixir": "{:ok, response} from Client.raw_request; Worker logs 'heartbeat sent' (worker.ex)"
+      },
+      "notes": "The engine skips stale, wrong-pid, missing, and non-live items without a per-item result. A 200 does not prove renewal. Read the task state, version, and pid."
+    },
+    {
+      "id": "corrupt_payload_value_decode",
+      "condition": "corrupt_payload",
+      "operation": "promise.get followed by SDK codec decode",
+      "nats": {
+        "kind": "promise.get",
+        "status": 200,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 200,
+        "code": null,
+        "body_shape": "object"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "park",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "ValueDecodeError from decodeStoredValue in worker and replay paths (errors.ts). Client result paths call codec.decode directly and can expose SyntaxError instead (client.ts)",
+        "python": "No dedicated type: json.JSONDecodeError from JsonCodec.decode; Worker._execute_task catches it and rejects the task with 'failed to decode param' (codec.py, worker.py)",
+        "rust": "ClientError::CodecError for invalid JSON or ClientError::Base64Error for invalid base64 (codec.rs)",
+        "elixir": "No dedicated type: Jason.DecodeError from Codec.decode, or ArgumentError from Base.url_decode64! (codec.ex)"
+      },
+      "notes": "The engine treats Value.data as opaque and returns 200. The failure occurs in the SDK after the wire reply. Park the item; a changed request cannot repair stored bytes."
+    },
+    {
+      "id": "unknown_future_error",
+      "condition": "unknown_future_error",
+      "operation": "any (synthetic future reply)",
+      "nats": {
+        "kind": "promise.get",
+        "status": 418,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 400,
+        "code": "future_code",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": true,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "recognized": false,
+      "ambiguous": true,
+      "sdk_errors": {
+        "typescript": "NATS: UnrecognizedReplyError with status 418 and reason 'status'. HTTP: UnrecognizedReplyError with status 400 and code 'future_code'; unknown Connect codes are not mapped to 500 (errors.ts, reply.ts, connectNetwork.ts)",
+        "python": "NATS: ServerError(status=418, ...). HTTP: ServerError(status=500, ...) because _CONNECT_ERROR_CODE_TO_STATUS has no entry and non-engine.info falls back to 500 (connect_network.py)",
+        "rust": "NATS: ClientError::ServerError { code: 418, .. } with is_ambiguous_reply true. HTTP: ClientError::MalformedReply with is_ambiguous_reply true because connect_network.rs rejects unknown or status-mismatched Connect codes",
+        "elixir": "NATS: {:error, {418, kind, data}}. HTTP: {:error, {500, kind, data}} because ConnectTransport maps an unknown code to 500 (connect_transport.ex)"
+      },
+      "notes": "No current engine emits these example values. They represent a future reply that this SDK revision does not recognize. Unknown HTTP codes are misreported as 500 by every SDK, which makes them look like infrastructure failures."
+    },
+    {
+      "id": "local_wait_timeout",
+      "condition": "local_wait_timeout",
+      "operation": "any request",
+      "nats": {
+        "reply": "none",
+        "reason": "local_timeout"
+      },
+      "http": {
+        "reply": "none",
+        "reason": "local_timeout"
+      },
+      "mutation_may_have_applied": true,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "sdk_local",
+      "ambiguous": true,
+      "sdk_errors": {
+        "typescript": "NetworkError('reply timeout after 30s') on NATS and NetworkError('HTTP request ... timed out ...') on Connect (network.ts, connectNetwork.ts)",
+        "python": "TimeoutError from asyncio.wait_for on NATS (network.py) and TimeoutError from asyncio.timeout on Connect (connect_network.py)",
+        "rust": "ClientError::AwaitTimeout on NATS (network.rs) and ClientError::RequestTimeout { millis } on Connect (connect_network.rs)",
+        "elixir": "{:error, :timeout} on NATS (nats_transport.ex) and {:error, {:request_timeout, timeout_ms, kind}} on Connect (client.ex)"
+      },
+      "notes": "The client stopped waiting. The engine may have committed the mutation. Reconcile by durable identity before deciding whether to repeat it."
+    },
+    {
+      "id": "lease_conflict_task_acquire_version_mismatch",
+      "condition": "lease_conflict",
+      "operation": "task.acquire",
+      "nats": {
+        "kind": "task.acquire",
+        "status": 409,
+        "data_shape": "connect_error",
+        "data_reason": "version_mismatch"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error",
+        "message_prefix": "task.acquire failed: version_mismatch: "
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "observed",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 409 and data.reason version_mismatch",
+        "python": "ServerError(status=409, ...) with data.reason version_mismatch",
+        "rust": "ClientError::ServerReply { code: 409, .. } with data.reason version_mismatch",
+        "elixir": "{:error, {409, kind, data}} with data.reason version_mismatch"
+      },
+      "notes": "The worker declaration does not serve the function version recorded on the task. The task state, lease version, attempt, and retry envelope are unchanged. The worker must not run the task; a correctly declared worker may acquire the same offer."
+    },
+    {
+      "id": "malformed_input_function_version",
+      "condition": "malformed_input",
+      "operation": "promise.create",
+      "nats": {
+        "kind": "promise.create",
+        "status": 400,
+        "data_shape": "connect_error"
+      },
+      "http": {
+        "status": 400,
+        "code": "invalid_argument",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "Error with response.head.status 400 and data.code invalid_function_version",
+        "python": "ServerError(status=400, ...) with data.code invalid_function_version",
+        "rust": "ClientError::ServerError { code: 400, .. } with data.code invalid_function_version",
+        "elixir": "{:error, {400, kind, data}} with data.code invalid_function_version"
+      },
+      "notes": "workflow:fn-version must match [A-Za-z0-9_-]{1,64}. No promise or task is created."
+    },
+    {
+      "id": "signal_inbox_full",
+      "condition": "quota_or_limit",
+      "operation": "signal.send",
+      "nats": {
+        "kind": "signal.send",
+        "status": 429,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 429,
+        "code": "resource_exhausted",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "retry_same_identity",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.send() rejects with UnrecognizedReplyError status 429 and signalErrorCode(error) returns data.code inbox_full on both transports",
+        "python": "SignalClient.send raises ServerError with status 429 and data.code inbox_full on both transports",
+        "rust": "SignalClient::send returns ClientError::ServerReply with code 429 and data.code inbox_full on both transports",
+        "elixir": "DurableNats.Signals.send returns {:error, {429, \"signal.send\", data}} with data.code inbox_full on both transports"
+      },
+      "notes": "The inbox or per-signal queue is at capacity. No sequence is consumed and no payload is stored. Consume queued messages and retry the same messageId; the retry is idempotent once accepted."
+    },
+    {
+      "id": "signal_send_conflict",
+      "condition": "lease_conflict",
+      "operation": "signal.send",
+      "nats": {
+        "kind": "signal.send",
+        "status": 409,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.send() rejects with UnrecognizedReplyError status 409 and signalErrorCode(error) returns data.code conflict on both transports",
+        "python": "SignalClient.send raises ServerError with status 409 and data.code conflict on both transports",
+        "rust": "SignalClient::send returns ClientError::ServerReply with code 409 and data.code conflict on both transports",
+        "elixir": "DurableNats.Signals.send returns {:error, {409, \"signal.send\", data}} with data.code conflict on both transports"
+      },
+      "notes": "The same (inbox, signal, messageId) was already accepted with a different payload hash. The first payload remains authoritative, no second sequence or delivery is created, and data.receipt carries the original receipt."
+    },
+    {
+      "id": "signal_send_expired",
+      "condition": "lease_conflict",
+      "operation": "signal.send",
+      "nats": {
+        "kind": "signal.send",
+        "status": 410,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 400,
+        "code": "failed_precondition",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.send() rejects with UnrecognizedReplyError status 410 and signalErrorCode(error) returns data.code expired on both transports; the Connect wire reply is HTTP 400 failed_precondition",
+        "python": "SignalClient.send raises ServerError with status 410 and data.code expired on both transports; the Connect wire reply is HTTP 400 failed_precondition",
+        "rust": "SignalClient::send returns ClientError::ServerReply with code 410 and data.code expired on both transports; the Connect wire reply is HTTP 400 failed_precondition",
+        "elixir": "DurableNats.Signals.send returns {:error, {410, \"signal.send\", data}} with data.code expired on both transports; the Connect wire reply is HTTP 400 failed_precondition"
+      },
+      "notes": "A new message id arrived after its timeoutAt deadline. Nothing is appended and no dedupe record is created. Use a fresh message id with a future deadline when the operation is still intended."
+    },
+    {
+      "id": "signal_send_workflow_finished",
+      "condition": "lease_conflict",
+      "operation": "signal.send",
+      "nats": {
+        "kind": "signal.send",
+        "status": 409,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.send() rejects with UnrecognizedReplyError status 409 and signalErrorCode(error) returns data.code workflow_finished on both transports",
+        "python": "SignalClient.send raises ServerError with status 409 and data.code workflow_finished on both transports",
+        "rust": "SignalClient::send returns ClientError::ServerReply with code 409 and data.code workflow_finished on both transports",
+        "elixir": "DurableNats.Signals.send returns {:error, {409, \"signal.send\", data}} with data.code workflow_finished on both transports"
+      },
+      "notes": "The logical run is terminal. A new message id is not appended and does not create a dedupe record. Retries of an id accepted before terminal still return the original receipt."
+    },
+    {
+      "id": "signal_send_generation_closed",
+      "condition": "lease_conflict",
+      "operation": "signal.send",
+      "nats": {
+        "kind": "signal.send",
+        "status": 409,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.send() rejects with UnrecognizedReplyError status 409 and signalErrorCode(error) returns data.code generation_closed on both transports",
+        "python": "SignalClient.send raises ServerError with status 409 and data.code generation_closed on both transports",
+        "rust": "SignalClient::send returns ClientError::ServerReply with code 409 and data.code generation_closed on both transports",
+        "elixir": "DurableNats.Signals.send returns {:error, {409, \"signal.send\", data}} with data.code generation_closed on both transports"
+      },
+      "notes": "The send named an explicit generation that is not active. data.activeGeneration names the generation that would accept the message. Omit generation to address the active logical inbox."
+    },
+    {
+      "id": "signal_receipt_missing",
+      "condition": "missing_evidence",
+      "operation": "signal.receipt",
+      "nats": {
+        "kind": "signal.receipt",
+        "status": 404,
+        "data_shape": "string"
+      },
+      "http": {
+        "status": 404,
+        "code": "not_found",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.receipt() rejects with UnrecognizedReplyError status 404 on both transports",
+        "python": "SignalClient.receipt raises ServerError with status 404 on both transports",
+        "rust": "SignalClient::receipt returns ClientError::ServerError with code 404 on both transports",
+        "elixir": "DurableNats.Signals.receipt returns {:error, {404, \"signal.receipt\", detail}} on both transports"
+      },
+      "notes": "No dedupe record exists for the (inbox, signal, messageId) key. The read is safe to repeat and does not create state."
+    },
+    {
+      "id": "signal_bind_conflict",
+      "condition": "lease_conflict",
+      "operation": "signal.bind",
+      "nats": {
+        "kind": "signal.bind",
+        "status": 409,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.bind() rejects with UnrecognizedReplyError status 409 and signalErrorCode(error) returns data.code conflict on both transports",
+        "python": "SignalClient.bind raises ServerError with status 409 and data.code conflict on both transports",
+        "rust": "SignalClient::bind returns ClientError::ServerReply with code 409 and data.code conflict on both transports",
+        "elixir": "DurableNats.Signals.bind returns {:error, {409, \"signal.bind\", data}} with data.code conflict on both transports"
+      },
+      "notes": "The active generation is already bound to a different task. Bind does not move the generation or consume a message. Reconcile the generation binding before handing off."
+    },
+    {
+      "id": "signal_bind_generation_closed",
+      "condition": "lease_conflict",
+      "operation": "signal.bind",
+      "nats": {
+        "kind": "signal.bind",
+        "status": 409,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.bind() rejects with UnrecognizedReplyError status 409 and signalErrorCode(error) returns data.code generation_closed on both transports",
+        "python": "SignalClient.bind raises ServerError with status 409 and data.code generation_closed on both transports",
+        "rust": "SignalClient::bind returns ClientError::ServerReply with code 409 and data.code generation_closed on both transports",
+        "elixir": "DurableNats.Signals.bind returns {:error, {409, \"signal.bind\", data}} with data.code generation_closed on both transports"
+      },
+      "notes": "The bind names a generation older than the active one. data.activeGeneration names the generation that can accept the bind."
+    },
+    {
+      "id": "signal_bind_workflow_finished",
+      "condition": "lease_conflict",
+      "operation": "signal.bind",
+      "nats": {
+        "kind": "signal.bind",
+        "status": 409,
+        "data_shape": "object"
+      },
+      "http": {
+        "status": 409,
+        "code": "already_exists",
+        "body_shape": "connect_error"
+      },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "client.signals.bind() rejects with UnrecognizedReplyError status 409 and signalErrorCode(error) returns data.code workflow_finished on both transports",
+        "python": "SignalClient.bind raises ServerError with status 409 and data.code workflow_finished on both transports",
+        "rust": "SignalClient::bind returns ClientError::ServerReply with code 409 and data.code workflow_finished on both transports",
+        "elixir": "DurableNats.Signals.bind returns {:error, {409, \"signal.bind\", data}} with data.code workflow_finished on both transports"
+      },
+      "notes": "The logical run is terminal. Bind cannot reopen it or move the generation. Start a new logical inbox when a new run begins."
+    },
+    {
+      "id": "cancel_request_not_found",
+      "condition": "missing_evidence",
+      "operation": "cancel.request",
+      "nats": { "kind": "cancel.request", "status": 404, "data_shape": "object" },
+      "http": { "status": 404, "code": "not_found", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.request sees Error response.head.status 404 and data.code not_found on both transports",
+        "python": "No cancel API exists yet. A raw cancel.request raises ServerError(status=404) with data.code not_found on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.request returns ClientError::ServerReply with code 404 and data.code not_found on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.request returns {:error, {404, \"cancel.request\", data}} with data.code not_found on both transports"
+      },
+      "notes": "The target run does not exist. No cancellation record is written. Create the run first or correct the id."
+    },
+    {
+      "id": "cancel_get_not_found",
+      "condition": "missing_evidence",
+      "operation": "cancel.get",
+      "nats": { "kind": "cancel.get", "status": 404, "data_shape": "object" },
+      "http": { "status": 404, "code": "not_found", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.get sees Error response.head.status 404 and data.code not_found on both transports",
+        "python": "No cancel API exists yet. A raw cancel.get raises ServerError(status=404) with data.code not_found on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.get returns ClientError::ServerReply with code 404 and data.code not_found on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.get returns {:error, {404, \"cancel.get\", data}} with data.code not_found on both transports"
+      },
+      "notes": "No cancellation record exists for the run. The read does not create one."
+    },
+    {
+      "id": "cancel_ack_not_found",
+      "condition": "missing_evidence",
+      "operation": "cancel.ack",
+      "nats": { "kind": "cancel.ack", "status": 404, "data_shape": "object" },
+      "http": { "status": 404, "code": "not_found", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.ack sees Error response.head.status 404 and data.code not_found on both transports",
+        "python": "No cancel API exists yet. A raw cancel.ack raises ServerError(status=404) with data.code not_found on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.ack returns ClientError::ServerReply with code 404 and data.code not_found on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.ack returns {:error, {404, \"cancel.ack\", data}} with data.code not_found on both transports"
+      },
+      "notes": "The run has no cancellation record, so there is nothing to acknowledge."
+    },
+    {
+      "id": "cancel_reconcile_not_found",
+      "condition": "missing_evidence",
+      "operation": "cancel.reconcile",
+      "nats": { "kind": "cancel.reconcile", "status": 404, "data_shape": "object" },
+      "http": { "status": 404, "code": "not_found", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.reconcile sees Error response.head.status 404 and data.code not_found on both transports",
+        "python": "No cancel API exists yet. A raw cancel.reconcile raises ServerError(status=404) with data.code not_found on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.reconcile returns ClientError::ServerReply with code 404 and data.code not_found on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.reconcile returns {:error, {404, \"cancel.reconcile\", data}} with data.code not_found on both transports"
+      },
+      "notes": "The run has no cancellation record, so there is nothing to reconcile."
+    },
+    {
+      "id": "cancel_request_intent_conflict",
+      "condition": "lease_conflict",
+      "operation": "cancel.request",
+      "nats": { "kind": "cancel.request", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.request sees Error response.head.status 409 and data.code cancel_id_conflict on both transports",
+        "python": "No cancel API exists yet. A raw cancel.request raises ServerError(status=409) with data.code cancel_id_conflict on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.request returns ClientError::ServerReply with code 409 and data.code cancel_id_conflict on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.request returns {:error, {409, \"cancel.request\", data}} with data.code cancel_id_conflict on both transports"
+      },
+      "notes": "The same cancelId was already used for a different reason or requester. The first record is retained and returned in data.cancellation."
+    },
+    {
+      "id": "cancel_request_unsupported_reason_version",
+      "condition": "malformed_input",
+      "operation": "cancel.request",
+      "nats": { "kind": "cancel.request", "status": 400, "data_shape": "object" },
+      "http": { "status": 400, "code": "invalid_argument", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "correct_request",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.request sees Error response.head.status 400 and data.code unsupported_reason_version on both transports",
+        "python": "No cancel API exists yet. A raw cancel.request raises ServerError(status=400) with data.code unsupported_reason_version on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.request returns ClientError::ServerReply with code 400 and data.code unsupported_reason_version on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.request returns {:error, {400, \"cancel.request\", data}} with data.code unsupported_reason_version on both transports"
+      },
+      "notes": "The engine writes reason version 1 only. Retry with version 1; an unsupported writer cannot create a cancellation record."
+    },
+    {
+      "id": "cancel_ack_not_acquired",
+      "condition": "lease_conflict",
+      "operation": "cancel.ack",
+      "nats": { "kind": "cancel.ack", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.ack sees Error response.head.status 409 and data.code not_acquired on both transports",
+        "python": "No cancel API exists yet. A raw cancel.ack raises ServerError(status=409) with data.code not_acquired on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.ack returns ClientError::ServerReply with code 409 and data.code not_acquired on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.ack returns {:error, {409, \"cancel.ack\", data}} with data.code not_acquired on both transports"
+      },
+      "notes": "The run was never acquired, so no lease holder exists and no worker can acknowledge. Reconcile externally if needed."
+    },
+    {
+      "id": "cancel_ack_lease_holder_mismatch",
+      "condition": "lease_conflict",
+      "operation": "cancel.ack",
+      "nats": { "kind": "cancel.ack", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.ack sees Error response.head.status 409 and data.code lease_holder_mismatch on both transports",
+        "python": "No cancel API exists yet. A raw cancel.ack raises ServerError(status=409) with data.code lease_holder_mismatch on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.ack returns ClientError::ServerReply with code 409 and data.code lease_holder_mismatch on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.ack returns {:error, {409, \"cancel.ack\", data}} with data.code lease_holder_mismatch on both transports"
+      },
+      "notes": "Only the pid and version recorded at cancellation may acknowledge. Read the cancellation record before retrying."
+    },
+    {
+      "id": "cancel_ack_conflict",
+      "condition": "lease_conflict",
+      "operation": "cancel.ack",
+      "nats": { "kind": "cancel.ack", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.ack sees Error response.head.status 409 and data.code ack_conflict on both transports",
+        "python": "No cancel API exists yet. A raw cancel.ack raises ServerError(status=409) with data.code ack_conflict on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.ack returns ClientError::ServerReply with code 409 and data.code ack_conflict on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.ack returns {:error, {409, \"cancel.ack\", data}} with data.code ack_conflict on both transports"
+      },
+      "notes": "The same lease holder already acknowledged with a different effect or cleanup body. The first acknowledgement is retained."
+    },
+    {
+      "id": "cancel_reconcile_conflict",
+      "condition": "lease_conflict",
+      "operation": "cancel.reconcile",
+      "nats": { "kind": "cancel.reconcile", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw cancel.reconcile sees Error response.head.status 409 and data.code reconcile_conflict on both transports",
+        "python": "No cancel API exists yet. A raw cancel.reconcile raises ServerError(status=409) with data.code reconcile_conflict on both transports",
+        "rust": "No cancel API exists yet. A raw cancel.reconcile returns ClientError::ServerReply with code 409 and data.code reconcile_conflict on both transports",
+        "elixir": "No cancel API exists yet. A raw cancel.reconcile returns {:error, {409, \"cancel.reconcile\", data}} with data.code reconcile_conflict on both transports"
+      },
+      "notes": "The cancellation was already reconciled with a different outcome or evidence. The first reconciliation is retained."
+    },
+    {
+      "id": "cancel_parent_canceled_promise_create",
+      "condition": "lease_conflict",
+      "operation": "promise.create",
+      "nats": { "kind": "promise.create", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw promise.create sees Error response.head.status 409 and data.code parent_canceled on both transports",
+        "python": "No cancel API exists yet. A raw promise.create raises ServerError(status=409) with data.code parent_canceled on both transports",
+        "rust": "No cancel API exists yet. A raw promise.create returns ClientError::ServerReply with code 409 and data.code parent_canceled on both transports",
+        "elixir": "No cancel API exists yet. A raw promise.create returns {:error, {409, \"promise.create\", data}} with data.code parent_canceled on both transports"
+      },
+      "notes": "A normal child create names a parent with a cancellation record. No promise, task, outbox message, or execute intent is written. Detached journal children are not fenced."
+    },
+    {
+      "id": "cancel_parent_canceled_task_create",
+      "condition": "lease_conflict",
+      "operation": "task.create",
+      "nats": { "kind": "task.create", "status": 409, "data_shape": "object" },
+      "http": { "status": 409, "code": "already_exists", "body_shape": "connect_error" },
+      "mutation_may_have_applied": false,
+      "safe_action": "reconcile",
+      "irreversible_effect_authorized": false,
+      "evidence": "source",
+      "sdk_errors": {
+        "typescript": "No cancel API exists yet. A raw task.create sees Error response.head.status 409 and data.code parent_canceled on both transports",
+        "python": "No cancel API exists yet. A raw task.create raises ServerError(status=409) with data.code parent_canceled on both transports",
+        "rust": "No cancel API exists yet. A raw task.create returns ClientError::ServerReply with code 409 and data.code parent_canceled on both transports",
+        "elixir": "No cancel API exists yet. A raw task.create returns {:error, {409, \"task.create\", data}} with data.code parent_canceled on both transports"
+      },
+      "notes": "The embedded promise.create names a canceled parent. No child, task, outbox message, or execute intent is written."
+    }
+  ]
+}

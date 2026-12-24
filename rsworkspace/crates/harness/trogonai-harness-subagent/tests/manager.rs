@@ -1,7 +1,7 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Exercises managed child sessions and their persisted authority.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_contracts::permission::PermissionAction;
@@ -18,19 +18,17 @@ use trogonai_harness_permissions::{PermissionRule, PermissionRuleSet, SessionGra
 use trogonai_harness_session::child_store::{ManagedChildKind, ManagedName, SUBAGENT_RELATIONSHIP_INDEX_FILE};
 use trogonai_harness_session::durable_state::DurableSessionState;
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted, PreferencesChanged};
-use trogonai_harness_session::latest_publish::HeldCommitWait;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::relationship_index::page_file_name;
 use trogonai_harness_session::root::SessionsRoot;
-use trogonai_harness_session::start::start_writable_session;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::SessionListScope;
 use trogonai_harness_session::summary_index::{MigrationCursor, RELATIONSHIP_MIGRATION_CANDIDATE_LIMIT};
 use trogonai_harness_session::turn::history_turn_work_id;
 use trogonai_harness_session::writable::SessionHost;
-use trogonai_harness_session::{DurableSessionPreferences, WorkspaceRoot};
+use trogonai_harness_session::{DurableSessionPreferences, NativeWritableSession, WorkspaceRoot};
 use trogonai_harness_types::config::{ConversationLanguage, EffortName, ReasoningEffort};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::hash::ContentHash;
@@ -201,16 +199,9 @@ impl Env {
             .put_dir(Profile::SESSIONS_DIR, FileMode::PRIVATE_DIR);
         let store = Self::store_over(&home);
         for name in names {
-            let started = block_on(start_writable_session(
-                &store,
+            let started = block_on(store.root().start_conversation_session(
                 DurableSessionState::new(session(name), workspace(), UnixMillis::new(1), preferences()),
                 &Options::default(),
-                HeldCommitWait {
-                    within: Duration::from_millis(2000),
-                    clock: Arc::clone(&harness.clock),
-                    timer: Arc::clone(&harness.timer),
-                    cancel: harness.cancel.clone(),
-                },
                 &harness.host(),
             ))
             .expect("a fresh session");
@@ -239,15 +230,17 @@ impl Env {
 
     /// Commits those turns to one session, the way a run of it would have.
     ///
-    /// Here the transcript is the event log, so the turns are appended as the frames a finished
-    /// turn leaves behind and the session is let go of again.
+    /// The turns are appended as the records a finished turn leaves behind, and the session is let
+    /// go of again.
     fn write_history(&self, harness: &Harness, id: &str, at: i64, history: Vec<HistoryTurn>) {
-        let mut writable = block_on(self.store.root().resume_for_write(
-            &session(id),
-            &Options::default(),
-            &harness.host(),
-        ))
-        .expect("a session taken up for writing");
+        let mut writable = NativeWritableSession::from_conversation(
+            block_on(self.store.root().resume_conversation_for_write(
+                &session(id),
+                &Options::default(),
+                &harness.host(),
+            ))
+            .expect("a session taken up for writing"),
+        );
         for turn in history {
             let work_id = history_turn_work_id(&turn).cloned();
             block_on(writable.append_event(
@@ -260,8 +253,6 @@ impl Env {
                     turn,
                 }),
                 UnixMillis::new(at),
-                FailedTailDisposition::RetryExpectedTail,
-                &Options::default(),
                 &harness.host(),
             ))
             .expect("a turn that landed");
@@ -2108,6 +2099,7 @@ fn durable_approval_registry_commits_root_grant_before_resolving_child_request()
         subject: ApprovalSubject::Tool {
             work_id: OperationId::new("op-create").expect("an operation id"),
             command: None,
+            repository_git_programs: None,
             file: None,
             grants: grants.clone(),
         },
@@ -2234,6 +2226,7 @@ fn durable_approval_registry_commits_root_grant_before_resolving_child_request()
         subject: ApprovalSubject::Tool {
             work_id: OperationId::new("op-create").expect("an operation id"),
             command: None,
+            repository_git_programs: None,
             file: None,
             grants: AdmissionGrants::new(Vec::new()).expect("no grants at all"),
         },
@@ -2960,11 +2953,11 @@ fn unrelated_corrupt_control_metadata_does_not_poison_a_healthy_root_snapshot() 
         "a chat whose control record is wrong is still a chat"
     );
     drop(
-        block_on(
-            env.store
-                .root()
-                .resume_for_write(&session("corrupt-chat"), &Options::default(), &harness.host()),
-        )
+        block_on(env.store.root().resume_conversation_for_write(
+            &session("corrupt-chat"),
+            &Options::default(),
+            &harness.host(),
+        ))
         .expect("a chat that still opens"),
     );
 }
@@ -3005,11 +2998,11 @@ fn unrelated_canonical_cycle_is_isolated_from_a_healthy_root_snapshot() {
     assert!(candidates.contains(&session("cycle-b")));
     for id in ["cycle-a", "cycle-b"] {
         drop(
-            block_on(
-                env.store
-                    .root()
-                    .resume_for_write(&session(id), &Options::default(), &harness.host()),
-            )
+            block_on(env.store.root().resume_conversation_for_write(
+                &session(id),
+                &Options::default(),
+                &harness.host(),
+            ))
             .expect("a chat that still opens"),
         );
     }
@@ -3072,11 +3065,11 @@ fn unrelated_over_depth_component_is_isolated_from_a_healthy_root_snapshot() {
     assert!(candidates.contains(&session("deep-0000")));
     assert!(candidates.contains(&session("deep-0007")));
     drop(
-        block_on(
-            env.store
-                .root()
-                .resume_for_write(&session("deep-0007"), &Options::default(), &harness.host()),
-        )
+        block_on(env.store.root().resume_conversation_for_write(
+            &session("deep-0007"),
+            &Options::default(),
+            &harness.host(),
+        ))
         .expect("a chat that still opens"),
     );
 }
@@ -3661,12 +3654,14 @@ fn committed_attach_replay_ignores_later_bootstrap_preference_changes() {
     let original =
         receipt(block_on(manager.execute(&harness.host(), &command, &attaching)).expect("a child that moved"));
 
-    let mut writable = block_on(env.store.root().resume_for_write(
-        &session("child-id"),
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a session taken up for writing");
+    let mut writable = NativeWritableSession::from_conversation(
+        block_on(env.store.root().resume_conversation_for_write(
+            &session("child-id"),
+            &Options::default(),
+            &harness.host(),
+        ))
+        .expect("a session taken up for writing"),
+    );
     block_on(writable.append_event(
         Event::PreferencesChanged(PreferencesChanged {
             provider: None,
@@ -3678,8 +3673,6 @@ fn committed_attach_replay_ignores_later_bootstrap_preference_changes() {
             fast_mode: None,
         }),
         UnixMillis::new(2),
-        FailedTailDisposition::RetryExpectedTail,
-        &Options::default(),
         &harness.host(),
     ))
     .expect("a preference that landed");
@@ -3909,18 +3902,18 @@ fn control_queue_admission_remains_available_while_another_owner_holds_the_sessi
     block_on(manager.execute(&harness.host(), &create("child", None), &creating)).expect("a child that was started");
 
     let owner = env.reopened();
-    let held = block_on(
-        owner
-            .root()
-            .resume_for_write(&session("child-id"), &Options::default(), &harness.host()),
-    )
+    let held = block_on(owner.root().resume_conversation_for_write(
+        &session("child-id"),
+        &Options::default(),
+        &harness.host(),
+    ))
     .expect("a session taken up for writing");
     assert!(
-        block_on(
-            env.store
-                .root()
-                .resume_for_write(&session("child-id"), &Options::default(), &harness.host(),)
-        )
+        block_on(env.store.root().resume_conversation_for_write(
+            &session("child-id"),
+            &Options::default(),
+            &harness.host(),
+        ))
         .is_err(),
         "the transcript lock is somebody else's while that owner holds it"
     );

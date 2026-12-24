@@ -1,23 +1,30 @@
+// Deep futures overflow 2 MiB tokio worker stacks in debug builds (#2541): box them.
+#![cfg_attr(not(test), deny(clippy::large_futures))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
-use axum::response::IntoResponse;
-use board_client::board::v1::BoardServiceExt;
+// The Store futures are boxed (#2541); proving the boxed handler futures `Send`
+// nests deeper than the default limit.
+#![recursion_limit = "256"]
+use board_client::trogonai::board::v1alpha1::{BOARD_SERVICE_SERVICE_NAME, BoardServiceExt};
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 pub mod auth;
+pub mod gateway_ingress;
 mod inspector_sync;
-mod preview;
+mod live_run_probe;
+pub mod nats_connection;
 pub mod reactors;
 pub mod rpc;
 pub mod telemetry;
 pub mod transport;
+pub mod trusted_proxy;
 mod vercel_reads;
 mod vercel_wake_http;
 mod wire_error;
 pub use vercel_reads::{
-    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelUserBinding,
-    VercelWakeDelivery, VercelWakeTarget, VercelWatcherWakes,
+    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelSlackSources,
+    VercelUserBinding, VercelWakeDelivery, VercelWakeTarget, VercelWatcherWakes,
 };
 pub use vercel_wake_http::{VercelHttpWakeDelivery, VercelWakeCredential};
 
@@ -27,41 +34,72 @@ pub struct Gateway {
     pub auth: Arc<dyn auth::Authority>,
 }
 
+enum Credential<'a> {
+    External(Box<trogon_dashboard_auth::proxy::ProxyIdentity>),
+    Bearer(&'a str),
+}
+
 impl Gateway {
-    pub async fn tick_slack_replies(&self, board: &str) -> anyhow::Result<()> {
-        self.store
-            .tick_slack_replies(board, async |owner| self.auth.recall(&self.store, board, owner).await)
-            .await
+    async fn for_board(&self, board: &str) -> Result<Cow<'_, Self>, ConnectError> {
+        Ok(
+            match self.store.scoped_to_board(board).await.map_err(rpc::service_error)? {
+                Cow::Borrowed(_) => Cow::Borrowed(self),
+                Cow::Owned(store) => Cow::Owned(Self {
+                    store,
+                    auth: self.auth.clone(),
+                }),
+            },
+        )
     }
 
     pub async fn caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
         crate::telemetry::authenticate(self.resolve_caller(ctx, board_id)).await
     }
 
-    async fn resolve_caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
-        let bearer = ctx
-            .headers()
+    async fn credential<'a>(&self, headers: &'a http::HeaderMap) -> Result<Credential<'a>, ConnectError> {
+        let required = || ConnectError::new(ErrorCode::Unauthenticated, "bearer credential required");
+        if let Some(proxy) = self.auth.trusted_proxy() {
+            let identity = proxy.authenticate(headers).await.map_err(|_| required())?;
+            if !identity.matches_session(headers, trusted_proxy::SESSION_TAG_HEADER) {
+                return Err(ConnectError::new(
+                    ErrorCode::Aborted,
+                    "browser session changed in another tab; reload the page",
+                ));
+            }
+            return Ok(Credential::External(Box::new(identity)));
+        }
+        headers
             .get(http::header::AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.split_once(' '))
+            .and_then(|header| header.to_str().ok())
+            .and_then(|header| header.split_once(' '))
             .filter(|(scheme, value)| scheme.eq_ignore_ascii_case("bearer") && !value.is_empty())
-            .map(|(_, value)| value)
-            .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "bearer credential required"))?;
+            .map(|(_, value)| Credential::Bearer(value))
+            .ok_or_else(required)
+    }
+
+    async fn resolve_caller(&self, ctx: &RequestContext, board_id: &str) -> Result<Caller, ConnectError> {
+        let credential = self.credential(ctx.headers()).await?;
         if !board_id.is_empty() {
             board_runtime::board_id(board_id).map_err(rpc::service_error)?;
         }
+        let store = self.store.for_board(board_id).await.map_err(rpc::service_error)?;
         let profile = ctx
             .headers()
             .get("board-profile")
             .map(|h| h.to_str())
             .transpose()
             .map_err(|_| ConnectError::new(ErrorCode::InvalidArgument, "invalid profile selector"))?;
+        let bearer = match credential {
+            Credential::External(identity) => {
+                return self.auth.external_caller(store, board_id, &identity, profile).await;
+            }
+            Credential::Bearer(bearer) => bearer,
+        };
         if bearer.starts_with(board_runtime::handles::PREFIX) {
             let invalid = || ConnectError::new(ErrorCode::Unauthenticated, "invalid or expired handle");
-            let owner = self
-                .store
+            let owner = store
                 .handles
-                .resolve(bearer, board_id)
+                .resolve(self.store.parent(), bearer, board_id)
                 .await
                 .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "handle store unavailable"))?
                 .ok_or_else(invalid)?;
@@ -73,12 +111,12 @@ impl Gateway {
             }
             return self
                 .auth
-                .recall(&self.store, board_id, &owner)
+                .recall(store, board_id, &owner)
                 .await
                 .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "membership service unavailable"))?
                 .ok_or_else(invalid);
         }
-        self.auth.caller(&self.store, board_id, bearer, profile).await
+        self.auth.caller(store, board_id, bearer, profile).await
     }
 
     pub async fn narrow_handle_credential(
@@ -89,6 +127,13 @@ impl Gateway {
         permissions: board_domain::board::Permissions,
         ttl_seconds: u32,
     ) -> Result<(String, u64), ConnectError> {
+        // ADR 0018: a browser session never becomes a bearer that page script could read and carry elsewhere.
+        if self.auth.trusted_proxy().is_some() {
+            return Err(ConnectError::new(
+                ErrorCode::PermissionDenied,
+                "handles require a bearer credential",
+            ));
+        }
         let caller = self.caller(ctx, board).await?;
         if !auth::valid_profile(profile) || ttl_seconds > MAX_TTL_SECONDS {
             return Err(ConnectError::new(
@@ -137,7 +182,7 @@ impl Gateway {
         let token = self
             .store
             .handles
-            .issue(board, owner)
+            .issue(self.store.parent(), board, owner)
             .await
             .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "handle store unavailable"))?;
         Ok((token, expires_at))
@@ -150,151 +195,24 @@ impl Gateway {
         let rpc = gateway.clone().register(connectrpc::Router::new());
         axum::Router::new()
             .merge(crate::vercel_reads::native_attachment_routes())
-            .merge(crate::preview::routes())
             .route(
-                "/board",
-                axum::routing::get(async || axum::response::Html(include_str!("../web/index.html"))),
-            )
-            .route(
-                "/board/inspect",
-                axum::routing::get(async || axum::response::Html(include_str!("../web/inspector.html"))),
-            )
-            .route(
-                "/v1/boards/{board}/threads/{thread}/external",
+                "/v1alpha1/boards/{board}/threads/{thread}/external",
                 axum::routing::get(crate::inspector_sync::read),
             )
             .route(
-                "/board/inspect.css",
-                axum::routing::get(async || ([("content-type", "text/css")], include_str!("../web/inspector.css"))),
+                "/v1alpha1/boards/{board}/threads/{thread}/live-run",
+                axum::routing::get(crate::live_run_probe::read),
             )
             .route(
-                "/board/inspect.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/inspector.js"),
-                    )
-                }),
-            )
-            .route(
-                "/board/inspect-emojis.js",
-                axum::routing::get(async || {
-                    match serde_json::to_string(&board_domain::emoji::catalog().collect::<Vec<_>>()) {
-                        Ok(catalog) => (
-                            [("content-type", "text/javascript")],
-                            format!("export const reactionCatalog = {catalog};"),
-                        )
-                            .into_response(),
-                        Err(_) => wire_error::failure(ConnectError::new(
-                            ErrorCode::Internal,
-                            "could not render reaction catalog",
-                        )),
-                    }
-                }),
-            )
-            .route(
-                "/board.css",
-                axum::routing::get(async || ([("content-type", "text/css")], include_str!("../web/board.css"))),
-            )
-            .route(
-                "/board.js",
-                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
-            )
-            .route(
-                "/issue-metadata.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/issue-metadata.js"),
-                    )
-                }),
-            )
-            .route(
-                "/hierarchy.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/hierarchy.js"),
-                    )
-                }),
-            )
-            .route(
-                "/swimlanes.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/swimlanes.js"),
-                    )
-                }),
-            )
-            .route(
-                "/tenant-fields.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/tenant-fields.js"),
-                    )
-                }),
-            )
-            .route(
-                "/suggestions.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/suggestions.js"),
-                    )
-                }),
-            )
-            .route(
-                "/clone.js",
-                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/clone.js"))),
-            )
-            .route(
-                "/transfer.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/transfer.js"),
-                    )
-                }),
-            )
-            .route(
-                "/dashboard.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/dashboard.js"),
-                    )
-                }),
-            )
-            .route(
-                "/forms.js",
-                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/forms.js"))),
-            )
-            .route(
-                "/markdown.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/markdown.js"),
-                    )
-                }),
-            )
-            .route(
-                "/artifacts.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/artifacts.js"),
-                    )
-                }),
-            )
-            .route(
-                "/v1/boards/{board}/issues/{issue}/attachments/{number}/download",
+                "/v1alpha1/boards/{board}/issues/{issue}/attachments/{number}/download",
                 axum::routing::get(transport::download_attachment),
             )
-            .route("/v1/{*rest}", axum::routing::any(transport::rest))
+            .route("/v1alpha1/{*rest}", axum::routing::any(transport::rest))
             .with_state(gateway)
-            .fallback_service(rpc.into_axum_service())
+            // Keep unknown paths out of Connect's protocol and content-type negotiation.
+            .route_service(
+                &format!("/{BOARD_SERVICE_SERVICE_NAME}/{{method}}"),
+                rpc.into_axum_service(),
+            )
     }
 }

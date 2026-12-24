@@ -65,6 +65,8 @@ spec:
               value: /bootstrap/bootstrap.yaml
             - name: SPICEDB_DATASTORE_BOOTSTRAP_OVERWRITE
               value: "true"
+            - name: SPICEDB_TELEMETRY_ENDPOINT
+              value: ""
           ports:
             - name: grpc
               containerPort: 50051

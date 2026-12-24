@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The boundary where a gateway's error body becomes text the runtime can show.
 //!
 //! No allocator plumbing and no I/O, so this compiles for
@@ -23,6 +24,7 @@ mod chat_completions_reducer;
 mod chat_completions_stream;
 mod chat_stream_types;
 pub mod completion;
+mod constants;
 pub mod credential_lease;
 pub mod credits;
 mod diagnostic;
@@ -30,6 +32,7 @@ mod direct_responses_stream;
 pub mod endpoint;
 mod failure;
 pub mod history;
+mod host_provider_backend;
 mod marker;
 pub mod model_catalog;
 pub mod model_list;
@@ -40,6 +43,7 @@ mod openai_responses;
 mod openai_responses_error;
 mod pacing;
 pub mod premium_latency;
+mod primary_responses;
 pub mod provider;
 mod provider_set;
 mod provider_version_lookup;
@@ -60,6 +64,7 @@ mod sse;
 mod stall;
 pub mod stream;
 mod stream_decode;
+mod stream_failure;
 pub mod stream_trace;
 mod title_model;
 mod tool_call_ids;
@@ -67,15 +72,14 @@ mod tool_result;
 pub mod trace;
 pub mod turn_images;
 mod unknown_outcome;
-pub mod vercel_model_policy;
 mod wire;
 pub mod xai_grok;
 pub mod xai_grok_models;
 
-pub use agent_request::{AgentRequestError, IDENTIFIED_MODEL, agent_request_body, agent_tools_json};
+pub use agent_request::{AgentRequestError, agent_request_body, agent_tools_json};
 pub use anthropic_messages_protocol::{
-    AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, InvalidAnthropicVersion,
-    InvalidAnthropicVersionError, ThinkingBinding, ThinkingMode,
+    AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, CacheTtl, InvalidAnthropicVersion,
+    InvalidAnthropicVersionError, RefusalFallback, ThinkingBinding, ThinkingMode,
 };
 pub use anthropic_messages_reducer::{AnthropicReducer, AnthropicReducerError};
 pub use bounded::{BoundedFailure, BoundedFailureError, CANCELLATION_POLL, cancellation, run_bounded};
@@ -99,6 +103,7 @@ pub use chat_completions_protocol::{
 };
 pub use chat_completions_stream::ConfiguredStreamProvider;
 pub use completion::{MalformedCompletion, MalformedCompletionError, parse_completion};
+pub use constants::{PRIMARY_MAX_OUTPUT_TOKENS, PRIMARY_MAX_TEXT_BYTES};
 pub use credential_lease::active_credential_lease;
 pub use credits::{Credits, CreditsReport, CreditsRequest, CreditsSnapshot, CreditsSource, NoCredits};
 pub use diagnostic::{error_message, recovery_diagnostic, schema_diagnostic};
@@ -113,6 +118,7 @@ pub use history::{
     BrokenHistory, BrokenHistoryError, PENDING_TOOL_REVIEW_RESULT, UnreviewableTurn, UnreviewableTurnError,
     pending_tool_review_history, validate_tool_message_history,
 };
+pub use host_provider_backend::{HostProviderBackend, ManagedProviderRegistration};
 pub use marker::marked_line;
 pub use model_catalog::{
     AccessLevel, AccessMetadata, CatalogEntry, CatalogFailure, CatalogFailureError, CatalogLoader, CatalogOutcome,
@@ -130,6 +136,7 @@ pub use openai_codex_models::{
     TITLE_MODEL as CODEX_TITLE_MODEL,
 };
 pub use openai_responses_error::OpenaiResponsesProtocolError;
+pub use primary_responses::{primary_relay_sse, primary_relay_text_stream, primary_text_stream};
 pub use provider::{
     Attempts, CredentialSeam, DEFAULT_MODEL, GatewayAuthorization, GatewayKeyCheck, GatewayProvider,
     PreparedCompletion, TITLE_MODEL,
@@ -148,7 +155,7 @@ pub use provider_versions::{
 pub use replay_projection::{discard_completion_prose, project_empty_history_replay, project_replay_for_route};
 pub use request_body::{
     MalformedRequest, MalformedRequestError, NotAnObjectBody, NotAnObjectBodyError, provider_tool_request_body,
-    request_body, tool_declarations_json, with_request_user_agent,
+    request_body, with_request_user_agent,
 };
 pub use request_shape::{MAX_PROMPT_SHAPE_ENTRIES, request_shape_summary};
 pub use retry::{
@@ -174,7 +181,6 @@ pub use trace::{
 pub use trogonai_harness_types::HttpStatus;
 pub use turn_images::{AdmittedTurnImages, LoadedTurnImages, load_turn_images, resolve_turn_images};
 pub use unknown_outcome::UnknownOutcome;
-pub use vercel_model_policy::resolve_gateway_provider_options;
 pub use xai_grok::{
     AGENT_STREAM_PROVIDER_NAME as GROK_AGENT_STREAM_PROVIDER_NAME, GrokStreamProvider,
     stream_prepared as stream_grok_prepared,

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a call is judged against when its path is not there.
 
 use std::path::PathBuf;
@@ -20,6 +22,7 @@ fn spec(name: &str, permission_target: PermissionTarget) -> ToolSpec {
         input_schema: serde_json::json!({}),
         risk: ToolRisk::ReadOnly,
         permission_target,
+        permission_category: None,
     }
 }
 

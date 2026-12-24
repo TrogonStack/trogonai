@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! The built-in tools whose text is shared are defined by exactly that text: a
 //! provider is sent the description and schema bytes `trogonai_harness_tool_text`
 //! holds.

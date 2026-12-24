@@ -1,0 +1,28 @@
+{
+ "repo": "python-poetry/tomlkit",
+ "pr": 726,
+ "issue": 725,
+ "base": "ce90030aad6f76495469a308547111dd3e5c770e",
+ "merge": "cb9cb4c4a434463891592479e1c01cabe5d68e06",
+ "srcdir": "",
+ "pytest": [
+  "tests/test_utils.py"
+ ],
+ "fail_to_pass": [
+  "tests.test_utils::test_dumps_str_enum_writes_value",
+  "tests.test_utils::test_dumps_str_subclass_with_custom_str_round_trips",
+  "tests.test_utils::test_escape_string_str_subclass_stays_plain_str"
+ ],
+ "pass_to_pass": [
+  "tests.test_utils::test_escape_string_returns_plain_str",
+  "tests.test_utils::test_escape_string_str_subclass_with_sequences_stays_plain_str",
+  "tests.test_utils::test_parse_rfc3339_date[1979-05-27-expected0]",
+  "tests.test_utils::test_parse_rfc3339_datetime[1979-05-27T00:32:00.999999-07:00-expected3]",
+  "tests.test_utils::test_parse_rfc3339_datetime[1979-05-27T07:32:00+05:30-expected4]",
+  "tests.test_utils::test_parse_rfc3339_datetime[1979-05-27T07:32:00-07:00-expected2]",
+  "tests.test_utils::test_parse_rfc3339_datetime[1979-05-27T07:32:00-expected0]",
+  "tests.test_utils::test_parse_rfc3339_datetime[1979-05-27T07:32:00Z-expected1]",
+  "tests.test_utils::test_parse_rfc3339_time[12:34:56-expected0]",
+  "tests.test_utils::test_parse_rfc3339_time[12:34:56.123456-expected1]"
+ ]
+}

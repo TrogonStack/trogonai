@@ -40,11 +40,13 @@ REPLAY_SETTINGS=/path/to/settings.json REPLAY_OUT=/path/outside/the/repo \
 ```
 
 - `REPLAY_SETTINGS` is a trogonai-agent `settings.json` that selects the provider.
-- `REPLAY_PASS_ENV` names the variables holding the provider's key (default `AGENTGATEWAY_KEY`). Each agent gets them and nothing else from the environment.
+- `REPLAY_PASS_ENV` names the variables holding the provider's key (default `AGENTGATEWAY_KEY`). Each agent gets them and nothing else from the environment, and the build steps run with them removed, so a failing build cannot print the key.
 - `REPLAY_MODEL` (default `qwen3.6-35b-a3b`), `REPLAY_ATTEMPTS` (default 3) and `REPLAY_TAG` label the run. Extra arguments go to `run.py`, for example `--case peer-exchange`.
 
 The task builds trogonai-agent with its components, `trogon-peer-mcp` and the
-peer backend, runs the cases, and prints the scorecard. Every run keeps its ACP
+peer backend, runs the cases through
+[`harness:sealed`](../README.md#running-without-your-github-or-ssh-credentials),
+and prints the scorecard. Every run keeps its ACP
 frames, event log and workspace under `REPLAY_OUT/<case>-<attempt>/`, and
 `REPLAY_OUT/results.jsonl` holds one line per run.
 
@@ -62,7 +64,7 @@ A baseline row would measure a different situation, so the suite has none.
 
 ## Results
 
-qwen3.6-35b-a3b on the Sparks, three attempts per case, 2026-12-03:
+qwen3.6-35b-a3b on a self-hosted inference box, three attempts per case, 2026-12-03:
 
 | Case | Runs | Results used | Lost | Duplicated | Polling calls | Wasted wakes | Malformed / failed calls | Median wall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

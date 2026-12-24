@@ -1,11 +1,16 @@
 //! Named command cancellation through the composed secure stack: a real SpiceDB, a real broker, the actual Docker
 //! worker, and the Rust client SDK, with an independent readonly observer witnessing the native process families.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
+#[path = "composed_named_support/diagnostic_support.rs"]
+mod diagnostic_support;
 #[path = "composed_named_support/native_support.rs"]
 mod native_support;
 #[path = "composed_named_support/process_support.rs"]
 mod process_support;
+use diagnostic_support::*;
 use native_support::*;
 use process_support::*;
 
@@ -53,7 +58,6 @@ use trusted_observer_support::{Identity, Native, Operation, Request, Response, T
 mod trusted_observer_support;
 
 const WAIT: Duration = Duration::from_secs(15);
-const DIAGNOSTIC_BYTES: usize = 8192;
 const CAPTURE_BYTES: usize = 128 * 1024;
 const SPICEDB_IMAGE: &str = "sha256:22e6100cb8fad42d5a052f83c915624e21260ccee71b785a6ab79b6872d7e9d7";
 const WORKLOAD_IMAGE: &str = "docker.io/library/node:22-bookworm-slim";
@@ -64,8 +68,8 @@ const WORKLOAD_ROLE: &str = "workload";
 const FAMILY_ENV: &str = "SANDBOX_ACCEPTANCE_FAMILY";
 
 /// The child of a named family: it records its own kernel identity and then idles, ignoring SIGTERM.
-const CHILD_SCRIPT: &str = r#"const fs=require('node:fs');process.on('SIGTERM',()=>{});const f=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker:process.argv[2]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);"#;
-const PARENT_HEAD: &str = r#"const fs=require('node:fs');process.on('SIGTERM',()=>{});require('node:child_process').spawn(process.execPath,['-e',"#;
+const CHILD_SCRIPT: &str = r#"import fs from 'node:fs';process.on('SIGTERM',()=>{});const f=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker:process.argv[2]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);"#;
+const PARENT_HEAD: &str = r#"import fs from 'node:fs';import { spawn } from 'node:child_process';process.on('SIGTERM',()=>{});spawn(process.execPath,['--input-type=module','-e',"#;
 const PARENT_TAIL: &str = r#",process.argv[2],process.argv[4]],{stdio:'ignore'});const f=fs.readFileSync('/proc/self/stat','utf8');fs.appendFileSync(process.argv[3],process.argv[4]+'\n');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker:process.argv[4]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);process.stdout.write(process.argv[4]);setInterval(()=>{},1000);"#;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,79 +78,6 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn hex_sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn redact(line: &[u8], secrets: &[String]) -> String {
-    let mut text = String::from_utf8_lossy(line).into_owned();
-    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-        text = text.replace(secret, "[redacted]");
-    }
-    let mut diagnostic = text
-        .split_whitespace()
-        .map(|word| {
-            if word.len() >= 32 && word.bytes().filter(|byte| byte.is_ascii_alphanumeric()).count() >= 24 {
-                "[redacted long diagnostic token]"
-            } else {
-                word
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if diagnostic.len() > DIAGNOSTIC_BYTES {
-        let mut start = diagnostic.len() - DIAGNOSTIC_BYTES;
-        while !diagnostic.is_char_boundary(start) {
-            start += 1;
-        }
-        diagnostic.drain(..start);
-    }
-    diagnostic
-}
-
-fn append_tail(tail: &Arc<Mutex<String>>, line: String) {
-    let mut tail = locked(tail);
-    tail.push_str(&line);
-    tail.push('\n');
-    while tail.len() > DIAGNOSTIC_BYTES {
-        let end = tail.find('\n').map_or(tail.len(), |index| index + 1);
-        tail.drain(..end);
-    }
-}
-
-async fn drain_tail<R: AsyncRead + Unpin>(mut reader: R, tail: Arc<Mutex<String>>, secrets: Vec<String>) {
-    let mut buffer = [0; 2048];
-    let mut line = Vec::new();
-    let mut discarded = false;
-    while let Ok(count) = reader.read(&mut buffer).await {
-        if count == 0 {
-            break;
-        }
-        for byte in &buffer[..count] {
-            if *byte == b'\n' {
-                append_tail(
-                    &tail,
-                    if discarded {
-                        "[oversized diagnostic line omitted]".into()
-                    } else {
-                        redact(&line, &secrets)
-                    },
-                );
-                line.clear();
-                discarded = false;
-            } else if !discarded {
-                if line.len() == DIAGNOSTIC_BYTES {
-                    line.clear();
-                    discarded = true;
-                } else {
-                    line.push(*byte);
-                }
-            }
-        }
-    }
-    if discarded {
-        append_tail(&tail, "[oversized diagnostic line omitted]".into());
-    } else if !line.is_empty() {
-        append_tail(&tail, redact(&line, &secrets));
-    }
 }
 
 #[tokio::test]
@@ -329,13 +260,6 @@ struct Scope<'a> {
     container: &'a str,
 }
 
-fn process_script() -> anyhow::Result<String> {
-    Ok(format!(
-        "{PARENT_HEAD}{}{PARENT_TAIL}",
-        serde_json::to_string(CHILD_SCRIPT)?
-    ))
-}
-
 fn paths_for(root: &str, name: &str) -> [String; 3] {
     [
         format!("{root}/{name}.root.json"),
@@ -347,7 +271,12 @@ fn paths_for(root: &str, name: &str) -> [String; 3] {
 /// A detached named launch of the two-process family script; `strong` asks for an assigned, cancelable launch.
 fn named_launch(lease: &LeaseId, name: &str, paths: &[String; 3], strong: bool) -> anyhow::Result<RunCommandRequest> {
     let options = CommandOptions::default();
-    let mut command = vec!["node".to_owned(), "-e".to_owned(), process_script()?];
+    let mut command = vec![
+        "node".to_owned(),
+        "--input-type=module".to_owned(),
+        "-e".to_owned(),
+        process_script()?,
+    ];
     command.extend(paths.iter().cloned());
     command.push(name.to_owned());
     Ok(RunCommandRequest {
@@ -498,17 +427,8 @@ async fn settled_cancel(
     .context("named launch cancellation did not settle")?
 }
 
-async fn remove_container(docker: &Docker, id: &str) {
-    let _ = docker
-        .remove_container(
-            id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-        )
-        .await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires SANDBOX_DOCKER_COMPOSED_NAMED=1, SANDBOX_DOCKER_COMMAND_SUPERVISOR, actual Docker, cached node:22, SpiceDB and egress proxy images, grpcurl, nats-server and a built trogon-sandbox-broker; run with --ignored"]
+#[ignore = "requires SANDBOX_DOCKER_COMPOSED_NAMED=1, SANDBOX_DOCKER_COMMAND_SUPERVISOR, actual Docker, cached node:22, SpiceDB and egress proxy images, grpcurl and a built trogon-sandbox-broker; run with --ignored"]
 async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -> anyhow::Result<()> {
     ensure!(
         ReadEnv::var(&SystemEnv, "SANDBOX_DOCKER_COMPOSED_NAMED").as_deref() == Ok("1"),
@@ -525,7 +445,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
     let directory = tempfile::tempdir()?;
     let docker = Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(20));
     let owner = format!("secure-docker-{}", fresh_id());
-    let mut children = Vec::new();
+    let (mut children, mut nats_server) = (Vec::new(), None);
     let mut spice_id = None;
     let mut native = None;
     let mut native_observer: Option<(Arc<SdkNativeObserver>, trusted_observer_support::Rpc)> = None;
@@ -602,11 +522,14 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         redaction_secrets = secrets.clone();
 
         report["phase"] = "real_spicedb".into();
-        let created = successful(
+        let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
+        let created = container_fixture(
             Command::new("docker").env("SPICEDB_GRPC_PRESHARED_KEY", &token).args([
                 "run",
                 "--detach",
                 "--rm",
+                "--label",
+                &lifeline_label,
                 "--pull",
                 "never",
                 "--publish",
@@ -620,7 +543,6 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
                 "--grpc-addr",
                 "0.0.0.0:50051",
             ]),
-            None,
         )
         .await?;
         let cid = std::str::from_utf8(&created)?.trim().to_owned();
@@ -633,7 +555,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
                 && spice.state.as_ref().and_then(|state| state.running) == Some(true),
             "SpiceDB positive control must belong to the identical native Docker daemon"
         );
-        let port = successful(Command::new("docker").args(["port", &cid, "50051/tcp"]), None).await?;
+        let port = container_fixture(Command::new("docker").args(["port", &cid, "50051/tcp"])).await?;
         let address = std::str::from_utf8(&port)?.trim().to_owned();
         ensure!(address.starts_with("127.0.0.1:"), "real SpiceDB must bind only loopback");
         let schema_path =
@@ -685,7 +607,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
             "actual SpiceDB must permit the exact tenant and principal"
         );
 
-        let (client, nats_url) = nats(&mut children, directory.path()).await?;
+        let (client, nats_url) = nats(&mut nats_server).await?;
         let js = async_nats::jetstream::new(client.clone());
         let keys = js
             .create_or_update_key_value(async_nats::jetstream::kv::Config {
@@ -742,7 +664,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         let mut heartbeats = client
             .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
             .await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let state_dir = directory.path().join("worker-state");
         std::fs::create_dir(&state_dir)?;
         std::fs::set_permissions(&state_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
@@ -750,6 +672,10 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         inherit_runtime(&mut command);
         command
             .env("SANDBOX_NATS_URL", &nats_url)
+            .env(
+                trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV,
+                trogon_nats::test_support::process_lifeline().await,
+            )
             .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
             .env("SANDBOX_DOCKER_STATE_DIR", &state_dir)
             .env("SANDBOX_DOCKER_COMMAND_SUPERVISOR", &supervisor)

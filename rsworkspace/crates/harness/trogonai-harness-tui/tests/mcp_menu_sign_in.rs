@@ -1,5 +1,7 @@
 //! Selected MCP sign-in links retain their exact target within the footer budget.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_mcp::contract::{ConfigSource, McpTransport};
 use trogonai_harness_mcp::health::{AuthenticationState, ConnectionState};
 use trogonai_harness_render::facade::RenderTheme;

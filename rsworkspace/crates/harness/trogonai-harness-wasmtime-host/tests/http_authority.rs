@@ -1,5 +1,7 @@
 //! Runtime upgrades must preserve the host's outbound HTTP authority boundary.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::pin::Pin;
 
 use bytes::Bytes;

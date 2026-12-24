@@ -41,6 +41,7 @@ mod deny_reason_lookup;
 mod destination_matching;
 mod detached_exit;
 mod dispatch_auth_error;
+mod dispatch_auth_refusal;
 mod dispatch_decode_error;
 mod dispatch_envelope;
 mod dispatch_fence;
@@ -73,6 +74,7 @@ mod exec_cwd;
 mod extract_error;
 mod extract_kind;
 mod extract_masking;
+mod failed_launch_records;
 mod file_not_found_error;
 mod file_op_class;
 mod file_op_reply;
@@ -89,6 +91,7 @@ mod glob_units;
 mod group_one_undefined_error;
 mod guest_capture_error;
 mod guest_exec;
+mod guest_unsupported_error;
 mod handoff_error;
 mod heartbeat;
 mod held_lease;
@@ -103,6 +106,7 @@ mod jwt_mask;
 mod jwt_mask_error;
 mod jwt_structure;
 mod kv_key;
+mod launch_failure;
 mod lease_epoch_assignment;
 mod lease_error_subject;
 mod ledger_authority_host;
@@ -134,6 +138,7 @@ mod output_join;
 mod phase_timer;
 mod platform_matching;
 mod privileged_unsupported_error;
+mod profile_satisfies;
 mod provider;
 mod provider_error;
 mod provider_phases;
@@ -148,10 +153,13 @@ mod redaction_set;
 mod redispatch_guard;
 mod registry_entry;
 mod registry_handoff;
+mod reject_unsupported_guest;
 mod reject_unsupported_privileged;
+mod reject_unsupported_resources;
 mod request_rule_matching;
 mod request_site;
 mod request_summary;
+mod resource_unsupported_error;
 mod response_header_matching;
 mod restore_verdict;
 mod run_phase;
@@ -163,6 +171,7 @@ mod sentinel_registry_captures;
 mod sentinel_registry_jwt;
 mod serve_targeted;
 mod signed_subject;
+mod sized_resource;
 mod snapshot_error;
 mod snapshot_repository;
 mod standard_deny_reason;
@@ -228,9 +237,10 @@ pub use constants::{
     ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
 };
 pub use constants::{
-    COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
-    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
-    WORKER_CLEANUP_REPLY_TIMEOUT,
+    CELESTO_CLEANUP_REPLY_TIMEOUT, COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE,
+    DEFAULT_PARTITION_AFTER, DISPATCH_AUTH_REFUSAL, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY,
+    INVALID_CLEANUP_SCOPE, LEASE_DELETE_REPLY_TIMEOUT, MAX_CUSTODY_ATTEMPTS, MAX_LEASES_PER_REQUEST,
+    MAX_LOST_PER_REQUEST, MIN_LEASE_AGE, VIRTAX_CLEANUP_REPLY_TIMEOUT, WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -246,6 +256,7 @@ pub use destination_matching::{
 };
 pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
+pub use dispatch_auth_refusal::DispatchAuthRefusal;
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
 pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
@@ -276,6 +287,7 @@ pub use exec_cwd::{join_relative_cwd, resolve_exec_cwd};
 pub use extract_error::ExtractError;
 pub use extract_kind::ExtractKind;
 pub use extract_masking::{mask_extract, plan_extract};
+pub use failed_launch_records::{FailedLaunchRecords, failed_launch_retry, settle_failed_launch};
 pub use file_not_found_error::FileNotFoundError;
 pub use file_op_class::FileOpClass;
 pub use file_op_reply::{encode_file_op_response_within, file_op_token, unsupported_file_op_response};
@@ -293,6 +305,7 @@ pub use guest_exec::{
     GUEST_STREAM_LIMIT, SIGNAL_BY_MARKER_SCRIPT, guest_capture_script, parse_guest_capture,
     retained_guest_capture_cleanup_script, retained_guest_capture_read_script, retained_guest_capture_script,
 };
+pub use guest_unsupported_error::GuestUnsupportedError;
 pub use handoff_error::HandoffError;
 pub use heartbeat::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
 pub use held_lease::HeldLease;
@@ -312,6 +325,7 @@ pub use kv_key::{
     legacy_tenant_kv_key, legacy_tenant_scoped_kv_key, legacy_tenant_scoped_kv_prefix, parse_tenant_scoped_kv_key,
     parse_tenant_scoped_kv_key_any, tenant_kv_key, tenant_scoped_kv_key, tenant_scoped_kv_prefix,
 };
+pub use launch_failure::LaunchFailure;
 pub use lease_epoch_assignment::lease_epoch_for_assignment;
 pub use lease_error_subject::LeaseErrorSubject;
 pub use ledger_authority_host::LedgerAuthorityHost;
@@ -345,6 +359,7 @@ pub use output_cap::{DEFAULT_MAX_OUTPUT_BYTES, cap_buffered, effective_max_outpu
 pub use phase_timer::PhaseTimer;
 pub use platform_matching::{mach_service_matcher, search_depth_reaches_directory, search_depth_reaches_file};
 pub use privileged_unsupported_error::PrivilegedUnsupportedError;
+pub use profile_satisfies::ProfileSatisfies;
 pub use provider::Provider;
 pub use provider_error::ProviderError;
 pub use provider_phases::phases_supported_by;
@@ -361,13 +376,16 @@ pub use real_value::RealValue;
 pub use redaction_set::{MIN_REDACTABLE_LEN, REDACTION_MARKER, RedactionSet};
 pub use redispatch_guard::RedispatchGuard;
 pub use registry_handoff::RegistryHandoff;
+pub use reject_unsupported_guest::reject_unsupported_guest;
 pub use reject_unsupported_privileged::reject_unsupported_privileged;
+pub use reject_unsupported_resources::reject_unsupported_resources;
 pub use request_rule_matching::{
     evaluate_request_rules, first_matching_request_rule, header_condition_is_met_by, path_prefix_covers,
     request_rule_matches, request_rule_selects,
 };
 pub use request_site::RequestSite;
 pub use request_summary::RequestSummary;
+pub use resource_unsupported_error::ResourceUnsupportedError;
 pub use response_header_matching::{fold_header_name, response_header_is_stripped};
 pub use restore_verdict::RestoreVerdict;
 pub use run_phase::run_phase;
@@ -377,6 +395,7 @@ pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
 pub use serve_targeted::{TargetedServing, serve_targeted};
 pub use signed_subject::SignedSubject;
+pub use sized_resource::SizedResource;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};
 pub use standard_deny_reason::StandardDenyReason;

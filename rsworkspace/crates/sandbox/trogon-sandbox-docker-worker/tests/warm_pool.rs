@@ -3,16 +3,23 @@
 mod docker_support;
 mod zot_support;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use docker_support::{TestResult, fresh_lease_id};
+use docker_support::{ALPINE_IMAGE, EGRESS_PROXY_IMAGE, TestResult, engine, fresh_id, fresh_lease_id};
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{Digest, LeaseRequest, OciArtifactRef};
 use trogon_sandbox_docker_worker::adapter::DockerWorkerProvider;
 use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPool, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
-use trogon_sandbox_providers::{InspectStatus, WORKSPACE_MOUNT_PATH};
-use zot_support::{Zot, build_registry_provider, push_test_snapshot, snapshot_lease_request};
+use trogon_sandbox_providers::{
+    BollardEngine, BoundedDocker, CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult,
+    DockerEngine, DockerError, InspectStatus, LocalDockerProvider, WORKSPACE_MOUNT_PATH,
+};
+use zot_support::{
+    Zot, build_registry_provider, build_registry_provider_on_inner, push_test_snapshot, snapshot_lease_request,
+};
 
 async fn lease_and_release(provider: &DockerWorkerProvider, req: &LeaseRequest) -> TestResult<Duration> {
     let lease_id = fresh_lease_id();
@@ -48,6 +55,41 @@ fn pool_config(max_per_digest: usize) -> WarmPoolConfig {
         max_total_warm: 16,
         max_idle_seconds: 600,
     }
+}
+
+/// Whether a bollard reply is the daemon's not-found answer.
+fn missing<T>(result: &Result<T, bollard::errors::Error>) -> bool {
+    matches!(
+        result,
+        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+    )
+}
+
+/// Takes `digest`'s pooled container out of the warm pool and destroys it, so no
+/// container of this test still uses the image the snapshot was imported to.
+async fn retire_pooled_container(
+    provider: &DockerWorkerProvider,
+    client: &bollard::Docker,
+    digest: &Digest,
+) -> TestResult {
+    let warm = provider
+        .warm_pool()
+        .lock()
+        .await
+        .take(digest)
+        .ok_or("the released snapshot lease was not pooled")?;
+    provider.inner.engine().kill(&warm.container_id).await?;
+    provider.inner.engine().remove(&warm.container_id).await?;
+    // Wait for the container to be gone: an engine refuses to delete an image a
+    // stopped container still references.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !missing(&client.bounded_inspect_container(&warm.container_id, None).await) {
+        if Instant::now() >= deadline {
+            return Err(format!("container {} was not removed", warm.container_id).into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -183,6 +225,76 @@ async fn warm_pool_reset_does_not_leak_state_across_tenants() -> TestResult {
     Ok(())
 }
 
+/// A lease for a digest the worker already imported, whose image the daemon no longer
+/// has, imports the snapshot again instead of handing the launch a local-only tag that
+/// no registry serves (#3651).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cached_snapshot_whose_image_was_removed_is_imported_again() -> TestResult {
+    let zot = Zot::start().await?;
+    let artifact_ref = push_test_snapshot(&zot, "snapshots/test/warm-pool-image-gone").await?;
+    let provider = build_registry_provider(&zot, WarmPoolConfig::default()).await?;
+    let req = snapshot_lease_request(&artifact_ref, "warm-pool-image-gone")?;
+
+    let lease_a_id = fresh_lease_id();
+    provider.lease(&req, &lease_a_id).await?;
+    provider.cancel(&lease_a_id).await?;
+    let client = engine().await?.client().clone();
+    // The release pooled the container; retire it so no container of this test
+    // still uses the imported image, as on a host whose image prune removed it.
+    retire_pooled_container(&provider, &client, &artifact_ref.digest).await?;
+
+    // The tag the worker imports a snapshot under, derived from this test's unique digest.
+    let tag = format!(
+        "trogon-sandbox-restore:restored-{}",
+        artifact_ref.digest.as_str().replace(':', "-")
+    );
+
+    // Only this test's own image is removed, never a shared one: the tag must point at an
+    // image that is not the shared base, and carry no other tag but this digest's.
+    let imported = client.bounded_inspect_image(&tag).await?;
+    let imported_id = imported.id.ok_or("the imported snapshot image has no id")?;
+    let base_id = client
+        .bounded_inspect_image(ALPINE_IMAGE)
+        .await?
+        .id
+        .ok_or("the base image has no id")?;
+    assert_ne!(imported_id, base_id, "the tag must hold this test's imported image");
+    let tags = imported.repo_tags.unwrap_or_default();
+    assert!(
+        tags.iter()
+            .all(|listed| { listed.strip_prefix("docker.io/library/").unwrap_or(listed) == tag }),
+        "the imported image must carry only its digest's tag, not {tags:?}"
+    );
+
+    // A host-side prune: no container uses the image any more, so this removes it.
+    let options = bollard::query_parameters::RemoveImageOptionsBuilder::new()
+        .force(false)
+        .noprune(true)
+        .build();
+    client.bounded_remove_image(&tag, Some(options), None).await?;
+    assert!(
+        missing(&client.bounded_inspect_image(&tag).await),
+        "the fixture must remove the imported image before the second lease"
+    );
+
+    let lease_b_id = fresh_lease_id();
+    let lease_b = provider.lease(&req, &lease_b_id).await?;
+
+    assert_eq!(
+        provider.inner.engine().inspect(lease_b.sandbox_id.as_str()).await?,
+        InspectStatus::Running,
+        "the second lease must run after the removed image was imported again"
+    );
+    assert!(
+        !missing(&client.bounded_inspect_image(&tag).await),
+        "the worker must reimport the digest's image instead of pulling its local-only tag"
+    );
+
+    provider.cancel(&lease_b_id).await?;
+    retire_pooled_container(&provider, &client, &artifact_ref.digest).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn warm_pool_population_tracks_idle_containers() -> TestResult {
     let mut pool = WarmPool::new(WarmPoolConfig {
@@ -197,5 +309,156 @@ async fn warm_pool_population_tracks_idle_containers() -> TestResult {
     ));
     let pop = pool.population();
     assert_eq!(pop.get(&digest), Some(&1));
+    Ok(())
+}
+
+/// An engine whose daemon removes the restored snapshot image right after the restore
+/// resolved its identity: the prune lands between the restore's check and the launch's
+/// final pull decision.
+struct PruneAfterRestore {
+    inner: BollardEngine,
+    client: bollard::Docker,
+    tag: String,
+    armed: AtomicBool,
+}
+
+impl PruneAfterRestore {
+    fn new(inner: BollardEngine, tag: String) -> Self {
+        let client = inner.client().clone();
+        Self {
+            inner,
+            client,
+            tag,
+            armed: AtomicBool::new(true),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl DockerEngine for PruneAfterRestore {
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError> {
+        let identity = self.inner.image_identity(image).await?;
+        if identity.is_some() && image == self.tag && self.armed.swap(false, Ordering::SeqCst) {
+            let options = bollard::query_parameters::RemoveImageOptionsBuilder::new()
+                .force(false)
+                .noprune(true)
+                .build();
+            self.client
+                .bounded_remove_image(&self.tag, Some(options), None)
+                .await
+                .map_err(|source| DockerError::Api {
+                    operation: "remove_image",
+                    source,
+                })?;
+        }
+        Ok(identity)
+    }
+    async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
+        self.inner.ensure_image(image).await
+    }
+    async fn enforces_cpu_limit(&self) -> Result<bool, DockerError> {
+        self.inner.enforces_cpu_limit().await
+    }
+    async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
+        self.inner.create_and_start(spec).await
+    }
+    async fn inspect(&self, id: &str) -> Result<InspectStatus, DockerError> {
+        self.inner.inspect(id).await
+    }
+    async fn kill(&self, id: &str) -> Result<(), DockerError> {
+        self.inner.kill(id).await
+    }
+    async fn commit(&self, id: &str, repo: &str, tag: &str) -> Result<String, DockerError> {
+        self.inner.commit(id, repo, tag).await
+    }
+    async fn export_rootfs(&self, id: &str) -> Result<Vec<u8>, DockerError> {
+        self.inner.export_rootfs(id).await
+    }
+    async fn import_rootfs(&self, tar: &[u8], repo: &str, tag: &str) -> Result<String, DockerError> {
+        self.inner.import_rootfs(tar, repo, tag).await
+    }
+    async fn create_checkpoint_leave_running(&self, id: &str, spec: &CheckpointCreateSpec) -> Result<(), DockerError> {
+        self.inner.create_checkpoint_leave_running(id, spec).await
+    }
+    async fn start_from_checkpoint(&self, id: &str, spec: &CheckpointRestoreSpec) -> Result<(), DockerError> {
+        self.inner.start_from_checkpoint(id, spec).await
+    }
+    async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
+        self.inner.create_container_stopped(spec).await
+    }
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        self.inner.list_by_labels(labels).await
+    }
+    async fn remove(&self, id: &str) -> Result<(), DockerError> {
+        self.inner.remove(id).await
+    }
+}
+
+/// The whole error chain, since a provider error's own `Display` is only its outermost context.
+fn whole_chain(error: &(dyn std::error::Error + '_)) -> String {
+    let mut rendered = String::new();
+    let mut current = Some(error);
+    while let Some(error) = current {
+        rendered.push_str(&error.to_string());
+        rendered.push_str(" | ");
+        current = error.source();
+    }
+    rendered
+}
+
+/// A prune that lands after the restore resolved the image identity and before the launch
+/// asks the engine for it fails the lease without any registry pull attempt: the launch is
+/// pinned to the daemon's immutable identity, which no registry can serve. The kept digest
+/// cache entry recovers on the next lease (#3651).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_removed_after_the_restore_fails_the_launch_without_a_pull() -> TestResult {
+    let zot = Zot::start().await?;
+    let artifact_ref = push_test_snapshot(&zot, "snapshots/test/warm-pool-launch-window").await?;
+    let tag = format!(
+        "trogon-sandbox-restore:restored-{}",
+        artifact_ref.digest.as_str().replace(':', "-")
+    );
+    let pruning = PruneAfterRestore::new(engine().await?, tag.clone());
+    let inner = LocalDockerProvider::new(
+        Arc::new(pruning) as Arc<dyn DockerEngine>,
+        EGRESS_PROXY_IMAGE.to_string(),
+    )
+    .with_owner(format!("zot-test-{}", fresh_id()));
+    let provider = build_registry_provider_on_inner(&zot, inner, WarmPoolConfig::default()).await?;
+    let req = snapshot_lease_request(&artifact_ref, "warm-pool-launch-window")?;
+
+    let failed_id = fresh_lease_id();
+    let error = provider
+        .lease(&req, &failed_id)
+        .await
+        .err()
+        .ok_or("a lease whose pinned image was pruned before launch must fail")?;
+    let rendered = whole_chain(&error);
+
+    assert!(
+        rendered.contains("no registry can serve it"),
+        "the launch must refuse the missing local identity instead of pulling: {rendered}"
+    );
+    let client = engine().await?.client().clone();
+    assert!(
+        missing(&client.bounded_inspect_image(&tag).await),
+        "the prune must have removed the restored image before launch"
+    );
+
+    let lease_b_id = fresh_lease_id();
+    let lease_b = provider.lease(&req, &lease_b_id).await?;
+
+    assert_eq!(
+        provider.inner.engine().inspect(lease_b.sandbox_id.as_str()).await?,
+        InspectStatus::Running,
+        "the next lease must reimport the pruned image and run"
+    );
+    assert!(
+        !missing(&client.bounded_inspect_image(&tag).await),
+        "the next lease must import the restored image again"
+    );
+
+    provider.cancel(&lease_b_id).await?;
+    retire_pooled_container(&provider, &client, &artifact_ref.digest).await?;
     Ok(())
 }

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use trogon_sandbox_actor_agent::{MIN_AGENT_PROTOCOL_VERSION_ENV, try_min_protocol_version_from_env};
-use trogon_sandbox_contract::{SubstrateSizeClasses, WorkerId};
+use trogon_sandbox_contract::{GuestArchitecture, SubstrateSizeClasses, WorkerId};
 use trogon_sandbox_observability::ObservabilityArgs;
 use trogon_std::env::ReadEnv;
 
@@ -36,6 +36,11 @@ pub struct WorkerArgs {
 
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
+
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<PathBuf>,
 
     /// `ate-api-server` gRPC address. TLS trust and the caller's identity are configured
     /// separately: see `--tls-ca-file` and `--bearer-token-file`.
@@ -124,6 +129,12 @@ pub struct WorkerArgs {
     )]
     pub size_class: String,
 
+    /// The architecture of every worker pool this deployment can land on, `arm64` or `amd64`. Advertises that guest
+    /// platform, so leases that name it are placed here. Unset advertises none. Substrate takes no architecture for an
+    /// actor, so pin each pool to it with a `kubernetes.io/arch` node selector.
+    #[arg(long, env = "SANDBOX_SUBSTRATE_GUEST_ARCHITECTURE")]
+    pub guest_architecture: Option<GuestArchitecture>,
+
     /// Deadline for the golden-snapshot build of a new actor template version.
     #[arg(long, env = "SANDBOX_SUBSTRATE_TEMPLATE_BUILD_TIMEOUT", default_value = "600")]
     pub template_build_timeout_seconds: u64,
@@ -184,6 +195,7 @@ impl WorkerArgs {
             template_build_timeout: Duration::from_secs(self.template_build_timeout_seconds),
             resume_timeout: Duration::from_secs(self.resume_timeout_seconds),
             max_concurrent_leases: self.max_concurrent_leases,
+            guest_architecture: self.guest_architecture,
             router_tls: self.router_tls()?,
             actor_cpu_millicores: self.actor_cpu_millicores,
             min_agent_protocol_version: try_min_protocol_version_from_env(

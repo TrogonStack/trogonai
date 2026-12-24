@@ -80,9 +80,9 @@ async fn run_command_returns_denied_when_broker_denies() -> TestResult {
 }
 
 #[tokio::test]
-async fn run_command_waits_ten_seconds_past_the_command_timeout() -> TestResult {
+async fn foreground_command_client_budget_includes_docker_retirement() -> TestResult {
     let (client, log) = client_replying(&completed(b""))?;
-    for (timeout_seconds, wait) in [(30, 40), (0, 11)] {
+    for (timeout_seconds, wait) in [(30, 70), (0, 41)] {
         let options = CommandOptions {
             timeout_seconds,
             ..CommandOptions::default()
@@ -143,7 +143,7 @@ async fn run_command_gives_up_after_one_retry() -> TestResult {
             },
         )
         .await;
-    assert!(matches!(result, Err(ClientError::Timeout(wait)) if wait == Duration::from_secs(40)));
+    assert!(matches!(result, Err(ClientError::Timeout(wait)) if wait == Duration::from_secs(70)));
     assert_eq!(log.len(), 2);
     Ok(())
 }

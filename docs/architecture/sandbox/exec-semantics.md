@@ -51,6 +51,44 @@ with the same key replays that result. A new key selects a new launch. Proven
 validation refusals and definite nondelivery allow a same-key retry to
 dispatch again.
 
+The Docker and E2B workers also keep a durable record of each launch that
+requires cancellation. When such a launch fails and the worker has proven that
+nothing of it is left in the sandbox, the record ends as failed: a cancellation
+answers `canceled` without an execution, and a retry with the same key is
+refused because the launch failed. A launch that fails before its command was
+released ends this way too. While the worker has not proven it, a launch without
+a recorded process stays pending for both.
+
+A launcher in the E2B worker may pick up the `Reserved` record of a launch
+another launcher left, so it takes the execution identity of the bootstrap it
+starts when it moves that record to `Preparing`. A preparing write that was
+stored without its reply is therefore this launcher's own exactly when the
+record carries its identity: it ends that record as failed, or as canceled when
+a cancellation reached it first, and no launcher ends a launch another launcher
+prepared.
+
+An unbound `Preparing` record whose launcher is gone is ended only after the
+guest proves that no launcher or runner process still names its execution
+directory and that the directory is gone; the proof leaves an empty marker at
+that path so a late launcher can never start its command. The proof fails closed
+when procfs cannot be enumerated, a live process cannot be read, or the path is
+not a marker owned by the worker identity with no group or other access. It ends
+as failed, or as canceled when a cancellation reached it first. While the guest
+still shows anything of the launch, or cannot be checked, both a retry and a
+cancellation stay pending. This relies on the guest model where the worker runs
+as root in sticky root-owned `/tmp`; a guest root identity is trusted.
+
+Once the release may have reached the sandbox, the E2B worker first makes sure
+that it can no longer take effect. When the command was already released, it
+keeps running: a retry with the same key adopts it, and a cancellation kills it.
+A cancellation also answers `canceled` when it proves that the recorded process
+is gone, even if that process left no exit status.
+
+The Docker worker holds each command behind a supervisor in the container. It
+withdraws a failed launch by closing the supervisor's input, and the record ends
+only when the supervisor reports that it never released the command, or when no
+supervisor runs and none was told to release it.
+
 ## Why the default cwd is not normalized
 
 Each worker keeps its own default directory. Forcing one path, such as

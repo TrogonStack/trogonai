@@ -1,24 +1,57 @@
+use trogon_sandbox_providers::BoundedDocker;
+
 use super::*;
+use crate::adapter::constants::MAX_FAMILY_MEMBERS;
 
 impl DockerWorkerProvider {
     /// Retrieves the status of a command previously started via
     /// [`Self::run_command_for_lease_detached`]. Returns `None` if
     /// `execution_id` is unknown to this worker (never started here, or the
     /// worker process restarted since) or belongs to a different lease.
+    ///
+    /// A command whose exit is confirmed never polls as running. The poll
+    /// gives its collector until [`OUTPUT_SETTLE_GRACE`] after the exit to
+    /// record the output, then answers with the exit code and an empty output
+    /// marked truncated. A later poll returns the output once it is collected.
     pub async fn poll_command_for_lease(
         &self,
         lease_id: &LeaseId,
         execution_id: &ExecutionId,
     ) -> Option<PollCommandResponse> {
+        let collecting = match self.executions.lock().await.get(execution_id) {
+            Some(ExecutionState::Running {
+                lease_id: owner,
+                task: Some(task),
+                exit: Some(exit),
+                ..
+            }) if owner == lease_id => Some((task.clone(), exit.settle_by)),
+            _ => None,
+        };
+        if let Some((task, settle_by)) = collecting {
+            let _ = tokio::time::timeout_at(settle_by, task.join()).await;
+        }
         match self.executions.lock().await.get(execution_id) {
             Some(state) if state.lease_id() != lease_id => None,
-            Some(ExecutionState::Running {
-                uncertainty: Some(message),
-                ..
-            }) => Some(PollCommandResponse::Denied(LeaseError::Backend {
+            Some(
+                ExecutionState::Running {
+                    collector_error: Some(message),
+                    ..
+                }
+                | ExecutionState::Running {
+                    uncertainty: Some(message),
+                    ..
+                },
+            ) => Some(PollCommandResponse::Denied(LeaseError::Backend {
                 message: message.clone(),
             })),
-            Some(ExecutionState::Running { .. }) => Some(PollCommandResponse::Running),
+            Some(ExecutionState::Running { exit: Some(exit), .. }) => {
+                Some(PollCommandResponse::Completed(CommandOutput {
+                    exit_code: exit.exit_code,
+                    truncated: OutputTruncation::Truncated,
+                    ..Default::default()
+                }))
+            }
+            Some(ExecutionState::Running { exit: None, .. }) => Some(PollCommandResponse::Running),
             Some(ExecutionState::Completed { output, .. }) => Some(PollCommandResponse::Completed(output.clone())),
             None => None,
         }
@@ -41,12 +74,10 @@ impl DockerWorkerProvider {
         let processes = metas
             .into_iter()
             .map(|(execution_id, meta)| {
-                let state = match executions.get(&execution_id) {
-                    Some(ExecutionState::Completed { output, .. }) => ProcessState::Exited {
-                        exit_code: output.exit_code,
-                    },
-                    _ => ProcessState::Running,
-                };
+                let state = executions
+                    .get(&execution_id)
+                    .and_then(ExecutionState::exit_code)
+                    .map_or(ProcessState::Running, |exit_code| ProcessState::Exited { exit_code });
                 ProcessInfo {
                     execution_id,
                     name: meta.name,
@@ -78,8 +109,7 @@ impl DockerWorkerProvider {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let exited = match self.executions.lock().await.get(execution_id) {
-                Some(ExecutionState::Completed { output, .. }) => Some(output.exit_code),
-                Some(ExecutionState::Running { .. }) => None,
+                Some(state) => state.exit_code(),
                 None => return WaitReadyResponse::NotFound,
             };
             let ready = match &probe {
@@ -136,11 +166,11 @@ impl DockerWorkerProvider {
     /// one owned by another lease) returns [`KillCommandResponse::NotFound`],
     /// and a running one is signaled, returning
     /// [`KillCommandResponse::Signaled`] once the kill exec itself has run
-    /// (regardless of the signaled process's own exit code). This method
-    /// does not write `ExecutionState::Completed` itself; the original
-    /// detached task's `Self::wait_exec_exit_code` polling loop is
-    /// expected to observe the process exiting and record completion on its
-    /// own.
+    /// (regardless of the signaled process's own exit code); for SIGKILL,
+    /// only once the engine also reports the exec exited. That exit is
+    /// recorded at once. This method does not write
+    /// `ExecutionState::Completed` itself; the original detached task does,
+    /// once it has collected the output.
     pub async fn kill_command_for_lease(
         &self,
         lease_id: &LeaseId,
@@ -158,27 +188,60 @@ impl DockerWorkerProvider {
         let (exec_id, container_id) = match state {
             None => return KillCommandResponse::NotFound,
             Some(state) if state.lease_id() != lease_id => return KillCommandResponse::NotFound,
-            Some(ExecutionState::Completed { .. }) => return KillCommandResponse::AlreadyCompleted,
-            Some(ExecutionState::Running {
-                exec_id: Some(exec_id),
-                container_id,
-                ..
-            }) => (exec_id, container_id),
-            Some(ExecutionState::Running {
-                exec_id: None,
-                container_id,
-                ..
-            }) => match Self::wait_for_exec_id(&self.executions, execution_id).await {
-                Some(exec_id) => (exec_id, container_id),
-                None => return KillCommandResponse::NotFound,
-            },
+            Some(state) => {
+                let finished = state.exit_code().is_some();
+                // A family that overflowed the tracking bound may have an untracked survivor: an
+                // empty tracked family certifies nothing, so the command must not answer
+                // already-completed while the overflow stands.
+                if finished && state.family().is_empty() && !state.family_overflow() {
+                    return KillCommandResponse::AlreadyCompleted;
+                }
+                let container_id = state.container_id().to_string();
+                let exec_id = match &state {
+                    ExecutionState::Running {
+                        exec_id: Some(exec_id), ..
+                    } => Some(exec_id.clone()),
+                    ExecutionState::Completed { exec_id, .. } => exec_id.clone(),
+                    ExecutionState::Running { exec_id: None, .. } => {
+                        match Self::wait_for_exec_id(&self.executions, execution_id).await {
+                            Some(exec_id) => Some(exec_id),
+                            None if finished => None,
+                            None => return KillCommandResponse::NotFound,
+                        }
+                    }
+                };
+                match exec_id {
+                    Some(exec_id) => (exec_id, container_id),
+                    // The exec is gone but its family overflowed the tracking bound: an untracked
+                    // process may remain, which no signal through the exec can reach — say so
+                    // instead of certifying the command completed.
+                    None if state.family_overflow() => {
+                        return KillCommandResponse::Denied(LeaseError::Backend {
+                            message:
+                                "the command's family exceeded the tracking bound; an untracked process may remain"
+                                    .into(),
+                        });
+                    }
+                    None => return KillCommandResponse::AlreadyCompleted,
+                }
+            }
         };
 
-        match Self::signal_exec(&self.docker, &container_id, &exec_id, execution_id, signal).await {
+        match Self::signal_exec(
+            &self.docker,
+            &container_id,
+            &exec_id,
+            &self.executions,
+            execution_id,
+            signal,
+            KILL_APPEAR_LIMIT,
+        )
+        .await
+        {
             SignalOutcome::Signaled => {
                 if signal == UnixSignal::Kill {
                     match Self::wait_exec_exit_code(&self.docker, &exec_id).await {
-                        Ok(_) => {}
+                        Ok(exit_code) => Self::record_confirmed_exit(&self.executions, execution_id, exit_code).await,
                         Err(error) => {
                             let message = format!("signal sent but termination is unconfirmed: {error}");
                             Self::record_uncertainty(&self.executions, execution_id, message.clone()).await;
@@ -188,7 +251,19 @@ impl DockerWorkerProvider {
                 }
                 KillCommandResponse::Signaled
             }
-            SignalOutcome::Gone(_) => KillCommandResponse::AlreadyCompleted,
+            SignalOutcome::Gone(exit_code) => {
+                Self::record_confirmed_exit(&self.executions, execution_id, exit_code).await;
+                // The exec ended, but a family that overflowed the tracking bound may have an
+                // untracked survivor: an empty tracked family certifies nothing, so completion is
+                // not confirmed while the overflow stands.
+                if self.family_overflowed(execution_id).await {
+                    return KillCommandResponse::Denied(LeaseError::Backend {
+                        message: "the command's family exceeded the tracking bound; an untracked process may remain"
+                            .into(),
+                    });
+                }
+                KillCommandResponse::AlreadyCompleted
+            }
             SignalOutcome::Uncertain(message) => {
                 Self::record_uncertainty(&self.executions, execution_id, message.clone()).await;
                 KillCommandResponse::Denied(LeaseError::Backend { message })
@@ -196,12 +271,12 @@ impl DockerWorkerProvider {
         }
     }
 
-    /// Waits up to `limit` for `execution_id` to be recorded as finished.
+    /// Waits up to `limit` for `execution_id` to be recorded as ended.
     pub(super) async fn wait_completed(&self, execution_id: &ExecutionId, limit: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
             match self.executions.lock().await.get(execution_id) {
-                Some(ExecutionState::Running { .. }) => {}
+                Some(state) if state.exit_code().is_none() => {}
                 _ => return true,
             }
             if tokio::time::Instant::now() >= deadline {
@@ -211,8 +286,160 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Whether the execution's family overflowed the tracking bound, read fresh from the state.
+    async fn family_overflowed(&self, execution_id: &ExecutionId) -> bool {
+        self.executions
+            .lock()
+            .await
+            .get(execution_id)
+            .is_some_and(ExecutionState::family_overflow)
+    }
+
+    /// Waits up to `limit` for `execution_id` to end and for every process a
+    /// signal scan last saw alive to be gone. The exec can end while a
+    /// descendant that cleared its environment still runs, so the exec exit
+    /// alone is not a confirmed stop.
+    async fn wait_terminated(&self, execution_id: &ExecutionId, limit: Duration) -> Result<bool, String> {
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut pause = STOP_POLL_INTERVAL;
+        loop {
+            let snapshot = {
+                let executions = self.executions.lock().await;
+                executions.get(execution_id).map(|state| {
+                    (
+                        state.exit_code(),
+                        state.container_id().to_string(),
+                        state.family().to_vec(),
+                    )
+                })
+            };
+            let Some((exit_code, container_id, family)) = snapshot else {
+                return Ok(true);
+            };
+            if exit_code.is_some() {
+                // A family that overflowed the tracking bound may have an untracked survivor: an
+                // empty tracked family certifies nothing, so the stop escalates instead of settling.
+                // The overflow is read fresh at the decision, so a scan that recorded one
+                // concurrently with the snapshot is never missed.
+                if family.is_empty() && !self.family_overflowed(execution_id).await {
+                    return Ok(true);
+                }
+                let discovered = match tokio::time::timeout_at(
+                    deadline,
+                    Self::discover_family(&self.docker, &container_id, execution_id, &family),
+                )
+                .await
+                {
+                    Ok(result) => {
+                        result.map_err(|error| format!("cannot confirm command process tree ended: {error}"))?
+                    }
+                    // A stalled discovery must not hold the stop past its grace:
+                    // report not-yet-terminated so the caller escalates.
+                    Err(_) => return Ok(false),
+                };
+                let current = Self::commit_family(&self.executions, execution_id, &family, discovered).await;
+                // Re-read the overflow after the commit: a concurrent scan may have recorded one
+                // while this discovery ran, and an empty tracked family still certifies nothing.
+                if current.is_empty() && !self.family_overflowed(execution_id).await {
+                    return Ok(true);
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(false);
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(SIGNAL_RESCAN_MAX);
+        }
+    }
+
+    /// Replaces only the identities `checked` covers, preserving any identity a
+    /// concurrent scan discovered, and adds the survivors this scan observed.
+    /// Returns the resulting family, so a decision can be based on current
+    /// evidence rather than only on the survivor list this caller saw.
+    async fn commit_family(
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        execution_id: &ExecutionId,
+        checked: &[FamilyMember],
+        survivors: Vec<FamilyMember>,
+    ) -> Vec<FamilyMember> {
+        let mut executions = executions.lock().await;
+        let Some(state) = executions.get_mut(execution_id) else {
+            return Vec::new();
+        };
+        let mut current: Vec<_> = state
+            .family()
+            .iter()
+            .copied()
+            .filter(|member| !checked.contains(member))
+            .collect();
+        let mut overflow = false;
+        for survivor in survivors {
+            if current.contains(&survivor) {
+                continue;
+            }
+            if current.len() >= MAX_FAMILY_MEMBERS {
+                // A live survivor cannot be tracked: record the overflow, so an empty tracked
+                // family is never read as the whole tree ending while the survivor may still run.
+                overflow = true;
+                break;
+            }
+            current.push(survivor);
+        }
+        if overflow {
+            state.set_family_overflow();
+        }
+        state.set_family(current.clone());
+        current
+    }
+
+    /// Discovers the execution's live family without signaling it, using the
+    /// same marker and parent walk as the signal script but `kill -0` for
+    /// existence checks. The result includes descendants a previous scan never
+    /// recorded, so a stop's grace period does not mistake old identities
+    /// disappearing for the whole tree ending.
+    async fn discover_family(
+        docker: &Docker,
+        container_id: &str,
+        execution_id: &ExecutionId,
+        tracked: &[FamilyMember],
+    ) -> anyhow::Result<Vec<FamilyMember>> {
+        if tracked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut script = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            SIGNAL_BY_MARKER_SCRIPT.to_string(),
+            "sh".to_string(),
+            format!("{EXECUTION_ID_ENV}={execution_id}"),
+            "0".to_string(),
+        ];
+        script.extend(tracked.iter().map(|member| member.token()));
+        let output = Self::exec_collect(
+            docker,
+            container_id,
+            script,
+            None,
+            &std::collections::BTreeMap::new(),
+            ExecStdin::None,
+            Some(SIGNAL_EXEC_USER),
+            None,
+            None,
+            OutputRetention::Buffer,
+        )
+        .await?;
+        if output.exit_code != 0 && output.exit_code != 1 {
+            anyhow::bail!("family discovery exited {}", output.exit_code);
+        }
+        parse_family_output(&output.stdout)
+            .map_err(|error| anyhow::anyhow!("family discovery output is invalid: {error}"))
+    }
+
     /// Ends a detached command gracefully: SIGTERM, then SIGKILL when it is
     /// still running after `grace`. The reply names the signal that ended it.
+    /// After SIGKILL the reply waits for the engine to confirm the exit, not
+    /// for the collector to record the output. A poll after it reports the
+    /// command ended.
     /// A completed execution is [`StopCommandResponse::AlreadyCompleted`]; an
     /// unknown one, or one owned by another lease, is
     /// [`StopCommandResponse::NotFound`].
@@ -231,34 +458,32 @@ impl DockerWorkerProvider {
             KillCommandResponse::Denied(e) => return StopCommandResponse::Denied(e),
             KillCommandResponse::Signaled => {}
         }
-        if self.wait_completed(execution_id, grace).await {
-            return StopCommandResponse::Stopped {
-                signal: StopSignal::Term,
-            };
+        match self.wait_terminated(execution_id, grace).await {
+            Ok(true) => {
+                return StopCommandResponse::Stopped {
+                    signal: StopSignal::Term,
+                };
+            }
+            Ok(false) => {}
+            Err(message) => return StopCommandResponse::Denied(LeaseError::Backend { message }),
         }
         match self
             .kill_command_for_lease(lease_id, execution_id, UnixSignal::Kill)
             .await
         {
-            KillCommandResponse::Signaled => {}
+            // The kill confirmed the command ended: the engine reported its exec exited, or the
+            // supervisor of a controlled command reported its processes gone. The record of its
+            // output may land later; on a loaded engine its collector lags by seconds (#3170).
+            KillCommandResponse::Signaled => StopCommandResponse::Stopped {
+                signal: StopSignal::Kill,
+            },
             // It exited between the two signals, which still counts as ended
             // by the grace-period SIGTERM.
-            KillCommandResponse::AlreadyCompleted => {
-                return StopCommandResponse::Stopped {
-                    signal: StopSignal::Term,
-                };
-            }
-            KillCommandResponse::NotFound => return StopCommandResponse::NotFound,
-            KillCommandResponse::Denied(e) => return StopCommandResponse::Denied(e),
-        }
-        if self.wait_completed(execution_id, STOP_KILL_SETTLE).await {
-            StopCommandResponse::Stopped {
-                signal: StopSignal::Kill,
-            }
-        } else {
-            StopCommandResponse::Denied(LeaseError::Backend {
-                message: "command still running after SIGKILL".to_string(),
-            })
+            KillCommandResponse::AlreadyCompleted => StopCommandResponse::Stopped {
+                signal: StopSignal::Term,
+            },
+            KillCommandResponse::NotFound => StopCommandResponse::NotFound,
+            KillCommandResponse::Denied(e) => StopCommandResponse::Denied(e),
         }
     }
 
@@ -326,16 +551,38 @@ impl DockerWorkerProvider {
     /// Kills the process tree of an execution whose deadline passed. Used by
     /// both the synchronous and detached paths so a timeout never leaves the
     /// exec running.
-    pub(super) async fn kill_timed_out_exec(
+    ///
+    /// `command` is the execution's own future, which creates and starts the
+    /// exec and records its id. A deadline can fire before that happens, so
+    /// this keeps polling `command` until the id is recorded; waiting without
+    /// polling it would never see the id.
+    pub(super) async fn kill_timed_out_exec<F>(
         docker: &Docker,
         container_id: &str,
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
-    ) -> anyhow::Result<TimeoutCleanup> {
+        command: std::pin::Pin<&mut F>,
+    ) -> anyhow::Result<TimeoutCleanup>
+    where
+        F: std::future::Future<Output = anyhow::Result<CommandOutput>>,
+    {
+        if let Some(output) = Self::drive_until_exec_started(command, executions, execution_id).await {
+            return Ok(TimeoutCleanup::Finished(output));
+        }
         let exec_id = Self::wait_for_exec_id(executions, execution_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("Docker exec identity is unconfirmed"))?;
-        match Self::signal_exec(docker, container_id, &exec_id, execution_id, UnixSignal::Kill).await {
+        match Self::signal_exec(
+            docker,
+            container_id,
+            &exec_id,
+            executions,
+            execution_id,
+            UnixSignal::Kill,
+            DEADLINE_APPEAR_LIMIT,
+        )
+        .await
+        {
             SignalOutcome::Gone(exit_code) => Ok(TimeoutCleanup::Exited(exit_code)),
             SignalOutcome::Signaled => Self::wait_exec_exit_code(docker, &exec_id)
                 .await
@@ -344,120 +591,189 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Polls `command` until its exec has recorded an id or the execution is no
+    /// longer running. `Some` when `command` finished first. Bounded by the
+    /// engine's own request timeouts on creating and starting the exec.
+    async fn drive_until_exec_started<F>(
+        mut command: std::pin::Pin<&mut F>,
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        execution_id: &ExecutionId,
+    ) -> Option<anyhow::Result<CommandOutput>>
+    where
+        F: std::future::Future<Output = anyhow::Result<CommandOutput>>,
+    {
+        loop {
+            if !matches!(
+                executions.lock().await.get(execution_id),
+                Some(ExecutionState::Running { exec_id: None, .. })
+            ) {
+                return None;
+            }
+            tokio::select! {
+                output = command.as_mut() => return Some(output),
+                () = tokio::time::sleep(EXEC_ID_POLL_INTERVAL) => {}
+            }
+        }
+    }
+
     /// Polls for the exec id of a running execution that has not recorded
-    /// one yet. `None` when the execution finished, vanished, or still has no
-    /// id after [`EXEC_ID_WAIT`].
+    /// one yet, for as long as its launch task is still starting the exec.
+    /// That start is bounded by the command deadline and the engine's own
+    /// request timeouts, so a slow engine delays the answer instead of
+    /// losing a live command. `None` when the execution finished or vanished,
+    /// or its launch task ended without recording an id.
     pub(super) async fn wait_for_exec_id(
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
     ) -> Option<String> {
-        let deadline = tokio::time::Instant::now() + EXEC_ID_WAIT;
         loop {
             match executions.lock().await.get(execution_id) {
                 Some(ExecutionState::Running {
                     exec_id: Some(exec_id), ..
                 }) => return Some(exec_id.clone()),
-                Some(ExecutionState::Running { exec_id: None, .. }) => {}
+                Some(ExecutionState::Running {
+                    exec_id: None, task, ..
+                }) => {
+                    if task.as_ref().is_some_and(|task| task.is_finished()) {
+                        return None;
+                    }
+                }
                 _ => return None,
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return None;
             }
             tokio::time::sleep(EXEC_ID_POLL_INTERVAL).await;
         }
     }
 
     /// Signals every process in the container whose environment carries the
-    /// execution's marker, which covers the whole process tree because
-    /// children inherit it. Falls back to the exec's host-reported pid when
-    /// the scan is unavailable or matches nothing, so a missed scan never
-    /// hides a live command.
+    /// execution's marker and every descendant of those processes, including
+    /// descendants that cleared their environment. Survivors are pinned by
+    /// PID and start time in the execution's state, so a later signal can still
+    /// reach them after they were reparented and lost the marker.
+    ///
+    /// The engine answers an exec start, and reports the exec running, before
+    /// its process exists, so a scan that matches nothing proves nothing on its
+    /// own. The scan repeats until it matches, the engine reports the exec
+    /// ended, or `appear_limit` passes. The pid the engine reports is no
+    /// substitute: it belongs to the engine host's PID namespace.
     pub(super) async fn signal_exec(
         docker: &Docker,
         container_id: &str,
         exec_id: &str,
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
         signal: UnixSignal,
+        appear_limit: Duration,
     ) -> SignalOutcome {
-        let script = vec![
-            "sh".to_string(),
-            "-c".to_string(),
-            SIGNAL_BY_MARKER_SCRIPT.to_string(),
-            "sh".to_string(),
-            format!("{EXECUTION_ID_ENV}={execution_id}"),
-            signal.as_str().to_string(),
-        ];
-        let output = Self::exec_collect(
-            docker,
-            container_id,
-            script,
-            None,
-            &std::collections::BTreeMap::new(),
-            ExecStdin::None,
-            Some(SIGNAL_EXEC_USER),
-            None,
-            None,
-            OutputRetention::Buffer,
-        )
-        .await;
-        match output {
-            Ok(output) if output.exit_code == 0 => SignalOutcome::Signaled,
-            other => {
-                warn!(exec_id, outcome = ?other.as_ref().map(|o| o.exit_code), "marker signal found nothing, falling back to exec pid");
-                Self::signal_exec_by_pid(docker, container_id, exec_id, signal).await
-            }
-        }
-    }
-
-    /// Legacy path: resolves the exec's PID via `docker.inspect_exec` and runs `kill
-    /// -<SIGNAL> <pid>` as root in the same container. Returns `false` when
-    /// the process is already gone, `true` once the kill exec itself has run.
-    pub(super) async fn signal_exec_by_pid(
-        docker: &Docker,
-        container_id: &str,
-        exec_id: &str,
-        signal: UnixSignal,
-    ) -> SignalOutcome {
-        let inspect = match docker.inspect_exec(exec_id).await {
-            Ok(inspect) => inspect,
-            Err(e) => {
-                warn!(exec_id, error = %e, "inspect_exec failed while signaling exec");
-                return SignalOutcome::Uncertain(format!("cannot inspect command for signaling: {e}"));
-            }
-        };
-        if inspect.running == Some(false) {
-            return SignalOutcome::Gone(inspect.exit_code.unwrap_or(-1) as i32);
-        }
-        let Some(pid) = inspect.pid.filter(|pid| *pid > 0) else {
-            return SignalOutcome::Uncertain("the running command has no confirmed process id".into());
-        };
-
-        let kill_cmd = vec!["kill".to_string(), format!("-{}", signal.as_str()), pid.to_string()];
-        match Self::exec_collect(
-            docker,
-            container_id,
-            kill_cmd,
-            None,
-            &std::collections::BTreeMap::new(),
-            ExecStdin::None,
-            Some(SIGNAL_EXEC_USER),
-            None,
-            None,
-            OutputRetention::Buffer,
-        )
-        .await
-        {
-            Ok(output) if output.exit_code == 0 => SignalOutcome::Signaled,
-            Ok(output) => match docker.inspect_exec(exec_id).await {
-                Ok(inspect) if inspect.running == Some(false) => {
-                    SignalOutcome::Gone(inspect.exit_code.unwrap_or(-1) as i32)
+        let deadline = tokio::time::Instant::now() + appear_limit;
+        let mut pause = SIGNAL_RESCAN_INTERVAL;
+        loop {
+            let tracked = {
+                let executions = executions.lock().await;
+                executions
+                    .get(execution_id)
+                    .map(|state| state.family().to_vec())
+                    .unwrap_or_default()
+            };
+            let mut script = vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                SIGNAL_BY_MARKER_SCRIPT.to_string(),
+                "sh".to_string(),
+                format!("{EXECUTION_ID_ENV}={execution_id}"),
+                signal.as_str().to_string(),
+            ];
+            script.extend(tracked.iter().copied().map(FamilyMember::token));
+            let scan = Self::exec_collect(
+                docker,
+                container_id,
+                script,
+                None,
+                &std::collections::BTreeMap::new(),
+                ExecStdin::None,
+                Some(SIGNAL_EXEC_USER),
+                None,
+                None,
+                OutputRetention::Buffer,
+            )
+            .await;
+            let failure = match scan {
+                Ok(output) => match classify_signal_scan(signal, output.exit_code, &output.stdout) {
+                    SignalScan::Signaled { survivors } => {
+                        let current = Self::commit_family(executions, execution_id, &tracked, survivors).await;
+                        if signal == UnixSignal::Kill && !current.is_empty() {
+                            let message = format!("{} process(es) of the command remain after SIGKILL", current.len());
+                            warn!(exec_id, message, "could not signal exec");
+                            return SignalOutcome::Uncertain(message);
+                        }
+                        return SignalOutcome::Signaled;
+                    }
+                    SignalScan::Nothing => {
+                        let current = Self::commit_family(executions, execution_id, &tracked, Vec::new()).await;
+                        if !current.is_empty() {
+                            let message = format!(
+                                "{} process(es) of the command were discovered while scanning",
+                                current.len()
+                            );
+                            warn!(exec_id, message, "could not signal exec");
+                            return SignalOutcome::Uncertain(message);
+                        }
+                        None
+                    }
+                    SignalScan::RetiredUnprovable => {
+                        // The shell scan never produces this — only the sealed retirement census
+                        // does — so reaching it here is an anomaly the caller must treat as
+                        // uncertainty rather than a delivered signal.
+                        return SignalOutcome::Uncertain(
+                            "the sealed retirement census reported an unprovable family".into(),
+                        );
+                    }
+                    SignalScan::Unconfirmed { message, survivors } => {
+                        // A failed parse proves nothing about the tracked family; keep
+                        // it as is. A scan that named survivors still updates them.
+                        if !survivors.is_empty() {
+                            Self::commit_family(executions, execution_id, &tracked, survivors).await;
+                        }
+                        warn!(exec_id, message, "could not signal exec");
+                        return SignalOutcome::Uncertain(message);
+                    }
+                },
+                Err(error) => Some(format!("signal command failed: {error}")),
+            };
+            if let Some(message) = &failure {
+                let current = executions
+                    .lock()
+                    .await
+                    .get(execution_id)
+                    .map(|state| state.family().to_vec())
+                    .unwrap_or_default();
+                if !current.is_empty() {
+                    warn!(exec_id, message, "could not signal exec");
+                    return SignalOutcome::Uncertain(message.clone());
                 }
-                _ => SignalOutcome::Uncertain(format!("signal command exited {}", output.exit_code)),
-            },
-            Err(error) => {
-                warn!(exec_id, %error, "kill exec failed while signaling exec");
-                SignalOutcome::Uncertain(format!("signal command failed: {error}"))
             }
+            match docker.bounded_inspect_exec(exec_id).await {
+                Ok(inspect) => {
+                    if let Some(exit_code) = ended_exit_code(&inspect) {
+                        return SignalOutcome::Gone(exit_code);
+                    }
+                }
+                Err(error) => {
+                    warn!(exec_id, %error, "inspect_exec failed while signaling exec");
+                    return SignalOutcome::Uncertain(format!("cannot inspect command for signaling: {error}"));
+                }
+            }
+            if let Some(message) = failure {
+                warn!(exec_id, message, "could not signal exec");
+                return SignalOutcome::Uncertain(message);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return SignalOutcome::Uncertain(format!(
+                    "no process of the command appeared within {}s, and the engine does not report it ended",
+                    appear_limit.as_secs()
+                ));
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(SIGNAL_RESCAN_MAX);
         }
     }
 
@@ -479,7 +795,9 @@ impl DockerWorkerProvider {
         let handle = match state {
             None => return WriteStdinResponse::NotFound,
             Some(state) if state.lease_id() != lease_id => return WriteStdinResponse::NotFound,
-            Some(ExecutionState::Completed { .. }) => return WriteStdinResponse::AlreadyCompleted,
+            Some(ExecutionState::Completed { .. } | ExecutionState::Running { exit: Some(_), .. }) => {
+                return WriteStdinResponse::AlreadyCompleted;
+            }
             Some(ExecutionState::Running { stdin: None, .. }) => {
                 return WriteStdinResponse::StdinNotInteractive;
             }
@@ -546,7 +864,10 @@ impl DockerWorkerProvider {
         for control in controls {
             control.controller.close();
         }
-        self.port_forwards.lock().await.remove(lease_id.as_str());
+        let forwards = self.port_forwards.lock().await.remove(lease_id.as_str());
+        for forward in forwards.into_iter().flat_map(|forwards| forwards.into_values()) {
+            forward.stop().await;
+        }
         let tasks = {
             let mut executions = self.executions.lock().await;
             let tasks: Vec<_> = executions
@@ -575,3 +896,6 @@ impl DockerWorkerProvider {
             .retain(|_, launch| launch.lease_id != *lease_id);
     }
 }
+
+#[cfg(test)]
+mod tests;

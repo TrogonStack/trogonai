@@ -83,12 +83,16 @@ pub fn discard_empty_legacy_file_evidence(history: &mut [HistoryTurn]) -> usize 
 }
 
 /// Files tool results and images for every turn in `state`.
+///
+/// `legacy_completeness_unknown` marks every result as possibly cut short,
+/// for formats that did not record whether a result was kept whole.
 pub async fn externalize_conversation_results(
     state: &mut crate::durable_state::DurableSessionState,
     capability: &mut SessionChildCapability,
+    legacy_completeness_unknown: bool,
 ) -> Result<(), ExternalizationError> {
     for turn in state.history.turns_mut() {
-        externalize_conversation_turn_results(turn, Some(capability), true).await?;
+        externalize_conversation_turn_results(turn, Some(capability), legacy_completeness_unknown).await?;
     }
     Ok(())
 }
@@ -119,7 +123,13 @@ fn execution_has_results(execution: &ExecutionMemory) -> bool {
 
 pub(crate) fn plan_raw_migration_results(
     state: &mut crate::durable_state::DurableSessionState,
+    completeness_unknown: bool,
 ) -> Result<(), ExternalizationError> {
+    let projection = if completeness_unknown {
+        RawResultProjection::LegacyImport
+    } else {
+        RawResultProjection::ConversationTurn
+    };
     for execution in state
         .history
         .turns_mut()
@@ -127,7 +137,7 @@ pub(crate) fn plan_raw_migration_results(
         .filter_map(HistoryTurn::execution_mut)
     {
         for result in execution.tool_steps.iter_mut().flat_map(|step| &mut step.tool_results) {
-            plan_raw_result(result, RawResultProjection::LegacyImport)?;
+            plan_raw_result(result, projection)?;
         }
     }
     if let Some(checkpoint) = &mut state.recovery_checkpoint {
@@ -286,11 +296,12 @@ async fn externalize_one_result(
             preview,
             legacy_completeness_unknown,
         );
-    } else if memory.output().preview().is_none() && !result.output.is_empty() {
+    } else if let Some(handle) = memory.output().handle()
+        && memory.output().preview().is_none()
+        && !result.output.is_empty()
+    {
         let preview = preview_text(&result.output, PREVIEW_BYTES).to_owned();
-        *memory = memory
-            .clone()
-            .stored(memory.output().handle().expect("handle present"), preview);
+        *memory = memory.clone().stored(handle, preview);
     }
     if let Some(committed) = memory.committed_file() {
         let spilled = spill_committed_file_snapshots(committed.clone(), result.call.as_str(), capability).await;
@@ -316,7 +327,7 @@ async fn spill_committed_file_snapshots(
     committed.after_content =
         spill_one_committed_file_snapshot(committed.after_content.take(), tool_call_id, "after", capability).await;
     if let Some(trogonai_harness_types::CommittedFileReview::Inline(rows)) = &committed.review_lines {
-        let text = serde_json::to_string(rows).expect("review rows contain only serializable values");
+        let text = crate::plain_json::plain_text(&rows);
         if text.len() > COMMITTED_FILE_SNAPSHOT_INLINE_MAX_BYTES {
             let digest = ContentHash::of(text.as_bytes());
             if let Ok(handle) = store_committed_file_snapshot(capability, tool_call_id, "review", &text, &digest).await
@@ -384,9 +395,7 @@ async fn store_committed_file_snapshot(
     stem.push_str(side);
     stem.push('-');
     stem.push_str(&digest_prefix(tool_call_id));
-    stem.push_str(RESULT_SUFFIX);
-    let handle = ArtifactHandle::new(stem, RESULT_SUFFIX)
-        .expect("a handle built with its own suffix ends with it")
+    let handle = result_suffixed_handle(stem)
         .content_addressed(digest)
         .as_str()
         .to_owned();
@@ -548,12 +557,11 @@ pub(crate) fn encode_tool_images(images: &[ToolImage]) -> Result<String, Externa
     let items: Vec<_> = images
         .iter()
         .map(|image| {
-            serde_json::to_value(ToolImageRecord {
+            crate::plain_json::plain_value(&ToolImageRecord {
                 kind: "image",
                 data: &image.data,
                 mime_type: &image.mime_type,
             })
-            .expect("a tool image record serializes as plain strings")
         })
         .collect();
     let encoded = serde_json::to_string(&items)
@@ -624,14 +632,22 @@ fn decode_tool_images(bytes: &[u8]) -> Result<Vec<ToolImage>, ChildStoreError> {
     Ok(images)
 }
 
+/// A handle whose name is `stem` followed by the result suffix.
+#[expect(
+    clippy::expect_used,
+    reason = "the text is built here to end with RESULT_SUFFIX, which is not empty, and that is all the handle check asks"
+)]
+fn result_suffixed_handle(mut stem: String) -> ArtifactHandle {
+    stem.push_str(RESULT_SUFFIX);
+    ArtifactHandle::new(stem, RESULT_SUFFIX).expect("a handle built with its own suffix ends with it")
+}
+
 pub(crate) fn result_handle_for_call(tool_call_id: &str, tool_name: &str, text: &str) -> String {
     let mut stem = String::from("result-");
     stem.push_str(&safe_handle_part(tool_name));
     stem.push('-');
     stem.push_str(&digest_prefix(tool_call_id));
-    stem.push_str(RESULT_SUFFIX);
-    ArtifactHandle::new(stem, RESULT_SUFFIX)
-        .expect("a handle built with its own suffix ends with it")
+    result_suffixed_handle(stem)
         .content_addressed(&ContentHash::of(text.as_bytes()))
         .as_str()
         .to_owned()

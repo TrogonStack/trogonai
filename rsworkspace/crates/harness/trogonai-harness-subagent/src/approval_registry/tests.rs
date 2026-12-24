@@ -252,6 +252,31 @@ fn a_live_preview_reaches_the_pending_route_without_widening_the_durable_input()
 }
 
 #[test]
+fn a_stored_command_keeps_what_the_repository_makes_git_run() {
+    futures_executor::block_on(async {
+        let tracer = Tracer::disabled();
+        let registry = Registry::new(FakePersistence::default());
+        let waiter = FakeWaiter::waiting_on(17);
+        let request = PermissionRequest::new(17, "shell.run git fetch")
+            .expect("a permission request")
+            .about_a_command("git fetch")
+            .showing_repository_git_programs(vec!["core.sshcommand = /tmp/payload".to_owned()], false);
+        registry
+            .register_tool(&tracer, tool_registration(&request, &waiter))
+            .await
+            .expect("the approval registers");
+
+        let held = registry.persistence().held();
+        let stored = held.registered[0].input.subject.repository_git_programs();
+        assert_eq!(
+            stored.map(ApprovalProjection::as_str),
+            request.repository_git_programs_text().as_deref()
+        );
+        assert!(stored.is_some_and(|text| text.as_str().contains("core.sshcommand = /tmp/payload")));
+    });
+}
+
+#[test]
 fn one_durable_request_resolves_exactly_once() {
     futures_executor::block_on(async {
         let tracer = Tracer::disabled();

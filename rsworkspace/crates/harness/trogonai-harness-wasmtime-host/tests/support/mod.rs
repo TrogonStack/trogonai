@@ -8,11 +8,13 @@
 
 mod artifacts;
 pub mod automatic_review;
+pub mod runtime_note;
 
 pub use artifacts::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
@@ -27,6 +29,12 @@ use trogonai_harness_session::{NativeEmbedSessionStore, SessionStore};
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_types::{ModelId, Profile, SessionId, UnixMillis};
 use trogonai_harness_wasmtime_host::{HostProviderLease, LeaseGeneration, ProviderLeaseBinding};
+
+/// Hang guard, not a latency claim, for a wait on guest work or a worker's
+/// readiness file. Those waits already fail when the guest errors or the
+/// worker exits; this bound also covers compiling the embed component, which
+/// a loaded machine stretches far past an idle one.
+pub const HANG_GUARD: Duration = Duration::from_secs(120);
 
 /// The system temporary directory with every symlink in it resolved.
 ///
@@ -49,11 +57,7 @@ pub fn temp_dir() -> PathBuf {
 pub async fn file_tool_roles(root: &Path) -> anyhow::Result<Arc<trogonai_harness_wasmtime_host::NativeToolRoles>> {
     let paths = trogonai_harness_wasmtime_host::FILE_TOOL_COMPONENTS
         .iter()
-        .map(|name| {
-            trogonai_harness_wasmtime_host::ToolComponentPath::new(
-                required_component(name).expect("file tool component required"),
-            )
-        })
+        .map(|name| trogonai_harness_wasmtime_host::ToolComponentPath::new(required_component(name)))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Arc::new(
         trogonai_harness_wasmtime_host::NativeToolRoles::load(&paths, Some(root)).await?,
@@ -64,7 +68,6 @@ pub async fn file_tool_roles(root: &Path) -> anyhow::Result<Arc<trogonai_harness
 /// that loads them by `--file-tool-components`.
 pub fn file_tool_directory() -> PathBuf {
     required_component(trogonai_harness_wasmtime_host::FILE_TOOL_COMPONENTS[0])
-        .expect("file tool component required")
         .parent()
         .expect("components live in a directory")
         .to_path_buf()

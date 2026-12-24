@@ -1,5 +1,7 @@
 //! Process, PTY, and task ownership contract regression tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_wasmtime_host::{ComponentRole, ContractPackage, ContractVersion, validate_role_registration};
 
 const VALUES: &str = include_str!(concat!(

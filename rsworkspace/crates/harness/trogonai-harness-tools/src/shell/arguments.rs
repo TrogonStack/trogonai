@@ -1,16 +1,15 @@
 //! Rules about what one `shell` call may carry.
 
-use trogonai_harness_terminal::limits::{MAX_COMMAND_BYTES, MAX_WRITE_BYTES};
-use trogonai_harness_tooling::managed_execution_contract::{
-    DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS, MAX_YIELD_TIME_MS,
-};
+use trogonai_harness_terminal::limits::{MAX_COMMAND_BYTES, MAX_WRITE_BYTES, MAX_WRITE_ITEMS};
+use trogonai_harness_tooling::managed_execution_contract::{DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS};
 
 use super::input::{Action, Input};
 
+/// The wait a call keeps after decoding: a run and an interact both wait what
+/// they asked for, up to the interact ceiling.
 pub(crate) fn bounded_yield_time(action: Action, requested_ms: u32) -> u32 {
     match action {
-        Action::Run => requested_ms.min(MAX_YIELD_TIME_MS),
-        Action::Interact => requested_ms.min(MAX_WAIT_CEILING_MS),
+        Action::Run | Action::Interact => requested_ms.min(MAX_WAIT_CEILING_MS),
         Action::Stop => requested_ms,
     }
 }
@@ -33,8 +32,8 @@ pub fn argument_problem(input: &Input) -> Option<&'static str> {
             if !input.tty && input.shell.is_some() {
                 return Some("request.shell requires tty=true; choose the intended execution mode.");
             }
-            if input.yield_time_ms > MAX_YIELD_TIME_MS {
-                return Some("request.yield_time_ms must be between 0 and 30000.");
+            if input.yield_time_ms > MAX_WAIT_CEILING_MS {
+                return Some("request.yield_time_ms must be between 0 and 300000.");
             }
         }
         Action::Interact => {
@@ -45,6 +44,9 @@ pub fn argument_problem(input: &Input) -> Option<&'static str> {
                 && chars.len() > MAX_WRITE_BYTES
             {
                 return Some("request.chars exceed 65536 bytes.");
+            }
+            if input.keys.len() > MAX_WRITE_ITEMS {
+                return Some("request.keys exceed 4096 keys.");
             }
         }
         Action::Stop => {}
@@ -61,7 +63,7 @@ pub fn effective_interact_yield_time(has_input: bool, requested_ms: u32) -> u32 
     if !has_input {
         requested_ms.clamp(DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS)
     } else {
-        requested_ms.min(MAX_YIELD_TIME_MS)
+        requested_ms.min(MAX_WAIT_CEILING_MS)
     }
 }
 

@@ -1,8 +1,9 @@
 use std::cell::Cell;
 
 use async_trait::async_trait;
-use trogonai_harness_types::ModelId;
 use trogonai_harness_types::gateway::Credential;
+use trogonai_harness_types::history::AssistantHistoryTurn;
+use trogonai_harness_types::{ModelId, UserTurn};
 
 use super::*;
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
@@ -208,4 +209,51 @@ fn a_turn_that_names_its_skill_is_not_reminded_of_others() {
     ));
     let opening = open(&Catalog::new(), &Surface("the machine"), &config, &job).expect("a turn nobody stopped");
     assert!(guidance_notes(&opening).is_empty());
+}
+
+#[test]
+fn the_session_history_listing_is_sent_once_while_an_earlier_turn_still_shows_it() {
+    let mut config = a_config();
+    config.session_history_note = Some("2 earlier sessions in this project".to_owned());
+    let first = open(&Catalog::new(), &Surface("the machine"), &config, &a_job()).expect("a turn nobody stopped");
+    assert_eq!(guidance_notes(&first), ["2 earlier sessions in this project"]);
+
+    let second =
+        open(&Catalog::new(), &Surface("the machine"), &config, &after(&first)).expect("a turn nobody stopped");
+
+    assert!(guidance_notes(&second).is_empty(), "the earlier turn already shows it");
+    assert!(carries_guidance(
+        &second.history_messages,
+        "2 earlier sessions in this project"
+    ));
+}
+
+#[test]
+fn the_next_turn_replays_exactly_what_the_last_one_sent_so_its_cached_prefix_still_matches() {
+    let mut config = a_config();
+    config.session_history_note = Some("2 earlier sessions in this project".to_owned());
+    config.preamble.turn_guidance = "check your work".to_owned();
+    let first = open(&Catalog::new(), &Surface("the machine"), &config, &a_job()).expect("a turn nobody stopped");
+
+    let second =
+        open(&Catalog::new(), &Surface("the machine"), &config, &after(&first)).expect("a turn nobody stopped");
+
+    let sent: Vec<&Message> = std::iter::once(&first.current_user_message)
+        .chain(&first.within_turn_suffix)
+        .collect();
+    let replayed: Vec<&Message> = second.history_messages.iter().take(sent.len()).collect();
+    assert_eq!(replayed, sent);
+}
+
+/// A job that follows `first`, answered with nothing but its opening notes.
+fn after(first: &TurnOpening) -> QueuedPrompt {
+    let mut answered = AssistantHistoryTurn::new(UserTurn::new("rename the file"), "Renamed.");
+    answered.execution = crate::runtime_execution_memory::build_execution_memory(
+        &trogonai_harness_host::memory::FixedClock::new(),
+        &first.within_turn_suffix,
+    )
+    .expect("the opening notes persist");
+    let mut later = a_job();
+    later.history = vec![answered.into()];
+    later
 }

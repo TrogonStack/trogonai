@@ -1,5 +1,6 @@
 //! Real native HTTPS dispatch composed with fenced callback intake and native storage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -169,7 +170,7 @@ fn tls_material() -> (Arc<ServerConfig>, Vec<u8>) {
     let leaf_key = KeyPair::generate().unwrap();
     let leaf = leaf_params.signed_by(&leaf_key, &ca).unwrap();
     let private = SecretBytes::new(leaf_key.serialize_der());
-    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -685,6 +686,9 @@ async fn drain(mut peer: JoinHandle<io::Result<()>>) -> (bool, io::Result<()>) {
 
 #[test]
 fn actual_native_https_claimed_dispatch_reaches_same_durable_callback_operation() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     for name in [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -848,6 +852,9 @@ fn actual_native_https_claimed_dispatch_reaches_same_durable_callback_operation(
         assert_eq!(evidence.queries.load(Ordering::SeqCst), 1);
     });
 }
+
+#[path = "support/direct_environment.rs"]
+mod direct_environment;
 
 #[path = "support/restart_acceptance_tests.rs"]
 mod restart_acceptance_tests;

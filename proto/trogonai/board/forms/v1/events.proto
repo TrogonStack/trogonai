@@ -1,0 +1,23 @@
+edition = "2024";
+
+package trogonai.board.forms.v1;
+
+import "trogonai/board/forms/v1/values.proto";
+
+// IssueFormEvent is one issue form aggregate's persisted event stream.
+message IssueFormEvent {
+  oneof event {
+    IssueFormSaved saved = 1;
+    IssueFormDeleted deleted = 2;
+  }
+}
+
+// IssueFormSaved records a create or edit. The form carries its new revision.
+message IssueFormSaved {
+  IssueForm form = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// IssueFormDeleted records a removal at the next revision. The channel stays bound.
+message IssueFormDeleted {
+  uint64 revision = 1 [features.field_presence = LEGACY_REQUIRED];
+}

@@ -1,4 +1,6 @@
 //! Registration policy must not rewrite the server's command line.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 use trogonai_harness_mcp::command_provider::{AddIntent, parse_add_intent, parse_add_request};
 
 #[test]

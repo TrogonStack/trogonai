@@ -73,6 +73,21 @@ fn audit() -> AuditWriter<MemorySink> {
 }
 
 #[test]
+fn signed_gateway_registration_round_trips_with_its_distinct_role_and_scope() {
+    let mut message = snapshot();
+    message.bindings[0].role = WorkloadRole::LlmGateway.into();
+    message.bindings[0].spiffe_id = "spiffe://identity.example.org/service/llm-gateway".into();
+    let approved = verify(&message).expect("gateway registration");
+    assert_eq!(
+        approved.bindings()[0].role(),
+        trogon_workload_identity::WorkloadRole::LlmGateway
+    );
+    assert_eq!(approved.payload().as_ref(), message.encode_to_vec().as_slice());
+    message.bindings[0].application_id = Some("agent-1".into());
+    assert!(verify(&message).is_err());
+}
+
+#[test]
 fn signatures_do_not_bypass_resource_timestamp_or_role_contracts() {
     let config = config(NonZeroU64::MIN);
     assert!(matches!(

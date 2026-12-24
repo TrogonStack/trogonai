@@ -1,4 +1,7 @@
 //! Noncontinuable checkpoints cannot reopen an execution loop.
+
+#![allow(clippy::unwrap_used)]
+
 use std::num::{NonZeroU64, NonZeroUsize};
 use trogonai_harness_agent::loop_state::{TurnLoopStart, TurnLoopStartError, TurnLoopState};
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt, QueuedRecovery};

@@ -462,7 +462,7 @@ fn a_call_cancelled_after_selection_is_still_stopped_before_the_read() {
     context.cancel.cancel();
     let input = SkillArguments::from_value(&serde_json::json!({"name": "deploy"})).expect("valid arguments");
 
-    let error = block_on(tool.load_input(context.host.files(), &context, &input, Some(&prepared), None))
+    let error = block_on(tool.load_input(SkillHost::from(&context.host), &context, &input, Some(&prepared), None))
         .expect_err("a cancelled call is refused even once a skill was already selected");
 
     assert!(matches!(error, ToolError::Cancelled), "got {error:?}");

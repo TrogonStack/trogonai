@@ -1,6 +1,7 @@
 //! External consumer of the native host-admitted TLS-root seam.
 //! Constructor support and matched wire verification are separate contracts.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -50,7 +51,7 @@ fn tls_material(include_ip_san: bool, issuer_name: &str) -> (Arc<ServerConfig>, 
     let leaf_key = KeyPair::generate().unwrap();
     let leaf = leaf_params.signed_by(&leaf_key, &ca).unwrap();
     let private = SecretBytes::new(leaf_key.serialize_der());
-    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -182,7 +183,7 @@ fn fixture_verification(leaf: &CertificateDer<'_>, root: &[u8], name: &str) -> F
         .expect("fixture root encoding");
     let verifier = WebPkiServerVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()
     .expect("normal fixture certificate verifier");
@@ -292,6 +293,9 @@ async fn attempt(config: Arc<ServerConfig>, transport: NativeHttpTransport, serv
     }
 }
 
+#[path = "support/direct_environment.rs"]
+mod direct_environment;
+
 fn require_direct_fixture_environment() {
     for name in [
         "HTTP_PROXY",
@@ -358,6 +362,9 @@ fn valid_admitted_roots_construct_an_unpooled_native_transport() {
 
 #[test]
 fn admitted_roots_accept_the_same_peer_that_default_and_wrong_roots_refuse() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     require_direct_fixture_environment();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -393,6 +400,9 @@ fn admitted_roots_accept_the_same_peer_that_default_and_wrong_roots_refuse() {
 
 #[test]
 fn admitted_root_preserves_hostname_verification_for_the_same_leaf_and_key() {
+    if crate::direct_environment::delegated_to_direct_child() {
+        return;
+    }
     require_direct_fixture_environment();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

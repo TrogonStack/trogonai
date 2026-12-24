@@ -6,3 +6,6 @@ cd rsworkspace
 cargo build --locked --release -p "${WORKER:?}"
 # Compiled here so build time stays out of the steps that hold a lease.
 cargo test --locked -p trogon-sandbox-client --test "${SMOKE_TEST:?}" --test stack_leak_sweep --no-run
+if [[ "$WORKER" == trogon-sandbox-instabox-worker ]]; then
+  cargo test --locked -p "$WORKER" --test live --no-run
+fi

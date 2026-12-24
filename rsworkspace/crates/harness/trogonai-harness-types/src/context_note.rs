@@ -17,13 +17,19 @@ pub enum ContextNoteKind {
     ScopedRulesUnavailable,
     /// Transient runtime guidance admitted at the current execution boundary.
     RuntimeGuidance,
+    /// A completed step's status, kept apart from tool output.
+    StepStatus,
+    /// A settled answer's status, replayed after that answer.
+    AnswerStatus,
     /// A complete replacement for captured runtime context.
     RuntimeContext(CapturedRuntimeContext),
     /// A resumed shell registry no longer owns prior handles.
     StaleShellHandles,
     /// A named skill was used in this turn.
     SkillUsed {
-        /// Full instructions retained only while the originating turn is recoverable.
+        /// The instructions the turn's prompt carried, kept so a later request
+        /// repeats that prompt byte for byte and the provider's cached prefix
+        /// still matches. Absent on turns stored before they were kept.
         recovery_text: Option<String>,
     },
 }
@@ -114,14 +120,29 @@ pub fn escape_context_tags(text: &str) -> String {
     escaped
 }
 
-impl ContextNote {
-    /// Drops active-turn skill bodies from completed durable history.
-    pub fn complete(&mut self) {
-        if let ContextNoteKind::SkillUsed { recovery_text } = &mut self.kind {
-            *recovery_text = None;
-        }
-    }
+/// The instructions of the skills a turn named, as its prompt carried them.
+///
+/// A turn records one skill-used note, holding every skill it named.
+#[must_use]
+pub fn named_skill_text(notes: &[PersistedContextNote]) -> Option<&str> {
+    notes.iter().find_map(|persisted| match &persisted.note.kind {
+        ContextNoteKind::SkillUsed { recovery_text } => recovery_text.as_deref(),
+        _ => None,
+    })
+}
 
+/// The user message a turn sends: what was typed, then the instructions of
+/// the skills it named. Every request of the session builds it the same way.
+#[must_use]
+pub fn prompt_with_skills(prompt: &str, skill_text: &str) -> String {
+    if skill_text.is_empty() {
+        prompt.to_owned()
+    } else {
+        format!("{prompt}\n\n{}", escape_context_tags(skill_text))
+    }
+}
+
+impl ContextNote {
     /// Renders a trusted envelope while escaping all source-authored bodies.
     #[must_use]
     pub fn render(&self) -> String {
@@ -130,6 +151,7 @@ impl ContextNote {
             ContextNoteKind::ScopedRuleReminder => "scoped-rule-reminder",
             ContextNoteKind::ScopedRulesUnavailable => "scoped-rules-unavailable",
             ContextNoteKind::RuntimeGuidance => "runtime-guidance",
+            ContextNoteKind::StepStatus | ContextNoteKind::AnswerStatus => "step-status",
             ContextNoteKind::RuntimeContext(_) => "runtime-context",
             ContextNoteKind::StaleShellHandles => "stale-shell-handles",
             ContextNoteKind::SkillUsed { .. } => "skill-used",

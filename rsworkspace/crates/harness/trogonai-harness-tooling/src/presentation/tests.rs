@@ -25,6 +25,7 @@ impl Described {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             presentation,
             renames_itself: false,

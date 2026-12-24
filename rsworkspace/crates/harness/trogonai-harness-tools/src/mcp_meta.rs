@@ -1,6 +1,6 @@
 //! The two meta-tools that let a model reach the dynamic MCP catalogue.
 
-use crate::tool_schema::{ObjectSchema, Property};
+use crate::tool_schema::{ObjectSchema, Property, shipped_name};
 use std::future::{Future, poll_fn};
 use std::sync::Arc;
 use std::task::Poll;
@@ -24,17 +24,17 @@ use constants::{
 
 /// The name `mcp_search_tools` is advertised under.
 fn search_tool_name() -> ToolName {
-    ToolName::new("mcp_search_tools".to_owned()).expect("a shipped tool name is a tool name")
+    const { shipped_name("mcp_search_tools") }
 }
 
 /// The name `mcp_select_tool` is advertised under.
 fn select_tool_name() -> ToolName {
-    ToolName::new("mcp_select_tool".to_owned()).expect("a shipped tool name is a tool name")
+    const { shipped_name("mcp_select_tool") }
 }
 
 /// The name `mcp_features` is advertised under.
 fn features_tool_name() -> ToolName {
-    ToolName::new("mcp_features".to_owned()).expect("a shipped tool name is a tool name")
+    const { shipped_name("mcp_features") }
 }
 
 async fn read_catalogue(
@@ -106,6 +106,7 @@ impl McpSearchToolsTool {
                 .to_value(),
                 risk: MCP_DISPATCH_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             catalog: None,
         }
@@ -174,6 +175,7 @@ impl McpSelectToolTool {
                     .to_value(),
                 risk: MCP_DISPATCH_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             catalog: None,
         }
@@ -288,6 +290,7 @@ impl McpFeaturesTool {
                 .to_value(),
                 risk: MCP_FEATURES_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             caller: None,
             serves_features: false,

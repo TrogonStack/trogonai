@@ -1,8 +1,8 @@
-use async_nats::ConnectError;
 use tokio::task::JoinError;
 use trogon_sandbox_broker::snapshot_accounting::SnapshotAccountingError;
 use trogon_sandbox_broker::snapshot_capture_status::SnapshotCaptureStatusError;
 use trogon_sandbox_broker::snapshot_tag::{SnapshotTagAuditError, SnapshotTagStoreError};
+use trogon_sandbox_protocol::NatsConnectError as ConnectError;
 
 use crate::{ReleaseStreamError, SnapshotKvError, TagRecoveryError};
 

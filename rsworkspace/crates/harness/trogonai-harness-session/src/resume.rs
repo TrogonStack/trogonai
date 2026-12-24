@@ -23,13 +23,13 @@ use crate::authority::{
 };
 use crate::child_store::ChildStoreError;
 use crate::conversation_storage::{
-    ConversationStorageError, has_conversation_metadata_with_source_length, legacy_import_recovery_needed,
-    migrate_schema_v3_locked, recover_interrupted_legacy_import_with_source_length,
+    ConversationStorageError, has_conversation_metadata, legacy_import_recovery_needed, migrate_schema_v3_locked,
+    recover_interrupted_legacy_import_with_source_length,
 };
 use crate::durable_state::DurableSessionPreferences;
 use crate::event_log::WorkspaceRebound;
 use crate::latest_pointer::{LATEST_SESSIONS_LOCK_FILE, LatestError};
-use crate::latest_publish::{HeldCommitWait, InstallLifecycleError, repair_latest_pointer};
+use crate::latest_publish::{HeldCommitWait, repair_latest_pointer};
 use crate::layout::WorkspaceRoot;
 use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
 use crate::log::{
@@ -62,7 +62,7 @@ fn map_conversation_storage_resume_error(error: ConversationStorageError) -> Wri
 
 /// The name the runtime locks while it moves this project's latest pointer.
 fn barrier_name() -> LeafName {
-    LeafName::new(LATEST_SESSIONS_LOCK_FILE).expect("a name trogonai chose itself is a leaf name")
+    crate::own_names::fixed_leaf(LATEST_SESSIONS_LOCK_FILE)
 }
 
 /// Whether a session found in another project may be moved into this one.
@@ -250,9 +250,6 @@ pub enum WritableResumeError {
     /// What is written there is not what the runtime writes.
     #[error(transparent)]
     Format(#[from] SessionFormatError),
-    /// The store's latest pointer could not be put under the session.
-    #[error(transparent)]
-    Lifecycle(#[from] InstallLifecycleError),
     /// The move into this project could not be written down.
     #[error("the session could not be moved into this project")]
     RebindFailed,
@@ -299,7 +296,6 @@ impl WritableResumeError {
             Self::Migration(_) => "LegacySessionMigrationFailed",
             Self::Conversation(_) => "LegacySessionMigrationFailed",
             Self::Format(_) => "InvalidSessionFormat",
-            Self::Lifecycle(_) => "SessionStoreUnavailable",
             Self::RebindFailed => "SessionWorkspaceRebindFailed",
             Self::TargetChanged => "SessionTargetChanged",
             Self::AuthorityBoundaryUnavailable => "SessionAuthorityBoundaryUnavailable",
@@ -396,16 +392,9 @@ impl SessionStore {
         let resume = &ResumeOptions::from(options.clone());
         let dir = self.open_session_dir(session_id).await?;
         let read_store = PrivateStore::new(Arc::clone(&dir));
-        if has_conversation_metadata_with_source_length(
-            &read_store,
-            if options.allow_large {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await
-        .map_err(map_conversation_storage_resume_error)?
+        if has_conversation_metadata(&read_store)
+            .await
+            .map_err(map_conversation_storage_resume_error)?
         {
             crate::conversation_storage::read_conversation_metadata(&read_store)
                 .await
@@ -413,11 +402,6 @@ impl SessionStore {
                 .ok_or(ConversationStorageError::InvalidMetadata)?;
             return Ok(already_current(session_id));
         }
-        let _length = if options.allow_large {
-            SourceLength::AskedForByName
-        } else {
-            SourceLength::OpenedOnItsOwn
-        };
         let classified = if options.allow_large {
             classify_authority_allowing_large_legacy(dir.as_ref(), session_id).await
         } else {
@@ -529,16 +513,9 @@ impl SessionStore {
         if admission.session_id() != expected {
             return Err(WritableResumeError::TargetChanged);
         }
-        let session = if has_conversation_metadata_with_source_length(
-            admission.writable().store(),
-            if resume.allow_large_legacy {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await
-        .map_err(map_conversation_storage_resume_error)?
+        let session = if has_conversation_metadata(admission.writable().store())
+            .await
+            .map_err(map_conversation_storage_resume_error)?
         {
             crate::loaded_writable::open_conversation_writable_session(
                 admission.into_writable(),
@@ -767,16 +744,9 @@ impl SessionStore {
             dir = self.open_session_dir(session_id).await?;
             read_store = PrivateStore::new(Arc::clone(&dir));
         }
-        if has_conversation_metadata_with_source_length(
-            &read_store,
-            if resume.allow_large_legacy {
-                SourceLength::AskedForByName
-            } else {
-                SourceLength::OpenedOnItsOwn
-            },
-        )
-        .await
-        .map_err(map_conversation_storage_resume_error)?
+        if has_conversation_metadata(&read_store)
+            .await
+            .map_err(map_conversation_storage_resume_error)?
         {
             drop(dir);
             let loaded = self
@@ -1185,7 +1155,7 @@ impl SessionStore {
 }
 
 /// The moment the host's clock says it is.
-fn now(host: &SessionHost<'_>) -> trogonai_harness_types::UnixMillis {
+pub(crate) fn now(host: &SessionHost<'_>) -> trogonai_harness_types::UnixMillis {
     trogonai_harness_types::UnixMillis::from_system_time(host.clock.now())
         .unwrap_or_else(|| trogonai_harness_types::UnixMillis::new(0))
 }

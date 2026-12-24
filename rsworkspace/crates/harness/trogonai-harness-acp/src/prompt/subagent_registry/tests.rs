@@ -8,7 +8,7 @@ use super::*;
 fn the_isolation_field_is_offered_only_when_worktrees_are_allowed() {
     let schema = |worktrees| {
         let mut registry = Registry::new();
-        register_subagent_tool(&mut registry, AcpSubagentProvider::new(), worktrees);
+        register_subagent_tool(&mut registry, AcpSubagentProvider::new(), worktrees).expect("a fresh registry");
         registry
             .tools()
             .find(|tool| tool.spec().name.as_str() == "subagent")
@@ -24,14 +24,14 @@ fn the_isolation_field_is_offered_only_when_worktrees_are_allowed() {
 #[test]
 fn register_subagent_tool_adds_the_shipped_subagent_name() {
     let mut registry = Registry::new();
-    register_subagent_tool(&mut registry, AcpSubagentProvider::new(), false);
+    register_subagent_tool(&mut registry, AcpSubagentProvider::new(), false).expect("a fresh registry");
     assert!(registry.tools().any(|tool| tool.spec().name.as_str() == "subagent"));
 }
 
 #[test]
 fn register_subagent_tool_is_idempotent_for_a_fresh_registry() {
     let mut registry = Registry::new();
-    register_subagent_tool(&mut registry, AcpSubagentProvider::new(), false);
+    register_subagent_tool(&mut registry, AcpSubagentProvider::new(), false).expect("a fresh registry");
     let count = registry
         .tools()
         .filter(|tool| tool.spec().name.as_str() == "subagent")
@@ -40,10 +40,12 @@ fn register_subagent_tool_is_idempotent_for_a_fresh_registry() {
 }
 
 #[test]
-#[should_panic(expected = "distinct shipped name")]
 fn registering_subagent_twice_on_one_registry_fails() {
     let mut registry = Registry::new();
     let provider: std::sync::Arc<dyn trogonai_harness_subagent::SubagentProvider> = AcpSubagentProvider::new();
-    register_subagent_tool(&mut registry, std::sync::Arc::clone(&provider), false);
-    register_subagent_tool(&mut registry, provider, false);
+    register_subagent_tool(&mut registry, std::sync::Arc::clone(&provider), false).expect("a fresh registry");
+    assert!(matches!(
+        register_subagent_tool(&mut registry, provider, false),
+        Err(trogonai_harness_tooling::RegistryError::DuplicateName(_))
+    ));
 }

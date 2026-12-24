@@ -5,9 +5,10 @@
 //! call did to a file.
 
 use crate::constants::RESULT_KEYS_V1;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::is_captured_command_call;
-use trogonai_harness_types::chat::{ArgumentIntegrity, ImageAttachment, ProviderReplay, ToolCall};
+use trogonai_harness_types::chat::{ArgumentIntegrity, ImageAttachment, IssuedCallId, ProviderReplay, ToolCall};
 use trogonai_harness_types::completion::MAX_CONVERSATION_IDENTITY_BYTES;
 use trogonai_harness_types::execution::{
     ExecutionMemory, FileEvidence, PersistedSteering, ToolExecutionStep, UserTurn,
@@ -78,7 +79,8 @@ pub fn durable_turn_json(turn: &HistoryTurn) -> Value {
                 "provider_replay".to_owned(),
                 provider_replay_json(assistant.provider_replay.as_ref()),
             );
-            entry.insert("execution".to_owned(), completed_execution_json(&assistant.execution));
+            entry.insert("execution".to_owned(), durable_execution_json(&assistant.execution));
+            insert_definition(&mut entry, assistant.definition);
         }
         HistoryTurn::Interrupted(interrupted) => {
             entry.insert("kind".to_owned(), "interrupted".into());
@@ -104,14 +106,34 @@ pub fn durable_turn_json(turn: &HistoryTurn) -> Value {
                 terminal_reason_label(interrupted.terminal_reason).into(),
             );
             if has_durable_execution_memory(&interrupted.execution) {
-                entry.insert("execution".to_owned(), completed_execution_json(&interrupted.execution));
+                entry.insert("execution".to_owned(), durable_execution_json(&interrupted.execution));
             }
             if let Some(presentation) = &interrupted.cancelled_command {
                 entry.insert("cancelled_command".to_owned(), cancelled_command_json(presentation));
             }
+            insert_definition(&mut entry, interrupted.definition);
         }
     }
     Value::Object(entry)
+}
+
+/// Names the definition a turn ran under, written only when it ran under one.
+pub(crate) fn insert_definition(entry: &mut Map<String, Value>, definition: Option<ContentHash>) {
+    if let Some(definition) = definition {
+        entry.insert("definition".to_owned(), definition.to_string().into());
+    }
+}
+
+/// The definition a stored turn or a turn's closing record names, if it names one.
+///
+/// Only the lowercase hex digest the writer produces is read back: anything else in the slot
+/// is a record no runtime wrote.
+pub(crate) fn parse_definition(entry: &Map<String, Value>) -> Result<Option<ContentHash>, SessionFormatError> {
+    match entry.get("definition") {
+        None => Ok(None),
+        Some(Value::String(text)) => ContentHash::parse(text).map(Some).ok_or(SessionFormatError::Malformed),
+        Some(_) => Err(SessionFormatError::Malformed),
+    }
 }
 
 /// Reads one stored turn back.
@@ -194,12 +216,16 @@ fn parse_compacted_summary(value: &Value) -> Result<CompactedSummaryHistoryTurn,
 
 /// A turn the model answered in full.
 fn parse_assistant(value: &Value) -> Result<AssistantHistoryTurn, SessionFormatError> {
-    let (entry, _) = exact_variant_object(
-        value,
-        &["kind", "user", "assistant", "execution"],
-        &["kind", "user", "assistant", "execution", "provider_replay"],
-    )?;
+    let source = require_object(value)?;
+    let mut keys = vec!["kind", "user", "assistant", "execution"];
+    for optional in ["provider_replay", "definition"] {
+        if source.contains_key(optional) {
+            keys.push(optional);
+        }
+    }
+    let entry = exact_object(value, &keys)?;
     Ok(AssistantHistoryTurn {
+        definition: parse_definition(entry)?,
         user: parse_durable_user_turn(at(entry, "user")?)?,
         assistant: text_at(entry, "assistant")?,
         execution: parse_durable_execution(at(entry, "execution")?)?,
@@ -251,6 +277,7 @@ fn parse_legacy_background_command(value: &Value) -> Result<AssistantHistoryTurn
     require_bool(entry, "expect_url")?;
     require_optional_identifier(at(entry, "background_record_id")?)?;
     Ok(AssistantHistoryTurn {
+        definition: None,
         user,
         assistant: legacy_background_assistant(spoken.as_deref(), &log_path, url.as_deref()),
         execution,
@@ -301,6 +328,9 @@ fn parse_interrupted(value: &Value) -> Result<InterruptedHistoryTurn, SessionFor
     if source.contains_key("terminal_reason") {
         keys.push("terminal_reason");
     }
+    if source.contains_key("definition") {
+        keys.push("definition");
+    }
     let entry = exact_object(value, &keys)?;
 
     let tool_call = match at(entry, "tool_call")? {
@@ -329,6 +359,7 @@ fn parse_interrupted(value: &Value) -> Result<InterruptedHistoryTurn, SessionFor
     }
 
     Ok(InterruptedHistoryTurn {
+        definition: parse_definition(entry)?,
         user: parse_durable_user_turn(at(entry, "user")?)?,
         assistant: optional_text_at(entry, "assistant")?,
         tool_call,
@@ -500,14 +531,6 @@ fn parse_image(value: &Value) -> Result<ImageAttachment, SessionFormatError> {
     })
 }
 
-fn completed_execution_json(execution: &ExecutionMemory) -> Value {
-    let mut completed = execution.clone();
-    for note in &mut completed.context_notes {
-        note.note.complete();
-    }
-    durable_execution_json(&completed)
-}
-
 /// What a turn did, in the order it did it.
 #[must_use]
 pub fn durable_execution_json(execution: &ExecutionMemory) -> Value {
@@ -517,17 +540,17 @@ pub fn durable_execution_json(execution: &ExecutionMemory) -> Value {
     if !execution.external_observations.is_empty() {
         memory.insert(
             "external_observations".to_owned(),
-            serde_json::to_value(&execution.external_observations).expect("typed external data"),
+            crate::plain_json::plain_value(&execution.external_observations),
         );
     }
     if !execution.context_notes.is_empty() || execution.initial_runtime_context.is_some() {
         memory.insert(
             "context_notes".to_owned(),
-            serde_json::to_value(&execution.context_notes).expect("typed context notes"),
+            crate::plain_json::plain_value(&execution.context_notes),
         );
         memory.insert(
             "initial_runtime_context".to_owned(),
-            serde_json::to_value(&execution.initial_runtime_context).expect("captured runtime context"),
+            crate::plain_json::plain_value(&execution.initial_runtime_context),
         );
     }
     memory.insert(
@@ -805,6 +828,10 @@ fn require_u64(object: &Map<String, Value>, key: &str) -> Result<u64, SessionFor
 }
 
 /// One round of calls and their answers.
+#[expect(
+    clippy::expect_used,
+    reason = "the runtime marks review feedback only on failed or denied calls it ran itself, and the public encoders above have no error path to report a record the reader would refuse"
+)]
 fn tool_step_json(step: &ToolExecutionStep, schema: u64) -> Value {
     let mut round = Map::new();
     round.insert("assistant".to_owned(), optional_durable_json(step.assistant.as_deref()));
@@ -890,17 +917,39 @@ pub fn parse_durable_tool_call(value: &Value) -> Result<ToolCall, SessionFormatE
 
 /// One call, and whether its stored arguments could be read.
 fn parse_tool_call(value: &Value) -> Result<(ToolCall, bool), SessionFormatError> {
-    let entry = exact_object(value, &["id", "name", "arguments_json", "provider_result"])?;
+    let entry = require_object(value)?;
+    let issued_as = issued_call_id(entry)?;
+    let known: &[&str] = if entry.contains_key("issued_as") {
+        &["id", "name", "arguments_json", "provider_result", "issued_as"]
+    } else {
+        &["id", "name", "arguments_json", "provider_result"]
+    };
+    exact_object(value, known)?;
     let stored_arguments = text_at(entry, "arguments_json")?;
     let malformed = ArgumentIntegrity::classify(&stored_arguments) == ArgumentIntegrity::MalformedJson;
     let arguments = if malformed { "{}".to_owned() } else { stored_arguments };
     let id = ToolCallId::new(text_at(entry, "id")?).map_err(|_| SessionFormatError::Malformed)?;
     let name = ToolName::new(text_at(entry, "name")?).map_err(|_| SessionFormatError::Malformed)?;
-    let call = match optional_text_at(entry, "provider_result")? {
+    let mut call = match optional_text_at(entry, "provider_result")? {
         None => ToolCall::local(id, name, arguments),
         Some(result) => ToolCall::provider_executed(id, name, arguments, result),
     };
+    call.issued_as = issued_as;
     Ok((call, malformed))
+}
+
+/// The provider's id for a stored call the runtime renamed, absent when it kept the provider's.
+pub(crate) fn issued_call_id(entry: &Map<String, Value>) -> Result<Option<IssuedCallId>, SessionFormatError> {
+    let Some(value) = entry.get("issued_as") else {
+        return Ok(None);
+    };
+    let issued = IssuedCallId::deserialize(value).map_err(|_| SessionFormatError::Malformed)?;
+    if issued.id.as_str().len() > MAX_CONVERSATION_IDENTITY_BYTES
+        || issued.source.model.as_str().len() > MAX_CONVERSATION_IDENTITY_BYTES
+    {
+        return Err(SessionFormatError::Malformed);
+    }
+    Ok(Some(issued))
 }
 
 /// One answer, and what its text no longer states.
@@ -917,10 +966,7 @@ fn tool_result_json(result: &PersistedToolResult, schema: u64) -> Result<Value, 
     let mut json = Map::new();
     json.insert("tool_call_id".to_owned(), durable_json(result.call.as_str()));
     json.insert("tool_name".to_owned(), durable_json(result.tool_name.as_str()));
-    json.insert(
-        "status".to_owned(),
-        serde_json::to_value(result.status).expect("a status is a name"),
-    );
+    json.insert("status".to_owned(), crate::plain_json::plain_value(&result.status));
     json.insert("output".to_owned(), durable_json(&result.output));
     json.insert(
         "output_handle".to_owned(),
@@ -932,7 +978,7 @@ fn tool_result_json(result: &PersistedToolResult, schema: u64) -> Result<Value, 
     json.insert("truncated".to_owned(), memory.was_truncated().into());
     json.insert(
         "output_fragments".to_owned(),
-        serde_json::to_value(memory.output_fragments()).expect("typed tool output fragments serialize"),
+        crate::plain_json::plain_value(&memory.output_fragments()),
     );
     json.insert(
         "tool_image_handle".to_owned(),
@@ -940,21 +986,21 @@ fn tool_result_json(result: &PersistedToolResult, schema: u64) -> Result<Value, 
     );
     json.insert(
         "observations".to_owned(),
-        serde_json::to_value(memory.observations()).expect("typed tool result observations serialize"),
+        crate::plain_json::plain_value(&memory.observations()),
     );
     if schema >= 16 {
         json.insert(
             "tool_images".to_owned(),
-            serde_json::to_value(memory.images()).expect("typed tool images serialize"),
+            crate::plain_json::plain_value(&memory.images()),
         );
         json.insert(
             "coverage".to_owned(),
-            serde_json::to_value(memory.coverage()).expect("typed coverage serializes"),
+            crate::plain_json::plain_value(&memory.coverage()),
         );
         json.insert("images_unavailable".to_owned(), memory.images_unavailable().into());
         json.insert(
             "image_unavailable_cause".to_owned(),
-            serde_json::to_value(memory.image_unavailable_cause()).expect("typed image cause serializes"),
+            crate::plain_json::plain_value(&memory.image_unavailable_cause()),
         );
     }
     json.insert("provider_native".to_owned(), result.provider_native.into());
@@ -1410,9 +1456,7 @@ fn valueless(
 
 /// The provider's own rendering of one assistant turn, on the way out.
 fn provider_replay_json(replay: Option<&ProviderReplay>) -> Value {
-    replay.map_or(Value::Null, |replay| {
-        serde_json::to_value(replay).expect("a provider replay is a record")
-    })
+    replay.map_or(Value::Null, |replay| crate::plain_json::plain_value(&replay))
 }
 
 /// The provider's own rendering of one assistant turn, read back.
@@ -1443,10 +1487,7 @@ fn terminal_action_json(presentation: TerminalActionPresentation) -> Value {
         }
         TerminalActionPresentation::Failed(failed) => {
             json.insert("kind".to_owned(), "failed".into());
-            json.insert(
-                "code".to_owned(),
-                serde_json::to_value(failed).expect("a failure code is a name"),
-            );
+            json.insert("code".to_owned(), crate::plain_json::plain_value(&failed));
         }
     }
     Value::Object(json)

@@ -33,7 +33,7 @@ pub async fn observe_worker(client: &Client, provider: ProviderKind) -> Sendable
         Err(_) => None,
     };
     let mut subscription = client.subscribe(worker_heartbeat_filter(provider)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let heartbeat = tokio::time::timeout(FRESH, async {
         loop {
             let message = subscription.next().await.ok_or("the heartbeat subscription ended")?;

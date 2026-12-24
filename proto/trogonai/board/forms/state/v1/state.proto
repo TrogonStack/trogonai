@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.board.forms.state.v1;
+
+import "trogonai/board/board/v1/values.proto";
+import "trogonai/board/forms/v1/values.proto";
+
+// IssueFormStateSnapshot is the complete rebuildable issue form state. A zero
+// revision is the initial state before any event.
+message IssueFormStateSnapshot {
+  uint64 revision = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 2;
+  trogonai.board.forms.v1.IssueForm form = 3;
+  // Earlier revisions, kept so a retried submission can render the revision it named.
+  repeated trogonai.board.forms.v1.IssueForm archived = 4;
+}

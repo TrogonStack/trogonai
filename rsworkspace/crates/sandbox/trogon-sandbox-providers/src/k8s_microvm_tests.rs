@@ -15,8 +15,8 @@ use k8s_openapi::jiff::Timestamp;
 use tokio::sync::watch;
 use trogon_sandbox_contract::{
     BootMode, CloneAuth, CredentialInjection, CredentialProvider, CredentialRequest, CredentialScope,
-    CredentialTransform, DomainPattern, DomainRule, DomainRuleAction, HeaderName, IsolationTier, NetworkPolicy,
-    OutputRetention, PrivilegedAccess, PullSecretId, SecretRef, UnixSignal,
+    CredentialTransform, DomainPattern, DomainRule, DomainRuleAction, GuestArchitecture, HeaderName, IsolationTier,
+    NetworkPolicy, OutputRetention, PrivilegedAccess, PullSecretId, SecretRef, UnixSignal,
 };
 use trogon_sandbox_protocol::{CA_TRUST_ENV_VARS, DEFAULT_MAX_OUTPUT_BYTES};
 
@@ -203,6 +203,9 @@ struct MockK8sOps {
     signal_keeps_exec_running: std::sync::atomic::AtomicBool,
     remote_exec: Mutex<Option<Arc<RemoteExecLifetime>>>,
     exec_output: Mutex<Option<PodExecOutput>>,
+    /// What a marker signal exec answers, so a test can shape its exit code
+    /// and survivor list the way the guest script does.
+    signal_output: Mutex<Option<PodExecOutput>>,
     /// The apiserver clock `list_jobs` and `list_pods` report.
     list_clock: Mutex<Option<ApiServerClock>>,
     /// When set, every created object carries the namespace and uid the
@@ -244,6 +247,7 @@ impl MockK8sOps {
             signal_keeps_exec_running: std::sync::atomic::AtomicBool::new(false),
             remote_exec: Mutex::new(None),
             exec_output: Mutex::new(None),
+            signal_output: Mutex::new(None),
             list_clock: Mutex::new(Some(mock_clock())),
             stamp_identity: AtomicBool::new(false),
             uidless: AtomicBool::new(false),
@@ -589,6 +593,13 @@ impl K8sOps for MockK8sOps {
             .locked()
             .clone()
             .filter(|_| !is_signal)
+            .or_else(|| {
+                if is_signal {
+                    self.signal_output.locked().clone()
+                } else {
+                    None
+                }
+            })
             .unwrap_or_default())
     }
 
@@ -676,42 +687,6 @@ fn pod_spec(job: &Job) -> FixtureResult<&PodSpec> {
 
 fn job_spec(job: &Job) -> FixtureResult<&JobSpec> {
     Ok(job.spec.as_ref().ok_or("job has no spec")?)
-}
-
-async fn deadline_requires_confirmed_signal_or_an_explicit_error(signal_hangs: bool) -> TestResult {
-    let mock = MockK8sOps::new(vec![]);
-    let remote = Arc::new(RemoteExecLifetime::default());
-    *mock.remote_exec.locked() = Some(remote.clone());
-    mock.exec_hangs.store(true, Ordering::SeqCst);
-    mock.signal_errors.store(!signal_hangs, Ordering::SeqCst);
-    mock.signal_hangs.store(signal_hangs, Ordering::SeqCst);
-    let result = provider(mock.clone())
-        .exec_in_pod_bounded(
-            "pod",
-            vec!["fixture-held-remote-exec".into()],
-            "SANDBOX_EXECUTION_ID=timeout-ownership",
-            Duration::from_secs(3),
-            1024,
-        )
-        .await;
-    let still_running = remote.running.load(Ordering::SeqCst);
-    let signal_attempts = remote.signal_attempts.load(Ordering::SeqCst);
-    remote.release.cancel();
-    let task = remote.task.locked().take().ok_or("missing value")?;
-    task.await?;
-    assert!(
-        still_running,
-        "the failed signaling fixture must positively retain its independent remote execution"
-    );
-    assert_eq!(
-        signal_attempts, 1,
-        "the public bounded execution must reach its marker kill attempt"
-    );
-    assert!(
-        result.is_err(),
-        "an unconfirmed kill cannot become a terminal timed_out output while the remote execution remains alive: {result:?}"
-    );
-    Ok(())
 }
 
 fn job_pod(name: &str, phase: &str, agent: ContainerState) -> Pod {

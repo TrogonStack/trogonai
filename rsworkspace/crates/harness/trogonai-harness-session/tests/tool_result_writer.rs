@@ -1,4 +1,5 @@
 //! Delegated result writers cannot widen the session capability they came from.
+#![allow(clippy::unwrap_used)]
 
 use futures_executor::block_on;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;

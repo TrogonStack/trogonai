@@ -20,7 +20,7 @@ use serde_json::Value;
 use trogonai_harness_auth::{ApiKeyValidator, ApiKeyVerdict};
 use trogonai_harness_contracts::provider::{
     Delivery, EventStream, NetworkFailure, NetworkFailureCause, ProviderAdmission, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider,
+    StreamEvent, StreamProvider, refuses_for_quota,
 };
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::clock::{Clock, Timer};
@@ -445,6 +445,10 @@ impl<T: HttpTransport> GatewayProvider<T> {
                 outcome,
             }) {
                 SetupAction::Succeed => {
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "`decide_setup` answers `Succeed` only for `SetupOutcome::Succeeded`, which is built only beside a response"
+                    )]
                     let response = answered.expect("a setup that succeeded is holding its response");
                     if attempt < limit
                         && !response.is_success()
@@ -866,6 +870,7 @@ fn decode(
                     {
                         state.completion.succeed();
                     }
+                    state.exhausted = true;
                     state.body.take();
                 }
                 return Some((Ok(event), state));
@@ -873,11 +878,10 @@ fn decode(
             if state.exhausted {
                 return None;
             }
+            // Every path that drops the body also marks the stream exhausted.
+            let body = state.body.as_mut()?;
             let chunk_result = if let Some(watch) = state.stall_watch.as_mut() {
-                match watch
-                    .next_chunk(state.body.as_mut().expect("an active response body"))
-                    .await
-                {
+                match watch.next_chunk(body).await {
                     Ok(chunk) => chunk,
                     Err(error) => {
                         state.exhausted = true;
@@ -886,7 +890,7 @@ fn decode(
                     }
                 }
             } else {
-                state.body.as_mut().expect("an active response body").next().await
+                body.next().await
             };
             let pushed = match chunk_result {
                 Some(Ok(chunk)) => {
@@ -942,10 +946,8 @@ async fn refusal(response: HttpResponse, authorization: &GatewayAuthorization) -
 
     match status {
         401 | 403 => ProviderError::Unauthorized(message),
-        429 => match ProviderError::from_upstream(status, detail) {
-            ProviderError::QuotaExhausted => ProviderError::QuotaExhausted,
-            _ => ProviderError::RateLimited { retry_after },
-        },
+        429 if refuses_for_quota(status, &detail) => ProviderError::QuotaExhausted,
+        429 => ProviderError::RateLimited { retry_after },
         400 if crate::failure::provider_rejected_request_size(&detail) => {
             ProviderError::Upstream { status: 413, message }
         }

@@ -4,6 +4,11 @@
 //! ```text
 //! cargo test -p trogon-sandbox-docker-worker --test live_checkpoint -- --ignored --nocapture
 //! ```
+//!
+//! The checkpoint tests need Docker: on an engine with no checkpoint endpoint, such as Podman, they print
+//! `skipped:` and pass without checking anything.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 
 mod docker_support;
 mod zot_support;
@@ -17,7 +22,7 @@ use trogon_sandbox_contract::{ArtifactType, BootMode, OciArtifactRef, OciImageRe
 use trogon_sandbox_docker_worker::snapshot::{layer_is_checkpoint, pull_snapshot_layer, push_checkpoint_artifact};
 use trogon_sandbox_docker_worker::{checkpoint_name_from_annotations, gzip_checkpoint, tar_checkpoint_dir};
 use trogon_sandbox_protocol::{FreezeOutcome, HeldLease, Provider, ThawOutcome};
-use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
+use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
 use zot_support::{Zot, build_registry_provider, sleeper_spec, snapshot_lease_with_parent};
 
 // The UUID is generated in PID 1 and survives only in the process environment.
@@ -67,7 +72,10 @@ async fn offline_namespace(id: &str) -> TestResult<String> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker experimental mode, CRIU, and zot; run with --ignored"]
 async fn live_checkpoint_keeps_container_running() -> TestResult {
-    let engine = Arc::new(BollardEngine::connect()?);
+    if !docker_support::engine_has_checkpoint_endpoint().await? {
+        return Ok(());
+    }
+    let engine = Arc::new(docker_support::engine().await?);
     if !engine.experimental_enabled().await? {
         return Err("enable the Docker daemon experimental mode to checkpoint a running container".into());
     }
@@ -75,7 +83,7 @@ async fn live_checkpoint_keeps_container_running() -> TestResult {
     let zot = Zot::start().await?;
     let provider = LocalDockerProvider::new(
         Arc::clone(&engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
 
     let mut worker = build_registry_provider(&zot, Default::default()).await?;
@@ -194,6 +202,9 @@ async fn docker(args: &[&str]) -> TestResult<String> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker experimental mode, CRIU, and zot; run with --ignored"]
 async fn frozen_lease_checkpoints_and_stays_frozen() -> TestResult {
+    if !docker_support::engine_has_checkpoint_endpoint().await? {
+        return Ok(());
+    }
     let zot = Zot::start().await?;
     let mut worker = build_registry_provider(&zot, Default::default()).await?;
     Arc::get_mut(&mut worker.provider)
@@ -278,7 +289,9 @@ async fn startup_sweep_removes_only_this_scope() -> TestResult {
         .scope_checkpoint_images(scope.clone());
     let mine = format!("trogon-sandbox-live:{scope}-{}", fresh_id());
     let other = format!("trogon-sandbox-live:{}-{}", fresh_id(), fresh_id());
-    for tag in [&mine, &other] {
+    // Podman's reference filter matches on the short name, so it lists this one too.
+    let elsewhere = format!("registry.example.com/trogon-sandbox-live:{scope}-{}", fresh_id());
+    for tag in [&mine, &other, &elsewhere] {
         docker(&["tag", ALPINE_IMAGE, tag]).await?;
     }
     let result = async {
@@ -288,10 +301,11 @@ async fn startup_sweep_removes_only_this_scope() -> TestResult {
             "own leftover tag survived"
         );
         docker(&["image", "inspect", &other]).await?;
+        docker(&["image", "inspect", &elsewhere]).await?;
         TestResult::Ok(())
     }
     .await;
     let _ = docker(&["rmi", &mine]).await;
-    docker(&["rmi", &other]).await?;
+    docker(&["rmi", &other, &elsewhere]).await?;
     result
 }

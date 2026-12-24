@@ -6,6 +6,8 @@ use std::sync::Arc;
 use trogonai_harness_contracts::Tool;
 use trogonai_harness_types::{ToolCall, ToolName};
 
+use crate::clamp_policy::OutputShape;
+
 /// A rejected registration.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
@@ -20,12 +22,23 @@ pub enum RegistryError {
 
 /// Every tool available to a turn.
 ///
-/// Ordered by name so the advertised tool list, and therefore the prompt prefix,
+/// Ordered by name by default so the advertised tool list, and therefore the prompt prefix,
 /// is byte-identical across runs. That determinism is what makes provider prompt
 /// caching effective and makes a replayed session reproduce.
+///
+/// A tool may carry an [`OutputShape`] chosen by whoever composed the set. It
+/// travels with the tool under its name and leaves with it on removal.
 #[derive(Default, Clone)]
 pub struct Registry {
-    tools: BTreeMap<ToolName, Arc<dyn Tool>>,
+    tools: BTreeMap<ToolName, Registered>,
+    registration_order: Option<Vec<ToolName>>,
+}
+
+/// One registered tool and how its results are cut.
+#[derive(Clone)]
+struct Registered {
+    tool: Arc<dyn Tool>,
+    shape: Option<OutputShape>,
 }
 
 impl Registry {
@@ -35,13 +48,37 @@ impl Registry {
         Self::default()
     }
 
+    /// An empty registry that advertises tools in the order the caller adds them.
+    ///
+    /// Use this only when the composition root supplies a stable order.
+    #[must_use]
+    pub fn in_registration_order() -> Self {
+        Self {
+            registration_order: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
     /// Adds a tool, refusing to shadow an existing name.
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> Result<(), RegistryError> {
+        self.insert(tool, None)
+    }
+
+    /// Adds a tool whose results are shaped by `shape`, refusing to shadow an
+    /// existing name.
+    pub fn register_shaped(&mut self, tool: Arc<dyn Tool>, shape: OutputShape) -> Result<(), RegistryError> {
+        self.insert(tool, Some(shape))
+    }
+
+    fn insert(&mut self, tool: Arc<dyn Tool>, shape: Option<OutputShape>) -> Result<(), RegistryError> {
         let name = tool.spec().name.clone();
         if self.tools.contains_key(&name) {
             return Err(RegistryError::DuplicateName(name));
         }
-        self.tools.insert(name, tool);
+        if let Some(order) = &mut self.registration_order {
+            order.push(name.clone());
+        }
+        self.tools.insert(name, Registered { tool, shape });
         Ok(())
     }
 
@@ -50,10 +87,16 @@ impl Registry {
     /// For a composition root that serves a name another way: it removes the
     /// tool it is replacing and registers the replacement, so the swap is a
     /// decision written down rather than a shadowing [`Self::register`] would
-    /// refuse. Order is by name, so the replacement is advertised where the
-    /// original was.
+    /// refuse. With name ordering the replacement keeps its place. With
+    /// registration ordering the replacement goes last.
+    ///
+    /// The tool's output shape leaves with it.
     pub fn remove(&mut self, name: &ToolName) -> Option<Arc<dyn Tool>> {
-        self.tools.remove(name)
+        let removed = self.tools.remove(name)?;
+        if let Some(order) = &mut self.registration_order {
+            order.retain(|entry| entry != name);
+        }
+        Some(removed.tool)
     }
 
     /// Adds a tool, returning the registry, for chained setup.
@@ -62,10 +105,33 @@ impl Registry {
         Ok(self)
     }
 
+    /// Adds a tool whose results are shaped by `shape`, returning the
+    /// registry, for chained setup.
+    pub fn with_shaped(mut self, tool: Arc<dyn Tool>, shape: OutputShape) -> Result<Self, RegistryError> {
+        self.register_shaped(tool, shape)?;
+        Ok(self)
+    }
+
     /// Looks up a tool by the name the model used.
     #[must_use]
     pub fn get(&self, name: &ToolName) -> Option<&Arc<dyn Tool>> {
-        self.tools.get(name)
+        self.tools.get(name).map(|registered| &registered.tool)
+    }
+
+    /// The shape the tool named `name` uses, when its composer chose one.
+    #[must_use]
+    pub fn output_shape(&self, name: &ToolName) -> Option<OutputShape> {
+        self.tools.get(name).and_then(|registered| registered.shape)
+    }
+
+    /// Whether the tool registered under this name declares its calls a change to a file.
+    ///
+    /// The declaration is the only thing that makes a call a file mutation. A tool's name
+    /// says nothing either way: a host tool may declare an edit under any name, and a tool
+    /// that happens to be called `write_file` without declaring one is an ordinary call.
+    #[must_use]
+    pub fn declares_file_mutation(&self, name: &ToolName) -> bool {
+        self.get(name).is_some_and(|tool| tool.file_mutation().is_some())
     }
 
     /// Makes a local call explicit before it is stored or admitted.
@@ -100,9 +166,18 @@ impl Registry {
         self.tools.is_empty()
     }
 
+    fn entries(&self) -> impl Iterator<Item = (&ToolName, &Registered)> {
+        let mut sorted = self.tools.iter();
+        let mut ordered = self.registration_order.as_ref().map(|names| names.iter());
+        std::iter::from_fn(move || match &mut ordered {
+            Some(names) => self.tools.get_key_value(names.next()?),
+            None => sorted.next(),
+        })
+    }
+
     /// Every registered name, in advertised order.
     pub fn names(&self) -> impl Iterator<Item = &ToolName> {
-        self.tools.keys()
+        self.entries().map(|(name, _)| name)
     }
 
     /// Every registered tool, in advertised order.
@@ -111,14 +186,14 @@ impl Registry {
     /// particular host and policy would advertise. A caller rendering progress
     /// has to recognise a label from a tool it would never offer again.
     pub fn tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
-        self.tools.values()
+        self.entries().map(|(_, registered)| &registered.tool)
     }
 }
 
 impl std::fmt::Debug for Registry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Registry")
-            .field("tools", &self.tools.keys().collect::<Vec<_>>())
+            .field("tools", &self.names().collect::<Vec<_>>())
             .finish()
     }
 }

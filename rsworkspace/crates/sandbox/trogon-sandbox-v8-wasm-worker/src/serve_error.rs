@@ -1,5 +1,5 @@
-use async_nats::ConnectError;
 use trogon_sandbox_contract::TokenError;
+use trogon_sandbox_protocol::NatsConnectError as ConnectError;
 
 use crate::WorkerError;
 

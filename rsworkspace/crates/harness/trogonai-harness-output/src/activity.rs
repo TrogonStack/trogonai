@@ -200,14 +200,13 @@ fn write_elapsed(label: &mut String, seconds: u64) {
     let total_minutes = seconds / 60;
     let mins = total_minutes % 60;
     let hours = total_minutes / 60;
-    let written = if hours > 0 {
+    let _ = if hours > 0 {
         write!(label, "{hours}h{mins}m{secs}s")
     } else if mins > 0 {
         write!(label, "{mins}m{secs}s")
     } else {
         write!(label, "{secs}s")
     };
-    written.expect("writing into a String cannot fail");
 }
 
 /// Records whether the runtime is waiting on the person, and keeps the clock honest.
@@ -339,7 +338,7 @@ fn write_activity_part(label: &mut String, first: &mut bool, part: &ActivityPart
     }
     *first = false;
     let noun = if part.count == 1 { part.singular } else { part.plural };
-    write!(label, "{} {noun} {}", part.count, part.verb).expect("writing into a String cannot fail");
+    let _ = write!(label, "{} {noun} {}", part.count, part.verb);
 }
 
 /// A token count in as few characters as it can be said in.

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use trogonai_harness_text::width::{prefix_by_width_ignoring_ansi, visible_width_ignoring_ansi};
 use trogonai_harness_types::{CommandProcessOutcome, ToolActivityKind, ToolOutcomeKind, ToolPresentationGroupId};
 
-use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::code_highlight::{self, Theme as HighlightTheme};
 use crate::code_highlight_languages;
 use crate::transcript_blocks::{
@@ -271,7 +271,7 @@ fn observe_tool(summary: &mut Summary, detail: Option<&ToolDetailRecord>) {
 
 fn append_segment(output: &mut String, count: usize, label: &str) {
     if count != 0 {
-        write!(output, " \u{b7} {count} {label}").expect("writing to a String cannot fail");
+        let _ = write!(output, " \u{b7} {count} {label}");
     }
 }
 
@@ -938,7 +938,7 @@ fn build(entries: &[TranscriptEntry], details: &[ToolDetailRecord], cols: u16) -
         None,
         None,
     )
-    .expect("no checkpoint can report pending input")
+    .uninterrupted()
 }
 
 /// Builds a compact tool-group projection.
@@ -962,7 +962,7 @@ pub fn build_styled(
         None,
         None,
     )
-    .expect("no checkpoint can report pending input")
+    .uninterrupted()
 }
 
 /// Builds an expanded projection and checks for pending input at bounded intervals.
@@ -1116,7 +1116,7 @@ pub fn build_styled_focused(
         styles,
         None,
     )
-    .expect("no checkpoint can report pending input")
+    .uninterrupted()
 }
 
 /// Builds a focused compact projection with bounded interruption checks.
@@ -1167,7 +1167,7 @@ fn build_with_stats(
         Some(stats),
         None,
     )
-    .expect("no checkpoint can report pending input")
+    .uninterrupted()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1243,9 +1243,10 @@ where
     }
     for group in &mut presentation_groups {
         build_checkpoint::tick(checkpoint.as_deref_mut())?;
+        // Every index here was admitted with a status entry id, so the keys order exactly as the ids do.
         group
             .status_indices
-            .sort_by_key(|&index| tool_status_entry_id(&entries[index]).expect("status entry"));
+            .sort_by_key(|&index| tool_status_entry_id(&entries[index]));
     }
 
     if mode == ProjectionMode::Expanded {
@@ -1265,11 +1266,14 @@ where
         let mut index = 0;
         while index < entries.len() {
             build_checkpoint::tick(checkpoint.as_deref_mut())?;
-            if presentation_group_indices[index].is_some() || tool_status_entry_id(&entries[index]).is_none() {
+            if presentation_group_indices[index].is_some() {
                 index += 1;
                 continue;
             }
-            let entry_id = tool_status_entry_id(&entries[index]).expect("checked status entry");
+            let Some(entry_id) = tool_status_entry_id(&entries[index]) else {
+                index += 1;
+                continue;
+            };
             let detail = detail_for_entry(details, &detail_indices, entry_id, &mut stats);
             if status_names_ask(&entries[index], detail) {
                 index += 1;

@@ -16,9 +16,6 @@ use trogonai_harness_types::{ModelId, OutputFormat};
 
 use crate::model_catalog::AccessMetadata;
 
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
-
 /// The route name shown beside each model id, matching upstream
 /// `providerDisplayName`.
 fn provider_display_name(provider: &ProviderId) -> &str {
@@ -148,33 +145,31 @@ impl<'a> ModelListSnapshot<'a> {
     pub fn render_text(&self) -> String {
         let mut out = String::new();
         if self.ids.is_empty() {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "[models] no models returned by {}",
                 self.empty_catalog_provider_name()
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             if let Some(explanation) = self.catalog_explanation() {
-                writeln!(out, "[models] {explanation}").expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "[models] {explanation}");
             }
             return out;
         }
 
-        writeln!(out, "[models] {} available", self.ids.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "[models] {} available", self.ids.len());
         let shown = self.shown_count();
         for id in &self.ids[..shown] {
             if self.provider == ProviderId::Gateway {
-                writeln!(out, " - {}", id.as_str()).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, " - {}", id.as_str());
             } else {
-                writeln!(out, " - {} · {}", id.as_str(), provider_display_name(&self.provider))
-                    .expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, " - {} · {}", id.as_str(), provider_display_name(&self.provider));
             }
         }
         if self.ids.len() > shown {
-            writeln!(out, " ... and {} more", self.ids.len() - shown).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, " ... and {} more", self.ids.len() - shown);
         }
         if let Some(explanation) = self.catalog_explanation() {
-            writeln!(out, "[models] {explanation}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[models] {explanation}");
         }
         out
     }
@@ -184,28 +179,27 @@ impl<'a> ModelListSnapshot<'a> {
     pub fn render_interactive_body(&self) -> String {
         let mut out = String::new();
         if self.ids.is_empty() {
-            write!(out, "no models returned by {}", self.empty_catalog_provider_name()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "no models returned by {}", self.empty_catalog_provider_name());
             if let Some(explanation) = self.catalog_explanation() {
-                write!(out, "\n{explanation}").expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "\n{explanation}");
             }
             return out;
         }
 
-        write!(out, "{} available", self.ids.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "{} available", self.ids.len());
         let shown = self.shown_count();
         for id in &self.ids[..shown] {
             if self.provider == ProviderId::Gateway {
-                write!(out, "\n - {}", id.as_str()).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "\n - {}", id.as_str());
             } else {
-                write!(out, "\n - {} · {}", id.as_str(), provider_display_name(&self.provider))
-                    .expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, "\n - {} · {}", id.as_str(), provider_display_name(&self.provider));
             }
         }
         if self.ids.len() > shown {
-            write!(out, "\n ... and {} more", self.ids.len() - shown).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "\n ... and {} more", self.ids.len() - shown);
         }
         if let Some(explanation) = self.catalog_explanation() {
-            write!(out, "\n{explanation}").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "\n{explanation}");
         }
         out
     }
@@ -238,7 +232,12 @@ impl<'a> ModelListSnapshot<'a> {
             ids,
             models,
         };
-        serde_json::to_string(&document).expect("a listing of names and counts serializes")
+        #[expect(
+            clippy::expect_used,
+            reason = "a struct of strings, counts and flags with string-keyed fields always serializes as JSON"
+        )]
+        let encoded = serde_json::to_string(&document).expect("a listing of names and counts serializes");
+        encoded
     }
 
     /// How many of the ids are listed rather than counted.

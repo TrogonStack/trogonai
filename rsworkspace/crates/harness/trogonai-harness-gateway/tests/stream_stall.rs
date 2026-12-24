@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! A response body that goes silent ends as a stalled stream instead of waiting forever.
 
 use std::collections::BTreeMap;

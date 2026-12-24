@@ -78,15 +78,19 @@ fn prompt_request(handles: &PromptHandles<OfflineTransport>) -> PromptRequest {
 }
 
 fn prompt_request_with_text(handles: &PromptHandles<OfflineTransport>, prompt_text: &str) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(7)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [{"type":"text", "text":prompt_text}]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(7)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [{"type":"text", "text":prompt_text}]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
 }
 
 fn setup(
@@ -112,8 +116,8 @@ fn setup(
         "/profile/sessions",
         trogonai_harness_session::log_markers::OpenMode::Writable,
     );
-    let writable = futures_executor::block_on(
-        root.start_writable_session(
+    let mut writable = futures_executor::block_on(
+        root.start_conversation_session(
             trogonai_harness_session::DurableSessionState::new(
                 session.session_id.clone(),
                 trogonai_harness_session::WorkspaceRoot::new(
@@ -134,8 +138,12 @@ fn setup(
         ),
     )
     .expect("writable session log");
+    futures_executor::block_on(
+        trogonai_harness_session::start::attach_loaded_writable_child_capability(root.display_root(), &mut writable),
+    )
+    .expect("a tool result store");
     session.log = crate::active_session::SessionLog::writable(
-        trogonai_harness_session::NativeWritableSession::EventLog(writable),
+        trogonai_harness_session::NativeWritableSession::from_conversation(writable),
     );
     state.connection.borrow_mut().workspace_root = Some(session.settings().workspace_root.clone());
     state.active_session = Some(session);
@@ -370,9 +378,7 @@ fn a_failed_durable_history_append_blocks_the_next_prompt_before_generation() {
         ),
     ]);
     let (_sink, handles, private_dir) = setup(provider.clone());
-    private_dir
-        .faults()
-        .fail_writes_on_payload(b"\"kind\":\"history_turn_committed\"");
+    private_dir.faults().fail_writes_on_payload(b"\"turn_completed\":");
 
     let failed_outcome = futures_executor::block_on(
         AcpPromptHandler.handle_prompt(handles.clone(), prompt_request_with_text(&handles, "unsaved prompt")),
@@ -384,15 +390,6 @@ fn a_failed_durable_history_append_blocks_the_next_prompt_before_generation() {
         private_dir.faults().refused_writes() > 0,
         "the actual terminal history write must reach the targeted storage refusal"
     );
-    let log = futures_executor::block_on(handles.session.log.lock());
-    assert!(
-        log.as_ref()
-            .and_then(trogonai_harness_session::NativeWritableSession::degraded_tail)
-            .is_some(),
-        "the injected failure must leave the durable tail requiring recovery"
-    );
-    drop(log);
-
     let blocked = futures_executor::block_on(
         AcpPromptHandler.handle_prompt(handles.clone(), prompt_request_with_text(&handles, "blocked follow-up")),
     )
@@ -402,13 +399,5 @@ fn a_failed_durable_history_append_blocks_the_next_prompt_before_generation() {
         1,
         provider.request_count(),
         "the follow-up must be refused before sending unsaved history to the model"
-    );
-
-    let log = futures_executor::block_on(handles.session.log.lock());
-    assert!(
-        log.as_ref()
-            .and_then(trogonai_harness_session::NativeWritableSession::degraded_tail)
-            .is_some(),
-        "a failed next prompt must leave the unsaved durable tail visible"
     );
 }

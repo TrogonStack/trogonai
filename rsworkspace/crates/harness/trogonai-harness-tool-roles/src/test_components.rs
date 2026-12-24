@@ -4,8 +4,8 @@
 //! serves the component that `mise run harness:components` builds into the
 //! workspace's `target/components`, admitted to the test's workspace and
 //! reading through the test host's own directory tree, such as a
-//! `MemoryFileSystem`. A checkout that has not built them gets `None`, and the
-//! test skips, saying so, as the other component tests do.
+//! `MemoryFileSystem`. A test in a checkout that has not built them fails,
+//! unless its crate's build script marks it ignored.
 //!
 //! A crate that depends on this one from outside the workspace, such as a git
 //! dependency, builds its components somewhere else, so
@@ -13,7 +13,6 @@
 //! instead.
 
 use std::collections::HashMap;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -36,7 +35,8 @@ static COMPILED: Mutex<Option<HashMap<Vec<String>, Arc<CompiledToolRoles>>>> = M
 /// `workspace` and reaching it through `directories` and `files`, the same
 /// files by path, such as one `MemoryFileSystem` passed as both.
 ///
-/// Returns `false`, after saying why, when the components are not built.
+/// Returns `false` when the components are not built, which the caller must
+/// treat as a failure: a test that returned early would pass unrun.
 ///
 /// # Panics
 ///
@@ -51,10 +51,6 @@ pub fn register_file_tools(
     files: Arc<dyn FileSystem>,
 ) -> bool {
     let Some(compiled) = compiled(names) else {
-        let _ = writeln!(
-            io::stderr(),
-            "skipping: needs the tool components; run mise run harness:components"
-        );
         return false;
     };
     let roles = NativeToolRoles::from_compiled_admitted(compiled, Some(workspace), None, None, None, None)
@@ -105,3 +101,6 @@ fn compiled(names: &[&str]) -> Option<Arc<CompiledToolRoles>> {
     cache.insert(key, Arc::clone(&compiled));
     Some(compiled)
 }
+
+#[cfg(test)]
+mod tests;

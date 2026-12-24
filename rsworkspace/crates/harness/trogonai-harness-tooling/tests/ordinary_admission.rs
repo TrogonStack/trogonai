@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Which rung of the ladder settles a call that is not a file mutation.
 
 use std::path::Path;
@@ -45,6 +47,7 @@ impl Declared {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             host: None,
             approval: false,

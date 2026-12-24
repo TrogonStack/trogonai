@@ -15,9 +15,11 @@
 //! with the reason printed.
 //!
 //! The components are compiled once per process, beside the rest of the launch,
-//! and the first registry to need them waits for them. The built-in copies'
-//! compiled code is kept in the profile's `cache/tool-components`, so a release
-//! compiles them on its first launch only. Each registry admits them to
+//! and the first registry to need them waits for them. A release carries the
+//! built-in copies' code precompiled for its target, and loads it without
+//! compiling. Otherwise, or on a host that cannot run that code, their
+//! compiled code is kept in the profile's `cache/tool-components`, so they are
+//! compiled on the first launch only. Each registry admits them to
 //! its own workspace root, and a component sees nothing outside that root.
 //! A write or edit is staged and previewed before permission is asked, and the
 //! component then runs once, held to the exact change that was approved. A
@@ -30,14 +32,14 @@
 //! or copy only from the approved source to the approved destination.
 //! The tools that run commands or reach the network stay native here.
 
-/// Embeds each named component from the directory `build.rs` was given.
+/// Embeds each component `<stem>.wasm` from the directory `build.rs` was given.
 #[cfg(trogonai_embedded_tool_components)]
 macro_rules! embedded {
-    ($($name:literal),* $(,)?) => {
-        &[$((
-            $name,
-            include_bytes!(concat!(env!("TROGONAI_EMBEDDED_TOOL_COMPONENTS"), "/", $name))
-                as &[u8],
+    ($($stem:literal),* $(,)?) => {
+        &[$(embedded_component!(
+            concat!($stem, ".wasm"),
+            include_bytes!(concat!(env!("TROGONAI_EMBEDDED_TOOL_COMPONENTS"), "/", $stem, ".wasm")),
+            $stem
         )),*]
     };
 }
@@ -52,14 +54,15 @@ use trogonai_harness_host::{Clock, Tracer};
 use trogonai_harness_tool_roles::tool_adapter::{
     compile_embedded_tool_components, compile_tool_components, component_tools,
 };
-use trogonai_harness_tool_roles::{CompiledToolRoles, NativeToolRoles, ToolComponentPath};
+use trogonai_harness_tool_roles::{CompiledToolRoles, EmbeddedComponent, NativeToolRoles, ToolComponentPath};
 use trogonai_harness_tooling::Registry;
 
 use crate::constants::TOOL_COMPONENTS;
 use constants::{COMPILING, EMBEDDED, MISSING, NATIVE, SELECTED, VARIABLE};
 
-/// Components as a binary carries them: each file name and its bytes.
-type Embedded = [(&'static str, &'static [u8])];
+/// Components as a binary carries them: each file name, its bytes and, in a
+/// release, its precompiled code.
+type Embedded = [EmbeddedComponent<'static>];
 
 /// Compiled components, `None` when none are served (an isolated backend).
 type Compiled = Result<Option<Arc<CompiledToolRoles>>, String>;
@@ -197,8 +200,10 @@ fn prepared_cache(profile: &Path) -> Option<PathBuf> {
     let store = trogonai_harness_host::PrivateStore::new(trogonai_harness_host_native::open_private_dir(profile).ok()?);
     futures_executor::block_on(async {
         let mut level = store;
-        for name in ["cache", "tool-components"] {
-            let name = trogonai_harness_host::LeafName::new(name).expect("a static leaf");
+        for name in [
+            const { trogonai_harness_host::LeafName::from_static("cache") },
+            const { trogonai_harness_host::LeafName::from_static("tool-components") },
+        ] {
             level = level.child(&name).await.ok()?;
         }
         Some(())

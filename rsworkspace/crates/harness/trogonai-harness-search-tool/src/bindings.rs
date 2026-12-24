@@ -8,9 +8,8 @@ use exports::trogonstack::trogonai_tool::tool::Guest;
 use trogonstack::trogonai_invocation::invocation_context::{Invocation, ToolAuthority};
 pub(super) use trogonstack::trogonai_tool::types::CallError;
 use trogonstack::trogonai_tool::types::{
-    ActivityKind, ApprovalPolicy, CallRequest, Definition, HostConcurrency, HostEffect, HostExecutionPolicy,
-    HostReplayPolicy, LabelArgKind, Outcome, PageRequest, PermissionTarget, Presentation, Risk, WorkspaceError,
-    WorkspacePath,
+    ActivityKind, ApprovalPolicy, CallRequest, Definition, HostEffect, HostExecutionPolicy, HostReplayPolicy,
+    LabelArgKind, Outcome, PageRequest, PermissionTarget, Presentation, Risk, WorkspaceError, WorkspacePath,
 };
 use trogonstack::trogonai_tool::workspace_search::{self, GrepOptions, Query, SearchRequest, SearchTarget};
 pub(super) use workspace_search::OutputMode;
@@ -18,7 +17,9 @@ pub(super) use workspace_search::OutputMode;
 pub(super) use workspace_search::{Match, MatchCounts};
 
 use super::{Value, render, shown_under, string_field};
-use crate::constants::{DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA};
+use crate::constants::{
+    ACTION_LABEL, COMPLETED_ACTION_LABEL, DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA,
+};
 #[cfg(not(feature = "glob"))]
 use crate::constants::{MAX_CONTEXT_LINES, MAX_ENTRIES};
 
@@ -39,7 +40,15 @@ impl Guest for Component {
             runs_in_parallel: false,
             execution_policy: Some(HostExecutionPolicy {
                 effect: HostEffect::ReadOnly,
-                concurrency: HostConcurrency::Serial,
+                // Each call gets a store of its own, walks the workspace on a
+                // blocking thread of its own and only reads, so calls cannot
+                // see each other. Declaring no concurrency lets the host run a
+                // step's searches side by side at its default read-group
+                // capacity: over a real repository (#2558), 8 greps in one
+                // group finished 5x sooner and 8 globs 7x sooner for about the
+                // same CPU. The host also admits only as many searches at once
+                // as the process's open-file limit has room for (#2561).
+                concurrency: None,
                 // Searching again changes nothing, so a recovered session
                 // may repeat a search it cannot account for.
                 replay: HostReplayPolicy::Idempotent,
@@ -48,10 +57,10 @@ impl Guest for Component {
             guidance: None,
             presentation: Presentation {
                 activity: ActivityKind::Read,
-                action_label: "Working".to_owned(),
-                completed_action_label: "Completed".to_owned(),
-                label_arg_kind: LabelArgKind::None,
-                label_arg_default: String::new(),
+                action_label: ACTION_LABEL.to_owned(),
+                completed_action_label: COMPLETED_ACTION_LABEL.to_owned(),
+                label_arg_kind: LabelArgKind::Pattern,
+                label_arg_default: "files".to_owned(),
             },
             file_mutation: None,
         }
@@ -108,15 +117,22 @@ impl Guest for Component {
             .filter(|b| *b > 0)
             .ok_or_else(|| CallError::Failed(format!("result limit of {limit} bytes is too small")))?;
 
-        let page = workspace_search::search(SearchRequest {
-            root,
+        let fallback = literal_fallback(&input, &query);
+        let request = |query| SearchRequest {
+            root: root.clone(),
             query,
-            glob_filter,
+            glob_filter: glob_filter.clone(),
             max_result_bytes: u32::try_from(budget).unwrap_or(u32::MAX),
-            page: PageRequest { cursor, max_entries },
+            page: PageRequest {
+                cursor: cursor.clone(),
+                max_entries,
+            },
             grep_options,
-        })
-        .await;
+        };
+        let mut page = workspace_search::search(request(query)).await;
+        if let (Err(WorkspaceError::Unsupported), Some(literal)) = (&page, fallback) {
+            page = workspace_search::search(request(literal)).await;
+        }
         let mut page = match page {
             Ok(page) => page,
             // The operating system refused a read the policy allowed: the
@@ -203,19 +219,21 @@ fn max_entries(_input: &Value) -> Result<u32, CallError> {
 fn query(input: &Value, pattern: String) -> Result<Query, CallError> {
     use workspace_search::{CaseSensitivity, PatternSyntax, TextPattern};
 
-    let flag = |name: &str| match input.get(name) {
-        None | Some(Value::Null) => Ok(false),
+    let flag = |name: &str, unset: bool| match input.get(name) {
+        None | Some(Value::Null) => Ok(unset),
         Some(Value::Bool(value)) => Ok(*value),
         Some(_) => Err(CallError::InvalidArguments(format!("{name} must be a boolean"))),
     };
+    // As in rg, a pattern is a regular expression unless the call says
+    // otherwise: models write `a|b` and `^def x` expecting one.
     Ok(Query::Grep(TextPattern {
         text: pattern,
-        syntax: if flag("regex")? {
+        syntax: if flag("regex", true)? {
             PatternSyntax::RegularExpression
         } else {
             PatternSyntax::Literal
         },
-        case: if flag("case_insensitive")? {
+        case: if flag("case_insensitive", false)? {
             CaseSensitivity::Insensitive
         } else {
             CaseSensitivity::Sensitive
@@ -279,10 +297,33 @@ fn query(_input: &Value, pattern: String) -> Result<Query, CallError> {
     Ok(Query::Glob(pattern))
 }
 
+/// The literal search to run when a pattern the call did not mark as a
+/// regular expression does not compile as one, such as `foo(`: it means the
+/// text it spells. A call that set `regex` gets the refusal instead.
+#[cfg(not(feature = "glob"))]
+fn literal_fallback(input: &Value, query: &Query) -> Option<Query> {
+    use workspace_search::PatternSyntax;
+
+    match query {
+        Query::Grep(pattern) if matches!(input.get("regex"), None | Some(Value::Null)) => {
+            Some(Query::Grep(workspace_search::TextPattern {
+                syntax: PatternSyntax::Literal,
+                ..pattern.clone()
+            }))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(feature = "glob")]
+fn literal_fallback(_input: &Value, _query: &Query) -> Option<Query> {
+    None
+}
+
 /// The native body for a search root the operating system would not let
 /// the host read.
 fn access_denied(path: &str) -> Outcome {
-    let name = trogonai_harness_types::ToolName::new(NAME).expect("a static tool name");
+    let name = const { trogonai_harness_types::ToolName::from_static(NAME) };
     Outcome {
         content: trogonai_harness_contracts::ExecutionFailure::access_denied(
             name,

@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Saved command output remains readable by its exact session-scoped handle.
 
 use std::path::PathBuf;

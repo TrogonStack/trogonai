@@ -107,11 +107,40 @@ pub async fn list_page(
     host: &SessionHost<'_>,
 ) -> Result<SessionListPage, InvalidSessionListLimitError> {
     let options = page_options(store, scope, continuation, limit)?;
+    list_page_with(store, &options, host).await
+}
+
+/// One page of the sessions there is something to resume in, newest first.
+///
+/// This is the listing a person reads: a session that was opened and left
+/// without a turn, checkpoint, subagent or name is left out, the same way the
+/// resume picker leaves it out. Paging counts only the sessions it keeps.
+///
+/// # Errors
+///
+/// Returns [`InvalidSessionListLimitError`] for a page of no sessions or of more than
+/// [`SESSION_LIST_MAX_LIMIT`].
+pub async fn list_resumable_sessions_page(
+    store: &SessionStore,
+    scope: SessionListScope,
+    continuation: Option<ResumableSessionContinuation>,
+    limit: usize,
+    host: &SessionHost<'_>,
+) -> Result<SessionListPage, InvalidSessionListLimitError> {
+    let options = page_options(store, scope, continuation, limit)?.only_resumable();
+    list_page_with(store, &options, host).await
+}
+
+async fn list_page_with(
+    store: &SessionStore,
+    options: &PageOptions,
+    host: &SessionHost<'_>,
+) -> Result<SessionListPage, InvalidSessionListLimitError> {
     if let Some(sessions) = store.root().sessions()
         && let Ok(index) = summary_index::read_index(sessions).await
         && let Some(reconciled) = reconcile_index(store, sessions, index, DiscoveryMode::ReadOnlyList, host).await
     {
-        let mut page = summary_index::session_list_page(&reconciled.summaries, &options);
+        let mut page = summary_index::session_list_page(&reconciled.summaries, options);
         if !page
             .summaries
             .iter()
@@ -123,7 +152,7 @@ pub async fn list_page(
     }
 
     let scan = scan(store, DiscoveryMode::ReadOnlyList, host).await;
-    let mut page = summary_index::session_list_page(&scan.summaries, &options);
+    let mut page = summary_index::session_list_page(&scan.summaries, options);
     page.skipped_invalid = scan.skipped_invalid;
     Ok(page)
 }
@@ -168,12 +197,10 @@ pub async fn list_resumable_search_page(
         options = options.excluding(active_id);
     }
     let writable = store.root().mode() == OpenMode::Writable;
-    let indexed = indexed_resumable_page(store, &options, host).await;
-    if let Some(found) = &indexed
-        && (found.agreement == IndexAgreement::Agrees || !writable)
-    {
-        return Ok(indexed.expect("just matched").page);
-    }
+    let indexed = match indexed_resumable_page(store, &options, host).await {
+        Some(found) if found.agreement == IndexAgreement::Agrees || !writable => return Ok(found.page),
+        other => other,
+    };
     if writable && let Some(page) = backfill_resumable_page(store, &options, host).await {
         return Ok(page);
     }
@@ -204,7 +231,9 @@ pub async fn subagent_control_candidates(store: &SessionStore, host: &SessionHos
 /// migration that runs in pieces does not start over each time. A store that
 /// may write takes that snapshot when there is none to walk; a read-only one
 /// answers from whatever snapshot is already there, because taking one is a
-/// write.
+/// write. An index that names at most one session, with no snapshot taken yet,
+/// is walked where it is, with no lock and no copy: that is every fresh
+/// profile, whose one session is the one asking.
 ///
 /// What comes back never establishes that a session owns anything. It says only
 /// which sessions are worth asking, and the relationship index answers.
@@ -223,6 +252,11 @@ pub async fn relationship_migration_candidates(
     };
     if store.root().mode() == OpenMode::ReadOnly {
         return Ok(summary_index::read_migration_candidate_page(sessions, continuation).await?);
+    }
+    // Anything this cannot read is left to the snapshot path below, which
+    // replaces what it can and refuses what it cannot.
+    if let Ok(Some(page)) = summary_index::read_lone_session_migration_page(sessions, continuation).await {
+        return Ok(page);
     }
 
     let _claim = sessions
@@ -312,7 +346,7 @@ pub async fn invalidate_index(store: &SessionStore, host: &SessionHost<'_>) -> R
 
 /// The name of the file one run holds while it rebuilds the index.
 fn index_claim_name() -> LeafName {
-    LeafName::new(LATEST_SESSIONS_LOCK_FILE).expect("the lock file's own name is a name")
+    crate::own_names::fixed_leaf(LATEST_SESSIONS_LOCK_FILE)
 }
 
 /// The page the index already holds, with anything stale on it filled back in.
@@ -527,7 +561,7 @@ impl SourceStamp {
         let dir = sessions.handle().open_child_dir(name).await.ok()??;
         let mut files = [None; SOURCE_FILES.len()];
         for (slot, file) in files.iter_mut().zip(SOURCE_FILES) {
-            let leaf = LeafName::new(file).expect("a session file's own name is a name");
+            let leaf = crate::own_names::fixed_leaf(file);
             *slot = dir.stat_child(&leaf).await.ok()?;
         }
         Some(Self {
@@ -659,6 +693,19 @@ pub async fn latest_workspace_summary(
     let mut scan = scan(store, DiscoveryMode::GlobalReadOnlyLast, host).await;
     retain_workspace(&mut scan.summaries, workspace_root);
     newest(scan)
+}
+
+/// The newest readable session filed under a project, other than `left_out`.
+pub(crate) async fn latest_workspace_summary_except(
+    store: &SessionStore,
+    workspace_root: &WorkspaceRoot,
+    left_out: &SessionId,
+    host: &SessionHost<'_>,
+) -> Option<SessionSummary> {
+    let mut scan = scan(store, DiscoveryMode::GlobalReadOnlyLast, host).await;
+    retain_workspace(&mut scan.summaries, workspace_root);
+    scan.summaries.retain(|summary| summary.id != *left_out);
+    newest(scan).ok()
 }
 
 /// One page of a session's turns, newest turn last.

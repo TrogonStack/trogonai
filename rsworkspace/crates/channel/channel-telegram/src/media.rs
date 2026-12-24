@@ -4,7 +4,7 @@ mod tests;
 use teloxide::types::{FileMeta, Message};
 use trogon_channel::{Attachment, AttachmentKind, EventFieldError, MimeType, PlatformRef};
 
-use crate::constants::{UNREPORTED_SIZE, UNTYPED};
+use crate::constants::UNREPORTED_SIZE;
 
 /// Why a message's file cannot be named.
 #[derive(Debug, thiserror::Error)]
@@ -17,38 +17,42 @@ pub enum MediaError {
 
 /// The file in `message`, if it has one, as the attachment it announces. A
 /// photo comes in several sizes; the largest is the photo. Kinds without a
-/// media type of their own get the one Telegram always uses for them.
+/// media type of their own get the one Telegram always uses for them, and
+/// any other file Telegram labels with none is untyped.
 pub fn media_of(message: &Message) -> Option<Result<Attachment, MediaError>> {
     let (kind, meta, mime, fallback): (_, &FileMeta, _, _) = if let Some(sizes) = message.photo() {
         let largest = sizes
             .iter()
             .max_by_key(|size| u64::from(size.width) * u64::from(size.height))?;
-        (AttachmentKind::Image, &largest.file, None, "image/jpeg")
+        (AttachmentKind::Image, &largest.file, None, Some("image/jpeg"))
     } else if let Some(document) = message.document() {
         (
             AttachmentKind::Document,
             &document.file,
             document.mime_type.as_ref(),
-            UNTYPED,
+            None,
         )
     } else if let Some(voice) = message.voice() {
-        (AttachmentKind::Voice, &voice.file, voice.mime_type.as_ref(), UNTYPED)
+        (AttachmentKind::Voice, &voice.file, voice.mime_type.as_ref(), None)
     } else if let Some(audio) = message.audio() {
-        (AttachmentKind::Audio, &audio.file, audio.mime_type.as_ref(), UNTYPED)
+        (AttachmentKind::Audio, &audio.file, audio.mime_type.as_ref(), None)
     } else if let Some(video) = message.video() {
-        (AttachmentKind::Video, &video.file, video.mime_type.as_ref(), UNTYPED)
+        (AttachmentKind::Video, &video.file, video.mime_type.as_ref(), None)
     } else if let Some(note) = message.video_note() {
-        (AttachmentKind::Video, &note.file, None, "video/mp4")
+        (AttachmentKind::Video, &note.file, None, Some("video/mp4"))
     } else {
         let animation = message.animation()?;
         (
             AttachmentKind::Video,
             &animation.file,
             animation.mime_type.as_ref(),
-            UNTYPED,
+            None,
         )
     };
-    let mime = mime.map_or_else(|| fallback.to_string(), ToString::to_string);
+    let mime = mime.map_or_else(
+        || fallback.unwrap_or(MimeType::UNTYPED).to_string(),
+        ToString::to_string,
+    );
     Some(attachment(kind, meta, mime))
 }
 

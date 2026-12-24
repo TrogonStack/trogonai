@@ -14,7 +14,8 @@ use crate::mutation::{MutationPrepareError, SemanticError};
 use crate::mutation_change::{IDENTITY_CHANGED, MAX_CONTENT_BYTES};
 
 mod constants;
-use constants::{NOT_A_REGULAR_FILE, PREIMAGE_TOO_LARGE, UNREADABLE_PREIMAGE};
+pub use constants::UNREADABLE_PREIMAGE;
+use constants::{NOT_A_REGULAR_FILE, PREIMAGE_TOO_LARGE};
 
 /// Walks the proof again and reads the file it was approved against.
 ///
@@ -115,9 +116,11 @@ async fn read_target(dir: &dyn Directory, name: &str) -> Result<String, Mutation
         .await
         .map_err(|error| match error {
             FsError::NotFound(_) | FsError::WrongKind(_) => refused(IDENTITY_CHANGED),
-            FsError::AlreadyExists(_) | FsError::NotEmpty(_) | FsError::Other { .. } | FsError::Unsupported => {
-                MutationPrepareError::Host(error)
-            }
+            FsError::AlreadyExists(_)
+            | FsError::NotEmpty(_)
+            | FsError::OutOfDescriptors(_)
+            | FsError::Other { .. }
+            | FsError::Unsupported => MutationPrepareError::Host(error),
             FsError::PermissionDenied(_) | FsError::NotUtf8(_) => refused(UNREADABLE_PREIMAGE),
         })?;
     if bytes.len() > MAX_CONTENT_BYTES {

@@ -2,14 +2,14 @@ use crate::targeted_process_support::fresh_id;
 use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
+use trogon_nats::test_support::kill_then_remove;
 
 use anyhow::{Context, ensure};
 use bollard::Docker;
 use bollard::models::{ContainerCreateBody, HostConfig};
-use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, RemoveContainerOptionsBuilder,
-};
+use bollard::query_parameters::{CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder};
 use futures::StreamExt;
+use trogon_sandbox_providers::is_missing_container;
 
 const OWNER: &str = "sandbox.trogon.live/owner";
 const LEASE: &str = "sandbox.trogon.live/lease-id";
@@ -37,8 +37,9 @@ impl KnownNative {
                     image: Some(image.into()),
                     entrypoint: Some(vec!["node".into()]),
                     cmd: Some(vec![
+                        "--input-type=module".into(),
                         "-e".into(),
-                        format!("require('fs').writeFileSync('{OWN_MARKER}','{marker}');setInterval(()=>{{}},1000)"),
+                        format!("import fs from 'node:fs';fs.writeFileSync('{OWN_MARKER}','{marker}');setInterval(()=>{{}},1000)"),
                     ]),
                     labels: Some(HashMap::from([
                         (OWNER.into(), owner.into()),
@@ -109,12 +110,7 @@ impl KnownNative {
                             && labels.get(LEASE).is_some_and(|value| value == lease)),
                 "failed native setup refuses changed fixture ownership"
             );
-            docker
-                .remove_container(
-                    &created.id,
-                    Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                )
-                .await?;
+            kill_then_remove(docker, &created.id).await?;
         }
         initial
     }
@@ -150,7 +146,7 @@ impl KnownNative {
 
     pub async fn finish(&self, docker: &Docker) -> anyhow::Result<()> {
         match docker.inspect_container(&self.id, None).await {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
+            Err(error) if is_missing_container(&error, &self.id) => return Ok(()),
             Err(error) => return Err(error.into()),
             Ok(inspected) => ensure!(
                 inspected.id.as_ref() == Some(&self.id)
@@ -164,16 +160,11 @@ impl KnownNative {
                 "planned fixture teardown refuses changed native ownership"
             ),
         }
-        docker
-            .remove_container(
-                &self.id,
-                Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-            )
-            .await?;
+        kill_then_remove(docker, &self.id).await?;
         ensure!(
             matches!(
                 docker.inspect_container(&self.id, None).await,
-                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+                Err(error) if is_missing_container(&error, &self.id)
             ),
             "exact planned fixture native404 unconfirmed"
         );

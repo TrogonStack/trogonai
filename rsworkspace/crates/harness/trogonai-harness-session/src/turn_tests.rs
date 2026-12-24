@@ -111,3 +111,51 @@ fn a_summary_stands_for_many_turns_so_it_belongs_to_no_one_piece_of_work() {
         Err(ConflictingWorkIdError)
     );
 }
+
+#[test]
+fn a_call_is_reanswered_only_where_it_carries_the_answer_being_replaced() {
+    let held = ToolCallId::new("held").expect("a call id");
+    let finished = ToolCallId::new("finished").expect("a call id");
+    let shell = trogonai_harness_types::ToolName::new("shell").expect("a tool name");
+    let mut execution = ExecutionMemory::default();
+    execution
+        .tool_steps
+        .push(trogonai_harness_types::execution::ToolExecutionStep::new(
+            Vec::new(),
+            vec![
+                PersistedToolResult::new(
+                    held.clone(),
+                    shell.clone(),
+                    PersistedToolStatus::Failure,
+                    INTERRUPTED_TOOL_OUTPUT,
+                ),
+                PersistedToolResult::new(finished.clone(), shell, PersistedToolStatus::Success, "done"),
+            ],
+        ));
+
+    assert!(reanswer_call(
+        &mut execution,
+        &held,
+        INTERRUPTED_TOOL_OUTPUT,
+        AWAITING_APPROVAL_TOOL_OUTPUT
+    ));
+    assert!(!reanswer_call(
+        &mut execution,
+        &finished,
+        INTERRUPTED_TOOL_OUTPUT,
+        AWAITING_APPROVAL_TOOL_OUTPUT
+    ));
+    assert!(!reanswer_call(
+        &mut execution,
+        &held,
+        INTERRUPTED_TOOL_OUTPUT,
+        AWAITING_APPROVAL_TOOL_OUTPUT
+    ));
+
+    let step = &execution.tool_steps[0];
+    assert_eq!(
+        step.result_for(&held).map(|r| r.output.as_str()),
+        Some(AWAITING_APPROVAL_TOOL_OUTPUT)
+    );
+    assert_eq!(step.result_for(&finished).map(|r| r.output.as_str()), Some("done"));
+}

@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use trogonai_harness_config::context_limits::{Limits, Name};
-use trogonai_harness_host::{CancelToken, FileSystem, Tracer};
+use trogonai_harness_host::{CancelToken, Tracer};
 use trogonai_harness_tooling::limits::OutputLimit;
 
 use crate::authority::SymlinkAuthorities;
@@ -19,11 +19,14 @@ use crate::authority::SymlinkAuthorities;
 use crate::content::{DEFAULT_SKILL_RESOURCE, skill_content, skill_whole_content};
 use crate::contract::{SkillMetadataResult, parse_skill_file, resolve_metadata, resource_path_or_main};
 use crate::diagnostic::resource_is_skill_file;
-use crate::invocation::{Catalog, SkillExecution, SkillLoad, attach_discovery_notice, plan_skill_load};
-use crate::invocation_error::exact_skill_not_found;
-use crate::resource::{
-    SkillResourceError, open_skill_resource, read_skill_resource, revalidate_primary_skill_identity,
+use crate::invocation::{
+    Catalog, SkillExecution, SkillLoad, SkillLoadTarget, attach_discovery_notice, plan_skill_load,
 };
+use crate::invocation_error::exact_skill_not_found;
+use crate::resource::{read_skill_resource, revalidate_primary_skill_identity};
+use crate::resource_error::SkillResourceError;
+use crate::skill_files::{list_skill_files, skill_files_trailer};
+use crate::skill_host::SkillHost;
 
 /// Which skill to read, and which part of it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,7 +48,7 @@ pub struct SkillRequest<'a> {
 #[derive(Clone, Copy)]
 pub struct LoadEnv<'files, 'catalog> {
     /// Where resource bytes are actually read from.
-    pub files: &'files dyn FileSystem,
+    pub host: SkillHost<'files>,
     /// Where this load's spans are recorded.
     pub tracer: &'files Tracer,
     /// The skills this load may resolve `name`/`location` against.
@@ -124,7 +127,7 @@ async fn load_by_identity(
     cancel: Option<&CancelToken>,
 ) -> Result<SkillExecution, SkillResourceError> {
     let LoadEnv {
-        files,
+        host,
         tracer,
         catalog,
         limits,
@@ -137,7 +140,7 @@ async fn load_by_identity(
     }
 
     let target = match plan_skill_load(
-        files,
+        host,
         tracer,
         catalog,
         authorities,
@@ -152,9 +155,8 @@ async fn load_by_identity(
     };
 
     let resource = resource_path_or_main(resource);
-    let skill_file = open_skill_resource(files, &target.directory, DEFAULT_SKILL_RESOURCE).await?;
     let read = read_skill_resource(
-        files,
+        host,
         &target.directory,
         resource,
         limits.get(Name::SkillFileBytes),
@@ -165,7 +167,7 @@ async fn load_by_identity(
         .content_hash
         .map(|content_hash| crate::invocation::LoadedSkillFile {
             skill: target.skill.name().as_str().to_owned(),
-            path: target.directory.join(resource),
+            path: target.directory.path().join(resource),
             content_hash,
         });
 
@@ -176,7 +178,7 @@ async fn load_by_identity(
     }
 
     if !resource_is_skill_file(resource) {
-        revalidate_primary_skill_identity(files, &skill_file, target.skill.name().as_str()).await?;
+        revalidate_primary_skill_identity(host, &target.directory, target.skill.name().as_str()).await?;
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(SkillResourceError::Cancelled);
         }
@@ -184,12 +186,8 @@ async fn load_by_identity(
 
     if mode == LoadMode::Whole {
         if resource_is_skill_file(resource) {
-            let file_name = skill_file
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or(DEFAULT_SKILL_RESOURCE);
             let SkillMetadataResult::Valid(metadata) =
-                resolve_metadata(parse_skill_file(read.text.as_bytes()), file_name)
+                resolve_metadata(parse_skill_file(read.text.as_bytes()), DEFAULT_SKILL_RESOURCE)
             else {
                 return Err(SkillResourceError::ResourceChanged);
             };
@@ -199,24 +197,64 @@ async fn load_by_identity(
         }
         let budget = max_tool_result_bytes.unwrap_or(OutputLimit { max_bytes: usize::MAX });
         let primary = crate::invocation::primary_budget(budget, target.discovery_notice.is_some());
-        let content = skill_whole_content(
-            target.skill.name().as_str(),
-            target.skill.path(),
-            resource,
-            &read,
-            limits.get(Name::SkillFileBytes),
-            limits.get(Name::SkillChunkBytes),
-            primary,
-        );
+        let trailer = skill_files_note(host, &target, resource, offset, cancel).await?;
+        let whole = |trailer: &str| {
+            skill_whole_content(
+                target.skill.name().as_str(),
+                target.skill.path(),
+                resource,
+                &read,
+                limits,
+                primary,
+                trailer,
+            )
+        };
+        // The note is advice: it is added only where it fits beside the whole
+        // skill, so it can never push the skill's own text into truncation.
+        let bare = whole("");
+        let content = match bare {
+            SkillExecution::Loaded(ref output)
+                if !trailer.is_empty() && output.model_output.len() + trailer.len() <= primary.max_bytes =>
+            {
+                whole(&trailer)
+            }
+            bare => bare,
+        };
         return Ok(
             attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes)
                 .with_loaded_file(loaded_file),
         );
     }
 
-    let content = skill_content(target.skill.name().as_str(), resource, &read, offset, limits);
+    let trailer = skill_files_note(host, &target, resource, offset, cancel).await?;
+    let content = skill_content(target.skill.name().as_str(), resource, &read, offset, limits, &trailer);
     Ok(attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes).with_loaded_file(loaded_file))
 }
 
+/// Where the skill's other files are, for the start of its own file only: a
+/// resource read already knows, and a later chunk already said it.
+///
+/// A load cancelled while the files are listed is cancelled, not answered
+/// with the skill and a listing cut short by the cancellation.
+async fn skill_files_note(
+    host: SkillHost<'_>,
+    target: &SkillLoadTarget<'_>,
+    resource: &str,
+    offset: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<String, SkillResourceError> {
+    if !resource_is_skill_file(resource) || offset != 0 {
+        return Ok(String::new());
+    }
+    let listing = list_skill_files(host.files(), target.directory.path(), cancel).await?;
+    Ok(skill_files_trailer(
+        target.skill.name().as_str(),
+        target.directory.path(),
+        &listing,
+    ))
+}
+
+#[cfg(test)]
+mod selected_identity_tests;
 #[cfg(test)]
 mod tests;

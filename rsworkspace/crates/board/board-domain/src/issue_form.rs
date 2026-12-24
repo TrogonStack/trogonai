@@ -70,6 +70,31 @@ pub struct IssueForm {
     pub issue_type: Option<String>,
     pub milestone: Option<String>,
     pub elements: Vec<FormElement>,
+    #[serde(default)]
+    pub triage: TriageSettings,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriageSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub rules: Vec<TriageRoutingRule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriageRoutingRule {
+    pub id: String,
+    pub label: String,
+    pub reviewer: String,
+}
+
+impl TriageSettings {
+    pub fn route(&self, labels: &BTreeSet<String>) -> Option<&TriageRoutingRule> {
+        self.enabled
+            .then(|| self.rules.iter().find(|rule| labels.contains(&rule.label)))
+            .flatten()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +112,9 @@ pub struct Upload {
     pub content: Vec<u8>,
 }
 
+pub mod aggregate;
 mod binary;
+mod proto;
 
 impl Submission {
     pub fn validate_uploads(&self) -> Result<(), IssueError> {
@@ -200,6 +227,18 @@ impl IssueForm {
         if !valid_id(&self.id) || self.name.trim().is_empty() || self.elements.len() > 128 {
             return Err(IssueError::Invalid("issue form"));
         }
+        let mut rules = BTreeSet::new();
+        for rule in &self.triage.rules {
+            if !valid_id(&rule.id)
+                || !rules.insert(&rule.id)
+                || rule.label.trim().is_empty()
+                || rule.label.len() > 256
+                || rule.reviewer.trim().is_empty()
+                || rule.reviewer.len() > 256
+            {
+                return Err(IssueError::Invalid("triage routing rule"));
+            }
+        }
         let mut ids = BTreeSet::new();
         for element in &self.elements {
             if let FormElement::Question(q) = element {
@@ -254,7 +293,7 @@ impl IssueForm {
                         .iter()
                         .map(|a| {
                             format!(
-                                "- [Artifact {}](/v1/boards/{board}/issues/{}/artifacts/{})",
+                                "- [Artifact {}](/v1alpha1/boards/{board}/issues/{}/artifacts/{})",
                                 a.number, a.issue_id, a.number
                             )
                         })

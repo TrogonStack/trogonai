@@ -20,6 +20,9 @@ use trogonai_harness_types::{
 
 use crate::tool::ToolSpec;
 
+mod constants;
+use constants::QUOTA_EXHAUSTED_CODES;
+
 /// Whether the model must, may, or must not call a tool this turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,9 +116,146 @@ pub struct StructuredResponseFormat {
     pub schema: serde_json::Value,
 }
 
+/// How protocols without a separate error field present a failed operation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolErrorPresentation {
+    /// Mark failures for tools whose text alone does not distinguish success.
+    #[default]
+    Prefixed,
+    /// The tool supplies its own complete diagnostic.
+    Verbatim,
+}
+
+/// Where the configured Responses endpoint receives system instructions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponsesInstructions {
+    /// Open the cached conversation with developer content.
+    #[default]
+    Developer,
+    /// Send the API's separate instructions field.
+    TopLevel,
+}
+
+/// Which Responses message representation to send.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponsesMessages {
+    /// Use the ordinary input and completed assistant items.
+    #[default]
+    Standard,
+    /// Tag input messages and leave completion status implicit.
+    Explicit,
+}
+
+/// Whether to repeat the model's known output ceiling on the wire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponsesOutputLimit {
+    /// Send every requested ceiling.
+    #[default]
+    Explicit,
+    /// Leave the catalog default implicit, preserving other limits.
+    OmitModelDefault,
+    /// Let the provider fit a catalog-default reply to the remaining context
+    /// window. Explicit request limits and standalone summary limits still apply.
+    ProviderWindow,
+}
+
+/// How to spell an opaque 128-bit session cache partition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponsesCacheFormat {
+    /// Thirty-two hexadecimal digits.
+    Compact,
+    /// Hexadecimal groups of eight, four, four, four and twelve digits.
+    Hyphenated,
+}
+
+/// Independent wire choices for configured OpenAI Responses providers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResponsesPresentation {
+    /// Placement of system instructions.
+    pub instructions: ResponsesInstructions,
+    /// Message representation for conversation history.
+    pub messages: ResponsesMessages,
+    /// Let the endpoint decide how to interpret omitted strictness.
+    pub omit_tool_strict: bool,
+    /// Leave automatic tool selection implicit.
+    pub implicit_auto_choice: bool,
+    /// Request effort without a reasoning summary.
+    pub omit_reasoning_summary: bool,
+    /// Whether to repeat the model's known output ceiling.
+    pub output_limit: ResponsesOutputLimit,
+    /// Opt in to a session-scoped prompt cache key.
+    pub session_cache: Option<ResponsesCacheFormat>,
+    /// Parallelism preference when the provider supplies none.
+    pub parallel_tool_calls: Option<bool>,
+    /// Include the empty tool list on a tool-free request.
+    pub include_empty_tools: bool,
+    /// Retain provider item identities for same-route replay.
+    pub replay_item_ids: bool,
+    /// Present a runtime-authored step status as a developer message.
+    pub developer_status: bool,
+}
+
+/// A 128-bit opaque cache partition, as compact or hyphenated hex.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResponsesCacheKey(String);
+
+impl ResponsesCacheKey {
+    /// Accept only the two supported representations of a cache partition.
+    #[must_use]
+    pub fn new(raw: &str) -> Option<Self> {
+        let hyphenated = raw.len() == 36;
+        if (raw.len() == 32 || hyphenated)
+            && raw.bytes().enumerate().all(|(index, byte)| {
+                if hyphenated && matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            })
+        {
+            Some(Self(raw.to_owned()))
+        } else {
+            None
+        }
+    }
+
+    /// The validated representation of this cache partition.
+    #[must_use]
+    pub fn format(&self) -> ResponsesCacheFormat {
+        if self.0.len() == 32 {
+            ResponsesCacheFormat::Compact
+        } else {
+            ResponsesCacheFormat::Hyphenated
+        }
+    }
+
+    /// The key to send on an opted-in request.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ResponsesCacheKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ResponsesCacheKey([redacted])")
+    }
+}
+
 /// The controls one request carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderOptions {
+    /// Wire choices used only on the configured Responses route.
+    pub responses: ResponsesPresentation,
+    /// Optional cache partition, used only with an explicit opt-in.
+    pub prompt_cache_key: Option<ResponsesCacheKey>,
+    /// Provenance of standalone runtime status messages for the Responses route.
+    pub statuses: trogonai_harness_types::context_projection::ProjectedStatuses,
+    /// Detached historical function calls imported by a transcript hook.
+    /// Only Responses may send these without a result for provider validation.
+    pub imported_calls: Vec<trogonai_harness_types::ToolCallId>,
+    /// Text projection only. The journal retains the actual tool status.
+    pub tool_errors: ToolErrorPresentation,
     /// The effort level to ask for, when there is one worth asking for.
     ///
     /// A name or nothing says the same thing once.
@@ -547,11 +687,7 @@ impl ProviderError {
     /// Classifies a structured HTTP upstream refusal without guessing from prose.
     #[must_use]
     pub fn from_upstream(status: u16, message: String) -> Self {
-        if status == 429
-            && serde_json::from_str::<serde_json::Value>(&message)
-                .ok()
-                .is_some_and(|value| structured_error_code(&value) == Some("insufficient_quota"))
-        {
+        if refuses_for_quota(status, &message) {
             Self::QuotaExhausted
         } else {
             Self::Upstream { status, message }
@@ -560,6 +696,36 @@ impl ProviderError {
 
     /// A compatible upstream error body for transports without a quota variant.
     pub const QUOTA_EXHAUSTED_BODY: &str = r#"{"error":{"code":"insufficient_quota"}}"#;
+
+    /// Exact code carried by the non-retryable `malformed` case in provider
+    /// WIT 0.1.0. Older readers keep their conservative retry behavior.
+    pub const WIT_OUTCOME_UNKNOWN: &str = "trogonai:provider/outcome-unknown@1";
+
+    /// Escape a diagnostic starting with the reserved code, including one
+    /// already escaped by an earlier hop. Never interpret provider prose.
+    #[must_use]
+    pub fn encode_wit_malformed(mut message: String) -> String {
+        if message.starts_with(Self::WIT_OUTCOME_UNKNOWN) {
+            message.insert_str(0, Self::WIT_OUTCOME_UNKNOWN);
+        }
+        message
+    }
+
+    /// Recover the delivery classification without passing host diagnostics
+    /// to the guest or treating a substring match as an uncertain result.
+    #[must_use]
+    pub fn from_wit_malformed(mut message: String) -> Self {
+        if message == Self::WIT_OUTCOME_UNKNOWN {
+            return Self::OutcomeUnknown("provider delivery could not be confirmed".into());
+        }
+        if message
+            .strip_prefix(Self::WIT_OUTCOME_UNKNOWN)
+            .is_some_and(|rest| rest.starts_with(Self::WIT_OUTCOME_UNKNOWN))
+        {
+            message.drain(..Self::WIT_OUTCOME_UNKNOWN.len());
+        }
+        Self::Malformed(message)
+    }
 
     /// Whether the agent may retry this attempt.
     #[must_use]
@@ -577,22 +743,75 @@ impl ProviderError {
     }
 }
 
-fn structured_error_code(value: &serde_json::Value) -> Option<&str> {
-    value.get("code").and_then(serde_json::Value::as_str).or_else(|| {
-        ["error", "providerError"].into_iter().find_map(|key| {
-            let error = value.get(key)?;
-            error_object_code(error).or_else(|| error.get("error").and_then(error_object_code))
+/// Whether an HTTP refusal is a `429` whose body names quota, by the same
+/// test [`names_quota_exhaustion`] applies to an error inside a stream.
+#[must_use]
+pub fn refuses_for_quota(status: u16, body: &str) -> bool {
+    status == 429
+        && serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .is_some_and(|value| value.as_object().is_some_and(names_quota_exhaustion))
+}
+
+/// Whether a provider error body says the account is out of credit or over a
+/// spend cap rather than busy.
+///
+/// The body is the whole error a provider sent, as an HTTP refusal or as one
+/// event inside a stream already open; both are judged by this one test, so a
+/// spend cap ends the turn whichever way it arrives. The first explicit `code`
+/// (or a `type` more specific than a wrapper's) decides, so nested words never
+/// outrank it; Anthropic's `details.error_code` beside its generic
+/// `rate_limit_error` is read on top of it.
+#[must_use]
+pub fn names_quota_exhaustion(body: &serde_json::Map<String, serde_json::Value>) -> bool {
+    structured_error_code(body)
+        .into_iter()
+        .chain(error_objects(body).filter_map(detail_error_code))
+        .any(|code| QUOTA_EXHAUSTED_CODES.contains(&code))
+}
+
+fn detail_error_code(error: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    error.get("details")?.get("error_code")?.as_str()
+}
+
+/// The body and the error objects it wraps, outermost first.
+fn error_objects(
+    body: &serde_json::Map<String, serde_json::Value>,
+) -> impl Iterator<Item = &serde_json::Map<String, serde_json::Value>> {
+    std::iter::once(body).chain(["error", "providerError"].into_iter().flat_map(|key| {
+        let error = body.get(key).and_then(serde_json::Value::as_object);
+        let inner = error.and_then(|error| error.get("error")?.as_object());
+        error.into_iter().chain(inner)
+    }))
+}
+
+fn structured_error_code(body: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    named_code(body.get("code"))
+        .or_else(|| {
+            ["error", "providerError"].into_iter().find_map(|key| {
+                let error = body.get(key)?;
+                error_object_code(error).or_else(|| error.get("error").and_then(error_object_code))
+            })
         })
-    })
+        // The body's own `type` comes last: on a wrapper event (`error`,
+        // `response.failed`) it names the event, not the failure.
+        .or_else(|| specific_type(body.get("type")))
 }
 
 fn error_object_code(value: &serde_json::Value) -> Option<&str> {
-    value.get("code").and_then(serde_json::Value::as_str).or_else(|| {
-        value
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .filter(|kind| !matches!(*kind, "error" | "AI_APICallError"))
-    })
+    named_code(value.get("code")).or_else(|| specific_type(value.get("type")))
+}
+
+/// A `code` that names the failure. An HTTP status echoed as a string
+/// (`"429"`) names nothing, so the `type` beside it decides.
+fn named_code(code: Option<&serde_json::Value>) -> Option<&str> {
+    code.and_then(serde_json::Value::as_str)
+        .filter(|code| !code.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn specific_type(kind: Option<&serde_json::Value>) -> Option<&str> {
+    kind.and_then(serde_json::Value::as_str)
+        .filter(|kind| !matches!(*kind, "error" | "AI_APICallError"))
 }
 
 /// An incremental update from a provider.

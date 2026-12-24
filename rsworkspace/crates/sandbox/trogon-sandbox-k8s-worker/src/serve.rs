@@ -17,17 +17,19 @@ use crate::{
 
 /// Connects to NATS and the cluster and serves leases as one worker replica until `cancel` fires.
 pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), ServeError> {
-    let nats = async_nats::connect(&args.nats_url)
-        .await
-        .map_err(|source| ServeError::Connect {
-            url: args.nats_url.clone(),
-            source,
-        })?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .map_err(|source| ServeError::Connect {
+                url: trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url),
+                source,
+            })?;
     let js = jetstream::new(nats.clone());
     let identity = args.worker_identity.clone().unwrap_or_else(WorkerIdentity::generate);
     let worker = WorkerId::new(identity.as_str())?;
     let k8s_config = args.k8s_config(&identity);
-    let profile = profile_for(|tier| k8s_config.runtime_class_for(tier).to_owned());
+    let mut profile = profile_for(|tier| k8s_config.runtime_class_for(tier).to_owned());
+    profile.placement.guest = k8s_config.guest();
 
     let insecure = args.insecure_registries();
     let oci = Arc::new(OciClient::new(OciClientConfig {

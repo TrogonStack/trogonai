@@ -97,6 +97,10 @@ impl DurableJournalStore {
         })
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a hex digest and a fixed extension always name one directory entry"
+    )]
     fn leaf(id: &JournalId, extension: &str) -> LeafName {
         LeafName::new(format!(
             "journal-{}.{extension}",
@@ -646,6 +650,10 @@ impl HandoffStore for DurableJournalStore {
                 return;
             }
             drop(_guard);
+            // Waiters check the claim only once this returns, so it must not outwait the deadline.
+            if self.sample().is_none_or(|now| now >= claim.deadline()) {
+                return;
+            }
             self.timer.sleep(Duration::from_millis(20)).await;
         }
     }

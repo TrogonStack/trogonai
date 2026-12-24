@@ -29,3 +29,8 @@ pub(super) const LEGACY_SESSIONLESS_INVALID_REQUEST_CODE: i64 = -32_004;
 pub(super) const LEGACY_SESSION_REQUIRED_CODE: i64 = -32_000;
 
 pub(super) const LEGACY_MISSING_SESSION_HEADER_CODE: i64 = -32_600;
+
+/// The protocol-defined errors a modern server refuses a request with at `400`:
+/// header mismatch, missing required client capability and unsupported
+/// protocol version.
+pub(super) const MODERN_REFUSAL_CODES: [i64; 3] = [-32_020, -32_021, -32_022];

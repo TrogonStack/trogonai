@@ -119,7 +119,7 @@ impl ReplyUsage {
         // The receipt's format is these five counts and nothing else; a
         // charged amount is never written here.
         let usage = self.usage;
-        serde_json::to_value(ReplyUsageJson {
+        crate::plain_json::plain_value(&ReplyUsageJson {
             id: self.id.to_string(),
             usage: ReplyUsageCounts {
                 input_tokens: usage.input_tokens,
@@ -129,7 +129,6 @@ impl ReplyUsage {
                 reasoning_tokens: usage.reasoning_tokens,
             },
         })
-        .expect("a reply usage receipt serializes as plain numbers")
     }
     pub(crate) fn parse(value: &Value) -> Option<Self> {
         let object = value.as_object()?;

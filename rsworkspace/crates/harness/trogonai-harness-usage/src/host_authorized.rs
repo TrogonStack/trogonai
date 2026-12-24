@@ -34,6 +34,7 @@ impl Request {
 
     /// The canonical credential-free request understood by an opted-in host.
     #[must_use]
+    #[expect(clippy::expect_used, reason = "report_path always has a path for Scope::ApiKey")]
     pub fn http(self) -> HttpRequest {
         let path = report_path(Scope::ApiKey, self.range.first, self.range.last).expect("an API key has reports");
         HttpRequest::get(format!("{ORIGIN}{path}"))

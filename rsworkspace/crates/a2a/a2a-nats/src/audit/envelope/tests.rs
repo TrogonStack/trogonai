@@ -8,7 +8,7 @@ fn agent() -> A2aAgentId {
 fn ok_outcome_serializes_correctly() {
     let env = AuditEnvelope::new(
         &agent(),
-        "message/send",
+        "SendMessage",
         Some("r1".into()),
         1000,
         5,
@@ -19,7 +19,7 @@ fn ok_outcome_serializes_correctly() {
     let v = serde_json::to_value(&env).unwrap();
     assert_eq!(v["outcome"], "ok");
     assert_eq!(v["agent_id"], "test-agent");
-    assert_eq!(v["method"], "message/send");
+    assert_eq!(v["method"], "SendMessage");
     assert_eq!(v["req_id"], "r1");
     assert_eq!(v["latency_ms"], 5);
     assert!(v["params_fingerprint"].is_null());
@@ -33,7 +33,7 @@ fn ok_outcome_serializes_correctly() {
 fn err_outcome_serializes_correctly() {
     let env = AuditEnvelope::new(
         &agent(),
-        "tasks/get",
+        "GetTask",
         None,
         2000,
         10,
@@ -56,7 +56,7 @@ fn err_outcome_serializes_correctly() {
 fn params_fingerprint_is_none_for_empty_params() {
     let env = AuditEnvelope::new(
         &agent(),
-        "tasks/get",
+        "GetTask",
         None,
         0,
         0,
@@ -195,7 +195,7 @@ fn gateway_forward_audit_extras_omits_stream_consumer_for_unary() {
 fn optional_fields_omit_when_none_and_include_trace_id_when_set() {
     let default_env = AuditEnvelope::new(
         &agent(),
-        "message/send",
+        "SendMessage",
         None,
         0,
         0,
@@ -210,7 +210,7 @@ fn optional_fields_omit_when_none_and_include_trace_id_when_set() {
         trace_id: Some("trace-abc".into()),
         ..Default::default()
     };
-    let traced_env = AuditEnvelope::new(&agent(), "message/send", None, 0, 0, AuditOutcome::Ok, None, extras);
+    let traced_env = AuditEnvelope::new(&agent(), "SendMessage", None, 0, 0, AuditOutcome::Ok, None, extras);
     let traced_json = serde_json::to_value(&traced_env).unwrap();
     assert_eq!(traced_json["trace_id"], "trace-abc");
     assert!(traced_json.get("rules_fired").is_none());

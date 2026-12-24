@@ -13,12 +13,72 @@ use trogonai_harness_contracts::{PermissionMode, Tool, ToolContext, ToolError};
 use trogonai_harness_guest_backend::terminal_backend::TerminalChildTurn;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_output::session_event::{PermissionRequestId, SessionEvent, SessionObserver};
-use trogonai_harness_permissions::{PermissionRuleSet, PromptAnswer, SessionGrants};
+use trogonai_harness_permissions::{PermissionRequest, PermissionRuleSet, PromptAnswer, SessionGrants};
 use trogonai_harness_types::{ModelId, SessionId, ToolCall, TurnId};
 
 struct Approval {
     id: PermissionRequestId,
     call: ToolCall,
+    /// The command line the child's call would run, as the child was shown it.
+    command: Option<String>,
+    /// What the child's repository would make that command run.
+    repository_git_programs: Vec<String>,
+    repository_git_programs_incomplete: bool,
+}
+
+impl Approval {
+    /// The question the child asked, put to the person at the terminal.
+    ///
+    /// A command is asked about as its command line, beside what the git
+    /// config of the repository it runs in would make it run. The child
+    /// worked that out where the command runs; the terminal's own workspace
+    /// is not where the child's command would run, so it cannot work it out
+    /// again. A call that runs no command is asked about by its name and
+    /// arguments.
+    fn question(&self) -> Option<PermissionRequest> {
+        let request = match &self.command {
+            Some(command) => PermissionRequest::new(0, crate::interaction::label(&self.call))
+                .ok()?
+                .about_a_command(command.clone()),
+            None => crate::interaction::described(&self.call)?,
+        };
+        Some(request.showing_repository_git_programs(
+            self.repository_git_programs.clone(),
+            self.repository_git_programs_incomplete,
+        ))
+    }
+
+    /// The child's call, known to run `command` in the host's workspace.
+    ///
+    /// A child that runs a command through a host tool cannot tell what it
+    /// runs: it holds no repository to read. The host runs that command in
+    /// its own workspace, and says what its git config would make it run.
+    fn in_workspace(self, command: String, shown: Option<crate::workspace_command::HostGitPrograms>) -> Self {
+        let (repository_git_programs, repository_git_programs_incomplete) =
+            shown.map_or((Vec::new(), false), |shown| (shown.programs, shown.incomplete));
+        Self {
+            command: Some(command),
+            repository_git_programs,
+            repository_git_programs_incomplete,
+            ..self
+        }
+    }
+
+    /// The child's call, asked about as the command it runs in the host's
+    /// workspace when it runs one through a host tool and did not say so.
+    async fn about_host_workspace(self, tools: &trogonai_harness_tooling::Registry) -> Self {
+        if self.command.is_some() {
+            return self;
+        }
+        let Some(command) = tools
+            .get(&self.call.name)
+            .and_then(|tool| crate::workspace_command::command_line(tool.as_ref(), &self.call))
+        else {
+            return self;
+        };
+        let shown = crate::workspace_command::host_git_programs(&command).await;
+        self.in_workspace(command, shown)
+    }
 }
 struct Requests {
     pending: RefCell<Option<Approval>>,
@@ -32,6 +92,9 @@ impl SessionObserver for Requests {
             call_id,
             tool_name,
             arguments_json,
+            command,
+            repository_git_programs,
+            repository_git_programs_incomplete,
         } = event
         {
             if self.pending.borrow().is_some() {
@@ -41,6 +104,9 @@ impl SessionObserver for Requests {
             *self.pending.borrow_mut() = Some(Approval {
                 id: request_id,
                 call: ToolCall::local(call_id, tool_name, arguments_json),
+                command,
+                repository_git_programs,
+                repository_git_programs_incomplete,
             });
             if let Some(waker) = self.waker.borrow_mut().take() {
                 waker.wake();
@@ -115,6 +181,7 @@ impl Children {
         request: &ToolExecutionRequest<'_>,
         context: &ToolContext,
         interaction: &crate::interaction::Interaction,
+        host_tools: &trogonai_harness_tooling::Registry,
     ) -> Result<ToolExecutionResult, ToolRunError> {
         if context.cancel.is_cancelled() {
             self.binding.cancel();
@@ -131,8 +198,11 @@ impl Children {
         let execution = self.tool.call(arguments, context);
         let approvals = async {
             loop {
-                let approval = self.requests.next().await;
-                let answer = interaction.approve_child(&approval.call, &context.cancel).await;
+                let approval = self.requests.next().await.about_host_workspace(host_tools).await;
+                let answer = match approval.question() {
+                    Some(question) => interaction.approve_child(question, &context.cancel).await,
+                    None => None,
+                };
                 if context.cancel.is_cancelled() {
                     self.binding.cancel();
                     return Err(ToolRunError::Cancelled);
@@ -199,3 +269,6 @@ impl crate::Runtime {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

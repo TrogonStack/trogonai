@@ -3,38 +3,51 @@ name: Pullfrog trigger
 # Asks pullfrog.yml for a review each time a pull request from a branch of this
 # repository is opened or pushed to. The review itself has to run as a
 # workflow_dispatch on main, because that is the only shape its tailnet and
-# Secret Manager grants admit, so this job only dispatches it.
+# Secret Manager grants admit, so this job only dispatches it. After the first
+# review it asks for a re-review of only what changed since the commit Pullfrog
+# last reviewed.
 #
 # The job holds no secrets and no OIDC token, only a GITHUB_TOKEN that can
-# start a workflow, and it runs the dispatch task as it is on main. Whatever a
-# pull request changes here, the review still runs pullfrog.yml from main, and
-# anyone who can push a branch to this repository can already dispatch it by
-# hand. Forks are skipped: their runs get a read-only token, and their authors
-# have no write access here.
+# start a workflow and read pull requests, and it runs the dispatch task as it
+# is on main. Whatever a pull request changes here, the review still runs
+# pullfrog.yml from main, and anyone who can push a branch to this repository
+# can already dispatch it by hand. Forks are skipped: their runs get a read-only
+# token, and their authors have no write access here. Release-please branches
+# are skipped too: release-please force-pushes them on every merge to main, and
+# reviewing its generated changelog and version bumps only spends runner time.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
+concurrency:
+  group: pullfrog-trigger-${{ github.event.number }}
+  cancel-in-progress: true
+
 jobs:
   dispatch:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository
       && !github.event.pull_request.draft
+      && !startsWith(github.event.pull_request.head.ref, 'release-please--')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
       contents: read
+      # Reads Pullfrog's earlier reviews to find the commit it last reviewed.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .config/mise
           persist-credentials: false
-      - uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
+          cache: false
       - name: Dispatch the review
         env:
           GH_TOKEN: ${{ github.token }}

@@ -931,8 +931,6 @@ pub mod configuration_change {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::configuration_change::Change;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::configuration_change::Change as ChangeView;
 }
 /// Runtime identity, artifact, or settings-contract changes are charter. Settings
 /// payload changes have their own entry, including when the runtime also changes.
@@ -1491,8 +1489,6 @@ pub mod runtime_settings_difference {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::runtime_settings_difference::Classification;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::runtime_settings_difference::Classification as ClassificationView;
 }
 /// The trusted runtime governance contract classifies native changes for any
 /// supported runtime, including the platform harness. The contract references

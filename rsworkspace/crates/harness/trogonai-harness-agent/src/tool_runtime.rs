@@ -18,9 +18,10 @@ use trogonai_harness_tooling::mcp_registry::{DynamicMcpTool, Resolution, resolve
 use trogonai_harness_tooling::mutation_commit::ApplyEnvironment;
 use trogonai_harness_tooling::registry::Registry;
 use trogonai_harness_tooling::{ToolCallOutcome, TracedToolCall};
-use trogonai_harness_types::{ToolCall, ToolLifecycleId, ToolStatus};
+use trogonai_harness_types::{Message, ToolCall, ToolLifecycleId, ToolStatus};
 
 use crate::file_mutation_execution;
+use crate::interrupted_repeat::operation_of;
 use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::{ToolCallValidation, ToolInquiryFailedError};
 use crate::tool_contracts::{SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus};
@@ -122,14 +123,63 @@ pub struct ToolMachine<'a> {
     /// Where a code-mode program's run is recorded so a rerun of its call
     /// replays it, when the session keeps a durable journal.
     pub script_replay: Option<&'a dyn crate::script_run::ScriptReplayJournal>,
-    /// The ordinal of the child these calls belong to, when the machine is
-    /// a subagent's.
+    /// Where the number of the turn these calls run in came from.
+    ///
+    /// Whoever numbers the turn says it, and it is not worked out from what else the session
+    /// keeps: see [`Self::restart_nonce`].
+    pub turn_source: trogonai_harness_types::TurnSource,
+    /// The child these calls belong to, when the machine is a subagent's.
     ///
     /// It travels with the machine here instead, because a [`ToolContext`] is shared by parent
-    /// and child alike and carries no lifecycle scope to read. The same ordinal is on the
-    /// child's [`trogonai_harness_contracts::Scope`], so a call in a `/trace` report and the
-    /// child's hook firings in the trace log name the same `N`.
-    pub subagent: Option<NonZeroU64>,
+    /// and child alike and carries no lifecycle scope to read.
+    pub subagent: Option<ChildCalls<'a>>,
+}
+
+/// Which subagent child a machine's calls belong to.
+#[derive(Clone, Copy, Debug)]
+pub struct ChildCalls<'a> {
+    /// The child's ordinal in this process.
+    ///
+    /// The same ordinal is on the child's [`trogonai_harness_contracts::Scope`], so a call in a
+    /// `/trace` report and the child's hook firings in the trace log name the same `N`.
+    pub ordinal: NonZeroU64,
+    /// The child's own session, when the turn names its child.
+    ///
+    /// It goes into a dynamic MCP call's idempotency key: see
+    /// [`trogonai_harness_tooling::mcp_registry::DynamicMcpTool::in_child`].
+    pub session: Option<&'a trogonai_harness_types::SessionId>,
+}
+
+impl ToolMachine<'_> {
+    /// What keeps an MCP call's idempotency key from repeating after a restart, when the turn
+    /// it runs in is numbered by this process alone.
+    ///
+    /// A journaled turn keeps its turn and call ids across a restart, so a recovery's rerun
+    /// must keep its key and gets none. A turn numbered by a counter that starts over with the
+    /// process can repeat a turn id and call id, so the run goes into the key.
+    pub(crate) fn restart_nonce(&self) -> Option<trogonai_harness_tooling::mcp_registry::RestartNonce> {
+        match self.turn_source {
+            trogonai_harness_types::TurnSource::Process => Some(
+                trogonai_harness_tooling::mcp_registry::RestartNonce::of_process(self.clock),
+            ),
+            trogonai_harness_types::TurnSource::Durable => None,
+        }
+    }
+
+    /// Scopes a dynamic MCP call's idempotency key to `turn`, the child the machine runs for,
+    /// if any, and this process when the turn number does not outlive it.
+    ///
+    /// Every place that dispatches a dynamic MCP call goes through here, so none can leave the
+    /// child out and share keys with its parent or a sibling turn.
+    pub(crate) fn scope_mcp_call(
+        &self,
+        tool: trogonai_harness_tooling::mcp_registry::DynamicMcpTool,
+        turn: Option<trogonai_harness_types::TurnId>,
+    ) -> trogonai_harness_tooling::mcp_registry::DynamicMcpTool {
+        tool.in_turn(turn)
+            .in_child(self.subagent.and_then(|child| child.session).cloned())
+            .across_restarts(self.restart_nonce())
+    }
 }
 
 /// What the model is told about a call that names something registered here.
@@ -210,7 +260,7 @@ enum DispatchPrelude {
     /// A tool this session registered.
     RegisteredStatic,
     /// A dynamic MCP tool the model selected for this step.
-    RegisteredDynamic(DynamicMcpTool),
+    RegisteredDynamic(Box<DynamicMcpTool>),
 }
 
 fn resolve_dynamic(machine: &ToolMachine<'_>, advertised_dynamic_tool_names: &[String], call: &ToolCall) -> Resolution {
@@ -368,12 +418,21 @@ async fn execute_resolved_call(
     machine: &ToolMachine<'_>,
     advertised_dynamic_tool_names: &[String],
     call: &ToolCall,
+    current_turn_messages: &[Message],
     classification_complete: bool,
     command_authority: Option<&trogonai_harness_tooling::command_admission::CommandExecutionAuthority>,
     invocation: Option<AdmittedToolInvocation>,
     access: Access<'_>,
     scoped_tool: Option<&dyn trogonai_harness_contracts::Tool>,
 ) -> ToolExecutionResult {
+    // The turn goes into the MCP idempotency key: the call id alone repeats across turns.
+    let turn = invocation.map(|invocation| invocation.turn_id);
+    // Turns numbered by this process cannot rebuild an earlier run's key, so there is
+    // nothing for a repeat to reuse.
+    let operation = || {
+        matches!(machine.turn_source, trogonai_harness_types::TurnSource::Durable)
+            .then(|| operation_of(current_turn_messages, call))
+    };
     match resolve_dispatch_prelude(machine, advertised_dynamic_tool_names, call, classification_complete) {
         DispatchPrelude::Completed(result) => *result,
         DispatchPrelude::RegisteredStatic => match command_authority {
@@ -396,7 +455,9 @@ async fn execute_resolved_call(
                 if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
-                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access);
+                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access)
+                        .in_turn(turn)
+                        .for_operation(operation());
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
@@ -418,6 +479,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
+            let tool = machine.scope_mcp_call(*tool, turn).for_operation(operation());
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),
@@ -501,15 +563,22 @@ pub async fn execute_authorized_with_tool(
     }
 }
 
+/// The registered tool's change committed through the lease it was prepared under.
+///
+/// It speaks for the tool it stands in for, declaration included, so the gate
+/// judges the commit as the change that tool declares rather than by its name.
 struct RetainedMutationTool<'a> {
-    spec: &'a trogonai_harness_contracts::ToolSpec,
+    tool: &'a dyn trogonai_harness_contracts::Tool,
     retained: trogonai_harness_contracts::RetainedMutation,
     approver: trogonai_harness_contracts::MutationApprover,
 }
 #[async_trait::async_trait(?Send)]
 impl trogonai_harness_contracts::Tool for RetainedMutationTool<'_> {
     fn spec(&self) -> &trogonai_harness_contracts::ToolSpec {
-        self.spec
+        self.tool.spec()
+    }
+    fn file_mutation(&self) -> Option<&dyn trogonai_harness_contracts::FileMutationTool> {
+        self.tool.file_mutation()
     }
     async fn call(
         &self,
@@ -549,6 +618,13 @@ async fn run_request(
     access: Access<'_>,
     scoped_tool: Option<&dyn trogonai_harness_contracts::Tool>,
 ) -> Result<ToolExecutionResult, ToolRunError> {
+    let registered_tool = machine.dispatcher.registry().get(&request.call.name);
+    let declares_file_mutation = registered_tool
+        .as_ref()
+        .is_some_and(|tool| tool.file_mutation().is_some());
+    if matches!(request.authority, ToolExecutionAuthority::FileMutation(_)) && !declares_file_mutation {
+        return Err(ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()));
+    }
     let retained_tool = match &request.authority {
         ToolExecutionAuthority::FileMutation(authorization) => authorization
             .retained()
@@ -559,11 +635,6 @@ async fn run_request(
                 let retained = authorization
                     .retained_for(&request.call)
                     .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?;
-                let tool = machine
-                    .dispatcher
-                    .registry()
-                    .get(&request.call.name)
-                    .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?;
                 // The host commits on the approval's say-so, so a change that
                 // reached here without one recorded is refused rather than
                 // credited to anyone.
@@ -572,7 +643,9 @@ async fn run_request(
                     .take()
                     .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?;
                 Ok(RetainedMutationTool {
-                    spec: tool.spec(),
+                    tool: registered_tool
+                        .map(|tool| &**tool)
+                        .ok_or_else(|| ToolRunError::Failed(INVALID_MUTATION_AUTHORITY.into()))?,
                     retained: retained.clone(),
                     approver,
                 })
@@ -584,11 +657,10 @@ async fn run_request(
         .as_ref()
         .map(|tool| tool as &dyn trogonai_harness_contracts::Tool)
         .or(scoped_tool);
-    let changes_a_file = machine
-        .dispatcher
-        .registry()
-        .get(&request.call.name)
-        .is_some_and(|tool| tool.file_mutation().is_some() && tool.host_execution_policy().is_none());
+    let changes_a_file = declares_file_mutation
+        && registered_tool
+            .as_ref()
+            .is_some_and(|tool| tool.host_execution_policy().is_none());
 
     let Some(mutations) = machine.mutations.filter(|_| changes_a_file) else {
         if changes_a_file {
@@ -636,6 +708,7 @@ async fn run_request(
             machine,
             advertised,
             &request.call,
+            request.current_turn_messages,
             request.classification_complete,
             command_authority,
             invocation,
@@ -699,7 +772,7 @@ fn journal(
         model_output,
     );
     journal.record(match machine.subagent {
-        Some(subagent) => record.by(subagent),
+        Some(subagent) => record.by(subagent.ordinal),
         None => record,
     });
 }

@@ -1,6 +1,13 @@
 use trogon_decider::EventData;
 
-#[cfg(any(feature = "runtime-snapshot", feature = "gateway"))]
+#[cfg(any(
+    feature = "runtime-snapshot",
+    feature = "teams-runtime",
+    feature = "gateway",
+    feature = "board",
+    feature = "tenants",
+    feature = "files"
+))]
 use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotTypeName};
 
 pub(crate) fn decode_event_case<Payload, Case>(event: &EventData<'_>) -> Option<Result<Case, buffa::DecodeError>>
@@ -18,7 +25,14 @@ where
     Payload::FULL_NAME
 }
 
-#[cfg(any(feature = "runtime-snapshot", feature = "gateway"))]
+#[cfg(any(
+    feature = "runtime-snapshot",
+    feature = "teams-runtime",
+    feature = "gateway",
+    feature = "board",
+    feature = "tenants",
+    feature = "files"
+))]
 pub(crate) fn snapshot_type<Payload>() -> Result<SnapshotTypeName, InvalidSnapshotTypeNameError>
 where
     Payload: buffa::MessageName,

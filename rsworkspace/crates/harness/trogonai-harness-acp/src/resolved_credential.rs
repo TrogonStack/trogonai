@@ -6,7 +6,7 @@
 //! Nothing here spawns an OS thread; the `Mutex` exists only to satisfy that
 //! bound.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use trogonai_harness_gateway::{CredentialSeam, GatewayAuthorization};
 use trogonai_harness_types::Credential;
@@ -40,32 +40,44 @@ impl ResolvedCredential {
     /// `gateway_team` is the team that credential bills to, which is `None`
     /// for a key that names its own.
     pub fn resolve(&self, credential: Credential, gateway_team: Option<String>) {
-        *self.authorization.lock().expect(LOCK_POISONED) = Some(GatewayAuthorization::Direct(credential));
-        *self.gateway_team.lock().expect(LOCK_POISONED) = gateway_team;
+        *lock(&self.authorization) = Some(GatewayAuthorization::Direct(credential));
+        *lock(&self.gateway_team) = gateway_team;
     }
 
     /// Resolves this cell to authority retained by the embedding host.
     pub fn resolve_host_managed(&self) {
-        *self.authorization.lock().expect(LOCK_POISONED) = Some(GatewayAuthorization::HostManaged);
-        *self.gateway_team.lock().expect(LOCK_POISONED) = None;
+        *lock(&self.authorization) = Some(GatewayAuthorization::HostManaged);
+        *lock(&self.gateway_team) = None;
     }
 }
 
 impl CredentialSeam for ResolvedCredential {
     fn credential(&self) -> Option<Credential> {
-        match self.authorization.lock().expect(LOCK_POISONED).clone() {
+        match lock(&self.authorization).clone() {
             Some(GatewayAuthorization::Direct(credential)) => Some(credential),
             Some(GatewayAuthorization::HostManaged) | None => None,
         }
     }
 
     fn authorization(&self) -> Option<GatewayAuthorization> {
-        self.authorization.lock().expect(LOCK_POISONED).clone()
+        lock(&self.authorization).clone()
     }
 
     fn gateway_team(&self) -> Option<String> {
-        self.gateway_team.lock().expect(LOCK_POISONED).clone()
+        lock(&self.gateway_team).clone()
     }
+}
+
+/// Takes one of the cell's halves.
+///
+/// A poisoned lock stops the caller rather than hand out a credential some
+/// other holder left half replaced.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock<T>(half: &Mutex<T>) -> MutexGuard<'_, T> {
+    half.lock().expect(LOCK_POISONED)
 }
 
 #[cfg(test)]

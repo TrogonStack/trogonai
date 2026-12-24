@@ -32,6 +32,7 @@ use crate::tool_presentation::{
     ProvisionalRow, ProvisionalToolStatuses, StartPreflight, ToolLifecycleSink,
     stream_start_may_have_executed_at_provider,
 };
+use crate::turn_call_ids::TurnCallIds;
 
 use crate::constants::{
     AGENT_TRACE_SCOPE, FOOTNOTE_PROJECTION_PREFIX, LENGTH_LIMIT_BLOCKER, LENGTH_LIMIT_NOTICE, NOTHING_TO_SAY,
@@ -695,7 +696,7 @@ impl<'surface> StreamChunkContext<'surface> {
             return;
         }
         self.continuation_pending.push_str(chunk);
-        let Some(overlap) = self.continuation_overlap_if_resolved(false) else {
+        let Some(overlap) = self.continuation_overlap_if_resolved() else {
             return;
         };
         self.stream_novel_from_pending(overlap).await;
@@ -794,9 +795,7 @@ impl<'surface> StreamChunkContext<'surface> {
             return;
         }
         if !self.continuation_resolved {
-            let overlap = self
-                .continuation_overlap_if_resolved(true)
-                .expect("a final continuation probe always resolves");
+            let overlap = self.resolve_continuation_overlap();
             self.stream_novel_from_pending(overlap).await;
         }
         self.initial_line_prefix.clear();
@@ -897,23 +896,27 @@ impl<'surface> StreamChunkContext<'surface> {
     /// How much of what has arrived repeats what the last attempt sent.
     ///
     /// Answers nothing while more bytes could still lengthen the repeat, which
-    /// is what holds a chunk back rather than showing an opening twice. A final
-    /// chunk is always answered, because there is nothing left to wait for.
-    fn continuation_overlap_if_resolved(&mut self, final_chunk: bool) -> Option<usize> {
+    /// is what holds a chunk back rather than showing an opening twice.
+    fn continuation_overlap_if_resolved(&mut self) -> Option<usize> {
         let existing = &self.raw_text.as_bytes()[..self.continuation_prefix_len];
         let incoming = self.continuation_pending.as_bytes();
-        if !final_chunk {
-            let probe = probe_continuation_extension(existing, incoming, self.continuation_probe_remaining);
-            self.continuation_probe_remaining = self.continuation_probe_remaining.saturating_sub(probe.comparisons);
-            match probe.outcome {
-                ContinuationProbeOutcome::MayExtend | ContinuationProbeOutcome::BudgetExhausted => {
-                    return None;
-                }
-                ContinuationProbeOutcome::CannotExtend => {}
-            }
+        let probe = probe_continuation_extension(existing, incoming, self.continuation_probe_remaining);
+        self.continuation_probe_remaining = self.continuation_probe_remaining.saturating_sub(probe.comparisons);
+        match probe.outcome {
+            ContinuationProbeOutcome::MayExtend | ContinuationProbeOutcome::BudgetExhausted => None,
+            ContinuationProbeOutcome::CannotExtend => Some(self.resolve_continuation_overlap()),
         }
+    }
+
+    /// How much of what has arrived repeats what the last attempt sent, with
+    /// no more waiting.
+    ///
+    /// A final chunk takes this, because there is nothing left to wait for.
+    fn resolve_continuation_overlap(&mut self) -> usize {
+        let existing = &self.raw_text.as_bytes()[..self.continuation_prefix_len];
+        let incoming = self.continuation_pending.as_bytes();
         self.continuation_resolved = true;
-        Some(exact_continuation_overlap(existing, incoming))
+        exact_continuation_overlap(existing, incoming)
     }
 }
 
@@ -1116,6 +1119,8 @@ pub struct AssistantStreamObserver<'stream, 'surface> {
     /// What the request asked of the Vision tool.
     vision: VisionMode,
     summary: &'stream mut TurnSummaryAccumulator,
+    /// The ids the turn has used, so a row opens under the id its call will have.
+    call_ids: &'stream TurnCallIds,
 }
 
 impl<'stream, 'surface> AssistantStreamObserver<'stream, 'surface> {
@@ -1125,11 +1130,13 @@ impl<'stream, 'surface> AssistantStreamObserver<'stream, 'surface> {
         stream: &'stream mut StreamChunkContext<'surface>,
         vision: VisionMode,
         summary: &'stream mut TurnSummaryAccumulator,
+        call_ids: &'stream TurnCallIds,
     ) -> Self {
         Self {
             stream,
             vision,
             summary,
+            call_ids,
         }
     }
 }
@@ -1153,6 +1160,7 @@ impl StreamObserver for AssistantStreamObserver<'_, '_> {
                 self.stream.on_tool_input_chunk(&chunk).await;
             }
             StreamEvent::ToolCallStarted { id, name } => {
+                let id = self.call_ids.announced(&id, &name);
                 if self.vision == VisionMode::Required {
                     self.stream
                         .on_required_vision_tool_start(id.as_str(), &name, None)

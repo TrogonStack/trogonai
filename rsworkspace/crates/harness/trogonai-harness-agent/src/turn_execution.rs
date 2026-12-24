@@ -38,11 +38,12 @@ use trogonai_harness_host::{Clock, Timer, trace_event, trace_log};
 use trogonai_harness_images::ImageIdError;
 use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_session::history_messages::append_execution_memory_messages_with_steering;
-use trogonai_harness_tooling::Registry;
+use trogonai_harness_tooling::{Registry, is_idle_search_tool};
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
-use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection};
+use trogonai_harness_types::{Message, ModelProfile, ProviderReplay, ProviderSelection};
 
 use crate::answer_accepted::{AcceptedAnswerSeams, SettledCalls, accept_answer, settle_provider_calls};
 use crate::assistant_stream::{
@@ -61,18 +62,18 @@ use crate::http_error_ending::{HttpFailureSeams, RefusedRequest, end_on_http_ref
 use crate::interruption::{InterruptedTurn, InterruptionRecord};
 use crate::lifecycle::{LifecycleContext, TurnCancelledError};
 use crate::loop_state::{
-    AbandonedToolStart, CommonStopState, LastWord, SUMMARIZE_WHAT_YOU_DID, StepRequestInput, TurnLoopStart,
-    TurnLoopStartError, TurnLoopState,
+    AbandonedToolStart, CommonStopState, LastWord, StepRequestInput, TurnLoopStart, TurnLoopStartError, TurnLoopState,
 };
+use crate::model_call_hook::{AdoptedTranscripts, ModelCallHook, ModelCallLedger, ModelCallSeam, ModelStepReport};
 use crate::parallel_execution::InnerToolUsageSink;
-use crate::permission_recovery::exhausted_turn;
+use crate::permission_recovery::{ExhaustedTurn, exhausted_turn};
 use crate::prompt_queue::QueuedPrompt;
 use crate::prompt_queue::SteeringBoundaryKind;
 use crate::prompt_recovery::clear_recovery_checkpoint_on_user_cancel;
 use crate::provider_calls::RemainingAnswer;
 use crate::route_recovery_line::RouteRecoveryLine;
 use crate::route_status::{RecoveryLine, terminal_auto_retry};
-use crate::runtime_config::{RuntimeConfig, STEP_LIMIT_WRAP_UP_MARK};
+use crate::runtime_config::RuntimeConfig;
 use crate::runtime_deps::{
     DiffMarkerStyles, FailedCallRecorder, FailedPromptRestorer, FullDetailRecordPublisher, HttpFailureSink, NoticeSink,
     ParentTurnDeliveryAck, PreparedParentTurnContext, RecoveryCheckpointStore, RejectedCallRecorder,
@@ -112,12 +113,26 @@ use crate::turn_telemetry::TurnTelemetry;
 use crate::constants::{AGENT_TRACE_SCOPE, PERMISSION_TRACE_SCOPE};
 use trogonai_harness_contracts::ProviderReplayError;
 
+/// What a last word that gave nothing ends the turn saying.
+///
+/// A report that fell due also names the files the turn changed, read from the
+/// same execution record the turn keeps.
+fn last_word_notice(last_word: LastWord, config: &RuntimeConfig, clock: &dyn Clock, messages: &[Message]) -> String {
+    if matches!(last_word, LastWord::ReportDue)
+        && let Ok(execution) = build_execution_memory(clock, messages)
+    {
+        return crate::permission_recovery::report_due_notice(&execution);
+    }
+    last_word.fallback(&config.steps).notice.to_owned()
+}
+
 /// Where the trace files a last word that called tools anyway, and what it
 /// calls the event.
 const fn rejected_tools_trace(last_word: LastWord) -> (&'static str, &'static str) {
     match last_word {
         LastWord::PermissionRecovery => (PERMISSION_TRACE_SCOPE, "permission_recovery_final_tool_rejected"),
         LastWord::StepLimitWrapUp => (AGENT_TRACE_SCOPE, "step_limit_wrap_up_tool_rejected"),
+        LastWord::ReportDue => (AGENT_TRACE_SCOPE, "report_due_tool_rejected"),
     }
 }
 
@@ -242,7 +257,8 @@ pub async fn open_turn<'a>(
     context_enabled: bool,
 ) -> Result<TurnOpened<'a>, TurnExecutionError> {
     TurnLoopState::validate_recovery(job)?;
-    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle);
+    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle)
+        .under_definition(config.preamble.definition);
     let mut finish_trace = PromptFinishTrace::new(seams.tracer, seams.context)
         .reporting_to(seams.closing)
         .with_telemetry(seams.telemetry);
@@ -446,6 +462,16 @@ pub struct TurnRunSeams<'a, 'acct> {
     pub semantic: Option<&'a dyn SemanticPresentationSink>,
     /// Where the tokens the turn spent are counted, when anything counts them.
     pub usage: Option<&'a dyn UsageTally>,
+    /// What the session has spent across all its turns, when anything keeps
+    /// count. Each reply the turn accepts is added to it, and the session's
+    /// ceiling is checked against it before each step, so a session may
+    /// overshoot its ceiling by at most one reply.
+    pub session_spent: Option<&'a crate::session_spend::SessionTokens>,
+    /// The budget of the session that started this one, when it is a child:
+    /// each reply is charged to it and every session above it as well, and
+    /// the turn stops before its next model call once any of them reaches
+    /// its ceiling.
+    pub parent_budget: Option<&'a crate::session_spend::SessionBudget<'a>>,
     /// What notes a call the turn threw out, when anything notes one.
     pub rejected: Option<&'a dyn RejectedCallRecorder>,
     /// What notes a call that failed its own checks, when anything notes one.
@@ -472,6 +498,15 @@ pub struct TurnRunSeams<'a, 'acct> {
     pub steering: Option<&'a mut dyn SteeringBoundarySource>,
     /// How live subagent status lines are rendered, when a surface supplies one.
     pub subagent_status_renderer: Option<&'a dyn trogonai_harness_types::SubagentStatusRenderer>,
+    /// What runs around each model call of the turn, when anything does.
+    pub model_call: Option<&'a dyn ModelCallHook>,
+    /// Where the replacements that hook makes are kept once the provider accepts them, when the
+    /// session keeps them.
+    pub adoptions: Option<&'a dyn AdoptedTranscripts>,
+    /// What compacts older history when this turn's strategy recovers overflow
+    /// by compacting, or continues past a reply that crossed its reserve, when
+    /// the session can summarize.
+    pub history_recovery: Option<&'a dyn crate::history_recovery::HistoryRecovery>,
 }
 
 /// The prompt one run of this driver answers, and what it may send.
@@ -586,6 +621,110 @@ fn trace_unusable_answer(
     }
 }
 
+/// Checks the project notes against the earlier sessions before a new
+/// session's first turn reads them, when the `notes_review` setting asks for it.
+///
+/// It goes out through the provider the turn's own requests use. A review
+/// that fails leaves the notes as they were and the turn goes on.
+async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
+    let Some((notes, earlier)) = crate::notes_review::due(turn.config, turn.job) else {
+        return;
+    };
+    let provider = seams.credential.provider(seams.providers);
+    let step = crate::gateway_step::GatewayStep {
+        clock: seams.clock,
+        model: turn.job.route.model.as_str(),
+        origin: seams.accounting.origin,
+        cancel: &turn.config.cancel,
+        interrupt: None,
+        telemetry: None,
+        purpose: crate::observation::ModelPurpose::Auxiliary,
+        observation: seams.accounting.observation,
+        network: seams.accounting.network,
+        attempt: std::num::NonZeroU32::MIN,
+    };
+    crate::notes_review::review_before_first_turn(
+        crate::notes_review::ReviewCall {
+            provider: provider.as_ref(),
+            step,
+            tracer: seams.tracer,
+            context: seams.context,
+        },
+        notes,
+        earlier,
+        turn.config,
+        turn.job,
+    )
+    .await;
+}
+
+/// The dynamic tools earlier turns put in front of the model, in the order they did.
+///
+/// A call that selected one says so in its remembered observations; a call to an MCP tool
+/// nothing had selected resolved it on the spot (`step_dispatch`), so its own name counts.
+/// Read from history rather than held in memory, so a resumed session and every caller of
+/// [`run_prompt`] see the same list.
+pub(crate) fn earlier_dynamic_selection(registry: &Registry, history: &[Message]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for message in history {
+        let Message::ToolResult { tool_name, memory, .. } = message else {
+            continue;
+        };
+        let selected = memory
+            .as_ref()
+            .and_then(|memory| memory.observations())
+            .and_then(|observations| observations.selected_dynamic_tool.clone());
+        let name = selected.or_else(|| {
+            crate::step_dispatch::names_an_unregistered_mcp_tool(registry, tool_name)
+                .then(|| tool_name.as_str().to_owned())
+        });
+        if let Some(name) = name
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Offers again the dynamic tools earlier turns selected, after the ones the host offers
+/// up front, so a new prompt's first request sends the tool list the last one ended on.
+///
+/// Each is resolved against the catalog as it is now: a tool the catalog no longer serves is
+/// left out, and one whose schema changed is offered as it reads now. Either changes the
+/// tool list, which is the honest answer when the server itself changed.
+async fn carry_earlier_selection(
+    executor: &dyn crate::runtime_deps::ToolExecutor,
+    registry: &Registry,
+    history: &[Message],
+    selected: &mut crate::gateway_step::SelectedDynamicTools,
+) {
+    for name in earlier_dynamic_selection(registry, history) {
+        if selected.as_slice().iter().any(|held| held.name == name) {
+            continue;
+        }
+        let Ok(tool_name) = ToolName::new(name.as_str()) else {
+            continue;
+        };
+        let Ok(Some(resolved)) = executor.resolve_unselected_mcp_tool(&tool_name).await else {
+            continue;
+        };
+        if resolved.name != name {
+            continue;
+        }
+        // A schema the catalog renders wrong now stays behind search, as it would on a first turn.
+        let _ = crate::gateway_step::record_selected_dynamic_tool(selected, &resolved);
+    }
+}
+
+/// Drops the MCP search tools from `offered`, for a turn that already offers every MCP tool.
+///
+/// Their schemas are sent on every request, and with nothing left to find they buy nothing.
+/// `capability_search` also finds skills, so it stays while the skills section left some out.
+fn drop_idle_search(offered: &mut Vec<ToolSpec>, skills_omitted: bool) {
+    offered.retain(|spec| !is_idle_search_tool(spec.name.as_str(), skills_omitted));
+}
+
 /// Runs one queued prompt from opening it to recording how it ended.
 ///
 /// The turn is opened, its steps are run, and whichever way the loop leaves the turn it is
@@ -608,10 +747,28 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     // Before opening: opening can already close an interrupted turn, and that
     // close fires `PostTurnEnd`, which must have a start to pair with.
     crate::lifecycle::dispatch_turn_start_checkpoint(&seams.lifecycle, turn.job.turn_id).await;
+    let prepared = crate::lifecycle::dispatch_prepare_request_checkpoint(
+        &seams.lifecycle,
+        turn.job.turn_id,
+        turn.job.route.model.as_str(),
+        turn.config,
+    )
+    .await;
+    let mut turn = match &prepared {
+        Some(config) => TurnRun { config, ..turn },
+        None => turn,
+    };
     let telemetry = seams.accounting.telemetry;
     if let Some(telemetry) = telemetry {
-        telemetry.started();
+        // The route-aware profile: a slug that names no vendor still resolves
+        // to the family its provider route fronts.
+        let profile = ModelProfile::for_route(&turn.job.provider, &turn.job.route.model);
+        telemetry.started(turn.config.preamble.definition, &profile);
     }
+    review_notes(&seams, &turn).await;
+    // Asked before the turn opens: reading the catalog connects the servers held back until
+    // wanted, so what the opening tells the model about them already holds.
+    let upfront = seams.tools.executor.upfront_mcp_tools().await;
     let opened = open_turn(
         TurnExecutionSeams {
             opening: TurnOpeningRuntime {
@@ -644,6 +801,24 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         finalization,
         finish_trace,
     } = *ready;
+
+    let mut recorded = 0;
+    for tool in upfront.tools() {
+        // A schema the catalog rendered wrong is left for search to offer, as it was before.
+        if crate::gateway_step::record_selected_dynamic_tool(&mut state.selected_dynamic_tools, tool).is_ok() {
+            recorded += 1;
+        }
+    }
+    if upfront.complete_with(recorded) {
+        drop_idle_search(&mut turn.offered_tools, turn.config.preamble.skills_omitted);
+    }
+    carry_earlier_selection(
+        seams.tools.executor,
+        seams.registry,
+        &opening.history_messages,
+        &mut state.selected_dynamic_tools,
+    )
+    .await;
 
     let user = turn.job.user_turn();
     let mut suffix = TurnSuffix::resuming(opening.within_turn_suffix.clone())
@@ -768,6 +943,64 @@ fn live_checkpoint(
     })
 }
 
+/// Whether step `step` may start: it is within the step limit, the turn's
+/// replies (`reply_tokens_spent`) have not used up its token budget, and
+/// neither the session nor any session above it (`session`) has reached its
+/// token ceiling.
+///
+/// Every check of whether another step follows asks this, so nothing prepared
+/// for a next step (a resend, a nudge, queued steering) is spent on one that the
+/// loop will not start.
+fn may_start_step(
+    config: &RuntimeConfig,
+    step: usize,
+    reply_tokens_spent: u64,
+    session: Option<crate::session_spend::SessionBudget<'_>>,
+) -> bool {
+    config.steps.limit.allows_step(step)
+        && config.turn_tokens.allows_more(reply_tokens_spent)
+        && session.is_none_or(|budget| budget.allows_more())
+}
+
+/// Adds the host's status for a completed step to the turn, when a hook has one.
+///
+/// The note is runtime guidance, not a line shown to the host. A hook whose
+/// [`ModelCallHook::after_step`] returns nothing leaves the suffix as it was.
+async fn append_completed_step_status(
+    hook: Option<&dyn ModelCallHook>,
+    clock: &dyn Clock,
+    kind: ContextNoteKind,
+    ledger: &mut ModelCallLedger,
+    suffix: &mut TurnSuffix<'_>,
+) {
+    let Some(hook) = hook else {
+        let _ = ledger.take_answer();
+        return;
+    };
+    let Some(answered) = ledger.take_answer() else {
+        return;
+    };
+    if let Some(text) = hook
+        .after_step(&ModelStepReport {
+            call: answered.call,
+            model: &answered.model,
+            usage: answered.usage,
+            context_window: answered.context_window,
+            started_at: answered.started_at,
+            completed_at: clock.now(),
+        })
+        .await
+    {
+        suffix.messages_mut().push(Message::ContextNote {
+            note: ContextNote {
+                kind,
+                sources: Vec::new(),
+                text,
+            },
+        });
+    }
+}
+
 /// Takes steps until one of them ends the turn or the turn runs out of them.
 async fn run_step_loop(
     seams: &mut TurnRunSeams<'_, '_>,
@@ -779,19 +1012,41 @@ async fn run_step_loop(
 ) -> Result<(), TurnExecutionError> {
     let config = turn.config;
     let mut completed_reply_count = 0_u64;
+    let mut empty_replies = 0_u8;
+    let mut last_input_tokens = None;
+    // Only a turn with a hook replays what the session adopted; without one, every call carries
+    // the turn's own layout as it always has.
+    let mut model_calls = match (seams.model_call, seams.adoptions) {
+        (Some(_), Some(adoptions)) => ModelCallLedger::resuming(adoptions.latest().await),
+        _ => ModelCallLedger::default(),
+    };
     let turn_id = NonZeroU64::new(open.turn_id.get()).ok_or(TurnExecutionError::Unnamed)?;
     // A subagent's accounting already names the parent turn its calls count
     // against; the child's own turn number means nothing in the parent's trace.
     seams.accounting.origin.turn = seams.accounting.origin.turn.or(Some(turn_id));
     let mut step = 0usize;
-    while config.steps.limit.allows_step(step) {
-        state.length_resend.begin_step();
-        if state.empty_length_retry_output_tokens.is_some() {
-            let latest = seams.capabilities.available(&turn.job.route.model);
-            if crate::request_shape::request_max_output_tokens(&latest).is_some() {
-                opening.capabilities = latest;
-            }
+    while may_start_step(config, step, state.reply_tokens_spent, session_budget(seams, config)) {
+        if step > 0
+            && config.history.compact_before_call()
+            && last_input_tokens.is_some_and(|tokens| config.history.summarizes_after(&opening.capabilities, tokens))
+            && let Some(recovery) = seams.history_recovery
+            && state
+                .compacted
+                .compact(
+                    recovery,
+                    config.history.keep_recent_tokens(),
+                    suffix.messages(),
+                    opening.listing_in_history.as_ref(),
+                    ((config.history.includes_active_task() || recovery.summarizes_first_task())
+                        && opening.history_messages.is_empty())
+                    .then_some(&opening.current_user_message),
+                )
+                .await
+        {
+            state.invalidate_request_token_calibration();
         }
+        last_input_tokens = None;
+        state.length_resend.begin_step();
         let step_id = StepId::new(step as u64 + 1);
         // Every call this step makes, the loop's own, a review's or a tool's,
         // is placed at this step.
@@ -943,6 +1198,9 @@ async fn run_step_loop(
                 Some(parent) => parent.prepare().await,
                 None => None,
             };
+            // One reading serves the time note and the report-due check, so the
+            // two cannot fall on opposite sides of the deadline.
+            let now = seams.clock.elapsed();
             let opened = match open_step(
                 StepOpeningSeams {
                     config,
@@ -951,7 +1209,7 @@ async fn run_step_loop(
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
                     time_guidance: config.run_clock.and_then(|clock| {
                         let told_before = state.run_time_told;
-                        let note = clock.step_guidance(&mut state.run_time_told, seams.clock.elapsed())?;
+                        let note = clock.step_guidance(&mut state.run_time_told, now)?;
                         // The notes are asked for once, with the wind-down's announcement, not
                         // with every reminder after it.
                         let enters_wind_down =
@@ -966,6 +1224,8 @@ async fn run_step_loop(
                             note
                         })
                     }),
+                    step_guidance: config.steps.step_guidance(&mut state.steps_told, step),
+                    report_due: config.run_clock.is_some_and(|clock| clock.report_due(now)),
                 },
                 state,
                 open.turn_id,
@@ -1102,6 +1362,8 @@ async fn run_step_loop(
             let end = run_attempt_loop(
                 AttemptLoopSeams {
                     usage: seams.usage,
+                    session_spent: seams.session_spent,
+                    parent_budget: seams.parent_budget,
                     completed_reply_count: &mut completed_reply_count,
                     step_id,
                     providers: seams.providers,
@@ -1146,6 +1408,12 @@ async fn run_step_loop(
                         parent,
                         state: opened.parent_delivery,
                     }),
+                    model_call: seams.model_call.map(|hook| ModelCallSeam {
+                        hook,
+                        ledger: &mut model_calls,
+                        adoptions: seams.adoptions,
+                    }),
+                    history_recovery: seams.history_recovery,
                 },
                 AttemptLoopTurn {
                     config,
@@ -1157,6 +1425,7 @@ async fn run_step_loop(
                     overlay: &opened.overlay,
                     stable_prefix: &opening.stable_prefix,
                     durable_history: &opening.history_messages,
+                    listing_in_history: opening.listing_in_history.as_ref(),
                     current_user_message: &opening.current_user_message,
                     images: turn.images,
                     vision_tool_registered: turn.vision_tool_registered,
@@ -1167,6 +1436,11 @@ async fn run_step_loop(
 
             let answered = match end {
                 AttemptLoopEnd::Over => break 'step StepFlow::Over,
+                // The loop head sees the spent budget and ends the turn on it.
+                AttemptLoopEnd::TokenBudgetSpent => {
+                    open.recovery_line.take_down(seams.statuses).await;
+                    break 'step StepFlow::Again;
+                }
                 AttemptLoopEnd::Steered { partial_assistant } => {
                     if let Some(steering) = seams.steering.as_mut()
                         && append_immediate_steering_after_cancel(
@@ -1220,8 +1494,12 @@ async fn run_step_loop(
             };
             let AnsweredAttempt { request, settled } = answered;
             let mut answer = settled.completion;
-
             let streamed = stream.raw_text().to_owned();
+            last_input_tokens = answer.usage.input_tokens.map(|tokens| {
+                config
+                    .history
+                    .context_after_reply(tokens, answer_so_far(&streamed, &answer))
+            });
             let mut provider_replay = completion_replay(
                 &answer,
                 ProviderSelection {
@@ -1323,7 +1601,14 @@ async fn run_step_loop(
                     &mut open.stop_state,
                     &open.summary,
                     &mut open.finish_trace,
-                    FailedTurnNotice::ending(open.user.clone(), suffix.messages(), last_word.fallback(&config.steps)),
+                    FailedTurnNotice::ending(
+                        open.user.clone(),
+                        suffix.messages(),
+                        crate::permission_recovery::ExhaustedTurn {
+                            notice: &last_word_notice(last_word, config, seams.clock, suffix.messages()),
+                            trace_outcome: last_word.trace_outcome(),
+                        },
+                    ),
                 )
                 .await?;
                 break 'step StepFlow::Over;
@@ -1409,6 +1694,94 @@ async fn run_step_loop(
 
             trace_step_completion(seams.tracer, context, step, &answer);
             let disposition = answer.disposition();
+            // A completed empty call is charged and counted, but adds no history.
+            let empty = disposition == Disposition::Completed
+                && answer.tool_calls.is_empty()
+                && answer_so_far(&streamed, &answer).trim().is_empty();
+            if !empty {
+                empty_replies = 0;
+            }
+            if empty && config.replies.empty_retries > 0 && opened.opening.last_word.is_none() {
+                if empty_replies < config.replies.empty_retries {
+                    empty_replies += 1;
+                    if may_start_step(
+                        config,
+                        step + 1,
+                        state.reply_tokens_spent,
+                        session_budget(seams, config),
+                    ) {
+                        // The next step opens through the normal cancellation boundary.
+                        let _ = crate::retry_delay::wait_for_recovery_delay(
+                            seams.clock,
+                            seams.timer,
+                            &config.cancel,
+                            config.replies.retry_delay,
+                        )
+                        .await;
+                    }
+                    break 'step StepFlow::Again;
+                }
+                finish_failed_turn_with_notice(
+                    &mut open.finalization,
+                    seams.clock,
+                    seams.text,
+                    &mut open.stop_state,
+                    &open.summary,
+                    &mut open.finish_trace,
+                    FailedTurnNotice {
+                        user: open.user.clone(),
+                        current_turn_messages: suffix.messages(),
+                        notice: "The provider returned no answer after repeated attempts.",
+                        trace_outcome: PromptOutcome::EmptyResponse,
+                    },
+                )
+                .await?;
+                break 'step StepFlow::Over;
+            }
+            if config.replies.continue_cutoff
+                && disposition == Disposition::LengthLimited
+                && answer.tool_calls.is_empty()
+                && opened.opening.last_word.is_none()
+            {
+                let partial = answer_so_far(&streamed, &answer);
+                if !partial.is_empty() {
+                    suffix.messages_mut().push(Message::Assistant {
+                        content: Some(partial.to_owned()),
+                        tool_calls: Vec::new(),
+                        provider_replay: crate::execution_memory::unchanged_provider_replay(
+                            provider_replay.as_ref(),
+                            answer.content.as_deref(),
+                            Some(partial),
+                            &[],
+                            &[],
+                        ),
+                        standalone_response: true,
+                    });
+                }
+                let (kind, text) = seams.model_call.and_then(ModelCallHook::cutoff_notice).map_or(
+                    (
+                        ContextNoteKind::RuntimeGuidance,
+                        "The model response was cut off at the output token limit. Continue from the partial answer.",
+                    ),
+                    |notice| (ContextNoteKind::StepStatus, notice),
+                );
+                suffix.messages_mut().push(Message::ContextNote {
+                    note: ContextNote {
+                        kind,
+                        sources: Vec::new(),
+                        text: text.into(),
+                    },
+                });
+                append_completed_step_status(
+                    seams.model_call,
+                    seams.clock,
+                    ContextNoteKind::StepStatus,
+                    &mut model_calls,
+                    suffix,
+                )
+                .await;
+                break 'step StepFlow::Again;
+            }
             let terminal_provider_completion =
                 answer.is_terminal_provider_executed() && !answer_so_far(&streamed, &answer).trim().is_empty();
             let may_resend = disposition == Disposition::LengthLimited
@@ -1420,24 +1793,18 @@ async fn run_step_loop(
                         trogonai_harness_types::chat::Provenance::ProviderExecuted { .. }
                     )
                 })
-                && config.steps.limit.allows_step(step + 1);
-            let raised_limit = (may_resend
-                && state.empty_length_retry_output_tokens.is_none()
-                && turn.job.provider != trogonai_harness_types::ProviderId::Codex
-                && crate::request_shape::request_max_output_tokens(&opening.capabilities).is_none())
-            .then(|| crate::request_shape::empty_length_retry_output_tokens(&opening.capabilities))
-            .flatten();
+                && may_start_step(
+                    config,
+                    step + 1,
+                    state.reply_tokens_spent,
+                    session_budget(seams, config),
+                );
             let step_effort = state.length_resend.effort(&config.settings.effort);
             let lowered_effort = may_resend
                 .then(|| crate::request_shape::length_resend_effort(&opening.capabilities, step_effort))
                 .flatten();
-            if raised_limit.is_some() || lowered_effort.is_some() {
-                let effort = lowered_effort.clone().unwrap_or_else(|| step_effort.clone());
+            if let Some(effort) = lowered_effort {
                 state.length_resend = crate::request_shape::LengthResend::Pending(effort);
-                if let Some(limit) = raised_limit {
-                    state.empty_length_retry_output_tokens = Some(limit);
-                    opening.capabilities = opening.capabilities.clone().with_output_limit(limit);
-                }
                 stream
                     .provisional_statuses_mut()
                     .finish_rejected_completions(&row_context, &answer.tool_calls)?;
@@ -1446,23 +1813,18 @@ async fn run_step_loop(
                     AGENT_TRACE_SCOPE,
                     "length_limited_resend",
                     context,
-                    "dropped_tool_calls={} max_output_tokens={raised_limit:?}",
+                    "dropped_tool_calls={}",
                     answer.tool_calls.len()
                 );
-                let adjustment = match (raised_limit.is_some(), lowered_effort.is_some()) {
-                    (true, true) => "a higher limit and low effort",
-                    (true, false) => "a higher limit",
-                    (false, true) => "low effort",
-                    (false, false) => unreachable!("a resend must change its request"),
-                };
                 seams
                     .text
-                    .push_text(crate::runtime_deps::TextEmission::Operational(format!(
-                        "The reply ran out of output tokens before any text. Retrying with {adjustment}.\n"
-                    )))
+                    .push_text(crate::runtime_deps::TextEmission::Operational(
+                        "The reply ran out of output tokens before any text. Retrying with low effort.\n".to_owned(),
+                    ))
                     .await;
                 break 'step StepFlow::Again;
             }
+            suffix.settle_provider_attempts();
             emit_provider_length_notice(seams.notices, disposition).await;
 
             if disposition == Disposition::LengthLimited && !answer.tool_calls.is_empty() {
@@ -1537,6 +1899,10 @@ async fn run_step_loop(
                         )
                         .await?;
                 }
+                let notes_seen_after = match &state.project_notes {
+                    Some(notes) => notes.begin_step(&answer.tool_calls).await,
+                    None => false,
+                };
                 let mut batch = StepBatch::new();
                 let mut settled_images: Vec<usize> = Vec::new();
                 // The reviewer is shared by every turn on the connection, so the
@@ -1608,6 +1974,14 @@ async fn run_step_loop(
                             settled_ids: settled_images,
                         }),
                     )?;
+                    append_completed_step_status(
+                        seams.model_call,
+                        seams.clock,
+                        ContextNoteKind::StepStatus,
+                        &mut model_calls,
+                        suffix,
+                    )
+                    .await;
                     let mut execution =
                         build_execution_memory(seams.clock, suffix.messages()).map_err(FinalizationError::from)?;
                     suffix.apply_review_feedback(&mut execution);
@@ -1708,7 +2082,7 @@ async fn run_step_loop(
                 )?;
                 state.finish_review.stepped(batch.had_writes());
                 if let Some(notes) = &mut state.project_notes {
-                    notes.stepped(batch.had_writes());
+                    notes.stepped(batch.had_writes(), notes_seen_after).await;
                 }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
@@ -1717,6 +2091,14 @@ async fn run_step_loop(
                 )
                 .await
                 {
+                    append_completed_step_status(
+                        seams.model_call,
+                        seams.clock,
+                        ContextNoteKind::StepStatus,
+                        &mut model_calls,
+                        suffix,
+                    )
+                    .await;
                     let mut execution =
                         build_execution_memory(seams.clock, suffix.messages()).map_err(FinalizationError::from)?;
                     suffix.apply_review_feedback(&mut execution);
@@ -1745,6 +2127,14 @@ async fn run_step_loop(
                 }
                 if !terminal_provider_completion {
                     suffix.finish_tool_step(seams.clock);
+                    append_completed_step_status(
+                        seams.model_call,
+                        seams.clock,
+                        ContextNoteKind::StepStatus,
+                        &mut model_calls,
+                        suffix,
+                    )
+                    .await;
                     break 'step StepFlow::Again;
                 }
             }
@@ -1801,7 +2191,19 @@ async fn run_step_loop(
                     &[],
                 )
             };
-            match SilentStepEnding::of(&mut state.silent_steps, &said, disposition, opened.opening.last_word) {
+            match SilentStepEnding::of(
+                &mut state.silent_asks,
+                &said,
+                disposition,
+                opened.opening.last_word,
+                may_start_step(
+                    config,
+                    step + 1,
+                    state.reply_tokens_spent,
+                    session_budget(seams, config),
+                ),
+                suffix.ran_tools(),
+            ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
                     finish_failed_turn_with_notice(
                         &mut open.finalization,
@@ -1813,21 +2215,36 @@ async fn run_step_loop(
                         FailedTurnNotice::ending(
                             open.user.clone(),
                             suffix.messages(),
-                            last_word.fallback(&config.steps),
+                            crate::permission_recovery::ExhaustedTurn {
+                                notice: &last_word_notice(last_word, config, seams.clock, suffix.messages()),
+                                trace_outcome: last_word.trace_outcome(),
+                            },
                         ),
                     )
                     .await?;
                     break 'step StepFlow::Over;
                 }
+                SilentStepEnding::LastWordAskedAgain(last_word) => {
+                    trace_event!(
+                        seams.tracer,
+                        AGENT_TRACE_SCOPE,
+                        "last_word_asked_again",
+                        context,
+                        "last_word={last_word:?}"
+                    );
+                    // The empty reply is not kept: some providers refuse an
+                    // assistant message with neither text nor tool calls.
+                    suffix.append_user_continuation(crate::constants::REPORT_DUE_SILENT_RETRY);
+                    break 'step StepFlow::Again;
+                }
                 SilentStepEnding::AsksForAnAccount => {
-                    let silent_steps = state.silent_steps.run();
                     trace_log!(
                         seams.tracer,
                         AGENT_TRACE_SCOPE,
-                        "injecting continuation after {} silent tool steps",
-                        silent_steps
+                        "asking for an account of an empty answer after tool work"
                     );
-                    suffix.send_answer_back(answer.content.clone(), provider_replay, SUMMARIZE_WHAT_YOU_DID);
+                    // As above, the empty reply is not kept.
+                    suffix.append_user_continuation(crate::constants::SUMMARIZE_WHAT_YOU_DID);
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::Settles => {}
@@ -1843,10 +2260,11 @@ async fn run_step_loop(
                     contract: held_to.as_deref(),
                     // Once the run is told to wind down, a review would only
                     // start the changes that note just stopped.
-                    finish_review: (config.finish_review
-                        && opened.opening.last_word.is_none()
-                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
-                    .then_some(&mut state.finish_review),
+                    finish_review: config
+                        .finish_review
+                        .as_deref()
+                        .filter(|_| opened.opening.last_word.is_none() && !state.told_to_wind_down())
+                        .map(|guidance| (guidance, &mut state.finish_review)),
                     project_notes: state
                         .project_notes
                         .as_mut()
@@ -1860,14 +2278,29 @@ async fn run_step_loop(
                     content: &said,
                     provider_replay: final_replay.as_ref(),
                     disposition,
-                    can_continue: config.steps.limit.allows_step(step + 1),
+                    can_continue: may_start_step(
+                        config,
+                        step + 1,
+                        state.reply_tokens_spent,
+                        session_budget(seams, config),
+                    ),
                     stands_in_for_silence: true,
                     step: step_id,
                 },
             )
             .await;
             match ending {
-                StepEnding::NextStep => StepFlow::Again,
+                StepEnding::NextStep => {
+                    append_completed_step_status(
+                        seams.model_call,
+                        seams.clock,
+                        ContextNoteKind::StepStatus,
+                        &mut model_calls,
+                        suffix,
+                    )
+                    .await;
+                    StepFlow::Again
+                }
                 StepEnding::Stopped
                     if let Some(steering) = seams.steering.as_mut()
                         && append_immediate_steering_after_cancel(
@@ -1939,7 +2372,12 @@ async fn run_step_loop(
                     StepFlow::Over
                 }
                 StepEnding::Finish(mut finished) => {
-                    let may_continue = config.steps.limit.allows_step(step + 1);
+                    let may_continue = may_start_step(
+                        config,
+                        step + 1,
+                        state.reply_tokens_spent,
+                        session_budget(seams, config),
+                    );
                     if may_continue && let Some(steering) = seams.steering.as_mut() {
                         steering
                             .prepare_steering_boundary(open.turn_id.get(), SteeringBoundaryKind::Finalizing)
@@ -1971,21 +2409,27 @@ async fn run_step_loop(
                         }
                         StepFlow::Again
                     } else {
-                        if opened.opening.last_word == Some(LastWord::StepLimitWrapUp) {
+                        append_completed_step_status(
+                            seams.model_call,
+                            seams.clock,
+                            ContextNoteKind::AnswerStatus,
+                            &mut model_calls,
+                            suffix,
+                        )
+                        .await;
+                        if let Some(mark) = opened.opening.last_word.and_then(LastWord::summary_mark) {
                             // Whoever delegated reads only the answer, and a
                             // summary reads like a finished job unless it says
                             // otherwise. The model was asked to say so, but a
                             // mark the runtime writes cannot be left out.
                             seams
                                 .text
-                                .push_text(crate::runtime_deps::TextEmission::Operational(format!(
-                                    "\n{STEP_LIMIT_WRAP_UP_MARK}\n"
-                                )))
+                                .push_text(crate::runtime_deps::TextEmission::Operational(format!("\n{mark}\n")))
                                 .await;
                             let kept = finished.assistant_text.trim_end().len();
                             finished.assistant_text.truncate(kept);
                             finished.assistant_text.push_str("\n\n");
-                            finished.assistant_text.push_str(STEP_LIMIT_WRAP_UP_MARK);
+                            finished.assistant_text.push_str(mark);
                         }
                         if let Some(store) = seams.checkpoints.filter(|store| store.journals_progress())
                             && !finished.assistant_text.is_empty()
@@ -2063,18 +2507,61 @@ async fn run_step_loop(
         }
     }
 
-    let exhausted = exhausted_turn(suffix.messages(), &config.steps, step);
-    trace_step_limit_reached(
-        seams.tracer,
-        StepLimitTrace {
-            context: state.last_step_context,
-            step_index: state.current_step_index,
-            step_limit: step,
-            gateway_message_count: state.last_gateway_message_count,
-            completed_tool_names: suffix.completed_tool_names(),
-            last_tool_call: state.last_tool_call.as_ref(),
-        },
-    );
+    let token_notice;
+    let ceiling_reached = session_budget(seams, config).and_then(|budget| budget.reached());
+    let exhausted = if !config.turn_tokens.allows_more(state.reply_tokens_spent) {
+        token_notice = crate::constants::token_limit_notice(config.turn_tokens.count());
+        ExhaustedTurn::token_limit(&token_notice)
+    } else if let Some(reached) = ceiling_reached {
+        token_notice = crate::constants::session_ceiling_notice(reached);
+        ExhaustedTurn::token_limit(&token_notice)
+    } else {
+        trace_step_limit_reached(
+            seams.tracer,
+            StepLimitTrace {
+                context: state.last_step_context,
+                step_index: state.current_step_index,
+                step_limit: step,
+                gateway_message_count: state.last_gateway_message_count,
+                completed_tool_names: suffix.completed_tool_names(),
+                last_tool_call: state.last_tool_call.as_ref(),
+            },
+        );
+        exhausted_turn(suffix.messages(), &config.steps, step)
+    };
+    if matches!(
+        config.steps.on_limit,
+        crate::runtime_config::StepLimitPolicy::ReturnNotice(_)
+    ) && exhausted.trace_outcome == PromptOutcome::StepLimit
+        && !config.cancel.is_cancelled()
+        && config.contract.current().is_none()
+    {
+        let mut execution = build_execution_memory(seams.clock, suffix.messages()).map_err(FinalizationError::from)?;
+        suffix.apply_review_feedback(&mut execution);
+        seams
+            .text
+            .push_text(crate::runtime_deps::TextEmission::AssistantSource(
+                exhausted.notice.to_owned(),
+            ))
+            .await;
+        finish_assistant_terminal(
+            &mut open.finalization,
+            AssistantTerminal {
+                user: open.user.clone(),
+                assistant_text: exhausted.notice.to_owned(),
+                provider_replay: None,
+                execution,
+                summary: Some(open.summary.finish(seams.clock)),
+                outcome: TurnPresentationOutcome::Completed,
+                disposition: None,
+                trace_outcome: PromptOutcome::StepLimit,
+            },
+            &mut open.finish_trace,
+        )
+        .await
+        .map_err(FinalizationError::from)?;
+        return Ok(());
+    }
     finish_failed_turn_with_notice(
         &mut open.finalization,
         seams.clock,
@@ -2086,6 +2573,17 @@ async fn run_step_loop(
     )
     .await?;
     Ok(())
+}
+
+/// The session's budget under its ceiling and the budgets above it, when
+/// anything keeps count of what it spent.
+fn session_budget<'s>(
+    seams: &TurnRunSeams<'s, '_>,
+    config: &RuntimeConfig,
+) -> Option<crate::session_spend::SessionBudget<'s>> {
+    seams
+        .session_spent
+        .map(|tokens| crate::session_spend::SessionBudget::new(tokens, config.session_tokens, seams.parent_budget))
 }
 
 #[cfg(test)]

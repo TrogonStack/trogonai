@@ -9,6 +9,10 @@ use trogonai_harness_types::ToolName;
 use trogonai_harness_workspace::{PathResolver, PathScope, ResolveError, ResolveMode, ResolvedPath, WorkspaceRoot};
 
 /// A schema written once in `trogonai_harness_tool_text`, as the value a spec holds.
+#[expect(
+    clippy::expect_used,
+    reason = "every caller passes a schema constant that `every_shared_schema_is_a_json_object` parses"
+)]
 pub(crate) fn shared_schema(text: &str) -> serde_json::Value {
     serde_json::from_str(text).expect("a shared tool schema is JSON")
 }
@@ -25,6 +29,10 @@ pub(crate) fn describe(error: FsError) -> ToolError {
         )),
         FsError::AlreadyExists(path) => ToolError::Failed(format!("{} already exists", path.display())),
         FsError::NotEmpty(path) => ToolError::Failed(format!("{} is not empty", path.display())),
+        FsError::OutOfDescriptors(path) => ToolError::Failed(format!(
+            "too many open files to open {}; retry with fewer calls at once",
+            path.display()
+        )),
         FsError::Other { path, message } => ToolError::Failed(format!("{}: {message}", path.display())),
         FsError::Unsupported => ToolError::Failed("this host has no filesystem".to_owned()),
     }
@@ -74,7 +82,9 @@ pub(crate) fn host_error_name(error: &FsError) -> &'static str {
         FsError::WrongKind(_) => "NotDir",
         FsError::AlreadyExists(_) => "PathAlreadyExists",
         FsError::NotEmpty(_) => "DirNotEmpty",
-        FsError::NotUtf8(_) | FsError::Other { .. } | FsError::Unsupported => "Unexpected",
+        FsError::NotUtf8(_) | FsError::OutOfDescriptors(_) | FsError::Other { .. } | FsError::Unsupported => {
+            "Unexpected"
+        }
     }
 }
 
@@ -120,9 +130,8 @@ impl Refusal {
 ///
 /// A sentence would tell the model to try another path, and there is no other path to try: what
 /// is missing is a permission, and only the person running runtime can grant it.
-pub(crate) fn access_denied_body(tool: &'static str, path: &str, error: &'static str) -> ToolError {
-    let name = ToolName::new(tool).expect("static name");
-    ToolError::Failed(ExecutionFailure::access_denied(name, Path::new(path), error).to_json())
+pub(crate) fn access_denied_body(tool: ToolName, path: &str, error: &'static str) -> ToolError {
+    ToolError::Failed(ExecutionFailure::access_denied(tool, Path::new(path), error).to_json())
 }
 
 /// The string fields a typed file mutation reads out of its arguments.

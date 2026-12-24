@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use futures::StreamExt;
 use russh::client;
-use russh::keys::PublicKey;
+use russh::keys::PublicKeyOrCertificate;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -241,7 +241,7 @@ pub struct AcceptAnyHostKey;
 impl client::Handler for AcceptAnyHostKey {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, _key: &PublicKey) -> Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, _key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         Ok(true)
     }
 }
@@ -313,7 +313,7 @@ pub async fn respond(
     answer: impl Fn(&async_nats::Message) -> Option<bytes::Bytes> + Send + Sync + 'static,
 ) -> TestResult<mpsc::UnboundedReceiver<async_nats::Message>> {
     let subscription = client.subscribe(subject.to_string()).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let (seen_tx, seen_rx) = mpsc::unbounded_channel();
     let client = client.clone();
     let answer = Arc::new(answer);

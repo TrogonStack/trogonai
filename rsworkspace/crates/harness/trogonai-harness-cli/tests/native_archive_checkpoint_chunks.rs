@@ -1,5 +1,6 @@
 //! Public native checkpoint publication journeys.
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[expect(
     dead_code,
     reason = "The shared fixture also covers replacement sync and Drop journeys."
@@ -725,7 +726,7 @@ fn open_store(store: trogonai_harness_host::PrivateStore) -> LoadedWritableSessi
 }
 
 #[test]
-fn acknowledged_progress_expires_pending_even_when_clear_rename_fails() {
+fn acknowledged_progress_expires_pending_without_clearing_it() {
     let fixture = Fixture::new();
     let session = fixture.seed_nonempty();
     let state = fixture.nonempty_replacement(&session);
@@ -745,8 +746,8 @@ fn acknowledged_progress_expires_pending_even_when_clear_rename_fails() {
     block_on(session.append_event(support::followup(), 21, &Tracer::disabled())).unwrap();
     assert_eq!(
         refusals.load(Ordering::SeqCst),
-        1,
-        "must hit actual best-effort cleanup"
+        0,
+        "a committed turn makes no recovery write"
     );
     assert_eq!(read(&fixture, "recovery.json"), prior_checkpoint);
     assert_eq!(seq(&fixture), before_seq + 3);
@@ -1061,7 +1062,10 @@ fn unused_reserved_gap_is_consumed_and_future_control_identity_refuses() {
     let mut recovery: serde_json::Value = serde_json::from_slice(&read(&fixture, "recovery.json")).unwrap();
     recovery["component_generation"] = "instance-11".into();
     put(&fixture, "recovery.json", &serde_json::to_vec(&recovery).unwrap());
-    assert_eq!(load_result(&fixture), Err(ConversationStorageError::InvalidMetadata));
+    assert_eq!(
+        load_result(&fixture),
+        Err(ConversationStorageError::ControlRecordAheadOfLog { file: "recovery.json" })
+    );
 }
 
 #[test]

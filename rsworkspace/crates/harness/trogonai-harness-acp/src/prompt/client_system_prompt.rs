@@ -114,7 +114,7 @@ impl ClientSystemPrompt {
     /// Returns [`ChildStoreError`] when the session's managed children cannot
     /// be reached or written.
     pub async fn persist(&self, capability: &mut SessionChildCapability) -> Result<(), ChildStoreError> {
-        let name = ManagedName::new(FILE_NAME).expect("a valid managed name");
+        let name = const { ManagedName::from_static(FILE_NAME) };
         capability
             .atomic_replace(ManagedChildKind::ClientContext, &name, self.0.as_bytes())
             .await?;
@@ -130,7 +130,7 @@ impl ClientSystemPrompt {
     /// children cannot be reached, or what was stored is not valid prompt
     /// text.
     pub async fn load(capability: &mut SessionChildCapability) -> Result<Option<Self>, ClientSystemPromptLoadError> {
-        let name = ManagedName::new(FILE_NAME).expect("a valid managed name");
+        let name = const { ManagedName::from_static(FILE_NAME) };
         let file = match capability
             .open_file_read_only(ManagedChildKind::ClientContext, &name)
             .await

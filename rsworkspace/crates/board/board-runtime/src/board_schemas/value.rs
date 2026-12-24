@@ -1,9 +1,10 @@
 use std::{net::Ipv6Addr, sync::LazyLock};
 
+use board_domain::schema_registry::equivalent;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{COMMIT_SHA_PATTERN, DEPLOYMENT_URL_PATTERN, definition::equivalent};
+use super::{COMMIT_SHA_PATTERN, DEPLOYMENT_URL_PATTERN};
 
 pub(super) fn valid(schema: &Value, value: &Value) -> bool {
     let Value::Object(schema) = schema else {

@@ -83,8 +83,8 @@ use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::ResumeTarget;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
-    explicit_binding_plan, explicit_prompt_section, load_skill,
+    Catalog, LoadEnv, PromptSection, SkillExecution, SkillHost, SkillOutput, SkillRequest, build_prompt_section,
+    discovery_notice, explicit_binding_plan, explicit_prompt_section, load_skill,
 };
 
 use super::skill_call::RetainedStartupSkills;
@@ -125,7 +125,7 @@ pub struct Config<'cfg, T: HttpTransport + Clone + 'static> {
     pub run_modifiers: crate::surface::parse::LaunchModifiers,
     /// Secret store for the run's credentials.
     pub secret_store: &'cfg dyn SecretStore,
-    /// Supplies the system prompt and per-model prompt overlays.
+    /// Supplies the system prompt and per-turn guidance.
     pub prompt_policy: PromptPolicy,
     /// Directory names the list tool skips.
     pub ignored_list_entries: Vec<String>,
@@ -333,16 +333,12 @@ impl StandardInput for NativeAskInput {
         }
         if self.pending.is_empty() {
             // Prompt parsing owns stdin before the first interactive read.
-            if self.reader.is_none() {
-                self.reader = Some(NativeAsyncStandardInput::new()?);
-            }
+            let reader = match &mut self.reader {
+                Some(reader) => reader,
+                None => self.reader.insert(NativeAsyncStandardInput::new()?),
+            };
             let mut chunk = [0; 4096];
-            let count = self
-                .reader
-                .as_mut()
-                .expect("the reader is initialized")
-                .read(&mut chunk)
-                .await?;
+            let count = reader.read(&mut chunk).await?;
             self.pending.extend(&chunk[..count]);
         }
         let line = self
@@ -351,8 +347,8 @@ impl StandardInput for NativeAskInput {
             .position(|byte| *byte == b'\n')
             .map_or(self.pending.len(), |index| index + 1);
         let count = buffer.len().min(line);
-        for byte in &mut buffer[..count] {
-            *byte = self.pending.pop_front().expect("the buffered count was measured");
+        for (slot, byte) in buffer.iter_mut().zip(self.pending.drain(..count)) {
+            *slot = byte;
         }
         Ok(count)
     }
@@ -406,7 +402,7 @@ pub struct ProcessQueuedPromptError {
     pub(crate) message: String,
 }
 
-/// Decides what happens to a pristine, never-written session on the way out. `SessionStore::discard_pristine_started_session` is async and takes its session by value, so this seam returns a boxed future rather than a bare disposition, the same way `ProcessQueuedPromptFn` and `LoadSkillsFn` do; the default implementation clones the context's (cheaply `Clone`) store and tracer into that future so it does not need to borrow the context past this call.
+/// Decides what happens to a pristine, never-written session on the way out. `SessionStore::discard_pristine_native_session` is async and takes its session by value, so this seam returns a boxed future rather than a bare disposition, the same way `ProcessQueuedPromptFn` and `LoadSkillsFn` do; the default implementation clones the context's (cheaply `Clone`) store and tracer into that future so it does not need to borrow the context past this call.
 pub(crate) type DiscardPristineSessionFn<T> = Rc<
     dyn Fn(
         &AskContext<'_, T>,
@@ -537,6 +533,30 @@ impl OutputMode {
 
     pub(crate) fn streams_events(self) -> bool {
         matches!(self, OutputMode::StreamJson)
+    }
+}
+
+/// The turn this run executes, with where its number came from.
+///
+/// An admitted worker turn and a recovery checkpoint keep their number across a restart; with
+/// neither, the number comes from the tracer's counter, which starts over with the process, and
+/// a restarted run that keeps the session id can repeat a turn id and call id.
+///
+/// # Errors
+///
+/// Fails when a recovery checkpoint names another turn than the admitted live worker turn.
+pub(crate) fn turn_of_ask(
+    admitted: Option<trogonai_harness_types::TurnId>,
+    checkpoint: Option<trogonai_harness_types::TurnId>,
+    tracer: &trogonai_harness_host::trace::Tracer,
+) -> io::Result<trogonai_harness_types::SourcedTurn> {
+    match (admitted, checkpoint) {
+        (Some(admitted), Some(checkpoint)) if admitted != checkpoint => Err(io::Error::other(
+            "recovery turn does not own the admitted live worker turn",
+        )),
+        (Some(admitted), _) => Ok(trogonai_harness_types::SourcedTurn::durable(admitted)),
+        (None, Some(checkpoint)) => Ok(trogonai_harness_types::SourcedTurn::durable(checkpoint)),
+        (None, None) => Ok(tracer.next_process_turn()),
     }
 }
 
@@ -679,7 +699,9 @@ impl RunEnding<'_> {
         if self.auth_failed || self.error_code.is_some_and(is_credential_failure) {
             return AskExit::Auth;
         }
-        if self.stop == Some(PromptOutcome::StepLimit) {
+        // A spent token budget ends the turn the way a spent step budget
+        // does, so a script reads both as the same exit.
+        if matches!(self.stop, Some(PromptOutcome::StepLimit | PromptOutcome::TokenLimit)) {
             return AskExit::StepLimit;
         }
         if self.stop == Some(PromptOutcome::ContractUnmet) {
@@ -1056,12 +1078,30 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) run_clock: Option<trogonai_harness_agent::run_clock::RunClock>,
     /// The cap on one turn of a child session, beside the run's own.
     pub(crate) subagent_step_limit: MaxAgentSteps,
+    /// How many tokens the replies of one turn may use, a child's as well.
+    pub(crate) turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of the root may run a turn at once.
     pub(crate) running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens the session may spend across all its turns.
+    pub(crate) session_tokens: trogonai_harness_config::MaxSessionTokens,
+    /// What the session has spent, seeded on first use from the reply usage a
+    /// resumed session already persisted.
+    pub(crate) tokens_spent: std::cell::OnceCell<trogonai_harness_agent::session_spend::SessionTokens>,
+    /// Model calls tools made in the current turn and not yet saved as reply
+    /// usage, so a resumed session counts them toward its token ceiling.
+    pub(crate) unsaved_tool_usage: RefCell<Vec<trogonai_harness_types::ProviderUsage>>,
     /// Whether a child may ask for a git worktree of its own.
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub(crate) project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub(crate) session_history: bool,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub(crate) notes_review: bool,
+    /// The earlier sessions the notes are checked against, once they are read.
+    pub(crate) notes_review_earlier: Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
+    /// The note about the earlier sessions the search tool was given, once it is registered.
+    pub(crate) session_history_note: Option<String>,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1118,6 +1158,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) use_process_interrupt_flag: bool,
     pub(crate) subagent_host: Option<Box<super::subagent_host::SubagentHostBundle>>,
     pub(crate) subagent_skills_prompt: String,
+    /// Whether `subagent_skills_prompt` left skills out for size.
+    pub(crate) subagent_skills_omitted: bool,
     pub(crate) subagent_explicit_skills_prompt: String,
     pub(crate) store: Option<SessionStore>,
     /// `Arc<Mutex<..>>` rather than a bare `Mutex` so [`crate::ask::bridge::AskSubagentAuthority`] and
@@ -1159,6 +1201,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) typed_error_code: RefCell<Option<String>>,
     pub(crate) auth_failure: RefCell<Option<FailureSnapshot>>,
     pub(crate) output_mode: OutputMode,
+    /// Whether text written to stderr may keep its colours: on a live turn,
+    /// whose stderr is the interactive transcript, or on a terminal without
+    /// `--no-color`.
+    pub(crate) stderr_color: bool,
     /// Whether JSON and quiet runs may prompt for permission when stdin is a tty.
     pub(crate) prompt_permissions: bool,
     /// Where a restarted JSON preview started in `assistant_output`.
@@ -1203,6 +1249,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) web_search_runtime: WebSearchRuntime,
     pub(crate) capability_resolver: Box<dyn CapabilityResolver>,
     pub(crate) active_turn_id: u64,
+    /// Where `active_turn_id` was numbered, which decides whether an MCP call's key names this run.
+    pub(crate) turn_source: trogonai_harness_types::TurnSource,
     admitted_live_turn: Option<trogonai_harness_types::TurnId>,
     context_runtime: ContextRuntimeId,
     pub(crate) notification_queue: Option<mpsc::Receiver<Cue>>,
@@ -1301,9 +1349,17 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             agent_step_limit: MaxAgentSteps::default(),
             run_clock: None,
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
+            turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
+            tokens_spent: std::cell::OnceCell::new(),
+            unsaved_tool_usage: RefCell::new(Vec::new()),
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
+            notes_review: false,
+            notes_review_earlier: None,
+            session_history_note: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -1331,6 +1387,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             use_process_interrupt_flag: false,
             subagent_host: None,
             subagent_skills_prompt: String::new(),
+            subagent_skills_omitted: false,
             subagent_explicit_skills_prompt: String::new(),
             store: None,
             writable: Arc::new(Mutex::new(None)),
@@ -1354,6 +1411,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             typed_error_code: RefCell::new(None),
             auth_failure: RefCell::new(None),
             output_mode: OutputMode::Raw,
+            stderr_color: false,
             prompt_permissions: false,
             response_output_start: std::cell::Cell::new(0),
             response_restart_pending: std::cell::Cell::new(false),
@@ -1379,6 +1437,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             web_search_runtime,
             capability_resolver: Box::new(trogonai_harness_gateway::capability_cache::CatalogCapabilities::new()),
             active_turn_id: 0,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             admitted_live_turn: None,
             context_runtime: ContextRuntimeId::next(),
             notification_queue: None,
@@ -1501,12 +1560,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         self.tool_session_id.borrow().clone()
     }
 
-    /// Writes the session down whole when it still owes a replacement, then retires this run's
-    /// MCP runtime.
+    /// Retires this run's MCP runtime.
     pub async fn shutdown(&mut self) {
         self.clear_subagent_provider_binding();
         self.subagent_host = None;
-        self.flush_final_ask_state().await;
         let mcp = if self.owns_mcp {
             match self.deps.mcp_seams.as_ref() {
                 Some(seams) => seams.replace_runtime(&self.mcp, None),
@@ -1606,9 +1663,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
         self.learn_image_support().await;
         let model = ModelId::new(self.model.clone()).map_err(io::Error::other)?;
-        let limits = trogonai_harness_images::ProviderImageLimits::for_family(
-            trogonai_harness_images::family_for_model(model.as_str()),
-        );
+        let limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let snapshots = self
             .image_snapshot_storage_dir()
             .await
@@ -1661,30 +1716,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         trogonai_harness_images::store::cleanup_snapshot_dir(parent, name, &self.tracer).await;
     }
 
-    /// Writes the whole session down once, when a replacement that never
-    /// landed says it has to be, and otherwise brings the session listing up to
-    /// whatever bookkeeping commits left it behind.
-    ///
-    /// `clear_recovery_checkpoint` is false there and stays false here: a run that is closing must not throw away the checkpoint a `--continue-recovery` would answer from.
-    async fn flush_final_ask_state(&self) {
-        let Some(owes_replacement) = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(NativeWritableSession::needs_final_state_replacement)
-        else {
-            return;
-        };
-        if owes_replacement && let Err(error) = self.commit_ask_state_replacement(false).await {
-            self.tracer
-                .log("session", &format!("failed to flush ask session state err={error}"));
-        }
-        // A landed replacement already carried the listing; after a refused one
-        // the bookkeeping commits it left behind are still in the log.
-        self.publish_ask_listing_if_behind().await;
-    }
-
     /// Whether this run's cancellation flag has been set.
     ///
     /// The equivalent here is `trogonai_harness_agent::worker_runtime::WorkerRuntime::signals`, which already carries the worker's own turn-cancellation flag and needs no change to serve this too.
@@ -1714,6 +1745,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         &self.deps.tool_registry
     }
 
+    /// The prompt policy this run's turns go out under: the variant the
+    /// definition holds for the run's model, else the shared one.
+    ///
+    /// A model that is no valid id gets the shared policy; the turn itself
+    /// reports that id as an error when it builds its route.
+    pub(crate) fn turn_prompt_policy(&self) -> trogonai_harness_config::ResolvedPrompt {
+        match trogonai_harness_types::ModelId::new(self.model.as_str()) {
+            Ok(model) => self.cfg.prompt_policy.for_route(&self.provider, &model),
+            Err(_) => self.cfg.prompt_policy.shared().clone(),
+        }
+    }
+
     /// The project context a model would see this turn, empty when context gathering is off.
     pub(crate) fn model_visible_project_context(&self) -> &str {
         if !self.context_enabled {
@@ -1727,9 +1770,9 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         (self.deps.write_stdout)(text)
     }
 
-    /// Writes to this run's stderr.
+    /// Writes to this run's stderr, without ANSI sequences when stderr may not show colours.
     pub(crate) fn write_stderr(&self, text: &str) -> io::Result<()> {
-        (self.deps.write_stderr)(text)
+        (self.deps.write_stderr)(&super::presenter::shown_on_stderr(self.stderr_color, text))
     }
 
     /// Writes one line to this run's stderr.
@@ -1936,25 +1979,23 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             || history_len != 0
             || result.step_count != 0
             || self.store.is_none()
-            || self
-                .writable
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_none()
         {
             return;
         }
-
-        let has_recovery_checkpoint = self
+        let has_recovery_checkpoint = match self
             .writable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .expect("checked above")
-            .state()
-            .recovery_checkpoint
-            .is_some();
+        {
+            Some(writable) => writable.state().recovery_checkpoint.is_some(),
+            None => return,
+        };
         if has_recovery_checkpoint {
+            #[expect(
+                clippy::expect_used,
+                reason = "the session found open above stays in place: nothing between takes it, and the checkpoint clear puts it back"
+            )]
             let mut writable = self
                 .writable
                 .lock()
@@ -1967,8 +2008,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 .append_event(
                     trogonai_harness_session::Event::RecoveryCheckpointCleared,
                     now_ms,
-                    trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                    &self.log_options,
                     &self.session_host(),
                 )
                 .await;
@@ -1988,6 +2027,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .clear_web_fetch_artifacts();
         self.subagent_host = None;
 
+        #[expect(
+            clippy::expect_used,
+            reason = "the session found open above stays in place: nothing between takes it, and the checkpoint clear puts it back"
+        )]
         let loaded = self
             .writable
             .lock()
@@ -2243,7 +2286,7 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
 
     let mut parsed = match options::parse_options_with_stdin(args, deps.stdin_source.clone()) {
         Ok(options) => options,
-        Err(error) => return handle_options_error(error, args, cfg.command_usage, &deps),
+        Err(refused) => return handle_options_error(refused, cfg.command_usage, &deps),
     };
 
     parsed.no_color |= deps.environment.var("NO_COLOR").is_some_and(|value| !value.is_empty());
@@ -2592,7 +2635,7 @@ fn build_native_run_deps(
         Box::pin(async move {
             load_skills(
                 environment.as_ref(),
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), Some(&NativeDirectoryTree::new())),
                 &root,
                 &trogonai_harness_skills::ROOT_POLICY,
                 &authorities,
@@ -2617,61 +2660,67 @@ fn build_native_run_deps(
         .and_then(|profile| profile.root().parent())
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let home_dir = match selected.as_ref() {
+    // The opened directory travels with the profile it was opened for.
+    let profile_dir = match selected.as_ref() {
         Some(profile) => trogonai_harness_host_native::open_profile_parent(profile, tool_home.as_deref(), true)
-            .map_err(|error| io::Error::other(error.to_string()))?,
+            .map_err(|error| io::Error::other(error.to_string()))?
+            .map(|handle| (handle, profile)),
         None => None,
     };
+    let home_dir = profile_dir.as_ref().map(|(handle, _)| Arc::clone(handle));
     let image_snapshot_private_dir = home_dir.clone();
-    let usage_ledger = home_dir.as_ref().map(|handle| {
-        Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
-            trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
-                .with_profile(selected.as_ref().expect("a profile opened its parent"))
-                .expect("validated profile"),
-            Arc::clone(&clock),
-            Arc::clone(&timer),
-            Arc::clone(&entropy),
-        )) as Arc<dyn trogonai_harness_usage::local::Ledger>
-    });
+    let usage_ledger = profile_dir
+        .as_ref()
+        .map(
+            |(handle, profile)| -> io::Result<Arc<dyn trogonai_harness_usage::local::Ledger>> {
+                let store = trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
+                    .with_profile(profile)
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+                Ok(Arc::new(trogonai_harness_usage_ledger::local::SignInLedger::new(
+                    store,
+                    Arc::clone(&clock),
+                    Arc::clone(&timer),
+                    Arc::clone(&entropy),
+                )))
+            },
+        )
+        .transpose()?;
     let http: Arc<dyn trogonai_harness_host::HttpTransport> = Arc::new(NativeHttpTransport::new());
     let secrets: Arc<dyn trogonai_harness_host::SecretStore> = Arc::new(trogonai_harness_host::NoSecretStore);
-    let mcp_seams = home_dir.as_ref().map(|handle| {
-        Rc::new(
-            AskMcpSeams::new(
-                Arc::clone(handle),
-                Arc::clone(&http),
-                Arc::clone(&secrets),
-                Arc::clone(&clock),
-                Arc::clone(&timer),
-                Arc::clone(&entropy),
-                crate::entry::Build::current().version,
-            )
-            .with_profile_directory(
-                trogonai_harness_host::LeafName::new(
-                    selected
-                        .as_ref()
-                        .expect("a profile opened its parent")
-                        .root()
-                        .file_name()
-                        .unwrap()
-                        .to_str()
-                        .unwrap(),
+    let mcp_seams = profile_dir
+        .as_ref()
+        .map(|(handle, profile)| -> io::Result<_> {
+            let profile_directory = profile
+                .root()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| trogonai_harness_host::LeafName::new(name).ok())
+                .ok_or_else(|| io::Error::other("the selected profile directory has no usable name"))?;
+            Ok(Rc::new(
+                AskMcpSeams::new(
+                    Arc::clone(handle),
+                    Arc::clone(&http),
+                    Arc::clone(&secrets),
+                    Arc::clone(&clock),
+                    Arc::clone(&timer),
+                    Arc::clone(&entropy),
+                    crate::entry::Build::current().version,
                 )
-                .expect("validated profile leaf"),
-            ),
-        )
-    });
+                .with_profile_directory(profile_directory),
+            ))
+        })
+        .transpose()?;
     let store_host = trogonai_harness_config::settings_store::StoreHost::new(
         Arc::clone(&clock),
         Arc::clone(&timer),
         Arc::clone(&entropy),
     );
-    let settings_store = home_dir
+    let settings_store = profile_dir
         .as_ref()
-        .and_then(|handle| {
+        .and_then(|(handle, profile)| {
             futures_executor::block_on(trogonai_harness_config::settings_store::Store::from_profile(
                 handle.as_ref(),
-                selected.as_ref().expect("a profile opened its parent"),
+                profile,
                 trogonai_harness_config::OpenMode::Writable,
                 store_host,
             ))
@@ -2745,15 +2794,14 @@ fn build_native_run_deps(
 }
 
 fn handle_options_error<T: HttpTransport + Clone + 'static>(
-    error: options::AskOptionsError,
-    args: &[String],
+    refused: options::RefusedAskOptions,
     command_usage: &str,
     deps: &RunDeps<T>,
 ) -> io::Result<u8> {
-    let json_format = options::json_format_flag(args);
+    let options::RefusedAskOptions { error, json_format } = refused;
     let json_output = json_format.is_some();
     let error_name = error.to_string();
-    let json_name = match error {
+    let json_name = match &error {
         options::AskOptionsError::NoSaveResumeConflict => "InvalidAskArgs",
         _ => error_name.as_str(),
     };
@@ -2782,7 +2830,8 @@ fn handle_options_error<T: HttpTransport + Clone + 'static>(
         options::AskOptionsError::PromptInputReadFailed => {
             (deps.write_stderr)("trogonai-agent ask: failed to read prompt from stdin\n")?;
         }
-        options::AskOptionsError::InvalidAskArgs => {
+        options::AskOptionsError::InvalidAskArgs(message) | options::AskOptionsError::MissingFlagValue(message) => {
+            (deps.write_stderr)(&format!("trogonai-agent ask: {message}\n"))?;
             write_ask_usage(&deps.write_stderr, command_usage)?;
         }
         options::AskOptionsError::InvalidPromptText => {
@@ -2908,7 +2957,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         }
 
         if !options.continue_recovery && startup.credential.is_none() {
-            return missing_credential_result(&options.deps.write_stderr, startup.active_provider);
+            return missing_credential_result(
+                &options.deps.write_stderr,
+                startup.active_provider,
+                &startup.configured_providers,
+            );
         }
 
         let workspace_root = startup.workspace_root.as_path().to_path_buf();
@@ -2932,6 +2985,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
                 let _ = write_stderr(&format!("trogonai-agent: {notice}\n"));
             },
         );
+        ctx.stderr_color = live.is_some() || (options.color_enabled && (ctx.deps.stderr_is_tty)());
         if let Some(live) = live {
             ctx.install_live_turn_state(live, &startup).await?;
         }
@@ -2942,6 +2996,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             ctx.presenter = Some(Box::new(super::presenter::RawPresenter::for_run(
                 Arc::clone(&ctx.deps.write_stdout),
                 Arc::clone(&ctx.deps.write_stderr),
+                ctx.stderr_color,
             )));
         }
         ctx.prompt_permissions = options.prompt_permissions;
@@ -2966,9 +3021,13 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.agent_step_limit = startup.agent_step_limit;
         ctx.run_clock = options.time_limit.map(|time| time.on_host_clock(ctx.clock.elapsed()));
         ctx.subagent_step_limit = startup.subagent_step_limit;
+        ctx.turn_tokens = startup.turn_tokens;
         ctx.running_subagent_limit = startup.running_subagent_limit;
+        ctx.session_tokens = startup.session_tokens;
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
+        ctx.session_history = startup.session_history;
+        ctx.notes_review = startup.notes_review;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3132,7 +3191,8 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let credential = match resumed_credential.or_else(|| startup.credential.clone()) {
             Some(credential) => credential,
             None => {
-                let result = missing_credential_result(&ctx.deps.write_stderr, active_provider);
+                let result =
+                    missing_credential_result(&ctx.deps.write_stderr, active_provider, &startup.configured_providers);
                 ctx.shutdown().await;
                 return result;
             }
@@ -3247,6 +3307,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.context_limits,
             None,
         ));
+        #[expect(clippy::expect_used, reason = "the catalog was stored just above")]
         let retained = ctx
             .retained_startup_skills
             .as_ref()
@@ -3272,7 +3333,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         for binding in &plan {
             let execution = load_skill(
                 LoadEnv {
-                    files: ctx.files.as_ref(),
+                    host: SkillHost::new(ctx.files.as_ref(), ctx.deps.host.directories()),
                     tracer: ctx.tracer.as_ref(),
                     catalog,
                     limits: &ctx.context_limits,
@@ -3315,19 +3376,19 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             ctx.push_context_notice(notice).await;
         }
         ctx.subagent_skills_prompt = skills_section.text.clone();
+        ctx.subagent_skills_omitted = skills_section.omitted_count > 0;
         ctx.subagent_explicit_skills_prompt = explicit_skills.text.clone();
 
-        let turn_id = match (ctx.admitted_live_turn, &recovery_checkpoint) {
-            (Some(admitted), Some(checkpoint)) if admitted.get() != checkpoint.turn_id.get() => {
-                return Err(io::Error::other(
-                    "recovery turn does not own the admitted live worker turn",
-                ));
-            }
-            (Some(admitted), _) => admitted,
-            (None, Some(checkpoint)) => trogonai_harness_types::TurnId::new(checkpoint.turn_id.get()),
-            (None, None) => trogonai_harness_types::TurnId::new(ctx.tracer.next_turn().get()),
-        };
+        let turn = turn_of_ask(
+            ctx.admitted_live_turn,
+            recovery_checkpoint
+                .as_ref()
+                .map(|checkpoint| trogonai_harness_types::TurnId::new(checkpoint.turn_id.get())),
+            &ctx.tracer,
+        )?;
+        let turn_id = turn.id();
         ctx.active_turn_id = turn_id.get();
+        ctx.turn_source = turn.source();
         let context_turn = trogonai_harness_agent::context_contract::ContextTurnId::scoped(
             &ctx.context_runtime.owner(),
             turn_id.get(),
@@ -3391,8 +3452,15 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
                 name.as_str()
             ))?;
         }
-        let shell_offered = trogonai_harness_types::ToolName::new("shell")
-            .is_ok_and(|shell| ctx.deps.tool_registry.get(&shell).is_some());
+        let shell_offered = ctx
+            .deps
+            .tool_registry
+            .get(
+                &const {
+                    trogonai_harness_types::ToolName::from_static(trogonai_harness_types::command_tool::SHELL_TOOL_NAME)
+                },
+            )
+            .is_some();
 
         let projection = advertise_within_mode(
             ctx.cfg.mode_registry,
@@ -3402,7 +3470,6 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
-        let system_prompt = system_prompt_override.unwrap_or_else(|| ctx.cfg.prompt_policy.system_prompt().to_owned());
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
             if !tool_guidance.is_empty() {
@@ -3412,11 +3479,10 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         }
         let mut runtime = build_runtime_config(
             &ctx,
-            system_prompt,
-            skills_section.text,
+            system_prompt_override,
+            skills_section,
             explicit_skills.text,
             tool_guidance,
-            trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
         let stored_contract = ctx
@@ -3597,11 +3663,10 @@ pub(crate) fn advertise_within_mode(
 
 fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
-    system_prompt: String,
-    skills_prompt_section: String,
+    system_prompt_override: Option<String>,
+    skills: PromptSection,
     explicit_skills_prompt_section: String,
     custom_tool_guidance: String,
-    gateway_tools_json: String,
     workspace_root: WorkspaceRoot,
 ) -> RuntimeConfig {
     let mut config = RuntimeConfig::new(
@@ -3611,20 +3676,24 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         ),
         ctx.cancel.clone(),
     );
+    let prompt_policy = ctx.turn_prompt_policy();
+    // A replaced system prompt is no definition the host served, so the turn
+    // reports no definition digest for it.
+    let definition = system_prompt_override.is_none().then(|| prompt_policy.digest());
+    let system_prompt = system_prompt_override.unwrap_or_else(|| prompt_policy.system_prompt().to_owned());
+    let finish_review = prompt_policy.finish_review().map(str::to_owned);
     config.preamble = SystemPreamble {
         system_prompt,
         custom_tool_guidance,
-        skills_section: skills_prompt_section,
-        model_overlay: ctx
-            .cfg
-            .prompt_policy
-            .model_prompt_overlay(&ctx.model)
-            .map(str::to_owned),
+        skills_omitted: skills.omitted_count > 0,
+        skills_section: skills.text,
         explicit_skills_section: explicit_skills_prompt_section,
-        turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
+        turn_guidance: prompt_policy.turn_guidance().to_owned(),
+        definition,
     };
-    config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
+    config.turn_tokens = ctx.turn_tokens;
+    config.session_tokens = ctx.session_tokens;
     config.run_clock = ctx.run_clock;
     config.settings.result_limit = OutputLimit {
         max_bytes: ctx.max_tool_result_bytes,
@@ -3640,11 +3709,23 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             workspace_root.as_path(),
         )
     });
+    // A `--tools` list can take the search away again, and a note sending the
+    // agent to a tool it does not have would cost it a call every turn.
+    config.session_history_note = ctx.session_history_note.clone().filter(|_| {
+        ctx.deps
+            .tool_registry
+            .get(&const { trogonai_harness_types::ToolName::from_static("search_session_history") })
+            .is_some()
+    });
+    config.notes_review = ctx
+        .notes_review_earlier
+        .clone()
+        .filter(|_| config.project_notes.is_some());
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
     config.context_limits = ctx.context_limits;
-    config.finish_review = true;
+    config.finish_review = finish_review;
     config
 }
 
@@ -3707,6 +3788,10 @@ fn discard_pristine_session_default<T: HttpTransport + Clone + 'static>(
     ctx: &AskContext<'_, T>,
     session: NativeWritableSession,
 ) -> Pin<Box<dyn std::future::Future<Output = PristineDiscardDisposition>>> {
+    #[expect(
+        clippy::expect_used,
+        reason = "a pristine session to discard implies a session store was opened"
+    )]
     let store = ctx
         .store
         .clone()
@@ -3784,10 +3869,14 @@ async fn resolve_client_version<T: HttpTransport + Clone + 'static>(
 /// # Errors
 ///
 /// Returns whatever the underlying write failed with.
-fn missing_credential_result(write_stderr: &WriteFn, provider: ProviderId) -> io::Result<PromptRunResult> {
+fn missing_credential_result(
+    write_stderr: &WriteFn,
+    provider: ProviderId,
+    configured: &dyn trogonai_harness_auth::configured_credentials::ConfiguredProviderCredentials,
+) -> io::Result<PromptRunResult> {
     write_stderr(&format!(
         "trogonai-agent ask: {}\n",
-        trogonai_harness_auth::missing_credential_message(provider)
+        trogonai_harness_auth::configured_credentials::missing_credential_help(provider, configured)
     ))?;
     Ok(PromptRunResult {
         final_verification: None,
@@ -3823,6 +3912,10 @@ async fn preflight_ask_images<T: HttpTransport + Clone + 'static>(
     options: &mut AskOptions,
     deps: &RunDeps<T>,
 ) -> io::Result<bool> {
+    #[expect(
+        clippy::expect_used,
+        reason = "workspace_root was already validated when AskContext was built"
+    )]
     let root =
         WorkspaceRoot::new(workspace_root).expect("workspace_root was already validated when AskContext was built");
     let reader = ImageReader::new(deps.files.clone());
@@ -3913,6 +4006,10 @@ pub fn fresh_ask_state(
     let now = trogonai_harness_types::UnixMillis::from_system_time(clock.now())
         .unwrap_or(trogonai_harness_types::UnixMillis::new(0));
     let id = trogonai_harness_session::generate_session_id(clock, entropy);
+    #[expect(
+        clippy::expect_used,
+        reason = "a run's workspace root is validated absolute before AskContext is built"
+    )]
     let workspace_root = trogonai_harness_session::layout::WorkspaceRoot::new(&workspace_root.to_string_lossy())
         .expect("a run's workspace root is validated absolute before AskContext is built");
 

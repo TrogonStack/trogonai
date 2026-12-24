@@ -21,6 +21,9 @@ mod credential_scope;
 mod credential_transform;
 mod git_credential_operation;
 mod git_repository_url;
+mod workload_grant_outcome;
+mod workload_grant_request;
+mod workload_grant_response;
 
 pub use credential_ack::CredentialAck;
 pub use credential_ack_error::CredentialAckError;
@@ -42,3 +45,6 @@ pub use credential_scope::CredentialScope;
 pub use credential_transform::CredentialTransform;
 pub use git_credential_operation::GitCredentialOperation;
 pub use git_repository_url::{GitRepositoryUrl, GitRepositoryUrlError};
+pub use workload_grant_outcome::WorkloadGrantOutcome;
+pub use workload_grant_request::WorkloadGrantRequest;
+pub use workload_grant_response::WorkloadGrantResponse;

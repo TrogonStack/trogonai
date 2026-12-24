@@ -1,5 +1,6 @@
 //! Per-lease operations (run, poll, kill, files, domains) over envd.
 
+mod abandoned_launch;
 mod clock;
 mod command_control;
 mod command_custody;
@@ -25,6 +26,7 @@ mod launch_fingerprint;
 mod launch_fingerprint_error;
 mod launch_release;
 mod lease_executions;
+mod lost_launch;
 mod native_deadline;
 mod prepare_execution;
 mod run_command;

@@ -1,5 +1,7 @@
 //! Public owner cleanup, cancellation and bounded-admission regressions.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/owner_context.rs"]
 mod owner_context_tests;
 

@@ -9,11 +9,19 @@ pub(crate) const PROCESS_OUTPUT_TAIL: usize = 256 * 1024;
 /// How often a readiness wait re-evaluates its probe.
 pub(crate) const READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// How long stop waits, after SIGKILL, for the execution to be recorded as
-/// finished.
-pub(crate) const STOP_KILL_SETTLE: Duration = Duration::from_secs(5);
-
 pub(crate) const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Most process identities a signal scan may report back. A container with
+/// more live processes than this is reported as unconfirmed rather than read
+/// without bound.
+pub(crate) const MAX_FAMILY_MEMBERS: usize = 4096;
+
+/// Largest number of family members an execution may track: the pinning bound plus one for the root
+/// identity the destroyed-custody seed pins first. Every append stops here — the takeover's seed and
+/// re-pin, and a signal scan's survivor discovery (which stops at the pinning bound itself, leaving the
+/// root's slot free) — so the sealed retirement census's argument list always fits the supervisor's own
+/// token bound (`MAX_CHILDREN + 16`).
+pub(crate) const MAX_TRACKED_FAMILY: usize = MAX_FAMILY_MEMBERS + 1;
 
 /// Succeeds when something listens on the TCP port `$1` (four hex digits)
 /// in this network namespace. Reads the kernel table, so it needs only `grep`.
@@ -28,9 +36,6 @@ pub(crate) const STDIN_WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// stdin is declared broken.
 pub(crate) const STDIN_STARTED_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// How long kill waits for a just-started exec to record its Docker exec id.
-pub(crate) const EXEC_ID_WAIT: Duration = Duration::from_secs(2);
-
 pub(crate) const EXEC_ID_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Writes queued toward the exec's stdin before callers see backpressure.
@@ -44,10 +49,41 @@ pub(crate) const EXECUTION_ID_ENV: &str = trogon_sandbox_contract::CommandEnv::R
 
 pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
+/// The first pause between scans for a command whose process does not exist
+/// yet. Each scan is an exec of its own, so the pause doubles up to
+/// [`SIGNAL_RESCAN_MAX`] to spare an engine that is already slow.
+pub(crate) const SIGNAL_RESCAN_INTERVAL: Duration = Duration::from_millis(250);
+
+pub(crate) const SIGNAL_RESCAN_MAX: Duration = Duration::from_secs(2);
+
+/// How long a caller's signal waits for the command's process to appear. It
+/// ends before the client's 10 s request timeout, so the caller still gets the
+/// answer.
+pub(crate) const KILL_APPEAR_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long a passed deadline waits for the command's process to appear, so
+/// the command cannot outlive its deadline by starting late. First output on a
+/// loaded rootless Podman engine took up to 44 s (#3123).
+pub(crate) const DEADLINE_APPEAR_LIMIT: Duration = Duration::from_secs(60);
+
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-// Docker auto-removal can continue for several seconds after a batch of desktop tasks exits.
+/// How long a wait outside a targeted cleanup gives a killed container to
+/// disappear while the engine removes no container at all. Removal of a single
+/// container on a loaded rootless Podman engine took up to 7 s.
 pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The longest a removal wait outside a targeted cleanup runs, however much
+/// progress the engine makes removing other containers.
+pub(crate) const REMOVAL_WAIT_CEILING: Duration = Duration::from_secs(300);
+
+/// How long removal waits pause before subscribing again to the engine's
+/// removal events after the subscription ends or fails.
+pub(crate) const ENGINE_EVENTS_RETRY: Duration = Duration::from_secs(1);
+
+/// The longest break in following the engine's events that still counts as
+/// following them: the next wait takes over within one [`ENGINE_EVENTS_RETRY`].
+pub(crate) const ENGINE_EVENTS_HANDOVER: Duration = ENGINE_EVENTS_RETRY.saturating_mul(2);
 
 /// How much of the broker's reply window a targeted cleanup may spend on
 /// removal waits. The rest covers the reply itself and the ledger write after
@@ -94,3 +130,24 @@ pub(crate) const DEFAULT_VOLUME_REGION: &str = "us-east-1";
 
 /// How many times a checkpoint tries to unpause its source before retiring the lease.
 pub(crate) const THAW_ATTEMPTS: u32 = 3;
+
+/// How long a failed command launch waits for its supervisor to end before its outcome stays unproven.
+pub(crate) const WITHDRAW_LIMIT: Duration = Duration::from_secs(10);
+
+const CAP_CHOWN: u64 = 1 << 0;
+const CAP_DAC_OVERRIDE: u64 = 1 << 1;
+const CAP_FOWNER: u64 = 1 << 3;
+const CAP_FSETID: u64 = 1 << 4;
+const CAP_KILL: u64 = 1 << 5;
+const CAP_SETGID: u64 = 1 << 6;
+const CAP_SETUID: u64 = 1 << 7;
+
+/// The capabilities a container's processes may still hold for a cancellable launch: the worker's
+/// own drop-all baseline, `ContainerHardening::RETAINED_CAPABILITIES`, and nothing more. The bit
+/// numbers follow the Linux capability ABI.
+pub(crate) const STRONG_LAUNCH_CAPABILITIES: u64 =
+    CAP_CHOWN | CAP_DAC_OVERRIDE | CAP_FOWNER | CAP_FSETID | CAP_KILL | CAP_SETGID | CAP_SETUID;
+
+/// The user the capability probe runs as: an explicit numeric root, so the reported masks witness
+/// the container's configuration and never depend on the launch's user.
+pub(crate) const CAPABILITY_PROBE_USER: &str = "0";

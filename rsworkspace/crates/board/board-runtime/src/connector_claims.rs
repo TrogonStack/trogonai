@@ -1,19 +1,95 @@
-use anyhow::{Result, ensure};
-use async_nats::jetstream::stream::RawMessageErrorKind;
+#[cfg(test)]
+pub(crate) mod commit_pause_test_hook;
+use anyhow::{Context, Result, ensure};
 use board_domain::{
-    board::{ConnectorKey, PrincipalId},
-    thread::ConnectorTarget,
+    board::ConnectorKey,
+    thread::{ConnectorTarget, ThreadError, ThreadEvent},
 };
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use trogon_decider_nats::StreamSubjectResolver;
 
 use crate::{
     Family, Store,
-    batch::Append,
     caller::{AccessError, Caller},
     connector_authorization::owner,
+    lookup_index::connector_locations::{Location, locations},
+    reservation::{Claimed, Exclusive},
+    thread_revision::is_revision_conflict,
 };
+
+/// The owner a location reservation records: the root, plus the native message for message locations.
+fn location_owner(location: Location<'_>, root: &str, message: &str) -> String {
+    match location {
+        Location::Message(..) => format!("{root}/{message}"),
+        Location::Thread(_) | Location::GroupMessage(..) | Location::ChannelMessage(..) => root.to_owned(),
+    }
+}
+
+/// Whether `error` refused the write deterministically before its Thread append, so keys acquired
+/// for that append can be released. A revision conflict qualifies too: the pinned append was
+/// rejected, so nothing was written. Transport and storage errors do not qualify.
+///
+/// Every Thread decider refusal qualifies, such as a native message deleted while the write was
+/// retrying. The whole chain is searched, since the decider runtime wraps a refusal it decides at
+/// append time. `AlreadyApplied` and `NoChange` never qualify: they report that the write's effect
+/// is already recorded.
+pub(crate) fn refused_before_write(error: &anyhow::Error) -> bool {
+    is_revision_conflict(error)
+        || error.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<ConnectorDeliveryError>(),
+                Some(
+                    ConnectorDeliveryError::AlreadySynced
+                        | ConnectorDeliveryError::NotTarget
+                        | ConnectorDeliveryError::Invalid
+                        | ConnectorDeliveryError::Conflict
+                )
+            ) || matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))
+                || cause.downcast_ref::<ThreadError>().is_some_and(|refusal| {
+                    !matches!(refusal, ThreadError::AlreadyApplied { .. } | ThreadError::NoChange)
+                })
+        })
+}
+
+/// The keys one connector write claimed alone across all of its attempts, kept until the write
+/// settles so it can give them back when its Thread append never lands.
+#[derive(Default)]
+pub(crate) struct ConnectorClaims {
+    locations: Vec<ClaimedLocation>,
+    message_id: Option<Exclusive>,
+}
+
+/// A connector location one write claimed alone.
+struct ClaimedLocation {
+    location: OwnedLocation,
+    claim: Exclusive,
+}
+
+enum OwnedLocation {
+    Thread(String),
+    Message(String, String),
+    GroupMessage(String, String),
+    ChannelMessage(String, String),
+}
+
+impl OwnedLocation {
+    fn new(location: Location<'_>) -> Self {
+        match location {
+            Location::Thread(thread) => Self::Thread(thread.to_owned()),
+            Location::Message(thread, message) => Self::Message(thread.to_owned(), message.to_owned()),
+            Location::GroupMessage(thread, message) => Self::GroupMessage(thread.to_owned(), message.to_owned()),
+            Location::ChannelMessage(channel, message) => Self::ChannelMessage(channel.to_owned(), message.to_owned()),
+        }
+    }
+
+    fn location(&self) -> Location<'_> {
+        match self {
+            Self::Thread(thread) => Location::Thread(thread),
+            Self::Message(thread, message) => Location::Message(thread, message),
+            Self::GroupMessage(thread, message) => Location::GroupMessage(thread, message),
+            Self::ChannelMessage(channel, message) => Location::ChannelMessage(channel, message),
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectorDeliveryError {
@@ -29,126 +105,7 @@ pub enum ConnectorDeliveryError {
     Unavailable,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct InverseClaim {
-    board: String,
-    owner: PrincipalId,
-    key: ConnectorKey,
-    external_thread: ConnectorTarget,
-    external_message: Option<String>,
-    root: String,
-    message: Option<String>,
-}
-
-#[derive(Clone, Copy)]
-enum InverseKind {
-    Location,
-    GroupMessage,
-}
-impl InverseKind {
-    fn event_kind(self) -> &'static str {
-        match self {
-            Self::Location => "connector.location_claimed",
-            Self::GroupMessage => "connector.group_message_linked",
-        }
-    }
-}
-
-fn claim_subject(
-    board: &str,
-    owner: &PrincipalId,
-    key: &ConnectorKey,
-    thread: &ConnectorTarget,
-    message: Option<&str>,
-) -> Result<String> {
-    crate::board_id(board)?;
-    let hash = Sha256::digest(serde_json::to_vec(&(owner, key, thread, message))?);
-    Ok(format!(
-        "board.v1.events.{board}.connector_inverse.{}",
-        hex::encode(hash)
-    ))
-}
-
-fn group_subject(
-    board: &str,
-    owner: &PrincipalId,
-    key: &ConnectorKey,
-    thread: &ConnectorTarget,
-    message: Option<&str>,
-) -> Result<String> {
-    crate::board_id(board)?;
-    let hash = Sha256::digest(serde_json::to_vec(&("group_message", owner, key, thread, message))?);
-    Ok(format!(
-        "board.v1.events.{board}.connector_inverse.{}",
-        hex::encode(hash)
-    ))
-}
-
-pub(crate) struct ConnectorLocation<'a> {
-    pub key: &'a ConnectorKey,
-    pub thread: &'a ConnectorTarget,
-    pub external_message: Option<&'a str>,
-    pub root: &'a str,
-    pub message: Option<&'a str>,
-}
-
 impl Store {
-    async fn inverse_claim(
-        &self,
-        board: &str,
-        caller: &Caller,
-        key: &ConnectorKey,
-        thread: &ConnectorTarget,
-        message: Option<&str>,
-    ) -> Result<Option<InverseClaim>> {
-        self.inverse_record(board, caller, key, thread, message, InverseKind::Location)
-            .await
-    }
-
-    async fn inverse_record(
-        &self,
-        board: &str,
-        caller: &Caller,
-        key: &ConnectorKey,
-        thread: &ConnectorTarget,
-        message: Option<&str>,
-        kind: InverseKind,
-    ) -> Result<Option<InverseClaim>> {
-        let owner = owner(caller)?;
-        let subject = match kind {
-            InverseKind::Location => claim_subject(board, owner, key, thread, message)?,
-            InverseKind::GroupMessage => group_subject(board, owner, key, thread, message)?,
-        };
-        let raw = match self.stream().get_last_raw_message_by_subject(&subject).await {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let claim: InverseClaim = serde_json::from_slice(&raw.payload)?;
-        let expected_kind = kind.event_kind();
-        ensure!(
-            raw.headers
-                .get("Trogon-Header-actor")
-                .is_some_and(|actor| caller.authored_message(actor.as_str()))
-                && raw
-                    .headers
-                    .get("Trogon-Event-Type")
-                    .is_some_and(|kind| kind.as_str() == expected_kind)
-                && claim.board == board
-                && claim.owner == *owner
-                && claim.key == *key
-                && claim.external_thread == *thread
-                && claim.external_message.as_deref() == message
-                && crate::valid_id(&claim.root, "thr-")
-                && claim
-                    .message
-                    .as_ref()
-                    .is_none_or(|id| crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-")),
-            ConnectorDeliveryError::Unavailable
-        );
-        Ok(Some(claim))
-    }
-
     pub(crate) async fn connector_claimed_thread(
         &self,
         board: &str,
@@ -156,13 +113,17 @@ impl Store {
         key: &str,
         external_thread: &str,
     ) -> Result<Option<String>> {
-        let key: ConnectorKey = key.to_owned().try_into()?;
-        let target: ConnectorTarget = external_thread.to_owned().try_into()?;
-        ensure!(target.key() == key.as_str(), AccessError::Denied);
-        Ok(self
-            .inverse_claim(board, caller, &key, &target, None)
-            .await?
-            .map(|claim| claim.root))
+        Box::pin(async {
+            owner(caller)?;
+            let target: ConnectorTarget = external_thread.to_owned().try_into()?;
+            ensure!(target.key() == key, AccessError::Denied);
+            Box::pin(self.catch_up_connector_locations(board)).await?;
+            Ok(self
+                .connector_location(board, &caller.actor(), Location::Thread(external_thread))
+                .await?
+                .map(|(root, _)| root))
+        })
+        .await
     }
 
     pub(crate) async fn connector_claimed_message(
@@ -173,134 +134,208 @@ impl Store {
         external_thread: &str,
         external_message: &str,
     ) -> Result<Option<(String, String)>> {
-        let key: ConnectorKey = key.to_owned().try_into()?;
-        let target: ConnectorTarget = external_thread.to_owned().try_into()?;
-        ensure!(target.key() == key.as_str(), AccessError::Denied);
-        let claim = match self
-            .inverse_record(
-                board,
-                caller,
-                &key,
-                &target,
-                Some(external_message),
-                InverseKind::GroupMessage,
-            )
-            .await?
-        {
-            Some(claim) => Some(claim),
-            None => {
-                self.inverse_claim(board, caller, &key, &target, Some(external_message))
-                    .await?
+        Box::pin(async {
+            owner(caller)?;
+            let target: ConnectorTarget = external_thread.to_owned().try_into()?;
+            ensure!(target.key() == key, AccessError::Denied);
+            Box::pin(self.catch_up_connector_locations(board)).await?;
+            for location in [
+                Location::GroupMessage(external_thread, external_message),
+                Location::Message(external_thread, external_message),
+            ] {
+                if let Some(found) = self.connector_location(board, &caller.actor(), location).await? {
+                    return Ok(Some(found));
+                }
             }
-        };
-        claim
-            .map(|claim| Ok((claim.root, claim.message.ok_or(ConnectorDeliveryError::Unavailable)?)))
-            .transpose()
+            Ok(None)
+        })
+        .await
     }
 
-    pub(crate) async fn claim_connector_group_message(
+    /// Resolves an imported message by its external channel and message id.
+    /// Slack reactions do not carry the thread timestamp, so this alias is
+    /// the lookup seam for reply reactions.
+    pub(crate) async fn connector_claimed_channel_message(
         &self,
         board: &str,
         caller: &Caller,
-        location: ConnectorLocation<'_>,
-        batch: &mut Vec<Append>,
+        key: &str,
+        external_channel: &str,
+        external_message: &str,
+    ) -> Result<Option<(String, String)>> {
+        Box::pin(async {
+            owner(caller)?;
+            let target: ConnectorTarget = format!("{external_channel}:{external_message}").try_into()?;
+            ensure!(target.key() == key, AccessError::Denied);
+            Box::pin(self.catch_up_connector_locations(board)).await?;
+            self.connector_location(
+                board,
+                &caller.actor(),
+                Location::ChannelMessage(external_channel, external_message),
+            )
+            .await
+        })
+        .await
+    }
+
+    /// Reserves every external location the events claim for the root that owns them.
+    ///
+    /// The reservation subject, not the lookup index, decides which root owns a location, so two
+    /// writers racing to claim one external location for different roots cannot both succeed. The
+    /// group-message alias is not reserved: it always shares its external thread with the `Thread`
+    /// location of the same event, which already pins the one root.
+    ///
+    /// Records the locations this call claimed alone in `claims`, which the write keeps across its
+    /// revision-conflict retries: a later attempt by the same owner reuses those claims and acquires
+    /// nothing new. The write hands `claims` to [`Self::settle_connector_claims`] once it ends, which
+    /// gives them back when the Thread append they guarded never happened.
+    pub(crate) async fn reserve_connector_locations(
+        &self,
+        board: &str,
+        caller: &Caller,
+        key: &ConnectorKey,
+        events: &[ThreadEvent],
+        claims: &mut ConnectorClaims,
     ) -> Result<()> {
-        let ConnectorLocation {
-            key,
-            thread,
-            external_message,
-            root,
-            message,
-        } = location;
-        ensure!(
-            external_message.is_some() && message.is_some(),
-            ConnectorDeliveryError::Invalid
-        );
-        if let Some(saved) = self
-            .inverse_record(board, caller, key, thread, external_message, InverseKind::GroupMessage)
-            .await?
-        {
-            ensure!(saved.root == root, ConnectorDeliveryError::AlreadySynced);
-            if saved.message.as_deref() == message {
-                return Ok(());
+        owner(caller)?;
+        let actor = caller.actor();
+        for event in events {
+            let wanted = locations(event);
+            if wanted.is_empty() {
+                continue;
+            }
+            Box::pin(self.catch_up_connector_locations(board)).await?;
+            ensure!(caller.authored_message(&event.actor), AccessError::Denied);
+            let message = event.message().context("connector event lacks its message")?;
+            for location in wanted {
+                let target: ConnectorTarget = location.thread().to_owned().try_into()?;
+                ensure!(target.key() == key.as_str(), AccessError::Denied);
+                if matches!(location, Location::GroupMessage(..) | Location::ChannelMessage(..)) {
+                    continue;
+                }
+                let owner = location_owner(location, &event.thread_id, &message.id);
+                let identity = serde_json::to_string(&("connector-location", actor.as_str(), &location))?;
+                if let Location::Thread(thread) = location
+                    && self.reservation_holder(board, &identity).await?.is_none()
+                {
+                    self.validate_unclaimed_connector_thread(board, caller, thread, &event.thread_id)
+                        .await?;
+                }
+                let prior = claims
+                    .locations
+                    .iter()
+                    .map(|claimed| &claimed.claim)
+                    .find(|claim| claim.guards(&identity, &owner));
+                match self.claim(board, &identity, &owner, prior).await? {
+                    Claimed::Exclusive(claim) => claims.locations.push(ClaimedLocation {
+                        location: OwnedLocation::new(location),
+                        claim,
+                    }),
+                    Claimed::Held => {}
+                    Claimed::Taken => return Err(ConnectorDeliveryError::AlreadySynced.into()),
+                }
             }
         }
-        let claim = InverseClaim {
-            board: board.into(),
-            owner: owner(caller)?.clone(),
-            key: key.clone(),
-            external_thread: thread.clone(),
-            external_message: external_message.map(str::to_owned),
-            root: root.into(),
-            message: message.map(str::to_owned),
-        };
-        batch.push(Append::new(
-            group_subject(board, &claim.owner, key, thread, external_message)?,
-            InverseKind::GroupMessage.event_kind(),
-            &claim,
-        )?);
         Ok(())
     }
 
-    pub(crate) async fn claim_for_delivery(
+    /// Claims the explicit message id a connector import appends into `thread`, failing with
+    /// `MessageExists` when another thread holds it. The claim joins `claims`, so the id goes back
+    /// with the locations when the import is refused before its append.
+    pub(crate) async fn reserve_connector_message_id(
+        &self,
+        board: &str,
+        thread: &str,
+        id: &str,
+        claims: &mut ConnectorClaims,
+    ) -> Result<()> {
+        match self
+            .claim_message_id(board, thread, id, claims.message_id.as_ref())
+            .await?
+        {
+            Claimed::Exclusive(claim) => claims.message_id = Some(claim),
+            Claimed::Held => {}
+            Claimed::Taken => return Err(ThreadError::MessageExists.into()),
+        }
+        Ok(())
+    }
+
+    /// Settles the keys a connector write claimed alone across all of its attempts.
+    ///
+    /// When the write was refused before its Thread append, including when it ran out of attempts on
+    /// revision conflicts, the keys go back so another root or thread can claim them. An outcome that
+    /// may have written, such as a transport failure, keeps them: the append may have landed.
+    ///
+    /// A key another write for the same owner shared before its own append stays reserved, since that
+    /// write may still land. When every write sharing it is refused, the key stays with its owner,
+    /// which is the behavior without a release. A location the location index already attributes to
+    /// a landed Thread event stays reserved too.
+    pub(crate) async fn settle_connector_claims<T>(
         &self,
         board: &str,
         caller: &Caller,
-        location: ConnectorLocation<'_>,
-        batch: &mut Vec<Append>,
-    ) -> Result<()> {
-        let ConnectorLocation {
-            key,
-            thread: external,
-            external_message,
-            root,
-            message,
-        } = location;
-        if let Some(claim) = self
-            .inverse_claim(board, caller, key, external, external_message)
-            .await?
-        {
-            ensure!(
-                claim.root == root && claim.message.as_deref() == message,
-                ConnectorDeliveryError::AlreadySynced
-            );
-            return Ok(());
+        claims: &ConnectorClaims,
+        outcome: &Result<T>,
+    ) {
+        let Err(error) = outcome else {
+            return;
+        };
+        if !refused_before_write(error) {
+            return;
         }
-        if external_message.is_none() {
-            let deterministic = crate::slack_import::root_id(caller, external.as_str())?;
-            let adapter = self.aggregate(board, Family::Thread)?;
-            match adapter
-                .0
-                .subject_resolver()
-                .resolve_subject_state(&self.stream, &deterministic)
+        if let Some(claim) = &claims.message_id {
+            let _ = self.release_exclusive(board, claim).await;
+        }
+        if !claims.locations.is_empty() {
+            Box::pin(self.release_unlanded_locations(board, caller, &claims.locations)).await;
+        }
+    }
+
+    /// Best effort: when the index cannot be read, every location stays with its owner, which is the
+    /// behavior without a release.
+    async fn release_unlanded_locations(&self, board: &str, caller: &Caller, claimed: &[ClaimedLocation]) {
+        if Box::pin(self.catch_up_connector_locations(board)).await.is_err() {
+            return;
+        }
+        let actor = caller.actor();
+        for claimed in claimed.iter().rev() {
+            if let Ok(None) = self
+                .connector_location(board, &actor, claimed.location.location())
                 .await
             {
-                Ok(physical) => ensure!(
-                    physical.current_position.is_none() || deterministic == root,
-                    ConnectorDeliveryError::AlreadySynced
-                ),
-                Err(crate::ResolveError::Displaced) => return Err(ConnectorDeliveryError::AlreadySynced.into()),
-                Err(error) => return Err(error.into()),
+                let _ = self.release_exclusive(board, &claimed.claim).await;
             }
-            ensure!(
-                !self.has_issue_reservation(board, &deterministic).await? || deterministic == root,
-                ConnectorDeliveryError::AlreadySynced
-            );
         }
-        let claim = InverseClaim {
-            board: board.into(),
-            owner: owner(caller)?.clone(),
-            key: key.clone(),
-            external_thread: external.clone(),
-            external_message: external_message.map(str::to_owned),
-            root: root.into(),
-            message: message.map(str::to_owned),
-        };
-        batch.push(Append::new(
-            claim_subject(board, &claim.owner, key, external, external_message)?,
-            "connector.location_claimed",
-            &claim,
-        )?);
+    }
+
+    async fn validate_unclaimed_connector_thread(
+        &self,
+        board: &str,
+        caller: &Caller,
+        external: &str,
+        root: &str,
+    ) -> Result<()> {
+        let deterministic = crate::connector_identity::root_id(caller, external)?;
+        let adapter = self.aggregate(board, Family::Thread)?;
+        match adapter
+            .0
+            .subject_resolver()
+            .resolve_subject_state(&self.stream, &deterministic)
+            .await
+        {
+            Ok(physical) => ensure!(
+                physical.current_position.is_none() || deterministic == root,
+                ConnectorDeliveryError::AlreadySynced
+            ),
+            Err(crate::ResolveError::Displaced | crate::ResolveError::Deleted) => {
+                return Err(ConnectorDeliveryError::AlreadySynced.into());
+            }
+            Err(error) => return Err(error.into()),
+        }
+        ensure!(
+            !self.has_issue_reservation(board, &deterministic).await? || deterministic == root,
+            ConnectorDeliveryError::AlreadySynced
+        );
         Ok(())
     }
 }

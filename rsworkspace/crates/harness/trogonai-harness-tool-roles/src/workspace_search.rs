@@ -53,6 +53,8 @@ use bindings::trogonstack::trogonai_tool::{types as wit_types, workspace_search 
 mod constants;
 use constants::{CURSOR_TAG, ELLIPSIS, HIT_OVERHEAD_BYTES};
 
+mod search_gate;
+
 /// Links `workspace-search` into a store that owns a [`WorkspaceFiles`] field.
 pub fn add_to_linker<T: Send>(linker: &mut Linker<T>, get: fn(&mut T) -> &mut WorkspaceFiles) -> wasmtime::Result<()> {
     wit_search::add_to_linker::<T, WorkspaceFileData>(linker, get)
@@ -341,7 +343,7 @@ impl WorkspaceFiles {
         {
             return Err(WorkspaceFileError::LimitExceeded.into());
         }
-        let mut components = relative_components(&input.relative_path)?;
+        let mut components = self.rooted_components(&input.workspace_id, &input.relative_path)?;
         let (target, access, root_path) = match self.search_reach(&input.workspace_id)? {
             SearchReach::Root => {
                 let target = target_of(self.search_target_kind(&input.workspace_id, &components)?)?;
@@ -424,6 +426,11 @@ impl WorkspaceFiles {
                 .min(limits.context_lines)
         } else {
             0
+        };
+        // Only a context reread needs each match's file kept open.
+        let prepared = match prepared {
+            Prepared::Grep(query) if context_lines > 0 => Prepared::Grep(query.keeping_sources()),
+            other => other,
         };
         let offset = if grepping {
             usize::try_from(input.grep.offset).unwrap_or(usize::MAX)
@@ -512,9 +519,18 @@ impl PreparedSearch {
     /// Runs the search off the calling thread and pages its result.
     ///
     /// Dropping the future cancels the search, so an abandoned call does not
-    /// leave a scan running.
+    /// leave a scan running. A search waits its turn when the process's
+    /// descriptor limit has no room for another walk (see [`search_gate`]).
     pub async fn run(self) -> Result<SearchPageResult, WorkspaceSearchError> {
+        // Armed before the wait for admission, so a future dropped while it
+        // waits still cancels its search.
         let guard = CancelOnDrop::new(self.cancel.clone());
+        let keeps_matched_files = matches!(&self.prepared, Prepared::Grep(query) if query.keeps_sources());
+        let admitted = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(WorkspaceSearchError::Cancelled),
+            admitted = search_gate::admit(keeps_matched_files) => admitted,
+        };
         let job = Job {
             access: self.access,
             files: self.files,
@@ -539,7 +555,13 @@ impl PreparedSearch {
             max_entries: self.max_entries,
             max_bytes: self.max_bytes,
         };
-        let result = tokio::task::spawn_blocking(move || block_on(execute(job, shape))).await;
+        // The permit moves into the walk: a dropped future cancels the walk, but
+        // its descriptors stay open until it notices, so they stay counted.
+        let result = tokio::task::spawn_blocking(move || {
+            let _admitted = admitted;
+            block_on(execute(job, shape))
+        })
+        .await;
         guard.disarm();
         result.map_err(|_| WorkspaceFileError::Failed)?
     }

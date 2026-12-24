@@ -8,6 +8,16 @@ include!("trogonai.session.sessions.v1alpha1.candidate_id.rs");
 include!("trogonai.session.sessions.v1alpha1.candidate_ref.rs");
 include!("trogonai.session.sessions.v1alpha1.checkout.rs");
 include!("trogonai.session.sessions.v1alpha1.claim_check.rs");
+include!("trogonai.session.sessions.v1alpha1.content_chunks.rs");
+include!("trogonai.session.sessions.v1alpha1.artifact.rs");
+include!("trogonai.session.sessions.v1alpha1.citation.rs");
+include!("trogonai.session.sessions.v1alpha1.tool_call.rs");
+include!("trogonai.session.sessions.v1alpha1.message.rs");
+include!("trogonai.session.sessions.v1alpha1.assistant_message_completed.rs");
+include!("trogonai.session.sessions.v1alpha1.assistant_message_failed.rs");
+include!("trogonai.session.sessions.v1alpha1.model_settings.rs");
+include!("trogonai.session.sessions.v1alpha1.assistant_message_started.rs");
+include!("trogonai.session.sessions.v1alpha1.complete_assistant_message.rs");
 include!("trogonai.session.sessions.v1alpha1.cascade_policy.rs");
 include!("trogonai.session.sessions.v1alpha1.delegation_binding_ref.rs");
 include!("trogonai.session.sessions.v1alpha1.execution_plan.rs");
@@ -20,14 +30,16 @@ include!("trogonai.session.sessions.v1alpha1.execution_attempt_ended.rs");
 include!("trogonai.session.sessions.v1alpha1.execution_attempt_ready.rs");
 include!("trogonai.session.sessions.v1alpha1.checkpoint.rs");
 include!("trogonai.session.sessions.v1alpha1.execution_attempt_started.rs");
+include!("trogonai.session.sessions.v1alpha1.fail_assistant_message.rs");
 include!("trogonai.session.sessions.v1alpha1.operation_reserved.rs");
 include!("trogonai.session.sessions.v1alpha1.parent_linked.rs");
+include!("trogonai.session.sessions.v1alpha1.record_user_message.rs");
 include!("trogonai.session.sessions.v1alpha1.session_cancelled.rs");
-include!("trogonai.session.sessions.v1alpha1.content_chunks.rs");
-include!("trogonai.session.sessions.v1alpha1.artifact.rs");
 include!("trogonai.session.sessions.v1alpha1.session_closed.rs");
 include!("trogonai.session.sessions.v1alpha1.session_failed.rs");
 include!("trogonai.session.sessions.v1alpha1.session_started.rs");
+include!("trogonai.session.sessions.v1alpha1.start_assistant_message.rs");
+include!("trogonai.session.sessions.v1alpha1.user_message_recorded.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -42,50 +54,14 @@ include!("trogonai.session.sessions.v1alpha1.session_started.rs");
 pub mod __buffa {
     #[allow(unused_imports)]
     use super::*;
-    pub mod view {
-        #[allow(unused_imports)]
-        use super::*;
-        include!("trogonai.session.sessions.v1alpha1.digest.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_ordinal.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.token_usage.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.compacted.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.candidate_id.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.candidate_ref.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.checkout.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.claim_check.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.delegation_binding_ref.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.execution_plan.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.create_child_session.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.create_session.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.child_session_creation.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.delegation_dispatched.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.dispatch_delegation.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.execution_attempt_ended.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.execution_attempt_ready.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.checkpoint.__view.rs");
-        include!(
-            "trogonai.session.sessions.v1alpha1.execution_attempt_started.__view.rs"
-        );
-        include!("trogonai.session.sessions.v1alpha1.operation_reserved.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.parent_linked.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_cancelled.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.content_chunks.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.artifact.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_closed.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_failed.__view.rs");
-        include!("trogonai.session.sessions.v1alpha1.session_started.__view.rs");
-        pub mod oneof {
-            #[allow(unused_imports)]
-            use super::*;
-            include!("trogonai.session.sessions.v1alpha1.compacted.__view_oneof.rs");
-            include!("trogonai.session.sessions.v1alpha1.artifact.__view_oneof.rs");
-        }
-    }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
         include!("trogonai.session.sessions.v1alpha1.compacted.__oneof.rs");
         include!("trogonai.session.sessions.v1alpha1.artifact.__oneof.rs");
+        include!("trogonai.session.sessions.v1alpha1.citation.__oneof.rs");
+        include!("trogonai.session.sessions.v1alpha1.tool_call.__oneof.rs");
+        include!("trogonai.session.sessions.v1alpha1.message.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
@@ -105,6 +81,32 @@ pub mod __buffa {
         reg.register_json_any(super::__CHECKOUT_REF_JSON_ANY);
         reg.register_json_any(super::__STORAGE_LOCATOR_JSON_ANY);
         reg.register_json_any(super::__CLAIM_CHECK_JSON_ANY);
+        reg.register_json_any(super::__CONTENT_CHUNKS_JSON_ANY);
+        reg.register_json_any(super::__ARTIFACT_REF_JSON_ANY);
+        reg.register_json_any(super::__ARTIFACT_METADATA_JSON_ANY);
+        reg.register_json_any(super::__STORED_ARTIFACT_JSON_ANY);
+        reg.register_json_any(super::__EXTERNAL_ARTIFACT_JSON_ANY);
+        reg.register_json_any(super::__CITATION_JSON_ANY);
+        reg.register_json_any(super::__TEXT_SPAN_JSON_ANY);
+        reg.register_json_any(super::__CITED_ARTIFACT_JSON_ANY);
+        reg.register_json_any(super::__PAGE_RANGE_JSON_ANY);
+        reg.register_json_any(super::__CITED_URL_JSON_ANY);
+        reg.register_json_any(super::__CITED_TOOL_RESULT_JSON_ANY);
+        reg.register_json_any(super::__TOOL_CALL_RESULT_JSON_ANY);
+        reg.register_json_any(super::__TEXT_TOOL_RESULT_JSON_ANY);
+        reg.register_json_any(super::__CANONICAL_MESSAGE_JSON_ANY);
+        reg.register_json_any(super::__CONTENT_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__PROVIDER_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__THINKING_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__TOOL_USE_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__TOOL_RESULT_BLOCK_JSON_ANY);
+        reg.register_json_any(super::__ASSISTANT_MESSAGE_COMPLETED_JSON_ANY);
+        reg.register_json_any(super::__ASSISTANT_MESSAGE_FAILED_JSON_ANY);
+        reg.register_json_any(super::__MODEL_SETTINGS_JSON_ANY);
+        reg.register_json_any(super::__TOOL_CHOICE_JSON_ANY);
+        reg.register_json_any(super::__RESPONSE_FORMAT_JSON_ANY);
+        reg.register_json_any(super::__ASSISTANT_MESSAGE_STARTED_JSON_ANY);
+        reg.register_json_any(super::__COMPLETE_ASSISTANT_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__DELEGATION_BINDING_REF_JSON_ANY);
         reg.register_json_any(super::__STORED_SESSION_EXECUTION_PLAN_JSON_ANY);
         reg.register_json_any(super::__CREATE_CHILD_SESSION_JSON_ANY);
@@ -116,170 +118,17 @@ pub mod __buffa {
         reg.register_json_any(super::__EXECUTION_ATTEMPT_READY_JSON_ANY);
         reg.register_json_any(super::__CHECKPOINT_JSON_ANY);
         reg.register_json_any(super::__EXECUTION_ATTEMPT_STARTED_JSON_ANY);
+        reg.register_json_any(super::__FAIL_ASSISTANT_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__OPERATION_RESERVED_JSON_ANY);
         reg.register_json_any(super::__PARENT_LINKED_JSON_ANY);
+        reg.register_json_any(super::__RECORD_USER_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__SESSION_CANCELLED_JSON_ANY);
-        reg.register_json_any(super::__CONTENT_CHUNKS_JSON_ANY);
-        reg.register_json_any(super::__ARTIFACT_REF_JSON_ANY);
-        reg.register_json_any(super::__ARTIFACT_METADATA_JSON_ANY);
-        reg.register_json_any(super::__STORED_ARTIFACT_JSON_ANY);
-        reg.register_json_any(super::__EXTERNAL_ARTIFACT_JSON_ANY);
         reg.register_json_any(super::__SESSION_CLOSED_JSON_ANY);
         reg.register_json_any(super::__SESSION_FAILED_JSON_ANY);
         reg.register_json_any(super::__SESSION_STARTED_JSON_ANY);
+        reg.register_json_any(super::__START_ASSISTANT_MESSAGE_JSON_ANY);
+        reg.register_json_any(super::__USER_MESSAGE_RECORDED_JSON_ANY);
     }
 }
-#[doc(inline)]
-pub use self::__buffa::view::DigestView;
-#[doc(inline)]
-pub use self::__buffa::view::DigestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionOrdinalView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionOrdinalOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TokenUsageView;
-#[doc(inline)]
-pub use self::__buffa::view::TokenUsageOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ModalityTokenCountView;
-#[doc(inline)]
-pub use self::__buffa::view::ModalityTokenCountOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PriceRateIdView;
-#[doc(inline)]
-pub use self::__buffa::view::PriceRateIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CostView;
-#[doc(inline)]
-pub use self::__buffa::view::CostOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionContextRootView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionContextRootOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionSessionStartView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionSessionStartOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionInheritedPrefixView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionInheritedPrefixOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionProducerView;
-#[doc(inline)]
-pub use self::__buffa::view::CompactionProducerOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateIdView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateIdOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateRefView;
-#[doc(inline)]
-pub use self::__buffa::view::CandidateRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CheckoutRefView;
-#[doc(inline)]
-pub use self::__buffa::view::CheckoutRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorView;
-#[doc(inline)]
-pub use self::__buffa::view::StorageLocatorOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckView;
-#[doc(inline)]
-pub use self::__buffa::view::ClaimCheckOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationBindingRefView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationBindingRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StoredSessionExecutionPlanView;
-#[doc(inline)]
-pub use self::__buffa::view::StoredSessionExecutionPlanOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateChildSessionView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateChildSessionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateSessionView;
-#[doc(inline)]
-pub use self::__buffa::view::CreateSessionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildSessionCreationView;
-#[doc(inline)]
-pub use self::__buffa::view::ChildSessionCreationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationDispatchedView;
-#[doc(inline)]
-pub use self::__buffa::view::DelegationDispatchedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::DispatchDelegationView;
-#[doc(inline)]
-pub use self::__buffa::view::DispatchDelegationOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAttemptEndedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAttemptEndedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAttemptReadyView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAttemptReadyOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CheckpointView;
-#[doc(inline)]
-pub use self::__buffa::view::CheckpointOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAttemptStartedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExecutionAttemptStartedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::OperationReservedView;
-#[doc(inline)]
-pub use self::__buffa::view::OperationReservedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ParentLinkedView;
-#[doc(inline)]
-pub use self::__buffa::view::ParentLinkedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionCancelledView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionCancelledOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ContentChunksView;
-#[doc(inline)]
-pub use self::__buffa::view::ContentChunksOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactRefView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactMetadataView;
-#[doc(inline)]
-pub use self::__buffa::view::ArtifactMetadataOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StoredArtifactView;
-#[doc(inline)]
-pub use self::__buffa::view::StoredArtifactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ExternalArtifactView;
-#[doc(inline)]
-pub use self::__buffa::view::ExternalArtifactOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionClosedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionClosedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionFailedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionFailedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionStartedView;
-#[doc(inline)]
-pub use self::__buffa::view::SessionStartedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

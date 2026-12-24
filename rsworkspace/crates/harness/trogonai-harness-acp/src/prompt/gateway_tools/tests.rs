@@ -29,6 +29,7 @@ impl StubTool {
                 input_schema: json!({"type": "object", "properties": {}}),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             guidance: None,
         }
@@ -65,8 +66,16 @@ fn handles_with(registry: Registry) -> PromptHandles<OfflineTransport> {
     state.prompt_handles().expect("a session to run in")
 }
 
+fn request_tool_names(handles: &PromptHandles<OfflineTransport>, registry: &Registry) -> Vec<String> {
+    tool_advertisement(handles, registry)
+        .offered_specs()
+        .iter()
+        .map(|spec| spec.name.as_str().to_owned())
+        .collect()
+}
+
 #[test]
-fn custom_advertisements_contribute_guidance_instead_of_function_schemas() {
+fn a_guided_tool_contributes_its_guidance_and_stays_on_the_request_tool_list() {
     let registry = Registry::new()
         .with(Arc::new(StubTool::new("alpha").guided("mind the gap")))
         .expect("alpha registers")
@@ -76,17 +85,16 @@ fn custom_advertisements_contribute_guidance_instead_of_function_schemas() {
     let handles = handles_with(registry.clone());
     let projection = build_gateway_tool_projection(&handles, &registry);
 
-    assert!(!projection.gateway_tools_json.contains("\"alpha\""));
-    assert!(projection.gateway_tools_json.contains("\"beta\""));
+    assert_eq!(vec!["alpha", "beta"], request_tool_names(&handles, &registry));
     assert_eq!("mind the gap", projection.custom_tool_guidance);
 }
 
 #[test]
-fn an_empty_tool_set_advertises_an_empty_array_and_no_guidance() {
+fn an_empty_tool_set_offers_no_request_tools_and_no_guidance() {
     let registry = Registry::new();
     let handles = handles_with(registry.clone());
     let projection = build_gateway_tool_projection(&handles, &registry);
 
-    assert_eq!("[]", projection.gateway_tools_json);
+    assert!(request_tool_names(&handles, &registry).is_empty());
     assert_eq!("", projection.custom_tool_guidance);
 }

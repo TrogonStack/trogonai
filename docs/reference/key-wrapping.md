@@ -24,6 +24,8 @@ with authentication, current policy, audit and the selected provider.
 | `Dek` | Single-owner, non-cloneable key material in a zeroizing wrapper, with redacted diagnostic output. Access to its bytes is a trusted-caller responsibility. |
 | `AuthenticatedBinding` | Typed tenant, resource type, resource, purpose and version, with the exact encoding below. Construction validates shape; the service must establish authoritative provenance. |
 | `WrappedDek` | Supported suite, format version 1 and an opaque adapter payload of 1 through 65,536 bytes. It contains no common provider selector or locator. |
+| `KeyBinding` | Custody facts for an exact key, including tenant, purpose, registration lifecycle, admission, key state and capabilities. |
+| `KeyAdmissionView` | Resolves the key binding under the registration's live-admission policy. |
 | `WrapDek` | Consumes an owned `Dek` and wraps it under one exact admitted key and binding. |
 | `UnwrapDek` | Opens an opaque wrapped value under the same exact key and authenticated binding, returning owned material. |
 
@@ -32,6 +34,11 @@ evidence belongs to the owning adapter and service mapping, rather than being
 flattened into an error string. The shared domain failure categories preserve
 denied, unavailable, throttled, binding, transport-integrity, cryptographic
 integrity, unsupported-capability and internal outcomes.
+
+`authorize_key_use` checks that the view returned the requested key, then
+applies the authenticated tenant and purpose, registration lifecycle,
+admission, capability and key-state checks in that order. A decrypt-only key
+continues to unwrap existing envelopes.
 
 ## Exact binding bytes
 
@@ -82,6 +89,17 @@ over core NATS. The Rust operation traits are not that transport. An exact
 requested key cannot silently become a default or another backend after denial.
 An explicitly selected default must be resolved and pinned by its authority
 owner before the actual cryptographic operation.
+
+The `trogon-key-management-openbao` adapter implements both operations through
+OpenBao Transit. Register a fixed Transit mount and key name for each admitted
+`KeyRef`. Validate that the mount has upsert disabled before activating the
+registration. The adapter checks live key admission before sending the request
+and after reading the provider response.
+
+The `trogon-key-custody` admission view uses KV to find the registration for a
+key and read its observed provider state. It folds that registration's
+JetStream history for the committed binding, lifecycle and pause state. A
+committed pause blocks provider calls even while the KV projection lags.
 
 The data owner persists the actual `KeyRef`, `WrappedDek`, binding version and
 payload ciphertext as one consistent record. A rewrap migration uses an

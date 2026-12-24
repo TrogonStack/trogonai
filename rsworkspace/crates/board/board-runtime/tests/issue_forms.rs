@@ -12,7 +12,7 @@ use board_domain::{
 use board_runtime::{Store, access::Caller};
 use std::collections::{BTreeMap, BTreeSet};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 fn caller(id: &str) -> Caller {
     Caller {
         profile_details: None,
@@ -83,12 +83,13 @@ fn questionnaire() -> IssueForm {
             element("files", "Evidence", Input::Artifacts, false, None),
             element("upload", "Upload evidence", Input::Upload, false, None),
         ],
+        triage: Default::default(),
     }
 }
 
 #[tokio::test]
 async fn forms_validate_answers_pin_versions_and_recover_keyed_submissions_after_deletion() {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
     let owner = caller("owner");
@@ -276,7 +277,7 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
             )
             .await
             .unwrap();
-        assert_eq!(created.version().0, 1);
+        assert_eq!(created.version().unwrap().0, 1);
     }
     assert!(
         store
@@ -292,7 +293,7 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
         filed
             .data
             .body
-            .contains(&format!("/v1/boards/{BOARD}/issues/{}/artifacts/1", visible.id))
+            .contains(&format!("/v1alpha1/boards/{BOARD}/issues/{}/artifacts/1", visible.id))
     );
     assert!(!filed.data.body.contains("https://example.org"));
 }

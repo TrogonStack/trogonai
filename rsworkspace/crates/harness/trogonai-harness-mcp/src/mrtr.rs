@@ -10,9 +10,6 @@ use serde_json::{Map, Value};
 use crate::elicitation;
 use crate::number;
 
-mod constants;
-use constants::{SERIALIZE_CANNOT_FAIL, TEXT_SERIALIZE_CANNOT_FAIL, VALIDATED_RESPONSE};
-
 /// How much of a request set this client is willing to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Limits {
@@ -366,7 +363,9 @@ pub fn legacy_url_consent(
 ) -> Result<elicitation::LegacyUrlConsent, Error> {
     let parsed = parse_responses(input_responses_json, limits)?;
     validate_parsed_responses(requests, &parsed, limits)?;
-    let object = parsed.as_object().expect(VALIDATED_RESPONSE);
+    let Some(object) = parsed.as_object() else {
+        return Err(Error::InvalidInputResponses);
+    };
 
     let mut decision = elicitation::LegacyUrlConsent::Accepted;
     for request in requests {
@@ -381,7 +380,7 @@ pub fn legacy_url_consent(
             .and_then(Value::as_object)
             .and_then(|response| response.get("action"))
             .map(elicitation::parse_action)
-            .expect(VALIDATED_RESPONSE);
+            .ok_or(Error::InvalidInputResponses)?;
         if action == elicitation::Action::Cancel {
             return Ok(elicitation::LegacyUrlConsent::Cancelled);
         }
@@ -705,7 +704,7 @@ fn validate_string_array(value: &Value, limits: &Limits) -> Result<(), Error> {
 }
 
 fn stringify_bounded(value: &Value, max_bytes: usize) -> Result<String, Error> {
-    let out = serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL);
+    let out = crate::json_text::value(value);
     if out.len() > max_bytes {
         return Err(Error::MetadataLimitExceeded);
     }
@@ -713,7 +712,7 @@ fn stringify_bounded(value: &Value, max_bytes: usize) -> Result<String, Error> {
 }
 
 fn push_json_string(out: &mut String, value: &str) {
-    out.push_str(&serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(value));
 }
 
 #[cfg(test)]

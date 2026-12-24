@@ -38,7 +38,7 @@ use trogonai_harness_tooling::mutation_apply::CommittedFileHandoff;
 use trogonai_harness_tooling::{AutomaticReview, CallJudgement, CommandHost};
 use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::lifecycle::TurnPresentationOutcome;
-use trogonai_harness_types::{HttpStatus, Message, ModelId, ToolCall, ToolName, WorkId};
+use trogonai_harness_types::{HttpStatus, Message, ModelId, ToolCall, ToolName, TurnId, TurnSource, WorkId};
 use trogonai_harness_workspace::AccessScope;
 
 use crate::attempt_loop::TurnCredential;
@@ -67,7 +67,7 @@ use crate::tool_batch::OutputPreparation;
 use crate::tool_contracts::{SecondaryPublicationReport, SecondarySinkOutcome};
 use crate::tool_preparation::PreparationConfig;
 use crate::tool_presentation::ToolActionDescriber;
-use crate::tool_runtime::ToolMachine;
+use crate::tool_runtime::{ChildCalls, ToolMachine};
 use crate::turn_execution::{TurnRun, TurnRunSeams};
 
 mod constants;
@@ -77,8 +77,8 @@ pub mod permission;
 pub mod steering;
 pub mod tools;
 
+pub use crate::constants::COMMITTED_FILE_HANDOFF_UNPUBLISHED;
 use crate::constants::VISION_TOOL_NAME;
-pub use crate::constants::{CHILD_TURN_ID, COMMITTED_FILE_HANDOFF_UNPUBLISHED};
 use crate::subagent_adapter::constants::AGENT_TURN_FAILED;
 
 /// The MCP servers a child may address, as the model is told about them.
@@ -296,26 +296,41 @@ pub fn turn_settings(configured: AgentTurnSettings, admission: &AdmissionSnapsho
     }
 }
 
+/// What a child's own session gives the turn it runs next.
+#[derive(Debug)]
+pub struct ChildTurnStart {
+    /// The turn's [`TurnContext::turn_id`].
+    pub turn_id: TurnId,
+    /// What the child has said and done so far.
+    pub history: Vec<HistoryTurn>,
+    /// The interrupted turn this one resumes, if any.
+    pub recovery_checkpoint: Option<RecoveryCheckpoint>,
+}
+
 /// What a child's turn is queued as.
 ///
 /// It sets that flag from whether the checkpoint is present, and [`QueuedRecovery`] already
 /// carries the flag inside the checkpoint it is about, so the pair cannot disagree.
 #[must_use]
 pub fn queued_prompt(
+    start: ChildTurnStart,
     message: &QueuedMessage,
     admission: &AdmissionSnapshot,
     route: PromptRoute,
     provider: trogonai_harness_types::ProviderId,
     configured: AgentTurnSettings,
-    history: Vec<HistoryTurn>,
-    recovery_checkpoint: Option<RecoveryCheckpoint>,
 ) -> QueuedPrompt {
+    let ChildTurnStart {
+        turn_id,
+        history,
+        recovery_checkpoint,
+    } = start;
     let mut grants = SessionGrants::new();
     for grant in &admission.grants {
         grants.allow(grant.clone());
     }
     QueuedPrompt {
-        turn_id: CHILD_TURN_ID,
+        turn_id,
         steering_receipt: None,
         prompt: message.content.clone(),
         provider,
@@ -634,6 +649,7 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
                     mutations: original.mutations,
                     journal: original.journal,
                     script_replay: None,
+                    turn_source: original.turn_source,
                     subagent: original.subagent,
                 }
             }
@@ -668,7 +684,9 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
 ///
 /// [`ServiceError::Cancelled`] for a turn cancelled before it opened,
 /// [`ServiceError::ToolProgressStalled`] for a turn whose tool steps stopped
-/// producing new evidence, [`ServiceError::ProviderFailed`] for every other way
+/// producing new evidence, [`ServiceError::StepLimitReached`],
+/// [`ServiceError::TokenLimitReached`] and [`ServiceError::ReportDue`] for a
+/// turn that ran out of steps, tokens or time before reporting, [`ServiceError::ProviderFailed`] for every other way
 /// the turn can fail to
 /// finish. [`ServiceError::AdmissionFailed`] is not reachable from this
 /// function: nothing here re-runs admission.
@@ -705,8 +723,11 @@ pub async fn run_with_permission_dispatch(
     dispatch: Option<&dyn crate::subagent_execution::tool_host_runtime::permission::ChildDispatchFactory>,
 ) -> Result<RunOutcome, ServiceError> {
     let child_id = turn.child_id().cloned();
-    let recovery_checkpoint = turn.snapshot_recovery_checkpoint();
-    let history = turn.session_runtime().snapshot_history();
+    let start = ChildTurnStart {
+        turn_id: turn.turn_id(),
+        history: turn.session_runtime().snapshot_history(),
+        recovery_checkpoint: turn.snapshot_recovery_checkpoint(),
+    };
     let tracer = Arc::clone(turn.tracer());
     let clock = Arc::clone(turn.clock());
     let timer = turn.timer();
@@ -750,8 +771,8 @@ pub async fn run_with_permission_dispatch(
         .map_or_else(PathBuf::new, |root| root.as_path().to_path_buf());
     let subagent_ordinal = tracer.next_subagent();
     let mut scope = Scope::subagent(workspace_root_path);
-    if let Some(id) = child_id {
-        scope = scope.in_session(id);
+    if let Some(id) = &child_id {
+        scope = scope.in_session(id.clone());
     }
     let scope = scope.numbered(subagent_ordinal.get());
 
@@ -760,52 +781,63 @@ pub async fn run_with_permission_dispatch(
             system_prompt: context.config().system_prompt.clone(),
             custom_tool_guidance: context.config().custom_tool_guidance.clone(),
             skills_section: context.config().skills_prompt_section.clone(),
-            model_overlay: context.config().model_prompt_overlay.clone(),
+            skills_omitted: context.config().skills_omitted,
             explicit_skills_section: context.config().explicit_skills_prompt_section.clone(),
             turn_guidance: context.config().turn_guidance.clone(),
+            definition: context.config().definition,
         },
         gateway: GatewayTarget::new(
             context.config().gateway_chat_url.clone(),
             context.config().gateway_retry_count,
         ),
-        advertised_tools_json: context.config().gateway_tools_json.clone(),
         // Nobody watches a child while it runs, and the model that delegated
         // to it learns nothing from a failure, so a child spends its last step
         // telling that model what it got done instead of failing with nothing
         // to show.
         steps: StepBudget::of(context.config().agent_step_limit).wrapping_up(),
+        turn_tokens: context.config().turn_tokens,
+        // The child's own ceiling, when it was given one; its parent's is
+        // enforced through `parent_budget` below.
+        session_tokens: context.config().session_tokens,
+        history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
+        replies: Default::default(),
+        responses: Default::default(),
+        prompt_cache_key: None,
+        tool_errors: Default::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
         recovery_pause: None,
         review_enabled: false,
-        finish_review: false,
+        finish_review: None,
         project_notes: None,
+        session_history_note: None,
+        notes_review: None,
         workspace_root: context.config().workspace_root.clone(),
         access_scope: context.config().access_scope.clone(),
         authority,
         tool_result_dir: None,
         subagent: Some(subagent_ordinal),
         context_limits: context.config().context_limits,
-        // A child is not handed the run's time limit: the turn that delegated
-        // to it is the one told when to stop.
-        run_clock: None,
+        run_clock: context.config().run_clock.map(crate::run_clock::RunClock::for_subagent),
         // A child is held to a contract only when one is handed to it, which
         // the subagent request cannot do yet.
         contract: crate::contract_gate::ContractSlot::default(),
     };
 
+    // What this turn of the child spends, under its own ceiling.
+    let child_spent = crate::session_spend::SessionTokens::default();
+
     let offered_tools = offered_tool_specs(context.admission(), context.config().tool_registry);
     let vision_tool_registered = offered_tools.iter().any(|spec| spec.name.as_str() == VISION_TOOL_NAME);
 
     let prompt = queued_prompt(
+        start,
         &message,
         context.admission(),
         route,
         context.config().provider,
         configured,
-        history,
-        recovery_checkpoint,
     );
 
     let workspace_root_str = runtime_config.workspace_root().to_str().unwrap_or("");
@@ -859,7 +891,12 @@ pub async fn run_with_permission_dispatch(
         mutations: world.file_mutations,
         journal: world.journal,
         script_replay: None,
-        subagent: Some(subagent_ordinal),
+        // Every checkpoint of this turn keeps its number: see `TurnContext::turn_id`.
+        turn_source: TurnSource::Durable,
+        subagent: Some(ChildCalls {
+            ordinal: subagent_ordinal,
+            session: child_id.as_ref(),
+        }),
     };
     let child_tools = ChildTools::new(&machine, &advertised_dynamic_names)
         .with_captured_access(context.admission(), &child_live_view)
@@ -995,6 +1032,10 @@ pub async fn run_with_permission_dispatch(
         progress: None,
         semantic: None,
         usage: Some(&context),
+        // A child's replies count against its own tally and are charged to
+        // every session above it, so delegating cannot escape a ceiling.
+        session_spent: Some(&child_spent),
+        parent_budget: context.config().parent_budget.as_ref(),
         rejected: None,
         failed: None,
         full_detail: None,
@@ -1011,6 +1052,9 @@ pub async fn run_with_permission_dispatch(
         context: TraceContext::default(),
         steering: Some(&mut steering_boundary),
         subagent_status_renderer: None,
+        model_call: None,
+        adoptions: None,
+        history_recovery: None,
     };
 
     let turn_run = TurnRun {
@@ -1052,6 +1096,12 @@ fn child_run_outcome(
         ) => Err(ServiceError::ToolProgressStalled),
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::StepLimitReached)) => {
             Err(ServiceError::StepLimitReached)
+        }
+        (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::TokenLimitReached)) => {
+            Err(ServiceError::TokenLimitReached)
+        }
+        (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::ReportDue)) => {
+            Err(ServiceError::ReportDue)
         }
         (outcome, _) => run_outcome(outcome),
     }

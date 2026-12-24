@@ -1,4 +1,5 @@
 //! Canonical native persistence must retain logical history alongside stored artifacts.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

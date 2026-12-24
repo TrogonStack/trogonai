@@ -83,8 +83,8 @@ impl StandardInput for NativeAsyncStandardInput {
             let mut state = self.shared.state.lock().unwrap_or_else(|error| error.into_inner());
             let count = buffer.len().min(state.bytes.len());
             if count != 0 {
-                for byte in &mut buffer[..count] {
-                    *byte = state.bytes.pop_front().expect("the buffered count was measured");
+                for (byte, value) in buffer[..count].iter_mut().zip(state.bytes.drain(..count)) {
+                    *byte = value;
                 }
                 drop(state);
                 self.shared.space.notify_one();

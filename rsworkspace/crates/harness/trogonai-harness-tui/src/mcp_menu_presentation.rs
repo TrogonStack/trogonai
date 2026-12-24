@@ -1151,15 +1151,15 @@ fn compose_sign_in_row(theme: &RenderTheme, waiting: McpMenuSignIn<'_>, index: u
         return compose_text_row("Preparing the sign-in page...", width, &theme.dim_style, 2);
     };
     let indent = if width > 2 { "  " } else { "" };
-    if sign_in_is_compact(waiting, width) {
+    let compact_link =
+        trogonai_harness_text::terminal_link::WebLinkTarget::new(target).filter(|_| sign_in_is_compact(waiting, width));
+    if let Some(target) = compact_link {
         let lead = "Waiting for sign-in: ";
         let lead = if lead.len() + SIGN_IN_LABEL.len() <= sign_in_columns(width) {
             lead
         } else {
             ""
         };
-        let target =
-            trogonai_harness_text::terminal_link::WebLinkTarget::new(target).expect("compact targets are eligible");
         return format!(
             "{indent}{}{}{}{RESET_STYLE}",
             theme.dim_style,

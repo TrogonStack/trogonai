@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! The Anthropic Messages protocol, driven through a configured provider the
 //! way a turn drives it: real encoder, real stream reducer, scripted HTTP.
 
@@ -14,9 +15,9 @@ use trogonai_harness_contracts::provider::{
 };
 use trogonai_harness_contracts::tool::{ToolRisk, ToolSpec};
 use trogonai_harness_gateway::{
-    AnthropicMessagesOptions, AnthropicVersion, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
-    ConfiguredProviderSpec, ConfiguredStreamProvider, ConfiguredStreamTiming, ThinkingBinding, ThinkingMode, bundle,
-    project_configured_replay,
+    AnthropicMessagesOptions, AnthropicVersion, CacheTtl, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,
+    ConfiguredProviderSpec, ConfiguredStreamProvider, ConfiguredStreamTiming, RefusalFallback, ThinkingBinding,
+    ThinkingMode, bundle, project_configured_replay,
 };
 use trogonai_harness_host::Timer;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
@@ -112,6 +113,7 @@ fn read_tool() -> ToolSpec {
         input_schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
         risk: ToolRisk::ReadOnly,
         permission_target: Default::default(),
+        permission_category: None,
     }
 }
 
@@ -364,6 +366,7 @@ fn a_proxy_provider_sends_a_bearer_token_its_own_version_and_no_beta() {
     spec.protocol = ConfiguredProtocol::AnthropicMessages(AnthropicMessagesOptions {
         version: AnthropicVersion::new("2023-06-01").expect("version"),
         thinking_binding: ThinkingBinding::Unmanaged,
+        ..AnthropicMessagesOptions::default()
     });
     let script = Script::default().answering(200, text_turn_wire("done"));
     run(&spec, &script, request(opening())).outcome.expect("settles");
@@ -424,6 +427,68 @@ fn saved_thinking_goes_back_with_its_signature_and_the_result_in_one_user_messag
                 {"type": "tool_result", "tool_use_id": "toolu_01", "content": "debug = true"},
                 {"type": "text", "text": "and then summarise it"},
             ]},
+        ])
+    );
+}
+
+/// A tool turn from a model that writes its note before a call as a
+/// progress-update `thinking` block rather than text (Claude Opus 5.5, Claude
+/// Fable 5.1): a reasoning block left empty, then the note in a block of its
+/// own with its own signature, then the call, and no text block at all.
+fn progress_update_turn_wire() -> String {
+    let mut events = vec![
+        message_start(),
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "signature_delta", "signature": "sig-reasoning"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1,
+               "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 1,
+               "delta": {"type": "thinking_delta", "thinking": "The config is in the root; reading it next."}}),
+        json!({"type": "content_block_delta", "index": 1,
+               "delta": {"type": "signature_delta", "signature": "sig-update"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "content_block_start", "index": 2,
+               "content_block": {"type": "tool_use", "id": "toolu_01", "name": "read_file",
+                                 "input": {}}}),
+        json!({"type": "content_block_delta", "index": 2,
+               "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"app.toml\"}"}}),
+        json!({"type": "content_block_stop", "index": 2}),
+    ];
+    events.extend(stop("tool_use"));
+    sse(&events)
+}
+
+#[test]
+fn a_progress_update_written_as_thinking_streams_as_reasoning_and_goes_back_unchanged() {
+    let spec = spec();
+    let script = Script::default()
+        .answering(200, progress_update_turn_wire())
+        .answering(200, text_turn_wire("debug is on"));
+    let first = run(&spec, &script, request(opening()));
+    let completion = first.outcome.expect("first turn");
+
+    assert_eq!(
+        first.events[0],
+        StreamEvent::Reasoning("The config is in the root; reading it next.".to_owned()),
+        "the note shows wherever reasoning shows, and the empty block shows nothing"
+    );
+    assert_eq!(completion.content, None, "the note is not the answer");
+    assert_eq!(completion.tool_calls.len(), 1);
+
+    let mut history = after_tool_turn(&spec, &completion);
+    history.push(Message::user("and then summarise it"));
+    run(&spec, &script, request(history)).outcome.expect("second turn");
+    assert_eq!(
+        script.bodies()[1]["messages"][1]["content"],
+        json!([
+            {"type": "thinking", "thinking": "", "signature": "sig-reasoning"},
+            {"type": "thinking", "thinking": "The config is in the root; reading it next.",
+             "signature": "sig-update"},
+            {"type": "tool_use", "id": "toolu_01", "name": "read_file",
+             "input": {"path": "app.toml"}},
         ])
     );
 }
@@ -536,6 +601,113 @@ fn a_call_that_streams_no_arguments_has_an_empty_object() {
     assert_eq!(completion.tool_calls[0].arguments_json, "{}");
 }
 
+fn falling_back_spec() -> ConfiguredProviderSpec {
+    let mut spec = spec();
+    spec.model_metadata[0].refusal_fallback = RefusalFallback::ServerDefault;
+    spec
+}
+
+#[test]
+fn only_a_model_set_to_fall_back_asks_the_api_to_answer_a_refusal_on_another_model() {
+    let script = Script::default()
+        .answering(200, text_turn_wire("done"))
+        .answering(200, text_turn_wire("done"));
+    run(&spec(), &script, request(opening())).outcome.expect("settles");
+    run(&falling_back_spec(), &script, request(opening()))
+        .outcome
+        .expect("settles");
+
+    let (sent, bodies) = (script.sent(), script.bodies());
+    assert_eq!(
+        header(&sent[0], "anthropic-beta"),
+        Some("thinking-binding-controls-2026-08-01")
+    );
+    assert!(bodies[0].get("fallbacks").is_none());
+    assert_eq!(
+        header(&sent[1], "anthropic-beta"),
+        Some("thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01")
+    );
+    assert_eq!(bodies[1]["fallbacks"], "default");
+}
+
+/// The requested model thinks, starts answering and calling a tool, then
+/// declines; another model takes over and finishes with its own call.
+fn taken_over_turn_wire() -> String {
+    let blocks = [
+        json!({"type": "thinking", "thinking": "Declined model thinking.", "signature": "sig-declined"}),
+        json!({"type": "text", "text": "Reading "}),
+        json!({"type": "tool_use", "id": "toolu_00", "name": "read_file", "input": {}}),
+        json!({"type": "fallback", "from": {"model": MODEL}, "to": {"model": "claude-opus-5"}}),
+        json!({"type": "thinking", "thinking": "Fallback thinking.", "signature": "sig-fallback"}),
+        json!({"type": "text", "text": "it now."}),
+        json!({"type": "tool_use", "id": "toolu_01", "name": "read_file", "input": {}}),
+    ];
+    let mut events = vec![message_start()];
+    for (index, block) in blocks.into_iter().enumerate() {
+        let call = block["type"] == "tool_use" && block["id"] == "toolu_01";
+        events.push(json!({"type": "content_block_start", "index": index, "content_block": block}));
+        if call {
+            events.push(json!({"type": "content_block_delta", "index": index,
+                               "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"app.toml\"}"}}));
+        }
+        events.push(json!({"type": "content_block_stop", "index": index}));
+    }
+    events.extend(stop("tool_use"));
+    sse(&events)
+}
+
+#[test]
+fn a_turn_another_model_took_over_settles_on_its_answer_and_sends_back_only_what_it_saw() {
+    let spec = falling_back_spec();
+    let script = Script::default()
+        .answering(200, taken_over_turn_wire())
+        .answering(200, text_turn_wire("debug is on"));
+    let first = run(&spec, &script, request(opening()))
+        .outcome
+        .expect("the fallback model's answer settles the turn");
+
+    assert_eq!(first.finish_reason, Some(FinishReason::ToolCalls));
+    assert_eq!(first.content.as_deref(), Some("Reading it now."));
+    let calls: Vec<&str> = first.tool_calls.iter().map(|call| call.id.as_str()).collect();
+    assert_eq!(calls, ["toolu_01"], "the declined model's call is never run");
+
+    let mut history = after_tool_turn(&spec, &first);
+    history.push(Message::user("and then summarise it"));
+    run(&spec, &script, request(history)).outcome.expect("second turn");
+    assert_eq!(
+        script.bodies()[1]["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "text", "text": "Reading "},
+            {"type": "fallback", "from": {"model": MODEL}, "to": {"model": "claude-opus-5"}},
+            {"type": "thinking", "thinking": "Fallback thinking.", "signature": "sig-fallback"},
+            {"type": "text", "text": "it now."},
+            {"type": "tool_use", "id": "toolu_01", "name": "read_file", "input": {"path": "app.toml"}},
+        ]})
+    );
+}
+
+#[test]
+fn a_taken_over_turn_is_sent_back_under_the_fallback_beta_after_the_model_stops_opting_in() {
+    let script = Script::default()
+        .answering(200, taken_over_turn_wire())
+        .answering(200, text_turn_wire("debug is on"));
+    let first = run(&falling_back_spec(), &script, request(opening()))
+        .outcome
+        .expect("first turn");
+
+    let mut history = after_tool_turn(&spec(), &first);
+    history.push(Message::user("and then summarise it"));
+    run(&spec(), &script, request(history)).outcome.expect("second turn");
+
+    let (sent, bodies) = (script.sent(), script.bodies());
+    assert_eq!(bodies[1]["messages"][1]["content"][1]["type"], "fallback");
+    assert!(bodies[1].get("fallbacks").is_none(), "no longer asks for a fallback");
+    assert_eq!(
+        header(&sent[1], "anthropic-beta"),
+        Some("thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01")
+    );
+}
+
 #[test]
 fn a_refusal_settles_the_turn_and_names_its_category() {
     let events = [
@@ -641,12 +813,64 @@ fn a_sentinel_appended_by_a_gateway_after_the_last_event_is_ignored() {
 }
 
 #[test]
-fn an_empty_balance_is_reported_as_quota_and_not_as_a_bad_request() {
+fn an_empty_balance_named_only_in_prose_is_a_bad_request_that_shows_the_message() {
+    // The API gives this 400 no error code, and its docs say not to match on
+    // messages, so the turn ends on the provider's own words.
     let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#;
     let script = Script::default().answering(400, body);
     let turn = run(&spec(), &script, request(opening()));
 
-    assert!(matches!(turn.outcome, Err(ProviderError::QuotaExhausted)));
+    assert!(
+        matches!(&turn.outcome, Err(ProviderError::BadRequest(detail)) if detail.contains("credit balance is too low")),
+        "{:?}",
+        turn.outcome.err()
+    );
+}
+
+#[test]
+fn a_billing_refusal_is_reported_as_quota() {
+    let body = r#"{"type":"error","error":{"type":"billing_error","message":"Billing issue."}}"#;
+    let script = Script::default().answering(402, body);
+    let turn = run(&spec(), &script, request(opening()));
+
+    assert!(
+        matches!(turn.outcome, Err(ProviderError::QuotaExhausted)),
+        "{:?}",
+        turn.outcome.err()
+    );
+}
+
+const SPEND_CAP_CODES: [&str; 3] = [
+    "enforced_spend_limit_reached",
+    "contract_spend_limit_reached",
+    "linked_organization_spend_limit_reached",
+];
+
+fn spend_cap(code: &str) -> Value {
+    json!({"type": "error", "error": {"type": "rate_limit_error",
+           "message": "Spend limit reached.", "details": {"error_code": code}}})
+}
+
+#[test]
+fn a_spend_cap_refusal_is_reported_as_quota() {
+    for code in SPEND_CAP_CODES {
+        let script = Script::default().answering(429, spend_cap(code).to_string());
+        let turn = run(&spec(), &script, request(opening()));
+        assert!(matches!(turn.outcome, Err(ProviderError::QuotaExhausted)), "{code}");
+    }
+}
+
+#[test]
+fn a_spend_cap_reported_inside_an_open_stream_ends_as_the_http_refusal_does() {
+    for code in SPEND_CAP_CODES {
+        let script = Script::default().answering(200, sse(&[message_start(), spend_cap(code)]));
+        let turn = run(&spec(), &script, request(opening()));
+        assert!(
+            matches!(turn.outcome, Err(ProviderError::QuotaExhausted)),
+            "{code}: {:?}",
+            turn.outcome
+        );
+    }
 }
 
 #[test]
@@ -662,17 +886,26 @@ fn the_api_overload_status_is_an_upstream_failure_with_the_key_masked() {
 }
 
 #[test]
-fn prompt_caching_marks_the_static_prefix_and_asks_for_the_tail() {
-    let mut cached = request(opening());
-    cached.options.provider.prompt_caching = true;
-    let script = Script::default().answering(200, text_turn_wire("done"));
-    run(&spec(), &script, cached).outcome.expect("settles");
+fn prompt_caching_marks_the_static_prefix_and_asks_for_the_tail_with_the_provider_lifetime() {
+    for (ttl, expected) in [
+        (CacheTtl::FiveMinutes, json!({"type": "ephemeral"})),
+        (CacheTtl::OneHour, json!({"type": "ephemeral", "ttl": "1h"})),
+    ] {
+        let mut spec = spec();
+        spec.protocol = ConfiguredProtocol::AnthropicMessages(AnthropicMessagesOptions {
+            cache_ttl: ttl,
+            ..AnthropicMessagesOptions::default()
+        });
+        let mut cached = request(opening());
+        cached.options.provider.prompt_caching = true;
+        let script = Script::default().answering(200, text_turn_wire("done"));
+        run(&spec, &script, cached).outcome.expect("settles");
 
-    let body = &script.bodies()[0];
-    let ephemeral = json!({"type": "ephemeral"});
-    assert_eq!(body["cache_control"], ephemeral);
-    assert_eq!(body["system"][0]["cache_control"], ephemeral);
-    assert_eq!(body["tools"][0]["cache_control"], ephemeral);
+        let body = &script.bodies()[0];
+        assert_eq!(body["cache_control"], expected, "{ttl:?}");
+        assert_eq!(body["system"][0]["cache_control"], expected, "{ttl:?}");
+        assert_eq!(body["tools"][0]["cache_control"], expected, "{ttl:?}");
+    }
 }
 
 #[test]
@@ -979,6 +1212,28 @@ fn a_description_of_some_other_model_is_refused() {
 }
 
 #[test]
+fn an_alias_is_described_by_the_dated_release_the_api_resolves_it_to() {
+    let row = r#"{"id":"claude-haiku-4-5-20251001","max_tokens":64000,
+        "capabilities":{"thinking":{"types":{"adaptive":{"supported":false}}}}}"#;
+    let script = Script::default().answering(200, row);
+    let described = describe(&spec(), &script, "claude-haiku-4-5")
+        .expect("an answer")
+        .expect("a description");
+
+    assert_eq!(described.id, "claude-haiku-4-5");
+    assert_eq!(described.thinking, ThinkingMode::Omitted);
+}
+
+#[test]
+fn a_model_whose_id_only_starts_with_the_asked_one_is_refused() {
+    for other in ["claude-next-1-mini", "claude-next-1-2025", "claude-next-10"] {
+        let script = Script::default().answering(200, format!(r#"{{"id":"{other}","max_tokens":1}}"#));
+
+        assert!(describe(&spec(), &script, "claude-next-1").is_err(), "{other}");
+    }
+}
+
+#[test]
 fn nobody_is_asked_about_a_described_model_or_an_id_that_cannot_be_a_path() {
     let script = Script::default();
 
@@ -1077,4 +1332,187 @@ fn each_configured_protocol_reads_only_its_own_saved_turns() {
         r#"{"anthropic_messages":{"content":[{"type":"mystery"}]},"_tool_call_ids":[]}"#,
     );
     assert!(project_configured_replay(Some(&malformed), &[], true, true).is_err());
+}
+
+fn named_tool(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: ToolName::new(name).expect("tool"),
+        description: format!("The {name} tool"),
+        input_schema: json!({"type": "object", "properties": {"command": {"type": "string"}}}),
+        risk: ToolRisk::Reversible,
+        permission_target: Default::default(),
+        permission_category: None,
+    }
+}
+
+fn shell_request(messages: Vec<Message>) -> ProviderRequest {
+    let mut request = request(messages);
+    request.tools = vec![named_tool("shell"), named_tool("shell_session"), read_tool()];
+    request.options.provider.prompt_caching = true;
+    request
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("name").to_owned())
+        .collect()
+}
+
+#[test]
+fn a_model_with_tool_search_loads_shell_session_only_when_it_searches_for_it() {
+    let script = Script::default().answering(200, text_turn_wire("done"));
+    run(&spec(), &script, shell_request(opening()))
+        .outcome
+        .expect("settles");
+
+    let body = &script.bodies()[0];
+    assert_eq!(
+        tool_names(body),
+        ["tool_search_tool_regex", "shell", "read_file", "shell_session"]
+    );
+    let tools = body["tools"].as_array().expect("tools");
+    assert_eq!(
+        tools[0],
+        json!({"type": "tool_search_tool_regex_20251119", "name": "tool_search_tool_regex"})
+    );
+    for loaded in &tools[..3] {
+        assert!(loaded.get("defer_loading").is_none(), "{loaded}");
+    }
+    assert_eq!(tools[3]["defer_loading"], true);
+    // The breakpoint closes the loaded tools; the API refuses one on a deferred tool.
+    assert_eq!(tools[2]["cache_control"], json!({"type": "ephemeral"}));
+    assert!(tools[3].get("cache_control").is_none());
+    assert_eq!(
+        header(&script.sent()[0], "anthropic-beta").map(|betas| betas.contains("tool")),
+        Some(false)
+    );
+}
+
+#[test]
+fn a_model_without_tool_search_or_a_request_naming_shell_session_sends_it_loaded() {
+    let mut legacy = spec();
+    legacy.model_metadata[0].thinking = ThinkingMode::Omitted;
+    let mut named = shell_request(opening());
+    named.tool_choice = ToolChoice::Named(ToolName::new("shell_session").expect("tool"));
+    for (spec, request) in [(legacy, shell_request(opening())), (spec(), named)] {
+        let script = Script::default().answering(200, text_turn_wire("done"));
+        // Only what was sent matters here: a named call answered with text is refused.
+        let _ = run(&spec, &script, request).outcome;
+
+        let body = &script.bodies()[0];
+        assert_eq!(tool_names(body), ["shell", "shell_session", "read_file"]);
+        assert!(!body["tools"].to_string().contains("defer_loading"));
+    }
+}
+
+/// A turn that searches for `shell_session`, then calls it.
+fn tool_search_turn_wire() -> String {
+    let mut events = vec![
+        message_start(),
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "server_tool_use", "id": "srvtoolu_01",
+                                 "name": "tool_search_tool_regex", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "input_json_delta", "partial_json": "{\"pattern\":"}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "input_json_delta", "partial_json": "\"tty\"}"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1,
+               "content_block": {"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_01",
+                                 "content": {"type": "tool_search_tool_search_result",
+                                             "tool_references": [{"type": "tool_reference",
+                                                                  "tool_name": "shell_session"}]}}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "content_block_start", "index": 2,
+               "content_block": {"type": "tool_use", "id": "toolu_01", "name": "shell_session",
+                                 "input": {}}}),
+        json!({"type": "content_block_delta", "index": 2,
+               "delta": {"type": "input_json_delta",
+                         "partial_json": "{\"action\":\"run\",\"command\":\"python3\",\"tty\":true}"}}),
+        json!({"type": "content_block_stop", "index": 2}),
+    ];
+    events.extend(stop("tool_use"));
+    sse(&events)
+}
+
+#[test]
+fn a_tool_search_settles_on_the_call_it_found_and_goes_back_with_the_turn() {
+    let spec = spec();
+    let script = Script::default()
+        .answering(200, tool_search_turn_wire())
+        .answering(200, text_turn_wire("started"))
+        .answering(200, text_turn_wire("started"));
+    let first = run(&spec, &script, shell_request(opening()));
+    // The search ran on the API: nothing here streams or runs it.
+    assert_eq!(
+        first.events[0],
+        StreamEvent::ToolCallStarted {
+            id: ToolCallId::new("toolu_01").expect("id"),
+            name: ToolName::new("shell_session").expect("tool"),
+        }
+    );
+    let first = first.outcome.expect("first turn");
+    assert_eq!(first.tool_calls.len(), 1);
+    assert_eq!(first.tool_calls[0].name.as_str(), "shell_session");
+
+    let mut history = after_tool_turn(&spec, &first);
+    history[3] = Message::tool_result(
+        ToolCallId::new("toolu_01").expect("id"),
+        ToolName::new("shell_session").expect("tool"),
+        ">>>",
+        ToolStatus::Success,
+    );
+    run(&spec, &script, shell_request(history.clone()))
+        .outcome
+        .expect("second turn");
+    assert_eq!(
+        script.bodies()[1]["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "server_tool_use", "id": "srvtoolu_01", "name": "tool_search_tool_regex",
+             "input": {"pattern": "tty"}},
+            {"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_01",
+             "content": {"type": "tool_search_tool_search_result",
+                         "tool_references": [{"type": "tool_reference", "tool_name": "shell_session"}]}},
+            {"type": "tool_use", "id": "toolu_01", "name": "shell_session",
+             "input": {"action": "run", "command": "python3", "tty": true}},
+        ]})
+    );
+
+    // A model that cannot search is not sent the search it never declared.
+    let mut legacy = spec.clone();
+    legacy.model_metadata[0].thinking = ThinkingMode::Omitted;
+    run(&legacy, &script, shell_request(history))
+        .outcome
+        .expect("third turn");
+    assert_eq!(
+        script.bodies()[2]["messages"][1],
+        json!({"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_01", "name": "shell_session",
+             "input": {"action": "run", "command": "python3", "tty": true}},
+        ]})
+    );
+}
+
+#[test]
+fn a_saved_turn_still_matches_a_call_the_runtime_renamed() {
+    let replay = saved_replay(&spec(), TWO_CALL_REPLAY);
+    let mut renamed = call("a-r2");
+    renamed.issued_as = Some(trogonai_harness_types::IssuedCallId {
+        id: ToolCallId::new("a").expect("id"),
+        source: replay.source.clone(),
+    });
+
+    let kept = project_configured_replay(Some(&replay), &[renamed.clone(), call("b")], true, true).expect("projects");
+    assert_eq!(kept, Some(replay.clone()));
+
+    let fewer = project_configured_replay(Some(&replay), &[renamed], true, true)
+        .expect("projects")
+        .expect("something is kept");
+    assert_eq!(
+        serde_json::from_str::<Value>(&fewer.parts_json).expect("json")["_tool_call_ids"],
+        json!(["a"])
+    );
 }

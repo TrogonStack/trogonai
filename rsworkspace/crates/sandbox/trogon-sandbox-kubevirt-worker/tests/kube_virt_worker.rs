@@ -357,7 +357,7 @@ async fn a_dispatched_lease_is_granted_once_and_reports_its_lifecycle() -> TestR
         .client
         .subscribe(lifecycle_subject(&LeaseId::new("lease-1")))
         .await?;
-    running.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&running.client).await?;
 
     let reply = running.dispatch("lease-1").await?;
     assert_eq!(reply["sandbox_id"], "vm-1");
@@ -378,7 +378,7 @@ async fn a_failed_launch_is_reported_to_the_broker_and_the_lifecycle() -> TestRe
         .client
         .subscribe(lifecycle_subject(&LeaseId::new("lease-1")))
         .await?;
-    running.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&running.client).await?;
     running.provider.fail_launch.store(true, Ordering::SeqCst);
 
     let reply = running.dispatch("lease-1").await?;
@@ -523,7 +523,7 @@ async fn the_worker_announces_itself_while_it_serves() -> TestResult {
     let mut heartbeats = watcher
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::KubeVirt))
         .await?;
-    watcher.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&watcher).await?;
     let cluster = FakeCluster::new();
     let pool = pool_over(&cluster, WarmPoolConfig::default())?;
     let provider = FakeProvider::new(pool);

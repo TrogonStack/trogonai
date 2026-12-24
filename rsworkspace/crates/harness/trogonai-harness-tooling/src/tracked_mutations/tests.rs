@@ -34,6 +34,7 @@ impl Mutator {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::default(),
                 risk: ToolRisk::Irreversible,
+                permission_category: None,
             },
             performs,
             refuses,
@@ -116,6 +117,7 @@ fn dispatcher(refuses: bool) -> Dispatcher {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::default(),
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             performs: TrackedTool::Delete,
             refuses: true,
@@ -155,6 +157,10 @@ impl Session {
 
     fn recorded(&self) -> &[RecordedChange] {
         self.tracker.changes()
+    }
+
+    fn entry(&self, path: &str) -> MovedEntry {
+        block_on(MovedEntry::capture(&self.files, &at(path)))
     }
 
     fn holds(&self, path: &str) -> bool {
@@ -201,6 +207,7 @@ fn a_rename_records_both_names_and_what_the_new_one_held() {
         &FileChange::Renamed {
             from: at("old.txt"),
             to: at("taken.txt"),
+            moved: session.entry("taken.txt"),
             overwritten: Preimage::Contents(b"taken\n".to_vec()),
         }
     );
@@ -219,9 +226,24 @@ fn a_rename_onto_a_free_name_records_that_nothing_was_there() {
         &FileChange::Renamed {
             from: at("old.txt"),
             to: at("free.txt"),
+            moved: session.entry("free.txt"),
             overwritten: Preimage::Absent,
         }
     );
+}
+
+#[test]
+fn a_recorded_rename_is_taken_back() {
+    let mut session = Session::new(false);
+    session.run(
+        "rename_file",
+        serde_json::json!({"old_path": "old.txt", "new_path": "taken.txt"}),
+    );
+
+    block_on(session.tracker.undo_last(&session.files)).expect("a restore");
+
+    assert_eq!(session.files.snapshot("/w/old.txt").as_deref(), Some("old\n"));
+    assert_eq!(session.files.snapshot("/w/taken.txt").as_deref(), Some("taken\n"));
 }
 
 #[test]

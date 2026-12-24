@@ -158,7 +158,7 @@ fn request_for(inspection: ImageInspection) -> ProviderRequest {
     ];
     let prompt_index = messages.len() - 1;
     ProviderRequest {
-        model: ModelId::new(IMAGE_MODEL).expect("the image model is a well-formed model id"),
+        model: const { ModelId::from_static(IMAGE_MODEL) },
         messages,
         tools: Vec::new(),
         selected_dynamic: Vec::new(),

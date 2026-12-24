@@ -4,6 +4,7 @@
 //! budgets hold on any machine: files opened and bytes read through a counting
 //! directory over an in-memory corpus. The timing run over a real disk is the
 //! ignored test at the bottom, for a person to run by hand.
+#![allow(clippy::expect_used)]
 
 #[path = "support/discovery_corpus.rs"]
 mod corpus;

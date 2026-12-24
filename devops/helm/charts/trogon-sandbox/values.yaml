@@ -166,6 +166,9 @@ trogon-sandbox-hyperlight-worker:
       cpu: "2"
       memory: 1Gi
 
+trogon-sandbox-docker-sandboxes-worker:
+  enabled: false
+
 trogon-sandbox-docker-worker:
   enabled: false
   replicaCount: 1
@@ -213,6 +216,17 @@ trogon-sandbox-kubevirt-worker:
       memory: 512Mi
 
 trogon-sandbox-daytona-worker:
+  enabled: false
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+trogon-sandbox-instabox-worker:
   enabled: false
   replicaCount: 1
   resources:

@@ -63,6 +63,31 @@ impl BrokerCore {
             .and_then(|attempt| attempt.cleanup_reason);
         let reason = persisted_reason.unwrap_or(reason);
         if !already_released
+            && record.status != LeaseStatus::Cancelling
+            && persisted_reason.is_none()
+            && matches!(reason, LeaseReleasedReason::Expired | LeaseReleasedReason::IdleTimeout)
+        {
+            let Some(indexed) = self.active_leases.get(&record.lease_id).await? else {
+                return Ok(());
+            };
+            if !super::terminal::same_assignment(&record, &indexed) || indexed.status != record.status {
+                return Ok(());
+            }
+            let mut observed = record.clone();
+            observed.last_activity_at = observed.last_activity_at.max(indexed.last_activity_at);
+            let now = SystemTime::now();
+            let due = match reason {
+                LeaseReleasedReason::Expired => observed.deadline <= now,
+                LeaseReleasedReason::IdleTimeout => {
+                    crate::idle::next_idle_action(&observed, now, false) == Some(crate::idle::IdleAction::Release)
+                }
+                _ => true,
+            };
+            if !due {
+                return Ok(());
+            }
+        }
+        if !already_released
             && (record.status != LeaseStatus::Cancelling
                 || persisted_reason.is_none()
                 || record
@@ -90,16 +115,39 @@ impl BrokerCore {
             intent,
         };
         let payload = Bytes::from(serde_json::to_vec(&request)?);
+        let timeout = match record.provider {
+            ProviderKind::Celesto => trogon_sandbox_protocol::CELESTO_CLEANUP_REPLY_TIMEOUT,
+            ProviderKind::Virtax => trogon_sandbox_protocol::VIRTAX_CLEANUP_REPLY_TIMEOUT,
+            _ => trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
+        };
         let reply = self
             .bus
             .request_with_timeout(
                 &subjects::worker_cleanup(record.provider, &identity.target.worker_id),
                 payload,
-                trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
+                timeout,
             )
             .await
             .map_err(DispatchTransactionError::bus)?;
+        // A refusal replaces the cleanup response, so decode it first; otherwise it surfaces as a missing `outcome`.
+        if let Some(refusal) = trogon_sandbox_protocol::DispatchAuthRefusal::from_reply(&reply) {
+            return Err(DispatchTransactionError::CleanupRefused {
+                code: refusal.code().to_owned(),
+                message: refusal.message().to_owned(),
+            });
+        }
         let receipt: ProviderCleanupResponse = serde_json::from_slice(&reply)?;
+        // A failure the worker reports for this attempt carries its reason; any other mismatch stays unconfirmed.
+        if let ProviderCleanupResponse::Failed {
+            identity: ref failed,
+            ref message,
+        } = receipt
+            && failed == &identity
+        {
+            return Err(DispatchTransactionError::CleanupFailed {
+                message: message.clone(),
+            });
+        }
         let confirmed = matches!(
             receipt,
             ProviderCleanupResponse::Cleaned { identity: ref confirmed, intent: confirmed_intent }

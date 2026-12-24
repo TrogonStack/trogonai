@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! What a keystroke means, before anything is drawn.
 
 #![forbid(unsafe_code)]

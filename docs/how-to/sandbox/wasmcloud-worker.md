@@ -15,7 +15,7 @@ This guide runs leases on Cosmonic Desktop. The second section runs them on `was
 mise run sandbox:wasmcloud-runner
 ```
 
-The task writes `trogon-sandbox-wasmcloud-runner.wasm` and `trogon-sandbox-wasmcloud-stdio.wasm` to `rsworkspace/target/components/sandbox-wasmcloud`, the directory the worker reads by default.
+The task writes `trogon-sandbox-wasmcloud-runner.wasm`, `trogon-sandbox-wasmcloud-stdio.wasm` and the `trogon-sandbox-wasmcloud-guest-*.wasm` test guests to `rsworkspace/target/components/sandbox-wasmcloud`, the directory the worker reads by default. The worker's tests load these components, so run the task before `cargo test -p trogon-sandbox-wasmcloud-worker`.
 
 To see the whole path work without assembling these pieces, run `mise run sandbox:demo-wasmcloud`. It starts NATS and the broker in compose, runs the worker against Desktop, submits one lease and removes what it created.
 

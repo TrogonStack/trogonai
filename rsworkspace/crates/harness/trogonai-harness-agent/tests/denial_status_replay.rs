@@ -1,5 +1,7 @@
 //! Explicit execution denial provenance survives public transcript accounting.
 
+#![allow(clippy::unwrap_used)]
+
 use trogonai_harness_agent::execution_memory::build_execution_memory;
 use trogonai_harness_agent::tool_batch::{StepBatch, TurnSuffix};
 use trogonai_harness_agent::tool_contracts::{ToolExecutionResult, ToolFailureKind};

@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::{CapabilityRequirements, Digest, ProviderCapabilityProfile, ProviderKind};
 
 use super::heartbeat_selection::heartbeat_has_cached_digest;
+use super::image_fit::template_allows;
 use super::{
     ProviderSelection, ProviderSelectionError, WorkerRegistry, WorkerSelectionConstraints, prefers_targeted_dispatch,
     requires_targeted_dispatch,
@@ -62,6 +63,52 @@ pub async fn lacks_snapshot_persistence(
     known
 }
 
+fn matches_configured_machine(
+    provider: ProviderKind,
+    profile: &ProviderCapabilityProfile,
+    constraints: WorkerSelectionConstraints<'_>,
+) -> bool {
+    if !matches!(provider, ProviderKind::Celesto | ProviderKind::Virtax) {
+        return true;
+    }
+    if profile.provider != provider {
+        return false;
+    }
+    let Some((_, spec)) = constraints.guest_spec else {
+        return true;
+    };
+    let memory = spec.memory_mib().get();
+    let Some(memory_range) = profile.resources.memory_mib else {
+        return false;
+    };
+    if provider == ProviderKind::Celesto {
+        return memory_range.min() == memory && memory_range.max() == memory;
+    }
+    if let Some(most) = constraints.virtax_most_cpus {
+        let Some(range) = profile.resources.vcpu_millis else {
+            return false;
+        };
+        let boot = spec.vcpu_millis().unwrap_or(range.max());
+        if !(u64::from(boot)..=u64::from(range.max())).contains(&most.saturating_mul(1000)) {
+            return false;
+        }
+    }
+    memory_range.contains(memory)
+        && constraints
+            .virtax_most_memory_mib
+            .is_none_or(|most| most <= u64::from(memory_range.max()))
+        && spec.vcpu_millis().is_none_or(|cpu| {
+            cpu.is_multiple_of(1000) && profile.resources.vcpu_millis.is_some_and(|range| range.contains(cpu))
+        })
+        && profile.placement.template.as_deref().is_some_and(|template| {
+            matches!(
+                spec.image(),
+                trogon_sandbox_contract::SandboxImage::Registry { reference, pull_secret: None }
+                    if reference.allowlist_string() == template
+            )
+        })
+}
+
 async fn candidate(
     registry: &dyn WorkerRegistry,
     provider: ProviderKind,
@@ -79,6 +126,10 @@ async fn candidate(
         let mut workers = registry.eligible_for(provider, requirements).await;
         workers.retain(|worker| {
             worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+                && matches_configured_machine(provider, &worker.profile, constraints)
+                && constraints
+                    .guest_spec
+                    .is_none_or(|(_, spec)| template_allows(&worker.profile.placement, spec.image()))
                 && constraints.guest.is_none_or(|target| {
                     constraints.guest_spec.is_none_or(|(tenant, spec)| {
                         match worker.profile.placement.guest_boot.as_ref() {
@@ -230,7 +281,9 @@ pub async fn select_provider_with_constraints(
     }
 
     if let Some(req) = requirements {
-        Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(req.clone()))
+        Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(Box::new(
+            req.clone(),
+        )))
     } else {
         Err(ProviderSelectionError::NoProviderAvailable)
     }

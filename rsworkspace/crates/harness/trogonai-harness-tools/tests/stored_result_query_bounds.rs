@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Stored-result queries remain bounded and retain their continuation information.
 
 use std::path::PathBuf;

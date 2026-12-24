@@ -7,9 +7,6 @@ use trogonai_harness_types::Message;
 
 use crate::access::AccessScope;
 
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
-
 /// The directories this run may reach outside the workspace.
 ///
 /// The note says these directories contribute no project instructions, which is
@@ -29,7 +26,7 @@ pub fn append_workspace_access_context(scope: Option<&AccessScope>, messages: &m
     );
     for root in additional {
         let path = root.as_path().to_string_lossy();
-        writeln!(note, "- {}", ModelScalar::encode(&path)).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(note, "- {}", ModelScalar::encode(&path));
     }
     messages.push(Message::system(note));
 }

@@ -5,6 +5,8 @@
 //! each other, optional capabilities that stay denied until something grants them, and a
 //! component lifecycle that ends without leaving a store handle behind.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::sync::Arc;
@@ -235,9 +237,7 @@ async fn each_of_the_five_slots_is_the_only_one_its_choice_changes() {
 )]
 #[tokio::test]
 async fn a_core_component_that_shut_down_leaves_no_handle_on_the_store_it_was_given() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-core.wasm");
 
     let sessions = Arc::new(InMemorySessionBackend::new());
     let stores = HostStores::in_memory().with_sessions(Arc::clone(&sessions) as Arc<dyn SessionBackend>);

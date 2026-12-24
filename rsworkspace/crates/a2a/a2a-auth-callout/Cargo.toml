@@ -56,7 +56,6 @@ trogon-nats = { workspace = true, features = ["test-support"] }
 rand_core = { workspace = true }
 rcgen = { workspace = true }
 rsa = { workspace = true }
-testcontainers = "=0.27.3"
 wiremock = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

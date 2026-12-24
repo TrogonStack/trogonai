@@ -1,5 +1,6 @@
 //! What a stored turn says about itself once it is over.
 
+pub use crate::constants::AWAITING_APPROVAL_TOOL_OUTPUT;
 pub use crate::constants::INTERRUPTED_BEFORE_COMPLETION_OUTPUT;
 pub use crate::constants::INTERRUPTED_TOOL_OUTPUT;
 pub use crate::constants::INTERRUPTED_TURN_CONTEXT;
@@ -10,6 +11,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use trogonai_harness_types::ExecutionMemory;
+use trogonai_harness_types::ToolCallId;
 use trogonai_harness_types::history::{HistoryTurn, InterruptedHistoryTurn, InterruptedTerminalReason};
 use trogonai_harness_types::id::WorkId;
 use trogonai_harness_types::notice::{NoticeTone, SemanticNotice};
@@ -62,6 +64,27 @@ pub fn answer_interrupted_calls(execution: &mut ExecutionMemory) -> bool {
         step.tool_results.extend(unanswered);
     }
     answered
+}
+
+/// Answers `call` in `execution` with `to` where it is answered with `from`.
+///
+/// Returns whether the answer changed; a call answered with anything else,
+/// such as what it returned, is left as it is.
+pub fn reanswer_call(execution: &mut ExecutionMemory, call: &ToolCallId, from: &str, to: &str) -> bool {
+    let Some(result) = execution
+        .tool_steps
+        .iter_mut()
+        .rev()
+        .flat_map(|step| step.tool_results.iter_mut())
+        .find(|result| &result.call == call)
+    else {
+        return false;
+    };
+    if result.output != from {
+        return false;
+    }
+    to.clone_into(&mut result.output);
+    true
 }
 
 /// What the model is shown for the call a stopped turn had in flight, with the

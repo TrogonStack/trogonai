@@ -13,11 +13,15 @@ use crate::{
 
 fn admission_error(error: anyhow::Error) -> anyhow::Error {
     if error.chain().any(|cause| {
-        matches!(cause.downcast_ref::<ResolveError>(), Some(ResolveError::Displaced))
-            || matches!(
-                cause.downcast_ref::<crate::aggregate::ReadError>(),
-                Some(crate::aggregate::ReadError::Resolve(ResolveError::Displaced))
-            )
+        matches!(
+            cause.downcast_ref::<ResolveError>(),
+            Some(ResolveError::Displaced | ResolveError::Deleted)
+        ) || matches!(
+            cause.downcast_ref::<crate::aggregate::ReadError>(),
+            Some(crate::aggregate::ReadError::Resolve(
+                ResolveError::Displaced | ResolveError::Deleted
+            ))
+        )
     }) {
         AccessError::Denied.into()
     } else {
@@ -29,27 +33,10 @@ pub struct ConnectorAdmission {
     board: String,
     owner: Principal,
     key: ConnectorKey,
-    source: ExternalChannel,
-    external_thread: String,
     channel: ChannelPath,
 }
 
 impl ConnectorAdmission {
-    pub(crate) fn board(&self) -> &str {
-        &self.board
-    }
-    pub(crate) fn owner(&self) -> &Principal {
-        &self.owner
-    }
-    pub(crate) fn key(&self) -> &ConnectorKey {
-        &self.key
-    }
-    pub(crate) fn source(&self) -> &ExternalChannel {
-        &self.source
-    }
-    pub(crate) fn external_thread(&self) -> &str {
-        &self.external_thread
-    }
     pub fn channel(&self) -> &ChannelPath {
         &self.channel
     }
@@ -133,11 +120,15 @@ impl Store {
             ThreadAction::ImportConnectorRoot { channel, metadata, .. } => (channel.clone(), Some(metadata)),
             ThreadAction::ImportConnectorReply { metadata, .. } => {
                 let state = self.read_thread(board, caller, &command.thread_id).await?;
-                (state.channel.ok_or(AccessError::Denied)?, Some(metadata))
+                (
+                    state.channel.as_deref().ok_or(AccessError::Denied)?.to_owned(),
+                    Some(metadata),
+                )
             }
             ThreadAction::ImportConnectorChange { channel, from, .. } => {
                 ensure!(
-                    from.as_ref().is_none_or(|key| key == &intake.admission.key),
+                    from.as_ref()
+                        .is_none_or(|key| key.value == intake.admission.key.as_str()),
                     AccessError::Denied
                 );
                 let state = self.read_thread(board, caller, &command.thread_id).await?;
@@ -149,11 +140,17 @@ impl Store {
         ensure!(channel == intake.admission.channel.as_str(), AccessError::Denied);
         if let Some(metadata) = metadata {
             ensure!(
-                metadata.key == intake.admission.key
-                    && metadata.from.as_ref().is_none_or(|key| key == &intake.admission.key),
+                metadata
+                    .key
+                    .as_option()
+                    .is_some_and(|key| key.value == intake.admission.key.as_str())
+                    && metadata
+                        .from
+                        .as_option()
+                        .is_none_or(|key| key.value == intake.admission.key.as_str()),
                 AccessError::Denied
             );
-            verify_intake_origin(intake, metadata.origin.as_ref())?;
+            verify_intake_origin(intake, metadata.origin.as_option())?;
         }
         Ok(())
     }
@@ -207,14 +204,14 @@ impl Store {
             AccessError::Denied
         );
         let connector_key = ConnectorKey::try_from(key.to_owned())?;
-        let source = ExternalChannel::new(&connector_key, external_channel.to_owned())?;
+        ExternalChannel::new(&connector_key, external_channel.to_owned())?;
         ExternalChannel::new(&connector_key, external_thread.to_owned())?;
         let claimed = self
             .connector_claimed_thread(board, caller, key, external_thread)
             .await?;
         let thread = match &claimed {
             Some(thread) => thread.clone(),
-            None => crate::slack_import::root_id(caller, external_thread)?,
+            None => crate::connector_identity::root_id(caller, external_thread)?,
         };
         let aggregate = self.aggregate(board, Family::Thread)?;
         let physical = aggregate
@@ -227,8 +224,6 @@ impl Store {
             board: board.into(),
             owner: caller.access.principal.clone(),
             key: connector_key.clone(),
-            source: source.clone(),
-            external_thread: external_thread.into(),
             channel,
         };
         if physical.current_position.is_none() {
@@ -252,15 +247,15 @@ impl Store {
             .ok_or(AccessError::Denied)?;
         let channel: ChannelPath = state.channel.as_deref().ok_or(AccessError::Denied)?.parse()?;
         let own_import = caller.authored_message(&root.author)
-            && root.sync_import.as_ref().is_some_and(|metadata| {
-                metadata.key.as_str() == key
-                    && metadata.origin.as_ref().is_some_and(|origin| {
+            && root.sync_import.as_option().is_some_and(|metadata| {
+                metadata.key.as_option().is_some_and(|stored| stored.value == key)
+                    && metadata.origin.as_option().is_some_and(|origin| {
                         (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
                             && origin.channel().is_none_or(|channel| channel == external_channel)
                     })
             });
         let own_slack = caller.authored_message(&root.author)
-            && root.slack_origin.as_ref().is_some_and(|metadata| {
+            && root.slack_origin.as_option().is_some_and(|metadata| {
                 metadata.key == key
                     && metadata.origin.channel == external_channel
                     && metadata.origin.thread == external_thread
@@ -268,9 +263,9 @@ impl Store {
         if caller.authored_message(&root.author)
             && let Some(origin) = root
                 .sync_import
-                .as_ref()
-                .filter(|metadata| metadata.key.as_str() == key)
-                .and_then(|metadata| metadata.origin.as_ref())
+                .as_option()
+                .filter(|metadata| metadata.key.as_option().is_some_and(|stored| stored.value == key))
+                .and_then(|metadata| metadata.origin.as_option())
             && (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
         {
             ensure!(

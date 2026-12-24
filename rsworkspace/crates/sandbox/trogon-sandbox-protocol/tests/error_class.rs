@@ -63,6 +63,7 @@ fn lease_error_samples() -> Vec<(Value, bool)> {
         (json!({"kind": "snapshots_disabled", "lease_id": "l"}), false),
         (json!({"kind": "lease_not_found", "lease_id": "l"}), false),
         (json!({"kind": "lease_not_running", "lease_id": "l"}), false),
+        (json!({"kind": "idempotency_key_lease_ended", "lease_id": "l"}), false),
         (json!({"kind": "invalid_tags", "reason": "r"}), false),
         (json!({"kind": "would_exceed_max_lifetime", "max": 1}), false),
         (
@@ -133,7 +134,7 @@ fn every_lease_error_variant_is_classified_with_a_matching_kind() -> TestResult 
         assert!(!class.hint.is_empty(), "{tag}");
         assert!(seen.insert(tag.clone()), "duplicate sample {tag}");
     }
-    assert_eq!(seen.len(), 48);
+    assert_eq!(seen.len(), 49);
     Ok(())
 }
 
@@ -284,6 +285,7 @@ fn provider_and_lease_accessors_cover_exactly_the_variants_that_name_them() -> T
         "source_lease_not_running",
         "lease_not_found",
         "lease_not_running",
+        "idempotency_key_lease_ended",
         "suspend_unsupported",
         "lease_waking",
         "lease_launching",

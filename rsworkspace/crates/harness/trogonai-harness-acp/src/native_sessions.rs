@@ -10,7 +10,11 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::execution_replay::{ReplayFrame, plan_execution_replay_with};
+use crate::session_journal::SessionJournal;
+use trogonai_harness_agent::portable_journal::{JournalError, JournalState};
 use trogonai_harness_host::http::HttpTransport;
+use trogonai_harness_host::journal::{JournalId, JournalStore};
+use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{ProcessAttach, trace_log};
 use trogonai_harness_mcp::legacy_url_registry::Waiters;
 use trogonai_harness_mcp::runtime::Access;
@@ -25,7 +29,7 @@ use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::WorkspaceRoot as SessionWorkspaceRoot;
 use trogonai_harness_session::authority::AuthorityError;
 use trogonai_harness_session::child_store::ChildStoreError;
-use trogonai_harness_session::discovery::CandidateError;
+use trogonai_harness_session::discovery::{CandidateError, classify_read_only_candidate};
 use trogonai_harness_session::durable_state::{
     DurableSessionPreferences, DurableSessionState, RecoveryCheckpoint, RecoveryToolState,
 };
@@ -34,7 +38,7 @@ use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::layout::{generate_session_id, session_dir};
 use trogonai_harness_session::legacy_background_migration;
 use trogonai_harness_session::listing;
-use trogonai_harness_session::log::{FailedTailDisposition, SessionLockError, SessionOpenError};
+use trogonai_harness_session::log::{SessionLockError, SessionOpenError};
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::resume::{LegacyImageRepair, WritableResumeError};
@@ -46,7 +50,6 @@ use trogonai_harness_session::store_types::{ResumeOptions, ResumeTarget};
 use trogonai_harness_session::subagent_control::SubagentControlError;
 use trogonai_harness_session::turn::interrupted_turn_notice;
 use trogonai_harness_session::writable::SessionResumeError;
-use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::writable::migrate::MigrationError;
 use trogonai_harness_subagent::control_store::LoadError;
 use trogonai_harness_subagent::resume_admission::{ExternalPromptError, resume_for_external_prompt};
@@ -71,8 +74,7 @@ use crate::mcp_session_seams::McpSessionSeams;
 use crate::prompt::client_system_prompt::ClientSystemPrompt;
 use crate::prompt_seam::PromptHandles;
 use crate::server::{
-    Connection, FlushError, ServerHost, ServerState, SessionModeSelection, SharedWriter,
-    refresh_model_catalog_for_options,
+    Connection, ServerHost, ServerState, SessionModeSelection, SharedWriter, refresh_model_catalog_for_options,
 };
 use crate::session_backend::{ModelCommitError, SessionBackend, SessionBackendError};
 use crate::session_mcp::{CONNECTION_OPEN, LiveMcp};
@@ -88,6 +90,7 @@ use crate::workspace_binding::{self, Binding};
 use trogonai_harness_gateway::capabilities::CapabilityResolver as _;
 
 mod constants;
+mod journal;
 use constants::{HELD_COMMIT_WAIT, TRACE_SCOPE};
 
 /// What every MCP server a session names is connected with.
@@ -107,11 +110,13 @@ pub struct McpSeams {
 
 /// The [`SessionBackend`] of a native host: sessions live in the profile's
 /// session store and are written through
-/// [`WritableSession`](trogonai_harness_session::writable::WritableSession).
+/// [`NativeWritableSession`](trogonai_harness_session::NativeWritableSession).
 pub struct NativeSessionBackend {
     settings: Arc<dyn MigrationSettings>,
     images: Box<dyn LegacyImageRepair>,
     mcp: McpSeams,
+    /// Where each new session also keeps its journal, besides its local files.
+    journal: Option<Arc<dyn JournalStore>>,
 }
 
 impl NativeSessionBackend {
@@ -119,7 +124,24 @@ impl NativeSessionBackend {
     /// images through `images` and connects MCP servers with `mcp`.
     #[must_use]
     pub fn new(settings: Arc<dyn MigrationSettings>, images: Box<dyn LegacyImageRepair>, mcp: McpSeams) -> Self {
-        Self { settings, images, mcp }
+        Self {
+            settings,
+            images,
+            mcp,
+            journal: None,
+        }
+    }
+
+    /// The same backend, keeping each new session's journal in `store` too,
+    /// under the session's id.
+    ///
+    /// The journal records each turn as it runs, so another process can
+    /// follow the session from the store. A session that cannot open its
+    /// journal is not started.
+    #[must_use]
+    pub fn with_journal(mut self, store: Arc<dyn JournalStore>) -> Self {
+        self.journal = Some(store);
+        self
     }
 }
 
@@ -176,6 +198,21 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
         handle_close_session(state, msg).await
     }
 
+    async fn has_saved_session(&self, state: &ServerState<Transport>, id: &SessionId) -> bool {
+        let Some(root) = state.connection.borrow().workspace_root.clone() else {
+            return false;
+        };
+        let Ok(store) = self.open_store(&state.host, &root, OpenMode::ReadOnly).await else {
+            return false;
+        };
+        let Ok(dir) = store.open_session_dir(id).await else {
+            return false;
+        };
+        classify_read_only_candidate(&PrivateStore::new(dir), id)
+            .await
+            .is_ok_and(|candidate| candidate.summary.workspace_root.as_ref() == Some(store.workspace_root()))
+    }
+
     async fn list_sessions(
         &self,
         state: &mut ServerState<Transport>,
@@ -212,8 +249,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     fast_mode: Some(speed.fast_mode()),
                 }),
                 now,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -242,8 +277,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     fast_mode: None,
                 }),
                 now,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -269,8 +302,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     service_tier: Some(speed.service_tier().persisted),
                 }),
                 now(host).ok_or(ModelCommitError::PersistenceUnavailable)?,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -299,8 +330,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     fast_mode: Some(speed.fast_mode()),
                 }),
                 now,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -370,6 +399,9 @@ struct SessionActivation {
     /// The workspace the client's `cwd` staged, installed only once the
     /// previous session has been released.
     workspace: Option<Binding>,
+    /// The journal this activation's session keeps, already opened, with what
+    /// it held when opened, or `None` when no journal is configured.
+    journal: Option<OpenedJournal>,
 }
 
 impl NotificationSink for SharedWriter {
@@ -442,7 +474,7 @@ impl NativeSessionBackend {
         else {
             return internal(state, msg, "Failed to create session");
         };
-        let mut writable = NativeWritableSession::from_event_log(writable);
+        let mut writable = NativeWritableSession::from_conversation(writable);
 
         if let Some(prompt) = &client_system_prompt {
             let persisted = match writable.child_capability() {
@@ -464,6 +496,21 @@ impl NativeSessionBackend {
             )
             .await;
 
+        // Opened before anything is activated, so a journal that cannot open
+        // leaves the previous session active and nothing of this one behind.
+        let journal = match self.open_journal(&host, &session_id).await {
+            Ok(journal) => journal,
+            Err(error) => {
+                trace_log!(
+                    host.tracer,
+                    TRACE_SCOPE,
+                    "session journal unavailable session={} err={error}",
+                    session_id.as_str()
+                );
+                store.discard_pristine_native_session(writable, &host.tracer).await;
+                return internal(state, msg, "Failed to open the session journal");
+            }
+        };
         if let Err(error) = state.cancel_and_reap_active_prompt().await {
             return Err(SessionBackendError::Write(error));
         }
@@ -479,6 +526,7 @@ impl NativeSessionBackend {
             client_system_prompt,
             tool_identity_record: crate::prompt::tool_identity_record::Record::new(),
             workspace,
+            journal,
         };
         if let Err(left) = self.activate_session(state, store, &facts, activation).await {
             left.store
@@ -503,9 +551,7 @@ impl NativeSessionBackend {
             Ok(mode) => mode,
             Err(error) => return invalid_params(state, msg, error.to_string()),
         };
-        if let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
-        }
+        state.release_active_session().await;
         let Some(facts) = connection_facts(state) else {
             return not_initialized(state, msg);
         };
@@ -610,9 +656,7 @@ impl NativeSessionBackend {
             if let Err(error) = state.cancel_and_reap_active_prompt().await {
                 return Err(SessionBackendError::Write(error));
             }
-            if let Err(error) = state.release_active_session().await {
-                return internal(state, msg, flush_error_name(&error));
-            }
+            state.release_active_session().await;
         }
         let same_session = state
             .active_session
@@ -632,6 +676,18 @@ impl NativeSessionBackend {
         let Ok(session_id) = SessionId::new(requested_id.clone()) else {
             return LoadFailure::InvalidSessionId.write(state, msg);
         };
+        let journal = match self.open_session_journal(&host, &session_id).await {
+            Ok(journal) => journal,
+            Err(error) => {
+                trace_log!(
+                    host.tracer,
+                    TRACE_SCOPE,
+                    "session journal unavailable session={} err={error}",
+                    session_id.as_str()
+                );
+                return internal(state, msg, "Failed to open the session journal");
+            }
+        };
         let resume = ResumeOptions {
             allow_large_legacy: false,
             seed_preferences: Some(DurableSessionPreferences {
@@ -645,19 +701,39 @@ impl NativeSessionBackend {
             keep_recorded_workspace: false,
         };
         let wait = held_commit_wait(&host);
-        let mut writable = match resume_for_external_prompt(
+        let resumed = resume_for_external_prompt(
             &store,
-            &ResumeTarget::Id(session_id),
+            &ResumeTarget::Id(session_id.clone()),
             &resume,
             self.images.as_ref(),
             &wait,
             &host.session_host(),
         )
-        .await
-        {
-            Ok(writable) => NativeWritableSession::from_conversation(writable),
-            Err(error) => return handle_load_failure(state, msg, &error),
+        .await;
+        let (mut writable, journal) = match (resumed, journal) {
+            (Ok(writable), journal) => {
+                let mut writable = NativeWritableSession::from_conversation(writable);
+                match reconcile_journal(&host, &mut writable, journal).await {
+                    Ok(journal) => (writable, journal),
+                    Err(error) => return journal_restore_failed(state, msg, &session_id, &error),
+                }
+            }
+            // Not kept here, but its journal holds it: another host ran it.
+            (Err(error), Some(journal)) if stored_nothing(&error) && !journal::holds_no_session(&journal.held) => {
+                match session_from_journal(&host, &store, &facts, &session_id, &journal.held).await {
+                    Ok(writable) => (writable, Some(journal)),
+                    Err(error) => return journal_restore_failed(state, msg, &session_id, &error),
+                }
+            }
+            (Err(error), _) => return handle_load_failure(state, msg, &error),
         };
+        // The journal is the authority on the open turn: a local checkpoint
+        // is shown only for a session it does not keep.
+        let checkpoint = journal
+            .as_ref()
+            .and_then(|opened| opened.held.open_turn())
+            .map(|open| open.resume_checkpoint())
+            .or_else(|| writable.state().recovery_checkpoint.clone());
 
         let session_id = writable.state().id.clone();
         let effective_model = if facts.process_model_override {
@@ -683,8 +759,6 @@ impl NativeSessionBackend {
                 &session_dir(store.root().display_root(), &session_id).to_string_lossy(),
             )
             .await;
-
-        let checkpoint = writable.state().recovery_checkpoint.clone();
 
         // Read before the active session is released, so an unreadable
         // prompt fails this restore without replacing a different active
@@ -720,6 +794,7 @@ impl NativeSessionBackend {
             client_system_prompt,
             tool_identity_record,
             workspace,
+            journal,
         };
         if self.activate_session(state, store, &facts, activation).await.is_err() {
             return internal(state, msg, "Failed to save active session");
@@ -793,12 +868,21 @@ impl NativeSessionBackend {
         if kind.replays_history() {
             sources = send_active_history_updates(state, &session_id)?;
         }
-        let checkpoint = active
-            .log
-            .lock()
+        // A journaled session keeps its open turn only in the journal.
+        let open_turn = active
+            .journal
+            .state()
             .await
-            .as_ref()
-            .and_then(|writable| writable.state().recovery_checkpoint.clone());
+            .and_then(|held| held.open_turn().map(|open| open.resume_checkpoint()));
+        let checkpoint = match open_turn {
+            Some(open) => Some(open),
+            None => active
+                .log
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|writable| writable.state().recovery_checkpoint.clone()),
+        };
         send_pending_recovery_update(state, &session_id, checkpoint.as_ref(), &mut sources)?;
         send_active_session_info_update(state).await?;
         finish_version_two_restore(state, &session_id, kind)?;
@@ -806,7 +890,8 @@ impl NativeSessionBackend {
         write_load_session_response(state, msg, &model, true, self).await
     }
 
-    /// `handleListSessions`: the sessions of this workspace, newest first.
+    /// `handleListSessions`: the sessions of this workspace there is something
+    /// to resume in, newest first, the same ones the resume picker offers.
     async fn handle_list_sessions<Transport>(
         &self,
         state: &mut ServerState<Transport>,
@@ -822,6 +907,7 @@ impl NativeSessionBackend {
         let summaries = listing::list_for_workspace(&store, &state.host.session_host()).await;
         let sessions: Vec<SessionSummary> = summaries
             .iter()
+            .filter(|summary| summary.has_resumable_content())
             .map(|summary| SessionSummary {
                 session_id: summary.id.as_str().to_owned(),
                 cwd: workspace_root.as_path().to_string_lossy().into_owned(),
@@ -907,6 +993,46 @@ impl NativeSessionBackend {
         Ok(SessionStore::new(root, workspace_root, Arc::clone(&self.settings)))
     }
 
+    /// Opens the configured journal for the new session `session_id`, or
+    /// `None` when no journal is configured.
+    ///
+    /// A new session's journal has nothing in it yet; one that does belongs
+    /// to something else and is refused.
+    async fn open_journal(
+        &self,
+        host: &ServerHost,
+        session_id: &SessionId,
+    ) -> Result<Option<OpenedJournal>, JournalError> {
+        let Some(opened) = self.open_session_journal(host, session_id).await? else {
+            return Ok(None);
+        };
+        if opened.held != JournalState::default() {
+            return Err(JournalError::Invalid);
+        }
+        Ok(Some(opened))
+    }
+
+    /// Opens the configured journal for `session_id` with what it holds, or
+    /// `None` when no journal is configured.
+    async fn open_session_journal(
+        &self,
+        host: &ServerHost,
+        session_id: &SessionId,
+    ) -> Result<Option<OpenedJournal>, JournalError> {
+        let Some(store) = &self.journal else {
+            return Ok(None);
+        };
+        let id = JournalId::new(session_id.as_str()).map_err(|_| JournalError::Invalid)?;
+        let journal = SessionJournal::default();
+        let held = journal.open(Arc::clone(store), id).await?;
+        journal.scope_inputs(
+            generate_session_id(host.clock.as_ref(), host.entropy.as_ref())
+                .as_str()
+                .to_owned(),
+        );
+        Ok(Some(OpenedJournal { journal, held }))
+    }
+
     /// `activateSession`: lets the previous session go and installs this one.
     ///
     /// # Errors
@@ -920,18 +1046,7 @@ impl NativeSessionBackend {
         facts: &ConnectionFacts,
         activation: SessionActivation,
     ) -> Result<(), Box<Unactivated>> {
-        if let Err(error) = state.release_active_session().await {
-            trace_log!(
-                state.host.tracer,
-                TRACE_SCOPE,
-                "session activation blocked by previous session err={}",
-                flush_error_name(&error)
-            );
-            return Err(Box::new(Unactivated {
-                store,
-                writable: activation.writable,
-            }));
-        }
+        state.release_active_session().await;
         if let Some(workspace) = activation.workspace {
             workspace.commit(&mut state.connection.borrow_mut(), &state.host.tracer);
         }
@@ -966,6 +1081,14 @@ impl NativeSessionBackend {
             .map(crate::prompt_hooks::PromptHooks::new);
         *active.client_system_prompt.borrow_mut() = activation.client_system_prompt;
         *active.tool_identity_record.borrow_mut() = activation.tool_identity_record;
+        if let Some(opened) = activation.journal {
+            // A journaled session keeps its open turn only in the journal.
+            if let Some(open) = opened.held.open_turn() {
+                active.remember_open_turn(open.resume_checkpoint());
+            }
+            active.journal = opened.journal;
+            active.restore_journal_progress(&opened.held);
+        }
         active.mcp.install(activation.mcp).await;
         state.active_session = Some(active.clone());
         self.enable_subagent_host(state).await;
@@ -1016,16 +1139,7 @@ pub(crate) async fn handle_close_session<Transport>(
     if let Err(error) = state.cancel_and_reap_active_prompt().await {
         return Err(SessionBackendError::Write(error));
     }
-    if let Err(error) = state.close_active_session().await {
-        trace_log!(
-            state.host.tracer,
-            "session",
-            "failed to flush ACP session state during close session_id={} err={}",
-            requested_id,
-            flush_error_name(&error)
-        );
-        return internal(state, msg, "Failed to close session cleanly");
-    }
+    state.close_active_session().await;
     write_response(state, msg, &Value::Object(serde_json::Map::new()))
 }
 
@@ -1071,12 +1185,24 @@ async fn migrate_legacy_background<Transport>(state: &mut ServerState<Transport>
     }
 }
 
+/// Whether `error` says nothing is stored under the session's name.
+///
+/// Narrower than [`LoadFailure::NotFound`], which also answers errors it does
+/// not recognize: only a session this host never kept may be rebuilt from its
+/// journal, or a second local record would start beside the first.
+fn stored_nothing(error: &ExternalPromptError) -> bool {
+    matches!(
+        error,
+        ExternalPromptError::Resume(
+            WritableResumeError::Open(SessionOpenError::NotFound)
+                | WritableResumeError::Resume(SessionResumeError::Open(SessionOpenError::NotFound)),
+        )
+    )
+}
+
 /// What `handleLoadFailure` tells the client, by the error it was handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoadFailure {
-    /// The workspace rebind may or may not have been written: the
-    /// connection ends so nothing builds on the doubt.
-    RebindIndeterminate,
     RebindFailed,
     Busy,
     InvalidSessionId,
@@ -1089,21 +1215,15 @@ impl LoadFailure {
     fn of(error: &ExternalPromptError) -> Self {
         match error {
             ExternalPromptError::OneOffSessionNotResumable => Self::OneOffNotResumable,
-            ExternalPromptError::Resume(WritableResumeError::Commit(CommitError::Indeterminate)) => {
-                Self::RebindIndeterminate
-            }
             ExternalPromptError::Resume(WritableResumeError::RebindFailed) => Self::RebindFailed,
             ExternalPromptError::Resume(
                 WritableResumeError::Resume(SessionResumeError::Lock(SessionLockError::Busy))
                 | WritableResumeError::Barrier(SessionLockError::Busy)
-                | WritableResumeError::Migration(MigrationError::Lock(SessionLockError::Busy))
-                | WritableResumeError::Commit(CommitError::Lock(SessionLockError::Busy)),
+                | WritableResumeError::Migration(MigrationError::Lock(SessionLockError::Busy)),
             ) => Self::Busy,
             ExternalPromptError::Resume(
                 WritableResumeError::Format(_)
-                | WritableResumeError::Migration(
-                    MigrationError::TooLarge | MigrationError::Invalid(_) | MigrationError::CleanupPending,
-                )
+                | WritableResumeError::Migration(MigrationError::TooLarge | MigrationError::Invalid(_))
                 | WritableResumeError::AuthorityBoundaryUnavailable
                 | WritableResumeError::IntentCleanupPending
                 | WritableResumeError::Authority(
@@ -1127,11 +1247,6 @@ impl LoadFailure {
 
     fn write<Transport>(self, state: &mut ServerState<Transport>, msg: &Message) -> Result<(), SessionBackendError> {
         match self {
-            Self::RebindIndeterminate => {
-                internal(state, msg, "Failed to commit session workspace rebind")?;
-                state.terminate_connection = true;
-                Ok(())
-            }
             Self::RebindFailed => internal(state, msg, "Failed to persist session workspace rebind"),
             Self::Busy => internal(state, msg, "Session is busy"),
             Self::InvalidSessionId => invalid_params(state, msg, "Invalid session ID"),
@@ -1142,6 +1257,124 @@ impl LoadFailure {
             Self::NotFound => invalid_params(state, msg, "Session not found"),
         }
     }
+}
+
+/// Why a loaded session could not be joined to its journal.
+#[derive(Debug, Error)]
+enum JournalRestoreError {
+    /// The journal and the local record disagree.
+    #[error("the journal disagrees with the saved session: {0}")]
+    Disagrees(JournalError),
+    /// The local record could not be started or brought up to the journal.
+    #[error("the saved session could not be brought up to its journal: {0}")]
+    Local(String),
+}
+
+/// A session's journal, and what it held when opened.
+struct OpenedJournal {
+    journal: SessionJournal,
+    held: JournalState,
+}
+
+/// Joins a loaded session to its journal, writing back the turns the local
+/// record is missing. `None` when no journal is configured or the session
+/// was never journaled.
+///
+/// # Errors
+///
+/// Fails when the two records disagree or the local one cannot be written;
+/// see [`journal`] for the rule.
+async fn reconcile_journal(
+    host: &ServerHost,
+    writable: &mut NativeWritableSession,
+    opened: Option<OpenedJournal>,
+) -> Result<Option<OpenedJournal>, JournalRestoreError> {
+    let Some(opened) = opened else {
+        return Ok(None);
+    };
+    match journal::standing(&opened.held, writable.state()).map_err(JournalRestoreError::Disagrees)? {
+        journal::Standing::NeverJournaled => {
+            trace_log!(
+                host.tracer,
+                TRACE_SCOPE,
+                "session journal empty, session stays unjournaled session={}",
+                writable.state().id.as_str()
+            );
+            Ok(None)
+        }
+        journal::Standing::Current => Ok(Some(opened)),
+        journal::Standing::LocalBehind => {
+            write_back_journal(host, writable, &opened.held).await?;
+            Ok(Some(opened))
+        }
+    }
+}
+
+/// Starts a local record for `session_id` from its journal, for a session
+/// another host ran.
+///
+/// # Errors
+///
+/// Fails when the local record cannot be started or written.
+async fn session_from_journal(
+    host: &ServerHost,
+    store: &SessionStore,
+    facts: &ConnectionFacts,
+    session_id: &SessionId,
+    journaled: &JournalState,
+) -> Result<NativeWritableSession, JournalRestoreError> {
+    let mut fresh = fresh_acp_state(host, store.workspace_root().clone(), facts)
+        .ok_or_else(|| JournalRestoreError::Local("no clock reading".to_owned()))?;
+    fresh.id = session_id.clone();
+    let initial =
+        journal::record_from_journal(fresh, journaled).ok_or(JournalRestoreError::Disagrees(JournalError::Invalid))?;
+    let started = start_writable_session(
+        store,
+        initial,
+        &host.log_options,
+        held_commit_wait(host),
+        &host.session_host(),
+    )
+    .await
+    .map_err(|error| JournalRestoreError::Local(error.to_string()))?;
+    Ok(NativeWritableSession::from_conversation(started))
+}
+
+/// Replaces the local record's history with the journal's.
+async fn write_back_journal(
+    host: &ServerHost,
+    writable: &mut NativeWritableSession,
+    journaled: &JournalState,
+) -> Result<(), JournalRestoreError> {
+    let mut record = journal::record_from_journal(writable.state().clone(), journaled)
+        .ok_or(JournalRestoreError::Disagrees(JournalError::Invalid))?;
+    if let Some(now) = now(host) {
+        record.updated_at = now;
+    }
+    writable
+        .commit_state_replacement(record, &host.session_host())
+        .await
+        .map_err(|error| JournalRestoreError::Local(error.to_string()))?;
+    Ok(())
+}
+
+fn journal_restore_failed<Transport>(
+    state: &mut ServerState<Transport>,
+    msg: &Message,
+    session_id: &SessionId,
+    error: &JournalRestoreError,
+) -> Result<(), SessionBackendError> {
+    trace_log!(
+        state.host.tracer,
+        TRACE_SCOPE,
+        "session operation=load outcome=failed session={} error={error}",
+        session_id.as_str()
+    );
+    let message = match error {
+        JournalRestoreError::Disagrees(_) => "Session journal disagrees with the saved session",
+        JournalRestoreError::Local(_) => "Session could not be restored from its journal",
+    };
+    internal(state, msg, message)
 }
 
 /// `handleLoadFailure`.
@@ -1210,6 +1443,7 @@ pub(crate) fn session_settings(
         account_id: connection.account_id.clone(),
         agent_step_limit: connection.agent_step_limit,
         subagent_step_limit: connection.subagent_step_limit,
+        turn_tokens: connection.turn_tokens,
         max_tool_result_bytes: connection.max_tool_result_bytes,
         fast_mode,
         provider_routing: connection.provider_routing.clone(),
@@ -1279,10 +1513,6 @@ pub(crate) fn now(host: &ServerHost) -> Option<UnixMillis> {
     UnixMillis::from_system_time(host.clock.now())
 }
 
-pub(crate) fn flush_error_name(error: &FlushError) -> String {
-    format!("{error:?}")
-}
-
 /// `sendActiveSessionUsageUpdate` for a turn that only holds [`PromptHandles`].
 pub(crate) fn send_active_session_usage_update_for_handles<Transport>(
     handles: &PromptHandles<Transport>,
@@ -1342,13 +1572,8 @@ pub(crate) async fn reconcile_session_speed<Transport: HttpTransport>(
     )
     .await;
     let speed = previous.supported(&capabilities, settings.provider).admitted(premium);
-    if speed != previous
-        && let Err(error) = backend.commit_speed(&active, &state.host, speed).await
-    {
+    if speed != previous && backend.commit_speed(&active, &state.host, speed).await.is_err() {
         internal(state, msg, "Failed to persist session speed")?;
-        if error.terminates_connection() {
-            state.terminate_connection = true;
-        }
         return Ok(None);
     }
     if speed != previous {

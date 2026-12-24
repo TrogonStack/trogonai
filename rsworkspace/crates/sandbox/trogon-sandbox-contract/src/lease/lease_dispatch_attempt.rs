@@ -18,6 +18,8 @@ pub struct LeaseDispatchAttempt {
     pub epoch: Option<LeaseEpoch>,
     pub idempotency_key: LeaseRequestKey,
     pub accounting: LeaseAccounting,
+    #[serde(default, skip_serializing_if = "crate::CapabilityNeed::is_optional")]
+    pub required_cpu_time_limit: crate::CapabilityNeed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_reason: Option<LeaseReleasedReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,4 +31,11 @@ pub struct LeaseDispatchAttempt {
     /// can re-send it when the reply was lost. Cleared once the attempt commits as running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_dispatch: Option<PendingDispatch>,
+}
+
+impl LeaseDispatchAttempt {
+    /// Whether the attempt has begun cleanup, which a stopped lease's attempt records.
+    pub const fn cleanup_started(&self) -> bool {
+        self.cleanup_reason.is_some() || self.cleanup_started_at.is_some()
+    }
 }

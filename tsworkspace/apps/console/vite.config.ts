@@ -7,6 +7,8 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import viteReact from '@vitejs/plugin-react';
 import { configDefaults, defineConfig } from 'vitest/config';
 
+import { dashboardRedirect } from './src/server/dashboard-redirect.ts';
+
 // Vite and Node must load dependencies through the same canonical tree.
 const bazelRoot = process.env.VITE_BAZEL_RUNFILES === '1' ? dirname(realpathSync('vite.config.ts')) : undefined;
 
@@ -34,8 +36,28 @@ const autoCodeSplitting = process.env.VITEST === undefined;
 const config = defineConfig({
   root: bazelRoot,
   resolve: { tsconfigPaths: true },
-  server: { fs: { strict: !allowOutsideRoot } },
-  plugins: [devtools(), tailwindcss(), tanstackRouter({ target: 'react', autoCodeSplitting }), viteReact()],
+  build: { manifest: true },
+  server: { fs: { strict: !allowOutsideRoot }, ws: false },
+  plugins: [
+    !process.env.VITEST && {
+      name: 'signed-in-console',
+      enforce: 'pre',
+      configureServer(server) {
+        server.middlewares.use(
+          dashboardRedirect(process.env.TROGONAI_LOCAL_CONSOLE_PORT, server.config.env.VITE_PROVIDER_CONSOLE_ORIGIN),
+        );
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use(
+          dashboardRedirect(process.env.TROGONAI_LOCAL_CONSOLE_PORT, server.config.env.VITE_PROVIDER_CONSOLE_ORIGIN),
+        );
+      },
+    },
+    devtools(),
+    tailwindcss(),
+    tanstackRouter({ target: 'react', autoCodeSplitting }),
+    viteReact(),
+  ],
   test: {
     environment: 'jsdom',
     include: declaredTests ?? configDefaults.include,

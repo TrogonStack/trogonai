@@ -1,4 +1,7 @@
 //! Gateway refusals retain actionable recovery semantics at the agent boundary.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -114,6 +117,33 @@ fn ordinary_missing_and_malformed_rate_limits_keep_retry_after() {
 }
 
 #[test]
+fn documented_spend_and_credit_caps_are_terminal() {
+    for body in [
+        r#"{"error":{"code":"credit_balance_exhausted","type":"insufficient_quota"}}"#,
+        r#"{"error":{"code":"organization_spend_limit_exceeded"}}"#,
+        r#"{"error":{"code":"project_spend_limit_exceeded"}}"#,
+        r#"{"error":{"code":"api_key_spend_limit_exceeded"}}"#,
+        r#"{"error":{"code":"organization_usage_limit_exceeded"}}"#,
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"spend limit reached","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+    ] {
+        let result = refusal(429, body);
+        assert!(!result.worth_asking_again(), "{body}");
+    }
+}
+
+#[test]
+fn a_concurrency_limit_is_a_rate_limit_that_keeps_its_wait() {
+    for body in [
+        r#"{"error":{"message":"Concurrent requests limit exceeded for model 'some-model'","code":"rate_limit_exceeded"}}"#,
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of concurrent connections has exceeded your rate limit."}}"#,
+    ] {
+        let result = refusal(429, body);
+        assert!(result.worth_asking_again(), "{body}");
+        assert_eq!(result.retry_after(), Some(Duration::from_secs(7)), "{body}");
+    }
+}
+
+#[test]
 fn forbidden_quota_text_does_not_become_a_retryable_quota_refusal() {
     let result = refusal(
         403,
@@ -123,11 +153,10 @@ fn forbidden_quota_text_does_not_become_a_retryable_quota_refusal() {
     assert!(result.rejected_the_credential());
 }
 
-#[test]
-fn basic_agent_returns_quota_refusal_without_resending() {
-    let transport = Arc::new(
-        ScriptedTransport::new().answering(ScriptedReply::new(429).body(br#"{"error":{"code":"insufficient_quota"}}"#)),
-    );
+/// Runs one prompt against a gateway answering `reply`, and answers how the
+/// run ended and how many requests it sent.
+fn run_agent(reply: ScriptedReply) -> (Result<trogonai_harness_agent::TurnReport, AgentError>, usize) {
+    let transport = Arc::new(ScriptedTransport::new().answering(reply));
     let provider = Arc::new(GatewayProvider::new(
         transport.clone(),
         Credential::new("quota-fixture-secret").unwrap(),
@@ -149,11 +178,46 @@ fn basic_agent_returns_quota_refusal_without_resending() {
         tool_result_store: None,
     };
     let result = block_on(agent.run(vec![Message::user("hello")], &context, |_| {}));
-    assert!(matches!(
-        result,
-        Err(AgentError::Provider(
-            trogonai_harness_contracts::ProviderError::QuotaExhausted
-        ))
-    ));
-    assert_eq!(transport.sent().len(), 1);
+    (result, transport.sent().len())
+}
+
+fn assert_quota_refusal_without_resending(reply: ScriptedReply, shape: &str) {
+    let (result, sent) = run_agent(reply);
+    assert!(
+        matches!(
+            result,
+            Err(AgentError::Provider(
+                trogonai_harness_contracts::ProviderError::QuotaExhausted
+            ))
+        ),
+        "{shape}: {result:?}"
+    );
+    assert_eq!(sent, 1, "{shape}");
+}
+
+/// The error objects a provider sends when no wait will clear the refusal.
+const QUOTA_ERRORS: &[&str] = &[
+    r#"{"code":"insufficient_quota"}"#,
+    r#"{"type":"insufficient_quota","code":"credit_balance_exhausted"}"#,
+    r#"{"code":"organization_spend_limit_exceeded"}"#,
+    r#"{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}"#,
+    r#"{"type":"rate_limit_error","details":{"error_code":"linked_organization_spend_limit_reached"}}"#,
+];
+
+#[test]
+fn basic_agent_returns_quota_refusal_without_resending() {
+    for error in QUOTA_ERRORS {
+        let body = format!(r#"{{"type":"error","error":{error}}}"#);
+        assert_quota_refusal_without_resending(ScriptedReply::new(429).body(body.as_bytes()), error);
+    }
+}
+
+#[test]
+fn a_quota_refusal_inside_an_open_stream_ends_the_turn_as_the_http_refusal_does() {
+    for error in QUOTA_ERRORS {
+        let wire = format!(
+            "data: {{\"type\":\"error\",\"error\":{error}}}\n\ndata: {{\"type\":\"finish\",\"finishReason\":{{\"unified\":\"error\"}}}}\n\n"
+        );
+        assert_quota_refusal_without_resending(ScriptedReply::new(200).body(wire.as_bytes()), error);
+    }
 }

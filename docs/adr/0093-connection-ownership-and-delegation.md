@@ -7,6 +7,21 @@ date: 2026-11-02
 
 # ADR#0093: A Connection's Custody Project Is Separate from Its Logical Owner, Person-Owned Use Needs an Explicit Revocable Delegation, and Every Owner Kind Has an Offboarding Cascade
 
+> **Amended by [ADR#0109](./0109-workload-held-connection-grants.md)
+> (2026-12-10).** A delegation may also name an attested platform workload,
+> such as the Files workload, for a declared purpose, through a permit on the
+> exact connection that only the owner can create. Decision 4's rules carry
+> over: the owner can revoke it at any time, it lapses when the owner loses
+> access to the custody project, and a delegated call is attributed to both the
+> workload and the owning person. Decision 5 gains the workload
+> `PolicySubject` and a set of workload purposes on `ConnectionPermit`; its
+> table's person-owned delegation cell also admits the workload subject. The
+> subject names the workload, never an individual replica, so one permit
+> covers every attested replica. Decision 8's Phase 1 row also admits the
+> Files workload as a permit subject on project-owned connections in the
+> custody project; its delegation of a person-owned connection arrives with
+> Phase 3, as an Agent's does.
+
 ## Context
 
 [ADR#0092](./0092-third-party-connection-model.md) gives a Connection three facts

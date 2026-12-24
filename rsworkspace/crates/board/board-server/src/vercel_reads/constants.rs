@@ -131,23 +131,6 @@ pub(super) const SCOPE_PERMISSIONS: [Permission; 5] = [
     Permission::Label,
     Permission::Manage,
 ];
-pub(super) const SLACK_INVALID: ReadError =
-    ReadError(StatusCode::BAD_REQUEST, "invalid_request", "invalid Slack text import");
-pub(super) const SLACK_FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "the credential cannot sync this Slack channel",
-);
-pub(super) const SLACK_QUEUE_FULL: ReadError = ReadError(
-    StatusCode::TOO_MANY_REQUESTS,
-    "slack_queue_full",
-    "the Board or thread Slack reply queue is full",
-);
-pub(super) const SLACK_UNSUPPORTED: ReadError = ReadError(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_supported",
-    "only Slack text posts and edits without additional metadata can be imported",
-);
 pub(super) const SLACK_DELIVERY_INVALID_RECEIPT: ReadError = ReadError(
     StatusCode::BAD_REQUEST,
     "invalid_request",

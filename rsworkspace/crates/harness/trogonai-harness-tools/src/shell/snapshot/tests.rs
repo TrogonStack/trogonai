@@ -442,3 +442,28 @@ fn running_shell_snapshot_leaves_continuation_intent_to_the_caller() {
     assert_eq!(object["session_id"], "shell-r");
     assert_eq!(object["state"], "running");
 }
+
+#[test]
+fn a_running_result_says_the_command_is_still_running_and_how_to_wait_for_it() {
+    let body =
+        format_snapshot(&snapshot(SnapshotState::Running, Vec::new()), None).expect("a running snapshot formats");
+    let parsed: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(
+        parsed["note"],
+        r#"The command is still running in the background. To wait for it, call shell with {"action":"interact","session_id":"shell-r","yield_time_ms":300000}; do not run it again."#
+    );
+}
+
+#[test]
+fn only_a_running_command_with_a_session_to_wait_on_gets_a_note() {
+    let ended = format_snapshot(
+        &snapshot(SnapshotState::Completed(CommandStatus::ExitCode(0)), Vec::new()),
+        None,
+    )
+    .expect("an ended snapshot formats");
+    assert!(!ended.contains("\"note\""), "{ended}");
+    let mut unretained = snapshot(SnapshotState::Running, Vec::new());
+    unretained.retained = false;
+    let body = format_snapshot(&unretained, None).expect("a running snapshot formats");
+    assert!(!body.contains("\"note\""), "{body}");
+}

@@ -136,6 +136,10 @@ fn every_reason_has_a_snake_case_name() -> TestResult {
             EgressViolationReason::SecretSigv4Unsignable,
             json!("secret_sigv4_unsignable"),
         ),
+        (
+            EgressViolationReason::SecretSigv4ForeignKey,
+            json!("secret_sigv4_foreign_key"),
+        ),
         (EgressViolationReason::SecretJwtMalformed, json!("secret_jwt_malformed")),
         (
             EgressViolationReason::SecretJwtClaimsUnmatched,

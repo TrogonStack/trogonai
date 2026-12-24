@@ -1,7 +1,7 @@
 [package]
 name = "trogonai-harness-cli"
 description = "Command-line entry point for the Rust coding agent."
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -18,6 +18,7 @@ path = "src/main.rs"
 test-support = []
 
 [dependencies]
+async-nats = { workspace = true, features = ["jetstream"] }
 async-trait = { workspace = true }
 trogonai-harness-acp = { workspace = true }
 trogonai-harness-agent = { workspace = true }
@@ -28,6 +29,7 @@ trogonai-harness-config = { workspace = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true }
+trogonai-harness-journal-nats = { workspace = true }
 trogonai-harness-exec-docker = { workspace = true }
 trogonai-harness-egress = { workspace = true }
 trogonai-harness-host-native = { workspace = true }
@@ -63,6 +65,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 signal-hook = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+trogon-nats = { workspace = true }
+trogon-std = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
@@ -76,6 +81,10 @@ trogonai-harness-composition = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
 # Real workspaces and profiles for the run_check registration tests.
 tempfile = { workspace = true }
+# A NATS server in a container, for the session journal test.
+trogon-nats = { workspace = true, features = ["test-support"] }
+# Loads a release's embedded precompiled code in the release-only tests.
+wasmtime = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"
@@ -84,3 +93,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

@@ -149,6 +149,7 @@ impl InterruptionRecord {
             let terminal = stop_terminal_text(Some(candidate), turn.partial_assistant);
             let assistant = (!terminal.history.is_empty()).then_some(terminal.history);
             let history = HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+                definition: finalization.definition(),
                 user: turn.user.clone(),
                 assistant: assistant.clone(),
                 tool_call: turn.active_tool_call.map(persisted_tool_call),
@@ -170,6 +171,7 @@ impl InterruptionRecord {
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned);
             let history = HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+                definition: finalization.definition(),
                 user: turn.user.clone(),
                 assistant: assistant.clone(),
                 tool_call: turn.active_tool_call.map(persisted_tool_call),
@@ -226,6 +228,7 @@ impl InterruptionRecord {
 
         let execution = build_interrupted_execution_memory(runtime.clock, current_turn_messages, None)?;
         let history = HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+            definition: finalization.definition(),
             user: user.clone(),
             assistant: Some(partial_assistant.to_owned()),
             tool_call: None,

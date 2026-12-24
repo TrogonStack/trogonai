@@ -221,12 +221,20 @@ pub enum Execution {
 }
 
 /// The same identifier, read as a child rather than as a session.
-pub(super) fn as_child(session_id: &SessionId) -> SubagentId {
+#[expect(
+    clippy::expect_used,
+    reason = "a session id and a subagent id are checked by the same rule, so every one of either is the other"
+)]
+pub(crate) fn as_child(session_id: &SessionId) -> SubagentId {
     SubagentId::new(session_id.as_str()).expect("a session names a directory, and so does a child of one")
 }
 
 /// The same identifier, read as a session rather than as a child.
-pub(super) fn as_session(child_id: &SubagentId) -> SessionId {
+#[expect(
+    clippy::expect_used,
+    reason = "a session id and a subagent id are checked by the same rule, so every one of either is the other"
+)]
+pub(crate) fn as_session(child_id: &SubagentId) -> SessionId {
     SessionId::new(child_id.as_str()).expect("a child of a session names a directory, and so does a session")
 }
 

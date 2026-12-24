@@ -1,6 +1,7 @@
 use super::*;
 
 use std::num::NonZeroU64;
+use trogonai_harness_permissions::login_shell::supported_login_shell;
 use trogonai_harness_terminal::authority::{
     AllowedControls, AuthorityClaim, Principal, TerminalLifetime, TransportRole,
 };
@@ -11,6 +12,24 @@ use trogonai_harness_terminal::request::{
 use trogonai_harness_terminal::result::{ActionOutcome, ActionResult};
 use trogonai_harness_terminal::shell::{Backend, ReturnCondition, ShellSpec};
 use trogonai_harness_terminal::text::{AbsolutePath, AuthorityText};
+
+/// The shell a direct command is pinned to.
+///
+/// The configured login shell is the raw password-database answer, which may name a shell
+/// the terminal host cannot start (`/bin/sh` in many containers). Pinning it unchanged made
+/// every direct command fail with `UnsupportedShell`, so it goes through the same fallback a
+/// user-login request gets before it is pinned.
+fn direct_command_shell(login_shell: Option<&Path>, target_os: TargetOs) -> Result<ShellSpec, String> {
+    let Some(configured) = login_shell else {
+        return Ok(ShellSpec::UserLogin);
+    };
+    let configured = &supported_login_shell(Some(configured), target_os).map_err(|error| error.to_string())?;
+    Ok(ShellSpec::Executable {
+        path: trogonai_harness_terminal::text::ShellPath::new(configured.to_string_lossy().into_owned())
+            .map_err(|error| error.to_string())?,
+        clean_start: false,
+    })
+}
 
 pub(super) async fn run_direct_command(
     runtime: &owned_turn_runtime::NativeTurnRuntime,
@@ -63,14 +82,7 @@ pub(super) async fn run_direct_command(
         proof: persistence.proof(),
         process_owner: None,
     };
-    let shell = match &runtime.login_shell {
-        Some(path) => ShellSpec::Executable {
-            path: trogonai_harness_terminal::text::ShellPath::new(path.to_string_lossy().into_owned())
-                .map_err(|error| error.to_string())?,
-            clean_start: false,
-        },
-        None => ShellSpec::UserLogin,
-    };
+    let shell = direct_command_shell(runtime.login_shell.as_deref(), TargetOs::current())?;
     let start = StartRequest::new(
         AbsolutePath::new(cwd).map_err(|error| error.to_string())?,
         StartTarget::Command {
@@ -126,7 +138,7 @@ pub(super) async fn run_direct_command(
     let terminal_id = started.session.session_id;
     let live_host = trogonai_harness_terminal::client::ClientHost { cancel, ..host };
     let mut live_client = trogonai_harness_terminal::client::Runtime::new(&live_host);
-    let mut cursor = trogonai_harness_terminal::cursor::RawCursor::new(NonZeroU64::new(1).expect("one is nonzero"), 0);
+    let mut cursor = trogonai_harness_terminal::cursor::RawCursor::new(NonZeroU64::MIN, 0);
     let result = async {
         loop {
             if cancel.is_cancelled() {
@@ -177,7 +189,7 @@ pub(super) async fn run_direct_command(
                 ActionRequest::Wait(WaitRequest {
                     session_id: terminal_id.clone(),
                     return_when: ReturnCondition::Exit,
-                    safety_ceiling_ms: NonZeroU64::new(100).expect("a positive polling interval"),
+                    safety_ceiling_ms: NonZeroU64::MIN.saturating_add(99),
                     authority: Some(authority.clone()),
                 }),
             )
@@ -215,3 +227,6 @@ pub(super) async fn run_direct_command(
     transcript.render_requests.request(Reason::Transcript);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

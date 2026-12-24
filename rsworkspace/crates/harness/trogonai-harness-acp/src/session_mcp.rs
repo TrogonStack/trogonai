@@ -285,7 +285,7 @@ pub struct WatchedLease<'live> {
 }
 
 impl<'live> WatchedLease<'live> {
-    fn over(live: &'live mut LiveMcp) -> Self {
+    pub(crate) fn over(live: &'live mut LiveMcp) -> Self {
         Self::from_parts(&mut live.runtime.servers, &mut live.subscriptions)
     }
 

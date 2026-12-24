@@ -269,8 +269,6 @@ pub mod model_access_profile {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::model_access_profile::Profile;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::model_access_profile::Profile as ProfileView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

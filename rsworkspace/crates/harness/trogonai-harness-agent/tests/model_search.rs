@@ -1,5 +1,7 @@
 //! Public model picker and completion acceptance for abbreviated model names.
 
+#![allow(clippy::expect_used)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -95,7 +95,7 @@ fn open_writable_session(ctx: &AskContext<'_, OfflineTransport>) {
     ))
     .expect("a fresh in-memory session starts writable");
     *ctx.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(NativeWritableSession::from_event_log(writable));
+        Some(NativeWritableSession::from_conversation(writable));
     ctx.remember_tool_session_id_from_writable();
 }
 
@@ -114,6 +114,7 @@ fn approval_spec(call: &ToolCall) -> ToolSpec {
         input_schema: serde_json::json!({}),
         permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
         risk: trogonai_harness_contracts::ToolRisk::Reversible,
+        permission_category: None,
     }
 }
 
@@ -490,6 +491,31 @@ fn a_native_turns_tool_call_names_itself_in_the_rendered_trace_report_not_just_t
             "the rendered /trace report must name the call just driven through the real \
                  production path (`AskContext::tool_machine` -> its journal ->\
                  `build_trace_report`), not just an empty Tool Calls section: {after_section}"
+        );
+    });
+}
+
+#[test]
+fn the_machine_runs_in_the_source_the_runs_turn_was_numbered_with() {
+    with_ask_context(|ctx| {
+        open_writable_session(ctx);
+
+        // No admitted worker turn and no recovery checkpoint: the tracer's counter numbers it.
+        ctx.turn_source = run::turn_of_ask(None, None, &ctx.tracer).unwrap().source();
+        let parts = ctx.tool_machine(&a_call(), &SessionGrants::new()).unwrap();
+        assert_eq!(
+            parts.machine(ctx.clock.as_ref()).turn_source,
+            trogonai_harness_types::TurnSource::Process
+        );
+
+        // A recovery checkpoint's rerun keeps its turn, so its key must not name this run.
+        ctx.turn_source = run::turn_of_ask(None, Some(trogonai_harness_types::TurnId::new(4)), &ctx.tracer)
+            .unwrap()
+            .source();
+        let parts = ctx.tool_machine(&a_call(), &SessionGrants::new()).unwrap();
+        assert_eq!(
+            parts.machine(ctx.clock.as_ref()).turn_source,
+            trogonai_harness_types::TurnSource::Durable
         );
     });
 }

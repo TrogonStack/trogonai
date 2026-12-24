@@ -48,6 +48,7 @@ const KNOBS: &[&str] = &[
     "SANDBOX_OTLP_ENDPOINT",
     "SANDBOX_METRICS_ADDR",
     "SANDBOX_K8S_HONOR_IMAGE_USER",
+    "SANDBOX_K8S_GUEST_ARCHITECTURE",
     "SANDBOX_K8S_RECOVER_UNLABELED_LEASES",
 ];
 const PROCESS_LIMIT: Duration = Duration::from_secs(90);
@@ -114,7 +115,7 @@ async fn serve(command: &mut Command, nats: &JetStreamTestServer) -> Boxed<(Chil
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::K8sMicroVm))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -169,9 +170,16 @@ async fn a_full_run_serves_leases_and_stops_on_interrupt() -> TestResult {
     let directory = tempfile::tempdir()?;
     let config = kubeconfig(directory.path(), cluster.endpoint())?;
     let mut command = worker(&format!("nats://{}", nats.address()), &config);
-    command.env("SANDBOX_WORKER_MAX_CONCURRENT", "3");
+    command
+        .env("SANDBOX_WORKER_MAX_CONCURRENT", "3")
+        .env("SANDBOX_K8S_GUEST_ARCHITECTURE", "arm64");
     let (child, beat) = serve(&mut command, &nats).await?;
     assert_eq!(beat["capacity"]["max_concurrent_leases"], 3, "{beat}");
+    assert_eq!(
+        beat["profile"]["placement"]["guest"],
+        json!({"os": "linux", "architecture": "arm64", "execution_mode": "native"}),
+        "{beat}"
+    );
 
     let client = nats.client().await;
     let payload = json!({"lease_id": "lease-binary", "request": serde_json::to_value(lease_request()?)?});
@@ -614,7 +622,7 @@ async fn a_targeted_cleanup_ends_the_lease_terminals_before_reclaiming_its_resou
     cluster.script(ExecScript::new(".sbx-term-term-1").hold());
     let terminal = trogon_sandbox_contract::TerminalId::new("term-1")?;
     let mut output = api.client.subscribe(subjects::terminal_output(&terminal)).await?;
-    api.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&api.client).await?;
     let opened = api
         .verb(
             subjects::provider_terminal(ProviderKind::K8sMicroVm, &LeaseId::new("lease-t")),
@@ -768,7 +776,7 @@ async fn a_restart_reports_the_attempt_it_lost_on_its_authority_check() -> TestR
         .client
         .subscribe(subjects::worker_authority_check(&api.worker))
         .await?;
-    api.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&api.client).await?;
 
     let (child, _) = serve(&mut command, &nats).await?;
 

@@ -9,7 +9,15 @@ use axum::{
     routing::{get, post},
 };
 use board_domain::thread::Message;
-use board_runtime::{access::Caller, board_schemas::BlockReader, thread_history::ThreadHistory};
+use board_runtime::{
+    access::Caller,
+    board_schemas::BlockReader,
+    gateway_ingress::{
+        GatewayIngressConfig,
+        slack::{SlackSourceConfig, SourceRevisions},
+    },
+    thread_history::ThreadHistory,
+};
 use connectrpc::{ErrorCode, RequestContext};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use percent_encoding::percent_decode_str;
@@ -18,6 +26,9 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
+};
+use trogonai_proto::board::threads::v1::{
+    Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot, ConnectorOrigin,
 };
 use url::Url;
 
@@ -34,6 +45,7 @@ mod grant_writes;
 mod grants;
 mod identity;
 mod inbox;
+mod links;
 mod lists;
 mod mentions;
 mod metadata;
@@ -43,11 +55,12 @@ mod provider_threads;
 mod schedules;
 mod schemas;
 mod scope;
-mod slack;
 mod slack_delivery;
-mod slack_input;
+mod synced;
 mod task_state;
 mod tasks;
+#[cfg(test)]
+mod tests;
 mod validation;
 mod watchers;
 mod writes;
@@ -55,6 +68,65 @@ mod writes;
 mod constants;
 mod wire;
 use constants::MOUNT;
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
+fn attachment_view(attachment: &Attachment) -> Value {
+    json!({
+        "id": attachment.id,
+        "name": attachment.name,
+        "type": attachment.content_type,
+        "size": attachment.size,
+    })
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
+fn connector_link_file_view(file: &ConnectorLinkFile) -> Value {
+    json!({"name": file.name, "url": file.url})
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
+fn connector_link_snapshot_view(snapshot: &ConnectorLinkSnapshot) -> Value {
+    json!({
+        "author": snapshot.author,
+        "text": snapshot.text,
+        "createdAt": snapshot.created_at,
+        "files": snapshot.files.iter().map(connector_link_file_view).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
+fn connector_link_view(link: &ConnectorLink) -> Value {
+    json!({
+        "url": link.url,
+        "message": link.message,
+        "snapshot": link.snapshot.as_option().map(connector_link_snapshot_view),
+        "unavailable": link.unavailable,
+    })
+}
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,6 +167,38 @@ pub struct VercelBindings {
     pub projects: Vec<VercelProjectBinding>,
     pub users: Vec<VercelUserBinding>,
     pub repositories: Vec<VercelRepositoryBinding>,
+    pub slack_sources: VercelSlackSources,
+}
+
+#[derive(Default)]
+pub struct VercelSlackSources {
+    ingress: GatewayIngressConfig,
+    teams: SlackSourceConfig,
+}
+
+impl VercelSlackSources {
+    pub fn from_ingress(ingress: &GatewayIngressConfig, teams: &SlackSourceConfig) -> Self {
+        Self {
+            ingress: crate::gateway_ingress::slack_ingress_config(ingress),
+            teams: teams.clone(),
+        }
+    }
+
+    fn matches(&self, author: &str, key: Option<&str>, channel: Option<&str>) -> bool {
+        let Some(key) = key else { return false };
+        let Some((team, _)) = channel.and_then(|channel| channel.strip_prefix(key)?.strip_prefix(':')?.split_once(':'))
+        else {
+            return false;
+        };
+        let (workload, _) = author_parts(author);
+        self.ingress.bindings.iter().any(|binding| {
+            binding.connector_workload_id.as_str() == workload
+                && self
+                    .teams
+                    .team(&binding.integration, team)
+                    .is_some_and(|team| team.connector_key() == key)
+        })
+    }
 }
 
 pub use board_runtime::pull_watchers::VercelWakeTarget;
@@ -115,7 +219,7 @@ pub struct VercelWatcherWakes {
 
 impl VercelWatcherWakes {
     pub async fn tick(&self) -> anyhow::Result<()> {
-        watchers::wake(&self.reads, self.delivery.as_ref()).await
+        Box::pin(watchers::wake(&self.reads, self.delivery.as_ref())).await
     }
 }
 
@@ -153,6 +257,7 @@ struct Reads {
     projects: Vec<VercelProjectBinding>,
     users: Vec<VercelUserBinding>,
     repositories: Vec<VercelRepositoryBinding>,
+    slack_sources: VercelSlackSources,
 }
 
 impl Reads {
@@ -301,6 +406,7 @@ impl Gateway {
             projects,
             mut users,
             repositories,
+            slack_sources,
         } = bindings;
         let mut user_ids = std::collections::BTreeSet::new();
         let mut emails = std::collections::BTreeSet::new();
@@ -423,6 +529,7 @@ impl Gateway {
             projects,
             users,
             repositories,
+            slack_sources,
             wake_delivery,
             discovery,
         });
@@ -434,6 +541,8 @@ impl Gateway {
             .route("/messages/{id}/delete", post(writes::delete))
             .route("/messages/{id}/reactions", post(metadata::react))
             .route("/messages/{id}/labels", post(metadata::label))
+            .route("/messages/{id}/sync", get(synced::synced))
+            .route("/links", get(links::linked))
             .route("/posts/{id}", get(metadata::posted))
             .route("/me", get(identity::me))
             .route("/actors", get(identity::actors))
@@ -458,12 +567,11 @@ impl Gateway {
             .route("/inbox/{key}", get(inbox::history).post(inbox::push))
             .route("/inbox/{key}/next", get(inbox::next))
             .route("/inbox/{key}/{id}/ack", post(inbox::ack))
-            .route("/sync/imports", post(slack::import))
+            .route("/sync/imports", post(connector_records::handle))
             .route("/sources/{key}/access", post(provider_sources::access))
             .route("/helpers/thread", post(provider_threads::thread))
             .route("/helpers/linked", post(provider_threads::linked))
-            .route("/sync/slack/replies", post(slack::enqueue))
-            .route("/sync/find", get(slack::find))
+            .route("/sync/find", get(connector_records::find))
             .route("/sync/threads/{thread}", get(slack_delivery::thread))
             .route("/sync/copies", get(slack_delivery::copies))
             .route("/sync/receipts", post(slack_delivery::receipt))
@@ -552,10 +660,7 @@ async fn thread(
     {
         return Err(ReadError::INVALID_QUERY);
     }
-    let thread = reads
-        .gateway
-        .store
-        .resolve_thread_id(&reads.board, &caller.access, &id)
+    let thread = Box::pin(reads.gateway.store.resolve_thread_id(&reads.board, &caller.access, &id))
         .await
         .map_err(lookup_error)?;
     let authorized = match &scope {
@@ -584,7 +689,7 @@ async fn thread(
     {
         return Err(ReadError::MISSING);
     }
-    if !history.state.messages.contains_key(&id) {
+    if history.state.message(&id).is_none() {
         return Err(ReadError::MISSING);
     }
     let order = &history.state.message_order;
@@ -599,11 +704,11 @@ async fn thread(
         None => query.limit.map_or(1, |limit| order.len().saturating_sub(limit).max(1)),
     };
     let limit = query.limit.unwrap_or(order.len());
-    let root_message = &history.state.messages[&thread];
+    let root_message = history.state.message(&thread).ok_or(ReadError::MISSING)?;
     let replies = order[from..]
         .iter()
         .take(limit)
-        .map(|reply| &history.state.messages[reply]);
+        .filter_map(|reply| history.state.message(reply));
     let mut blocks = None;
     load_block_reader(
         &reads,
@@ -615,12 +720,12 @@ async fn thread(
         .map(|reply| message_view(&reads, &history, &thread, reply, blocks.as_ref()))
         .collect();
     let mut root = message_view(&reads, &history, &thread, root_message, blocks.as_ref());
-    identity::refresh_message_authors(
+    Box::pin(identity::refresh_message_authors(
         &reads,
         &caller,
         scope.as_ref(),
         std::iter::once(&mut root).chain(replies.iter_mut()),
-    )
+    ))
     .await?;
     let schedules = schedules::pending_for_thread(
         &reads,
@@ -659,6 +764,7 @@ async fn authenticate_scoped(
         .await
         .map_err(|err| match err.code {
             ErrorCode::Unauthenticated => ReadError::UNAUTHORIZED,
+            ErrorCode::Aborted => ReadError(StatusCode::CONFLICT, "aborted", "browser session changed"),
             ErrorCode::PermissionDenied if selected.is_some() => {
                 ReadError(StatusCode::FORBIDDEN, "forbidden", "requested profile is forbidden")
             }
@@ -694,7 +800,7 @@ async fn load_block_reader<'a>(
         && messages.into_iter().any(|message| {
             message
                 .content
-                .as_ref()
+                .as_option()
                 .is_some_and(|content| content.blocks.is_empty() && content.markdown.contains("json#"))
         })
     {
@@ -716,7 +822,7 @@ async fn load_block_reader<'a>(
     allow(serde_json_macro, reason = "Structured blocks carry user-defined JSON schema data.")
 )]
 fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
-    let Some(content) = &message.content else {
+    let Some(content) = message.content.as_option() else {
         return Vec::new();
     };
     let derived;
@@ -731,10 +837,9 @@ fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
         .filter_map(|block| {
             let (schema, version) = block.schema.rsplit_once('@')?;
             let version = version.parse::<u64>().ok()?;
-            block
-                .data
-                .is_object()
-                .then(|| json!({"schema": schema, "version": version, "data": block.data}))
+            let data: Value = serde_json::from_str(&block.data_json).ok()?;
+            data.is_object()
+                .then(|| json!({"schema": schema, "version": version, "data": data}))
         })
         .collect()
 }
@@ -754,7 +859,7 @@ fn message_view(
     reader: Option<&BlockReader>,
 ) -> Value {
     let metadata = &history.messages[&message.id];
-    let projected = ((message.slack_origin.is_none() && message.sync_import.is_none())
+    let projected = ((!message.slack_origin.is_set() && !message.sync_import.is_set())
         || metadata.author_is_workload == Some(true))
     .then(|| {
         identity::configured_actor(
@@ -780,17 +885,20 @@ fn message_view(
     let label_view = if message.is_deleted() {
         json!({})
     } else {
-        json!(message.labels)
+        labels_json(message.labels.as_option())
     };
     let reactions: BTreeMap<_, BTreeSet<_>> = history
         .state
-        .conversation
+        .conversation()
         .reactions
-        .get(&message.id)
+        .iter()
+        .find(|saved| saved.message_id == message.id)
         .into_iter()
-        .flat_map(BTreeMap::iter)
+        .flat_map(|saved| saved.reactions.iter())
+        .filter_map(|reaction| Some((&reaction.content, reaction.actors.as_option()?)))
         .map(|(emoji, actors)| {
             let actors = actors
+                .values
                 .iter()
                 .map(|actor| {
                     identity::bound_actor_ref(
@@ -821,35 +929,56 @@ fn message_view(
         "editedAt": metadata.edited_at.map(|time| time.to_rfc3339()),
         "deleted": message.is_deleted(),
         "undelivered": {},
-        "attachments": message.content.as_ref().map_or(&[][..], |content| content.attachments.as_slice()),
-        "links": if message.is_deleted() { &[][..] } else { message.connector_links() },
+        "attachments": message
+            .content
+            .as_option()
+            .map_or_else(Vec::new, |content| content.attachments.iter().map(attachment_view).collect()),
+        "links": if message.is_deleted() {
+            Vec::new()
+        } else {
+            message.connector_links().iter().map(connector_link_view).collect::<Vec<_>>()
+        },
         "version": metadata.version,
         "revision": metadata.revision,
         "author": author_view,
         "blocks": blocks,
     });
     if !message.is_deleted()
-        && let Some(import) = &message.slack_origin
+        && let Some(import) = message.slack_origin.as_option()
     {
         view["from"] = json!(import.key);
-        view["origin"] = json!({
-            "channel": import.origin.channel,
-            "thread": import.origin.thread,
-            "message": import.origin.message,
-            "subthread": null,
-            "context": null,
-        });
+        if let Some(origin) = import.origin.as_option() {
+            view["origin"] = json!({
+                "channel": origin.channel,
+                "thread": origin.thread,
+                "message": origin.message,
+                "subthread": null,
+                "context": null,
+            });
+        }
         view["author"]["kind"] = json!("external");
     }
     if !message.is_deleted()
-        && let Some(import) = &message.sync_import
+        && let Some(import) = message.sync_import.as_option()
     {
-        view["from"] = json!(import.from);
-        view["origin"] = json!(import.origin);
-        identity::connector_actor_view(&mut view["author"], &import.author, &message.author);
+        view["from"] = import
+            .from
+            .as_option()
+            .map_or(Value::Null, |key| Value::String(key.value.clone()));
+        let source_key = import
+            .key
+            .as_option()
+            .filter(|_| metadata.author_is_workload == Some(true))
+            .map(|key| key.value.as_str());
+        view["origin"] = import.origin.as_option().map_or(Value::Null, |origin| {
+            connector_origin_json(origin, &reads.slack_sources, &message.author, source_key)
+        });
+        if let Some(author) = import.author.as_option() {
+            identity::connector_actor_view(&mut view["author"], author, &message.author);
+        }
     }
     if let Some(schedule) = &metadata.schedule {
-        view["schedule"] = json!({ "id": schedules::wire_id(&schedule.id), "n": schedule.n });
+        view["schedule"] = json!({ "id": schedule.id, "n": schedule.n });
     }
     if message.id == root
         && !message.is_deleted()
@@ -859,6 +988,56 @@ fn message_view(
         view["task"] = task;
     }
     view
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
+fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> Value {
+    labels.map_or_else(
+        || json!({}),
+        |labels| {
+            Value::Object(
+                labels
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.key.clone(), Value::String(entry.value.clone())))
+                    .collect(),
+            )
+        },
+    )
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
+fn connector_origin_json(
+    origin: &ConnectorOrigin,
+    slack_sources: &VercelSlackSources,
+    author: &str,
+    source_key: Option<&str>,
+) -> Value {
+    let context = origin.context.as_deref().map(|context| {
+        if !slack_sources.matches(author, source_key, origin.channel.as_deref()) {
+            return context;
+        }
+        SourceRevisions::edit_revision(context).unwrap_or(context)
+    });
+    json!({
+        "channel": origin.channel,
+        "thread": origin.thread,
+        "message": origin.message,
+        "subthread": origin.subthread,
+        "context": context,
+    })
 }
 
 fn author_parts(author: &str) -> (std::borrow::Cow<'_, str>, Option<&str>) {

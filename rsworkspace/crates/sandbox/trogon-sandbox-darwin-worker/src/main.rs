@@ -1,5 +1,6 @@
 mod assignments;
 mod command;
+mod custody;
 mod operations;
 mod profile;
 mod service;
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, FromArgMatches, Parser};
 use trogon_sandbox_contract::{ProviderKind, TenantId, WorkerDispatchProtocol, WorkerId};
 use trogon_sandbox_darwin_runtime::DarwinRuntime;
 use trogon_sandbox_protocol::{AttemptLedger, announced_dispatch_protocol, nats_connect, register_state_dir};
@@ -21,6 +22,10 @@ use trogon_sandbox_protocol::{AttemptLedger, announced_dispatch_protocol, nats_c
 struct Args {
     #[arg(long, env = "TROGON_SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
     #[arg(long, env = "TROGON_SANDBOX_DARWIN_MANIFEST")]
     manifest: PathBuf,
     #[arg(long, env = "TROGON_SANDBOX_DARWIN_STATE_DIR")]
@@ -50,15 +55,23 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let diagnostics =
-        Args::command().after_help("Verifies the manifest's pinned artifacts and probes the configured host.");
+    let command = Args::command()
+        .subcommand_negates_reqs(true)
+        .subcommand(custody::command());
+    let diagnostics = command
+        .clone()
+        .after_help("Verifies the manifest's pinned artifacts and probes the configured host.");
     if let Some(options) = trogon_sandbox_observability::worker_doctor_options(diagnostics) {
         return doctor(&options).await;
+    }
+    let matches = command.get_matches();
+    if let Some(("custody", options)) = matches.subcommand() {
+        return custody::run(options);
     }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let args = Args::parse();
+    let args = Args::from_arg_matches(&matches)?;
     let runtime = DarwinRuntime::from_manifest(&args.manifest, &args.state_dir).await?;
     register_state_dir(&args.state_dir);
     let ledger = Arc::new(AttemptLedger::open(
@@ -84,7 +97,7 @@ async fn main() -> Result<()> {
     };
     let state = assignments::Assignments::new(runtime, ledger, args.max_leases, signer, slots);
     state.cleanup_all().await?;
-    let client = nats_connect::connect(&args.nats_url).await?;
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref()).await?;
     service::serve(client, state, shutdown_signal()).await
 }
 

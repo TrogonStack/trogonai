@@ -1,5 +1,7 @@
 //! Profile image stages explicitly without running an assertion-free benchmark in tests.
 
+#![allow(clippy::expect_used)]
+
 use std::io::Cursor;
 use std::time::Instant;
 

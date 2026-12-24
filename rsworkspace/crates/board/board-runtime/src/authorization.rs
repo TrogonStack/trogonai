@@ -22,7 +22,7 @@ impl Store {
         channel: &ChannelPath,
     ) -> Result<board_domain::board::AccessDecision> {
         crate::board_id(board)?;
-        let subject = StreamSubject::new(format!("board.v1.events.{board}.board.{board}"))?;
+        let subject = StreamSubject::new(format!("trogonai.board.v1.events.{board}.board.{board}"))?;
         let position = subject_current_position(self.stream(), &subject)
             .await?
             .map(|p| p.as_u64())
@@ -75,13 +75,12 @@ impl Store {
             action: BoardAction::CreateChannel { path: path.clone() },
         };
         let adapter = self.aggregate(board, Family::Board)?;
-        let result = self
-            .snapshot(board)
+        let snapshots = self.snapshot(board);
+        let execution = snapshots
             .command(&adapter, &command)
             .with_headers(Headers::from_entries([("actor", actor)])?)
-            .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
-            .execute()
-            .await;
+            .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        let result = Box::pin(execution.execute()).await;
         if let Err(error) = result
             && !self.board_state(board).await?.channels().contains(&path)
         {

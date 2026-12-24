@@ -11,7 +11,9 @@ use trogonai_harness_auth::configured_credentials::{ConfiguredCredentialSlot, Co
 use trogonai_harness_gateway::chat_completions_protocol::{
     SystemMessages as WireSystemMessages, ToolChoiceMode as Wire,
 };
-use trogonai_harness_gateway::{AnthropicVersion, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome};
+use trogonai_harness_gateway::{
+    AnthropicVersion, CacheTtl, RefusalFallback, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome,
+};
 use trogonai_harness_types::provider::ConfiguredProviderRegistry;
 use trogonai_harness_types::{EffortName, ModelId};
 
@@ -89,6 +91,9 @@ pub enum ParseError {
     /// A thinking-binding mode is not drop or off.
     #[error("invalid thinking binding")]
     InvalidThinkingBinding,
+    /// A cache lifetime is not `5m` or `1h`.
+    #[error("invalid cache ttl")]
+    InvalidCacheTtl,
     /// The auth type is one the provider's protocol does not use.
     #[error("auth type not supported by protocol")]
     AuthNotSupportedByProtocol,
@@ -144,6 +149,8 @@ pub enum Protocol {
         anthropic_version: AnthropicVersion,
         /// What to ask about thinking the API can no longer verify.
         thinking_binding: ThinkingBinding,
+        /// How long the cache entries a request writes live.
+        cache_ttl: CacheTtl,
     },
     /// The OpenAI Responses API.
     OpenaiResponses {
@@ -219,6 +226,9 @@ pub struct ModelMetadata {
     pub reasoning_efforts: Vec<EffortName>,
     /// How the model is asked to think.
     pub thinking: ThinkingMode,
+    /// Whether a request the model's safety classifier declines is answered
+    /// by another model. Off unless the definition turns it on.
+    pub refusal_fallback: RefusalFallback,
 }
 
 /// One named provider connection.
@@ -295,6 +305,7 @@ fn builtins() -> &'static [Definition] {
             supports_vision: Some(true),
             reasoning_efforts: efforts.clone(),
             thinking: ThinkingMode::Adaptive,
+            refusal_fallback: RefusalFallback::Off,
         };
         vec![
             Definition {
@@ -302,6 +313,7 @@ fn builtins() -> &'static [Definition] {
                 protocol: Protocol::AnthropicMessages {
                     anthropic_version: AnthropicVersion::default(),
                     thinking_binding: ThinkingBinding::DropMismatched,
+                    cache_ttl: CacheTtl::FiveMinutes,
                 },
                 base_url: "https://api.anthropic.com/v1".to_owned(),
                 auth: Auth::ApiKeyHeader(ANTHROPIC_API_KEY_ENV.to_owned()),
@@ -345,6 +357,7 @@ fn builtins() -> &'static [Definition] {
                     supports_vision: Some(false),
                     reasoning_efforts: Vec::new(),
                     thinking: ThinkingMode::default(),
+                    refusal_fallback: RefusalFallback::Off,
                 }],
                 default_model: Some(OPENROUTER_FREE_MODEL.to_owned()),
                 // Adaptive pacing learns the free tier's limit from its refusals.
@@ -441,10 +454,12 @@ impl Definition {
                 Protocol::AnthropicMessages {
                     anthropic_version,
                     thinking_binding,
+                    cache_ttl,
                 } => trogonai_harness_gateway::ConfiguredProtocol::AnthropicMessages(
                     trogonai_harness_gateway::AnthropicMessagesOptions {
                         version: anthropic_version.clone(),
                         thinking_binding: *thinking_binding,
+                        cache_ttl: *cache_ttl,
                     },
                 ),
                 Protocol::OpenaiResponses { list_models } => {
@@ -473,6 +488,7 @@ impl Definition {
                         .map(|effort| effort.as_str().to_owned())
                         .collect(),
                     thinking: metadata.thinking,
+                    refusal_fallback: metadata.refusal_fallback,
                 })
                 .collect(),
         }
@@ -632,6 +648,7 @@ impl Registry {
                 .filter_map(|effort| EffortName::new(effort).ok())
                 .collect(),
             thinking: described.thinking,
+            refusal_fallback: described.refusal_fallback,
         };
         // A built-in provider becomes a held copy, which `get` prefers.
         if !self.definitions.iter().any(|declared| declared.id == provider) {
@@ -723,6 +740,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "fallback_models",
             "anthropic_version",
             "thinking_binding",
+            "cache_ttl",
             "reviewer_model",
             "model_metadata",
             "min_request_interval_ms",
@@ -749,7 +767,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "list_models",
             "plan_usage",
         ],
-        ProtocolKind::ChatCompletions => &["anthropic_version", "thinking_binding"],
+        ProtocolKind::ChatCompletions => &["anthropic_version", "thinking_binding", "cache_ttl"],
         ProtocolKind::Responses => &[
             "tool_choice_mode",
             "system_messages",
@@ -757,6 +775,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "plan_usage",
             "anthropic_version",
             "thinking_binding",
+            "cache_ttl",
         ],
     };
     if foreign.iter().any(|name| object.contains_key(*name)) {
@@ -786,6 +805,11 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
                 None | Some(Some("drop")) => ThinkingBinding::DropMismatched,
                 Some(Some("off")) => ThinkingBinding::Unmanaged,
                 Some(_) => return Err(ParseError::InvalidThinkingBinding),
+            },
+            cache_ttl: match object.get("cache_ttl").map(Value::as_str) {
+                None | Some(Some("5m")) => CacheTtl::FiveMinutes,
+                Some(Some("1h")) => CacheTtl::OneHour,
+                Some(_) => return Err(ParseError::InvalidCacheTtl),
             },
         },
         ProtocolKind::ChatCompletions => Protocol::OpenaiChatCompletions {
@@ -866,15 +890,11 @@ enum ProtocolKind {
 
 impl ProtocolKind {
     /// The `model_metadata` keys only some protocols read.
-    ///
-    /// Effort levels mean something wherever the request can carry one. Vision
-    /// does not on Responses, whose encoder writes no attached image: a model
-    /// declared as seeing would be sent turns it is refused.
     const fn foreign_metadata(self) -> &'static [&'static str] {
         match self {
-            Self::ChatCompletions => &["reasoning_efforts", "thinking"],
+            Self::ChatCompletions => &["reasoning_efforts", "thinking", "refusal_fallback"],
             Self::AnthropicMessages => &[],
-            Self::Responses => &["thinking", "supports_vision"],
+            Self::Responses => &["thinking", "refusal_fallback"],
         }
     }
 }
@@ -973,6 +993,7 @@ fn parse_metadata(value: &Value, kind: ProtocolKind) -> Result<Vec<ModelMetadata
                 "supports_vision",
                 "reasoning_efforts",
                 "thinking",
+                "refusal_fallback",
             ],
         )?;
         let metadata_object = metadata.as_object().ok_or(ParseError::InvalidObject)?;
@@ -1008,6 +1029,12 @@ fn parse_metadata(value: &Value, kind: ProtocolKind) -> Result<Vec<ModelMetadata
             Some(Some("omitted")) => ThinkingMode::Omitted,
             Some(_) => return Err(ParseError::InvalidModelMetadata),
         };
+        // `default` lets the API pick the model for each refusal's category.
+        let refusal_fallback = match metadata_object.get("refusal_fallback").map(Value::as_str) {
+            None | Some(Some("off")) => RefusalFallback::Off,
+            Some(Some("default")) => RefusalFallback::ServerDefault,
+            Some(_) => return Err(ParseError::InvalidModelMetadata),
+        };
         let context_window = positive_limit(metadata_object.get("context_window"))?;
         let max_output_tokens = positive_limit(metadata_object.get("max_output_tokens"))?;
         if let (Some(output), Some(context)) = (max_output_tokens, context_window)
@@ -1026,6 +1053,7 @@ fn parse_metadata(value: &Value, kind: ProtocolKind) -> Result<Vec<ModelMetadata
             display_name: None,
             reasoning_efforts,
             thinking,
+            refusal_fallback,
         });
     }
     Ok(models)

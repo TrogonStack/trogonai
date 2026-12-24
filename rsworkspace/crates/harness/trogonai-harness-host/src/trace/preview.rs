@@ -36,6 +36,10 @@ pub fn terminal_preview(text: &str, max_bytes: usize) -> String {
             index = next_character_boundary(source, skip_terminal_escape(bytes, index));
             continue;
         }
+        #[expect(
+            clippy::expect_used,
+            reason = "index only ever lands on a character boundary inside the source"
+        )]
         let character = source[index..]
             .chars()
             .next()
@@ -113,8 +117,7 @@ fn write_value(out: &mut String, value: &Value, depth: usize, key_policy: KeyPol
                             out.push_str("...");
                             break;
                         }
-                        let quoted = serde_json::to_string(name).expect("a string always serializes as JSON");
-                        out.push_str(&quoted);
+                        let _ = write!(out, "{}", Value::from(name.as_str()));
                         out.push(':');
                         write_value(out, field, depth + 1, key_policy);
                     }

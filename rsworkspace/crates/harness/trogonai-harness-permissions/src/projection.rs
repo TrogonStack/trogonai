@@ -41,7 +41,7 @@ impl ToolAdvertisement for RuleProjection {
     fn advertises(&self, spec: &ToolSpec, mode: PermissionMode) -> bool {
         match mode {
             PermissionMode::Yolo => true,
-            PermissionMode::Ask | PermissionMode::Auto => !self.rules.denies_all_targets_for_tool(&spec.name),
+            PermissionMode::Ask | PermissionMode::Auto => !self.rules.denies_all_targets_for_tool(spec),
         }
     }
 
@@ -57,7 +57,7 @@ impl ToolAdvertisement for RuleProjection {
         if mode == PermissionMode::Yolo {
             return true;
         }
-        let permission = PermissionName::for_tool(&spec.name);
+        let permission = PermissionName::for_tool(spec);
         matches!(
             self.rules
                 .decision_for(&permission, spec.name.as_str(), RuleDecision::None),

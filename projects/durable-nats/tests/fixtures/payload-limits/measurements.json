@@ -1,0 +1,630 @@
+{
+  "version": 1,
+  "sample_raw_bytes": 1024,
+  "sample_origin": "payload-limits-sample-origin",
+  "sample_id": "payload-limits-sample-id",
+  "state_write_overhead": 256,
+  "connect_body_limit": 4194304,
+  "brokers": [
+    {
+      "name": "default",
+      "max_payload": 1048576,
+      "state_limit": 1048320,
+      "transport": {
+        "nats_wire_overhead": 65,
+        "nats_max_engine_visible_raw_bytes": 786207,
+        "nats_max_engine_visible_encoded_bytes": 1048511,
+        "nats_min_transport_refused_raw_bytes": 786208,
+        "nats_min_transport_refused_encoded_bytes": 1048515,
+        "nats_refusal": "no engine reply for 1048515 encoded request bytes",
+        "http_max_engine_visible_raw_bytes": 3145638,
+        "http_max_engine_visible_encoded_bytes": 4194301,
+        "http_min_transport_refused_raw_bytes": 3145639,
+        "http_min_transport_refused_encoded_bytes": 4194305,
+        "http_refusal": "request body size exceeds limit 4194304"
+      },
+      "mutations": [
+        {
+          "mutation": "promise.create param",
+          "nats": {
+            "sample_encoded_bytes": 1615,
+            "largest_accepted_raw_bytes": 785580,
+            "largest_accepted_encoded_bytes": 1047687,
+            "smallest_refused_raw_bytes": 785581,
+            "smallest_refused_encoded_bytes": 1047691,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1497,
+            "largest_accepted_raw_bytes": 785580,
+            "largest_accepted_encoded_bytes": 1047569,
+            "smallest_refused_raw_bytes": 785581,
+            "smallest_refused_encoded_bytes": 1047573,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "promise.settle resolved value",
+          "nats": {
+            "sample_encoded_bytes": 1598,
+            "largest_accepted_raw_bytes": 785841,
+            "largest_accepted_encoded_bytes": 1048018,
+            "smallest_refused_raw_bytes": 785842,
+            "smallest_refused_encoded_bytes": 1048022,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1480,
+            "largest_accepted_raw_bytes": 785850,
+            "largest_accepted_encoded_bytes": 1047912,
+            "smallest_refused_raw_bytes": 785851,
+            "smallest_refused_encoded_bytes": 1047916,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "promise.settle rejected value",
+          "nats": {
+            "sample_encoded_bytes": 1598,
+            "largest_accepted_raw_bytes": 785844,
+            "largest_accepted_encoded_bytes": 1048022,
+            "smallest_refused_raw_bytes": 785845,
+            "smallest_refused_encoded_bytes": 1048026,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1480,
+            "largest_accepted_raw_bytes": 785850,
+            "largest_accepted_encoded_bytes": 1047912,
+            "smallest_refused_raw_bytes": 785851,
+            "smallest_refused_encoded_bytes": 1047916,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.create child param",
+          "nats": {
+            "sample_encoded_bytes": 1865,
+            "largest_accepted_raw_bytes": 784995,
+            "largest_accepted_encoded_bytes": 1047157,
+            "smallest_refused_raw_bytes": 784996,
+            "smallest_refused_encoded_bytes": 1047161,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1620,
+            "largest_accepted_raw_bytes": 784998,
+            "largest_accepted_encoded_bytes": 1046916,
+            "smallest_refused_raw_bytes": 784999,
+            "smallest_refused_encoded_bytes": 1046920,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fulfill resolved value",
+          "nats": {
+            "sample_encoded_bytes": 1809,
+            "largest_accepted_raw_bytes": 785601,
+            "largest_accepted_encoded_bytes": 1047909,
+            "smallest_refused_raw_bytes": 785602,
+            "smallest_refused_encoded_bytes": 1047913,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1517,
+            "largest_accepted_raw_bytes": 785607,
+            "largest_accepted_encoded_bytes": 1047625,
+            "smallest_refused_raw_bytes": 785608,
+            "smallest_refused_encoded_bytes": 1047629,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fulfill rejected value",
+          "nats": {
+            "sample_encoded_bytes": 1809,
+            "largest_accepted_raw_bytes": 785601,
+            "largest_accepted_encoded_bytes": 1047909,
+            "smallest_refused_raw_bytes": 785602,
+            "smallest_refused_encoded_bytes": 1047913,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1517,
+            "largest_accepted_raw_bytes": 785607,
+            "largest_accepted_encoded_bytes": 1047625,
+            "smallest_refused_raw_bytes": 785608,
+            "smallest_refused_encoded_bytes": 1047629,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fence promise.create param",
+          "nats": {
+            "sample_encoded_bytes": 1876,
+            "largest_accepted_raw_bytes": 784564,
+            "largest_accepted_encoded_bytes": 1046596,
+            "smallest_refused_raw_bytes": 784565,
+            "smallest_refused_encoded_bytes": 1046596,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1672,
+            "largest_accepted_raw_bytes": 784599,
+            "largest_accepted_encoded_bytes": 1046436,
+            "smallest_refused_raw_bytes": 784600,
+            "smallest_refused_encoded_bytes": 1046440,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fence promise.settle resolved value",
+          "nats": {
+            "sample_encoded_bytes": 1810,
+            "largest_accepted_raw_bytes": 785592,
+            "largest_accepted_encoded_bytes": 1047898,
+            "smallest_refused_raw_bytes": 785593,
+            "smallest_refused_encoded_bytes": 1047902,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1599,
+            "largest_accepted_raw_bytes": 785607,
+            "largest_accepted_encoded_bytes": 1047707,
+            "smallest_refused_raw_bytes": 785608,
+            "smallest_refused_encoded_bytes": 1047711,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fence promise.settle rejected value",
+          "nats": {
+            "sample_encoded_bytes": 1810,
+            "largest_accepted_raw_bytes": 785593,
+            "largest_accepted_encoded_bytes": 1047902,
+            "smallest_refused_raw_bytes": 785594,
+            "smallest_refused_encoded_bytes": 1047902,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1599,
+            "largest_accepted_raw_bytes": 785607,
+            "largest_accepted_encoded_bytes": 1047707,
+            "smallest_refused_raw_bytes": 785608,
+            "smallest_refused_encoded_bytes": 1047711,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "schedule.create promiseParam",
+          "nats": {
+            "sample_encoded_bytes": 1674,
+            "largest_accepted_raw_bytes": 785493,
+            "largest_accepted_encoded_bytes": 1047630,
+            "smallest_refused_raw_bytes": 785494,
+            "smallest_refused_encoded_bytes": 1047634,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1555,
+            "largest_accepted_raw_bytes": 785493,
+            "largest_accepted_encoded_bytes": 1047511,
+            "smallest_refused_raw_bytes": 785494,
+            "smallest_refused_encoded_bytes": 1047515,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "small",
+      "max_payload": 32768,
+      "state_limit": 32512,
+      "transport": {
+        "nats_wire_overhead": 65,
+        "nats_max_engine_visible_raw_bytes": 24351,
+        "nats_max_engine_visible_encoded_bytes": 32703,
+        "nats_min_transport_refused_raw_bytes": 24352,
+        "nats_min_transport_refused_encoded_bytes": 32707,
+        "nats_refusal": "no engine reply for 32707 encoded request bytes",
+        "http_max_engine_visible_raw_bytes": 3145638,
+        "http_max_engine_visible_encoded_bytes": 4194301,
+        "http_min_transport_refused_raw_bytes": 3145639,
+        "http_min_transport_refused_encoded_bytes": 4194305,
+        "http_refusal": "request body size exceeds limit 4194304"
+      },
+      "mutations": [
+        {
+          "mutation": "promise.create param",
+          "nats": {
+            "sample_encoded_bytes": 1615,
+            "largest_accepted_raw_bytes": 23724,
+            "largest_accepted_encoded_bytes": 31879,
+            "smallest_refused_raw_bytes": 23725,
+            "smallest_refused_encoded_bytes": 31883,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1497,
+            "largest_accepted_raw_bytes": 23724,
+            "largest_accepted_encoded_bytes": 31761,
+            "smallest_refused_raw_bytes": 23725,
+            "smallest_refused_encoded_bytes": 31765,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "promise.settle resolved value",
+          "nats": {
+            "sample_encoded_bytes": 1598,
+            "largest_accepted_raw_bytes": 23988,
+            "largest_accepted_encoded_bytes": 32214,
+            "smallest_refused_raw_bytes": 23989,
+            "smallest_refused_encoded_bytes": 32218,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1480,
+            "largest_accepted_raw_bytes": 23994,
+            "largest_accepted_encoded_bytes": 32104,
+            "smallest_refused_raw_bytes": 23995,
+            "smallest_refused_encoded_bytes": 32108,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "promise.settle rejected value",
+          "nats": {
+            "sample_encoded_bytes": 1598,
+            "largest_accepted_raw_bytes": 23985,
+            "largest_accepted_encoded_bytes": 32210,
+            "smallest_refused_raw_bytes": 23986,
+            "smallest_refused_encoded_bytes": 32214,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1480,
+            "largest_accepted_raw_bytes": 23994,
+            "largest_accepted_encoded_bytes": 32104,
+            "smallest_refused_raw_bytes": 23995,
+            "smallest_refused_encoded_bytes": 32108,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.create child param",
+          "nats": {
+            "sample_encoded_bytes": 1865,
+            "largest_accepted_raw_bytes": 23141,
+            "largest_accepted_encoded_bytes": 31353,
+            "smallest_refused_raw_bytes": 23142,
+            "smallest_refused_encoded_bytes": 31353,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1620,
+            "largest_accepted_raw_bytes": 23140,
+            "largest_accepted_encoded_bytes": 31108,
+            "smallest_refused_raw_bytes": 23141,
+            "smallest_refused_encoded_bytes": 31108,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fulfill resolved value",
+          "nats": {
+            "sample_encoded_bytes": 1809,
+            "largest_accepted_raw_bytes": 23745,
+            "largest_accepted_encoded_bytes": 32101,
+            "smallest_refused_raw_bytes": 23746,
+            "smallest_refused_encoded_bytes": 32105,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1517,
+            "largest_accepted_raw_bytes": 23751,
+            "largest_accepted_encoded_bytes": 31817,
+            "smallest_refused_raw_bytes": 23752,
+            "smallest_refused_encoded_bytes": 31821,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fulfill rejected value",
+          "nats": {
+            "sample_encoded_bytes": 1809,
+            "largest_accepted_raw_bytes": 23745,
+            "largest_accepted_encoded_bytes": 32101,
+            "smallest_refused_raw_bytes": 23746,
+            "smallest_refused_encoded_bytes": 32105,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1517,
+            "largest_accepted_raw_bytes": 23751,
+            "largest_accepted_encoded_bytes": 31817,
+            "smallest_refused_raw_bytes": 23752,
+            "smallest_refused_encoded_bytes": 31821,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fence promise.create param",
+          "nats": {
+            "sample_encoded_bytes": 1876,
+            "largest_accepted_raw_bytes": 22710,
+            "largest_accepted_encoded_bytes": 30788,
+            "smallest_refused_raw_bytes": 22711,
+            "smallest_refused_encoded_bytes": 30792,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1672,
+            "largest_accepted_raw_bytes": 22743,
+            "largest_accepted_encoded_bytes": 30628,
+            "smallest_refused_raw_bytes": 22744,
+            "smallest_refused_encoded_bytes": 30632,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fence promise.settle resolved value",
+          "nats": {
+            "sample_encoded_bytes": 1810,
+            "largest_accepted_raw_bytes": 23738,
+            "largest_accepted_encoded_bytes": 32094,
+            "smallest_refused_raw_bytes": 23739,
+            "smallest_refused_encoded_bytes": 32094,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1599,
+            "largest_accepted_raw_bytes": 23751,
+            "largest_accepted_encoded_bytes": 31899,
+            "smallest_refused_raw_bytes": 23752,
+            "smallest_refused_encoded_bytes": 31903,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "task.fence promise.settle rejected value",
+          "nats": {
+            "sample_encoded_bytes": 1810,
+            "largest_accepted_raw_bytes": 23738,
+            "largest_accepted_encoded_bytes": 32094,
+            "smallest_refused_raw_bytes": 23739,
+            "smallest_refused_encoded_bytes": 32094,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1599,
+            "largest_accepted_raw_bytes": 23751,
+            "largest_accepted_encoded_bytes": 31899,
+            "smallest_refused_raw_bytes": 23752,
+            "smallest_refused_encoded_bytes": 31903,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        },
+        {
+          "mutation": "schedule.create promiseParam",
+          "nats": {
+            "sample_encoded_bytes": 1674,
+            "largest_accepted_raw_bytes": 23637,
+            "largest_accepted_encoded_bytes": 31822,
+            "smallest_refused_raw_bytes": 23638,
+            "smallest_refused_encoded_bytes": 31826,
+            "refusal": "status_400",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          },
+          "http": {
+            "sample_encoded_bytes": 1555,
+            "largest_accepted_raw_bytes": 23637,
+            "largest_accepted_encoded_bytes": 31703,
+            "smallest_refused_raw_bytes": 23638,
+            "smallest_refused_encoded_bytes": 31707,
+            "refusal": "invalid_argument",
+            "state_changed_on_refusal": false,
+            "read_same_transport": true,
+            "read_other_transport": true,
+            "natural_chunked": false,
+            "read_after_host_metadata_chunk": true
+          }
+        }
+      ]
+    }
+  ]
+}

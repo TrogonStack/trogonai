@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Reading the file a mutation was approved against, once the world has moved on.
 
 use std::path::Path;
@@ -100,11 +102,7 @@ fn approved(content: &str) -> (MemoryFileSystem, PolicyEvaluatedFileTargets) {
 }
 
 fn edit() -> MutationInput {
-    MutationInput::Edit {
-        path: "parent/note.txt".to_owned(),
-        old_string: "before".to_owned(),
-        new_string: "after".to_owned(),
-    }
+    MutationInput::edit("parent/note.txt".to_owned(), "before".to_owned(), "after".to_owned())
 }
 
 fn write() -> MutationInput {

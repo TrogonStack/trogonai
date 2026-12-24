@@ -26,6 +26,7 @@ serves any request.
 | Flag | Environment | Default |
 | --- | --- | --- |
 | `--nats-url` | `SANDBOX_NATS_URL` | `nats://127.0.0.1:4222` |
+| `--nats-creds-file` | `SANDBOX_NATS_CREDS_FILE` | userinfo in `--nats-url`, if any |
 | `--ate-api-endpoint` | `SANDBOX_SUBSTRATE_API_ENDPOINT` | required |
 | `--tls-ca-file` | `SANDBOX_SUBSTRATE_TLS_CA_FILE` | plaintext |
 | `--tls-server-name` | `SANDBOX_SUBSTRATE_TLS_SERVER_NAME` | the endpoint host |
@@ -37,6 +38,7 @@ serves any request.
 | `--agent-port` | `SANDBOX_SUBSTRATE_AGENT_PORT` | `8110` |
 | `--sandbox-class` | `SANDBOX_SUBSTRATE_SANDBOX_CLASS` | `gvisor` |
 | `--size-class` | `SANDBOX_SUBSTRATE_SIZE_CLASS` | `small=2048,medium=8192,large=32768` |
+| `--guest-architecture` | `SANDBOX_SUBSTRATE_GUEST_ARCHITECTURE` | unset: no guest platform advertised |
 | `--actor-cpu-millicores` | `SANDBOX_SUBSTRATE_ACTOR_CPU_MILLICORES` | `1000` |
 | `--snapshots-location` | `SANDBOX_SUBSTRATE_SNAPSHOTS_LOCATION` | empty |
 | `--template-build-timeout-seconds` | `SANDBOX_SUBSTRATE_TEMPLATE_BUILD_TIMEOUT` | `600` |

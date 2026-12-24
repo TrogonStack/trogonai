@@ -50,6 +50,18 @@ impl PathPrefix {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether `path`, already read as a server reads it, is this prefix or lies below it on a segment boundary.
+    /// `/` covers every path, and `/api` covers `/api/v1` but not `/apiary`. `path` is a path alone: a caller holding
+    /// a request target strips its query and fragment and decodes it first, as
+    /// `trogon_sandbox_protocol::path_prefix_covers` does.
+    pub fn covers(&self, path: &str) -> bool {
+        self.0 == "/"
+            || path == self.0
+            || path
+                .strip_prefix(self.0.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
 }
 
 impl TryFrom<String> for PathPrefix {

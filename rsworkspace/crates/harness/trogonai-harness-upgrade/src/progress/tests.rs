@@ -108,7 +108,7 @@ fn the_build_being_installed_is_named_only_once_there_is_one() {
 
     assert_eq!(target_label(state.snapshot(), &result), None);
 
-    result.target = Some(Target::stable("v0.2.10").expect("a version"));
+    result.target = Some(Target::stable("0.2.10").expect("a version"));
     assert_eq!(target_label(state.snapshot(), &result), None);
 
     state.mark_update_found();

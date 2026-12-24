@@ -224,6 +224,16 @@ impl ActiveAgent {
                 Arc::clone(&tracer),
                 ReviewTiming::new(runtime.clock.clone(), Arc::new(WasiTimer)),
             );
+            // The reviewer is shown what the host says a workspace command makes git run.
+            let reviewer = crate::workspace_review::WorkspaceCommandReviewer::new(
+                &reviewer,
+                turn.registry
+                    .tools()
+                    .filter(|tool| crate::workspace_command::runs_a_command(tool.as_ref()))
+                    .map(|tool| tool.spec().name.clone())
+                    .collect(),
+                crate::workspace_review::HostGitProgramsSource,
+            );
             let review = AutomaticReview {
                 reviewer: Some(&reviewer),
                 tracer: &tracer,
@@ -360,6 +370,8 @@ impl ActiveAgent {
                 progress: None,
                 semantic: None,
                 usage: Some(&turn),
+                session_spent: None,
+                parent_budget: None,
                 rejected: None,
                 failed: None,
                 full_detail: None,
@@ -376,6 +388,9 @@ impl ActiveAgent {
                 context: TraceContext::default(),
                 steering: None,
                 subagent_status_renderer: None,
+                model_call: None,
+                adoptions: None,
+                history_recovery: None,
             };
             let result = run_prompt(
                 seams,
@@ -647,6 +662,7 @@ impl AgentTurn<'_> {
             mutations: None,
             journal: None,
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         };
         trogonai_harness_agent::tool_runtime::execute_authorized(&machine, request).await
@@ -718,7 +734,21 @@ impl AgentTurn<'_> {
             return PermissionOutcome::refused(DenialReason::PolicyDenied);
         }
         let auto_review = settled.auto_review().cloned();
-        let answer = self.runtime.interaction.approve(call, None, &self.cancel).await;
+        let question = match self
+            .registry
+            .get(&call.name)
+            .and_then(|tool| crate::workspace_command::command_line(tool.as_ref(), call))
+        {
+            Some(command) => {
+                let shown = crate::workspace_command::host_git_programs(&command).await;
+                crate::workspace_command::question(call, command, shown)
+            }
+            None => crate::interaction::described(call),
+        };
+        let answer = match question {
+            Some(question) => self.runtime.interaction.approve_once(question, &self.cancel).await,
+            None => None,
+        };
         if approved_once(answer, &self.cancel) {
             PermissionOutcome::Admitted {
                 authority: ToolExecutionAuthority::Ordinary,
@@ -863,7 +893,7 @@ impl ToolExecutor for AgentTurn<'_> {
         {
             let context = self.call_context(request.call.id.clone());
             return children
-                .execute(&request, &context, self.runtime.interaction.as_ref())
+                .execute(&request, &context, self.runtime.interaction.as_ref(), &self.registry)
                 .await;
         }
         if request.call.name.as_str() == "ask_user_question" {
@@ -1064,6 +1094,7 @@ fn registry(
                 wit_tool::PermissionTarget::CommandCwd => trogonai_harness_contracts::PermissionTarget::CommandCwd,
                 wit_tool::PermissionTarget::Url => trogonai_harness_contracts::PermissionTarget::Url,
             },
+            permission_category: None,
         };
         #[allow(
             clippy::arc_with_non_send_sync,
@@ -1263,11 +1294,9 @@ impl FileMutationTool for HostToolDescriptor {
                 path: string("path")?,
                 content: string("content")?,
             }),
-            Some(trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit) => Ok(MutationInput::Edit {
-                path: string("path")?,
-                old_string: string("old_string")?,
-                new_string: string("new_string")?,
-            }),
+            Some(trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit) => {
+                trogonai_harness_tooling::mutation_arguments::edit_input(arguments)
+            }
             Some(
                 trogonai_harness_tooling::host_tool_runtime::HostFileMutation::CreateDirectory
                 | trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Remove

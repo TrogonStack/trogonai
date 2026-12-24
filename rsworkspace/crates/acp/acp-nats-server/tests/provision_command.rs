@@ -50,7 +50,7 @@ async fn provision_as(address: &str, prefix: &str, credentials: Option<(&str, &s
 async fn provisioning_requires_the_operator_role_instead_of_runtime_credentials() -> TestResult {
     let prefix = AcpPrefix::new("cli_authorized")?;
     let password = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos().to_string();
-    let permissions = acp_nats::jetstream::streams::all_configs(&prefix)
+    let permissions = acp_nats::nats::AcpStream::all_configs(&prefix)
         .iter()
         .flat_map(|config| {
             ["INFO", "CREATE", "UPDATE"].map(|action| format!("$JS.API.STREAM.{action}.{}", config.name))
@@ -83,7 +83,7 @@ authorization {{ users: [
         .connect(server.address())
         .await?;
     let js = async_nats::jetstream::new(client);
-    for expected in acp_nats::jetstream::streams::all_configs(&prefix) {
+    for expected in acp_nats::nats::AcpStream::all_configs(&prefix) {
         assert_eq!(
             js.get_stream(&expected.name).await?.cached_info().config.subjects,
             expected.subjects
@@ -99,7 +99,7 @@ async fn provisioning_creates_a_fresh_installation_and_exits() -> TestResult {
     let result = provision(server.address(), prefix.as_str()).await?;
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let js = server.jetstream().await;
-    for config in acp_nats::jetstream::streams::all_configs(&prefix) {
+    for config in acp_nats::nats::AcpStream::all_configs(&prefix) {
         let stream = js.get_stream(&config.name).await?;
         assert_eq!(stream.cached_info().config.subjects, config.subjects);
     }

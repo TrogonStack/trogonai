@@ -1424,27 +1424,6 @@ fn a_tool_selected_by_name_from_the_headless_catalog_is_one_the_ladder_can_see()
     );
 }
 
-/// The `output` a follow-up request's tool-result part carries for
-/// `tool_call_id`, which is `PermissionDenied::to_json()` verbatim for a
-/// denied call and an ordinary failure's `"error-text"` otherwise.
-/// Mirrors `ask/run.rs`'s own private `denied_tool_result_output`, which
-/// cannot be reused here because it is private to that module's tests.
-fn denied_tool_result_output<'a>(body: &'a serde_json::Value, tool_call_id: &str) -> &'a serde_json::Value {
-    body["prompt"]
-        .as_array()
-        .expect("a request body carries a prompt array")
-        .iter()
-        .find_map(|message| {
-            message["content"]
-                .as_array()?
-                .iter()
-                .find(|part| part["type"] == "tool-result" && part["toolCallId"] == tool_call_id)
-        })
-        .unwrap_or_else(|| panic!("no tool-result part for {tool_call_id:?} in request body: {body}"))
-        .get("output")
-        .unwrap_or_else(|| panic!("a tool-result part carries an output: {body}"))
-}
-
 /// A [`WriteFn`] that keeps everything written through it, so a test can
 /// read what a run put on standard output or standard error. Mirrors
 /// `ask/run.rs`'s own private `capturing_write`, which cannot be reused
@@ -1511,9 +1490,9 @@ fn scripted_mcp_seams(frames: &[&str]) -> Rc<AskMcpSeams> {
 /// selects `mcp_docs_read` by way of `capability_search`, the call is
 /// refused because an `Ask` has no one to answer it on a headless run,
 /// and the JSON the CLI emits reports `tool_calls[1]` as `"error"` with
-/// no `command_result`, while the follow-up request carries an
-/// `execution-denied` tool result. Nothing else measures that shape for
-/// an MCP tool.
+/// no `command_result`, while the run stops there with
+/// `NonInteractivePermissionRequired` instead of asking the model again.
+/// Nothing else measures that shape for an MCP tool.
 ///
 /// The rendered JSON's `error` key is absent for this denial, not
 /// `error.category: "rejected"` the way the shell test asserts:
@@ -1658,9 +1637,10 @@ fn a_selected_mcp_tool_call_no_one_approved_never_reaches_the_shipped_tool() -> 
 
     let raw_stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let raw_stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    assert_eq!(code, 0, "stdout: {raw_stdout}\nstderr: {raw_stderr}");
+    assert_eq!(code, 1, "stdout: {raw_stdout}\nstderr: {raw_stderr}");
     let document: serde_json::Value = serde_json::from_str(&raw_stdout)
         .unwrap_or_else(|error| panic!("the run wrote one JSON object: {error}\n{raw_stdout}"));
+    assert_eq!(document["error"], "NonInteractivePermissionRequired", "{document}");
 
     let tool_calls = document["tool_calls"]
         .as_array()
@@ -1703,34 +1683,16 @@ fn a_selected_mcp_tool_call_no_one_approved_never_reaches_the_shipped_tool() -> 
     // same `Failure` an ordinary error produces, so the checks above --
     // on their own -- establish only that dispatch never reached the
     // shipped tool, not that the permission ladder specifically is what
-    // stopped it. A wrong or missing scripted frame would look identical
-    // at this layer. This reads the actual follow-up request the model
-    // was sent and confirms the one signal that only
-    // `PermissionDenied::to_json()` writes, the same way
-    // `a_web_fetch_call_a_permission_rule_denies_never_reaches_the_shipped_tool`
-    // (`ask/run.rs`) does for its own tool.
-    let third_request: serde_json::Value = serde_json::from_slice(
-        transport.sent()[2]
-            .body
-            .as_deref()
-            .expect("the follow-up request carries a body"),
-    )
-    .expect("the follow-up request body is JSON");
-    let output = denied_tool_result_output(&third_request, "c2");
-    assert_eq!(
-        output["type"], "execution-denied",
-        "a refusal gets its own output type, distinct both from an ordinary tool \
-             failure's \"error-text\" and from the \"error-text\" an unselected tool's \
-             not_selected_output carries; got: {output}"
-    );
+    // stopped it. The guidance below is written only when the ladder left
+    // the call waiting on a person nobody could ask.
     assert!(
-        trogonai_harness_contracts::failure::is_permission_denied(
-            output["reason"]
-                .as_str()
-                .unwrap_or_else(|| panic!("a denial's reason is a string: {output}"))
-        ),
-        "the text sent to the model must itself be `PermissionDenied::to_json()`, not \
-             merely something shaped like one; got: {output}"
+        raw_stderr.contains("permission required for tool execution in noninteractive mode"),
+        "{raw_stderr}"
+    );
+    assert_eq!(
+        transport.sent().len(),
+        2,
+        "the model is not asked again once the run is blocked on permission"
     );
 
     Ok(())

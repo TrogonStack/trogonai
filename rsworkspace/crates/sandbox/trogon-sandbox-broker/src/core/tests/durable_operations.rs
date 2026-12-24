@@ -730,6 +730,35 @@ async fn a_repeated_create_operation_id_replays_without_a_second_launch() -> Tes
     Ok(())
 }
 
+/// #2899: replaying a create operation whose lease was since cancelled
+/// reports the key spent instead of handing the ended lease back.
+#[tokio::test]
+async fn a_repeated_create_operation_id_after_a_cancel_reports_the_key_spent() -> TestResult {
+    let bus = LaunchBus::new(false);
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
+    let LeaseResponse::Granted(first) = core
+        .handle_lease_request(create_with(ProviderKind::Mock, "create-1")?)
+        .await
+    else {
+        return Err("the create is granted".into());
+    };
+    core.handle_cancel(first.lease_id.clone(), LeaseReleasedReason::Cancelled)
+        .await?;
+
+    let again = core
+        .handle_lease_request(create_with(ProviderKind::Mock, "create-1")?)
+        .await;
+
+    assert_eq!(
+        again,
+        LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded {
+            lease_id: first.lease_id
+        })
+    );
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 1, "the repeat launched again");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_create_operation_id_reused_for_a_different_request_is_a_conflict() -> TestResult {
     let bus = LaunchBus::new(false);

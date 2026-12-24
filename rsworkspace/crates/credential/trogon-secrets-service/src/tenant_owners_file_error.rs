@@ -43,4 +43,10 @@ pub enum TenantOwnersFileError {
         first: TenantAccount,
         second: TenantAccount,
     },
+    #[error("tenant node mapping in {} names an account outside the tenants table", path.display())]
+    UnknownNodeAccount { path: PathBuf },
+    #[error("tenant node mapping in {} has an empty or malformed node ID", path.display())]
+    InvalidNode { path: PathBuf },
+    #[error("tenant node mapping in {} assigns a hierarchy node to multiple accounts", path.display())]
+    SharedNode { path: PathBuf },
 }

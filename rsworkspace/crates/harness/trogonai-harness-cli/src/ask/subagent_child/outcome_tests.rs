@@ -129,6 +129,10 @@ fn first_retained_needle_search(turn: &mut TurnContext<'_>) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_that_exhausts_its_steps_preserves_partial_work_without_claiming_completion() {
     with_needle_child(
         ScriptedTransport::new().answering(ScriptedReply::new(200).body(TOOL_CALL_TURN.as_bytes())),
@@ -161,6 +165,10 @@ fn with_needle_child_capped(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_stops_at_its_own_step_cap_while_the_run_has_none() {
     with_needle_child_capped(
         trogonai_harness_config::MaxAgentSteps::Unbounded,
@@ -174,6 +182,10 @@ fn a_child_stops_at_its_own_step_cap_while_the_run_has_none() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_looser_child_step_cap_does_not_lift_the_runs_own() {
     with_needle_child_capped(
         trogonai_harness_config::MaxAgentSteps::from_count(1),
@@ -187,6 +199,51 @@ fn a_looser_child_step_cap_does_not_lift_the_runs_own() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn a_child_stops_with_token_limit_once_its_parent_reaches_its_ceiling() {
+    // A tool call that costs a thousand tokens, then the answer the child
+    // would give if it were let go on.
+    const COSTLY_TOOL_CALL_TURN: &str = concat!(
+        "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"grep_files\"}\n\n",
+        "data: {\"type\":\"tool-input-delta\",\"id\":\"c1\",\"delta\":\"{\\\"pattern\\\":\\\"needle-phrase\\\"}\"}\n\n",
+        "data: {\"type\":\"tool-input-end\",\"id\":\"c1\"}\n\n",
+        "data: {\"type\":\"tool-call\",\"toolCallId\":\"c1\",\"toolName\":\"grep_files\",\"input\":{\"pattern\":\"needle-phrase\"}}\n\n",
+        "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"tool-calls\"},",
+        "\"usage\":{\"inputTokens\":{\"total\":900},\"outputTokens\":{\"total\":100}}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    const COMPLETION: &str = "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"done\"}\n\ndata: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\ndata: [DONE]\n\n";
+    with_child_configured(
+        ScriptedTransport::new()
+            .answering(ScriptedReply::new(200).body(COSTLY_TOOL_CALL_TURN.as_bytes()))
+            .answering(ScriptedReply::new(200).body(COMPLETION.as_bytes())),
+        trogonai_harness_config::MaxAgentSteps::Unbounded,
+        trogonai_harness_contracts::PermissionMode::Ask,
+        |ctx| {
+            // The run has 600 of its 1500 tokens left when it delegates.
+            ctx.session_tokens = trogonai_harness_config::MaxSessionTokens::from_count(1500);
+            assert!(
+                ctx.tokens_spent
+                    .set(trogonai_harness_agent::session_spend::SessionTokens::starting_at(900))
+                    .is_ok()
+            );
+        },
+        |turn, result, _| {
+            assert!(turn.committed(), "partial work must survive the ceiling");
+            first_retained_needle_search(turn);
+            assert_eq!(result, Err(ServiceError::TokenLimitReached));
+        },
+    );
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_with_steps_to_spare_under_both_caps_finishes_its_work() {
     with_needle_child_capped(
         trogonai_harness_config::MaxAgentSteps::from_count(9),
@@ -199,6 +256,10 @@ fn a_child_with_steps_to_spare_under_both_caps_finishes_its_work() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_whose_tool_steps_stop_producing_evidence_reports_the_stall() {
     let rounds = 2 * trogonai_harness_agent::runtime_config::ToolProgressPolicy::DEFAULT
         .stall_limit()
@@ -219,6 +280,10 @@ fn a_child_whose_tool_steps_stop_producing_evidence_reports_the_stall() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_commits_write_and_edit_through_the_canonical_mutation_path() {
     fn tool_turn(id: &str, name: &str, input: serde_json::Value) -> String {
         [
@@ -326,6 +391,10 @@ fn stderr_after_a_child_tries_to_write(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_childs_action_that_needs_approval_is_reported_to_the_person_running_ask() {
     let stderr = stderr_after_a_child_tries_to_write(
         trogonai_harness_contracts::PermissionMode::Ask,
@@ -377,6 +446,10 @@ fn a_childs_action_that_needs_approval_is_reported_to_the_person_running_ask() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_childs_action_that_needs_no_approval_reports_nothing() {
     let stderr = stderr_after_a_child_tries_to_write(
         trogonai_harness_contracts::PermissionMode::Yolo,
@@ -495,6 +568,10 @@ fn with_isolated_child(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_isolated_child_s_file_tools_read_and_edit_its_worktree_not_its_parent_s_checkout() {
     let read = one_tool_call("read-1", "read_file", serde_json::json!({"path":"notes.txt"}));
     let edit = one_tool_call(
@@ -540,6 +617,10 @@ fn an_isolated_child_s_file_tools_read_and_edit_its_worktree_not_its_parent_s_ch
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_absolute_path_into_the_parent_s_checkout_is_outside_an_isolated_child_s_workspace() {
     let inside = one_tool_call(
         "write-1",
@@ -585,6 +666,10 @@ fn an_absolute_path_into_the_parent_s_checkout_is_outside_an_isolated_child_s_wo
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_isolated_child_whose_file_tools_cannot_be_rebound_runs_no_turn() {
     let read = one_tool_call("read-1", "read_file", serde_json::json!({"path":"notes.txt"}));
     let transport = ScriptedTransport::new()

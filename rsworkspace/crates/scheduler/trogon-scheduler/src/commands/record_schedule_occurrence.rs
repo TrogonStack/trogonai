@@ -4,7 +4,7 @@ use trogonai_proto::convert::TimestampConversionError;
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::domain::{
-    RRuleCursor, Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
+    OccurrenceCursor, Recurrence, RecurrenceError, RecurrenceStep, ScheduleId, ScheduleOccurrenceSequence,
     ScheduleOccurrenceSequenceError,
 };
 
@@ -12,7 +12,7 @@ use super::domain::{
 pub struct RecordScheduleOccurrence {
     pub id: ScheduleId,
     pub occurrence_at: DateTime<Utc>,
-    /// Wall-clock instant the occurrence is being recorded; audit only.
+    /// Wall-clock instant used for the durable expiry decision.
     pub recorded_at: DateTime<Utc>,
 }
 
@@ -50,6 +50,11 @@ pub enum RecordScheduleOccurrenceError {
     OccurrenceSequence {
         #[source]
         source: ScheduleOccurrenceSequenceError,
+    },
+    #[error("schedule catch-up window is invalid: {source}")]
+    CatchupWindow {
+        #[source]
+        source: trogonai_proto::convert::StdDurationConversionError,
     },
     #[error("next recurrence occurrence could not be calculated: {source}")]
     NextOccurrence {
@@ -132,9 +137,24 @@ impl Decider for RecordScheduleOccurrence {
                     ScheduleOccurrenceSequence::next_after(state.last_occurrence_sequence.unwrap_or(0))
                         .map_err(|source| RecordScheduleOccurrenceError::OccurrenceSequence { source })?;
 
+                let schedule = state
+                    .schedule
+                    .as_option()
+                    .ok_or_else(|| RecordScheduleOccurrenceError::MissingSchedule { id: command.id.clone() })?;
+                let window = schedule
+                    .catchup_window
+                    .as_option()
+                    .map(trogonai_proto::convert::std_from_duration)
+                    .transpose()
+                    .map_err(|source| RecordScheduleOccurrenceError::CatchupWindow { source })?
+                    .unwrap_or(crate::constants::DEFAULT_CATCHUP_WINDOW);
+                let expired = (command.recorded_at - command.occurrence_at)
+                    .to_std()
+                    .is_ok_and(|lateness| lateness > window);
                 let recorded = v1::ScheduleEvent {
                     event: Some(
                         v1::ScheduleOccurrenceRecorded {
+                            expired: expired.then_some(true),
                             schedule_id: command.id.to_string(),
                             occurrence_sequence: Some(occurrence_sequence.as_u64()),
                             occurrence_at: buffa::MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
@@ -147,14 +167,10 @@ impl Decider for RecordScheduleOccurrence {
                         .into(),
                     ),
                 };
-                let schedule = state
-                    .schedule
-                    .as_option()
-                    .ok_or_else(|| RecordScheduleOccurrenceError::MissingSchedule { id: command.id.clone() })?;
                 let recurrence = Recurrence::try_from(schedule)
                     .map_err(|source| RecordScheduleOccurrenceError::NextOccurrence { source })?;
                 let step = recurrence
-                    .plan_next(RRuleCursor::after(command.occurrence_at))
+                    .plan_next(OccurrenceCursor::after(command.occurrence_at))
                     .map_err(|source| RecordScheduleOccurrenceError::NextOccurrence { source })?;
 
                 // A paused schedule never arms the next wakeup, but an exhausted

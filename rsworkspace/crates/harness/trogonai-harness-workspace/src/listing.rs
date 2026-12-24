@@ -7,6 +7,7 @@ use crate::root::WorkspaceRoot;
 
 mod constants;
 pub use constants::{DEFAULT_MAX_LIST_ENTRIES, SCAN_LIMITED_NOTICE};
+use constants::{EMPTY_MARKER, SCANNED_EMPTY_MARKER};
 
 /// What a directory entry is, as far as a listing cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,25 +115,11 @@ pub fn render_listing<E>(
 where
     E: std::fmt::Display,
 {
-    let mut shown: Vec<ListedEntry> = Vec::new();
-    let mut truncated = false;
-
-    for entry in entries {
-        let entry = entry.map_err(|error| ListingFailedError {
-            path: resolved.display().to_string(),
-            reason: error.to_string(),
-        })?;
-        if options.hides(&entry.name) {
-            continue;
-        }
-        if shown.len() >= options.max_entries {
-            truncated = true;
-            break;
-        }
-        shown.push(entry);
-    }
-
-    Ok(format_listing(root, resolved, &shown, truncated, options))
+    let (shown, truncated) = visible_entries(entries, options).map_err(|error| ListingFailedError {
+        path: resolved.display().to_string(),
+        reason: error.to_string(),
+    })?;
+    Ok(format_listing(root, resolved, &shown, truncated, options, EMPTY_MARKER))
 }
 
 /// Renders one directory level whose scan may have stopped short.
@@ -150,25 +137,36 @@ pub fn render_scanned_listing(
     options: &ListingOptions,
 ) -> String {
     let visible = entries.iter().any(|entry| !options.hides(&entry.name));
-    let body = render_listing(
-        root,
-        resolved,
-        entries.into_iter().map(Ok::<_, std::convert::Infallible>),
-        options,
-    )
-    .expect("entries that cannot fail render");
+    let Ok((shown, truncated)) = visible_entries(entries.into_iter().map(Ok::<_, std::convert::Infallible>), options);
+    let empty_marker = if scan_limited && !visible {
+        SCANNED_EMPTY_MARKER
+    } else {
+        EMPTY_MARKER
+    };
+    let body = format_listing(root, resolved, &shown, truncated, options, empty_marker);
     if !scan_limited {
         return body;
     }
-    let body = if visible {
-        body
-    } else {
-        let heading = body
-            .strip_suffix("(empty)\n")
-            .expect("listing without visible entries has an empty marker");
-        format!("{heading}(no visible entries in scanned subset)\n")
-    };
     format!("{SCAN_LIMITED_NOTICE}\n{body}")
+}
+
+/// The entries a listing shows, and whether visible ones were left out by the cap.
+fn visible_entries<E>(
+    entries: impl IntoIterator<Item = Result<ListedEntry, E>>,
+    options: &ListingOptions,
+) -> Result<(Vec<ListedEntry>, bool), E> {
+    let mut shown: Vec<ListedEntry> = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if options.hides(&entry.name) {
+            continue;
+        }
+        if shown.len() >= options.max_entries {
+            return Ok((shown, true));
+        }
+        shown.push(entry);
+    }
+    Ok((shown, false))
 }
 
 fn format_listing(
@@ -177,6 +175,7 @@ fn format_listing(
     entries: &[ListedEntry],
     truncated: bool,
     options: &ListingOptions,
+    empty_marker: &str,
 ) -> String {
     let relative = root.relativize(resolved);
     let heading = if relative.as_os_str().is_empty() {
@@ -193,7 +192,7 @@ fn format_listing(
         body.push('\n');
     }
     if entries.is_empty() {
-        body.push_str("(empty)\n");
+        body.push_str(empty_marker);
     } else if truncated {
         body.push_str(&format!(
             "... and more entries (showing first {})\n",

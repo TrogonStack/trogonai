@@ -236,7 +236,7 @@ fn the_server_is_handed_back_once_nothing_is_listening_on_it() {
     };
     let listener = ModernHttpListener::over(&mut server, harness.seams(), &lifecycle, &NoEnvironment);
 
-    let handed_back = listener.into_server();
+    let handed_back = listener.into_server().expect("no listen is in flight");
 
     assert_eq!(handed_back.config.name, "docs");
 }

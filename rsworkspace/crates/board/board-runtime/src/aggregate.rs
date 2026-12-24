@@ -9,10 +9,10 @@ use trogon_decider_runtime::{
 
 use crate::{ResolveError, Resolver};
 
-pub(super) struct Aggregate(pub(super) JetStreamStore<Resolver>);
+pub(crate) struct Aggregate(pub(crate) JetStreamStore<Resolver>);
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum ReadError {
+pub(crate) enum ReadError {
     #[error(transparent)]
     Resolve(#[from] ResolveError),
     #[error(transparent)]

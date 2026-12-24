@@ -9,7 +9,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
 use trogonai_harness_agent::context_contract::InitialContextInput;
-use trogonai_harness_agent::finalization::{TurnClosing, TurnClosingError};
+use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosingError};
 use trogonai_harness_agent::gateway_step::TurnAccounting;
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
@@ -34,13 +34,12 @@ use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_images::store::SnapshotFailureError;
-use trogonai_harness_images::{ProviderImageLimits, calculate_next_image_id, family_for_model};
 use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, explicit_binding_plan, explicit_prompt_section,
-    load_skill,
+    Catalog, LoadEnv, SkillExecution, SkillHost, SkillOutput, SkillRequest, explicit_binding_plan,
+    explicit_prompt_section, load_skill,
 };
 use trogonai_harness_text::diff::DiffEntryPayload;
 use trogonai_harness_types::history::{FinishedPrompt, HistoryTurn};
@@ -62,7 +61,7 @@ use crate::prompt::context::{AcpContext, CapturedTurnPolicy};
 use crate::prompt::gateway_tools::build_gateway_tool_projection;
 use crate::prompt::history_turn::give_up_kept_turn;
 use crate::prompt::image_capture::prompt_image_snapshot_directory;
-use crate::prompt::input::{ConversationImages, PromptImagesStopped, parse_prompt_input_with_first_image_id};
+use crate::prompt::input::{ConversationImages, ParsedPromptInput, PromptImagesStopped};
 use crate::prompt::mcp_bridge::AcpLiveMcpCaller;
 use crate::prompt::project_context::refresh_project_context;
 use crate::prompt::prompt_failure::{PromptInputFailure, prompt_input_failure};
@@ -164,11 +163,9 @@ impl<Transport> SharedTurn<Transport> {
 impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
     fn record(&self, _tool_name: &ToolName, usage: &ToolUsage) {
         let turn = self.turn.borrow();
-        turn.handles()
-            .session
-            .kernel_turn_usage
-            .borrow_mut()
-            .observe((*usage).into());
+        let session = &turn.handles().session;
+        session.kernel_turn_usage.borrow_mut().observe((*usage).into());
+        session.count_tool_usage((*usage).into());
     }
 }
 
@@ -296,6 +293,55 @@ impl<Transport> ParentTurnContext for SharedTurn<Transport> {
     }
 }
 
+#[async_trait(?Send)]
+impl<Transport: HttpTransport + Clone + 'static> trogonai_harness_agent::history_recovery::HistoryRecovery
+    for SharedTurn<Transport>
+{
+    fn summarizes_first_task(&self) -> bool {
+        let turn = self.turn.borrow();
+        let handles = turn.handles();
+        handles
+            .cfg
+            .turn_policy
+            .responses_summary
+            .and_then(|settings| settings.active_prompt)
+            .is_some_and(|prompt| prompt.split.is_some())
+            && super::agent_config::configured_responses(handles)
+    }
+
+    async fn summarize_steps(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
+        let handles = self.turn.borrow().handles().clone();
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages, false).await
+    }
+
+    async fn summarize_first_task(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
+        let handles = self.turn.borrow().handles().clone();
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages, true).await
+    }
+
+    async fn compact_overflow(&self) -> Option<Vec<trogonai_harness_types::Message>> {
+        let handles = {
+            let turn = self.turn.borrow();
+            turn.handles().clone()
+        };
+        crate::prompt::context_compaction::summarize_open_turn(&handles)
+            .await
+            .ok()?;
+        let runtime = handles.session.runtime.borrow();
+        let start = runtime.context_history_start();
+        let history = runtime.snapshot_history();
+        let visible = history.get(start..).unwrap_or_default();
+        let mut messages = Vec::new();
+        trogonai_harness_session::history_messages::append_history_messages_budgeted_with_steering(
+            &mut messages,
+            visible,
+            trogonai_harness_session::history_messages::HistoryBudget::UNLIMITED,
+            trogonai_harness_agent::runtime_execution_memory::restored_steering_message,
+        );
+        Some(messages)
+    }
+}
+
 impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Transport> {
     /// The provider selected by the embedding host or the native gateway default.
     fn serving(&self) -> Arc<dyn StreamProvider> {
@@ -316,10 +362,12 @@ impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Tr
                 .clone(),
             None => provider,
         };
-        turn.handles()
-            .session
-            .journal
-            .guard_provider(turn.mcp_advertisement.recording(provider))
+        let session = &turn.handles().session;
+        session.journal.guard_provider(turn.mcp_advertisement.recording(
+            provider,
+            &session.last_turn_request,
+            Arc::clone(&turn.handles().host.clock),
+        ))
     }
 }
 
@@ -444,6 +492,23 @@ impl<Transport> RecoveryCheckpointStore for SharedTurn<Transport> {
     }
 }
 
+impl<Transport: HttpTransport + Clone + 'static> SharedTurn<Transport> {
+    /// The session's MCP catalog and this step's advertisement, when native MCP is admitted.
+    fn admitted_mcp_catalog(
+        &self,
+    ) -> Option<(
+        super::mcp_catalog::SessionMcpCatalog<Transport>,
+        super::mcp_catalog::StepMcpAdvertisement,
+    )> {
+        let turn = self.turn.borrow();
+        turn.native_mcp_admission.as_ref()?;
+        Some((
+            super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
+            turn.mcp_advertisement.clone(),
+        ))
+    }
+}
+
 #[async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Transport> {
     async fn resolve_unselected_mcp_tool(
@@ -453,15 +518,8 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
         Option<trogonai_harness_agent::tool_contracts::SelectedDynamicTool>,
         trogonai_harness_agent::runtime_deps::ToolInquiryFailed,
     > {
-        let (catalog, advertisement) = {
-            let turn = self.turn.borrow();
-            if turn.native_mcp_admission.is_none() {
-                return Ok(None);
-            }
-            (
-                super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
-                turn.mcp_advertisement.clone(),
-            )
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return Ok(None);
         };
         let answer = trogonai_harness_mcp::runtime::DynamicToolCatalog::schema_for(
             &catalog,
@@ -485,6 +543,34 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             schema_json: payload.model_output,
             mcp_binding: payload.binding,
         }))
+    }
+
+    async fn upfront_mcp_tools(&self) -> trogonai_harness_agent::tool_contracts::UpfrontMcpTools {
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return trogonai_harness_agent::tool_contracts::UpfrontMcpTools::default();
+        };
+        let upfront = catalog.upfront_tools().await;
+        let chosen = upfront.tools.len();
+        let tools = upfront
+            .tools
+            .into_iter()
+            .filter_map(|tool| {
+                let name = ToolName::new(tool.name.as_str()).ok()?;
+                let payload = trogonai_harness_mcp::runtime::SchemaPayload {
+                    model_output: tool.schema_json,
+                    notice: None,
+                    binding: tool.mcp_binding,
+                };
+                matches!(advertisement.record_resolved(&name, &payload), Ok(true)).then(|| {
+                    trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+                        name: tool.name,
+                        schema_json: payload.model_output,
+                        mcp_binding: payload.binding,
+                    }
+                })
+            })
+            .collect();
+        trogonai_harness_agent::tool_contracts::UpfrontMcpTools::offered(tools, chosen, upfront.complete)
     }
 
     /// See [`ToolCallExecutionPrelude`] for why the two synchronous halves cannot be collapsed
@@ -531,11 +617,13 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             begin_tool_call_execution(&mut self.turn.borrow_mut(), &request).with_dynamic_tools(mcp_caller);
         let mut outcome = journal.run_effect(prelude.execute(request)).await;
         if let Ok(result) = &mut outcome {
-            trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
+            let inline = self.turn.borrow().handles().cfg.inline_tool_results;
+            trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display(
                 result_writer.as_mut(),
                 prelude.call(),
                 result,
                 limit,
+                inline,
             )
             .await;
         }
@@ -560,6 +648,10 @@ impl<Transport> ToolLifecycleSink for SharedTurn<Transport> {
 
 #[async_trait(?Send)]
 impl<Transport> TurnClosing for SharedTurn<Transport> {
+    fn record_stop(&self, outcome: PromptOutcome) {
+        self.turn.borrow_mut().record_stop(outcome);
+    }
+
     async fn finalize_turn(
         &self,
         turn: TurnId,
@@ -583,7 +675,7 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
 
     async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         let mut turn_ctx = self.detached();
-        turn_ctx.set_stop_reason(self.turn.borrow().stop_reason());
+        turn_ctx.take_ending_of(&self.turn.borrow());
         turn_ctx
             .propagate_history_turn(turn)
             .await
@@ -645,14 +737,34 @@ fn internal_error(message: impl Into<String>) -> TerminalOutcome {
 
 #[async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for AcpPromptHandler {
+    async fn handle_prompt(
+        &self,
+        handles: PromptHandles<Transport>,
+        mut request: PromptRequest,
+    ) -> Result<TerminalOutcome, PromptError> {
+        // `startPrompt` read the input and snapshotted its images before it
+        // admitted the operation and journaled the input. This is the one
+        // place they are let go: whichever way the turn ends, a snapshot the
+        // turn did not retain is discarded here, so no return of
+        // `run_prompt` has to remember to.
+        let parsed = Rc::new(RefCell::new(std::mem::take(&mut request.input)));
+        let outcome = self.run_prompt(handles, request, Rc::clone(&parsed)).await;
+        let mut leftover = std::mem::take(&mut *parsed.borrow_mut());
+        leftover.discard_unretained_snapshots().await;
+        outcome
+    }
+}
+
+impl AcpPromptHandler {
     #[expect(
         clippy::await_holding_refcell_ref,
         reason = "Retained for the owning runtime integration."
     )]
-    async fn handle_prompt(
+    async fn run_prompt<Transport: HttpTransport + Clone + 'static>(
         &self,
         handles: PromptHandles<Transport>,
         request: PromptRequest,
+        parsed: Rc<RefCell<ParsedPromptInput>>,
     ) -> Result<TerminalOutcome, PromptError> {
         let recorded_read_readmission = handles.session.journal.recorded_read_readmission.borrow_mut().take();
         let Some(workspace_root) = handles.workspace_root.clone() else {
@@ -664,7 +776,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
         if crate::prompt::context_compaction::is_compaction_prompt(request.params.as_ref()) {
             // `/compact` is a message too: version 2 accepts it before the
-            // compaction it asks for runs.
+            // compaction it asks for runs. It shows the model no images.
             if let Err(error) = handles.lifecycle.accept(&handles, request.id.as_ref(), "/compact") {
                 return Ok(internal_error(error));
             }
@@ -692,7 +804,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .transpose();
         let rerun_id = match rerun_id {
             Ok(id) => id,
-            Err(_) => return Ok(internal_error("invalid rerun call identity")),
+            Err(_) => {
+                return Ok(internal_error("invalid rerun call identity"));
+            }
         };
         // The calls a resume answers as possibly executed, rather than reruns.
         let unresolved: Vec<_> = match (&recovered, &journal_state) {
@@ -715,54 +829,20 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 .tool_steps
                 .retain(|step| !step.tool_calls.is_empty());
         }
-        let first_image_id = {
-            let runtime = handles.session.runtime.borrow();
-            runtime
-                .snapshot_image_catalog(&[])
-                .ok()
-                .and_then(|catalog| calculate_next_image_id(catalog.attachments()).ok())
-                .map_or(1, |bounds| bounds.next_id)
-        };
-        let version = handles.connection.borrow().protocol_version;
-        let mut parsed = match parse_prompt_input_with_first_image_id(
-            version,
-            handles.host.files.as_ref(),
-            request.params.as_ref(),
-            first_image_id,
-        )
-        .await
-        {
-            Ok(parsed) => parsed,
-            Err(failure) => return Ok(prompt_input_failure(failure)),
-        };
-        if !parsed.pending_images.is_empty() {
-            match prompt_image_snapshot_directory(&handles).await {
-                Ok(dir) => {
-                    if let Err(failure) = parsed.capture_images(dir).await {
-                        parsed.discard_unretained_snapshots().await;
-                        return Ok(prompt_input_failure(snapshot_failure_as_input(failure)));
-                    }
-                }
-                Err(SnapshotFailureError::NotFound) => {
-                    return Ok(prompt_input_failure(PromptInputFailure::UnsupportedPromptImage));
-                }
-                Err(failure) => {
-                    parsed.discard_unretained_snapshots().await;
-                    return Ok(prompt_input_failure(snapshot_failure_as_input(failure)));
-                }
-            }
-        }
         // The input is read and its images are held, so nothing left can
         // refuse the message itself: from here a failure is how the turn
         // ended, which version 2 reports as idle rather than as an error.
-        if let Err(error) = handles.lifecycle.accept(&handles, request.id.as_ref(), &parsed.text) {
+        if let Err(error) = handles
+            .lifecycle
+            .accept(&handles, request.id.as_ref(), &parsed.borrow().text)
+        {
             return Ok(internal_error(error));
         }
 
         if recovered.is_none() {
             // A journaled session keeps its open turn in the journal instead,
             // and names no operations in it.
-            let kept = if parsed.continue_recovery || !handles.session.journal.is_attached() {
+            let kept = if parsed.borrow().continue_recovery || !handles.session.journal.is_attached() {
                 kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref())
             } else {
                 None
@@ -772,7 +852,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             let retried = kept
                 .as_ref()
                 .is_some_and(|kept| handles.lifecycle.is_named_in(&kept.user.operations));
-            if parsed.continue_recovery || retried {
+            if parsed.borrow().continue_recovery || retried {
                 let Some(kept) = kept else {
                     return Ok(internal_error("there is no saved turn to continue"));
                 };
@@ -788,7 +868,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let recorded_read = match (&recorded_read_readmission, &recovered) {
             (Some(grant), Some(checkpoint))
                 if rerun_id.is_none()
-                    && parsed.continue_recovery
+                    && parsed.borrow().continue_recovery
                     && grant.matches_request(&request)
                     && grant.validate(&handles, checkpoint).await.is_ok() =>
             {
@@ -856,10 +936,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                     "the saved turn requires its captured provider, model, and credential authority",
                 ));
             }
-            parsed.text.clone_from(&checkpoint.user.text);
+            parsed.borrow_mut().text.clone_from(&checkpoint.user.text);
         }
-        let fresh_output = parsed.fresh_output;
-        let parsed = std::rc::Rc::new(std::cell::RefCell::new(parsed));
+        let fresh_output = parsed.borrow().fresh_output;
         let captured = CapturedTurnPolicy::captured_from(&request);
         let permission_mode = captured.permission_mode;
 
@@ -906,10 +985,11 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 handles.session.cancel_token.clone(),
                 Some(&handles.session.session_id),
             );
-            let provider = handles
-                .session
-                .journal
-                .guard_provider(mcp_advertisement.recording(provider));
+            let provider = handles.session.journal.guard_provider(mcp_advertisement.recording(
+                provider,
+                &handles.session.last_turn_request,
+                Arc::clone(&handles.host.clock),
+            ));
             trogonai_harness_contracts::provider::BoundHostProvider::capture(provider)
         } else {
             None
@@ -975,11 +1055,11 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             (connection.context_enabled, connection.host_instructions.clone())
         };
 
+        crate::prompt::session_history::read_earlier_sessions(&handles).await;
         let active_tools =
             match crate::prompt::host_tools::ActiveToolSet::for_turn(&handles, Some(&handles.subagent_provider)) {
                 Ok(active_tools) => active_tools,
                 Err(error) => {
-                    parsed.borrow_mut().discard_unretained_snapshots().await;
                     return Ok(internal_error(format!("This turn's tools are unavailable: {error}")));
                 }
             };
@@ -988,15 +1068,19 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         let limits = handles.context_limits;
         let trace_log_path = handles.host.tracer.log_path();
-        let (skills_prompt_section, skills_snapshot, diagnostics_snapshot) = {
-            let connection = handles.connection.borrow();
-            let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
-            (
-                bounded.text,
-                connection.skills.skills().to_vec(),
-                connection.skills.diagnostics().to_vec(),
-            )
-        };
+        let (skills_prompt_section, skills_omitted, skills_snapshot, diagnostics_snapshot) =
+            if handles.cfg.composed_tools_only {
+                (String::new(), false, Vec::new(), Vec::new())
+            } else {
+                let connection = handles.connection.borrow();
+                let bounded = connection.skills.bounded_prompt_section(&limits, trace_log_path);
+                (
+                    bounded.text,
+                    bounded.omitted_count > 0,
+                    connection.skills.skills().to_vec(),
+                    connection.skills.diagnostics().to_vec(),
+                )
+            };
         let catalog = Catalog {
             skills: &skills_snapshot,
             diagnostics: &diagnostics_snapshot,
@@ -1012,7 +1096,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             };
             let execution = load_skill(
                 LoadEnv {
-                    files: handles.host.files.as_ref(),
+                    host: SkillHost::new(handles.host.files.as_ref(), handles.host.platform.directories()),
                     tracer: &handles.host.tracer,
                     catalog,
                     limits: &limits,
@@ -1042,8 +1126,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             host_instructions,
             client_system_prompt: handles.session.client_system_prompt.borrow().clone(),
             skills_prompt_section,
+            skills_omitted,
             explicit_skills_prompt_section: explicit_skills.text,
-            gateway_tools_json: projection.gateway_tools_json,
             custom_tool_guidance: projection.custom_tool_guidance,
         };
         if let Err(error) = handles
@@ -1053,7 +1137,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         {
             return Ok(internal_error(error));
         }
-        let mut config = build_agent_config(&handles, model.as_str(), sections, None);
+        let mut config = build_agent_config(&handles, sections, None);
         config.contract = handles.session.contract.clone();
         let access_scope = config
             .access_scope
@@ -1066,10 +1150,13 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let omission_summary = parsed_input.omission_summary;
         drop(parsed_input);
         let tracer = Arc::clone(&handles.host.tracer);
-        let turn_id = journal_state.as_ref().map_or_else(
-            || TurnId::new(tracer.next_turn().get()),
-            |state| TurnId::new(state.turn_id().get()),
+        // A journal keeps its turn ids across a restart; the tracer's counter starts over with the
+        // process, and a call's idempotency key has to tell the two apart.
+        let sourced_turn = journal_state.as_ref().map_or_else(
+            || tracer.next_process_turn(),
+            |state| trogonai_harness_types::SourcedTurn::durable(TurnId::new(state.turn_id().get())),
         );
+        let turn_id = sourced_turn.id();
         let context_turn = trogonai_harness_agent::context_contract::ContextTurnId::scoped(
             handles.session.session_id.as_str(),
             turn_id.get(),
@@ -1103,11 +1190,14 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         // Admitted before the job is built from the prompt's text, since an
         // image that cannot be fit is replaced by a note in that text.
-        let image_limits = ProviderImageLimits::for_family(family_for_model(model.as_str()));
-        let earlier_snapshots = if history
-            .iter()
-            .filter_map(trogonai_harness_types::HistoryTurn::user)
-            .any(|user| !user.images.is_empty())
+        let image_limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
+        // The prompt's own capture already resolved the directory; only a
+        // prompt without images resolves it again, for the earlier turns.
+        let earlier_snapshots = if !parsed.borrow().holds_snapshot_directory()
+            && history
+                .iter()
+                .filter_map(trogonai_harness_types::HistoryTurn::user)
+                .any(|user| !user.images.is_empty())
         {
             prompt_image_snapshot_directory(&handles).await.ok()
         } else {
@@ -1129,7 +1219,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let prompt_images = match admitted {
             Ok(images) => images,
             Err(stopped) => {
-                parsed.borrow_mut().discard_unretained_snapshots().await;
                 return Ok(match stopped {
                     PromptImagesStopped::Unreadable(failure) => {
                         prompt_input_failure(snapshot_failure_as_input(failure))
@@ -1144,7 +1233,6 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let authorized_image_catalog = match handles.session.runtime.borrow().snapshot_image_catalog(&prompt_images) {
             Ok(catalog) => catalog,
             Err(error) => {
-                parsed.borrow_mut().discard_unretained_snapshots().await;
                 return Ok(internal_error(format!(
                     "the conversation's images could not be catalogued: {}",
                     error.label()
@@ -1235,7 +1323,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let hook_policy = prompt_hooks.as_ref().map(|_| captured.clone());
         let mut turn_ctx = AcpContext::new(handles.clone(), captured)
             .with_active_tools(&active_tools)
-            .with_turn_id(job.turn_id);
+            .with_turn(sourced_turn);
         // A client that reconnected never saw these calls, so each is
         // announced before it is marked, or the update has nothing to land on.
         for call in &unresolved {
@@ -1305,6 +1393,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .is_some()
             .then_some(&subagent_status_renderer as &dyn trogonai_harness_types::SubagentStatusRenderer);
         *handles.session.kernel_turn_usage.borrow_mut() = ProviderUsage::default();
+        // Seeded before the turn sends anything, so every reply it accepts is counted.
+        let tokens_spent = handles.session.tokens_spent().await;
         handles.session.context_used.set(ContextUsed::NONE);
         handles.session.steering.begin(job.turn_id);
         // Its own context, so a hook call never borrows the turn's.
@@ -1332,6 +1422,17 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .is_writable()
             .then_some(&shared as &dyn SessionWriterCheck);
 
+        // A hook the embedding host gave this session wins over the launch's.
+        let mut model_call_hook = handles.cfg.model_call_hook.clone();
+        if let Some(hook) = handles.session.model_call_hook.borrow().clone() {
+            model_call_hook = Some(hook);
+        }
+        // Only a hook can send a conversation the turns would not lay out, and
+        // only a writable log has a place to keep it, so a session without
+        // both reads and writes nothing here.
+        let adopted_transcripts = (model_call_hook.is_some() && handles.session.log.is_writable()).then(|| {
+            crate::adopted_transcripts::SessionTranscripts::new(handles.session.log.clone(), Rc::clone(&handles.host))
+        });
         let seams = TurnRunSeams {
             capabilities: &shared,
             surface: &shared,
@@ -1362,6 +1463,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             progress: None,
             semantic: None,
             usage: Some(&shared),
+            session_spent: Some(tokens_spent),
+            parent_budget: None,
             rejected: Some(&outcomes),
             failed: Some(&outcomes),
             full_detail: Some(&shared),
@@ -1378,6 +1481,11 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             context: TraceContext::default(),
             steering: Some(&mut steering),
             subagent_status_renderer,
+            model_call: model_call_hook.as_deref(),
+            adoptions: adopted_transcripts
+                .as_ref()
+                .map(|transcripts| transcripts as &dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts),
+            history_recovery: Some(&shared),
         };
         let turn_run = TurnRun {
             config: &config,
@@ -1387,6 +1495,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             vision_tool_registered,
             offered_tools,
         };
+
+        // The turn reads the cache itself from here on.
+        super::cache_keepalive::settle(&handles.session, &handles.host).await;
 
         // The title is a model call of its own, made beside the turn, and a
         // count of the turn's calls has to include it.
@@ -1417,6 +1528,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         );
 
         let prompt_result = run_prompt(seams, turn_run).await;
+        if let Err(error) = handles.session.persist_tool_usage(&handles.host).await {
+            trace_log!(handles.host.tracer, "acp", "tool model usage not recorded: {error}");
+        }
         if let Some(active) = handles.session.contract.current()
             && let Err(error) = handles
                 .session
@@ -1441,6 +1555,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         complete_acp_title_task(&handles.session).await;
 
         if let Err(error) = prompt_result {
+            // The failed turn's request carries a turn history does not.
+            handles.session.last_turn_request.clear();
             return Ok(internal_error(error.to_string()));
         }
         let ending = turn.borrow().ending();
@@ -1461,12 +1577,15 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        // A summary replaces the prefix the keep-alive would re-send.
+        super::history_summary::summarize_if_due(&handles, &ending).await;
+        super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)
     }
 }
 
-fn snapshot_failure_as_input(failure: SnapshotFailureError) -> PromptInputFailure {
+pub(crate) fn snapshot_failure_as_input(failure: SnapshotFailureError) -> PromptInputFailure {
     if matches!(failure, SnapshotFailureError::TooLarge) {
         PromptInputFailure::ImageTooLarge
     } else {

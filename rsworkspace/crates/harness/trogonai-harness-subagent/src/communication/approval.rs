@@ -31,7 +31,8 @@ use super::{MAX_APPROVAL_PROJECTION_BYTES, MAX_DELIVERY_CONTENT_BYTES};
 
 mod constants;
 
-use constants::{RUN_COMMAND_TOOL, TERMINAL_TOOL};
+use constants::TERMINAL_TOOL;
+use trogonai_harness_tooling::RUN_COMMAND_TOOL;
 
 /// What an approval is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -289,6 +290,9 @@ pub enum ApprovalSubject {
         work_id: OperationId,
         /// The command, as a person would be shown it.
         command: Option<ApprovalProjection>,
+        /// What the repository's git config would make the command run, as
+        /// the text a person reads under it.
+        repository_git_programs: Option<ApprovalProjection>,
         /// The file change, as a person would be shown it.
         file: Option<FileApprovalRequest>,
         /// What answering "always" would hand out.
@@ -322,6 +326,19 @@ impl ApprovalSubject {
     pub const fn command(&self) -> Option<&ApprovalProjection> {
         match self {
             Self::Tool { command, .. } => command.as_ref(),
+            Self::Relationship(_) => None,
+        }
+    }
+
+    /// What the repository's git config would make the command run, when
+    /// the child was asked about a command it would make run something.
+    #[must_use]
+    pub const fn repository_git_programs(&self) -> Option<&ApprovalProjection> {
+        match self {
+            Self::Tool {
+                repository_git_programs,
+                ..
+            } => repository_git_programs.as_ref(),
             Self::Relationship(_) => None,
         }
     }
@@ -646,7 +663,7 @@ impl LiveAuthority<'_> {
     /// the permission a person granted when they allowed the command to run.
     fn judged_as(tool: &ToolName, kind: TargetKind) -> ToolName {
         if kind == TargetKind::CommandCwd && tool.as_str() == TERMINAL_TOOL {
-            return ToolName::new(RUN_COMMAND_TOOL).expect("run_command names a tool");
+            return const { ToolName::from_static(RUN_COMMAND_TOOL) };
         }
         tool.clone()
     }
@@ -832,6 +849,10 @@ fn identity_fingerprint(parts: IdentityParts<'_>) -> IdentityFingerprint {
     if let Some(command) = parts.subject.command() {
         hasher.update(b"command-projection\0");
         hash_string(&mut hasher, command.as_str());
+    }
+    if let Some(programs) = parts.subject.repository_git_programs() {
+        hasher.update(b"repository-git-programs\0");
+        hash_string(&mut hasher, programs.as_str());
     }
     hash_normalized_grants(&mut hasher, parts.subject.grants());
     if let Some(file) = parts.subject.file() {

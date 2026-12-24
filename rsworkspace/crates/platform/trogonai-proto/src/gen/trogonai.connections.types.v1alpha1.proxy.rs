@@ -8,6 +8,10 @@ pub enum HttpTransportProfile {
     HTTP_TRANSPORT_PROFILE_UNSPECIFIED = 0i32,
     /// Fully buffered finite HTTPS with no content coding, streaming or upgrades.
     HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1 = 1i32,
+    /// A signed model POST with a bounded JSON request and an incremental
+    /// text/event-stream response. Both the release and the Session grant must
+    /// select this profile. A request header alone cannot enable streaming.
+    HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1 = 2i32,
 }
 impl HttpTransportProfile {
     ///Idiomatic alias for [`Self::HTTP_TRANSPORT_PROFILE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -16,6 +20,9 @@ impl HttpTransportProfile {
     ///Idiomatic alias for [`Self::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const FiniteBufferedHttpsV1: Self = Self::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1;
+    ///Idiomatic alias for [`Self::HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ModelSseHttpsV1: Self = Self::HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1;
 }
 impl ::core::default::Default for HttpTransportProfile {
     fn default() -> Self {
@@ -122,6 +129,11 @@ impl ::buffa::Enumeration for HttpTransportProfile {
                     Self::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1,
                 )
             }
+            2i32 => {
+                ::core::option::Option::Some(
+                    Self::HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -136,6 +148,9 @@ impl ::buffa::Enumeration for HttpTransportProfile {
             Self::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1 => {
                 "HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1"
             }
+            Self::HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1 => {
+                "HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1"
+            }
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -148,6 +163,11 @@ impl ::buffa::Enumeration for HttpTransportProfile {
                     Self::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1,
                 )
             }
+            "HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1" => {
+                ::core::option::Option::Some(
+                    Self::HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -155,6 +175,7 @@ impl ::buffa::Enumeration for HttpTransportProfile {
         &[
             Self::HTTP_TRANSPORT_PROFILE_UNSPECIFIED,
             Self::HTTP_TRANSPORT_PROFILE_FINITE_BUFFERED_HTTPS_V1,
+            Self::HTTP_TRANSPORT_PROFILE_MODEL_SSE_HTTPS_V1,
         ]
     }
 }

@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::path::PathBuf;
 
 use trogon_sandbox_subprocess_worker::isolation::limits::ResourceLimits;
@@ -7,7 +9,7 @@ use trogon_sandbox_subprocess_worker::isolation::{BubblewrapBackend, IsolationBa
 use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
 
 fn bwrap_available() -> bool {
-    which::which("bwrap").is_ok()
+    support::bwrap().is_some()
 }
 
 fn curl_available() -> bool {

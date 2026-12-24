@@ -134,6 +134,191 @@ describe('sandbox create', () => {
     });
   });
 
+  it('requests a Docker Sandboxes lease from an OCI image', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'docker-sandboxes-test',
+        provider: 'docker_sandboxes',
+        sandbox_id: 'docker-sandboxes-test',
+        evidence_subject: 'sandbox.evidence.docker-sandboxes-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, [
+        'create',
+        '--image',
+        'docker.io/library/ubuntu:24.04',
+        '--provider',
+        'docker_sandboxes',
+        '--json',
+      ]),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['docker_sandboxes'],
+      tags: { client: 'sandbox-ws-client' },
+      spec: {
+        image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/ubuntu', tag: '24.04' } },
+      },
+    });
+  });
+
+  it('sends an InstaBox template without OCI registry or tag defaults', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'instabox-test',
+        provider: 'instabox',
+        sandbox_id: 'instabox-test',
+        evidence_subject: 'sandbox.evidence.instabox-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'agent-browser', '--provider', 'instabox', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({ provider_pref: ['instabox'] });
+    const spec = (payload as { spec: { image: unknown } }).spec;
+    expect(spec.image).toEqual({
+      kind: 'registry',
+      reference: { registry: '', repository: 'agent-browser' },
+    });
+  });
+
+  it('sends a Celesto configured template with the Micro memory default', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'celesto-test',
+        provider: 'celesto',
+        sandbox_id: 'celesto-test',
+        evidence_subject: 'sandbox.evidence.celesto-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', 'celesto', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['celesto'],
+      persistent: false,
+      spec: {
+        image: { kind: 'registry', reference: { registry: '', repository: 'scratch' } },
+        memory_mib: 1908,
+      },
+    });
+  });
+
+  it.each([3815, 7630, 15259, 30518])('passes explicit Celesto memory %i MiB', async (memoryMib) => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'celesto-test',
+        provider: 'celesto',
+        sandbox_id: 'celesto-test',
+        evidence_subject: 'sandbox.evidence.celesto-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, [
+        'create',
+        '--image',
+        'scratch',
+        '--provider',
+        'celesto',
+        '--memory-mib',
+        String(memoryMib),
+        '--json',
+      ]),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({ provider_pref: ['celesto'], spec: { memory_mib: memoryMib } });
+  });
+
+  it('requests a Virtax VM without networking or persistence', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'virtax-test',
+        provider: 'virtax',
+        sandbox_id: 'virtax-test',
+        evidence_subject: 'sandbox.evidence.virtax-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'docker.io/library/busybox:1.37', '--provider', 'virtax', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['virtax'],
+      persistent: false,
+      spec: {
+        network_policy: 'deny_all',
+        retention: { monitoring: true, snapshots: false },
+        image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/busybox', tag: '1.37' } },
+      },
+    });
+  });
+
+  it('refuses open networking on Virtax before issuing a lease', async () => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'busybox', '--provider', 'virtax', '--network-policy', 'allow-all']),
+    );
+
+    expect(exitCode).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('--provider virtax requires --network-policy deny-all');
+  });
+
+  it.each(['celesto', 'virtax'])('refuses %s as an implicit alternate provider', async (provider) => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', provider, '--provider', 'local_docker']),
+    );
+
+    expect(exitCode).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join('')).toContain(`--provider ${provider} cannot be combined`);
+  });
+
+  it('rejects memory that does not match a configured Celesto size', async () => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', 'celesto', '--memory-mib', '2048']),
+    );
+
+    expect(exitCode).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('expected one of 1908, 3815, 7630, 15259, 30518');
+  });
+
   it.each([
     {
       name: 'networking denied',
@@ -382,6 +567,55 @@ describe('sandbox create', () => {
         await runCli(baseArgv(gateway, ['remove', 'darwin-test', '--workspace-reservation', file, '--json'])),
       ).toBe(1);
       expect(stdoutSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['wasm', 'native', 'emulated'] as const)(
+    'routes Darwin %s with the pinned image and requested acceleration',
+    async (mode) => {
+      let payload: unknown;
+      onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+        payload = frame.payload;
+        sendResult(socket, frame.id, {
+          lease_id: 'darwin-test',
+          capabilities: mode === 'wasm' ? ['cpu_time_limit'] : [],
+          provider: 'darwin_vm',
+          sandbox_id: 'darwin-test',
+          evidence_subject: 'sandbox.evidence.darwin-test.>',
+          deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+        });
+      });
+      const digest = 'sha256:' + 'ab'.repeat(32);
+      const code = await runCli(
+        baseArgv(gateway, [
+          'create',
+          '--image',
+          'images.example/guest:test@' + digest,
+          '--guest',
+          'darwin/arm64',
+          '--execution-mode',
+          mode,
+          ...(mode === 'native' ? ['--accelerator', 'metal'] : []),
+          ...(mode === 'wasm' ? ['--require-cpu-time-limit'] : []),
+          '--json',
+        ]),
+      );
+      expect(code).toBe(0);
+      expect(payload).toMatchObject({
+        provider_pref: ['darwin_vm'],
+        ...(mode === 'wasm' ? { required_capabilities: { needs_cpu_time_limit: true } } : {}),
+        spec: {
+          image: { reference: { registry: 'images.example', repository: 'guest', tag: 'test', digest } },
+          platform: {
+            guest: {
+              os: 'darwin',
+              architecture: 'arm64',
+              execution_mode: mode,
+              ...(mode === 'native' ? { accelerator: 'metal' } : {}),
+            },
+          },
+        },
+      });
     },
   );
 

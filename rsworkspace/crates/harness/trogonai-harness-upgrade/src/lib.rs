@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Which build the runtime would install next.
 //!
 //! Fetching the manifest and installing the build are here too, and every part
@@ -47,7 +49,7 @@ pub use revision::{
     is_valid_revision,
 };
 pub use runtime::{FOUND_HOLD, Outcome, ProgressSink, RunResult, run};
-pub use target::{CurrentBuild, MAX_MANIFEST_BYTES, ManifestError, Target};
+pub use target::{CurrentBuild, MAX_MANIFEST_BYTES, ManifestError, RELEASE_TAG_PREFIX, Target};
 pub use update_notes::{Destination, Kind, destination, write_label};
 pub use version::{
     InvalidVersionError, MAX_VERSION_BYTES, Version, compare_versions, is_valid_version, normalize_version,

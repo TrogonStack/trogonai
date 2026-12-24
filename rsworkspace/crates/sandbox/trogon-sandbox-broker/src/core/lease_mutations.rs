@@ -66,7 +66,7 @@ impl BrokerCore {
             }
             Ok(Some(attempt)) => {
                 let response = self.attempt_response(attempt).await;
-                return self.with_provider_capabilities(response).await;
+                return self.with_provider_capabilities(response, None).await;
             }
             Ok(None) => (),
             Err(error) => {
@@ -78,10 +78,9 @@ impl BrokerCore {
         if let Ok(Some(cached)) = self.idempotency.get(&req.tenant, &req.idempotency_key).await
             && !crate::worker_registry::requires_targeted_dispatch(cached.provider)
         {
-            return LeaseResponse::Granted(LeaseGranted {
-                created: LeaseCreation::Existing,
-                ..cached
-            });
+            let mut replayed = None;
+            let response = self.replay_cached_grant(cached, &mut replayed).await;
+            return self.with_provider_capabilities(response, replayed).await;
         }
 
         let checkpoint = match self.checkpoint_running_source(&record).await {
@@ -198,6 +197,7 @@ impl BrokerCore {
         match &response {
             NetworkPolicyUpdateResponse::Applied => {
                 info!(lease_id = %req.lease_id, "network policy updated");
+                lease_grants::log_network_grants(&req.lease_id, updated.spec.network_policy());
             }
             NetworkPolicyUpdateResponse::Denied(e) => {
                 warn!(lease_id = %req.lease_id, error = ?e, "network policy update denied by worker");
@@ -297,6 +297,13 @@ impl BrokerCore {
         if record.status != LeaseStatus::Running {
             warn!(lease_id = %req.lease_id, status = ?record.status, "extend timeout denied: lease is not running");
             return ExtendLeaseTimeoutResponse::Denied(LeaseError::LeaseNotRunning { lease_id: req.lease_id });
+        }
+
+        // Docker owns a second deadline and may delete the sandbox at the original TTL.
+        if record.provider == ProviderKind::DockerSandboxes {
+            return ExtendLeaseTimeoutResponse::Denied(LeaseError::InvalidSpec {
+                reason: "Docker Sandboxes does not support extending a running lease".to_owned(),
+            });
         }
 
         if record.spec.no_ttl().is_unbounded() {

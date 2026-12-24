@@ -22,9 +22,10 @@ use crate::responses_protocol::ReplayLimits;
 use crate::responses_protocol::build_subscription_billing;
 use crate::responses_reducer::{ReducerError, ResponsesStreamSink, StreamLimits};
 use crate::responses_request::{ResponsesRequestData, ResponsesRequestError, write_responses_body};
-use crate::responses_stream::{ConsumeResponsesSseError, StreamFailureKind, consume_responses_sse, failure_kind};
+use crate::responses_stream::{ConsumeResponsesSseError, consume_responses_sse};
 use crate::sse::SseSource;
 use crate::stall::StallWindow;
+use crate::stream_failure::{StreamFailureKind, failure_kind};
 
 mod constants;
 pub use constants::{

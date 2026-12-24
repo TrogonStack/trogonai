@@ -4,7 +4,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, AuthorityResourceId, HeldLease, Provider, ProviderError, PurgeOutcome,
-    reject_unsupported_privileged, run_phase, subjects,
+    reject_unsupported_guest, reject_unsupported_privileged, run_phase, subjects,
 };
 
 use crate::active_lease::ActiveLease;
@@ -30,6 +30,7 @@ impl DaytonaWorkerProvider {
         attempt: Option<&DispatchAttemptId>,
     ) -> Result<(NewSandbox, Option<CloneTarget>), DaytonaProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_guest(&req.spec, self.guest)?;
         require_unrestricted_egress(req.spec.network_policy())?;
         if !req.spec.mounts().is_empty() {
             return Err(DaytonaProviderError::MountsUnsupported);

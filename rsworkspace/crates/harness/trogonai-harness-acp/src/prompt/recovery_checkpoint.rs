@@ -5,15 +5,14 @@ use async_trait::async_trait;
 use thiserror::Error;
 use trogonai_harness_agent::runtime_deps::{CheckpointNotKept, RecoveryCheckpointStore, SessionWriterCheck};
 use trogonai_harness_session::NativeWritableSession;
-use trogonai_harness_session::durable_state::RecoveryCheckpoint;
+use trogonai_harness_session::durable_state::{RecoveryCheckpoint, RecoveryCheckpointDisposition};
 use trogonai_harness_session::event_log::{Event, EventLogError, RecoveryCheckpointSet};
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
-use trogonai_harness_session::{DurableHistory, DurableSessionState, ReplacementReason};
-use trogonai_harness_types::UnixMillis;
+use trogonai_harness_session::{DurableHistory, DurableSessionState, reanswer_call};
 use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering};
+use trogonai_harness_types::{ToolCallId, UnixMillis};
 
 use crate::active_session::ActiveSessionState;
 use crate::history_turn_committer::HistoryTurnCommitError;
@@ -59,7 +58,6 @@ pub(crate) async fn commit_acp_state_replacement(
     active: &ActiveSessionState,
     writable: &mut NativeWritableSession,
     clear_recovery_checkpoint: bool,
-    options: &Options,
     host: &SessionHost<'_>,
 ) -> Result<(), RecoveryCheckpointError> {
     let now = UnixMillis::from_system_time(host.clock.now()).unwrap_or(UnixMillis::new(0));
@@ -67,15 +65,7 @@ pub(crate) async fn commit_acp_state_replacement(
     if clear_recovery_checkpoint {
         state.recovery_checkpoint = None;
     }
-    writable
-        .commit_state_replacement(
-            state,
-            ReplacementReason::Compaction,
-            FailedTailDisposition::RetryExpectedTail,
-            options,
-            host,
-        )
-        .await?;
+    writable.commit_state_replacement(state, host).await?;
     Ok(())
 }
 
@@ -85,8 +75,6 @@ pub(crate) async fn set_recovery_checkpoint(
     active: &ActiveSessionState,
     writable: &mut NativeWritableSession,
     checkpoint: RecoveryCheckpoint,
-    failed_tail: FailedTailDisposition,
-    options: &Options,
     host: &SessionHost<'_>,
 ) -> Result<(), RecoveryCheckpointError> {
     let now = UnixMillis::from_system_time(host.clock.now()).unwrap_or(UnixMillis::new(0));
@@ -96,8 +84,6 @@ pub(crate) async fn set_recovery_checkpoint(
                 checkpoint: checkpoint.clone(),
             })),
             now,
-            failed_tail,
-            options,
             host,
         )
         .await;
@@ -106,9 +92,7 @@ pub(crate) async fn set_recovery_checkpoint(
         Err(CommitError::Format(EventLogError::FrameTooLarge)) => {
             let mut state = current_acp_state(active, writable, now)?;
             state.recovery_checkpoint = Some(checkpoint);
-            writable
-                .commit_state_replacement(state, ReplacementReason::Compaction, failed_tail, options, host)
-                .await?;
+            writable.commit_state_replacement(state, host).await?;
             Ok(())
         }
         Err(error) => Err(error.into()),
@@ -168,15 +152,38 @@ pub(crate) async fn keep_steer(
     };
     let mut steered = kept.clone();
     append_steers(&mut steered.execution, vec![text.to_owned()]);
-    let rollback = FailedTailDisposition::RollbackBeforeAdapterContinue;
-    let Err(error) = write_checkpoint(session, host, log.as_mut(), steered, rollback).await else {
+    let Err(error) = write_checkpoint(session, host, log.as_mut(), steered).await else {
         return Ok(());
     };
     // A failed write can still have reached storage, and a refused steer must
     // not: what was kept before is written over it. The steer is refused
     // whether or not this lands.
-    let _ = write_checkpoint(session, host, log.as_mut(), kept, rollback).await;
+    let _ = write_checkpoint(session, host, log.as_mut(), kept).await;
     Err(error.into())
+}
+
+/// Changes what the kept checkpoint tells a resumed session about `call`,
+/// when it tells it `from`.
+///
+/// Nothing is written when no checkpoint is kept, when it can no longer be
+/// resumed, or when it answers `call` some other way.
+pub(crate) async fn reanswer_kept_call(
+    session: &ActiveSessionState,
+    host: &ServerHost,
+    call: &ToolCallId,
+    from: &str,
+    to: &str,
+) -> Result<(), CheckpointWriteError> {
+    let mut log = session.log.lock().await;
+    let Some(mut kept) = kept_checkpoint(session, log.as_ref()) else {
+        return Ok(());
+    };
+    if kept.disposition != RecoveryCheckpointDisposition::Continuable
+        || !reanswer_call(&mut kept.execution, call, from, to)
+    {
+        return Ok(());
+    }
+    write_checkpoint(session, host, log.as_mut(), kept).await
 }
 
 /// The checkpoint the session keeps now, read under its write lock.
@@ -200,7 +207,6 @@ async fn write_checkpoint(
     host: &ServerHost,
     log: Option<&mut NativeWritableSession>,
     checkpoint: RecoveryCheckpoint,
-    failed_tail: FailedTailDisposition,
 ) -> Result<(), CheckpointWriteError> {
     if session.wasm.borrow().is_some() {
         session
@@ -211,22 +217,13 @@ async fn write_checkpoint(
     }
     let writable = log.ok_or(RecoveryCheckpointError::Unavailable)?;
     session.persist_noted_tool_identities(writable).await;
-    set_recovery_checkpoint(
-        session,
-        writable,
-        checkpoint,
-        failed_tail,
-        &host.log_options,
-        &host.session_host(),
-    )
-    .await?;
+    set_recovery_checkpoint(session, writable, checkpoint, &host.session_host()).await?;
     Ok(())
 }
 
 /// Clears the durable checkpoint when a turn can never recover.
 pub(crate) async fn clear_recovery_checkpoint(
     writable: &mut NativeWritableSession,
-    options: &Options,
     host: &SessionHost<'_>,
 ) -> Result<(), RecoveryCheckpointError> {
     if writable.state().recovery_checkpoint.is_none() {
@@ -234,13 +231,7 @@ pub(crate) async fn clear_recovery_checkpoint(
     }
     let now = UnixMillis::from_system_time(host.clock.now()).unwrap_or(UnixMillis::new(0));
     writable
-        .append_event(
-            Event::RecoveryCheckpointCleared,
-            now,
-            FailedTailDisposition::RetryExpectedTail,
-            options,
-            host,
-        )
+        .append_event(Event::RecoveryCheckpointCleared, now, host)
         .await
         .map_err(RecoveryCheckpointError::from)?;
     Ok(())
@@ -270,15 +261,9 @@ impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
         let mut log = session.log.lock().await;
         // Read under the lock a steer is saved under, so neither write drops the other's.
         append_steers(&mut checkpoint.execution, session.steering.unplaced());
-        write_checkpoint(
-            session,
-            &self.handles().host,
-            log.as_mut(),
-            checkpoint,
-            FailedTailDisposition::RetryExpectedTail,
-        )
-        .await
-        .map_err(|error| CheckpointNotKept::new(error.to_string()))
+        write_checkpoint(session, &self.handles().host, log.as_mut(), checkpoint)
+            .await
+            .map_err(|error| CheckpointNotKept::new(error.to_string()))
     }
 
     async fn clear(&self) -> Result<(), CheckpointNotKept> {
@@ -301,13 +286,9 @@ impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
         let Some(writable) = log.as_mut() else {
             return Err(CheckpointNotKept::new(RecoveryCheckpointError::Unavailable.to_string()));
         };
-        clear_recovery_checkpoint(
-            writable,
-            &self.handles().host.log_options,
-            &self.handles().host.session_host(),
-        )
-        .await
-        .map_err(|error| CheckpointNotKept::new(error.to_string()))
+        clear_recovery_checkpoint(writable, &self.handles().host.session_host())
+            .await
+            .map_err(|error| CheckpointNotKept::new(error.to_string()))
     }
 }
 

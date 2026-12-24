@@ -1,6 +1,7 @@
 //! Running one turn for an ACP client.
 
 pub mod agent_config;
+pub mod cache_keepalive;
 pub mod client_system_prompt;
 pub mod committed_files;
 pub mod context;
@@ -13,6 +14,7 @@ pub mod elicitation_url_id;
 pub mod gateway_refresh;
 pub mod gateway_tools;
 pub mod handle_prompt;
+pub mod history_summary;
 pub mod history_turn;
 pub mod host_tools;
 pub mod image_admission;
@@ -23,7 +25,7 @@ pub mod input;
 pub mod mcp_bridge;
 mod mcp_catalog;
 #[cfg(test)]
-mod mcp_catalog_tests;
+pub(crate) mod mcp_catalog_tests;
 pub mod mcp_definition;
 pub mod mcp_runtime_adapter;
 pub mod operation;
@@ -39,6 +41,7 @@ pub mod reasoning;
 pub mod recovery_checkpoint;
 pub mod runtime_deps;
 mod session_event;
+pub mod session_history;
 pub mod skill_call;
 pub mod subagent_child;
 pub mod subagent_host;

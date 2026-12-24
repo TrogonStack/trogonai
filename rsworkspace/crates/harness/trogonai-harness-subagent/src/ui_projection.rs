@@ -46,6 +46,10 @@ pub use constants::{
 /// [`CONSUMER_ID`], as the bounded type a [`ConsumerCursor`](crate::communication::ConsumerCursor)
 /// compares against.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "the reader name is a short constant with no NUL, inside the bound"
+)]
 pub fn consumer_id() -> ConsumerId {
     ConsumerId::new(CONSUMER_ID).expect("a reader name trogonai chose itself")
 }
@@ -95,6 +99,9 @@ pub struct Approval {
     pub explanation: Option<String>,
     /// The command it would run, unbounded, when it is a tool approval.
     pub command: Option<String>,
+    /// What the repository's git config would make that command run, as the
+    /// text a person reads under it, when the child was shown any.
+    pub repository_git_programs: Option<String>,
     /// The file change it would make, when it is a file approval.
     pub file: Option<FileApprovalRequest>,
 }
@@ -578,13 +585,19 @@ pub fn clone_latest_failure_reason(events: &[Event]) -> Option<String> {
 /// Projects one approval for display.
 #[must_use]
 pub fn project_approval(approval: &crate::communication::Approval) -> Approval {
-    let (kind, command, file) = match &approval.subject {
-        ApprovalSubject::Tool { command, file, .. } => (
+    let (kind, command, repository_git_programs, file) = match &approval.subject {
+        ApprovalSubject::Tool {
+            command,
+            repository_git_programs,
+            file,
+            ..
+        } => (
             ApprovalKind::Tool,
             command.as_ref().map(|value| value.as_str().to_owned()),
+            repository_git_programs.as_ref().map(|value| value.as_str().to_owned()),
             file.clone(),
         ),
-        ApprovalSubject::Relationship(_) => (ApprovalKind::Relationship, None, None),
+        ApprovalSubject::Relationship(_) => (ApprovalKind::Relationship, None, None, None),
     };
     Approval {
         id: approval.id.clone(),
@@ -593,6 +606,7 @@ pub fn project_approval(approval: &crate::communication::Approval) -> Approval {
         label: dupe_bounded(approval.label.as_str()),
         explanation: approval.explanation.as_ref().map(|value| dupe_bounded(value.as_str())),
         command,
+        repository_git_programs,
         file,
     }
 }
@@ -955,7 +969,7 @@ impl<'sessions> Loader<'sessions> {
         cursor: Option<&TreeCursor>,
         anchor_id: Option<&SessionId>,
     ) -> LoadResult {
-        let tree_limit = PageLimit::new(MAX_NODES).expect("MAX_NODES is within PageLimit's bound");
+        let tree_limit = PageLimit::MAX;
         self.load_page_with_tree_limit(host, root_id, owner, registry, cursor, anchor_id, tree_limit)
             .await
     }
@@ -1108,15 +1122,18 @@ async fn project_attach_candidate<E>(
     };
 
     let manager = Manager::new(sessions);
-    let command = Command::validated(CommandInput {
+    let Ok(command) = Command::validated(CommandInput {
         inspect: Some(InspectInput {
             id: Some(summary.id.as_str().to_owned()),
             sections: vec![InspectSection::Status, InspectSection::Relationship],
             ..InspectInput::default()
         }),
         ..CommandInput::default()
-    })
-    .expect("a status and relationship inspection of a known session id");
+    }) else {
+        candidate.failure = Some(FailureCode::InvalidState);
+        candidate.eligible = false;
+        return candidate;
+    };
     let context = Context::new(root_id.clone(), UnixMillis::new(0));
     match manager.execute(host, &command, &context).await {
         Ok(Execution::Inspection(inspection)) => {

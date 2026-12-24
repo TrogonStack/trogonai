@@ -8,12 +8,13 @@ use std::path::Path;
 
 use anyhow::{Context, ensure};
 use bollard::Docker;
-use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use trogon_sandbox_contract::Digest;
+use trogon_sandbox_providers::BoundedDocker;
+use trogon_sandbox_providers::next_within_idle;
 
 use super::images::{ImageLoads, LoadedImage};
 
@@ -44,11 +45,21 @@ struct Manifest {
     repo_tags: Option<Vec<String>>,
 }
 
+async fn load_image(docker: &Docker, image: File) -> anyhow::Result<()> {
+    let stream = ReaderStream::new(tokio::fs::File::from_std(image));
+    let options = bollard::query_parameters::ImportImageOptions::default();
+    let mut response = std::pin::pin!(docker.import_image_stream(options, stream, None));
+    while let Some(progress) = next_within_idle(&mut response, "import_image_stream", docker.timeout()).await? {
+        progress?;
+    }
+    Ok(())
+}
+
 async fn save_image(docker: &Docker, image: &str) -> anyhow::Result<File> {
     let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
-    let mut chunks = docker.export_image(image);
-    while let Some(chunk) = chunks.try_next().await? {
-        file.write_all(&chunk).await?;
+    let mut chunks = std::pin::pin!(docker.export_image(image));
+    while let Some(chunk) = next_within_idle(&mut chunks, "export_image", docker.timeout()).await? {
+        file.write_all(&chunk?).await?;
     }
     file.rewind().await?;
     Ok(file.into_std().await)
@@ -76,13 +87,13 @@ fn manifest(file: &mut File) -> anyhow::Result<Manifest> {
 
 /// The image a checkpoint of a container running `image` must name as its parent.
 pub(crate) async fn checkpoint_parent(docker: &Docker, image: &str) -> anyhow::Result<Digest> {
-    let inspected = docker.inspect_image(image).await?;
+    let inspected = docker.bounded_inspect_image(image).await?;
     let rebuilt_from = inspected
         .config
         .and_then(|config| config.labels)
         .and_then(|mut labels| labels.remove(CHECKPOINT_PARENT_LABEL));
     let id = match rebuilt_from {
-        Some(parent) => docker.inspect_image(&parent).await?.id,
+        Some(parent) => docker.bounded_inspect_image(&parent).await?.id,
         None => inspected.id,
     };
     Ok(Digest::new(id.context("source image ID")?)?)
@@ -90,13 +101,13 @@ pub(crate) async fn checkpoint_parent(docker: &Docker, image: &str) -> anyhow::R
 
 pub(crate) async fn capture(docker: &Docker, parent: Digest, commit: &str, dir: &Path) -> anyhow::Result<()> {
     let original = docker
-        .inspect_image(parent.as_str())
+        .bounded_inspect_image(parent.as_str())
         .await?
         .root_fs
         .and_then(|fs| fs.layers)
         .context("parent layers")?;
     let committed = docker
-        .inspect_image(commit)
+        .bounded_inspect_image(commit)
         .await?
         .root_fs
         .and_then(|fs| fs.layers)
@@ -200,7 +211,11 @@ pub(crate) async fn restore(
     cell: &tokio::sync::OnceCell<LoadedImage>,
 ) -> anyhow::Result<String> {
     let fs: Filesystem = serde_json::from_reader(File::open(dir.join(FILESYSTEM_METADATA))?)?;
-    let base = docker.inspect_image(parent).await?.id.context("parent image ID")?;
+    let base = docker
+        .bounded_inspect_image(parent)
+        .await?
+        .id
+        .context("parent image ID")?;
     ensure!(base == fs.parent.as_str(), "checkpoint parent image has changed");
     let loaded = cell
         .get_or_try_init(|| async {
@@ -212,12 +227,9 @@ pub(crate) async fn restore(
             let name = tag.name.clone();
             let dir = dir.to_owned();
             let image = tokio::task::spawn_blocking(move || rebuild(archive, &dir, &fs, name)).await??;
-            let stream = ReaderStream::new(tokio::fs::File::from_std(image));
-            let options = bollard::query_parameters::ImportImageOptions::default();
-            let mut response = docker.import_image_stream(options, stream, None);
-            while response.try_next().await?.is_some() {}
+            load_image(docker, image).await?;
             let image = docker
-                .inspect_image(&tag.name)
+                .bounded_inspect_image(&tag.name)
                 .await?
                 .id
                 .context("loaded checkpoint image ID")?;
@@ -226,3 +238,6 @@ pub(crate) async fn restore(
         .await?;
     Ok(loaded.image.clone())
 }
+
+#[cfg(test)]
+mod tests;

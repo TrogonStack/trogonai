@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! What a sign-in has used, as its provider reports it.
 //!
 //! AI Gateway reports per-model usage, ChatGPT reports a Codex plan's limits

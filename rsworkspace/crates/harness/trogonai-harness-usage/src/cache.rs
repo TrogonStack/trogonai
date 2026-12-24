@@ -45,6 +45,10 @@ impl Identity {
         &self.0
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a hex digest with a fixed .json or .lock suffix is a single safe name"
+    )]
     fn file(&self, suffix: &str) -> LeafName {
         LeafName::new(format!("{}{suffix}", self.0)).expect("a hex digest with a fixed suffix is a single safe name")
     }
@@ -202,6 +206,10 @@ struct Wire {
 
 /// The file contents for an entry.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "a cache entry is plain data with string map keys, which serde_json always serializes"
+)]
 pub fn encode(identity: &Identity, entry: &Entry) -> Vec<u8> {
     let wire = Wire {
         schema_version: SCHEMA_VERSION,
@@ -267,6 +275,7 @@ pub struct Waiting<'a> {
     pub cancel: &'a CancelToken,
 }
 
+#[expect(clippy::expect_used, reason = "DIR_NAME is a single safe name")]
 fn dir_name() -> LeafName {
     LeafName::new(DIR_NAME).expect("the cache directory name is a single safe name")
 }

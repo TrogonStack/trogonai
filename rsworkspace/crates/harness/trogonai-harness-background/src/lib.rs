@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Processes the runtime started and left running, and what it says when it wants a
 //! person's attention.
 //!

@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trogonai-board.fullname" . }}
+  labels:
+    {{- include "trogonai-board.labels" . | nindent 4 }}
+data:
+  BOARD_LISTEN: {{ printf "0.0.0.0:%v" .Values.containerPort | quote }}
+  BOARD_TENANT: {{ required "board.tenant is required" .Values.board.tenant | quote }}
+  BOARD_NATS_URL: {{ required "board.nats.url is required" .Values.board.nats.url | quote }}
+  {{- if eq (include "trogonai-board.natsIdentity" .) "credentials" }}
+  BOARD_NATS_CREDS: /var/run/board/nats/credentials.creds
+  {{- else }}
+  {{- $tls := trimSuffix "/" .Values.natsTLS.mountPath }}
+  BOARD_NATS_CERT: {{ printf "%s/tls.crt" $tls | quote }}
+  BOARD_NATS_KEY: {{ printf "%s/tls.key" $tls | quote }}
+  BOARD_NATS_CA: {{ printf "%s/ca.crt" $tls | quote }}
+  {{- end }}
+  BOARD_OIDC_ISSUER: {{ required "board.oidc.issuer is required" .Values.board.oidc.issuer | quote }}
+  BOARD_OIDC_AUDIENCE: {{ required "board.oidc.audience is required" .Values.board.oidc.audience | quote }}
+  {{- with .Values.board.oidc.acceptedAudiences }}
+  BOARD_OIDC_ACCEPTED_AUDIENCES: {{ join "," . | quote }}
+  {{- end }}
+  {{- if eq (include "trogonai-board.signIn" .) "trusted-proxy" }}
+  BOARD_AUTH_MODE: trusted-proxy
+  BOARD_PUBLIC_URL: {{ .Values.board.signIn.publicUrl | quote }}
+  {{- end }}
+  BOARD_SPICEDB_ENDPOINT: {{ required "board.spicedb.endpoint is required" .Values.board.spicedb.endpoint | quote }}
+  {{- if (.Values.board.spicedb.caSecret | default dict).name }}
+  BOARD_SPICEDB_CA_FILE: /var/run/board/spicedb/ca.crt
+  {{- end }}
+  BOARD_WATCHER_NATS_PREFIXES: {{ join "," .Values.board.watcherNatsPrefixes | quote }}
+  BOARD_WATCHER_PRIVATE_HTTP_ORIGINS: {{ join "," .Values.board.watcherPrivateHttpOrigins | quote }}
+  {{- with .Values.board.auditProject }}
+  BOARD_AUDIT_PROJECT: {{ . | quote }}
+  {{- end }}
+  {{- with (.Values.board.telemetry | default dict).otlpMetricsEndpoint }}
+  OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: {{ . | quote }}
+  {{- end }}
+  RUST_LOG: {{ .Values.logFilter | quote }}

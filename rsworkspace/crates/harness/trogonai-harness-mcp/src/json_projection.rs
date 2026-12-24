@@ -7,9 +7,6 @@
 use serde_json::Value;
 use trogonai_harness_text::{ModelText, mask_secrets};
 
-mod constants;
-use constants::{SERIALIZE_CANNOT_FAIL, TEXT_SERIALIZE_CANNOT_FAIL};
-
 /// Appends the MCP result projection of `value` to `out`.
 ///
 /// When `mask_strings` is false, strings are sanitized without hiding their
@@ -18,7 +15,7 @@ use constants::{SERIALIZE_CANNOT_FAIL, TEXT_SERIALIZE_CANNOT_FAIL};
 pub fn write_json_projection(out: &mut String, value: &Value, mask_strings: bool) {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => {
-            out.push_str(&serde_json::to_string(value).expect(SERIALIZE_CANNOT_FAIL));
+            out.push_str(&crate::json_text::value(value));
         }
         Value::String(text) => {
             let sanitized = ModelText::sanitized(text);
@@ -27,7 +24,7 @@ pub fn write_json_projection(out: &mut String, value: &Value, mask_strings: bool
             } else {
                 sanitized.into_string()
             };
-            out.push_str(&serde_json::to_string(&projected).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+            out.push_str(&crate::json_text::string(&projected));
         }
         Value::Array(items) => {
             out.push('[');
@@ -45,7 +42,7 @@ pub fn write_json_projection(out: &mut String, value: &Value, mask_strings: bool
                 if index > 0 {
                     out.push(',');
                 }
-                out.push_str(&serde_json::to_string(key).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+                out.push_str(&crate::json_text::string(key));
                 out.push(':');
                 write_json_projection(out, item, mask_strings);
             }

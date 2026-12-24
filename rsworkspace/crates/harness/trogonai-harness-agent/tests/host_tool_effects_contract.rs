@@ -1,5 +1,7 @@
 //! Public host-tool scheduling contracts through the real registry and dispatcher.
 
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -150,6 +152,7 @@ fn definition(name: &str, policy: HostToolExecutionPolicy) -> HostToolDefinition
                 ToolRisk::Reversible
             },
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         },
         approval_policy: ApprovalPolicy::Standard,
         requires_approval: true,
@@ -161,6 +164,7 @@ fn definition(name: &str, policy: HostToolExecutionPolicy) -> HostToolDefinition
         guidance: None,
         presentation: CallPresentation::new(ToolActivityKind::Command),
         file_mutation: None,
+        arguments: trogonai_harness_tooling::argument_mapping::ArgumentMapping::default(),
     }
 }
 

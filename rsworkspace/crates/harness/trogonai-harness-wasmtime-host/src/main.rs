@@ -1,5 +1,7 @@
 //! Thin command-line runner for trogonai components.
 
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 use std::env;
 use std::io::Write as _;
 use std::sync::Arc;
@@ -490,6 +492,14 @@ fn parse_native_options(arguments: impl IntoIterator<Item = String>) -> anyhow::
                     bail!("--file-tool-components may only be given once");
                 }
             }
+            "--definitions" => {
+                let value = arguments
+                    .next()
+                    .context("--definitions requires the agent definition's directory")?;
+                if options.definitions.replace(std::path::PathBuf::from(value)).is_some() {
+                    bail!("--definitions may only be given once");
+                }
+            }
             "--admit-workspace" => options.admit_workspace = true,
             "--admit-process" => options.admit_process = true,
             "--admit-pty" => options.admit_pty = true,
@@ -542,6 +552,7 @@ fn parse_native_options(arguments: impl IntoIterator<Item = String>) -> anyhow::
             || options.workspace_execute
             || options.workspace_files
             || options.file_tool_components.is_some()
+            || options.definitions.is_some()
             || options.admit_workspace
             || options.admit_process
             || options.admit_pty

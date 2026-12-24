@@ -54,7 +54,7 @@ async fn model_catalog_snapshot<Transport>(handles: &PromptHandles<Transport>) -
         discovery: live.runtime.discovery,
         deferred: live.runtime.deferred_discovery,
     };
-    let watched = guard.watched().expect("live checked above, guard still held");
+    let watched = crate::session_mcp::WatchedLease::over(live);
     snapshot_model_catalog(&watched, progress, false, &revoked)
 }
 

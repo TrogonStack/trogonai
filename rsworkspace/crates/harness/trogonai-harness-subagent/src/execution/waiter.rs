@@ -69,7 +69,7 @@ impl ChildWaiter {
     /// weak handle can say it without reconstructing the waiter around it.
     fn raise(signal: &Mutex<Signal>) {
         let waiting = {
-            let mut signal = signal.lock().expect("nothing panics holding a child's signal");
+            let mut signal = lock_signal(signal);
             signal.raised = true;
             std::mem::take(&mut signal.waiting)
         };
@@ -116,8 +116,17 @@ impl ChildWaiter {
 
     /// The shared state, which only a panic while holding it could lose.
     fn locked(&self) -> std::sync::MutexGuard<'_, Signal> {
-        self.signal.lock().expect("nothing panics holding a child's signal")
+        lock_signal(&self.signal)
     }
+}
+
+/// A child's signal, which only a panic while holding it could lose.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned signal means another thread already panicked mid-update"
+)]
+fn lock_signal(signal: &Mutex<Signal>) -> std::sync::MutexGuard<'_, Signal> {
+    signal.lock().expect("nothing panics holding a child's signal")
 }
 
 /// The waiters an owner has been asked to tell when a run ends.

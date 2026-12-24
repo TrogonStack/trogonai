@@ -100,6 +100,7 @@ impl VercelRequest {
 }
 
 /// The document that asks the sandbox to run `command` in `cwd`.
+#[expect(clippy::expect_used, reason = "a request of borrowed strings serializes")]
 fn request_body(command: &str, cwd: &str) -> String {
     let body = RequestBody {
         command: "sh",

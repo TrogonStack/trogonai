@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Session-host ownership through real durable inbox, scheduler and runtime seams.
 
 #[path = "support/session_host_runtime.rs"]

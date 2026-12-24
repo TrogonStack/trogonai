@@ -3,6 +3,8 @@
 use std::fmt::Write as _;
 
 use thiserror::Error;
+use trogonai_harness_terminal::RenderCursor;
+use trogonai_harness_terminal::engine::snapshot::InvalidRenderCellError;
 use trogonai_harness_terminal::engine::{FeedError, Grid, InvalidGridSize};
 use trogonai_harness_types::Metrics;
 
@@ -537,6 +539,7 @@ pub fn flush_frame(input: FrameCommitInput<'_>) -> Result<FrameCommitResult, Ter
     input.surface.plan.validate()?;
     input.surface.validate()?;
     let target = input.surface.copy_to_target_grid()?;
+    let target_cursor = target_cursor(&target)?;
     input.scroll_plan.validate(target.rows())?;
     input.repaint_window.validate(input.surface.plan)?;
     if input.document_append.reset_replay && !input.surface.plan.reset_terminal {
@@ -592,7 +595,7 @@ pub fn flush_frame(input: FrameCommitInput<'_>) -> Result<FrameCommitResult, Ter
             input.scroll_plan.commit(0),
             FrameScrollAttribution::default(),
             false,
-            &target,
+            target_cursor,
         ));
     }
 
@@ -659,7 +662,7 @@ pub fn flush_frame(input: FrameCommitInput<'_>) -> Result<FrameCommitResult, Ter
         scroll_commit,
         accepted.scroll_attribution,
         accepted.document_append_committed,
-        &target,
+        target_cursor,
     ))
 }
 
@@ -670,9 +673,8 @@ fn committed_result(
     scroll_commit: FrameScrollCommit,
     scroll_attribution: FrameScrollAttribution,
     document_append_committed: bool,
-    target: &Grid,
+    cursor: RenderCursor,
 ) -> FrameCommitResult {
-    let cursor = target.render_snapshot().expect("a validated target").cursor();
     FrameCommitResult {
         bytes_written,
         changed_cells,
@@ -1380,6 +1382,17 @@ fn target_matches(previous: &Grid, target: &Grid, window: &FrameRepaintWindow) -
                         .is_some_and(|(left, right)| grid_cells_equal(previous, left, target, right))
                 })
             })
+        })
+}
+
+/// Reads where the frame leaves the cursor, refusing a frame the terminal could not show.
+fn target_cursor(target: &Grid) -> Result<RenderCursor, FrameSurfaceError> {
+    target
+        .render_snapshot()
+        .map(|snapshot| snapshot.cursor())
+        .map_err(|error| match error {
+            InvalidRenderCellError::UnknownCombiningSuffix => FrameSurfaceError::MissingCombiningSuffixResource,
+            InvalidRenderCellError::Snapshot(_) => FrameSurfaceError::InvalidGridSize,
         })
 }
 

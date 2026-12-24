@@ -54,8 +54,11 @@ fn allowed_domains_pass_through_uninspected_and_addresses_are_granted_by_address
         r#"{"network": {"allowedDomains": ["api.example.com", "10.0.0.5"], "deniedDomains": []},
             "filesystem": {"denyRead": [], "allowWrite": [], "denyWrite": []}}"#,
     )?;
-    assert!(has(&lines, "network: api.example.com, not inspected"), "{lines:?}");
-    assert!(has(&lines, "network: 10.0.0.5/32, by address"), "{lines:?}");
+    assert!(
+        has(&lines, "network: api.example.com passes through uninspected"),
+        "{lines:?}"
+    );
+    assert!(has(&lines, "network: 10.0.0.5/32 allowed by address"), "{lines:?}");
     Ok(())
 }
 

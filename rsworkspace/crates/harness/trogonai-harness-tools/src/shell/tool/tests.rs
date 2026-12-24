@@ -258,28 +258,42 @@ impl trogonai_harness_contracts::PermissionGate for CanonicalGate {
     }
 }
 
-#[test]
-fn dispatcher_admission_sees_the_same_explicit_action_as_shell_decode() {
+fn dispatch_through(tool: ShellTool, admitted: &[serde_json::Value], refused: &[serde_json::Value]) {
+    let name = tool.spec().name.clone();
     let gate = Arc::new(CanonicalGate::default());
-    let dispatcher = trogonai_harness_tooling::Dispatcher::new(registry_for(served_tool()), gate.clone());
+    let dispatcher = trogonai_harness_tooling::Dispatcher::new(registry_for(tool), gate.clone());
     let context = context();
-    for arguments in [
-        json!({"command": COMMAND, "cwd":"/tmp"}),
-        json!({"session_id":"shell-r", "chars":"hello"}),
-        json!({"session_id":"shell-r", "force":true}),
-    ] {
-        let decoded = crate::shell::try_decode(&arguments).unwrap();
-        let call = trogonai_harness_types::ToolCall::local(
-            context.call_id.clone(),
-            trogonai_harness_types::ToolName::new("shell").unwrap(),
-            arguments.to_string(),
-        );
+    for arguments in admitted {
+        let decoded = crate::shell::try_decode(arguments).unwrap();
+        let call =
+            trogonai_harness_types::ToolCall::local(context.call_id.clone(), name.clone(), arguments.to_string());
         let result = block_on(dispatcher.dispatch(&call, &context));
-        assert_eq!(result.status, trogonai_harness_types::ToolStatus::Denied);
+        assert_eq!(
+            result.status,
+            trogonai_harness_types::ToolStatus::Denied,
+            "{name} {arguments}"
+        );
         assert_eq!(gate.0.lock().unwrap().last().unwrap()["action"], decoded.action.label());
     }
     let count = gate.0.lock().unwrap().len();
-    for arguments in [
+    for arguments in refused {
+        let call =
+            trogonai_harness_types::ToolCall::local(context.call_id.clone(), name.clone(), arguments.to_string());
+        assert_eq!(
+            block_on(dispatcher.dispatch(&call, &context)).status,
+            trogonai_harness_types::ToolStatus::Error,
+            "{name} {arguments}"
+        );
+    }
+    assert_eq!(
+        gate.0.lock().unwrap().len(),
+        count,
+        "invalid or ambiguous calls never reach permission"
+    );
+}
+
+fn refused_by_both() -> Vec<serde_json::Value> {
+    vec![
         json!({"session_id":"shell-r"}),
         json!({"command":COMMAND, "session_id":"shell-r"}),
         json!({"request":{"command":COMMAND}}),
@@ -287,21 +301,37 @@ fn dispatcher_admission_sees_the_same_explicit_action_as_shell_decode() {
         json!({"action":"write", "session_id":"shell-r", "chars":"hello"}),
         json!({"action":"poll", "session_id":"shell-r"}),
         json!({"command":3}),
-    ] {
-        let call = trogonai_harness_types::ToolCall::local(
-            context.call_id.clone(),
-            trogonai_harness_types::ToolName::new("shell").unwrap(),
-            arguments.to_string(),
-        );
-        assert_eq!(
-            block_on(dispatcher.dispatch(&call, &context)).status,
-            trogonai_harness_types::ToolStatus::Error
-        );
-    }
-    assert_eq!(
-        gate.0.lock().unwrap().len(),
-        count,
-        "invalid or ambiguous calls never reach permission"
+    ]
+}
+
+#[test]
+fn dispatcher_admission_sees_the_same_explicit_action_as_shell_decode() {
+    let mut refused = refused_by_both();
+    refused.extend([
+        json!({"session_id":"shell-r", "chars":"hello"}),
+        json!({"command": COMMAND, "tty": true}),
+    ]);
+    dispatch_through(
+        served_tool(),
+        &[
+            json!({"command": COMMAND, "cwd":"/tmp"}),
+            json!({"session_id":"shell-r", "yield_time_ms": 5000}),
+            json!({"session_id":"shell-r", "force":true}),
+        ],
+        &refused,
+    );
+}
+
+#[test]
+fn shell_session_admission_sees_the_same_explicit_action_as_shell_decode() {
+    dispatch_through(
+        served_tool().session(),
+        &[
+            json!({"command": COMMAND, "cwd":"/tmp"}),
+            json!({"session_id":"shell-r", "chars":"hello"}),
+            json!({"session_id":"shell-r", "force":true}),
+        ],
+        &refused_by_both(),
     );
 }
 
@@ -319,19 +349,80 @@ fn a_run_without_an_action_still_spends_command_authority() {
 
 #[test]
 fn every_run_uses_command_authority_including_tty_runs() {
-    let tool = ShellTool::new();
+    for tool in [ShellTool::new(), ShellTool::new().session()] {
+        assert!(tool.uses_command_authority(&json!({
+            "action": "run",
+            "command": "printf marker",
+        })));
+        assert!(tool.uses_command_authority(&json!({
+            "action": "run",
+            "command": "printf marker",
+            "tty": true,
+        })));
+        assert!(!tool.uses_command_authority(&json!({
+            "action": "stop",
+            "session_id": "shell-r",
+        })));
+    }
+}
 
-    assert!(tool.uses_command_authority(&json!({
-        "action": "run",
-        "command": "printf marker",
-    })));
-    assert!(tool.uses_command_authority(&json!({
-        "action": "run",
-        "command": "printf marker",
-        "tty": true,
-    })));
-    assert!(!tool.uses_command_authority(&json!({
-        "action": "stop",
-        "session_id": "shell-r",
-    })));
+#[test]
+fn shell_session_is_shell_under_its_own_name_with_the_interactive_fields() {
+    let shell = ShellTool::new();
+    let session = shell.session();
+
+    assert_eq!(shell.spec().name.as_str(), "shell");
+    assert_eq!(session.spec().name.as_str(), "shell_session");
+    assert!(session.requires_approval());
+    assert_eq!(session.spec().permission_target, shell.spec().permission_target);
+    assert_eq!(session.spec().risk, shell.spec().risk);
+    for field in crate::shell::SESSION_FIELDS {
+        assert!(
+            session.spec().input_schema["properties"].get(field).is_some(),
+            "{field}"
+        );
+    }
+    for field in crate::shell::INTERACTIVE_FIELDS {
+        assert!(shell.spec().input_schema["properties"].get(field).is_none(), "{field}");
+    }
+}
+
+#[test]
+fn shell_refuses_the_interactive_fields_and_points_at_shell_session() {
+    let shell = served_tool();
+    let session = served_tool().session();
+    for arguments in [
+        json!({"action": "run", "command": "python3", "tty": true}),
+        json!({"action": "run", "command": "ls", "profile": "clean"}),
+        json!({"action": "run", "command": "ls", "reload": true}),
+        json!({"action": "interact", "session_id": "shell-r", "chars": "q"}),
+        json!({"action": "interact", "session_id": "shell-r", "keys": ["ctrl-c"]}),
+        json!({"request": {"action": "run", "command": "python3", "tty": true}}),
+    ] {
+        let refusal = shell
+            .validate(&arguments)
+            .expect_err("shell takes no interactive field");
+        assert!(refusal.contains("shell_session"), "{refusal}");
+        assert!(!refusal.contains("retry_with"), "{refusal}");
+        if arguments.get("request").is_none() {
+            session.validate(&arguments).expect("shell_session takes it");
+        }
+    }
+    for arguments in [
+        json!({"action": "run", "command": "ls", "tty": null, "chars": "null"}),
+        json!({"action": "interact", "session_id": "shell-r"}),
+    ] {
+        shell
+            .validate(&arguments)
+            .expect("absent interactive fields are not named");
+    }
+}
+
+#[test]
+fn a_shell_session_retry_names_shell_session() {
+    let refusal = served_tool()
+        .session()
+        .validate(&json!({"action": "run", "command": "ls", "tty": true, "yield_time_ms": "500"}))
+        .expect_err("a number sent as text is repaired, not run");
+    assert!(refusal.contains("Call shell_session once"), "{refusal}");
 }

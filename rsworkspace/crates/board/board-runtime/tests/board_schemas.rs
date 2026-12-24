@@ -6,10 +6,12 @@ use board_runtime::{
     Store,
     board_schemas::{BoardSchemaError, DataSchema, NewSchema},
 };
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 
-const STUDIO: &str = "brd-01jd0000000000000000000000";
-const LAB: &str = "brd-01jd0000000000000000000001";
+const STUDIO: &str = "brd_01jd0000000000000000000000";
+const LAB: &str = "brd_01jd0000000000000000000001";
+const STREAM: &str = "BOARD_SCOPED_SCHEMAS";
 
 fn schema(name: &str, version: u32) -> NewSchema {
     NewSchema {
@@ -37,7 +39,7 @@ async fn ids(store: &Store, board: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn registry_retains_immutable_versions_on_one_board() -> anyhow::Result<()> {
-    let server = common::Server::start().await;
+    let server = common::Server::start_restartable().await;
     let store = Store::open(server.jetstream().await).await?;
     let registry = &store.board_schemas;
     assert_eq!(ids(&store, STUDIO).await, ["git-commit@1", "vercel-deployment@1"]);
@@ -249,5 +251,38 @@ async fn registry_cap_applies_to_each_board_under_concurrent_writes() -> anyhow:
     );
     assert!(registry.register(LAB, "bob", schema("next", 1)).await?.created);
     assert_eq!(ids(&store, LAB).await.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_identical_registrations_create_one_version() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let stores = join_all((0..8).map(|_| Store::open(js.clone()))).await;
+    let stores = stores.into_iter().collect::<Result<Vec<_>, _>>()?;
+
+    let actors: Vec<_> = (0..stores.len()).map(|index| format!("actor-{index}")).collect();
+    let results = join_all(
+        stores
+            .iter()
+            .zip(&actors)
+            .map(|(store, actor)| store.board_schemas.register(STUDIO, actor, schema("fixture", 1))),
+    )
+    .await;
+    let results = results.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(results.iter().filter(|registration| registration.created).count(), 1);
+    let creator = results
+        .iter()
+        .find(|registration| registration.created)
+        .and_then(|registration| registration.schema.registered_by.clone());
+    assert!(
+        results
+            .iter()
+            .all(|registration| registration.schema.registered_by == creator),
+        "every caller sees the one stored registration"
+    );
+
+    let mut stream = js.get_stream(STREAM).await?;
+    assert_eq!(stream.info().await?.state.messages, 1);
     Ok(())
 }

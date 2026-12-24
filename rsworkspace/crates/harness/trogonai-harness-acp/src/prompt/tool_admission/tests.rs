@@ -33,6 +33,7 @@ fn registered(name: &str) -> Arc<dyn Tool> {
         input_schema: serde_json::json!({}),
         permission_target: PermissionTarget::ToolName,
         risk: ToolRisk::ReadOnly,
+        permission_category: None,
     }))
 }
 
@@ -84,6 +85,7 @@ impl Session {
             mutations: None,
             journal: None,
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         }
     }

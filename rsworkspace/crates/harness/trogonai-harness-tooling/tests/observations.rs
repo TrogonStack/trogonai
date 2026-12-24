@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a call reports on its way out, besides its answer.
 
 use std::sync::Arc;
@@ -39,6 +41,7 @@ impl Reporter {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             answer,
         })

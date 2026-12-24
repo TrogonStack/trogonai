@@ -3,6 +3,8 @@
 //! call runs on a terminal in the workspace, malformed input is refused, and
 //! revoking the tool-call capability cancels an in-flight call.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;
@@ -62,7 +64,7 @@ impl Drop for Workspace {
 }
 
 fn pty_artifact() -> PathBuf {
-    required_component("trogonai-pty-tool.wasm").expect("component required")
+    required_component("trogonai-pty-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {

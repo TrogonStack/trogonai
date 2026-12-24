@@ -1,0 +1,186 @@
+edition = "2024";
+
+package trogonai.rex.v1;
+
+import "trogonai/rex/v1/common.proto";
+
+// Every request embeds RequestContext as field 1. Subject-derived host,
+// principal, and target remain authoritative over any assertion in the body.
+
+message ListSessionsRequest {
+  RequestContext context = 1;
+}
+
+message OpenSessionRequest {
+  RequestContext context = 1;
+  string display_name = 2;
+  repeated InitialWindow initial_windows = 3;
+  string idempotency_key = 4;
+}
+
+message GetHostStatusRequest {
+  RequestContext context = 1;
+}
+
+message GetStateSnapshotRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string snapshot_id = 3;
+  uint32 part = 4;
+}
+
+message ListWindowsRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+}
+
+message ListBlocksRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string window_id = 3;
+  BlockPlacement placement = 4;
+}
+
+message OpenWindowRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string display_name = 3;
+  LayoutNode layout = 4;
+  bool focus = 5;
+  string idempotency_key = 6;
+}
+
+message OpenPaneRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string anchor_id = 3;
+  string window_id = 4;
+  SplitDirection direction = 5;
+  SplitSide side = 6;
+  LayoutNode layout = 7;
+  double ratio = 8;
+  bool focus = 9;
+  string idempotency_key = 10;
+}
+
+message CloseSessionRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  bool undoable = 3;
+}
+
+message RenameSessionRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string display_name = 3;
+  uint64 expected_revision = 4;
+}
+
+message CloseWindowRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string window_id = 3;
+  bool undoable = 4;
+}
+
+message RenameWindowRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string window_id = 3;
+  string display_name = 4;
+  uint64 expected_revision = 5;
+}
+
+message CloseBlockRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string block_id = 3;
+  bool keep_last = 4;
+  uint32 undoable_for_secs = 5;
+}
+
+message ReadScreenRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string block_id = 3;
+  ScreenFormat format = 4;
+  bool trim = 5;
+  bool unwrap = 6;
+  uint32 max_bytes = 7;
+  uint64 blob_id = 8;
+  uint64 offset = 9;
+}
+
+message SendInputRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string block_id = 3;
+  string text = 4;
+  string request_id = 5;
+}
+
+message SendKeysRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string block_id = 3;
+  repeated KeyStroke keys = 4;
+  string request_id = 5;
+}
+
+message KeyStroke {
+  oneof key {
+    NamedKey named = 1;
+    string character = 2;
+  }
+  Modifiers mods = 3;
+  KeyAction action = 4;
+}
+
+message Modifiers {
+  bool shift = 1;
+  bool ctrl = 2;
+  bool alt = 3;
+  bool super = 4;
+}
+
+enum NamedKey {
+  NAMED_KEY_UNSPECIFIED = 0;
+  KEY_ENTER = 1;
+  KEY_ESCAPE = 2;
+  KEY_TAB = 3;
+  KEY_BACKSPACE = 4;
+  KEY_ARROW_UP = 5;
+  KEY_ARROW_DOWN = 6;
+  KEY_ARROW_LEFT = 7;
+  KEY_ARROW_RIGHT = 8;
+  KEY_HOME = 9;
+  KEY_END = 10;
+  KEY_PAGE_UP = 11;
+  KEY_PAGE_DOWN = 12;
+  KEY_F1 = 13;
+  KEY_F2 = 14;
+  KEY_F3 = 15;
+  KEY_F4 = 16;
+  KEY_F5 = 17;
+  KEY_F6 = 18;
+  KEY_F7 = 19;
+  KEY_F8 = 20;
+  KEY_F9 = 21;
+  KEY_F10 = 22;
+  KEY_F11 = 23;
+  KEY_F12 = 24;
+}
+
+message RenameBlockRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string block_id = 3;
+  string display_name = 4;
+  uint64 expected_revision = 5;
+}
+
+message GetProgramStatusRequest {
+  RequestContext context = 1;
+  string session_id = 2;
+  string block_id = 3;
+}

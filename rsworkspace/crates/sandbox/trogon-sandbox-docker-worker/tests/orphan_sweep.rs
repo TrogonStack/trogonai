@@ -5,7 +5,7 @@ mod docker_support;
 use std::sync::Arc;
 
 use docker_support::{ALPINE_IMAGE, TestResult, fresh_id};
-use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
+use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
 
 fn spec(provider: &LocalDockerProvider, role: &str) -> ContainerRunSpec {
     ContainerRunSpec {
@@ -31,7 +31,7 @@ fn spec(provider: &LocalDockerProvider, role: &str) -> ContainerRunSpec {
 
 #[tokio::test]
 async fn sweep_removes_only_this_owners_containers() -> TestResult {
-    let engine = Arc::new(BollardEngine::connect()?);
+    let engine = Arc::new(docker_support::engine().await?);
     let run = fresh_id();
     let mine = LocalDockerProvider::new(Arc::clone(&engine) as Arc<dyn DockerEngine>, "unused".to_string())
         .with_owner(format!("orphan-sweep-mine-{run}"));
@@ -39,6 +39,8 @@ async fn sweep_removes_only_this_owners_containers() -> TestResult {
         .with_owner(format!("orphan-sweep-other-{run}"));
     let unlabelled = LocalDockerProvider::new(Arc::clone(&engine) as Arc<dyn DockerEngine>, "unused".to_string());
 
+    // The raw engine does not pull on create, unlike the provider; a cold daemon has no alpine yet.
+    engine.ensure_image(ALPINE_IMAGE).await?;
     let started_mine = engine.create_and_start(spec(&mine, "workload")).await?.container_id;
     let started_other = engine.create_and_start(spec(&other, "workload")).await?.container_id;
     let started_plain = engine

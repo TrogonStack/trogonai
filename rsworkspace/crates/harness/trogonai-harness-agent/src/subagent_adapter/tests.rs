@@ -113,6 +113,7 @@ fn advertised_tools_drop_the_nested_subagent_entry() {
             input_schema: serde_json::json!({}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         },
         ToolSpec {
             name: ToolName::new("subagent").expect("name"),
@@ -120,6 +121,7 @@ fn advertised_tools_drop_the_nested_subagent_entry() {
             input_schema: serde_json::json!({}),
             risk: ToolRisk::ReadOnly,
             permission_target: PermissionTarget::ToolName,
+            permission_category: None,
         },
     ];
     assert_eq!(without_subagent_tools(&tools).len(), 1);
@@ -227,6 +229,17 @@ fn a_turn_that_recorded_no_outcome_is_reported_as_failed() {
 }
 
 #[test]
+fn a_child_whose_report_fell_due_says_so_rather_than_blaming_the_provider() {
+    assert_eq!(
+        child_run_outcome(
+            Some(TurnPresentationOutcome::Failed),
+            crate::finalization::FailedTurnCause::from_outcome(crate::finalization::PromptOutcome::ReportDue),
+        ),
+        Err(ServiceError::ReportDue)
+    );
+}
+
+#[test]
 fn the_admission_decides_effort_and_the_configuration_decides_the_rest() {
     let configured = AgentTurnSettings {
         service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
@@ -253,16 +266,23 @@ fn the_admission_decides_effort_and_the_configuration_decides_the_rest() {
     assert_eq!(settings.first_call_tool_choice, configured.first_call_tool_choice);
 }
 
+fn starting(recovery_checkpoint: Option<RecoveryCheckpoint>) -> ChildTurnStart {
+    ChildTurnStart {
+        turn_id: TurnId::new(4),
+        history: Vec::new(),
+        recovery_checkpoint,
+    }
+}
+
 #[test]
 fn a_child_prompt_is_served_by_the_provider_its_parent_is_bound_to() {
     let prompt = queued_prompt(
+        starting(None),
         &asked("go on"),
         &admitted(),
         routed(),
         trogonai_harness_types::ProviderId::Codex,
         AgentTurnSettings::default(),
-        Vec::new(),
-        None,
     );
 
     assert_eq!(prompt.provider, trogonai_harness_types::ProviderId::Codex);
@@ -271,13 +291,12 @@ fn a_child_prompt_is_served_by_the_provider_its_parent_is_bound_to() {
 #[test]
 fn a_prompt_with_no_checkpoint_resumes_nothing() {
     let prompt = queued_prompt(
+        starting(None),
         &asked("go on"),
         &admitted(),
         routed(),
         trogonai_harness_types::ProviderId::Gateway,
         AgentTurnSettings::default(),
-        Vec::new(),
-        None,
     );
 
     assert!(prompt.recovery.is_none());
@@ -286,13 +305,12 @@ fn a_prompt_with_no_checkpoint_resumes_nothing() {
 #[test]
 fn a_prompt_resuming_a_checkpoint_says_its_source_is_already_shown() {
     let prompt = queued_prompt(
+        starting(Some(interrupted_checkpoint())),
         &asked("go on"),
         &admitted(),
         routed(),
         trogonai_harness_types::ProviderId::Gateway,
         AgentTurnSettings::default(),
-        Vec::new(),
-        Some(interrupted_checkpoint()),
     );
 
     let recovery = prompt.recovery.expect("a resumed turn");
@@ -309,31 +327,29 @@ fn a_prompt_carries_every_grant_the_admission_captured() {
     ];
 
     let prompt = queued_prompt(
+        starting(None),
         &asked("go on"),
         &admission,
         routed(),
         trogonai_harness_types::ProviderId::Gateway,
         AgentTurnSettings::default(),
-        Vec::new(),
-        None,
     );
 
     assert_eq!(prompt.grants.grants(), admission.grants.as_slice());
 }
 
 #[test]
-fn a_child_prompt_is_the_first_turn_of_its_own_session() {
+fn a_child_prompt_runs_as_the_turn_it_was_queued_for() {
     let prompt = queued_prompt(
+        starting(None),
         &asked("go on"),
         &admitted(),
         routed(),
         trogonai_harness_types::ProviderId::Gateway,
         AgentTurnSettings::default(),
-        Vec::new(),
-        None,
     );
 
-    assert_eq!(prompt.turn_id, TurnId::new(1));
+    assert_eq!(prompt.turn_id, TurnId::new(4));
     assert_eq!(prompt.prompt, "go on");
 }
 

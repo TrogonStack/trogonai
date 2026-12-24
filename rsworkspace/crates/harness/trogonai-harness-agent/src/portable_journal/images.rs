@@ -21,6 +21,7 @@ struct ImageValue {
     images: Vec<JournalToolResult>,
 }
 
+#[expect(clippy::expect_used, reason = "a JSON value and typed tool results always serialize")]
 pub(super) fn wrap(value: Value, images: &[JournalToolResult]) -> Value {
     serde_json::to_value(ImageValue {
         value,

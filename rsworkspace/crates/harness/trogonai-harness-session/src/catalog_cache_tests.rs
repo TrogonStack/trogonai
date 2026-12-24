@@ -217,3 +217,7 @@ fn a_copied_session_and_a_same_size_rewrite_are_each_new_to_the_ranking() {
     let rewritten = ranking_stamp(&store).expect("a stamp").expect("present");
     assert_ne!(restored, rewritten);
 }
+
+fn leaf(name: &str) -> trogonai_harness_host::private_state::LeafName {
+    trogonai_harness_host::private_state::LeafName::new(name).expect("a test name is a leaf name")
+}

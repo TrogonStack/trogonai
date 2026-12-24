@@ -1,5 +1,7 @@
 //! Actual guest denials persist through the canonical disk adapter and ACP reopen.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 #[allow(dead_code)]
@@ -68,7 +70,8 @@ impl HostProviderBackend for Provider {
         let completion = if self.issue_calls && first {
             let calls = [
                 ("denied-read-a", "read_file", r#"{"path":"withheld.txt"}"#),
-                ("denied-read-b", "read_file", r#"{"path":"withheld.txt"}"#),
+                // A second file: identical reads in one batch are sent once.
+                ("denied-read-b", "read_file", r#"{"path":"withheld-b.txt"}"#),
                 (
                     "denied-write",
                     "write_file",
@@ -172,21 +175,14 @@ struct Typed {
 impl Typed {
     async fn open(disk: &Disk, backend: Arc<dyn SessionBackend>, provider: Arc<Provider>) -> anyhow::Result<Self> {
         let engine = engine()?;
-        let component = Component::from_file(
-            &engine,
-            support::required_component("trogonai-embed.wasm").expect("embed component required"),
-        )?;
+        let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
         let capabilities = NativeCapabilityOptions::default()
             .with_workspace_info(disk.info())
             .with_tool_roles(Arc::new(
                 NativeToolRoles::load(
                     &[
-                        ToolComponentPath::new(
-                            support::required_component("trogonai-workspace-read-tool.wasm").expect("read role"),
-                        )?,
-                        ToolComponentPath::new(
-                            support::required_component("trogonai-write-tool.wasm").expect("write role"),
-                        )?,
+                        ToolComponentPath::new(support::required_component("trogonai-workspace-read-tool.wasm"))?,
+                        ToolComponentPath::new(support::required_component("trogonai-write-tool.wasm"))?,
                     ],
                     Some(&disk.workspace),
                 )
@@ -317,6 +313,7 @@ impl Typed {
 async fn guest_denials_and_real_failure_keep_distinct_status_after_disk_reopen() -> anyhow::Result<()> {
     let disk = Disk::new()?;
     std::fs::write(disk.workspace.join("withheld.txt"), PRIVATE_CONTENT)?;
+    std::fs::write(disk.workspace.join("withheld-b.txt"), PRIVATE_CONTENT)?;
     let provider = Provider::new(true);
     let mut typed = Typed::open(&disk, disk.backend().await?, provider.clone()).await?;
     assert_eq!(

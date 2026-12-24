@@ -30,7 +30,10 @@ use crate::recovery::{Decision, FailureCause, Progress, RetryPacing, StallPolicy
 use crate::recovery_pause::pause_requested;
 use crate::request_image_budget::RequestByteLimit;
 use crate::route_status::default_recovery_diagnostic;
-use crate::runtime_config::{RuntimeConfig, STEP_LIMIT_WRAP_UP_GUIDANCE, StepBudget};
+use crate::runtime_config::{
+    REPORT_DUE_WRAP_UP_GUIDANCE, REPORT_DUE_WRAP_UP_MARK, RuntimeConfig, STEP_LIMIT_WRAP_UP_GUIDANCE,
+    STEP_LIMIT_WRAP_UP_MARK, StepBudget,
+};
 use crate::runtime_deps::ParentTurnDeliveryAck;
 use crate::telemetry::trace_step_begin;
 use crate::tool_admission::{IdenticalFailureEscalationState, TerminalValidationRetryState, TurnFileMutationDenials};
@@ -519,6 +522,8 @@ pub enum TurnLoopStartError {
 /// rather than two parallel lists, and the whole recovery position is one [`TurnRecoveryPlan`].
 #[derive(Debug)]
 pub struct TurnLoopState {
+    /// Provider-only view. Checkpoints keep the original execution and tool results.
+    pub(crate) compacted: crate::history_recovery::CompactedHistory,
     /// The file changes this turn has already been refused.
     pub file_mutation_denials: TurnFileMutationDenials,
     /// What the previous batch of calls was corrected for.
@@ -532,13 +537,11 @@ pub struct TurnLoopState {
     /// The credential this turn's requests go out on.
     pub authorization: trogonai_harness_types::ProviderAuthorization,
     /// The steps in a row that ran tools without the model saying anything.
-    pub silent_steps: SilentSteps,
+    pub silent_asks: SilentAsks,
     /// The reviews of its own work this turn has asked the model for.
     pub finish_review: FinishReview,
     /// Whether this turn has kept the agent's notes up to date, when it keeps any.
     pub project_notes: Option<crate::project_notes::NotesCheck>,
-    /// The output cap selected by this turn's one empty length-limited retry.
-    pub empty_length_retry_output_tokens: Option<std::num::NonZeroU32>,
     /// The request-local effort of the single resend of a cut-short reply.
     pub length_resend: crate::request_shape::LengthResend,
     /// Which step the turn is on, counting from one.
@@ -569,6 +572,11 @@ pub struct TurnLoopState {
     pub request_byte_limit: Option<ModelRequestByteLimit>,
     /// The phase of the run's time the model was last told about.
     pub run_time_told: Option<crate::run_clock::RunPhase>,
+    /// The phase of the turn's step limit the model was last told about.
+    pub steps_told: Option<crate::run_clock::RunPhase>,
+    /// The input and output tokens of every reply this turn accepted, which
+    /// its token budget is checked against before each step.
+    pub reply_tokens_spent: u64,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -596,6 +604,13 @@ pub struct ModelRequestCalibration {
 }
 
 impl TurnLoopState {
+    /// Whether the model has been told to wind down, by its run's time or by
+    /// its turn's steps.
+    #[must_use]
+    pub fn told_to_wind_down(&self) -> bool {
+        [self.run_time_told, self.steps_told].contains(&Some(crate::run_clock::RunPhase::WindingDown))
+    }
+
     pub(crate) fn validate_recovery(job: &QueuedPrompt) -> Result<(), TurnLoopStartError> {
         if job.recovery.as_ref().is_some_and(|recovery| {
             recovery.checkpoint.disposition == trogonai_harness_session::RecoveryCheckpointDisposition::HistoryOnly
@@ -653,10 +668,9 @@ impl TurnLoopState {
             },
             root_intent: root_intent(config, job)?,
             authorization: job.route.authorization.clone(),
-            silent_steps: SilentSteps::new(),
+            silent_asks: SilentAsks::new(),
             finish_review: FinishReview::new(),
             project_notes,
-            empty_length_retry_output_tokens: None,
             length_resend: crate::request_shape::LengthResend::default(),
             current_step_index: 0,
             last_step_context: turn_context,
@@ -682,9 +696,12 @@ impl TurnLoopState {
                 }
             },
             latest_recovery_diagnostic: None,
+            compacted: Default::default(),
             request_token_calibration: None,
             request_byte_limit: None,
             run_time_told: None,
+            steps_told: None,
+            reply_tokens_spent: 0,
         })
     }
 
@@ -750,8 +767,7 @@ impl TurnLoopState {
     }
 }
 
-pub use crate::constants::SUMMARIZE_WHAT_YOU_DID;
-use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS, SILENT_STEP_RUN_BEFORE_SUMMARY};
+use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
 
 /// The reviews a turn asks for before it accepts the model's final answer.
 ///
@@ -800,43 +816,45 @@ impl FinishReview {
     }
 }
 
-/// The turn's account of steps that ran tools and said nothing.
+/// The asks a turn spends on answers that said nothing.
 ///
-/// Here the count cannot be read without the flag, so however the loop branches the model is
-/// asked to say what it did at most once.
+/// However the loop branches, the model is asked to say what it did at most once, and for a
+/// silent last word at most once more.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SilentSteps {
-    run: usize,
+pub struct SilentAsks {
     asked: bool,
+    reasked: bool,
 }
 
-impl SilentSteps {
-    /// A turn that has not taken a step yet.
+impl SilentAsks {
+    /// A turn that has asked nothing yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self { run: 0, asked: false }
-    }
-
-    /// Records a step, and whether the model said anything of its own in it.
-    pub const fn stepped(&mut self, spoke: bool) {
-        self.run = if spoke { 0 } else { self.run + 1 };
-    }
-
-    /// How many steps in a row have run tools without a word.
-    #[must_use]
-    pub const fn run(&self) -> usize {
-        self.run
+        Self {
+            asked: false,
+            reasked: false,
+        }
     }
 
     /// Whether this step is the one that asks the model to say what it did.
     ///
+    /// A turn that ran tools and then ended without a word would leave the
+    /// person with no answer, however much the model narrated on the way.
     /// Answering yes spends the ask, because a turn that keeps asking the same
-    /// thing is a turn that never ends. A step the model spoke in, or one that
-    /// did not complete, is not a step to ask about.
-    pub const fn asks_for_a_summary(&mut self, completed: bool, spoke: bool) -> bool {
-        let asking = completed && !self.asked && !spoke && self.run >= SILENT_STEP_RUN_BEFORE_SUMMARY;
+    /// thing is a turn that never ends.
+    pub const fn asks_for_a_summary(&mut self, completed: bool, spoke: bool, ran_tools: bool) -> bool {
+        let asking = completed && !self.asked && !spoke && ran_tools;
         if asking {
             self.asked = true;
+        }
+        asking
+    }
+
+    /// Whether a last word that said nothing is asked for once more, spending the one ask.
+    pub const fn reasks(&mut self, last_word: LastWord) -> bool {
+        let asking = last_word.asked_again_when_silent() && !self.reasked;
+        if asking {
+            self.reasked = true;
         }
         asking
     }
@@ -852,19 +870,19 @@ pub struct StepOpening {
     pub context: TraceContext,
     /// The group this step's tool calls are drawn under.
     pub presentation_group: ToolPresentationGroupId,
-    /// Why this step answers without tools, when it does.
+    /// Why this step may call no tool, when it may not.
     pub last_word: Option<LastWord>,
 }
 
 impl StepOpening {
-    /// Whether this step's request offers the model no tools at all.
+    /// Whether this step's request lets the model call no tool at all.
     #[must_use]
-    pub const fn withholds_tools(&self) -> bool {
+    pub const fn forbids_tool_calls(&self) -> bool {
         self.last_word.is_some()
     }
 }
 
-/// Why a step is the turn's last word, answered in text with no tools offered.
+/// Why a step is the turn's last word, answered in text with no tool calls allowed.
 ///
 /// Both ask the model for one answer it cannot act on, but they are told
 /// different things and fail differently when the model calls a tool anyway,
@@ -876,6 +894,9 @@ pub enum LastWord {
     /// The step budget allows this step and no more, and the turn spends it
     /// summarizing what it got done.
     StepLimitWrapUp,
+    /// A subagent's report fell due before this step, and the step is spent
+    /// giving it.
+    ReportDue,
 }
 
 impl LastWord {
@@ -885,6 +906,29 @@ impl LastWord {
         match self {
             Self::PermissionRecovery => PERMISSION_RECOVERY_FINAL_GUIDANCE,
             Self::StepLimitWrapUp => STEP_LIMIT_WRAP_UP_GUIDANCE,
+            Self::ReportDue => REPORT_DUE_WRAP_UP_GUIDANCE,
+        }
+    }
+
+    /// Whether this last word is asked for once more when it says nothing.
+    ///
+    /// Only a report that fell due is: the delegating agent is left with nothing
+    /// to use without it, and its deadline holds room for one more request.
+    /// A step-limit wrap-up stays the last step it was promised to be, and
+    /// recovery's last word ends on the block it reports.
+    #[must_use]
+    pub const fn asked_again_when_silent(self) -> bool {
+        matches!(self, Self::ReportDue)
+    }
+
+    /// The line the runtime ends a successful summary with, so whoever
+    /// delegated reads it as unfinished work, when this last word is one.
+    #[must_use]
+    pub const fn summary_mark(self) -> Option<&'static str> {
+        match self {
+            Self::PermissionRecovery => None,
+            Self::StepLimitWrapUp => Some(STEP_LIMIT_WRAP_UP_MARK),
+            Self::ReportDue => Some(REPORT_DUE_WRAP_UP_MARK),
         }
     }
 
@@ -897,6 +941,7 @@ impl LastWord {
         match self {
             Self::PermissionRecovery => ExhaustedTurn::permission_recovery(),
             Self::StepLimitWrapUp => ExhaustedTurn::step_limit(budget),
+            Self::ReportDue => ExhaustedTurn::report_due(),
         }
     }
 
@@ -906,6 +951,7 @@ impl LastWord {
         match self {
             Self::PermissionRecovery => PromptOutcome::PermissionRecoveryFallback,
             Self::StepLimitWrapUp => PromptOutcome::StepLimit,
+            Self::ReportDue => PromptOutcome::ReportDue,
         }
     }
 }
@@ -914,12 +960,14 @@ impl TurnLoopState {
     /// Opens step `step`, counting from zero, and says what it was opened with.
     ///
     /// A step that opens after recovery has been exhausted is the model's last
-    /// word on the matter: it gets one response and no tools. Recovery having
+    /// word on the matter: it gets one response and no tool calls. Recovery having
     /// run out of steps entirely is not a state a step can open in, because the
     /// loop condition that let this step run is the same one that decides it.
     ///
     /// A turn whose budget wraps up gets the same kind of last word on the
-    /// final step the budget allows. Recovery's last word takes precedence when
+    /// final step the budget allows, and a subagent the first step it opens
+    /// once its report is due (`report_due`), except its first step, which has
+    /// done nothing to report yet. Recovery's last word takes precedence when
     /// both fall on one step, because a blocked action is the reason the person
     /// needs to hear.
     pub fn begin_step(
@@ -927,6 +975,7 @@ impl TurnLoopState {
         config: &RuntimeConfig,
         turn: TurnId,
         step: usize,
+        report_due: bool,
         within_turn_suffix: &[Message],
         tracer: &Tracer,
     ) -> StepOpening {
@@ -952,6 +1001,10 @@ impl TurnLoopState {
             presentation_group: presentation_group_for_step(self.presentation_group, turn, step_id),
             last_word: if plan == PermissionRecoveryPlan::FinalModelResponse {
                 Some(LastWord::PermissionRecovery)
+            } else if report_due && step > 0 {
+                // Before the step-limit wrap-up: a report re-asked on the wrap-up
+                // step is still the report that fell due, with its own mark.
+                Some(LastWord::ReportDue)
             } else if config.steps.wraps_up_at(step) {
                 Some(LastWord::StepLimitWrapUp)
             } else {
@@ -1165,9 +1218,9 @@ impl TurnLoopState {
         let request = GatewayRequestMessages::build(
             input.stable_prefix,
             overlay.messages(),
-            input.durable_history,
-            input.current_user_message.clone(),
-            input.within_turn_suffix,
+            self.compacted.history(input.durable_history),
+            self.compacted.task(input.current_user_message).clone(),
+            &self.compacted.suffix(input.within_turn_suffix),
         );
         self.last_gateway_message_count = request.messages().len();
         trace_step_begin(

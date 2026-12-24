@@ -1,0 +1,13 @@
+diff --git a/more_itertools/recipes.py b/more_itertools/recipes.py
+index 7c458d3ece2619b711815a5f7e8514cfb8e08507..e03eaa47946aee1b56dba9a89b0ef16224bf8107 100644
+--- a/more_itertools/recipes.py
++++ b/more_itertools/recipes.py
+@@ -601,6 +601,8 @@ def random_product(*iterables, repeat=1):
+     ``itertools.product(*args, repeat=repeat)``.
+ 
+     """
++    if repeat < 0:
++        raise ValueError('repeat argument cannot be negative')
+     pools = tuple(map(tuple, iterables)) * repeat
+     return tuple(map(choice, pools))
+ 

@@ -1,55 +1,32 @@
 use super::*;
 use board_domain::{
     board::Principal,
-    task::{Task, TaskCommand, TaskStatus, WorkDisposition},
+    task::{Task, TaskCommand, TaskStatusCase, WorkDisposition},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkKind {
-    Execution,
-    Review,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkState {
-    Active,
-    Completed,
-    Accepted,
-    Closed,
-    Failed,
-    Canceled,
-    Superseded,
+pub use super::{LinkRequest, LinkedWork, WorkKind, WorkState};
+
+pub(super) fn task_thread(task_id: &str) -> Result<String> {
+    board_domain::board::task_thread_id(task_id).ok_or_else(|| crate::InvalidRequest("invalid task ID").into())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkedWork {
-    pub issue_id: String,
-    pub task_id: String,
-    pub kind: WorkKind,
-    pub closes_issue: bool,
-    pub assignee: Principal,
-    pub assignee_actor: String,
-    pub state: WorkState,
-    pub requested_by: String,
-    pub issue_revision: u64,
-    pub completed_epoch: Option<u64>,
+pub(super) fn task_for_thread(thread: &str) -> Result<String> {
+    board_domain::board::thread_task_id(thread).ok_or_else(|| crate::InvalidRequest("invalid thread ID").into())
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct LinkRequest<'a> {
-    pub issue_id: &'a str,
-    pub task_id: &'a str,
-    pub kind: WorkKind,
-    pub closes_issue: bool,
-    pub if_revision: u64,
-}
-
-fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link: LinkedWork) -> Result<IssueEvent> {
+fn write_event(
+    book: &Book,
+    issue: &Issue,
+    status: Option<IssueStatus>,
+    actor: &str,
+    mut link: LinkedWork,
+) -> Result<IssueEvent> {
     let now: u64 = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
     let (updated, kind) = match status {
         Some(status) if status != issue.data.status => {
-            let next = issue.apply(&[IssueChange::Status(status)], now)?;
+            let resolved = super::workflow::resolve_transition(book, issue, &[IssueChange::Status(status)], now)?;
+            let mut next = issue.apply(&resolved.changes, now)?;
+            next.workflow_step_id = resolved.step_id;
             let kind = if next.is_open() {
                 Kind::StatusChanged
             } else {
@@ -69,7 +46,12 @@ fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link
     };
     link.issue_revision = updated.revision;
     Ok(IssueEvent {
-        status_change: board_domain::issue_status::StatusChange::capture(Some(issue), &updated),
+        status_change: board_domain::issue_status::StatusChange::capture_with_steps(
+            Some(issue),
+            &updated,
+            book.issue_step_descriptor(issue),
+            book.issue_step_descriptor(&updated),
+        ),
         uploads: Vec::new(),
         issue: updated,
         kind,
@@ -78,10 +60,16 @@ fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link
         receipt: None,
         approval: None,
         duplicate_change: None,
+        triage: None,
     })
 }
 
 impl Store {
+    #[cfg(feature = "test-support")]
+    pub fn interrupt_after_link_commit(&mut self) {
+        self.skip_link_reconcile = true;
+    }
+
     pub async fn list_issue_work(&self, board: &str, caller: &Caller, id: &str) -> Result<Vec<LinkedWork>> {
         let grants = self.board_state(board).await?;
         let book = self.issue_book(board).await?;
@@ -92,7 +80,7 @@ impl Store {
         );
         let mut visible = Vec::new();
         for link in book.work.values().filter_map(|links| links.get(&issue.id)) {
-            let thread = self.thread_state(board, &link.task_id).await?;
+            let thread = self.thread_state(board, &task_thread(&link.task_id)?).await?;
             if let Some(channel) = thread.channel.as_deref()
                 && thread.root().is_some_and(|r| !r.is_deleted())
                 && can_read(&grants, &caller.access, &channel.parse()?)
@@ -115,26 +103,26 @@ impl Store {
         Fut: std::future::Future<Output = Result<Caller>> + Send,
     {
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
             let grants = self.board_state(board).await?;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let issue = book.get(request.issue_id)?;
             ensure!(
                 can_read(&grants, &caller.access, &issue.data.channel),
                 IssueError::Missing
             );
             ensure!(can_edit(&grants, caller, issue), AccessError::Denied);
-            let thread = self.read_thread(board, caller, request.task_id).await?;
-            let task = thread
-                .task
-                .as_ref()
-                .ok_or(IssueError::Invalid("work link requires a task"))?;
+            let thread = self.read_thread(board, caller, &task_thread(request.task_id)?).await?;
+            let task = thread.task().ok_or(IssueError::Invalid("work link requires a task"))?;
             ensure!(thread.root().is_some_and(|r| !r.is_deleted()), IssueError::Missing);
             if let Some(link) = book.work.get(request.task_id).and_then(|links| links.get(&issue.id)) {
                 ensure!(
                     link.closes_issue == request.closes_issue && link.kind == request.kind,
                     IssueError::RevisionConflict
                 );
+                if link.state == WorkState::Active {
+                    self.reconcile_work_link(board, &issue.id, request.task_id, &caller.actor(), None)
+                        .await?;
+                }
                 return Ok(link.clone());
             }
             ensure!(issue.revision == request.if_revision, IssueError::RevisionConflict);
@@ -144,8 +132,8 @@ impl Store {
             );
             ensure!(
                 !matches!(
-                    task.status(),
-                    TaskStatus::Completed | TaskStatus::Failed { .. } | TaskStatus::Canceled
+                    task.status().case(),
+                    Some(TaskStatusCase::Completed(_) | TaskStatusCase::Failed(_) | TaskStatusCase::Canceled(_))
                 ),
                 IssueError::Invalid("cannot link terminal work")
             );
@@ -160,7 +148,7 @@ impl Store {
                 IssueError::Invalid("task assignee identity changed")
             );
             let principal = target.access.principal;
-            if matches!(task.status(), TaskStatus::Claimed { .. }) {
+            if task.status().is_claimed() {
                 ensure!(
                     task.lease_is_workload == Some(matches!(principal, Principal::Workload(_))),
                     IssueError::Invalid("current claim does not match the linked principal")
@@ -175,7 +163,7 @@ impl Store {
                     IssueError::Invalid("task already linked with another role or assignee")
                 );
             }
-            if self.thread_state(board, &issue.id).await?.conversation.locked {
+            if self.thread_state(board, &issue.thread_id).await?.conversation().locked {
                 ensure!(
                     grants
                         .resolve(&caller.access, &issue.data.channel)
@@ -197,17 +185,19 @@ impl Store {
                 completed_epoch: None,
             };
             let status = (request.kind == WorkKind::Review).then_some(IssueStatus::InReview);
-            let event = write_event(issue, status, &caller.actor(), link)?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("board.v1.events.{board}.issue.issues"),
-                    event.kind(),
-                    &event.actor,
-                    event.encode()?,
-                )
-                .await?
-            {
+            let event = write_event(&book, issue, status, &caller.actor(), link)?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
+            let prepared = Prepared { event: ledger };
+            if self.commit_at(board, &prepared, &event.actor, at).await? {
+                #[cfg(feature = "test-support")]
+                if self.skip_link_reconcile {
+                    anyhow::bail!("interrupted after link commit");
+                }
+                // The guard covers the ledger, not the task's thread. A task that finished after the
+                // read above saw no link to reconcile, so settle the new link against the task now.
+                // Reconciling is guarded by the ledger, so a concurrent reconcile lands only once.
+                self.reconcile_work_link(board, &issue.id, request.task_id, &caller.actor(), None)
+                    .await?;
                 return Ok(*event.work.context("missing work link")?);
             }
         }
@@ -223,7 +213,7 @@ impl Store {
     ) -> Result<()> {
         let book = self.issue_book(board).await?;
         let grants = self.board_state(board).await?;
-        let links = book.work.get(id);
+        let links = book.work.get(&task_for_thread(id)?);
         let review = matches!(command, TaskCommand::FinishReview { .. });
         if review {
             ensure!(
@@ -245,7 +235,7 @@ impl Store {
                 rights.contains(&Permission::Read) && rights.contains(&Permission::Post),
                 AccessError::Denied
             );
-            if self.thread_state(board, &issue.id).await?.conversation.locked {
+            if self.thread_state(board, &issue.thread_id).await?.conversation().locked {
                 ensure!(rights.contains(&Permission::Manage), AccessError::Denied);
             }
             ensure!(
@@ -267,34 +257,53 @@ impl Store {
         Ok(ids
             .iter()
             .filter(|id| {
-                book.work.get(*id).is_some_and(|items| {
-                    items.values().any(|link| {
-                        link.state == WorkState::Active
-                            && (link.assignee_actor != actor
-                                || matches!(link.assignee, Principal::Workload(_)) != workload)
+                board_domain::board::thread_task_id(id)
+                    .and_then(|task| book.work.get(&task))
+                    .is_some_and(|items| {
+                        items.values().any(|link| {
+                            link.state == WorkState::Active
+                                && (link.assignee_actor != actor
+                                    || matches!(link.assignee, Principal::Workload(_)) != workload)
+                        })
                     })
-                })
             })
             .cloned()
             .collect())
     }
 
-    pub(crate) async fn reconcile_task_work(&self, board: &str, task_id: &str, actor: &str) -> Result<()> {
+    pub(crate) async fn reconcile_task_work(&self, board: &str, thread: &str, actor: &str) -> Result<()> {
+        let task_id = &task_for_thread(thread)?;
         let initial = self.issue_book(board).await?;
         let Some(links) = initial.work.get(task_id) else {
             return Ok(());
         };
         for link in links.values().filter(|l| l.state == WorkState::Active) {
-            self.reconcile_work_link(board, &link.issue_id, task_id, actor).await?;
+            self.reconcile_work_link(board, &link.issue_id, task_id, actor, None)
+                .await?;
         }
         Ok(())
     }
 
-    async fn reconcile_work_link(&self, board: &str, id: &str, task_id: &str, actor: &str) -> Result<()> {
+    pub(super) async fn reconcile_work_link(
+        &self,
+        board: &str,
+        id: &str,
+        task_id: &str,
+        actor: &str,
+        accepted: Option<&Task>,
+    ) -> Result<()> {
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
-            let book = self.issue_book(board).await?;
-            let issue = book.get(id)?;
+            let (book, at) = self.issue_book_at(board).await?;
+            if book.deleted.contains_key(id) {
+                tracing::warn!(
+                    board,
+                    issue = id,
+                    task = task_id,
+                    reason = "issue deleted",
+                    "skipping work link"
+                );
+                return Ok(());
+            }
             let Some(link) = book
                 .work
                 .get(task_id)
@@ -303,11 +312,31 @@ impl Store {
             else {
                 return Ok(());
             };
-            let thread = self.thread_state(board, task_id).await?;
-            let task = thread.task.as_ref().ok_or(IssueError::Missing)?;
-            let Some((state, resolver, epoch)) =
-                outcome(task, link, thread.root().is_none_or(|root| root.is_deleted()), actor)
-            else {
+            let issue = book.get(id)?;
+            let current;
+            let (task, deleted) = match accepted {
+                Some(task) => (task, false),
+                None => {
+                    current = self.thread_state(board, &task_thread(task_id)?).await?;
+                    (
+                        current
+                            .task()
+                            .ok_or(IssueError::Missing)
+                            .context("linked thread has no task")?,
+                        current.root().is_none_or(|root| root.is_deleted()),
+                    )
+                }
+            };
+            let Some((state, resolver, epoch)) = outcome(task, link, deleted, actor) else {
+                if task.status().is_completed() {
+                    tracing::warn!(
+                        board,
+                        issue = id,
+                        task = task_id,
+                        reason = "completion proof does not match link",
+                        "skipping work link"
+                    );
+                }
                 return Ok(());
             };
             let mut link = link.clone();
@@ -327,17 +356,19 @@ impl Store {
             } else {
                 None
             };
-            let event = write_event(issue, status, &resolver, link)?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("board.v1.events.{board}.issue.issues"),
-                    event.kind(),
-                    &event.actor,
-                    event.encode()?,
-                )
-                .await?
-            {
+            let event = write_event(&book, issue, status, &resolver, link)?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
+            let prepared = Prepared { event: ledger };
+            if self.commit_at(board, &prepared, &event.actor, at).await? {
+                if deleted {
+                    tracing::warn!(
+                        board,
+                        issue = id,
+                        task = task_id,
+                        reason = "task deleted",
+                        "superseded work link"
+                    );
+                }
                 return Ok(());
             }
         }
@@ -349,27 +380,27 @@ fn outcome(task: &Task, link: &LinkedWork, deleted: bool, actor: &str) -> Option
     if deleted || task.assignee() != Some(link.assignee_actor.as_str()) {
         return Some((WorkState::Superseded, actor.into(), None));
     }
-    let state = match task.status() {
-        TaskStatus::Failed { .. } => WorkState::Failed,
-        TaskStatus::Canceled => WorkState::Canceled,
-        TaskStatus::Completed => {
-            let proof = task.completion.as_ref()?;
+    let state = match task.status().case()? {
+        TaskStatusCase::Failed(_) => WorkState::Failed,
+        TaskStatusCase::Canceled(_) => WorkState::Canceled,
+        TaskStatusCase::Completed(_) => {
+            let proof = task.completion.as_option()?;
             if proof.actor != link.assignee_actor
                 || proof.workload != matches!(link.assignee, Principal::Workload(_))
                 || proof.epoch != task.attempts()
             {
                 return None;
             }
-            let state = match (link.kind, proof.disposition) {
-                (WorkKind::Execution, WorkDisposition::ExecutionCompleted) => WorkState::Completed,
-                (WorkKind::Review, WorkDisposition::ReviewAccepted) => WorkState::Accepted,
-                (WorkKind::Review, WorkDisposition::ReviewClosed) => WorkState::Closed,
+            let state = match (link.kind, proof.disposition.as_known()) {
+                (WorkKind::Execution, Some(WorkDisposition::ExecutionCompleted)) => WorkState::Completed,
+                (WorkKind::Review, Some(WorkDisposition::ReviewAccepted)) => WorkState::Accepted,
+                (WorkKind::Review, Some(WorkDisposition::ReviewClosed)) => WorkState::Closed,
                 _ => return None,
             };
             return Some((state, proof.actor.clone(), Some(proof.epoch)));
         }
         _ => return None,
     };
-    let who = task.completion.as_ref().map_or(actor, |proof| proof.actor.as_str());
+    let who = task.completion.as_option().map_or(actor, |proof| proof.actor.as_str());
     Some((state, who.into(), None))
 }

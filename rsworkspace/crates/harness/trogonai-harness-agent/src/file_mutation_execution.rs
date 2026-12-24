@@ -26,7 +26,7 @@ use trogonai_harness_host::trace_log;
 
 use crate::tool_contracts::{ToolExecutionResult, ToolExecutionStatus};
 
-use crate::constants::{MAX_SUCCESS_BYTES, PREFLIGHT_FAILED, TOOL_TRACE_SCOPE, WRITE_CANNOT_FAIL};
+use crate::constants::{MAX_SUCCESS_BYTES, PREFLIGHT_FAILED, TOOL_TRACE_SCOPE};
 
 /// Why a file mutation could not be carried out at all.
 ///
@@ -83,6 +83,10 @@ pub async fn execute(
 }
 
 /// Commits a mutation that is already prepared, and says what happened.
+#[expect(
+    clippy::expect_used,
+    reason = "both callers attach a prepared mutation to the authorization before committing it"
+)]
 async fn commit(
     env: &ApplyEnvironment<'_>,
     tracer: &Tracer,
@@ -201,12 +205,11 @@ pub fn success_line(prepared: &PreparedFileMutation<'_>) -> ModelOutput {
 fn committed_line(operation: MutationOperation, targets: &PolicyEvaluatedFileTargets, bytes: usize) -> ModelOutput {
     let target = display_target_path(targets);
     let encoded = TerminalSafe::encode(target.as_bytes(), MAX_ENCODED_PATH_BYTES);
-    let (verb, name) = match operation {
-        MutationOperation::Write => ("wrote", "write_file"),
-        MutationOperation::Edit => ("edited", "edit_file"),
+    let (verb, tool) = match operation {
+        MutationOperation::Write => ("wrote", const { ToolName::from_static("write_file") }),
+        MutationOperation::Edit => ("edited", const { ToolName::from_static("edit_file") }),
     };
     let raw = format!("{verb} {} ({bytes} bytes)", encoded.as_str());
-    let tool = ToolName::new(name).expect("a mutation tool has a valid name");
     ModelOutput::prepare(
         &tool,
         &raw,
@@ -250,7 +253,7 @@ fn rejection_result(targets: &PolicyEvaluatedFileTargets, rejection: &ApplyRejec
         for residue in &rejection.created_parent_residue {
             let raw = &targets.canonical_target_path()[..residue.path_end];
             let encoded = TerminalSafe::encode(raw.as_bytes(), MAX_ENCODED_LABEL_BYTES);
-            write!(message, " {} ({})", encoded.as_str(), residue.reason.label()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(message, " {} ({})", encoded.as_str(), residue.reason.label());
         }
     }
 

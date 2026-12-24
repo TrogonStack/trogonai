@@ -7,7 +7,7 @@ use crate::task_id::A2aTaskId;
 
 type RegistryMap = HashMap<(A2aTaskId, PushNotificationConfigId), DeliverySemantics>;
 
-/// Bridge-held extension for `tasks/pushNotificationConfig/*` payloads until upstream `TaskPushNotificationConfig` carries semantics.
+/// Bridge-held extension for `*TaskPushNotificationConfig*` payloads until upstream `TaskPushNotificationConfig` carries semantics.
 #[derive(Clone, Default)]
 pub struct PushDeliverySemanticsRegistry {
     pairs: Arc<Mutex<RegistryMap>>,

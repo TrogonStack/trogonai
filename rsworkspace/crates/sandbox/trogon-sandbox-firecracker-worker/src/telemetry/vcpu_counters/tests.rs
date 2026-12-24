@@ -7,8 +7,8 @@ use super::*;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn current_tid() -> i32 {
-    // SAFETY: gettid takes no arguments and cannot fail.
-    unsafe { libc::gettid() }
+    // SAFETY: SYS_gettid takes no arguments and cannot fail.
+    unsafe { libc::syscall(libc::SYS_gettid) as i32 }
 }
 
 /// A fake lease cgroup whose `cgroup.threads` lists `tids`.

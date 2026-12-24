@@ -1,0 +1,221 @@
+{
+  "fixtures": {
+    "fh.bash.description.required": {
+      "case_id": "fh.bash.description.required",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.empty-command": {
+      "case_id": "fh.bash.empty-command",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.exit-footer": {
+      "case_id": "fh.bash.exit-footer",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.login-shell": {
+      "case_id": "fh.bash.login-shell",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.output-recovery": {
+      "case_id": "fh.bash.output-recovery",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.parallel-serial": {
+      "case_id": "fh.bash.parallel-serial",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.schema": {
+      "case_id": "fh.bash.schema",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.timeout-partial": {
+      "case_id": "fh.bash.timeout-partial",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.bash.timeout.range": {
+      "case_id": "fh.bash.timeout.range",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.history.fallback-compaction": {
+      "case_id": "fh.history.fallback-compaction",
+      "digest": "4c1f1bf76b776834868cd7de17da2b413c6bf3fe17bde34993692f41e35b6857"
+    },
+    "fh.history.image-rejection": {
+      "case_id": "fh.history.image-rejection",
+      "digest": "b8f452ae8a293a3f28b932469123eb81e55afae710bb2a0aad78084af6574cbb"
+    },
+    "fh.history.notes": {
+      "case_id": "fh.history.notes",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.history.overflow-retry": {
+      "case_id": "fh.history.overflow-retry",
+      "digest": "4c1f1bf76b776834868cd7de17da2b413c6bf3fe17bde34993692f41e35b6857"
+    },
+    "fh.history.status-line": {
+      "case_id": "fh.history.status-line",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.history.transcript-write": {
+      "case_id": "fh.history.transcript-write",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.host.api-key-routing": {
+      "case_id": "fh.host.api-key-routing",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.loop.empty-and-cutoff": {
+      "case_id": "fh.loop.empty-and-cutoff",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.loop.max-turns": {
+      "case_id": "fh.loop.max-turns",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.loop.tool-pair-repair": {
+      "case_id": "fh.loop.tool-pair-repair",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.opening.cwd-named": {
+      "case_id": "fh.opening.cwd-named",
+      "digest": "0b3306bc339426ac4698e154c5d44e0d2a6f81d435ccfedfb199440ff1d94681"
+    },
+    "fh.opening.first-user-once": {
+      "case_id": "fh.opening.first-user-once",
+      "digest": "0b3306bc339426ac4698e154c5d44e0d2a6f81d435ccfedfb199440ff1d94681"
+    },
+    "fh.opening.instruction-truncation": {
+      "case_id": "fh.opening.instruction-truncation",
+      "digest": "24f53cf0376fa268cf9dc83752314578a3298b8d5cb2060f91ebcecff21314d0"
+    },
+    "fh.opening.skills": {
+      "case_id": "fh.opening.skills",
+      "digest": "0b3306bc339426ac4698e154c5d44e0d2a6f81d435ccfedfb199440ff1d94681"
+    },
+    "fh.opening.untrusted": {
+      "case_id": "fh.opening.untrusted",
+      "digest": "0b3306bc339426ac4698e154c5d44e0d2a6f81d435ccfedfb199440ff1d94681"
+    },
+    "fh.opening.user-and-project": {
+      "case_id": "fh.opening.user-and-project",
+      "digest": "0b3306bc339426ac4698e154c5d44e0d2a6f81d435ccfedfb199440ff1d94681"
+    },
+    "fh.permissions.no-approvals": {
+      "case_id": "fh.permissions.no-approvals",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.prompt.structure": {
+      "case_id": "fh.prompt.structure",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.recovery.transcript-restore": {
+      "case_id": "fh.recovery.transcript-restore",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "fh.request.defaults": {
+      "case_id": "fh.request.defaults",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.bash.nonlogin": {
+      "case_id": "pi.bash.nonlogin",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.bash.render": {
+      "case_id": "pi.bash.render",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.bash.schema": {
+      "case_id": "pi.bash.schema",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.bash.session-env": {
+      "case_id": "pi.bash.session-env",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.bash.tail-recovery": {
+      "case_id": "pi.bash.tail-recovery",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.bash.timeout-partial": {
+      "case_id": "pi.bash.timeout-partial",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.edit.atomic-and-fuzzy": {
+      "case_id": "pi.edit.atomic-and-fuzzy",
+      "digest": "984b9b49a3c65da6ded352ee5162941176eff702bc1f1739ead4876e0922c4bc"
+    },
+    "pi.edit.edits-array": {
+      "case_id": "pi.edit.edits-array",
+      "digest": "984b9b49a3c65da6ded352ee5162941176eff702bc1f1739ead4876e0922c4bc"
+    },
+    "pi.history.compaction-before-call": {
+      "case_id": "pi.history.compaction-before-call",
+      "digest": "4c1f1bf76b776834868cd7de17da2b413c6bf3fe17bde34993692f41e35b6857"
+    },
+    "pi.history.summary-shape": {
+      "case_id": "pi.history.summary-shape",
+      "digest": "e5270d0387b491fe6636dd223fde0146fe1d7905b5da546e0836c30191f56dfb"
+    },
+    "pi.paths.and-write": {
+      "case_id": "pi.paths.and-write",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.prompt.cwd": {
+      "case_id": "pi.prompt.cwd",
+      "digest": "6660a795f7948159439df98c6e34d53cfe43e63453cf08b990efedf7ccd6aaa7"
+    },
+    "pi.prompt.guidance": {
+      "case_id": "pi.prompt.guidance",
+      "digest": "6660a795f7948159439df98c6e34d53cfe43e63453cf08b990efedf7ccd6aaa7"
+    },
+    "pi.prompt.layout": {
+      "case_id": "pi.prompt.layout",
+      "digest": "6660a795f7948159439df98c6e34d53cfe43e63453cf08b990efedf7ccd6aaa7"
+    },
+    "pi.prompt.skills": {
+      "case_id": "pi.prompt.skills",
+      "digest": "6660a795f7948159439df98c6e34d53cfe43e63453cf08b990efedf7ccd6aaa7"
+    },
+    "pi.prompt.system-overrides": {
+      "case_id": "pi.prompt.system-overrides",
+      "digest": "34473240ebb356cfe563dc3313c8f246fb8e7dc8c8db154ac186b354fc88c965"
+    },
+    "pi.read.errors-images-empty": {
+      "case_id": "pi.read.errors-images-empty",
+      "digest": "a7b4e85f99ef11f1f8dd22d4c1b3ddec682fda32c769d6b34acc0c2f7b3ff3e1"
+    },
+    "pi.read.head-continuation": {
+      "case_id": "pi.read.head-continuation",
+      "digest": "a7b4e85f99ef11f1f8dd22d4c1b3ddec682fda32c769d6b34acc0c2f7b3ff3e1"
+    },
+    "pi.recovery.overflow-once": {
+      "case_id": "pi.recovery.overflow-once",
+      "digest": "4c1f1bf76b776834868cd7de17da2b413c6bf3fe17bde34993692f41e35b6857"
+    },
+    "pi.request.thinking-medium": {
+      "case_id": "pi.request.thinking-medium",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.request.tokens-and-cache": {
+      "case_id": "pi.request.tokens-and-cache",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.session.print-continue": {
+      "case_id": "pi.session.print-continue",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.tools.default-order": {
+      "case_id": "pi.tools.default-order",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.tools.optional": {
+      "case_id": "pi.tools.optional",
+      "digest": "081a1c86e2ea77bbaeb57227995a0a5ab7e0cff63911051efe89cdb6d504fc2b"
+    },
+    "pi.tools.parallel": {
+      "case_id": "pi.tools.parallel",
+      "digest": "ff0f61a6833c6a380d3ca1e8ef13a6f2f354d8b282e887a4b7825b89af5a43bb"
+    }
+  },
+  "schema_id": "harness-fidelity.fixtures.v1"
+}

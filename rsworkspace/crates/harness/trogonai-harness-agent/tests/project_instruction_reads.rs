@@ -1,5 +1,7 @@
 //! Project instruction admission stays within the observed file size.
 
+#![allow(clippy::expect_used)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

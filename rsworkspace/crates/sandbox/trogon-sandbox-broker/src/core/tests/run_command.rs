@@ -93,6 +93,31 @@ async fn run_command_waits_out_a_command_longer_than_the_transport_default() -> 
 }
 
 #[tokio::test(start_paused = true)]
+async fn foreground_command_waits_for_docker_retirement_after_timeout() -> TestResult {
+    let mut bus = SlowWorkerBus::new(Duration::from_secs(16))?;
+    bus.reply = bytes::Bytes::from(serde_json::to_vec(&RunCommandResponse::Completed(CommandOutput {
+        exit_code: CommandOutput::TIMED_OUT_EXIT_CODE,
+        timed_out: true.into(),
+        ..Default::default()
+    }))?);
+    let bus = Arc::new(bus);
+    let core = make_core_with_bus(bus.clone())?;
+    let tenant = TenantId::new("test-tenant")?;
+    let lease_id = LeaseId::new("lease-under-test");
+    let mut record = running_source_record(&tenant, &lease_id)?;
+    record.provider = ProviderKind::DockerSandboxes;
+    core.active_leases.put(&record).await?;
+
+    let response = core.handle_run_command(foreground_command(lease_id, 10)).await;
+
+    assert!(
+        matches!(response, RunCommandResponse::Completed(out) if out.timed_out.is_timed_out()),
+        "expected a confirmed timeout"
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn run_command_waits_out_a_slow_detached_start() -> TestResult {
     let bus = Arc::new(SlowWorkerBus::new(Duration::from_secs(15))?);
     let core = make_core_with_bus(bus.clone())?;

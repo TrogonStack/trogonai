@@ -1,3 +1,10 @@
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test assertions may fail loudly"
+)]
+
 use super::*;
 use std::time::Duration;
 
@@ -10,7 +17,7 @@ async fn a_timed_out_wait_can_resume_and_completion_is_cached() {
             .await
             .is_err()
     );
-    sender.send(()).unwrap();
+    assert!(sender.send(()).is_ok());
     assert_eq!(output.wait_for_exit().await, Ok(()));
     assert_eq!(output.wait_for_exit().await, Ok(()));
 }

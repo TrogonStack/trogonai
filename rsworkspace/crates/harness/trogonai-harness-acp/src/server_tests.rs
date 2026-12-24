@@ -145,7 +145,7 @@ fn the_async_server_answers_a_completed_prompt_while_client_input_is_withheld() 
     let eof = CancelToken::new();
     let source = WithheldClientInput {
         prompt: Some(
-            b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n".to_vec(),
+            b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n".to_vec(),
         ),
         eof: eof.clone(),
     };
@@ -211,7 +211,7 @@ fn prompt_completion_preserves_an_incomplete_client_frame() {
     let eof = CancelToken::new();
     let source = FragmentedClientInput {
             frames: [
-                (ready_input(), b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,".to_vec()),
+                (ready_input(), b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,".to_vec()),
                 (suffix.clone(), format!("\"method\":\"session/set_mode\",\"params\":{{\"sessionId\":\"{}\",\"modeId\":\"review\"}}}}\n", state.active_session.as_ref().unwrap().session_id.as_str()).into_bytes()),
             ].into(),
             eof: eof.clone(),
@@ -245,7 +245,7 @@ fn a_ready_prompt_is_not_starved_by_buffered_client_frames_or_eof() {
     state.connection.borrow_mut().initialized = true;
     state.active_session = Some(crate::fixture::active_session());
     let source = WithheldClientInput {
-            prompt: Some(b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,\"result\":null}\n".to_vec()),
+            prompt: Some(b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":43,\"result\":null}\n".to_vec()),
             eof: ready_input(),
         };
     block_on(state.serve_async(
@@ -290,7 +290,7 @@ fn async_client_cancellation_remains_responsive_and_eof_finishes_the_server() {
         frames: [
             (
                 ready_input(),
-                b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[]}}\n".to_vec(),
+                b"{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"session/prompt\",\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n".to_vec(),
             ),
             (
                 cancel_frame.clone(),
@@ -500,7 +500,6 @@ fn a_new_connection_is_not_initialized_and_holds_no_session() {
     assert!(!state.initialized());
     assert!(state.active_session.is_none());
     assert!(state.active_prompt.is_none());
-    assert!(!state.terminate_connection);
 }
 
 #[test]
@@ -599,7 +598,7 @@ fn releasing_a_session_with_no_log_has_nothing_to_flush() {
     let mut state = crate::fixture::server_state();
     state.active_session = Some(crate::fixture::active_session());
 
-    block_on(state.release_active_session()).expect("nothing owed");
+    block_on(state.release_active_session());
 
     assert!(state.active_session.is_none());
 }
@@ -608,8 +607,8 @@ fn releasing_a_session_with_no_log_has_nothing_to_flush() {
 fn releasing_with_no_session_is_not_a_failure() {
     let mut state = crate::fixture::server_state();
 
-    block_on(state.release_active_session()).expect("nothing to release");
-    block_on(state.close_active_session()).expect("nothing to close");
+    block_on(state.release_active_session());
+    block_on(state.close_active_session());
 }
 
 #[test]
@@ -1072,7 +1071,7 @@ fn mode_requests_change_future_turns_without_changing_captured_authority() {
         };
         let bytes = format!(
             "{}\n{}\n",
-            serde_json::json!({"jsonrpc":"2.0", "id":91, "method":"session/prompt", "params":{"prompt":[]}}),
+            serde_json::json!({"jsonrpc":"2.0", "id":91, "method":"session/prompt", "params":{"prompt":[{"type":"text","text":"hello"}]}}),
             serde_json::json!({"jsonrpc":"2.0", "id":92, "method":method, "params":mode_params})
         )
         .into_bytes();
@@ -1292,25 +1291,6 @@ impl<Transport> SessionBackend<Transport> for InvalidModelCommitBackend {
     }
 }
 
-struct IndeterminateCommitBackend;
-
-#[async_trait(?Send)]
-impl<Transport> SessionBackend<Transport> for IndeterminateCommitBackend {
-    fn unsupported_message(&self) -> &'static str {
-        "Method not found"
-    }
-
-    async fn commit_model(
-        &self,
-        _session: &ActiveSessionState,
-        _host: &ServerHost,
-        _model: &ModelId,
-        _speed: crate::sessions::SessionSpeedSelection,
-    ) -> Result<(), ModelCommitError> {
-        Err(ModelCommitError::Commit(CommitError::Indeterminate))
-    }
-}
-
 #[test]
 fn set_config_option_refuses_missing_params() {
     let sink = Collected::default();
@@ -1489,10 +1469,34 @@ fn set_config_option_model_commits_and_answers_with_config_options() {
 
     block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
 
-    assert!(!state.terminate_connection);
     let frames = sink.frames();
     let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
     assert!(frame["result"]["configOptions"].is_array());
+}
+
+#[test]
+fn set_config_option_provider_without_its_key_names_the_provider_and_its_variable() {
+    let sink = Collected::default();
+    let mut state = crate::fixture::server_state_writing(sink.clone());
+    state.active_session = Some(crate::fixture::active_session());
+    let backend = OkCommitBackend;
+    let msg = Message {
+        method: "session/set_config_option".to_string(),
+        params: Some(serde_json::json!({ "configId": "provider", "value": "openrouter" })),
+        ..Message::default()
+    };
+
+    block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
+
+    let frames = sink.frames();
+    let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
+    assert_eq!(frame["error"]["code"], serde_json::json!(error_code::INVALID_REQUEST));
+    assert_eq!(
+        frame["error"]["message"],
+        serde_json::json!(
+            "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter."
+        )
+    );
 }
 
 /// The `mode` entry of the full option list a config change answers with.
@@ -1577,36 +1581,11 @@ fn set_config_option_model_reports_a_commit_that_rejects_the_model() {
 
     block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
 
-    assert!(!state.terminate_connection);
     assert_eq!(
         sink.frames(),
         vec![format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":{},\"message\":\"Invalid session model\"}}}}\n",
             error_code::INVALID_PARAMS
-        )]
-    );
-}
-
-#[test]
-fn set_config_option_model_ends_the_connection_on_an_indeterminate_commit() {
-    let sink = Collected::default();
-    let mut state = crate::fixture::server_state_writing(sink.clone());
-    state.active_session = Some(crate::fixture::active_session());
-    let backend = IndeterminateCommitBackend;
-    let msg = Message {
-        method: "session/set_config_option".to_string(),
-        params: Some(serde_json::json!({ "configId": "model", "value": "gpt-5" })),
-        ..Message::default()
-    };
-
-    block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
-
-    assert!(state.terminate_connection);
-    assert_eq!(
-        sink.frames(),
-        vec![format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":{},\"message\":\"Failed to persist session model\"}}}}\n",
-            error_code::INTERNAL_ERROR
         )]
     );
 }
@@ -1718,6 +1697,36 @@ fn initialize_without_a_home_or_credential_override_refuses_for_missing_credenti
     assert_eq!(
         frame["error"]["message"],
         serde_json::json!(trogonai_harness_auth::MISSING_CREDENTIAL_MESSAGE)
+    );
+}
+
+#[test]
+fn initialize_for_a_configured_provider_without_its_key_names_the_provider_and_its_variable() {
+    let sink = Collected::default();
+    let mut host = crate::fixture::server_host();
+    host.files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/work"));
+    let mut cfg = crate::fixture::launch_config()
+        .with_home_override(PathBuf::from("/home/ada"))
+        .with_workspace_root_override(PathBuf::from("/work"));
+    cfg.provider_override = Some(ProviderId::parse("openrouter").expect("a configured identity"));
+    let state = ServerState::new(cfg, Box::new(sink.clone()), host);
+    let msg = Message {
+        method: "initialize".to_string(),
+        params: Some(serde_json::json!({ "protocolVersion": 1 })),
+        ..Message::default()
+    };
+
+    block_on(handle_initialize(SessionMethods::ALL, &state, &msg)).expect("answer delivered");
+
+    assert!(!state.initialized());
+    let frames = sink.frames();
+    let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
+    assert_eq!(frame["error"]["code"], serde_json::json!(error_code::INVALID_REQUEST));
+    assert_eq!(
+        frame["error"]["message"],
+        serde_json::json!(
+            "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter."
+        )
     );
 }
 
@@ -2206,6 +2215,7 @@ fn start_prompt_stores_a_turn_that_resolves_through_the_handler() {
     let msg = Message {
         id: Some(RequestId::Integer(7)),
         method: "session/prompt".to_string(),
+        params: Some(serde_json::json!({"prompt": [{"type": "text", "text": "hello"}]})),
         ..Message::default()
     };
 
@@ -2225,7 +2235,7 @@ fn identified_prompt_retries_replay_the_terminal_response() {
     state.active_session = Some(crate::fixture::active_session());
     let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(NoPromptHandler);
     let params = serde_json::json!({
-        "prompt": [],
+        "prompt": [{"type": "text", "text": "hello"}],
         "_meta": {"trogonai": {"operationId": "r-turn"}}
     });
     let first = Message {
@@ -2308,13 +2318,37 @@ fn identified_prompt_rejects_a_duplicate_or_changed_input_while_active() {
 }
 
 #[test]
+fn ending_the_connection_leaves_a_named_turn_for_its_retry() {
+    let sink = Collected::default();
+    let mut state = crate::fixture::server_state_writing(sink.clone());
+    state.active_session = Some(crate::fixture::active_session());
+    let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(WaitForClientCancellation);
+    let prompt = Message {
+        id: Some(RequestId::Integer(30)),
+        method: "session/prompt".to_owned(),
+        params: Some(serde_json::json!({
+            "prompt": [{"type": "text", "text": "hello"}],
+            "_meta": {"trogonai": {"operationId": "turn-cut-off"}}
+        })),
+        ..Message::default()
+    };
+    block_on(start_prompt(&mut state, &prompt, &handler)).expect("admitted");
+
+    block_on(state.shutdown());
+
+    // A cancelled turn would have answered the prompt, and that answer is
+    // what a retry of the operation would get instead of the turn.
+    assert_eq!(sink.frames(), Vec::<String>::new(), "the turn was ended as cancelled");
+}
+
+#[test]
 fn cancelled_identified_prompt_replays_without_starting_another_turn() {
     let sink = Collected::default();
     let mut state = crate::fixture::server_state_writing(sink.clone());
     state.active_session = Some(crate::fixture::active_session());
     let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(CancelledPromptHandler);
     let params = serde_json::json!({
-        "prompt": [],
+        "prompt": [{"type": "text", "text": "hello"}],
         "_meta": {"trogonai": {"operationId": "turn-cancelled"}}
     });
     let first = Message {
@@ -2697,3 +2731,30 @@ fn changed_host_tool_schemas_report_a_mismatch_without_restoring_old_tools() {
 #[cfg(unix)]
 #[path = "tool_cancellation_tests.rs"]
 mod tool_cancellation_tests;
+
+#[test]
+fn a_replayed_provider_failure_keeps_the_code_a_client_matches_on() {
+    let failed = RpcError::provider_failure(crate::jsonrpc::ProviderFailure::HttpError);
+
+    let replayed = terminal_outcome(execution_terminal(
+        ProtocolVersion::V1,
+        &TerminalOutcome::RpcError(failed.clone()),
+        &crate::prompt_lifecycle::PromptLifecycle::default(),
+    ));
+
+    let written = |error: &RpcError| {
+        let mut writer = crate::jsonrpc::Writer::new(Collected::default());
+        writer
+            .write_error(Some(&RequestId::Integer(1)), error)
+            .expect("the sink accepts it");
+        writer.into_sink().frames()
+    };
+    let TerminalOutcome::RpcError(replayed) = replayed else {
+        panic!("a failed prompt is replayed as an error");
+    };
+    assert_eq!(
+        written(&replayed),
+        written(&failed),
+        "a retry is answered with the same error, data included"
+    );
+}

@@ -6,7 +6,7 @@ use crate::server::test_support::{parse_published_response, rpc_payload, stub, w
 
 fn send_message_request_payload(id: i64) -> (async_nats::HeaderMap, Vec<u8>) {
     wire_request(
-        "message/send",
+        "SendMessage",
         RequestId::Number(id),
         serde_json::json!({
             "message": {
@@ -71,10 +71,10 @@ async fn no_reply_drops_request() {
 async fn missing_params_returns_invalid_params_error() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
-    let (headers, payload) = rpc_payload("message/send", 4);
+    let (headers, payload) = rpc_payload("SendMessage", 4);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
 
-    let (headers, payload) = wire_request("message/send", RequestId::Number(5), serde_json::Value::Null);
+    let (headers, payload) = wire_request("SendMessage", RequestId::Number(5), serde_json::Value::Null);
     let nats = AdvancedMockNatsClient::new();
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
@@ -85,7 +85,7 @@ async fn missing_params_returns_invalid_params_error() {
 async fn invalid_params_shape_returns_invalid_params_code() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
-    let (headers, payload) = wire_request("message/send", RequestId::Number(6), serde_json::json!({"message": 42}));
+    let (headers, payload) = wire_request("SendMessage", RequestId::Number(6), serde_json::json!({"message": 42}));
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert_eq!(body["error"]["code"], -32602);
@@ -109,7 +109,7 @@ async fn notification_without_id_is_dropped() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     let (headers, payload) = wire_notification(
-        "message/send",
+        "SendMessage",
         serde_json::json!({"message": {"messageId":"m","role":"user","parts":[]}}),
     );
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;

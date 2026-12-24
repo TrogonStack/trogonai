@@ -151,22 +151,21 @@ impl<Transport> AcpElicitationResponder<Transport> {
     ) -> Result<String, RuntimeError> {
         let url_id = (input_request.mode == Mode::Url).then(|| AcpUrlElicitationId::of_outbound(outbound_id));
 
-        let legacy_source_id = if origin.wire.is_legacy() && input_request.mode == Mode::Url {
-            Some(
+        // A legacy url question pairs the server's name for it with the one
+        // the runtime raised; only a url request has the latter.
+        let legacy = match url_id.as_ref() {
+            Some(url_id) if origin.wire.is_legacy() => Some((
                 input_request
                     .elicitation_id
                     .as_deref()
                     .ok_or_else(|| RuntimeError::failed("a legacy url question arrived without an elicitation id"))?,
-            )
-        } else {
-            None
+                url_id,
+            )),
+            _ => None,
         };
 
-        let legacy_reservation = if let Some(source_id) = legacy_source_id {
-            let url_id_str = url_id
-                .as_ref()
-                .expect("a legacy url question is always a url request")
-                .as_str();
+        let legacy_reservation = if let Some((source_id, url_id)) = legacy {
+            let url_id_str = url_id.as_str();
             let reserved = handles.legacy_urls.reserve(
                 origin,
                 source_id,
@@ -294,32 +293,28 @@ impl<Transport> AcpElicitationResponder<Transport> {
             },
         );
 
-        if input_request.mode == Mode::Url && action == Action::Accept {
-            if legacy_source_id.is_some() {
+        let is_legacy = legacy.is_some();
+        // Only a url request carries a url id.
+        if action == Action::Accept
+            && let Some(url_id) = url_id
+        {
+            if is_legacy {
                 let runtime = self.runtime.borrow();
                 let runtime = runtime
                     .as_deref()
                     .ok_or_else(|| RuntimeError::failed("no mcp runtime to accept the completion"))?;
                 let sink = LegacyUrlSink::new(Rc::clone(&handles.legacy_urls), handles.writer.clone());
-                let url_id_str = url_id
-                    .as_ref()
-                    .expect("a legacy url question is always a url request")
-                    .as_str();
                 let accept_result = runtime
-                    .accept_legacy_url_completion(origin, url_id_str, &sink)
+                    .accept_legacy_url_completion(origin, url_id.as_str(), &sink)
                     .ok_or_else(|| RuntimeError::failed("no mcp runtime to accept the completion"))?;
                 if matches!(accept_result, LegacyUrlAcceptTransition::AwaitingCompletion) {
-                    self.accepted_legacy_urls
-                        .borrow_mut()
-                        .push(url_id.expect("a legacy url question is always a url request"));
+                    self.accepted_legacy_urls.borrow_mut().push(url_id);
                     if let Some(reservation) = &legacy_reservation {
                         reservation.retain();
                     }
                 }
             } else {
-                self.accepted_url_ids
-                    .borrow_mut()
-                    .push(url_id.expect("a url accept is always a url request"));
+                self.accepted_url_ids.borrow_mut().push(url_id);
             }
         }
 
@@ -486,7 +481,7 @@ impl<Transport> InputResponder for AcpElicitationResponder<Transport> {
                 }
                 direct
             };
-            out.push_str(&serde_json::to_string(&one.key).expect("a string always serializes"));
+            out.push_str(&serde_json::Value::from(one.key.as_str()).to_string());
             out.push(':');
             out.push_str(&response_json);
         }

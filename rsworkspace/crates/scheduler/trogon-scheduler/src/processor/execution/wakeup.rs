@@ -13,6 +13,10 @@ use crate::constants::{RRULE_WAKEUP_COMMAND_NAMESPACE, RRULE_WAKEUP_CONSUMER, RR
 use crate::processor::execution::reconciliation::{RRuleWakeupPayload, RRuleWakeupPayloadDecodeError, ScheduleSubject};
 use trogonai_proto::scheduler::schedules::ScheduleEventPayloadError;
 
+mod durable;
+pub mod journal;
+pub use durable::{DurableRRuleWakeupProcessor, DurableWakeupError};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RRuleWakeupObsoleteReason {
     Missing,
@@ -138,14 +142,14 @@ where
 /// do not agree on `recorded_at` (each reads the clock), and that is the point: deduplication keeps
 /// whichever attempt won rather than recording the occurrence twice at two different times.
 fn wakeup_command_id(schedule_id: &ScheduleId, occurrence_at: DateTime<Utc>) -> CommandId {
-    let key = format!("{schedule_id}/{}", occurrence_at.to_rfc3339());
+    let key = format!("{}/{}", schedule_id.storage_key(), occurrence_at.to_rfc3339());
     CommandId::derive(&RRULE_WAKEUP_COMMAND_NAMESPACE, key.as_bytes())
 }
 
 pub fn rrule_wakeup_consumer_config() -> pull::Config {
     pull::Config {
         durable_name: Some(RRULE_WAKEUP_CONSUMER.to_string()),
-        description: Some("records fired RRULE wakeups into schedule event streams".to_string()),
+        description: Some("records fired wakeups into schedule event streams".to_string()),
         deliver_policy: DeliverPolicy::All,
         ack_policy: AckPolicy::Explicit,
         ack_wait: Duration::from_secs(120),

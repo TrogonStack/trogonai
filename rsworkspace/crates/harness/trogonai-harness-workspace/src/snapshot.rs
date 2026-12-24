@@ -18,7 +18,6 @@ use crate::commands::Mutation;
 
 mod constants;
 pub use constants::LAUNCH_FLAG_WARNING;
-use constants::WRITE_CANNOT_FAIL;
 
 /// Everywhere a session may reach, and what the last command did about it.
 #[derive(Debug, Clone, Copy)]
@@ -107,45 +106,48 @@ impl<'a> WorkspaceSnapshot<'a> {
                 })
                 .collect(),
         };
-        serde_json::to_string(&document).expect("a workspace document is always serializable")
+        #[expect(
+            clippy::expect_used,
+            reason = "the document holds only strings, bools, numbers and options of them, which always serialize"
+        )]
+        let json = serde_json::to_string(&document).expect("a workspace document is always serializable");
+        json
     }
 
     /// Every line, each terminated, so the interactive body is this without the
     /// last terminator.
     fn write_lines(&self, out: &mut String, prefix: &str) {
-        writeln!(out, "{prefix}primary={}", terminal_safe(self.primary_directory)).expect(WRITE_CANNOT_FAIL);
-        writeln!(
+        let _ = writeln!(out, "{prefix}primary={}", terminal_safe(self.primary_directory));
+        let _ = writeln!(
             out,
             "{prefix}saved_suppressed={} limit={MAX_ADDITIONAL_DIRECTORIES}",
             self.saved_suppressed
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
 
         if let Some(mutation) = self.mutation {
-            write!(out, "{prefix}{}", mutation.action().label()).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "{prefix}{}", mutation.action().label());
             if let Some(path) = mutation.action().path() {
-                write!(out, " {}", terminal_safe(path)).expect(WRITE_CANNOT_FAIL);
+                let _ = write!(out, " {}", terminal_safe(path));
             }
-            writeln!(
+            let _ = writeln!(
                 out,
                 " saved_changed={} runtime_changed={} launch_flag_can_restore={}",
                 mutation.saved_changed(),
                 mutation.runtime_changed(),
                 mutation.launch_flag_can_restore()
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             if mutation.launch_flag_can_restore() {
-                writeln!(out, "{prefix}{LAUNCH_FLAG_WARNING}").expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "{prefix}{LAUNCH_FLAG_WARNING}");
             }
         }
 
         if self.additional_directories.is_empty() {
-            writeln!(out, "{prefix}additional directories: (none)").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "{prefix}additional directories: (none)");
             return;
         }
-        writeln!(out, "{prefix}additional directories:").expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "{prefix}additional directories:");
         for entry in self.additional_directories {
-            writeln!(
+            let _ = writeln!(
                 out,
                 " - {} saved={} command_line={} available={} active={}",
                 terminal_safe(entry.path()),
@@ -153,8 +155,7 @@ impl<'a> WorkspaceSnapshot<'a> {
                 entry.is_from_command_line(),
                 entry.is_available(),
                 entry.is_active(self.saved_suppressed)
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
     }
 }

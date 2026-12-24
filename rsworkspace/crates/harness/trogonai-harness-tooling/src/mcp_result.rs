@@ -56,6 +56,7 @@ pub struct ExtractOptions<'call> {
 /// produced nothing the model can read is still a turn the model has to be told
 /// about.
 #[must_use]
+#[expect(clippy::expect_used, reason = "the result was validated as JSON before it got here")]
 pub fn extract(options: &ExtractOptions<'_>) -> CallResult {
     // The model-facing cap can be far smaller than an embedded image's encoded
     // size. Parsing has to see the whole frame before images can be pulled out
@@ -146,6 +147,7 @@ pub fn protocol_diagnostic(code: i64, message: &str, data_json: Option<&str>) ->
 
 /// Renders a negotiation-level protocol error, which carries `data` as a value.
 #[must_use]
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 pub fn format_protocol_error(protocol_error: &protocol_negotiation::ProtocolError<'_>) -> String {
     let mut out = String::new();
     write!(out, "MCP protocol error {}: ", protocol_error.code).expect(WRITE_CANNOT_FAIL);
@@ -162,6 +164,7 @@ pub fn format_protocol_error(protocol_error: &protocol_negotiation::ProtocolErro
 /// This one is not a tool result being clamped, it is a frame that never became
 /// one, so it carries the cap rather than an excerpt of what was refused.
 #[must_use]
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 pub fn frame_too_large_result(server_name: &McpServerId, tool_name: &ToolName, cap_bytes: usize) -> String {
     let mut out = String::from("{\"server\":");
     push_json_string(&mut out, server_name.as_str());
@@ -234,6 +237,7 @@ fn render_owned_protocol_error(
     ModelOutput::prepare(tool_name, &raw, limit).into_string()
 }
 
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 fn write_protocol_diagnostic(out: &mut String, code: i64, message: &str, data_json: Option<&str>) {
     write!(out, "MCP protocol error {code}: ").expect(WRITE_CANNOT_FAIL);
     out.push_str(&sanitized_text(message));
@@ -312,6 +316,7 @@ fn write_envelope(server_name: &McpServerId, tool_name: &ToolName, result: &Valu
     out
 }
 
+#[expect(clippy::expect_used, reason = "a JSON value always serializes")]
 fn write_json_projection(out: &mut String, value: &Value, mask_strings: bool) {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => {
@@ -382,6 +387,7 @@ fn append_text_strings(out: &mut String, value: &Value, needs_separator: &mut bo
     }
 }
 
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 fn build_truncated_envelope(
     server_name: &McpServerId,
     tool_name: &ToolName,
@@ -411,6 +417,7 @@ fn masked_text(text: &str) -> String {
     mask_secrets(sanitized_text(text).as_str()).into_string()
 }
 
+#[expect(clippy::expect_used, reason = "a string always serializes")]
 fn push_json_string(out: &mut String, text: &str) {
     out.push_str(&serde_json::to_string(text).expect(TEXT_SERIALIZE_CANNOT_FAIL));
 }

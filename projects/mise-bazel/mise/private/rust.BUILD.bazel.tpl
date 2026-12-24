@@ -57,7 +57,7 @@ rust_toolchain(
     binary_ext = "",
     cargo = "bin/cargo",
     cargo_clippy = "bin/cargo-clippy",
-    channel = "stable",
+    channel = "%{channel}",
     clippy_driver = "bin/clippy-driver",
     default_edition = "2024",
     dylib_ext = "%{dylib_ext}",
@@ -84,6 +84,7 @@ toolchain(
     name = "rust_toolchain",
     exec_compatible_with = %{constraints},
     target_compatible_with = %{constraints},
+    target_settings = %{target_settings},
     toolchain = ":rust_impl",
     toolchain_type = "@rules_rust//rust:toolchain_type",
 )
@@ -91,7 +92,7 @@ toolchain(
 cargo_toolchain(
     name = "cargo_impl",
     cargo = "bin/cargo",
-    channel = "stable",
+    channel = "%{channel}",
     version = "%{rust_version}",
 )
 
@@ -99,6 +100,7 @@ toolchain(
     name = "cargo_toolchain",
     exec_compatible_with = %{constraints},
     target_compatible_with = %{constraints},
+    target_settings = %{target_settings},
     toolchain = ":cargo_impl",
     toolchain_type = "@rules_rust//cargo:toolchain_type",
 )

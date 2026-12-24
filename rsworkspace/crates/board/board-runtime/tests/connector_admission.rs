@@ -3,25 +3,15 @@
 
 use std::collections::BTreeSet;
 
-use board_domain::{
-    board::{
-        AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorKey, ConnectorSourceBinding,
-        ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
-    },
-    thread::{ActorProfile, Content, SlackImportOrigin, ThreadAction},
+use board_domain::board::{
+    AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorKey, ConnectorSourceBinding,
+    ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
-use board_runtime::{
-    Store,
-    access::{AccessError, Caller, SlackRootImport},
-    issues::deletion::DeletedIssue,
-    test_support::Server,
-};
+use board_runtime::{Store, access::Caller, test_support::Server};
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const CHANNEL: &str = "support/slack";
 const KEY: &str = "support";
-const EXTERNAL_CHANNEL: &str = "support:C0123ABC";
-const EXTERNAL_THREAD: &str = "support:C0123ABC:1730000000.000001";
 
 struct Fixture {
     broker: Server,
@@ -49,68 +39,6 @@ fn caller(principal: Principal, rights: &[Permission]) -> Caller {
 }
 
 impl Fixture {
-    async fn root_location(&self) -> anyhow::Result<String> {
-        self.import().await?;
-        Ok(self
-            .store
-            .find_slack_root(BOARD, &self.connector, EXTERNAL_THREAD, None)
-            .await?
-            .unwrap()
-            .0)
-    }
-
-    fn tombstone(&self, thread: &str) -> DeletedIssue {
-        DeletedIssue {
-            id: thread.into(),
-            number: 1,
-            revision: 2,
-            channel: self.channel.clone(),
-            actor: self.manager.actor(),
-            principal: self.manager.access.principal.clone(),
-            deleted_at_ms: 1,
-        }
-    }
-
-    fn import_request<'a>(&'a self, id: &'a str) -> SlackRootImport<'a> {
-        SlackRootImport {
-            channel: &self.channel,
-            key: KEY,
-            id,
-            external_thread: EXTERNAL_THREAD,
-            actor_profile: "support:user:U0123ABC",
-            display: ActorProfile {
-                name: "Ada".into(),
-                avatar: None,
-                workflow_repository: None,
-                workflow_repository_id: None,
-            },
-            content: Content {
-                markdown: "Linked source".into(),
-                ..Default::default()
-            },
-            origin: Some(SlackImportOrigin {
-                channel: EXTERNAL_CHANNEL.into(),
-                thread: EXTERNAL_THREAD.into(),
-                message: "1730000000.000001".into(),
-            }),
-            no_sync: false,
-        }
-    }
-
-    async fn bind(&self) -> anyhow::Result<()> {
-        let key = ConnectorKey::try_from(KEY.to_owned())?;
-        let external = ExternalChannel::new(&key, EXTERNAL_CHANNEL.to_owned())?;
-        let binding = ConnectorSourceBinding::new(self.channel.clone(), "connector".to_owned().try_into()?, external);
-        self.store
-            .mutate_board(
-                BOARD,
-                &self.manager,
-                BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(binding)),
-            )
-            .await?;
-        Ok(())
-    }
-
     async fn start() -> anyhow::Result<Self> {
         let broker = Server::start().await;
         let store = Store::open(broker.jetstream().await).await?;
@@ -157,534 +85,9 @@ impl Fixture {
             channel,
         })
     }
-
-    async fn import(&self) -> anyhow::Result<String> {
-        let receipt = self
-            .store
-            .import_slack_root(BOARD, &self.connector, self.import_request("linked-root"))
-            .await?;
-        Ok(receipt.message_id)
-    }
 }
 
-#[tokio::test]
-async fn retained_deletion_and_transfer_locations_are_denied_without_source_fallback() -> anyhow::Result<()> {
-    for transferred in [false, true] {
-        let fixture = Fixture::start().await?;
-        fixture.bind().await?;
-        let thread = fixture.root_location().await?;
-        let js = fixture.broker.jetstream().await;
-        if transferred {
-            js.publish(
-                format!("board.v1.events.{BOARD}.issue_home.{thread}"),
-                serde_json::to_vec(BOARD)?.into(),
-            )
-            .await?
-            .await?;
-            let transfer = serde_json::json!({
-                "receipt": {"source": {"board": BOARD, "id": thread, "number": 1}, "destination": {"board": "brd-01jd0000000000000000000001", "id": thread, "number": 1}, "revision": 2},
-                "home": BOARD, "home_number": 1, "channel": fixture.channel, "actor": "manager", "key": "retained-transfer", "expected": null,
-            });
-            js.publish(
-                format!("board.v1.events.{BOARD}.issue_owner.{thread}"),
-                serde_json::to_vec(&transfer)?.into(),
-            )
-            .await?
-            .await?;
-        } else {
-            js.publish(
-                format!("board.v1.events.{BOARD}.issue_deleted.{thread}"),
-                serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
-            )
-            .await?
-            .await?;
-        }
-        let denied = fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await
-            .err()
-            .unwrap();
-        assert!(
-            matches!(denied.downcast_ref(), Some(AccessError::Denied)),
-            "retained unavailable roots must be a denial, never a new-source candidate"
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_issue_ledger_reservation_is_not_physical_absence() -> anyhow::Result<()> {
-    let discovery = Fixture::start().await?;
-    let thread = discovery.root_location().await?;
-    let fixture = Fixture::start().await?;
-    fixture.bind().await?;
-    let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Nats-Msg-Id", "019d0000-0000-7000-8000-000000000001");
-    headers.insert("Trogon-Event-Type", "issue.deleted");
-    headers.insert("Trogon-Header-actor", "manager");
-    fixture
-        .broker
-        .jetstream()
-        .await
-        .publish_with_headers(
-            format!("board.v1.events.{BOARD}.issue.issues"),
-            headers,
-            serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
-        )
-        .await?
-        .await?;
-    let denied = fixture
-        .store
-        .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-        .await
-        .err()
-        .unwrap();
-    assert!(matches!(denied.downcast_ref(), Some(AccessError::Denied)), "{denied:#}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn existing_roots_keep_their_channel_when_source_bindings_move() -> anyhow::Result<()> {
-    let fixture = Fixture::start().await?;
-    fixture.bind().await?;
-    fixture.import().await?;
-    let absent_thread = "support:C0123ABC:1730000000.000002";
-    let stale = fixture
-        .store
-        .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, absent_thread)
-        .await?;
-    let moved: ChannelPath = "support/moved".parse()?;
-    for action in [
-        BoardAction::CreateChannel { path: moved.clone() },
-        BoardAction::Grant(Grant {
-            id: "moved-manager".into(),
-            pattern: ChannelPattern::Exact(moved.clone()),
-            grantee: Grantee::Individual(fixture.manager.access.principal.clone()),
-            permissions: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
-        }),
-        BoardAction::Grant(Grant {
-            id: "moved-connector".into(),
-            pattern: ChannelPattern::Exact(moved.clone()),
-            grantee: Grantee::Individual(fixture.connector.access.principal.clone()),
-            permissions: BTreeSet::from([Permission::Read, Permission::Post]),
-        }),
-        BoardAction::SetConnectorSync(ConnectorSyncGrant {
-            channel: moved.clone(),
-            workload_id: "connector".to_owned().try_into()?,
-            key: KEY.into(),
-            enabled: true,
-        }),
-    ] {
-        fixture.store.mutate_board(BOARD, &fixture.manager, action).await?;
-    }
-    let key = ConnectorKey::try_from(KEY.to_owned())?;
-    let source = ExternalChannel::new(&key, EXTERNAL_CHANNEL.to_owned())?;
-    let binding =
-        |channel| ConnectorSourceBinding::new(channel, "connector".to_owned().try_into().unwrap(), source.clone());
-    for change in [
-        ConnectorSourceChange::Unbind(binding(fixture.channel.clone())),
-        ConnectorSourceChange::Bind(binding(moved.clone())),
-    ] {
-        fixture
-            .store
-            .mutate_board(BOARD, &fixture.manager, BoardAction::SetConnectorSource(change))
-            .await?;
-    }
-    assert_eq!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await?
-            .channel(),
-        &fixture.channel
-    );
-    assert_eq!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, absent_thread)
-            .await?
-            .channel(),
-        &moved
-    );
-    let mut request = fixture.import_request("moved");
-    request.external_thread = absent_thread;
-    request.origin.as_mut().unwrap().thread = absent_thread.into();
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(BOARD, &fixture.connector, &stale, request)
-            .await
-            .is_err()
-    );
-    fixture
-        .store
-        .mutate_board(
-            BOARD,
-            &fixture.manager,
-            BoardAction::Revoke {
-                grant_id: "connector".into(),
-            },
-        )
-        .await?;
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, absent_thread)
-            .await?
-            .channel(),
-        &moved
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn occupied_or_mismatched_roots_never_use_the_absent_source_binding() -> anyhow::Result<()> {
-    let discovery = Fixture::start().await?;
-    let thread = discovery.root_location().await?;
-    for native_root in [false, true] {
-        let fixture = Fixture::start().await?;
-        fixture.bind().await?;
-        if native_root {
-            fixture
-                .store
-                .write_vercel_message(
-                    BOARD,
-                    &fixture.manager,
-                    &thread,
-                    None,
-                    ThreadAction::Post {
-                        channel: CHANNEL.into(),
-                        content: Content::default(),
-                        labels: Default::default(),
-                    },
-                )
-                .await?;
-        } else {
-            let mut request = fixture.import_request("mismatch");
-            request.origin.as_mut().unwrap().channel = "support:OTHER".into();
-            fixture
-                .store
-                .import_slack_root(BOARD, &fixture.connector, request)
-                .await?;
-        }
-        assert!(
-            fixture
-                .store
-                .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-                .await
-                .is_err()
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_corrupt_authoritative_location_propagates_unavailability() -> anyhow::Result<()> {
-    let discovery = Fixture::start().await?;
-    let thread = discovery.root_location().await?;
-    let fixture = Fixture::start().await?;
-    fixture.bind().await?;
-    fixture
-        .broker
-        .jetstream()
-        .await
-        .publish(
-            format!("board.v1.events.{BOARD}.issue_home.{thread}"),
-            "{invalid".into(),
-        )
-        .await?
-        .await?;
-    let unavailable = fixture
-        .store
-        .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-        .await
-        .err()
-        .unwrap();
-    assert!(unavailable.downcast_ref::<AccessError>().is_none());
-    let authoritative = fixture.store.thread_state(BOARD, &thread).await.unwrap_err();
-    assert_eq!(
-        unavailable.root_cause().to_string(),
-        authoritative.root_cause().to_string()
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_admitted_import_rechecks_identity_location_and_current_source_rights() -> anyhow::Result<()> {
-    let fixture = Fixture::start().await?;
-    fixture.bind().await?;
-    let admission = fixture
-        .store
-        .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-        .await?;
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(
-                "brd-01jd0000000000000000000001",
-                &fixture.connector,
-                &admission,
-                fixture.import_request("guarded")
-            )
-            .await
-            .is_err()
-    );
-    let mut other = fixture.connector.clone();
-    other.access.principal = Principal::Workload("other".to_owned().try_into()?);
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(BOARD, &other, &admission, fixture.import_request("guarded"))
-            .await
-            .is_err()
-    );
-    let mut narrowed = fixture.connector.clone();
-    narrowed.access.role_cap.remove(&Permission::Post);
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(BOARD, &narrowed, &admission, fixture.import_request("guarded"))
-            .await
-            .is_err()
-    );
-    let wrong: ChannelPath = "support/other".parse()?;
-    let mut request = fixture.import_request("guarded");
-    request.channel = &wrong;
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(BOARD, &fixture.connector, &admission, request)
-            .await
-            .is_err()
-    );
-    for kind in 0..4 {
-        let mut request = fixture.import_request("guarded");
-        match kind {
-            0 => request.key = "other",
-            1 => request.external_thread = "support:C0123ABC:other",
-            2 => request.origin.as_mut().unwrap().channel = "support:OTHER".into(),
-            _ => request.origin = None,
-        }
-        assert!(
-            fixture
-                .store
-                .import_admitted_slack_root(BOARD, &fixture.connector, &admission, request)
-                .await
-                .is_err()
-        );
-    }
-    fixture
-        .store
-        .mutate_board(
-            BOARD,
-            &fixture.manager,
-            BoardAction::SetConnectorSync(ConnectorSyncGrant {
-                channel: fixture.channel.clone(),
-                workload_id: "connector".to_owned().try_into()?,
-                key: KEY.into(),
-                enabled: false,
-            }),
-        )
-        .await?;
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded"))
-            .await
-            .is_err()
-    );
-    fixture
-        .store
-        .mutate_board(
-            BOARD,
-            &fixture.manager,
-            BoardAction::SetConnectorSync(ConnectorSyncGrant {
-                channel: fixture.channel.clone(),
-                workload_id: "connector".to_owned().try_into()?,
-                key: KEY.into(),
-                enabled: true,
-            }),
-        )
-        .await?;
-    assert!(
-        fixture
-            .store
-            .import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded"))
-            .await
-            .is_err()
-    );
-    fixture.bind().await?;
-    let receipt = fixture
-        .store
-        .import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded"))
-        .await?;
-    let replay = fixture
-        .store
-        .import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded"))
-        .await?;
-    assert_eq!(receipt.message_id, replay.message_id);
-    assert_eq!(
-        fixture
-            .store
-            .find_slack_root(BOARD, &fixture.connector, EXTERNAL_THREAD, None)
-            .await?
-            .unwrap()
-            .1,
-        receipt.message_id
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_exact_manager_binding_admits_only_an_authorized_absent_root() -> anyhow::Result<()> {
-    let fixture = Fixture::start().await?;
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await
-            .is_err()
-    );
-    fixture.bind().await?;
-    assert_eq!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await?
-            .channel(),
-        &fixture.channel
-    );
-    let reopened = Store::open(fixture.broker.jetstream().await).await?;
-    assert_eq!(
-        reopened
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await?
-            .channel(),
-        &fixture.channel
-    );
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, "support:OTHER", EXTERNAL_THREAD)
-            .await
-            .is_err()
-    );
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(
-                BOARD,
-                &fixture.connector,
-                KEY,
-                EXTERNAL_CHANNEL,
-                "foreign:C0123ABC-other:1730000000.000001"
-            )
-            .await
-            .is_err()
-    );
-    let mut profiled = fixture.connector.clone();
-    profiled.profile = Some("profile".into());
-    let mut delegated = fixture.connector.clone();
-    delegated.access.delegated_cap = Some(delegated.access.role_cap.clone());
-    let mut narrowed = fixture.connector.clone();
-    narrowed.access.role_cap.remove(&Permission::Post);
-    for denied in [profiled, delegated, narrowed] {
-        assert!(
-            fixture
-                .store
-                .admit_connector_source(BOARD, &denied, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-                .await
-                .is_err()
-        );
-    }
-    let id = fixture.import().await?;
-    let (thread, _) = fixture
-        .store
-        .find_slack_root(BOARD, &fixture.connector, EXTERNAL_THREAD, None)
-        .await?
-        .unwrap();
-    let author = Caller {
-        profile: Some("support:user:U0123ABC".into()),
-        ..fixture.connector.clone()
-    };
-    fixture
-        .store
-        .write_vercel_message(
-            BOARD,
-            &author,
-            &thread,
-            None,
-            ThreadAction::Delete { id, if_revision: None },
-        )
-        .await?;
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await
-            .is_err()
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_existing_authorized_import_retains_its_recorded_channel() -> anyhow::Result<()> {
-    let fixture = Fixture::start().await?;
-    fixture.import().await?;
-    let admitted = fixture
-        .store
-        .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-        .await?;
-    assert_eq!(admitted.channel(), &fixture.channel);
-    let reopened = Store::open(fixture.broker.jetstream().await).await?;
-    assert_eq!(
-        reopened
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await?
-            .channel(),
-        &fixture.channel
-    );
-    let mut narrowed = fixture.connector.clone();
-    narrowed.access.role_cap.remove(&Permission::Post);
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &narrowed, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await
-            .is_err()
-    );
-    fixture
-        .store
-        .mutate_board(
-            BOARD,
-            &fixture.manager,
-            BoardAction::SetConnectorSync(ConnectorSyncGrant {
-                channel: fixture.channel.clone(),
-                workload_id: "connector".to_owned().try_into()?,
-                key: KEY.into(),
-                enabled: false,
-            }),
-        )
-        .await?;
-    assert!(
-        fixture
-            .store
-            .admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD)
-            .await
-            .is_err()
-    );
-    Ok(())
-}
-
-use board_domain::thread::{ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput};
+use board_domain::thread::{ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorOrigin, Content, ThreadAction};
 use board_runtime::{
     connector_change::{ConnectorChangeInput, ConnectorMutationInput, ConnectorTargetInput},
     connector_import::ConnectorPostInput,
@@ -730,18 +133,17 @@ impl Fixture {
     }
 
     fn generic_post<'a>(&'a self, thread: Option<&str>, id: Option<&'a str>) -> ConnectorPostInput<'a> {
-        let profile = ConnectorActorInput {
+        let profile = ConnectorActor {
             handle: "provider".into(),
-            kind: ConnectorActorKind::Person,
+            kind: ConnectorActorKind::Person.into(),
             profile: ActorProfile {
                 name: "Generic provider author".into(),
                 avatar: None,
                 workflow_repository: None,
                 workflow_repository_id: None,
-            },
-        }
-        .try_into()
-        .unwrap();
+            }
+            .into(),
+        };
         ConnectorPostInput {
             channel: &self.channel,
             key: KEY,
@@ -753,20 +155,16 @@ impl Fixture {
                 markdown: "Generic source intake".into(),
                 ..Default::default()
             },
-            labels: BTreeMap::new(),
+            labels: Default::default(),
             no_sync: true,
-            origin: thread.map(|thread| {
-                ConnectorOriginInput {
-                    channel: None,
-                    thread: thread.into(),
-                    message: "opaque-message/1".into(),
-                    subthread: None,
-                    context: None,
-                }
-                .try_into()
-                .unwrap()
+            origin: thread.map(|thread| ConnectorOrigin {
+                channel: None,
+                thread: thread.into(),
+                message: "opaque-message/1".into(),
+                subthread: None,
+                context: None,
             }),
-            mentioned: BTreeMap::new(),
+            mentioned: Default::default(),
             attachments: vec![],
             links: vec![],
             reply_to: None,
@@ -950,8 +348,8 @@ async fn generic_intake_keeps_null_callback_origins_and_refuses_settled_continua
         )
         .await?;
     let state = fixture.store.thread_state(BOARD, &callback.thread_id).await?;
-    assert!(state.root().unwrap().sync_import.as_ref().unwrap().origin.is_none());
-    assert!(state.root().unwrap().sync_import.as_ref().unwrap().from.is_none());
+    assert!(state.root().unwrap().sync_import.as_option().unwrap().origin.is_unset());
+    assert!(state.root().unwrap().sync_import.as_option().unwrap().from.is_unset());
     fixture
         .store
         .pull_watchers()
@@ -981,6 +379,8 @@ async fn generic_intake_keeps_null_callback_origins_and_refuses_settled_continua
             .is_err()
     );
     let change = ConnectorChangeInput {
+        source_context: None,
+
         key: KEY,
         from: None,
         author: "support:user:external",
@@ -1036,16 +436,13 @@ async fn generic_intake_materializes_a_first_root_and_reply_on_one_current_lease
         )
         .await?;
     let mut reply = fixture.generic_post(Some(thread), Some("first-reply"));
-    reply.origin = Some(
-        ConnectorOriginInput {
-            channel: None,
-            thread: thread.into(),
-            message: "opaque-message/2".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    reply.origin = Some(ConnectorOrigin {
+        channel: None,
+        thread: thread.into(),
+        message: "opaque-message/2".into(),
+        subthread: None,
+        context: None,
+    });
     let reply = fixture
         .store
         .import_admitted_connector_reply(BOARD, &fixture.connector, &intake, &root.thread_id, reply)
@@ -1106,16 +503,13 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
             .is_err()
     );
     forged = fixture.generic_post(Some(thread), Some("forged-channel"));
-    forged.origin = Some(
-        ConnectorOriginInput {
-            channel: Some("support:another-source".into()),
-            thread: thread.into(),
-            message: "message".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    forged.origin = Some(ConnectorOrigin {
+        channel: Some("support:another-source".into()),
+        thread: thread.into(),
+        message: "message".into(),
+        subthread: None,
+        context: None,
+    });
     assert!(
         fixture
             .store
@@ -1147,12 +541,22 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
     let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
     let message = state.root().unwrap();
     assert_eq!(message.author, "connector+support:user:callback-author");
-    assert!(message.sync_import.as_ref().unwrap().origin.is_none());
+    assert!(message.sync_import.as_option().unwrap().origin.is_unset());
     assert_eq!(
-        message.sync_import.as_ref().unwrap().from.as_ref().unwrap().as_str(),
+        message
+            .sync_import
+            .as_option()
+            .unwrap()
+            .from
+            .as_option()
+            .unwrap()
+            .value
+            .as_str(),
         KEY
     );
     let mutation = ConnectorChangeInput {
+        source_context: None,
+
         key: KEY,
         from: Some(KEY),
         author: "support:user:callback-author",
@@ -1176,6 +580,8 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
     );
     for _ in 0..2 {
         let labels = ConnectorChangeInput {
+            source_context: None,
+
             key: KEY,
             from: None,
             author: "support:user:callback-author",
@@ -1199,7 +605,7 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002",
             None,
             ThreadAction::Post {
                 channel: fixture.channel.as_str().into(),
@@ -1220,16 +626,18 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
         .await?;
     let state = fixture.store.thread_state(BOARD, &native.thread_id).await?;
     assert_eq!(
-        state.messages[&reply.message_id].author,
+        state.message(&reply.message_id).unwrap().author,
         "connector+support:user:reply-author"
     );
     assert!(
-        state.messages[&reply.message_id]
+        state
+            .message(&reply.message_id)
+            .unwrap()
             .sync_import
-            .as_ref()
+            .as_option()
             .unwrap()
             .origin
-            .is_none()
+            .is_unset()
     );
     fixture
         .store
@@ -1333,7 +741,7 @@ async fn generic_native_message_callbacks_require_the_live_source_lease_through_
         .write_message(
             BOARD,
             &fixture.manager,
-            "thr-01jd0000000000000000000002",
+            "thr_01jd0000000000000000000002",
             None,
             ThreadAction::Post {
                 channel: fixture.channel.as_str().into(),
@@ -1346,6 +754,8 @@ async fn generic_native_message_callbacks_require_the_live_source_lease_through_
         )
         .await?;
     let native_labels = || ConnectorChangeInput {
+        source_context: None,
+
         key: KEY,
         from: None,
         author: "support:user:callback-author",

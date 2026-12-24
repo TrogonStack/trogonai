@@ -4,6 +4,8 @@
 //! server against the subprocess worker's bridge: exec and shell sessions end
 //! to end, and a lease the worker does not hold is refused.
 
+mod support;
+
 use std::error::Error;
 
 use std::net::SocketAddr;
@@ -12,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use trogon_sandbox_protocol::TerminalReplayRing;
 
-use russh::keys::PublicKey;
+use russh::keys::PublicKeyOrCertificate;
 use tokio::sync::mpsc::Receiver;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
@@ -44,7 +46,7 @@ fn backend() -> Option<Arc<dyn IsolationBackend>> {
 
 #[cfg(target_os = "linux")]
 fn backend() -> Option<Arc<dyn IsolationBackend>> {
-    let bwrap = which::which("bwrap").ok()?;
+    let bwrap = support::bwrap()?;
     Some(Arc::new(
         trogon_sandbox_subprocess_worker::isolation::BubblewrapBackend::new(bwrap),
     ))
@@ -291,7 +293,7 @@ struct AcceptAnyKey;
 impl russh::client::Handler for AcceptAnyKey {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, _key: &PublicKey) -> Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, _key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         Ok(true)
     }
 }

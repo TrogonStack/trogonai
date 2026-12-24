@@ -1,0 +1,10 @@
+{
+  "question": "Does a native-agent trial run end to end through the capture proxy before the full run starts?",
+  "status": "wiring check, not a measurement",
+  "started_at": "2026-12-09T10:21:40Z",
+  "finished_at": "2026-12-09T10:34:14Z",
+  "commit": "65ad6b8af2adea2ea5a81011ce065669bfe58670",
+  "model": "qwen3.6-35b-a3b, as in 2026-12-09-qwen36",
+  "harnesses": {"trogonai-agent": "0.0.1"},
+  "bench": "realrepo/bench.py --harness trogonai-agent --only tomlkit-663 --attempts 1 --concurrency 1"
+}

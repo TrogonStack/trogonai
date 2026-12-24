@@ -1,4 +1,7 @@
 //! Startup must retain terminal ownership while external MCP work is held.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -11,6 +14,10 @@ use std::os::unix::fs::PermissionsExt;
 use terminal_acceptance_tests as terminal_acceptance;
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_required_startup_failure_remains_fatal() {
     const TEST: &str = "native_required_startup_failure_remains_fatal";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -54,6 +61,10 @@ fn native_required_startup_failure_remains_fatal() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_optional_startup_failure_keeps_the_menu_usable() {
     const TEST: &str = "native_optional_startup_failure_keeps_the_menu_usable";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -120,6 +131,10 @@ fn require_frame_and_menu(pty: &mut pty_harness::AcceptancePty, home: &std::path
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_startup_remains_responsive_during_held_initialize() {
     const TEST: &str = "native_startup_remains_responsive_during_held_initialize";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -175,6 +190,10 @@ fn native_startup_remains_responsive_during_held_initialize() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_startup_remains_responsive_during_held_credential_store_lock() {
     const TEST: &str = "native_startup_remains_responsive_during_held_credential_store_lock";
     if pty_harness::acceptance_child_or_skip(TEST) {

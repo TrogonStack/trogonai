@@ -67,7 +67,7 @@ pub struct AuthorizationMetadata {
     /// The issuer identity the server answers as.
     pub issuer: String,
     /// Where a person is sent to approve the request.
-    pub authorization_endpoint: String,
+    pub authorization_endpoint: Option<String>,
     /// Where a code is exchanged and a token is renewed.
     pub token_endpoint: String,
     /// Where a client registers itself, when the server accepts registrations.
@@ -247,7 +247,7 @@ pub fn parse_authorization_metadata(
     Ok(AuthorizationMetadataOutcome::Metadata(Box::new(
         AuthorizationMetadata {
             issuer: String::from(issuer),
-            authorization_endpoint: required_url(&object, "authorization_endpoint")?,
+            authorization_endpoint: optional_url(&object, "authorization_endpoint")?,
             token_endpoint: required_url(&object, "token_endpoint")?,
             registration_endpoint: optional_url(&object, "registration_endpoint")?,
             revocation_endpoint: optional_url(&object, "revocation_endpoint")?,

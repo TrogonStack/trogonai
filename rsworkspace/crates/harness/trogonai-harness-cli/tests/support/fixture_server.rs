@@ -1,4 +1,5 @@
 //! Loopback fixture servers that print their base URL and exit when stdin closes.
+#![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};

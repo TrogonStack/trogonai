@@ -68,6 +68,20 @@ fn digest_file(mut file: File) -> Result<Digest> {
     Ok(Digest::from_sha256(hash.finish().as_ref().try_into()?))
 }
 
+/// Check the operator-owned input before pinning it or admitting a templated worker.
+pub fn validate_ram_template(path: &Path, boot_args: &str) -> Result<()> {
+    ensure!(
+        boot_args.split_ascii_whitespace().any(|arg| arg == "-trgclone"),
+        "RAM templates require -trgclone"
+    );
+    let metadata = path.metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0,
+        "RAM templates must be private regular files owned by the current user"
+    );
+    Ok(())
+}
+
 impl Artifact {
     fn check_identity(&self) -> Result<()> {
         ensure!(
@@ -195,6 +209,9 @@ pub(crate) struct Manifest {
     pub kernel: Artifact,
     pub initrd: Artifact,
     pub disk: Artifact,
+    pub module: Option<Artifact>,
+    ram_template: Option<Artifact>,
+    pub packed_disk_digest: Option<Digest>,
     pub boot_args: String,
     pub max_memory_mib: std::num::NonZeroU32,
     pub max_cpus: std::num::NonZeroU32,
@@ -236,17 +253,44 @@ impl Manifest {
         Ok(())
     }
 
+    pub(crate) fn configure_wasm_restore(&self, host: &mut tokio::process::Command, disk_snapshot: Option<&Path>) {
+        if let Some(disk) = disk_snapshot {
+            host.arg("--disk-snapshot").arg(disk);
+        } else if let Some(template) = &self.ram_template {
+            host.arg("--ram-template")
+                .arg(&template.path)
+                .arg("--ram-template-sha256")
+                .arg(template.digest.hex());
+        }
+    }
+
     pub(crate) fn snapshot_compatibility(&self) -> Result<String> {
-        let record = serde_json::to_vec(&(
-            "darwin-vz-cold-v1",
-            crate::snapshot_custody::host_identity()?,
-            &self.image,
-            &self.host.digest,
-            &self.kernel.digest,
-            &self.initrd.digest,
-            &self.disk.digest,
-            &self.boot_args,
-        ))?;
+        let record = if let Some(module) = &self.module {
+            serde_json::to_vec(&(
+                "wasmtime-cold-disk-v1",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                &self.image,
+                &self.host.digest,
+                &module.digest,
+                &self.kernel.digest,
+                &self.initrd.digest,
+                &self.disk.digest,
+                &self.packed_disk_digest,
+                &self.boot_args,
+            ))?
+        } else {
+            serde_json::to_vec(&(
+                "darwin-vz-cold-v1",
+                crate::snapshot_custody::host_identity()?,
+                &self.image,
+                &self.host.digest,
+                &self.kernel.digest,
+                &self.initrd.digest,
+                &self.disk.digest,
+                &self.boot_args,
+            ))?
+        };
         Ok(hex::encode(aws_lc_rs::digest::digest(&SHA256, &record).as_ref()))
     }
     pub async fn load(path: &Path) -> Result<Self> {
@@ -261,30 +305,62 @@ impl Manifest {
             "manifest requires a pinned image"
         );
         let parent = path.parent().context("missing manifest directory")?;
-        for asset in [&mut this.host, &mut this.kernel, &mut this.initrd, &mut this.disk] {
+        ensure!(
+            this.module.is_some() == this.packed_disk_digest.is_some(),
+            "Wasm requires a packed disk content digest"
+        );
+        ensure!(
+            this.module.is_none() || (this.max_cpus.get() == 1 && this.max_memory_mib.get() <= 2048),
+            "Wasm supports one CPU and at most 2048 MiB"
+        );
+        if let Some(template) = &mut this.ram_template {
+            ensure!(this.module.is_some(), "RAM templates require Wasm");
+            template.verify(parent)?;
+            validate_ram_template(&template.path, &this.boot_args)?;
+        }
+        for asset in [&mut this.host, &mut this.kernel, &mut this.initrd, &mut this.disk]
+            .into_iter()
+            .chain(this.module.iter_mut())
+        {
             asset.verify(parent)?;
         }
         ensure!(
-            this.shares.is_empty() || cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            this.shares.is_empty()
+                || (this.module.is_none() && cfg!(all(target_os = "macos", target_arch = "aarch64"))),
             "workspace shares require Apple Silicon macOS"
         );
         ensure!(
-            !this.metal || cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            !this.metal || (this.module.is_none() && cfg!(all(target_os = "macos", target_arch = "aarch64"))),
             "Metal requires Apple Silicon macOS"
         );
         ensure!(
-            this.model_relay.is_none() || cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            this.model_relay.is_none()
+                || (this.module.is_none() && cfg!(all(target_os = "macos", target_arch = "aarch64"))),
             "model relay requires Apple Silicon macOS"
         );
         if let Some(relay) = &mut this.git_relay {
             ensure!(
-                cfg!(all(target_os = "macos", target_arch = "aarch64")),
+                this.module.is_none() && cfg!(all(target_os = "macos", target_arch = "aarch64")),
                 "Git relay requires Apple Silicon macOS"
             );
             relay.resolve_root()?;
         }
         WorkspaceShare::resolve_grants(&mut this.shares, parent)?;
-        let bytes = this.disk.path.metadata()?.len();
+        let bytes = if this.module.is_some() {
+            #[derive(Deserialize)]
+            struct Geometry {
+                #[serde(rename = "totalBytes")]
+                total_bytes: u64,
+            }
+            let file = File::open(&this.disk.path)?;
+            ensure!(
+                file.metadata()?.len() <= 8 * 1024 * 1024,
+                "packed disk manifest is too large"
+            );
+            serde_json::from_reader::<_, Geometry>(std::io::BufReader::new(file))?.total_bytes
+        } else {
+            this.disk.path.metadata()?.len()
+        };
         if bytes.is_multiple_of(1 << 20) {
             this.disk_capacity_mib = u32::try_from(bytes >> 20).ok().and_then(std::num::NonZeroU32::new);
         }
@@ -318,16 +394,32 @@ impl Manifest {
             os: GuestOs::Darwin,
             accelerator: self.metal.then_some(trogon_sandbox_contract::GuestAccelerator::Metal),
             architecture: GuestArchitecture::Arm64,
-            execution_mode: GuestExecutionMode::Native,
+            execution_mode: if self.module.is_some() {
+                GuestExecutionMode::Wasm
+            } else {
+                GuestExecutionMode::Native
+            },
         }
     }
 
     pub fn validate(&self, payload: &ProviderDispatchPayload) -> Result<LaunchResources> {
-        for asset in [&self.host, &self.kernel, &self.initrd, &self.disk] {
+        for asset in [&self.host, &self.kernel, &self.initrd, &self.disk]
+            .into_iter()
+            .chain(self.module.iter())
+        {
             asset.check_identity()?;
         }
         let request = &payload.request;
         let spec = &request.spec;
+        if let Some(template) = &self.ram_template
+            && matches!(spec.image(), SandboxImage::Registry { .. })
+        {
+            template.check_identity()?;
+            ensure!(
+                spec.memory_mib() == self.max_memory_mib,
+                "RAM template requires the configured memory size"
+            );
+        }
         ensure!(
             spec.platform().guest.is_some_and(|g| g.matches(self.guest())),
             "guest target mismatch"
@@ -466,3 +558,6 @@ impl Manifest {
 mod model_relay_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot_compatibility_tests;
+
+#[cfg(test)]
+mod wasm_tests;

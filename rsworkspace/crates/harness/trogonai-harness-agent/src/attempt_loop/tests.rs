@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use trogonai_harness_contracts::provider::ResponsesOutputLimit::{Explicit, OmitModelDefault, ProviderWindow};
 use trogonai_harness_contracts::provider::{Delivery, NetworkFailure, NetworkFailureCause};
 use trogonai_harness_gateway::{NetworkCallKind, TracedNetworkCall};
 
@@ -121,4 +122,15 @@ fn a_failed_answer_speaks_for_itself_where_it_said_anything() {
     };
     let (_, diagnostic) = answer_failure(&broken).expect("the provider failed it");
     assert_eq!(diagnostic.as_str(), "upstream_timeout");
+}
+
+#[test]
+fn only_a_provider_managed_catalog_ceiling_can_stay_implicit_after_a_cut() {
+    for policy in [Explicit, OmitModelDefault] {
+        assert_eq!(fit_reply(policy, Some(100), Some(100), 30), Some(30));
+    }
+    assert_eq!(fit_reply(ProviderWindow, Some(100), Some(100), 30), None);
+    assert_eq!(fit_reply(ProviderWindow, Some(100), None, 30), Some(30));
+    assert_eq!(fit_reply(ProviderWindow, Some(25), Some(100), 30), Some(25));
+    assert_eq!(fit_reply(ProviderWindow, Some(40), Some(100), 30), Some(30));
 }

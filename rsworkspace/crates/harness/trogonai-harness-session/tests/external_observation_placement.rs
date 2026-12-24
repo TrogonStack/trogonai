@@ -1,4 +1,5 @@
 //! External data follows its causal execution boundary across replay and compaction.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use trogonai_harness_session::conversation_event::{
     ConversationEnvelope, append_history_turn_conversation_events, conversation_event_schema, encode_conversation_frame,

@@ -1,5 +1,7 @@
 //! Image retention for an accepted prompt that has not committed a history turn.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 mod support;
@@ -226,10 +228,7 @@ async fn built_guest_pending_image_prompt_is_durable_before_provider_completion(
         pending: Arc::new(tokio::sync::Notify::new()),
     });
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("embed component"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let backend = disk.backend().await?;
     let state = HostState::native(
         HostStores::in_memory().with_sessions(backend.clone()),

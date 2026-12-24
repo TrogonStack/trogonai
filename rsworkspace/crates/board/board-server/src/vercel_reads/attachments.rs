@@ -101,7 +101,9 @@ async fn upload_for(
     Ok((
         StatusCode::CREATED,
         Json(crate::vercel_reads::wire::encode(
-            crate::vercel_reads::wire::AttachmentResponse { attachment },
+            crate::vercel_reads::wire::AttachmentResponse {
+                attachment: super::attachment_view(&attachment),
+            },
         )?),
     ))
 }
@@ -154,9 +156,12 @@ async fn download_for(
 
 pub(crate) fn native_attachment_routes() -> axum::Router<Arc<crate::Gateway>> {
     axum::Router::new()
-        .route("/v1/boards/{board}/attachments", axum::routing::post(native_upload))
         .route(
-            "/v1/boards/{board}/attachments/{id}",
+            "/v1alpha1/boards/{board}/attachments",
+            axum::routing::post(native_upload),
+        )
+        .route(
+            "/v1alpha1/boards/{board}/attachments/{id}",
             axum::routing::get(native_download),
         )
 }
@@ -166,6 +171,10 @@ async fn native_upload(
     Path(board): Path<String>,
     request: Request,
 ) -> Response {
+    let gateway = match gateway.for_board(&board).await {
+        Ok(scoped) => scoped,
+        Err(error) => return crate::wire_error::failure(error),
+    };
     let (parts, body) = request.into_parts();
     let caller = match gateway
         .caller(&connectrpc::RequestContext::new(parts.headers.clone()), &board)
@@ -184,6 +193,10 @@ async fn native_download(
     Path((board, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
+    let gateway = match gateway.for_board(&board).await {
+        Ok(scoped) => scoped,
+        Err(error) => return crate::wire_error::failure(error),
+    };
     let caller = match gateway.caller(&connectrpc::RequestContext::new(headers), &board).await {
         Ok(caller) => caller,
         Err(error) => return crate::wire_error::failure(error),

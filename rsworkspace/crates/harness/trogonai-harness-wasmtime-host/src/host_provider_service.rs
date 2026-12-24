@@ -5,17 +5,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 
+#[cfg(test)]
 use async_trait::async_trait;
 use futures_util::Stream;
+use futures_util::task::AtomicWaker;
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderAdmissionError, ProviderError, ProviderRequest, RequestData, StreamEvent,
-    StreamProvider,
 };
-use trogonai_harness_gateway::GatewayProvider;
+pub use trogonai_harness_gateway::HostProviderBackend;
 use trogonai_harness_gateway::model_catalog::CatalogEntry;
 use trogonai_harness_host::clock::Clock;
-use trogonai_harness_host::http::HttpTransport;
-use trogonai_harness_types::{HostProviderBinding, ModelId, ProviderId, UnixMillis};
+use trogonai_harness_types::{ContentHash, HostProviderBinding, ModelId, ProviderId, UnixMillis};
 
 use crate::host_provider_adapter::{HostProviderAdmission, NativeEventProducer};
 use crate::provider_component::trogonstack::trogonai_provider::types as wit;
@@ -66,6 +66,8 @@ struct ProviderLeaseState {
     generation: AtomicU64,
     revoked: AtomicBool,
     in_flight: AtomicBool,
+    // Only the single-flight permit holder registers a waiter.
+    bound_waiter: AtomicWaker,
 }
 
 /// A host-owned lease. It contains no credential bytes.
@@ -84,6 +86,7 @@ impl HostProviderLease {
                 generation: AtomicU64::new(binding.generation.0),
                 revoked: AtomicBool::new(false),
                 in_flight: AtomicBool::new(false),
+                bound_waiter: AtomicWaker::new(),
             }),
             binding,
         }
@@ -92,11 +95,13 @@ impl HostProviderLease {
     /// Invalidates this lease immediately.
     pub fn revoke(&self) {
         self.state.revoked.store(true, Ordering::Release);
+        self.state.bound_waiter.wake();
     }
 
     /// Moves host authority to another generation, making this binding stale.
     pub fn rotate_to(&self, generation: LeaseGeneration) {
         self.state.generation.store(generation.0, Ordering::Release);
+        self.state.bound_waiter.wake();
     }
 
     pub(crate) fn validate(&self, route: ProviderId, now: UnixMillis) -> Result<(), LeaseError> {
@@ -216,6 +221,7 @@ struct LeasePermit {
 
 impl Drop for LeasePermit {
     fn drop(&mut self) {
+        self.state.bound_waiter.take();
         self.state.in_flight.store(false, Ordering::Release);
     }
 }
@@ -260,48 +266,10 @@ impl ProviderAdmission for BoundAdmission<'_> {
     }
 }
 
-/// Backend contract whose implementation owns credentials and wire serialization.
-#[async_trait]
-pub trait HostProviderBackend: Send + Sync {
-    /// Models available through this credential-owning backend.
-    async fn models(&self) -> Result<Vec<ModelId>, ProviderError>;
-
-    /// What each of those models can do. A backend without a catalog
-    /// describes none, which leaves guests with only what a model's name says.
-    async fn model_catalog(&self) -> Result<Vec<CatalogEntry>, ProviderError> {
-        Ok(Vec::new())
-    }
-
-    /// Serializes, admits, and starts one turn without exposing credentials.
-    async fn stream_admitted(
-        &self,
-        request: ProviderRequest,
-        admission: &dyn ProviderAdmission,
-    ) -> Result<EventStream, ProviderError>;
-}
-
-#[async_trait]
-impl<T: HttpTransport> HostProviderBackend for GatewayProvider<T> {
-    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
-        StreamProvider::models(self).await
-    }
-
-    async fn model_catalog(&self) -> Result<Vec<CatalogEntry>, ProviderError> {
-        GatewayProvider::model_catalog(self).await
-    }
-
-    async fn stream_admitted(
-        &self,
-        request: ProviderRequest,
-        admission: &dyn ProviderAdmission,
-    ) -> Result<EventStream, ProviderError> {
-        GatewayProvider::stream_admitted(self, request, admission).await
-    }
-}
-
 /// Explicit durable authority supplied by trusted host configuration.
 #[derive(Debug, Clone)]
 pub struct DurableProviderRegistration {
+    product_digest: Option<ContentHash>,
     binding: HostProviderBinding,
     scope: StoreScope,
     allowed_model: ModelId,
@@ -312,6 +280,7 @@ impl DurableProviderRegistration {
     #[must_use]
     pub fn new(binding: HostProviderBinding, scope: StoreScope, allowed_model: ModelId) -> Self {
         Self {
+            product_digest: None,
             binding,
             scope,
             allowed_model,
@@ -386,6 +355,41 @@ impl HostProviderService {
         }
     }
 
+    /// Install one managed turn using only the registration supplied by the
+    /// backend. Measure the loaded product independently of that registration.
+    /// The host owns the store scope and may withdraw its own lease.
+    pub fn managed(
+        backend: Arc<dyn HostProviderBackend>,
+        scope: StoreScope,
+        product_digest: ContentHash,
+        lease: HostProviderLease,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, ProviderBindingError> {
+        let service = Self::new(ProviderId::Gateway, backend, lease, clock);
+        service.validate_lease()?;
+        let registration = service
+            .backend
+            .managed_registration()?
+            .ok_or(ProviderBindingError::MissingRegistration)?;
+        if product_digest != registration.product_digest {
+            return Err(ProviderBindingError::BindingMismatch);
+        }
+        Ok(service.with_durable_registration(DurableProviderRegistration {
+            binding: registration.binding,
+            scope,
+            allowed_model: registration.model,
+            product_digest: Some(product_digest),
+        }))
+    }
+
+    pub(crate) fn managed_model(&self, context: &BoundProviderContext) -> Result<&ModelId, ProviderBindingError> {
+        self.current_binding(context)?;
+        self.durable_registration
+            .as_ref()
+            .map(|registration| &registration.allowed_model)
+            .ok_or(ProviderBindingError::MissingRegistration)
+    }
+
     /// Admits the immutable backend selected by this service for explicit durable use.
     #[must_use]
     pub fn with_durable_registration(mut self, registration: DurableProviderRegistration) -> Self {
@@ -403,9 +407,25 @@ impl HostProviderService {
             .session_access()
             .map_err(|_| ProviderBindingError::PolicyDenied)?;
         self.validate_lease()?;
+        let managed = self.backend.managed_registration()?;
         let Some(registration) = &self.durable_registration else {
-            return Ok(None);
+            return if managed.is_some() {
+                Err(ProviderBindingError::MissingRegistration)
+            } else {
+                Ok(None)
+            };
         };
+        if let Some(expected) = managed {
+            if self.route != ProviderId::Gateway || expected.binding != registration.binding {
+                return Err(ProviderBindingError::BindingMismatch);
+            }
+            if expected.model != registration.allowed_model {
+                return Err(ProviderBindingError::ModelDenied);
+            }
+            if registration.product_digest != Some(expected.product_digest) {
+                return Err(ProviderBindingError::BindingMismatch);
+            }
+        }
         if registration.scope != context.scope {
             return Err(ProviderBindingError::ScopeMismatch);
         }
@@ -431,18 +451,29 @@ impl HostProviderService {
             model: request.model.clone(),
             admission: HostProviderAdmission::default(),
         };
-        let stream = self.backend.stream_admitted(request, &admission).await?;
+        let delivery = BoundDelivery {
+            service: Arc::clone(self),
+            policy: Arc::clone(&context.policy),
+        };
+        let mut start = self.backend.stream_admitted(request, &admission);
+        let stream = std::future::poll_fn(|cx| match delivery.poll_live(cx, |cx| start.as_mut().poll(cx)) {
+            Some(result) => result,
+            None if admission.admission.was_admitted() => Poll::Ready(Err(withdrawn())),
+            None => Poll::Ready(Err(ProviderError::Unauthorized("provider admission withdrawn".into()))),
+        })
+        .await?;
         if !admission.admission.was_admitted() {
             return Err(
                 ProviderError::Unauthorized("provider backend did not consume host admission".to_owned()).into(),
             );
         }
         Ok(Box::pin(BoundEventStream {
-            stream: LeasedEventStream {
+            stream: Some(LeasedEventStream {
                 stream,
                 _permit: permit,
-            },
-            _service: Arc::clone(self),
+            }),
+            delivery,
+            terminal: false,
         }))
     }
 
@@ -492,6 +523,11 @@ impl HostProviderService {
 
     /// Starts a non-buffering native stream and holds the lease until drop.
     pub async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        if self.backend.managed_registration()?.is_some() {
+            return Err(ProviderError::Unauthorized(
+                "managed provider requires a bound request".into(),
+            ));
+        }
         let now = self.now();
         let permit = self.lease.acquire(self.route, now).map_err(lease_provider_error)?;
         let admission = LeaseAdmission {
@@ -616,16 +652,67 @@ impl Stream for LeasedEventStream {
     }
 }
 
+fn withdrawn() -> ProviderError {
+    ProviderError::OutcomeUnknown("host access ended after provider admission".into())
+}
+
+// The service, scope and admitted model are fixed for this operation.
+// The lease and Session policy can still change while a backend is polled.
+struct BoundDelivery {
+    service: Arc<HostProviderService>,
+    policy: Arc<dyn HostPolicy>,
+}
+
+impl BoundDelivery {
+    fn live(&self) -> bool {
+        self.policy.session_access().is_ok() && self.service.validate_lease().is_ok()
+    }
+
+    fn poll_live<T>(&self, cx: &mut Context<'_>, poll: impl FnOnce(&mut Context<'_>) -> Poll<T>) -> Option<Poll<T>> {
+        let waiter = &self.service.lease.state.bound_waiter;
+        waiter.register(cx.waker());
+        if !self.live() {
+            return None;
+        }
+        let result = poll(cx);
+        if result.is_ready() {
+            waiter.take();
+        }
+        self.live().then_some(result)
+    }
+}
+
 struct BoundEventStream {
-    stream: LeasedEventStream,
-    _service: Arc<HostProviderService>,
+    stream: Option<LeasedEventStream>,
+    delivery: BoundDelivery,
+    terminal: bool,
 }
 
 impl Stream for BoundEventStream {
     type Item = Result<StreamEvent, ProviderError>;
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.stream).poll_next(cx)
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        let Some(stream) = this.stream.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let result = this.delivery.poll_live(cx, |cx| Pin::new(stream).poll_next(cx));
+        match result {
+            None => {
+                this.stream.take();
+                Poll::Ready((!this.terminal).then(|| Err(withdrawn())))
+            }
+            Some(Poll::Ready(None)) => {
+                this.stream.take();
+                Poll::Ready(None)
+            }
+            Some(item) => {
+                if matches!(item, Poll::Ready(Some(Err(_) | Ok(StreamEvent::Finished(_))))) {
+                    this.terminal = true;
+                }
+                item
+            }
+        }
     }
 }
 

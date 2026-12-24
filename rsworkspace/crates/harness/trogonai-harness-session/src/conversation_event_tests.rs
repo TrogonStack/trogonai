@@ -20,6 +20,7 @@ fn cancellation_provenance_preserves_ordinary_frame_bytes() {
         seq: 1,
         timestamp_ms: 1,
         event: ConversationEvent::Interrupted(ConversationInterruption {
+            definition: None,
             reason: InterruptedTerminalReason::Cancelled,
             partial_text: None,
             command_replay_ref: None,
@@ -196,6 +197,45 @@ fn a_tool_result_frame_round_trips() {
 }
 
 #[test]
+fn a_tool_result_keeps_how_its_command_and_terminal_action_ended() {
+    let result = ConversationToolResult {
+        call_id: "call-shell".to_owned(),
+        tool_name: "shell".to_owned(),
+        status: PersistedToolStatus::Success,
+        artifact_ref: "sha256:abcdef".to_owned(),
+        tool_image_handle: None,
+        output_fragments: Vec::new(),
+        output_bytes: None,
+        stored_bytes: 8,
+        completeness: ArtifactCompleteness::Complete,
+        preview: None,
+        provider_native: false,
+        review_feedback: false,
+        created_at_ms: 0,
+        permission_feedback: Vec::new(),
+        committed_file_presentation: None,
+        command_replay_ref: None,
+        command_replay_bytes: None,
+        command_process_presentation: Some(CommandProcessOutcome::Exited { code: 37 }),
+        terminal_action_presentation: Some(TerminalActionPresentation::Returned(
+            trogonai_harness_types::TerminalReturnPresentation::Started,
+        )),
+    };
+    let encoded = encode_conversation_frame(&ConversationEnvelope {
+        compatibility_usage_totals: None,
+        schema_version: CONVERSATION_SCHEMA_VERSION,
+        seq: 1,
+        timestamp_ms: 1,
+        event: ConversationEvent::ToolResult(Box::new(result.clone())),
+    })
+    .expect("a frame");
+
+    let decoded = decode_conversation_envelope(&encoded).expect("a frame");
+
+    assert_eq!(decoded.event, ConversationEvent::ToolResult(Box::new(result)));
+}
+
+#[test]
 fn history_turn_projects_to_flat_conversation_events_with_artifact_references() {
     let images = vec![ToolImage {
         data: "image bytes".to_owned(),
@@ -219,6 +259,7 @@ fn history_turn_projects_to_flat_conversation_events_with_artifact_references() 
             .saving_images("image-result-shell.txt".to_owned()),
     );
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("Run the command."),
         assistant: "It completed.".to_owned(),
         execution: ExecutionMemory {
@@ -412,6 +453,7 @@ fn legacy_batches_remain_readable_but_cannot_mix_with_singular_data() {
         operations: Vec::new(),
     });
     let complete = ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+        definition: None,
         files: vec![],
         turn_summary: None,
     });
@@ -472,12 +514,45 @@ fn legacy_batches_remain_readable_but_cannot_mix_with_singular_data() {
                 compatibility_usage_totals: None,
             };
             assert_eq!(encode_conversation_frame(&envelope).is_ok(), version == accepted);
-            let wire = format!("{}\n", envelope_json(&envelope));
+            let wire = format!("{}\n", serde_json::Value::Object(envelope_json(&envelope)));
             assert_eq!(decode_conversation_envelope(&wire).is_ok(), version == accepted);
             assert_eq!(
                 crate::conversation_frame::decode_conversation_frame(&wire).is_ok(),
                 version == accepted
             );
         }
+    }
+}
+
+#[test]
+fn a_turn_read_back_from_its_frames_still_names_the_definition_it_ran_under() {
+    let definition = ContentHash::of(b"the shipped definition");
+    let mut answered = AssistantHistoryTurn::new(UserTurn::new("hello"), "answered");
+    answered.definition = Some(definition);
+    let mut stopped = trogonai_harness_types::history::InterruptedHistoryTurn::cancelled(UserTurn::new("stop"));
+    stopped.definition = Some(definition);
+    for turn in [HistoryTurn::from(answered), HistoryTurn::Interrupted(Box::new(stopped))] {
+        let mut events = Vec::new();
+        append_history_turn_conversation_events(&mut events, &turn).expect("events");
+        let wire = events
+            .into_iter()
+            .enumerate()
+            .map(|(index, event)| {
+                encode_conversation_frame(&ConversationEnvelope {
+                    schema_version: conversation_event_schema(&event),
+                    seq: index as u64 + 1,
+                    timestamp_ms: 0,
+                    event,
+                    compatibility_usage_totals: None,
+                })
+                .expect("a frame")
+            })
+            .collect::<String>();
+        assert!(wire.contains(&format!("\"definition\":\"{definition}\"")), "{wire}");
+        let read_back = ConversationHistoryReader::over(wire)
+            .next()
+            .expect("a readable log")
+            .expect("one turn");
+        assert_eq!(read_back.definition(), Some(definition));
     }
 }

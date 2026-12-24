@@ -1,4 +1,5 @@
 //! Complete reviews must remain recoverable without enlarging session frames.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use trogonai_harness_host::private_state::Mode;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;

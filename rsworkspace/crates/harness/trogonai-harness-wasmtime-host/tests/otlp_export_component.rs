@@ -5,6 +5,8 @@
 //! component-otlp-exporter`). They are ignored by default for that reason;
 //! run them with `--ignored` after building it.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +19,7 @@ use prost::Message;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use trogonai_harness_host::Entropy;
+use trogonai_harness_host_native::ComponentCode;
 use trogonai_harness_host_native::otlp_export::types::ExportError;
 use trogonai_harness_host_native::otlp_export::{ExporterConfig, OtlpExport, OtlpExporterComponent, exporter_engine};
 use trogonai_harness_telemetry::TelemetrySink;
@@ -203,7 +206,7 @@ impl Drop for Ticker {
 async fn loaded(config: &ExporterConfig) -> (OtlpExporterComponent, Ticker) {
     let engine = exporter_engine().expect("an engine");
     let ticker = Ticker::start(&engine);
-    let exporter = OtlpExporterComponent::load(&engine, &artifact(), config)
+    let exporter = OtlpExporterComponent::load(&engine, &ComponentCode::from(artifact()), config)
         .await
         .expect("the exporter loads");
     (exporter, ticker)
@@ -217,6 +220,12 @@ fn scope() -> TelemetryScope {
         subagent: None,
     }
 }
+
+/// The definition every test turn ran under.
+const AGENT_VERSION: &str = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+/// The model profile every test turn ran under.
+const MODEL_PROFILE: &str = "model/zai/glm-5.2";
 
 /// A whole turn: its opening, one request, one tool call and its ending.
 fn turn() -> (TurnStartedRecord, Vec<TelemetryRecord>) {
@@ -237,6 +246,8 @@ fn turn() -> (TurnStartedRecord, Vec<TelemetryRecord>) {
         started_at: at,
         trace_state: None,
         previous_turn: None,
+        agent_version: Some(AGENT_VERSION.to_owned()),
+        model_profile: Some(MODEL_PROFILE.to_owned()),
     };
     let records = vec![
         TelemetryRecord::TurnStarted(started.clone()),
@@ -277,6 +288,8 @@ fn turn() -> (TurnStartedRecord, Vec<TelemetryRecord>) {
             started_at: at,
             duration: Duration::from_secs(3),
             outcome: TurnOutcome::Completed,
+            agent_version: Some(AGENT_VERSION.to_owned()),
+            model_profile: Some(MODEL_PROFILE.to_owned()),
         }),
     ];
     (started, records)
@@ -395,6 +408,24 @@ async fn a_turn_reaches_the_collector_as_two_protobuf_posts() -> Result<(), Box<
         span_names(posted("/v1/traces")),
         ["chat a-model", "execute_tool read_file", "invoke_agent trogonai"]
     );
+    let turn_span = ExportTraceServiceRequest::decode(posted("/v1/traces"))?
+        .resource_spans
+        .into_iter()
+        .flat_map(|resource| resource.scope_spans)
+        .flat_map(|scope| scope.spans)
+        .find(|span| span.name == "invoke_agent trogonai")
+        .expect("the turn's span");
+    let carries = |key: &str, expected: &str| {
+        turn_span.attributes.iter().any(|pair| {
+            pair.key == key
+                && pair.value.as_ref().and_then(|value| value.value.clone())
+                    == Some(opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue(
+                        expected.to_owned(),
+                    ))
+        })
+    };
+    assert!(carries("gen_ai.agent.version", AGENT_VERSION));
+    assert!(carries("trogonai.model_profile.id", MODEL_PROFILE));
     let metrics = ExportMetricsServiceRequest::decode(posted("/v1/metrics"))?;
     let names: Vec<String> = metrics
         .resource_metrics
@@ -526,7 +557,7 @@ async fn an_endpoint_that_is_not_a_url_is_refused_before_anything_loads() -> Res
     broken.metrics_endpoint = Some("collector.example/v1/metrics".to_owned());
 
     let engine = exporter_engine()?;
-    let refused = OtlpExporterComponent::load(&engine, &artifact(), &broken).await;
+    let refused = OtlpExporterComponent::load(&engine, &ComponentCode::from(artifact()), &broken).await;
 
     assert!(refused.is_err());
     assert!(collector.received().is_empty());

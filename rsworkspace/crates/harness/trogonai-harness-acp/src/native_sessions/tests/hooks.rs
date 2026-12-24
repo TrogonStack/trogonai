@@ -139,15 +139,19 @@ pub(super) fn prompt_outcome(state: &ServerState<OfflineTransport>) -> crate::pr
         .session
         .cancel_flag
         .store(false, std::sync::atomic::Ordering::SeqCst);
-    let request = PromptRequest {
-        id: Some(RequestId::Integer(9)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [{"type": "text", "text": "Search and summarize."}]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    };
+    let request = crate::prompt::test_support::read_input(
+        &handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(9)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [{"type": "text", "text": "Search and summarize."}]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    );
     block_on(AcpPromptHandler.handle_prompt(handles, request)).expect("prompt completes")
 }
 

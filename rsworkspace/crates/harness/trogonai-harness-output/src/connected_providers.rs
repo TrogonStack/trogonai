@@ -1,7 +1,5 @@
 //! Which provider routes are signed in on this machine.
 
-mod constants;
-
 use trogonai_harness_auth::AuthStatus;
 use trogonai_harness_types::CredentialSource;
 
@@ -12,7 +10,12 @@ pub fn gateway_provider_connected(auth: &AuthStatus) -> bool {
         None => auth.gateway_connected(),
         Some(source) => {
             auth.gateway_connected()
-                || (source != CredentialSource::ChatgptSubscription && source != CredentialSource::GrokSubscription)
+                || !matches!(
+                    source,
+                    CredentialSource::ChatgptSubscription
+                        | CredentialSource::GrokSubscription
+                        | CredentialSource::Configured
+                )
         }
     }
 }

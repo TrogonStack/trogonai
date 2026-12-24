@@ -11,6 +11,7 @@
 //! exercises the subset of this toolkit its own scenarios need; unused-item
 //! warnings are therefore per-binary noise, not a sign of actual dead code.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -108,6 +109,7 @@ pub struct Shepherd {
     pub child: std::process::Child,
     pub stderr_buffer: Arc<Mutex<String>>,
     _stderr_reader: std::thread::JoinHandle<()>,
+    kill_at: Arc<Mutex<Instant>>,
     _watchdog: std::thread::JoinHandle<()>,
 }
 
@@ -122,6 +124,7 @@ pub fn spawn_shepherd_with_environment(
     let exe = std::env::current_exe().expect("a test binary always knows its own path");
     let mut command = std::process::Command::new(exe);
     if let Some(args) = cli_args {
+        super::terminal_acceptance::require_tool_components();
         command.env_clear();
         command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         command.env("SHELL", "/bin/bash");
@@ -132,6 +135,12 @@ pub fn spawn_shepherd_with_environment(
         command.env(
             super::terminal_acceptance::ARGS_ENV,
             serde_json::to_string(args).expect("CLI arguments are JSON text"),
+        );
+        // The child starts in another directory, where the relative binary path
+        // Bazel hands out does not resolve.
+        command.env(
+            super::terminal_acceptance::AGENT_BINARY_ENV,
+            super::terminal_acceptance::agent_binary(),
         );
         command.current_dir(home.join("workspace"));
         command.envs(environment.iter().copied());
@@ -164,8 +173,17 @@ pub fn spawn_shepherd_with_environment(
         }
     });
 
+    let kill_at = Arc::new(Mutex::new(Instant::now() + child_timeout));
+    let watched = Arc::clone(&kill_at);
     let watchdog = std::thread::spawn(move || {
-        std::thread::sleep(child_timeout);
+        loop {
+            let until = *watched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left);
+        }
         if let Some(pid) = rustix::process::Pid::from_raw(i32::try_from(child_pid).expect("a pid fits in an i32")) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
         }
@@ -175,11 +193,20 @@ pub fn spawn_shepherd_with_environment(
         child,
         stderr_buffer,
         _stderr_reader: stderr_reader,
+        kill_at,
         _watchdog: watchdog,
     }
 }
 
 impl Shepherd {
+    /// Holds the watchdog off for at least `window` from now. A step with its
+    /// own bound calls this, so a scenario that started late cannot have the
+    /// TUI killed in the middle of it.
+    pub fn hold_watchdog(&self, window: Duration) {
+        let mut kill_at = self.kill_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *kill_at = (*kill_at).max(Instant::now() + window);
+    }
+
     pub fn force_kill(&self) {
         if let Some(pid) = rustix::process::Pid::from_raw(i32::try_from(self.child.id()).unwrap_or(0)) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
@@ -298,6 +325,14 @@ pub fn send_ctrl_c(master: &OwnedFd) {
     write_master(master, &[0x03]);
 }
 
+/// Sends the two Ctrl-C presses that close the TUI. They go in one write
+/// because the TUI times the second press from when it handles the first: on a
+/// loaded host, separate writes can be handled further apart than the exit
+/// window, and the TUI then keeps waiting for one more press (#3802).
+pub fn send_exit_gesture(master: &OwnedFd) {
+    write_master(master, &[0x03, 0x03]);
+}
+
 /// What a re-exec'd shepherd runs before any test-specific behavior.
 ///
 /// # Panics
@@ -397,6 +432,7 @@ pub struct AcceptancePty {
     pub shepherd: Shepherd,
     pub pid: u32,
     pub startup: Vec<u8>,
+    deadline: Instant,
 }
 
 impl AcceptancePty {
@@ -424,13 +460,15 @@ impl AcceptancePty {
         environment: &[(&str, &str)],
         watchdog: Duration,
     ) -> Self {
+        let deadline = Instant::now() + watchdog;
         let Pty { master, slave } = pty::open_pty().expect("a PTY is available");
         let probe = rustix::io::fcntl_dupfd_cloexec(&slave, 0).expect("the slave can be inspected");
         let original = rustix::termios::tcgetattr(&probe).expect("the slave has attributes");
         let slave_path = ptsname(&master, Vec::new()).expect("the master names its slave");
         let shepherd =
             spawn_shepherd_with_environment(test_name, profile.home(), slave, Some(args), environment, watchdog);
-        let pid = wait_for_sentinel(&shepherd.stderr_buffer, SPAWNED_SENTINEL, CHILD_TIMEOUT)
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let pid = wait_for_sentinel(&shepherd.stderr_buffer, SPAWNED_SENTINEL, left())
             .unwrap_or_else(|| {
                 shepherd.force_kill();
                 panic!(
@@ -440,7 +478,7 @@ impl AcceptancePty {
             })
             .parse()
             .expect("the sentinel carries the native child PID");
-        if !wait_for_raw_mode(&probe, CHILD_TIMEOUT) {
+        if !wait_for_raw_mode(&probe, left()) {
             let output = read_master_for(&master, Duration::from_millis(100));
             panic!(
                 "the native TUI must own raw input: stderr={} terminal={}",
@@ -458,6 +496,28 @@ impl AcceptancePty {
             shepherd,
             pid,
             startup,
+            deadline,
+        }
+    }
+
+    /// When the watchdog ends this scenario. A wait for the TUI to reach a
+    /// state is a hang guard, not a latency claim, so it runs until this
+    /// deadline instead of a per-step guess that a loaded machine misses.
+    pub fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    /// How much of the scenario's watchdog is left.
+    pub fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    /// Drains the terminal until `done` holds, failing with `what` at the
+    /// scenario's watchdog.
+    pub fn wait_until(&self, what: &str, mut done: impl FnMut() -> bool) {
+        while !done() {
+            assert!(Instant::now() < self.deadline, "{what}");
+            read_master_for(&self.master, Duration::from_millis(20));
         }
     }
 
@@ -466,13 +526,17 @@ impl AcceptancePty {
         write_master(&self.master, b"\r");
     }
 
+    /// Waits for `needle` until the scenario's watchdog. A step that must
+    /// happen within a real budget uses [`Self::until_within`] instead.
     pub fn until(&self, needle: &str) -> Vec<u8> {
-        let bytes = read_master_until(&self.master, Duration::from_secs(5), |bytes| {
-            contains(bytes, needle.as_bytes())
-        });
+        self.until_within(needle, self.remaining())
+    }
+
+    pub fn until_within(&self, needle: &str, budget: Duration) -> Vec<u8> {
+        let bytes = read_master_until(&self.master, budget, |bytes| contains(bytes, needle.as_bytes()));
         assert!(
             contains(&bytes, needle.as_bytes()),
-            "the TUI did not show {needle:?}: {} stderr={}",
+            "the TUI did not show {needle:?} within {budget:?}: {} stderr={}",
             String::from_utf8_lossy(&bytes),
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
@@ -514,21 +578,12 @@ impl AcceptancePty {
             "the native TUI exited before the shutdown gesture: {}",
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
+        // The wait below is bounded on its own; the margin covers the gesture.
+        let wait = budget + Duration::from_secs(5);
+        self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
         let started = Instant::now();
-        send_ctrl_c(&self.master);
-        read_master_for(&self.master, Duration::from_millis(200));
-        if self
-            .shepherd
-            .child
-            .try_wait()
-            .expect("the native child can be inspected")
-            .is_none()
-        {
-            send_ctrl_c(&self.master);
-        }
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, budget + Duration::from_secs(5));
+        send_exit_gesture(&self.master);
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
         let elapsed = started.elapsed();
         if status.is_none() {
             self.shepherd.force_kill();
@@ -560,20 +615,13 @@ impl AcceptancePty {
             "the native TUI exited before the shutdown gesture: {}",
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
-        send_ctrl_c(&self.master);
-        read_master_for(&self.master, Duration::from_millis(200));
-        if self
-            .shepherd
-            .child
-            .try_wait()
-            .expect("the native child can be inspected")
-            .is_none()
-        {
-            send_ctrl_c(&self.master);
-        }
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, Duration::from_secs(5));
+        // A clean exit is checked here; how fast it is, only by the tests
+        // that call `exit_within`. The old 5 s stays the floor so a scenario
+        // that reaches shutdown near its watchdog still gets time to exit.
+        let wait = self.remaining().max(Duration::from_secs(5));
+        self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
+        send_exit_gesture(&self.master);
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
         if status.is_none() {
             self.shepherd.force_kill();
         }

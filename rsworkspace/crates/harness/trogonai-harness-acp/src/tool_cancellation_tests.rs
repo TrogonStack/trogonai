@@ -83,6 +83,7 @@ fn assert_ending_the_turn_ends_its_grandchild(
                     input_schema: serde_json::json!({}),
                     permission_target: PermissionTarget::ToolName,
                     risk: ToolRisk::ReadOnly,
+                    permission_category: None,
                 },
                 pid_file: tool_pid_file.clone(),
             }))

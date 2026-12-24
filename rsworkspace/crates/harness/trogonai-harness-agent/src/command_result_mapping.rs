@@ -10,10 +10,10 @@ use trogonai_harness_types::{ToolName, ToolResultMemory};
 
 use crate::tool_contracts::ToolExecutionResult;
 
-use crate::constants::{TIMEOUT_CLEANUP, WRITE_INTO_STRING_CANNOT_FAIL};
+use crate::constants::TIMEOUT_CLEANUP;
 
 fn shell() -> ToolName {
-    ToolName::new("shell").expect("shell is a well-formed tool name")
+    const { ToolName::from_static(crate::constants::SHELL_TOOL) }
 }
 
 /// What the model is told about a completed command.
@@ -94,7 +94,7 @@ blocker rather than retrying unchanged.",
     ) -> ToolExecutionResult {
         let mut output = String::from("timeout=true\n");
         if let Some(timeout) = timeout {
-            writeln!(output, "timeout_ms={}", timeout.as_millis()).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+            let _ = writeln!(output, "timeout_ms={}", timeout.as_millis());
         }
         output.push_str(TIMEOUT_CLEANUP);
 

@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn a_valid_name_is_kept_as_it_is() {
-    let name = name_of("message/send@agent-1").expect("name");
-    assert_eq!(name.as_str(), "message/send@agent-1");
+    let name = name_of("SendMessage@agent-1").expect("name");
+    assert_eq!(name.as_str(), "SendMessage@agent-1");
 }
 
 #[test]

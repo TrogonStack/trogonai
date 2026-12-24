@@ -28,9 +28,10 @@ use trogonai_harness_acp::server::{ServerHost, ServerState};
 use trogonai_harness_acp::wasm_sessions::{
     SessionEntry, StoreError, StoredSession, WasmSessionBackend, WasmSessionStore,
 };
+use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
 use trogonai_harness_agent::context_contract::Registry as ContextRegistry;
 use trogonai_harness_agent::launch_config::LaunchConfig;
-use trogonai_harness_config::{MaxAgentSteps, PromptPolicy};
+use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::{
     ApprovalPolicy, CallPresentation, FileRead, LabelArgKind, PermissionTarget, ToolError, ToolObservations,
     ToolOutcome, ToolRisk, ToolSpec,
@@ -53,6 +54,7 @@ use trogonai_harness_session::prompt_history::AppendOutcome;
 use trogonai_harness_session::session_envelope::{
     ImageRestoreNotice, cap_session_images, decode_session_envelope, encode_component_state, encode_session_envelope,
 };
+use trogonai_harness_tooling::argument_mapping::ArgumentMapping;
 use trogonai_harness_tooling::host_tool_runtime::{
     HostFileMutation, HostToolDefinition, HostToolExecutor, HostToolInvocation, HostToolRuntime, bind_result_to_call,
 };
@@ -117,6 +119,8 @@ thread_local! {
 }
 
 struct ComponentRuntime {
+    #[cfg(feature = "durable-bound-worker")]
+    profile: host_provider::BoundRequestProfile,
     state: ServerState<WasiHttpTransport>,
     output: OutputQueue,
 }
@@ -168,7 +172,10 @@ async fn create_runtime_in_environment(
     let permission_mode = configured_permission_mode(configuration.as_deref())?;
     let permission_rules = configured_permission_rules(configuration.as_deref())?;
     #[cfg(feature = "durable-bound-worker")]
-    let stream_provider = host_provider::required_bound_provider()
+    let profile = host_provider::BoundRequestProfile::parse(configuration.as_deref())
+        .map_err(|_| RuntimeError::InvalidConfiguration)?;
+    #[cfg(feature = "durable-bound-worker")]
+    let stream_provider = host_provider::required_bound_provider(profile.clone())
         .await
         .map_err(|_| RuntimeError::InvalidConfiguration)?;
     if persist_model {
@@ -276,7 +283,7 @@ async fn create_runtime_in_environment(
         "/coding-agent/v1/models",
         gateway_provider,
         Box::new(secret_store),
-        PromptPolicy::new(""),
+        host_agent_definition().await?.policy(),
         ContextRegistry::new(Arc::new(context_adapter::WitContextProvider::new(Arc::clone(&clock)))),
         builtin_mode_set(read_only),
         0,
@@ -377,7 +384,12 @@ async fn create_runtime_in_environment(
             state.host.clock.as_ref(),
         );
     }
-    Ok(ComponentRuntime { state, output })
+    Ok(ComponentRuntime {
+        state,
+        output,
+        #[cfg(feature = "durable-bound-worker")]
+        profile,
+    })
 }
 
 pub(crate) fn mcp_available() -> bool {
@@ -519,6 +531,26 @@ fn parse_model_preferences(
     Ok(ModelPreferences { effort, fast })
 }
 
+/// The agent definition the host serves, part by part.
+///
+/// The component has no prompt of its own: a part the host does not serve is
+/// left out, so a host that serves nothing runs it with no system prompt and
+/// no turn guidance. Any error stops startup instead: a host that was meant to
+/// serve a definition and could not must not leave the agent running a
+/// different one without anyone noticing.
+async fn host_agent_definition() -> Result<AgentDefinition, RuntimeError> {
+    let mut definition = AgentDefinition::empty();
+    for part in DefinitionPart::ALL {
+        let served = bindings::trogonstack::trogonai::definitions::get(part.name().to_owned())
+            .await
+            .map_err(|_| RuntimeError::InvalidConfiguration)?;
+        if let Some(text) = served {
+            definition = definition.with_part(part, text);
+        }
+    }
+    Ok(definition)
+}
+
 async fn resolve_configuration(explicit: Option<Vec<u8>>) -> Option<Vec<u8>> {
     if explicit.is_some() {
         return explicit;
@@ -562,24 +594,23 @@ fn host_execution_policy(
     let Some(policy) = policy else {
         return Some(HostToolExecutionPolicy::default());
     };
-    HostToolExecutionPolicy::new(
-        match policy.effect {
-            wit_tool::HostEffect::Unknown => HostToolEffect::Unknown,
-            wit_tool::HostEffect::ReadOnly => HostToolEffect::ReadOnly,
-            wit_tool::HostEffect::Write => HostToolEffect::Write,
-        },
-        match policy.concurrency {
-            wit_tool::HostConcurrency::Serial => HostToolConcurrency::Serial,
-            wit_tool::HostConcurrency::BoundedRead(capacity) => {
-                HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::new(usize::try_from(capacity).ok()?).ok()?)
-            }
-        },
-        match policy.replay {
-            wit_tool::HostReplayPolicy::Never => HostToolReplayPolicy::Never,
-            wit_tool::HostReplayPolicy::Idempotent => HostToolReplayPolicy::Idempotent,
-        },
-    )
-    .ok()
+    let effect = match policy.effect {
+        wit_tool::HostEffect::Unknown => HostToolEffect::Unknown,
+        wit_tool::HostEffect::ReadOnly => HostToolEffect::ReadOnly,
+        wit_tool::HostEffect::Write => HostToolEffect::Write,
+    };
+    let replay = match policy.replay {
+        wit_tool::HostReplayPolicy::Never => HostToolReplayPolicy::Never,
+        wit_tool::HostReplayPolicy::Idempotent => HostToolReplayPolicy::Idempotent,
+    };
+    let concurrency = match policy.concurrency {
+        None => HostToolConcurrency::host_default(effect, replay),
+        Some(wit_tool::HostConcurrency::Serial) => HostToolConcurrency::Serial,
+        Some(wit_tool::HostConcurrency::BoundedRead(capacity)) => {
+            HostToolConcurrency::BoundedRead(ToolConcurrencyCapacity::new(usize::try_from(capacity).ok()?).ok()?)
+        }
+    };
+    HostToolExecutionPolicy::new(effect, concurrency, replay).ok()
 }
 
 fn host_tool_definition(
@@ -638,6 +669,7 @@ fn host_tool_definition(
                 wit_tool::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
                 wit_tool::PermissionTarget::Url => PermissionTarget::Url,
             },
+            permission_category: None,
         },
         approval_policy: match definition.approval_policy {
             wit_tool::ApprovalPolicy::Standard => ApprovalPolicy::Standard,
@@ -660,6 +692,7 @@ fn host_tool_definition(
             wit_tool::FileMutation::Rename => HostFileMutation::Rename,
             wit_tool::FileMutation::Copy => HostFileMutation::Copy,
         }),
+        arguments: ArgumentMapping::default(),
     })
 }
 

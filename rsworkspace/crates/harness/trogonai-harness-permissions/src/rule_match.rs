@@ -14,12 +14,11 @@
 //! directory it runs in, and a rule is matched against the command alone.
 
 use trogonai_harness_contracts::{RuleDecision, command_from_permission_identity};
-use trogonai_harness_types::ToolName;
 use trogonai_harness_workspace::WorkspaceRoot;
 
 use crate::grant::BashTarget;
 use crate::prompt::TargetDisplay;
-use crate::rule::{PermissionName, PermissionRule, PermissionRuleSet, WEB_FETCH_PERMISSION};
+use crate::rule::{PermissionName, PermissionRule, PermissionRuleSet, PermissionSubject, WEB_FETCH_PERMISSION};
 use crate::target::{CallTarget, TargetKind};
 
 mod constants;
@@ -43,7 +42,12 @@ impl RuleMatchPattern {
     /// encoded environment and keeps the rest, because it carries no directory
     /// prefix to drop. Everything else is spelled the way it is shown.
     #[must_use]
-    pub fn for_target(root: &WorkspaceRoot, tool: &ToolName, target: &CallTarget, kind: TargetKind) -> Self {
+    pub fn for_target(
+        root: &WorkspaceRoot,
+        tool: &impl PermissionSubject,
+        target: &CallTarget,
+        kind: TargetKind,
+    ) -> Self {
         let permission = PermissionName::for_tool(tool);
         match permission.as_str() {
             WEB_FETCH_PERMISSION => Self(target.as_str().to_owned()),
@@ -71,7 +75,7 @@ impl RuleMatchPattern {
 pub fn rule_decision_for(
     rules: &PermissionRuleSet,
     root: &WorkspaceRoot,
-    tool: &ToolName,
+    tool: &impl PermissionSubject,
     target: &CallTarget,
     kind: TargetKind,
 ) -> RuleDecision {
@@ -83,7 +87,7 @@ pub fn rule_decision_for(
 pub fn rule_for<'rules>(
     rules: &'rules PermissionRuleSet,
     root: &WorkspaceRoot,
-    tool: &ToolName,
+    tool: &impl PermissionSubject,
     target: &CallTarget,
     kind: TargetKind,
 ) -> Option<&'rules PermissionRule> {

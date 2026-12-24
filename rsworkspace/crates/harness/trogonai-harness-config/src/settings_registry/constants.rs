@@ -21,7 +21,19 @@ pub const SETTINGS: &[SettingDescriptor] = &[
         kind: SettingValueKind::Unsigned { minimum: 0 },
     },
     SettingDescriptor {
+        key: "max_turn_tokens",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Unsigned { minimum: 0 },
+    },
+    SettingDescriptor {
         key: "max_running_subagents",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Unsigned { minimum: 0 },
+    },
+    SettingDescriptor {
+        key: "max_session_tokens",
         legacy: None,
         project: true,
         kind: SettingValueKind::Unsigned { minimum: 0 },
@@ -34,6 +46,24 @@ pub const SETTINGS: &[SettingDescriptor] = &[
     },
     SettingDescriptor {
         key: "project_notes",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
+        key: "session_history",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
+        key: "notes_review",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
+        key: "prompt_cache_keepalive",
         legacy: None,
         project: true,
         kind: SettingValueKind::Boolean,

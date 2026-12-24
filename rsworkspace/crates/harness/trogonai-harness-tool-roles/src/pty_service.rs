@@ -324,7 +324,7 @@ struct OpeningReservation {
 
 impl OpeningReservation {
     fn activate(&self, session: Arc<OwnedSession>) -> Result<(), values::ExecutionError> {
-        let mut registry = self.registry.lock().expect("PTY registry poisoned");
+        let mut registry = self.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let slot = registry
             .sessions
             .get_mut(&self.id)
@@ -347,7 +347,7 @@ impl Drop for OpeningReservation {
         let session = self
             .registry
             .lock()
-            .expect("PTY registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .remove(&self.id);
         if let Some(SessionSlot::Active(session)) = session {
@@ -463,7 +463,11 @@ impl PtyService {
     /// Sessions the guest still holds a resource for.
     #[must_use]
     pub fn held(&self) -> usize {
-        self.registry.lock().expect("PTY registry poisoned").sessions.len()
+        self.registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .len()
     }
 
     fn opener(&self) -> Opener {
@@ -484,7 +488,7 @@ impl PtyService {
     fn session(&self, id: u32) -> Result<Arc<OwnedSession>, values::ExecutionError> {
         self.registry
             .lock()
-            .expect("PTY registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .get(&id)
             .and_then(|slot| match slot {
@@ -498,7 +502,7 @@ impl PtyService {
         let session = self
             .registry
             .lock()
-            .expect("PTY registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .remove(&id);
         if let Some(SessionSlot::Active(session)) = session {
@@ -512,7 +516,7 @@ impl Drop for PtyService {
         let sessions: Vec<_> = self
             .registry
             .lock()
-            .expect("PTY registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .drain()
             .filter_map(|(_, slot)| match slot {
@@ -555,7 +559,7 @@ impl<T: Send> pty::HostWithStore<T> for PtyData {
 }
 
 fn reserve(registry: &Arc<StdMutex<Registry>>, limit: usize) -> Result<OpeningReservation, values::ExecutionError> {
-    let mut state = registry.lock().expect("PTY registry poisoned");
+    let mut state = registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.sessions.len() >= limit {
         return Err(values::ExecutionError::Denied);
     }

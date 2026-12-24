@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use thiserror::Error;
+use trogonai_harness_agent::finalization::PromptOutcome;
 use trogonai_harness_agent::tool_contracts::ToolExecutionResult;
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::trace_log;
@@ -18,6 +19,7 @@ use trogonai_harness_types::recovery::RouteRecoveryStatus;
 use trogonai_harness_types::{ModeId, SessionId, ToolCall, ToolCallId, WebFetchProgress, WebSearchProgress};
 use trogonai_harness_workspace::StatuslineIdentityRuntime;
 
+use crate::jsonrpc::ProviderFailure;
 use crate::prompt::input::ParsedPromptInput;
 use crate::prompt::progress::in_progress;
 use crate::prompt::tool_identity_record::ToolIdentity;
@@ -25,7 +27,7 @@ use crate::prompt::tool_kind::provider_terminal_status;
 use crate::prompt::tool_title::describe_tool_title;
 use crate::prompt::tool_update::tool_update_content_text;
 use crate::prompt_seam::{PromptHandles, PromptRequest};
-use crate::tool_call_presentation::{describe_tool_call, is_internal_tool_name};
+use crate::tool_call_presentation::{describe_tool_call, is_internal_tool_name, still_running_text};
 use crate::wire::{self, StopReason, ToolCallMeta, ToolCallStatus, Update, generate_message_id};
 
 /// Which logical message stream a chunk belongs to.
@@ -143,7 +145,7 @@ pub struct AcpContext<Transport> {
     /// with `native_mcp_admission` and for the same sessions.
     pub(super) native_mcp_directory: Option<Arc<dyn trogonai_harness_mcp::runtime::DynamicToolDirectory>>,
     pub(super) mcp_advertisement: super::mcp_catalog::StepMcpAdvertisement,
-    turn_id: trogonai_harness_types::TurnId,
+    turn: trogonai_harness_types::SourcedTurn,
     source_tool_results: RefCell<HashMap<ToolCallId, String>>,
     /// The connection the turn writes to and reads the session from.
     handles: PromptHandles<Transport>,
@@ -152,6 +154,10 @@ pub struct AcpContext<Transport> {
     /// Calls already announced as pending, so a call keeps the one identifier
     /// it was given from permission review through to its result.
     published_tool_calls: RefCell<HashMap<ToolCallId, ToolCallCard>>,
+    /// Shell calls that returned while their command was still running, by the
+    /// session that keeps the command. Their cards stay in progress until a
+    /// later call in this turn sees the command end, or the turn ends.
+    running_shell_cards: RefCell<HashMap<String, Vec<ToolCallId>>>,
     /// The message id reused until the logical kind changes or a tool call
     /// ends the message. Shared with every [`Self::detached_in_message`]
     /// copy, since a chunk sent through one continues the message another
@@ -159,6 +165,8 @@ pub struct AcpContext<Transport> {
     message_id: Rc<RefCell<MessageIdState>>,
     /// How the turn will end unless something changes it.
     stop_reason: StopReason,
+    /// How the model provider failed the turn, when that is why it stopped.
+    provider_failure: Option<ProviderFailure>,
     /// Workspace path and git branch labels for subagent status rendering.
     statusline_identity: RefCell<StatuslineIdentityRuntime>,
     /// The prompt this turn is answering, kept for recovery checkpoint retention.
@@ -189,13 +197,15 @@ impl<Transport> AcpContext<Transport> {
             native_mcp_admission: None,
             native_mcp_directory: None,
             mcp_advertisement: super::mcp_catalog::StepMcpAdvertisement::default(),
-            turn_id: trogonai_harness_types::TurnId::new(0),
+            turn: trogonai_harness_types::SourcedTurn::process(trogonai_harness_types::TurnId::new(0)),
             source_tool_results: RefCell::new(HashMap::new()),
             handles,
             captured,
             published_tool_calls: RefCell::new(HashMap::new()),
+            running_shell_cards: RefCell::new(HashMap::new()),
             message_id,
             stop_reason: StopReason::EndTurn,
+            provider_failure: None,
             statusline_identity: RefCell::new(StatuslineIdentityRuntime::new(files, true)),
             current_prompt_input: RefCell::new(None),
             delegating_call: None,
@@ -279,8 +289,8 @@ impl<Transport> AcpContext<Transport> {
     }
 
     fn copy_with_message_state(&self, message_id: Rc<RefCell<MessageIdState>>) -> Self {
-        let mut detached = Self::with_message_state(self.handles.clone(), self.captured.clone(), message_id)
-            .with_turn_id(self.turn_id());
+        let mut detached =
+            Self::with_message_state(self.handles.clone(), self.captured.clone(), message_id).with_turn(self.turn);
         detached.active_registry = self.active_registry.clone();
         detached.native_mcp_admission = self.native_mcp_admission.clone();
         detached.native_mcp_directory = self.native_mcp_directory.clone();
@@ -292,15 +302,21 @@ impl<Transport> AcpContext<Transport> {
 
     /// Associates source observations with the runtime's queued turn.
     #[must_use]
-    pub fn with_turn_id(mut self, turn_id: trogonai_harness_types::TurnId) -> Self {
-        self.turn_id = turn_id;
+    pub fn with_turn(mut self, turn: trogonai_harness_types::SourcedTurn) -> Self {
+        self.turn = turn;
         self
     }
 
     /// The runtime turn identity shared by detached surface adapters.
     #[must_use]
     pub const fn turn_id(&self) -> trogonai_harness_types::TurnId {
-        self.turn_id
+        self.turn.id()
+    }
+
+    /// Where the turn's number came from, which decides whether an MCP call's key names the run.
+    #[must_use]
+    pub const fn turn_source(&self) -> trogonai_harness_types::TurnSource {
+        self.turn.source()
     }
 
     pub(super) fn retain_tool_result(&self, call_id: &ToolCallId, result: &str) {
@@ -315,7 +331,7 @@ impl<Transport> AcpContext<Transport> {
     /// Publishes source data before any consumer formats or redacts it.
     pub fn observe(&self, event: SessionEvent) {
         if let Some(observer) = &self.handles.observation {
-            observer.observe(self.session_id(), self.turn_id, event);
+            observer.observe(self.session_id(), self.turn.id(), event);
         }
     }
 
@@ -392,6 +408,25 @@ impl<Transport> AcpContext<Transport> {
     /// Records how the turn is going to end.
     pub const fn set_stop_reason(&mut self, reason: StopReason) {
         self.stop_reason = reason;
+    }
+
+    /// Ends this copy the way `turn` is ending, provider failure included, so
+    /// what it keeps about the prompt matches what the client was told.
+    pub(crate) const fn take_ending_of(&mut self, turn: &Self) {
+        self.stop_reason = turn.stop_reason;
+        self.provider_failure = turn.provider_failure;
+    }
+
+    /// Hears why the turn stopped, as its trace records it, and keeps it when
+    /// the model provider failed the turn rather than the model refusing it.
+    pub const fn record_stop(&mut self, outcome: PromptOutcome) {
+        self.provider_failure = provider_failure_of(outcome);
+    }
+
+    /// How the model provider failed the turn, when that is why it stopped.
+    #[must_use]
+    pub const fn provider_failure(&self) -> Option<ProviderFailure> {
+        self.provider_failure
     }
 
     /// The tools this turn may advertise and name.
@@ -542,13 +577,58 @@ impl<Transport> AcpContext<Transport> {
         }
     }
 
-    /// Sends a final failed update for every announced card that never got
-    /// one.
+    /// Shows a shell call whose command is still running under `session` as
+    /// in progress, with `text`, and keeps its card open until the command's
+    /// end is seen.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SendError`] when the frame does not reach the client.
+    pub(super) fn hold_running_shell_card(
+        &self,
+        tool_call_id: &ToolCallId,
+        session: String,
+        text: &str,
+    ) -> Result<(), SendError> {
+        self.send_tool_call_progress_text(tool_call_id, Some(text))?;
+        self.running_shell_cards
+            .borrow_mut()
+            .entry(session)
+            .or_default()
+            .push(tool_call_id.clone());
+        Ok(())
+    }
+
+    /// Finishes the cards of earlier shell calls whose command, kept by
+    /// `session`, has now ended, with what the call that saw it end shows.
+    pub(super) fn release_running_shell_cards(&self, session: &str, failed: bool, text: &str) {
+        let Some(held) = self.running_shell_cards.borrow_mut().remove(session) else {
+            return;
+        };
+        for id in held {
+            let _ = if failed {
+                self.send_tool_call_error(&id, text)
+            } else {
+                self.send_tool_call_completed_with_command_result(&id, Some(text), None)
+            };
+        }
+    }
+
+    /// Sends a final update for every announced card that never got one.
     ///
     /// A cancel can stop a step before some of its calls run, and a failed or paused turn can
     /// end with a provider search still announced, so the turn's end is the last point where
-    /// the client can learn that. A card that cannot be told is left open.
+    /// the client can learn that. A card that cannot be told is left open. A shell call whose
+    /// command is still running ran as asked, so its card completes saying where the command
+    /// keeps running; every other card fails with `text`.
     pub fn finish_open_tool_calls(&self, text: &str) {
+        let running: Vec<(String, Vec<ToolCallId>)> = self.running_shell_cards.borrow_mut().drain().collect();
+        for (session, held) in running {
+            let still_running = still_running_text(&session);
+            for id in held {
+                let _ = self.send_tool_call_completed_with_command_result(&id, Some(&still_running), None);
+            }
+        }
         let open: Vec<ToolCallId> = self
             .published_tool_calls
             .borrow()
@@ -845,7 +925,48 @@ impl<Transport> AcpContext<Transport> {
 
 /// What a call is called when it could not be announced under its own name.
 pub(crate) fn unannounced_tool_call_id() -> ToolCallId {
-    ToolCallId::new("call_unknown").expect("a literal that is not empty")
+    const { ToolCallId::from_static("call_unknown") }
+}
+
+/// How the model provider failed a turn that stopped as `outcome`, when it did.
+///
+/// Every outcome is named, so one added to the trace is decided here rather
+/// than silently reported as the model refusing.
+const fn provider_failure_of(outcome: PromptOutcome) -> Option<ProviderFailure> {
+    match outcome {
+        PromptOutcome::HttpError => Some(ProviderFailure::HttpError),
+        PromptOutcome::ProviderError => Some(ProviderFailure::ProviderError),
+        PromptOutcome::StreamInterrupted => Some(ProviderFailure::StreamInterrupted),
+        PromptOutcome::RecoveryStalled => Some(ProviderFailure::RecoveryStalled),
+        // A route recovery can stop after a content-filter refusal, so it is
+        // not known to be the provider's failure.
+        PromptOutcome::RouteRecoveryStopped
+        | PromptOutcome::Assistant
+        | PromptOutcome::Background
+        | PromptOutcome::Cancelled
+        | PromptOutcome::ContentFilter
+        | PromptOutcome::DuplicateToolIdentity
+        | PromptOutcome::EmptyResponse
+        | PromptOutcome::ToolProgressStalled
+        | PromptOutcome::LiveOperationWaitExceeded
+        | PromptOutcome::Error
+        | PromptOutcome::Interrupted
+        | PromptOutcome::InvalidToolFinish
+        | PromptOutcome::MalformedProviderResult
+        | PromptOutcome::MalformedProviderToolArguments
+        | PromptOutcome::MalformedToolIdentity
+        | PromptOutcome::PermissionRecoveryFallback
+        | PromptOutcome::ProviderLength
+        | PromptOutcome::RecoveryPaused
+        | PromptOutcome::RequiredVisionCallMissing
+        | PromptOutcome::StepLimit
+        | PromptOutcome::TokenLimit
+        | PromptOutcome::ReportDue
+        | PromptOutcome::TerminalValidationRetry
+        | PromptOutcome::SteeringHandoff
+        | PromptOutcome::UnstorableToolIdentity
+        | PromptOutcome::ContractUnmet => None,
+    }
 }
 
 #[cfg(test)]

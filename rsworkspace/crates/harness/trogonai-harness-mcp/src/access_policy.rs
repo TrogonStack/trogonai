@@ -125,7 +125,8 @@ pub fn authority_generation(view: &View) -> NonZeroU64 {
         hash_string(&mut hash, &tool.server_name);
     }
     let digest = hash.finalize();
-    let leading: [u8; 8] = digest[..8].try_into().expect("a digest is 32 bytes long");
+    let mut leading = [0_u8; 8];
+    leading.copy_from_slice(&digest[..8]);
     NonZeroU64::new(u64::from_le_bytes(leading)).unwrap_or(NonZeroU64::MIN)
 }
 

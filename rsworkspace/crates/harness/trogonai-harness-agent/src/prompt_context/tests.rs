@@ -66,7 +66,7 @@ fn the_budget_reserves_the_output_capacity_it_knows_about() {
         (Some(128_000), Some(32_000), 24_000),
         (Some(256_000), Some(64_000), 48_000),
         (Some(1_000_000), Some(128_000), 218_000),
-        (Some(512_000), None, 128_000),
+        (Some(512_000), None, 119_808),
         (None, Some(32_000), DEFAULT_HISTORY_CONTEXT_BUDGET_TOKENS),
         (Some(32_000), Some(32_000), 7_000),
         (Some(32_000), Some(64_000), 7_000),
@@ -258,7 +258,10 @@ fn usable_input_tokens_reserve_output_capacity() {
         usable_input_tokens(&capabilities(Some(500_000), Some(500_000))),
         Some(500_000 - 32_768)
     );
-    assert_eq!(usable_input_tokens(&capabilities(Some(256_000), None)), Some(256_000));
+    assert_eq!(
+        usable_input_tokens(&capabilities(Some(256_000), None)),
+        Some(256_000 - 32_000)
+    );
     assert_eq!(usable_input_tokens(&Capabilities::default()), None);
 }
 
@@ -547,6 +550,7 @@ fn retained_context_budgets_provider_replay_on_completed_exchanges() {
         parts_json: large_replay_json(),
     };
     let history = [HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("continue"),
         assistant: String::new(),
         execution: ExecutionMemory {
@@ -664,7 +668,7 @@ fn compaction_v2_triggers_automatic_work_at_eighty_percent() {
 
 #[test]
 fn retained_context_budgets_preserve_an_oversized_newest_exchange() {
-    let caps = capabilities(Some(100_000), None);
+    let caps = capabilities(Some(101_000), Some(1_000));
     assert_eq!(recent_context_target(&caps, 0), 5_000);
     let ordinary = plan_compaction(CompactionPlanInput {
         trigger: CompactionTrigger::Automatic,
@@ -739,6 +743,7 @@ fn retained_context_selects_whole_parallel_tool_exchanges() {
             "old answer",
         ))),
         HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: None,
             user: UserTurn::new("current request"),
             assistant: String::new(),
             execution: ExecutionMemory {
@@ -801,5 +806,226 @@ fn malformed_provider_request_measurement_is_rejected() {
             measure_provider_request(body, measurement_input(true)),
             Err(MeasurementError::Invalid)
         );
+    }
+}
+
+#[test]
+fn automatic_compaction_starts_where_the_history_strategy_says() {
+    let caps = capabilities(Some(200_000), Some(8_192));
+    let usable = usable_input_tokens(&caps).expect("a known window");
+    let shed_mark = usable * 4 / 5;
+    let reserve_mark = 200_000 - 16_384;
+    assert!(
+        shed_mark < reserve_mark && reserve_mark < usable,
+        "{shed_mark} {reserve_mark} {usable}"
+    );
+    let at = |tokens: usize, trigger: CompactionTrigger| CompactionPlanInput {
+        trigger,
+        capabilities: caps.clone(),
+        request_tokens: tokens,
+        source_tokens: tokens,
+        ..CompactionPlanInput::default()
+    };
+    let decision = |tokens: usize, strategy: HistoryStrategy| {
+        plan_compaction_under(at(tokens, CompactionTrigger::Automatic), strategy).decision
+    };
+
+    assert_eq!(
+        plan_compaction_under(at(shed_mark, CompactionTrigger::Automatic), HistoryStrategy::Shed),
+        plan_compaction(at(shed_mark, CompactionTrigger::Automatic)),
+        "the default strategy plans what plan_compaction always planned"
+    );
+    assert_eq!(decision(shed_mark - 1, HistoryStrategy::Shed), CompactionDecision::NoOp);
+    assert_eq!(decision(shed_mark, HistoryStrategy::Shed), CompactionDecision::Compact);
+
+    let reserving = HistoryStrategy::ReserveTokens(16_384);
+    assert_eq!(reserving.high_water_tokens(&caps), Some(reserve_mark));
+    assert_eq!(decision(shed_mark, reserving), CompactionDecision::NoOp);
+    assert_eq!(decision(reserve_mark - 1, reserving), CompactionDecision::NoOp);
+    assert_eq!(decision(reserve_mark, reserving), CompactionDecision::Compact);
+
+    assert_eq!(HistoryStrategy::Whole.high_water_tokens(&caps), None);
+    assert_eq!(decision(usable, HistoryStrategy::Whole), CompactionDecision::NoOp);
+    assert_eq!(
+        plan_compaction_under(at(usable, CompactionTrigger::Manual), HistoryStrategy::Whole).decision,
+        CompactionDecision::Compact,
+        "a person asking to compact still can"
+    );
+}
+
+#[test]
+fn a_reserve_larger_than_the_output_cut_still_leaves_room_to_answer() {
+    let caps = capabilities(Some(100_000), Some(32_000));
+    let usable = usable_input_tokens(&caps).expect("a known window");
+
+    assert_eq!(
+        HistoryStrategy::ReserveTokens(1_000).high_water_tokens(&caps),
+        Some(usable),
+        "a reserve smaller than the output cut does not reach into it"
+    );
+    assert_eq!(
+        HistoryStrategy::ReserveTokens(1_000).high_water_tokens(&Capabilities::default()),
+        None
+    );
+}
+
+#[test]
+fn a_turn_opens_on_as_much_history_as_its_strategy_allows() {
+    let caps = capabilities(Some(200_000), Some(8_192));
+
+    assert_eq!(
+        HistoryStrategy::Shed.opening_budget(&caps),
+        HistoryBudget::of_tokens(history_context_budget_tokens(&caps))
+    );
+    assert_eq!(HistoryStrategy::Whole.opening_budget(&caps), HistoryBudget::UNLIMITED);
+    assert_eq!(
+        HistoryStrategy::ReserveTokens(16_384).opening_budget(&caps),
+        HistoryBudget::of_tokens(200_000 - 16_384)
+    );
+    assert_eq!(
+        HistoryStrategy::ReserveTokens(16_384).opening_budget(&Capabilities::default()),
+        HistoryStrategy::Shed.opening_budget(&Capabilities::default()),
+        "an unknown window opens like the default"
+    );
+}
+
+#[test]
+fn a_summarizing_strategy_summarizes_once_input_reaches_the_window_less_its_reserve() {
+    let caps = capabilities(Some(200_000), Some(8_192));
+    let summarizing = HistoryStrategy::Summarize {
+        reserve: 16_384,
+        keep_recent: 20_000,
+    };
+    let mark = 200_000 - 16_384;
+
+    assert_eq!(summarizing.summary_threshold(&caps), Some(mark));
+    assert!(!summarizing.summarizes_after(&caps, mark - 1), "below the mark");
+    assert!(
+        !summarizing.summarizes_after(&caps, mark),
+        "at the mark Pi does not compact"
+    );
+    assert!(summarizing.summarizes_after(&caps, mark + 1), "past the mark");
+    assert!(summarizing.summarizes_after(&caps, 200_000), "past the mark");
+    assert!(
+        !summarizing.summarizes_after(&Capabilities::default(), u64::MAX),
+        "an unknown window has no mark to reach"
+    );
+    assert_eq!(
+        HistoryStrategy::Summarize {
+            reserve: 300_000,
+            keep_recent: 20_000,
+        }
+        .summary_threshold(&caps),
+        Some(0),
+        "a reserve larger than the window summarizes after every turn"
+    );
+}
+
+#[test]
+fn only_a_summarizing_strategy_ever_summarizes_on_its_own() {
+    let caps = capabilities(Some(200_000), Some(8_192));
+
+    for strategy in [
+        HistoryStrategy::default(),
+        HistoryStrategy::Shed,
+        HistoryStrategy::Whole,
+        HistoryStrategy::ReserveTokens(16_384),
+    ] {
+        assert_eq!(strategy.summary_threshold(&caps), None, "{strategy:?}");
+        assert!(!strategy.summarizes_after(&caps, u64::MAX), "{strategy:?}");
+    }
+}
+
+#[test]
+fn a_summarizing_strategy_never_sheds_while_it_waits_to_summarize() {
+    let caps = capabilities(Some(200_000), Some(8_192));
+    let summarizing = HistoryStrategy::Summarize {
+        reserve: 16_384,
+        keep_recent: 20_000,
+    };
+    let usable = usable_input_tokens(&caps).expect("a known window");
+
+    assert!(!summarizing.sheds());
+    assert_eq!(summarizing.opening_budget(&caps), HistoryBudget::UNLIMITED);
+    assert_eq!(
+        summarizing.opening_budget(&Capabilities::default()),
+        HistoryBudget::UNLIMITED
+    );
+    assert_eq!(summarizing.high_water_tokens(&caps), None);
+    let plan = plan_compaction_under(
+        CompactionPlanInput {
+            trigger: CompactionTrigger::Automatic,
+            capabilities: caps.clone(),
+            request_tokens: usable,
+            source_tokens: usable,
+            ..CompactionPlanInput::default()
+        },
+        summarizing,
+    );
+    assert_eq!(
+        plan.decision,
+        CompactionDecision::NoOp,
+        "no automatic shed in the middle of a turn"
+    );
+}
+
+#[test]
+fn pi_and_freehand_history_policies_keep_recent_tokens_and_recover_overflow_by_compacting() {
+    let caps = capabilities(Some(32_000), Some(4_096));
+    let pi = HistoryStrategy::Summarize {
+        reserve: 16_384,
+        keep_recent: 20_000,
+    };
+    let freehand = HistoryStrategy::Fallback {
+        reserve: 16_384,
+        keep_recent: 20_000,
+    };
+    let mark = 32_000 - 16_384;
+
+    assert_eq!(pi.keep_recent_tokens(), 20_000);
+    assert_eq!(freehand.keep_recent_tokens(), 20_000);
+    assert_eq!(HistoryStrategy::Shed.keep_recent_tokens(), 0);
+    assert_eq!(HistoryStrategy::Whole.keep_recent_tokens(), 0);
+    assert!(pi.compact_before_call());
+    assert!(freehand.compact_before_call());
+    assert!(!HistoryStrategy::Shed.compact_before_call());
+    assert!(!HistoryStrategy::Whole.compact_before_call());
+    assert!(pi.recovers_overflow_by_compact());
+    assert!(freehand.recovers_overflow_by_compact());
+    assert!(!HistoryStrategy::Shed.recovers_overflow_by_compact());
+    assert!(!HistoryStrategy::Whole.recovers_overflow_by_compact());
+    assert!(!freehand.sheds());
+    assert_eq!(freehand.opening_budget(&caps), HistoryBudget::UNLIMITED);
+    assert!(!freehand.summarizes_after(&caps, mark));
+    assert!(freehand.summarizes_after(&caps, mark + 1));
+    assert!(!freehand.summarizes_after(&Capabilities::default(), u64::MAX));
+}
+
+#[test]
+fn only_fallback_can_trade_output_space_for_input_inside_the_window() {
+    let caps = capabilities(Some(32_000), Some(15_616));
+    let fallback = HistoryStrategy::Fallback {
+        reserve: 16_384,
+        keep_recent: 20_000,
+    };
+    assert_eq!(fallback.reduced_output(&caps, 16_384), None);
+    assert_eq!(fallback.reduced_output(&caps, 16_385), Some(15_615));
+    assert_eq!(fallback.reduced_output(&caps, 31_999), Some(1));
+    assert_eq!(fallback.reduced_output(&caps, 32_000), None);
+    assert_eq!(fallback.reduced_output(&caps, usize::MAX), None);
+    assert_eq!(fallback.reduced_output(&Capabilities::default(), 24_000), None);
+    assert_eq!(fallback.context_after_reply(15_615, "abcd"), 15_616);
+    assert_eq!(fallback.context_after_reply(15_615, "abcde"), 15_617);
+    for policy in [
+        HistoryStrategy::Shed,
+        HistoryStrategy::Whole,
+        HistoryStrategy::ReserveTokens(100),
+        HistoryStrategy::Summarize {
+            reserve: 16_384,
+            keep_recent: 20_000,
+        },
+    ] {
+        assert_eq!(policy.reduced_output(&caps, 24_000), None);
+        assert_eq!(policy.context_after_reply(15_615, "abcde"), 15_615);
     }
 }

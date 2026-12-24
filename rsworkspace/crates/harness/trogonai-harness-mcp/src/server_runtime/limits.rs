@@ -35,13 +35,17 @@ static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 /// from one that never ran.
 pub fn allocate_runtime_generation() -> NonZeroU64 {
     let generation = NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed);
-    NonZeroU64::new(generation).expect("the counter starts at one and only ever grows")
+    // The counter starts at one and only grows; it would take 2^64 starts to
+    // wrap back to zero.
+    NonZeroU64::new(generation).unwrap_or(NonZeroU64::MAX)
 }
 
 /// Hands out the generation number of a legacy URL runtime that is starting.
 pub fn allocate_legacy_url_runtime_generation() -> NonZeroU64 {
     let generation = NEXT_LEGACY_URL_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed);
-    NonZeroU64::new(generation).expect("the counter starts at one and only ever grows")
+    // The counter starts at one and only grows; it would take 2^64 starts to
+    // wrap back to zero.
+    NonZeroU64::new(generation).unwrap_or(NonZeroU64::MAX)
 }
 
 #[cfg(test)]

@@ -221,7 +221,7 @@ impl FrameRecorder for TerminalOutputHandle {
     fn record_stdout(&mut self, bytes: &[u8]) {
         self.recorder
             .lock()
-            .expect("ask presentation recorder poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .extend_from_slice(bytes);
     }
 }
@@ -336,7 +336,7 @@ impl Runtime {
     }
 
     fn lock_inner(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().expect("ask presentation mutex poisoned")
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Restores the terminal when the runtime is dropped unfinished.
@@ -490,7 +490,7 @@ impl Runtime {
             .output
             .recorder
             .lock()
-            .expect("ask presentation recorder poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len()
     }
 }
@@ -760,7 +760,7 @@ impl SemanticPresentationSink for SemanticSink {
 
 impl SemanticSink {
     async fn push_table(&self, table: TablePayload) -> Result<(), AskPresentationError> {
-        let mut inner = self.inner.lock().expect("ask presentation mutex poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.check_pending_error()?;
         let result = {
             inner.shell.append_assistant_table_owned(table);
@@ -770,7 +770,7 @@ impl SemanticSink {
     }
 
     async fn push_code_block(&self, block: CodeBlockPayload) -> Result<(), AskPresentationError> {
-        let mut inner = self.inner.lock().expect("ask presentation mutex poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.check_pending_error()?;
         let result = {
             inner.shell.append_assistant_code_block_owned(block);
@@ -783,7 +783,7 @@ impl SemanticSink {
     }
 
     async fn push_thematic_rule(&self) -> Result<(), AskPresentationError> {
-        let mut inner = self.inner.lock().expect("ask presentation mutex poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.check_pending_error()?;
         let result = {
             inner.shell.append_assistant_thematic_rule();
@@ -1358,7 +1358,7 @@ fn probe_terminal(
     layout: Layout,
     no_color: bool,
 ) -> TerminalProbeResult {
-    let fallback_cursor = Position::new(layout.rows(), 1).unwrap_or_else(|| Position::new(1, 1).unwrap());
+    let fallback_cursor = Position::new(layout.rows(), 1).unwrap_or(Position::HOME);
     let fallback_light = !no_color && explicit_theme_override(environment).unwrap_or(false);
     let mut result = TerminalProbeResult {
         cursor: fallback_cursor,

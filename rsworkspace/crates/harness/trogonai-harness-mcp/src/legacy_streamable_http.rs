@@ -1370,8 +1370,8 @@ async fn drive_server_request_while<'call, T>(
             futures_util::future::Either::Left((answered, _)) => answered,
             futures_util::future::Either::Right((result, _)) => return result,
         };
-        let request = waiting.take().expect("the request was being answered");
-        if !request.was_cancelled()
+        if let Some(request) = waiting.take()
+            && !request.was_cancelled()
             && let Some(answer) = answered.map_err(LegacyError::ServerRequestRefused)?
         {
             answer_on_stream(seams, options, &answer).await?;
@@ -1448,10 +1448,10 @@ async fn read_sse_stream<'call>(
                         validate_final_response(&data, request_id, false)?;
                         final_body = Some(data);
                     }
-                    if waiting.is_none() {
-                        return Ok(StreamResult::Final(
-                            final_body.take().expect("the final response was retained"),
-                        ));
+                    if waiting.is_none()
+                        && let Some(body) = final_body.take()
+                    {
+                        return Ok(StreamResult::Final(body));
                     }
                 }
             }
@@ -1464,8 +1464,8 @@ async fn read_sse_stream<'call>(
         if body_ended {
             if let Some(request) = waiting.as_mut() {
                 let answered = request.answer.as_mut().await;
-                let request = waiting.take().expect("the request was being answered");
-                if !request.was_cancelled()
+                if let Some(request) = waiting.take()
+                    && !request.was_cancelled()
                     && let Some(answer) = answered.map_err(LegacyError::ServerRequestRefused)?
                 {
                     answer_on_stream(seams, options, &answer).await?;
@@ -1478,8 +1478,8 @@ async fn read_sse_stream<'call>(
             let read = Box::pin(body.next());
             match futures_util::future::select(request.answer.as_mut(), read).await {
                 futures_util::future::Either::Left((answered, _)) => {
-                    let request = waiting.take().expect("the request was being answered");
-                    if !request.was_cancelled()
+                    if let Some(request) = waiting.take()
+                        && !request.was_cancelled()
                         && let Some(answer) = answered.map_err(LegacyError::ServerRequestRefused)?
                     {
                         answer_on_stream(seams, options, &answer).await?;

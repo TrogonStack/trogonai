@@ -1,0 +1,91 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+
+// The validator checks the approved route and records a receipt for the
+// pending revision. The connection remains pending.
+service ProviderValidationService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Validates a pending provider connection"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc ValidateConnection(ValidateConnectionRequest) returns (ValidateConnectionResponse);
+}
+
+message ValidateConnectionRequest {
+  string parent_node_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string connection_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  uint64 expected_revision = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  // Retry an unconfirmed validation with the same command ID and revision.
+  string command_id = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      uuid: true
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    (buf.validate.field).cel = {
+      id: "provider_validation.command_id.non_nil"
+      message: "command ID must be a non-nil UUID"
+      expression: "this.matches('[1-9a-f]')"
+    }
+  ];
+}
+
+// The revision equals the expected revision. Use this receipt ID
+// and revision when requesting activation.
+message ValidateConnectionResponse {
+  string parent_node_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string connection_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 256
+    }
+  ];
+  string command_id = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      uuid: true
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    (buf.validate.field).cel = {
+      id: "provider_validation.command_id.non_nil"
+      message: "command ID must be a non-nil UUID"
+      expression: "this.matches('[1-9a-f]')"
+    }
+  ];
+  uint64 revision = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  string validation_id = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[0-9a-f]{64}$"
+  ];
+}

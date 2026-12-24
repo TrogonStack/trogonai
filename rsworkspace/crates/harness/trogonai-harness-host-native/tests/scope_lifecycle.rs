@@ -1,5 +1,6 @@
 //! Scope policy survives independently admitted native store handles.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 use std::os::unix::fs::DirBuilderExt;

@@ -2,11 +2,12 @@
 
 use super::*;
 
-use crate::constants::{FINISH_REVIEW_GUIDANCE, FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
+use crate::builtin_prompt::FINISH_REVIEW;
+use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
 use trogonai_harness_types::{ToolActivityKind, ToolCall, ToolCallId};
 
 /// A step calling `tool` with `arguments`.
-fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderCompletion {
+pub(super) fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderCompletion {
     ProviderCompletion {
         tool_calls: vec![ToolCall::local(
             ToolCallId::new(id).expect("a call id"),
@@ -17,8 +18,11 @@ fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderCompletion {
     }
 }
 
+/// A step calling `tool` under an id no other step of the test uses, as a turn's ids must be.
 fn stepped(tool: &str) -> ProviderCompletion {
-    tool_step("a-call", tool, "{}".to_owned())
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    tool_step(&format!("call-{id}"), tool, "{}".to_owned())
 }
 
 /// A tool that changes something and runs as an ordinary call, not through the file mutation path.
@@ -53,7 +57,7 @@ fn after_warm_up(answers: impl IntoIterator<Item = ProviderCompletion>) -> Vec<P
 
 fn reviewing() -> RuntimeConfig {
     let mut config = a_config();
-    config.finish_review = true;
+    config.finish_review = Some(FINISH_REVIEW.to_owned());
     config
 }
 
@@ -64,9 +68,7 @@ fn reviews(request: &ProviderRequest) -> usize {
         .iter()
         .filter(|message| {
             matches!(message, Message::User { .. })
-                && message
-                    .content()
-                    .is_some_and(|content| content.contains(FINISH_REVIEW_GUIDANCE))
+                && message.content().is_some_and(|content| content.contains(FINISH_REVIEW))
         })
         .count()
 }
@@ -107,6 +109,26 @@ fn an_answer_after_changes_is_sent_back_once_for_a_review() {
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     assert!(rig.said.text().contains("checked, all done"));
     assert!(rig.traced().contains("finish_review_requested"));
+}
+
+#[test]
+fn a_review_says_what_the_run_was_given_to_say() {
+    let mut config = a_config();
+    config.finish_review = Some("Run the whole suite once more.".to_owned());
+
+    let (_, requests) = run(
+        &config,
+        after_warm_up([changed(), done("all done"), done("suite green")]),
+    );
+
+    let last = requests.last().unwrap();
+    assert!(
+        last.messages
+            .iter()
+            .filter_map(Message::content)
+            .any(|content| content.contains("Run the whole suite once more."))
+    );
+    assert!(requests.iter().all(|request| reviews(request) == 0));
 }
 
 #[test]
@@ -174,7 +196,7 @@ fn a_run_held_to_a_contract_leaves_the_answer_to_the_contract() {
     let checker =
         Arc::new(trogonai_harness_host::ScriptedContractChecker::new().answering(super::contract_tests::passing()));
     let mut config = super::contract_tests::held_to(3, Arc::clone(&checker));
-    config.finish_review = true;
+    config.finish_review = Some(FINISH_REVIEW.to_owned());
     let (rig, requests) = run(&config, after_warm_up([changed(), done("all green")]));
 
     assert_eq!(
@@ -195,6 +217,23 @@ fn a_run_told_to_wind_down_ends_on_its_answer_without_a_review() {
         std::time::Duration::ZERO,
         std::time::Duration::ZERO,
     ));
+    let (rig, requests) = run(&config, after_warm_up([changed(), done("all green")]));
+
+    assert_eq!(
+        requests.len(),
+        WARM_UP + 2,
+        "the wound-down answer ends the turn without a review"
+    );
+    assert!(requests.iter().all(|request| reviews(request) == 0));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+#[test]
+fn a_turn_whose_steps_wind_down_ends_on_its_answer_without_a_review() {
+    let mut config = reviewing();
+    // The answer falls in the last quarter of the limit, with steps still left for a review.
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(WARM_UP + 7));
     let (rig, requests) = run(&config, after_warm_up([changed(), done("all green")]));
 
     assert_eq!(

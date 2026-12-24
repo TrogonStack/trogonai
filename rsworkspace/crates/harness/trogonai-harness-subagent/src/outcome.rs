@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use trogonai_harness_types::SessionId;
 
 use crate::child_limit::ChildLimit;
+use crate::child_state::{write_json_string, write_optional_string};
 use crate::lifecycle::State;
 use crate::name::OperationId;
 use crate::operation::OutcomeCode;
@@ -283,7 +284,7 @@ impl Outcome {
             }
         };
         let mut out = String::new();
-        write!(out, "{{\"ok\":{},\"operation_id\":", self.ok()).expect("a String never fails");
+        let _ = write!(out, "{{\"ok\":{},\"operation_id\":", self.ok());
         write_json_string(&mut out, self.operation_id.as_str());
         out.push_str(",\"child_id\":");
         write_optional_string(&mut out, self.child_id.as_ref().map(SessionId::as_str));
@@ -291,7 +292,7 @@ impl Outcome {
         write_json_string(&mut out, status.label());
         out.push_str(",\"error_code\":");
         write_optional_string(&mut out, error_code);
-        write!(out, ",\"retryable\":{retryable},\"requested\":").expect("a String never fails");
+        let _ = write!(out, ",\"retryable\":{retryable},\"requested\":");
         out.push_str(&requested);
         out.push_str(",\"cursor\":");
         let cursor = self.cursor.map(|cursor| cursor.to_string());
@@ -336,18 +337,6 @@ fn read_answer(invocation_id: &str, body: &str) -> AnswerRead {
         .or_else(|| value.get("requested").and_then(serde_json::Value::as_str))
         .map(str::to_owned);
     AnswerRead::Refused(Outcome::refused(invocation_id, code, retryable).with_reason(reason))
-}
-
-fn write_optional_string(out: &mut String, value: Option<&str>) {
-    match value {
-        Some(text) => write_json_string(out, text),
-        None => out.push_str("null"),
-    }
-}
-
-fn write_json_string(out: &mut String, value: &str) {
-    let encoded = serde_json::Value::String(value.to_owned());
-    write!(out, "{encoded}").expect("a String never fails");
 }
 
 #[cfg(test)]

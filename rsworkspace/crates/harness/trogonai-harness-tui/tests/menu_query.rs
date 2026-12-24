@@ -1,4 +1,6 @@
 //! MCP menu search count and selection acceptance.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 use trogonai_harness_mcp::server_runtime::catalog::PromptSummary;
 use trogonai_harness_tui::mcp_menu_presentation::{McpMenuProjection, McpMenuSection};
 

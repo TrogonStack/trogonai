@@ -1,4 +1,5 @@
 //! Paired cold-resume experiment using the native ACP process and real shell tool.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::*;
 use std::fs;
@@ -93,7 +94,7 @@ fn reopen(profile: &Profile, session: &str) -> AcpClient {
 fn shell_probe(id: &'static str, command: &'static str) -> Reply {
     Reply::Tool {
         id,
-        name: "shell",
+        name: "shell_session",
         arguments: json!({"action":"run", "command":command, "profile":"clean", "yield_time_ms":20000}),
     }
 }

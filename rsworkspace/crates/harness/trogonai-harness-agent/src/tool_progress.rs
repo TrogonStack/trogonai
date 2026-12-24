@@ -10,8 +10,6 @@ use trogonai_harness_tools::shell::{ShellEvidence, ShellSessionId};
 use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::{ArtifactHandle, CommittedFileContent, ContentHash, ToolCall, ToolName, ToolResultMemory};
 
-use crate::constants::SHELL_TOOL;
-
 /// Consecutive tool rounds allowed without new observable evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StalledRoundLimit(NonZeroUsize);
@@ -96,6 +94,7 @@ impl std::fmt::Display for LiveWaitLimit {
 /// Independent bounds on repeated work and its evidence tracking memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolProgressPolicy {
+    warn_on_stall: bool,
     stalled_rounds: StalledRoundLimit,
     evidence_capacity: ProgressEvidenceCapacity,
     live_wait: LiveWaitLimit,
@@ -104,6 +103,7 @@ pub struct ToolProgressPolicy {
 impl ToolProgressPolicy {
     /// Bounded observation even when the global step budget is unbounded.
     pub const DEFAULT: Self = Self {
+        warn_on_stall: true,
         stalled_rounds: StalledRoundLimit::new(NonZeroUsize::new(8).expect("positive limit")),
         evidence_capacity: ProgressEvidenceCapacity::new(NonZeroUsize::new(256).expect("positive capacity")),
         live_wait: LiveWaitLimit::DEFAULT,
@@ -113,6 +113,13 @@ impl ToolProgressPolicy {
     #[must_use]
     pub const fn with_stall_limit(mut self, limit: StalledRoundLimit) -> Self {
         self.stalled_rounds = limit;
+        self
+    }
+
+    /// Keep detecting stalls without adding a message to the conversation.
+    #[must_use]
+    pub const fn without_stall_reminder(mut self) -> Self {
+        self.warn_on_stall = false;
         self
     }
 
@@ -268,6 +275,10 @@ fn field(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "retained tool evidence is plain data that always serializes"
+)]
 fn json_field(hasher: &mut Sha256, value: &impl serde::Serialize) {
     let mut value = serde_json::to_value(value).expect("retained tool evidence serializes");
     canonicalize_json(&mut value);
@@ -284,7 +295,7 @@ fn json_or_raw_field(hasher: &mut Sha256, text: &str) {
     }
 }
 
-fn canonicalize_json(value: &mut serde_json::Value) {
+pub(crate) fn canonicalize_json(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(object) => {
             object.sort_keys();
@@ -404,7 +415,7 @@ pub(crate) enum ToolObservation {
 
 impl ToolObservation {
     pub(crate) fn of(call: &ToolCall, failed: bool, output: &str, memory: Option<&ToolResultMemory>) -> Self {
-        let shell = (call.name.as_str() == SHELL_TOOL)
+        let shell = trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
             .then(|| ShellEvidence::parse(output))
             .flatten();
         let Some(shell) = shell else {
@@ -567,6 +578,9 @@ impl ToolProgress {
 
     /// The warning this stretch of stalled rounds owes the model, given once.
     pub(crate) const fn take_warning(&mut self) -> Option<StallWarning> {
+        if !self.policy.warn_on_stall {
+            return None;
+        }
         self.stalled_rounds.warn(self.policy.stall_limit())
     }
 

@@ -50,7 +50,7 @@ fn shutdown_does_not_wait_for_an_admitted_durable_queue_save() {
             joined: joined_rx,
         };
         runtime.queue_prompt_text("durable held save").unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        draw_until(runtime, "the runner entered", || entered_rx.try_recv().is_ok());
         let gate = faults.hold_file_sync();
         cleanup.gate = Some(gate.clone());
         {
@@ -152,7 +152,7 @@ fn exercise_cancelled_shutdown_completion(
             joined: joined_rx,
         };
         runtime.queue_prompt_text("cancelled during shutdown").unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        draw_until(runtime, "the runner entered", || entered_rx.try_recv().is_ok());
         if replace_epoch {
             runtime.revoke_turn_publication();
         }
@@ -163,7 +163,7 @@ fn exercise_cancelled_shutdown_completion(
             "revoked UI publication remains refused"
         );
         let persistence = runtime.session_persistence.lock().unwrap();
-        let turns = persistence.writable().unwrap().state().history.turns();
+        let turns = persisted_turns(persistence.writable().unwrap());
         assert_eq!(
             turns.len(),
             usize::from(
@@ -287,7 +287,7 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
         runtime
             .queue_prompt_text("cancel with failed queue acknowledgment")
             .unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        draw_until(runtime, "the runner entered", || entered_rx.try_recv().is_ok());
         faults.fail_writes_on_payload(b"\"records\":[]");
         AppRuntimeComposition::shutdown(runtime, false);
         drop(cleanup);
@@ -302,10 +302,8 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
                 .lock()
                 .unwrap()
                 .writable()
+                .map(persisted_turns)
                 .unwrap()
-                .state()
-                .history
-                .turns()
                 .len(),
             1,
             "history committed before its queue acknowledgment failed"
@@ -313,5 +311,81 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
         let failure = AppRuntimeComposition::take_shutdown_failure(runtime)
             .expect("failed durable acknowledgment must survive revoked UI publication");
         assert!(failure.contains("turn queue was not durably confirmed"));
+    });
+}
+
+#[test]
+fn shutdown_forgets_a_direct_command_the_worker_had_taken_from_the_queue() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_a_credential(runtime);
+        let mut owned = Arc::try_unwrap(runtime.owned_turn_runtime()).ok().expect("fresh owner");
+        let runner_reached = Arc::new(AtomicBool::new(false));
+        let observed_runner = Arc::clone(&runner_reached);
+        owned.run_queued_prompt = Arc::new(move |_, _, _| {
+            observed_runner.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+        let owned = Arc::new(owned);
+        let original = std::thread::spawn(move || owned.worker_loop());
+        let (joined_tx, joined_rx) = mpsc::channel();
+        *runtime.worker_join.lock().unwrap() = Some(std::thread::spawn(move || {
+            let _ = joined_tx.send(original.join().is_ok());
+        }));
+        runtime.worker_started.store(true, Ordering::SeqCst);
+        struct Cleanup {
+            cancel: Arc<Mutex<Option<CancelToken>>>,
+            shutdown: Arc<AtomicBool>,
+            cv: Arc<Condvar>,
+            joined: mpsc::Receiver<bool>,
+        }
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                if let Some(cancel) = self
+                    .cancel
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                {
+                    cancel.cancel();
+                }
+                self.shutdown.store(true, Ordering::SeqCst);
+                self.cv.notify_all();
+                let _ = self.joined.recv_timeout(Duration::from_secs(5));
+            }
+        }
+        let cleanup = Cleanup {
+            cancel: Arc::clone(&runtime.active_turn_cancel),
+            shutdown: Arc::clone(&runtime.worker_shutdown),
+            cv: Arc::clone(&runtime.worker_cv),
+            joined: joined_rx,
+        };
+        AppRuntimeComposition::submit_direct_terminal(runtime, "printf 'taken direct'")
+            .expect("the direct command is admitted");
+        // The worker takes the prompt off the queue and waits for its prompt
+        // card to be drawn. Nothing draws it here, so the taken prompt sits
+        // between the queue take and the runner until shutdown wakes it.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runtime.worker.lock().unwrap().active_turn_id().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "the worker takes the direct command off the queue"
+            );
+            std::thread::yield_now();
+        }
+        AppRuntimeComposition::shutdown(runtime, false);
+        drop(cleanup);
+        assert!(
+            !runner_reached.load(Ordering::SeqCst),
+            "the worker stops before running the taken direct command"
+        );
+        assert!(
+            runtime.direct_commands.lock().unwrap().is_empty(),
+            "shutdown leaves no accepted direct command registered"
+        );
+        assert_eq!(
+            runtime.readback_saved_queue().unwrap(),
+            vec![("!printf 'taken direct'".to_owned(), true)],
+            "the saved queue reports the direct command as interrupted, not run"
+        );
     });
 }

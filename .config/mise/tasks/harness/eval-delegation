@@ -16,16 +16,35 @@ suite="$ROOT/experiments/harness-benchmarks/delegation-replay"
 : "${REPLAY_SETTINGS:?REPLAY_SETTINGS names the trogonai-agent settings file}"
 : "${REPLAY_OUT:?REPLAY_OUT names the directory runs are written to}"
 
-mise run harness:components
+# Builds run without the provider key in their environment: a failing
+# compiler wrapper prints its whole environment, and that once put the key in
+# a build log. Only run.py hands the key on, to the agents themselves.
+read -ra pass_env <<<"${REPLAY_PASS_ENV:-AGENTGATEWAY_KEY}"
+pass_env=("${pass_env[@]//,/ }")
+without_key=(env)
+for name in ${pass_env[*]}; do
+  without_key+=(-u "$name")
+done
+
+"${without_key[@]}" mise run harness:components
 cd "$ROOT/rsworkspace"
-cargo build -p trogonai-harness-cli --bin trogonai-agent
-cargo build -p trogon-peer-mcp --bin trogon-peer-mcp
-REPLAY_PEER_BACKEND="$(cargo test -p trogon-peer-mcp --test replay_peer_backend --no-run --message-format=json |
+"${without_key[@]}" cargo build -p trogonai-harness-cli --bin trogonai-agent
+"${without_key[@]}" cargo build -p trogon-peer-mcp --bin trogon-peer-mcp
+REPLAY_PEER_BACKEND="$("${without_key[@]}" cargo test -p trogon-peer-mcp --test replay_peer_backend --no-run --message-format=json |
   python3 -c 'import json, sys
 for line in sys.stdin:
     message = json.loads(line)
     if message.get("target", {}).get("name") == "replay_peer_backend" and message.get("executable"):
         print(message["executable"])')"
 export REPLAY_PEER_BACKEND
-python3 "$suite/run.py" --out "$REPLAY_OUT" --attempts "${REPLAY_ATTEMPTS:-3}" --tag "${REPLAY_TAG:-}" "$@"
+# The agents run shell commands unprompted, so the driver runs without the
+# developer's GitHub or SSH credentials. DOCKER_HOST is for the peer backend.
+sealed=("$ROOT/.config/mise/tasks/harness/sealed" --settings "$REPLAY_SETTINGS")
+for name in REPLAY_MODEL REPLAY_CAP_SECS REPLAY_PASS_ENV REPLAY_PEER_BACKEND DOCKER_HOST ${pass_env[*]}; do
+  if [[ -n "${!name:-}" ]]; then
+    sealed+=(--pass-env "$name")
+  fi
+done
+"${sealed[@]}" -- sh -c 'REPLAY_SETTINGS="$TROGONAI_AGENT_HOME/settings.json" exec python3 "$@"' sh \
+  "$suite/run.py" --out "$REPLAY_OUT" --attempts "${REPLAY_ATTEMPTS:-3}" --tag "${REPLAY_TAG:-}" "$@"
 python3 "$suite/score.py" "$REPLAY_OUT/results.jsonl"

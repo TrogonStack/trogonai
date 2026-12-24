@@ -7,12 +7,14 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_text::{
     FileChangePreview, MAX_ENCODED_LABEL_BYTES, MAX_REQUEST_PROJECTION_BYTES, PreviewRow, PreviewValidationError,
+    TerminalSafe, mask_secrets,
 };
 
 mod constants;
 pub use constants::{
-    MAX_EXPLANATION_BYTES, MAX_FILE_REQUEST_FOOTPRINT_BYTES, MAX_SUBAGENT_ORIGIN_BYTES,
-    MAX_TOOL_ARGUMENTS_PREVIEW_BYTES,
+    MAX_EXPLANATION_BYTES, MAX_FILE_REQUEST_FOOTPRINT_BYTES, MAX_REPOSITORY_GIT_PROGRAM_BYTES,
+    MAX_REPOSITORY_GIT_PROGRAMS_BYTES, MAX_SUBAGENT_ORIGIN_BYTES, MAX_TOOL_ARGUMENTS_PREVIEW_BYTES,
+    REPOSITORY_GIT_PROGRAMS_HEADING, REPOSITORY_GIT_PROGRAMS_INCOMPLETE,
 };
 
 /// Who the call being asked about belongs to.
@@ -162,6 +164,8 @@ pub struct PermissionRequest {
     explanation: Option<String>,
     tool_arguments_preview: Option<String>,
     command: Option<String>,
+    repository_git_programs: Vec<String>,
+    repository_git_programs_incomplete: bool,
     file: Option<FileApprovalRequest>,
     amendment_allowed: bool,
     confirmation_only: bool,
@@ -182,6 +186,8 @@ impl PermissionRequest {
             explanation: None,
             tool_arguments_preview: None,
             command: None,
+            repository_git_programs: Vec::new(),
+            repository_git_programs_incomplete: false,
             file: None,
             amendment_allowed: true,
             confirmation_only: false,
@@ -245,6 +251,41 @@ impl PermissionRequest {
         self
     }
 
+    /// The same question, showing what the repository's git config makes the
+    /// command run: hooks, an ssh command, an `uploadpack`, and the rest. None
+    /// of it is on the command line, and all of it runs when the command does.
+    ///
+    /// The lines are untrusted text from the repository, so each is masked
+    /// for secrets and escaped before it is kept, then cut to
+    /// [`MAX_REPOSITORY_GIT_PROGRAM_BYTES`], and the list to
+    /// [`MAX_REPOSITORY_GIT_PROGRAMS_BYTES`]. Masking comes first, so a cut
+    /// cannot leave half a secret showing. Anything cut, or `incomplete` from
+    /// the scan, leaves the list marked incomplete, so a person is told there
+    /// is more than they see.
+    #[must_use]
+    pub fn showing_repository_git_programs(mut self, programs: Vec<String>, incomplete: bool) -> Self {
+        let mut kept = Vec::with_capacity(programs.len());
+        let mut total = 0usize;
+        let mut incomplete = incomplete;
+        let count = programs.len();
+        for (index, program) in programs.into_iter().enumerate() {
+            let masked = mask_secrets(&program);
+            let shown = TerminalSafe::encode(masked.as_str().as_bytes(), MAX_REPOSITORY_GIT_PROGRAM_BYTES);
+            incomplete |= shown.was_truncated();
+            let shown = shown.into_string();
+            if total + shown.len() > MAX_REPOSITORY_GIT_PROGRAMS_BYTES {
+                kept.push(format!("{} more not shown", count - index));
+                incomplete = true;
+                break;
+            }
+            total += shown.len();
+            kept.push(shown);
+        }
+        self.repository_git_programs = kept;
+        self.repository_git_programs_incomplete = incomplete;
+        self
+    }
+
     /// The same question, about this change to a file.
     ///
     /// # Errors
@@ -304,6 +345,40 @@ impl PermissionRequest {
     #[must_use]
     pub fn command(&self) -> Option<&str> {
         self.command.as_deref()
+    }
+
+    /// What the repository's git config makes the command run, one line
+    /// each, already masked and escaped.
+    #[must_use]
+    pub fn repository_git_programs(&self) -> &[String] {
+        &self.repository_git_programs
+    }
+
+    /// Whether git may run more than [`Self::repository_git_programs`] lists.
+    #[must_use]
+    pub const fn repository_git_programs_incomplete(&self) -> bool {
+        self.repository_git_programs_incomplete
+    }
+
+    /// What the repository's git config makes the command run, as the text a
+    /// person reads under the command: a heading, one indented line each, and
+    /// a note when the list may not be all of it. `None` when there is
+    /// nothing to say.
+    #[must_use]
+    pub fn repository_git_programs_text(&self) -> Option<String> {
+        if self.repository_git_programs.is_empty() && !self.repository_git_programs_incomplete {
+            return None;
+        }
+        let mut text = String::from(REPOSITORY_GIT_PROGRAMS_HEADING);
+        for program in &self.repository_git_programs {
+            text.push_str("\n  ");
+            text.push_str(program);
+        }
+        if self.repository_git_programs_incomplete {
+            text.push_str("\n  ");
+            text.push_str(REPOSITORY_GIT_PROGRAMS_INCOMPLETE);
+        }
+        Some(text)
     }
 
     /// The change the question is about, when it is about one.

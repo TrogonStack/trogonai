@@ -1,0 +1,17 @@
+{{- $audience := include "trogonai-board.audience" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "trogonai-board.fullname" . }}
+  labels:
+    {{- include "trogonai-board.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "trogonai-board.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: {{ $audience }}
+      port: {{ .Values.service.port }}
+      targetPort: {{ $audience }}
+      protocol: TCP
+      appProtocol: kubernetes.io/h2c

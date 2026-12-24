@@ -10,7 +10,6 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 async-trait = { workspace = true }
 futures-executor = { workspace = true }
-futures-util = { workspace = true }
 trogonai-harness-agent = { workspace = true }
 trogonai-harness-auth = { workspace = true }
 trogonai-harness-config = { workspace = true }
@@ -43,3 +42,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

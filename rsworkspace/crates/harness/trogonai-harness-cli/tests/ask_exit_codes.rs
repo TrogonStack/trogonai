@@ -1,18 +1,21 @@
 //! Drives the real `trogonai-agent` binary through `trogonai-agent ask` against the scripted provider and
 //! reads the process exit code a script would branch on.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
 fn ask_command(profile: &Profile) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .arg("ask")
         .env_clear()
@@ -108,6 +111,75 @@ fn a_turn_that_runs_out_of_steps_exits_6() {
 
     assert_eq!(code(&output), 6, "stderr={}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(result(&output)["exit_code"], 6);
+}
+
+#[test]
+fn an_ask_mode_run_that_needs_approval_stops_at_the_first_call_and_exits_1() {
+    let provider = Provider::new(vec![
+        Reply::Tool {
+            id: "w1",
+            name: "write_file",
+            arguments: json!({"path":"made.txt","content":"hi"}),
+        },
+        Reply::Shell {
+            id: "s1",
+            command: "touch made.txt",
+        },
+        Reply::Text("done"),
+    ]);
+    let profile = Profile::new("exit-ask-permission", Some(provider.url()), false);
+    let output = ask(&profile, &["--json", "--no-save"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(code(&output), 1, "stderr={stderr}");
+    let result = result(&output);
+    assert_eq!(result["exit_code"], 1);
+    assert_eq!(result["error"], "NonInteractivePermissionRequired");
+    assert_eq!(result["tool_calls"][0]["name"], "write_file", "{result}");
+    assert_eq!(result["tool_calls"][0]["status"], "error", "{result}");
+    assert_eq!(result["tool_calls"].as_array().map(Vec::len), Some(1), "{result}");
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "the model was asked again after the refusal"
+    );
+    assert!(
+        stderr.contains("permission required for tool execution in noninteractive mode"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("rerun with --auto"), "{stderr}");
+    assert!(!profile.workspace().join("made.txt").exists());
+}
+
+#[test]
+fn an_ask_mode_stop_streams_an_ending_for_every_call_it_streamed_as_started() {
+    let provider = Provider::new(vec![
+        Reply::Shell {
+            id: "s1",
+            command: "touch made.txt",
+        },
+        Reply::Text("done"),
+    ]);
+    let profile = Profile::new("exit-ask-permission-stream", Some(provider.url()), false);
+    let output = ask(&profile, &["--output-format", "stream-json", "--no-save"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert_eq!(code(&output), 1, "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(result(&output)["error"], "NonInteractivePermissionRequired");
+    let events: Vec<Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let calls = |kind: &str| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|envelope| envelope["event"]["type"] == kind)
+            .map(|envelope| envelope["event"]["call_id"].clone())
+            .collect()
+    };
+    assert_eq!(calls("tool_started"), vec![json!("s1")], "{stdout}");
+    assert_eq!(calls("tool_finished"), calls("tool_started"), "{stdout}");
+    assert!(!profile.workspace().join("made.txt").exists());
 }
 
 #[test]

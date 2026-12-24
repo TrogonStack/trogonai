@@ -1,5 +1,7 @@
 //! Operation deadlines must not be compared with credential wall time.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 

@@ -8,7 +8,7 @@ use trogonai_harness_text::{TerminalSafe, is_model_safe, strip_terminal_controls
 use trogonai_harness_tooling::command_contract::{CommandStatus, StatusProjection};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::managed_execution::{Snapshot, SnapshotState};
-use trogonai_harness_tooling::managed_execution_contract::{Backend, Persistence};
+use trogonai_harness_tooling::managed_execution_contract::{Backend, MAX_WAIT_CEILING_MS, Persistence};
 
 use crate::result_store::LARGE_RESULT_THRESHOLD_BYTES;
 
@@ -155,8 +155,9 @@ fn format_model_safe_snapshot_raw(
     output_truncated: bool,
     max_encoded_bytes: usize,
 ) -> Result<Option<String>, SnapshotFormatError> {
-    if is_model_safe(output_delta) {
-        let text = std::str::from_utf8(output_delta).expect("model-safe bytes are utf-8");
+    if is_model_safe(output_delta)
+        && let Ok(text) = std::str::from_utf8(output_delta)
+    {
         return Ok(Some(format_snapshot_raw(
             snapshot,
             accepted_bytes,
@@ -226,6 +227,7 @@ fn format_snapshot_raw(
         accepted_bytes,
         error: snapshot.error_name.as_deref(),
         retry_guidance,
+        note: running_note(snapshot),
         output_delta,
     };
     serde_json::to_string(&body).map_err(|_| SnapshotFormatError::TooLarge)
@@ -249,7 +251,36 @@ struct SnapshotBody<'a> {
     accepted_bytes: Option<u32>,
     error: Option<&'a str>,
     retry_guidance: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     output_delta: &'a str,
+}
+
+/// The shell call that waits for a still-running command.
+#[derive(Serialize)]
+struct WaitCall<'a> {
+    action: &'static str,
+    session_id: &'a str,
+    yield_time_ms: u32,
+}
+
+/// What a still-running command's result tells the model in plain words: that
+/// the command did not finish and keeps running, and the exact call that waits
+/// for it. The `state` and `session_id` fields alone left models unsure whether
+/// an empty result meant the command had finished.
+fn running_note(snapshot: &Snapshot) -> Option<String> {
+    if snapshot.state != SnapshotState::Running || !snapshot.retained {
+        return None;
+    }
+    let wait = serde_json::to_string(&WaitCall {
+        action: "interact",
+        session_id: &snapshot.execution_id,
+        yield_time_ms: MAX_WAIT_CEILING_MS,
+    })
+    .ok()?;
+    Some(format!(
+        "The command is still running in the background. To wait for it, call shell with {wait}; do not run it again."
+    ))
 }
 
 /// Whether the output being inspected is everything the command printed.

@@ -677,6 +677,9 @@ fn compact_command_menu_row_count(projection: &CompactCommandMenuProjection<'_>)
         CompactCommandMenuProjection::Model(model) => crate::footer_model_menu::menu_row_count(model, u16::MAX),
         CompactCommandMenuProjection::Mcp(mcp) => mcp.row_count(),
         CompactCommandMenuProjection::Panel(panel) => panel.row_count(),
+        CompactCommandMenuProjection::Session(session) => {
+            crate::footer_resume_menu::menu_row_count(session, u16::MAX, crate::footer_resume_menu::MAX_INLINE_ROWS)
+        }
     }
 }
 
@@ -909,7 +912,7 @@ fn build_footer_surface_projection<'a>(
         } else {
             crate::footer_approval_ui::inline_approval_panel_rows_for_command(
                 request.label(),
-                request.command(),
+                crate::footer_approval_ui::approval_command_display(request).as_deref(),
                 shell.layout.cols(),
                 shell.layout.rows(),
             )

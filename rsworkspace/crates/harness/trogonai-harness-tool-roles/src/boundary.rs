@@ -198,10 +198,10 @@ impl ContractVersion {
         patch: 0,
     };
 
-    /// The second contract generation, which only `trogonai-hook` has reached.
-    pub const V0_2_0: Self = Self {
+    /// The contract generation `trogonai-hook` reached when it gained `prepare-request`.
+    pub const V0_3_0: Self = Self {
         major: 0,
-        minor: 2,
+        minor: 3,
         patch: 0,
     };
 }
@@ -243,6 +243,8 @@ pub enum HookEvent {
     SessionStart,
     /// An observer before the live session ends.
     SessionEnd,
+    /// A handler that may replace a turn's instructions before its first request.
+    PrepareRequest,
 }
 
 /// A component failure observed by the host while dispatching a hook.
@@ -282,7 +284,8 @@ pub const fn hook_failure_action(event: HookEvent, _failure: HookFailure) -> Hoo
         | HookEvent::AttentionRequired
         | HookEvent::TurnStart
         | HookEvent::SessionStart
-        | HookEvent::SessionEnd => HookFailureAction::SkipHandler,
+        | HookEvent::SessionEnd
+        | HookEvent::PrepareRequest => HookFailureAction::SkipHandler,
     }
 }
 
@@ -509,7 +512,7 @@ impl CapabilityAuthority {
     /// Grants one declared operation without claiming its backing service is ready.
     pub fn grant(&self, capability: Capability) -> Result<AuthorityEpoch, CapabilityError> {
         self.require_declared(capability)?;
-        let mut state = self.state.write().expect("capability authority lock");
+        let mut state = self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.granted.insert(capability) {
             return Ok(self.advance());
         }
@@ -519,7 +522,7 @@ impl CapabilityAuthority {
     /// Records whether a granted operation is currently usable.
     pub fn set_available(&self, capability: Capability, available: bool) -> Result<AuthorityEpoch, CapabilityError> {
         self.require_declared(capability)?;
-        let mut state = self.state.write().expect("capability authority lock");
+        let mut state = self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.granted.contains(&capability) {
             return Err(CapabilityError::NotGranted);
         }
@@ -537,7 +540,7 @@ impl CapabilityAuthority {
     /// Revokes one operation and invalidates every older catalog snapshot.
     pub fn revoke(&self, capability: Capability) -> Result<AuthorityEpoch, CapabilityError> {
         self.require_declared(capability)?;
-        let mut state = self.state.write().expect("capability authority lock");
+        let mut state = self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let changed = state.granted.remove(&capability) | state.available.remove(&capability);
         if changed {
             return Ok(self.advance());
@@ -548,7 +551,7 @@ impl CapabilityAuthority {
     /// Returns an immutable snapshot bound to the current authority generation.
     #[must_use]
     pub fn snapshot(&self) -> CapabilityCatalog {
-        let state = self.state.read().expect("capability authority lock");
+        let state = self.state.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         CapabilityCatalog {
             profile: self.profile,
             epoch: self.epoch(),

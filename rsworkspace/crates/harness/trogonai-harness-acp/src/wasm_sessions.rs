@@ -20,9 +20,9 @@ use crate::active_session::{ActiveSessionState, WasmSession};
 use crate::history_turn_committer::{HistoryTurnCommitError, HistoryTurnCommitter};
 use crate::jsonrpc::Message;
 use crate::native_sessions::{
-    connection_facts, flush_error_name, fresh_acp_state, internal, invalid_params, not_initialized, now,
-    send_active_history_updates, send_active_session_info_update, session_settings, session_store_failed,
-    write_load_session_response, write_new_session_response, write_response, write_session_list,
+    connection_facts, fresh_acp_state, internal, invalid_params, not_initialized, now, send_active_history_updates,
+    send_active_session_info_update, session_settings, session_store_failed, write_load_session_response,
+    write_new_session_response, write_response, write_session_list,
 };
 use crate::server::{ServerHost, ServerState};
 use crate::session_backend::{ModelCommitError, SessionBackend, SessionBackendError};
@@ -121,6 +121,7 @@ impl<S: WasmSessionStore> TurnWriter for WasmTurnWriter<'_, S> {
             SessionUpdate::HistoryTurnCommitted(value) => Event::HistoryTurnCommitted(value),
             SessionUpdate::ReplyUsageRecorded(value) => Event::ReplyUsageRecorded(value),
             SessionUpdate::TaskContractRecorded(value) => Event::TaskContractRecorded(value),
+            SessionUpdate::TranscriptAdopted(value) => Event::TranscriptAdopted(value),
             SessionUpdate::PreferencesChanged(value) => Event::PreferencesChanged(value),
             SessionUpdate::WorkspaceRebound(value) => Event::WorkspaceRebound(value),
             SessionUpdate::RecoveryCheckpointSet(value) => Event::RecoveryCheckpointSet(Box::new(value)),
@@ -143,20 +144,9 @@ impl<S: WasmSessionStore> TurnWriter for WasmTurnWriter<'_, S> {
             return Err(TurnWriteError::Invalid);
         }
         let mut next = self.session.state.clone();
-        if let Some(prefix) = prefix {
-            next.history.push(HistoryTurn::Assistant(Box::new(prefix)));
-        }
-        let retained = if let Some(cut) = cut {
-            trogonai_harness_session::context_history::prepare_compacted_history(next.history.context(), summary, cut)
-                .map_err(|_| TurnWriteError::Invalid)?
-        } else {
-            vec![HistoryTurn::CompactedSummary(summary)]
-        };
-        let context_start = next.history.len();
-        for turn in retained {
-            next.history.push(turn);
-        }
-        next.history.start_context_at(context_start);
+        next.history
+            .compact(summary, prefix, cut)
+            .map_err(|_| TurnWriteError::Invalid)?;
         next.updated_at = UnixMillis::new(timestamp_ms);
         self.persist(next).await
     }
@@ -477,6 +467,13 @@ impl<S: WasmSessionStore + Clone + 'static, Transport: trogonai_harness_host::Ht
         crate::native_sessions::handle_close_session(state, msg).await
     }
 
+    async fn has_saved_session(&self, _state: &ServerState<Transport>, id: &SessionId) -> bool {
+        self.store
+            .list()
+            .await
+            .is_ok_and(|entries| entries.iter().any(|entry| &entry.id == id))
+    }
+
     async fn list_sessions(
         &self,
         state: &mut ServerState<Transport>,
@@ -661,9 +658,7 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             Ok(mode) => mode,
             Err(error) => return invalid_params(state, msg, error.to_string()),
         };
-        if let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
-        }
+        state.release_active_session().await;
         let Some(facts) = connection_facts(state) else {
             return not_initialized(state, msg);
         };
@@ -768,9 +763,7 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             return internal(state, msg, format!("{error:?}"));
         }
 
-        if let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
-        }
+        state.release_active_session().await;
         let settings = {
             let connection = state.connection.borrow();
             session_settings(&connection, &facts, mode, model.clone(), fast_mode, effort)
@@ -848,8 +841,8 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             .active_session
             .as_ref()
             .is_some_and(|active| same_session_id(active.session_id.as_str(), &requested));
-        if names_active && let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
+        if names_active {
+            state.release_active_session().await;
         }
         write_response(state, msg, &Value::Null)
     }

@@ -1,6 +1,7 @@
 //! Explicitly approved live OAuth renewal in a retained, isolated profile.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

@@ -1,4 +1,5 @@
 //! Metadata preserves the configured endpoint identity across native resume.
+#![allow(clippy::unwrap_used)]
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_session::session_metadata::{SessionMetadata, decode_session_metadata, encode_session_metadata};
 use trogonai_harness_types::{ModelId, ProviderId, SessionId, UnixMillis};

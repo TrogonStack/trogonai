@@ -149,7 +149,7 @@ async fn grant_case(
     let mut dispatch = client.subscribe(subject).await?;
     let mut controls = client.subscribe("sandbox.provider.mock.*.*").await?;
     let mut cleanup = client.subscribe(worker_cleanup(KIND, &worker)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let check = lease_is_granted(target)?;
     let message = wire::local(wire::next(&mut dispatch).await)?;
     let request: ProviderDispatchPayload =
@@ -224,7 +224,7 @@ async fn an_assigned_target_without_a_signer_never_sends_a_dispatch() -> Result<
     let server = CoreTestServer::start().await;
     let client = async_nats::connect(server.address()).await?;
     let mut dispatches = client.subscribe("sandbox.provider.mock.>").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let ledger = GrantLedger::default();
     let selected = heartbeat(
         KIND,

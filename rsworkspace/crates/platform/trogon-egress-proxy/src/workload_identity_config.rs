@@ -5,16 +5,15 @@ use trogon_nats::{DottedNatsToken, SubjectTokenViolationError};
 use trogon_workload_identity::{
     IdentityConfig, RegistrationBinding, RegistrationError, UnixEndpoint, UnixEndpointError, WorkloadRole,
 };
+use trogon_workload_registration::LiveRegistration;
 
 use crate::audit_config::AuditConfig;
 use crate::trust_domain::TrustDomain;
-use crate::{ScopedSnapshotKey, SnapshotBucket, SnapshotBucketError};
 
 #[derive(Debug, Clone)]
 pub struct WorkloadIdentityConfig {
     pub(crate) identity: IdentityConfig,
-    registration_bucket: SnapshotBucket,
-    registration_key: ScopedSnapshotKey,
+    live: Box<LiveRegistration>,
     reply_inbox_prefix: DottedNatsToken,
 }
 
@@ -26,8 +25,8 @@ pub enum WorkloadIdentityConfigError {
     Registration(#[source] RegistrationError),
     #[error("workload identity is outside the configured trust domain")]
     TrustDomain,
-    #[error("registration bucket is not a bounded NATS bucket name")]
-    Bucket(#[source] SnapshotBucketError),
+    #[error("registration scope does not name a live registration bucket")]
+    Scope,
     #[error("workload reply inbox prefix is not a bounded NATS namespace")]
     ReplyPrefix(#[source] SubjectTokenViolationError),
 }
@@ -36,7 +35,6 @@ impl WorkloadIdentityConfig {
     pub fn new(
         endpoint: &str,
         identity: &str,
-        registration_bucket: &str,
         recovery_fence: NonZeroU64,
         trust_domain: &TrustDomain,
         audit: &AuditConfig,
@@ -53,14 +51,18 @@ impl WorkloadIdentityConfig {
         if local.spiffe_id().trust_domain().to_string() != trust_domain.as_str() {
             return Err(WorkloadIdentityConfigError::TrustDomain);
         }
-        let registration_bucket =
-            SnapshotBucket::new(registration_bucket).map_err(WorkloadIdentityConfigError::Bucket)?;
-        let reply_inbox_prefix = DottedNatsToken::new(format!("_INBOX.egress.{registration_bucket}"))
+        let live = LiveRegistration::new(
+            audit.identity.tenant().as_str(),
+            audit.identity.project().as_str(),
+            trust_domain.as_str(),
+            recovery_fence,
+        )
+        .map_err(|_| WorkloadIdentityConfigError::Scope)?;
+        let reply_inbox_prefix = DottedNatsToken::new(format!("_INBOX.egress.{}", live.bucket()))
             .map_err(WorkloadIdentityConfigError::ReplyPrefix)?;
         Ok(Self {
             identity: IdentityConfig::new(endpoint, local, recovery_fence),
-            registration_bucket,
-            registration_key: ScopedSnapshotKey::new(audit.identity.tenant(), audit.identity.project()),
+            live: Box::new(live),
             reply_inbox_prefix,
         })
     }
@@ -69,12 +71,19 @@ impl WorkloadIdentityConfig {
         &self.identity
     }
 
-    pub fn registration_bucket(&self) -> &str {
-        self.registration_bucket.as_str()
+    /// The live registration the producer publishes for this proxy's scope and recovery fence.
+    pub fn live(&self) -> &LiveRegistration {
+        &self.live
     }
 
-    pub fn registration_key(&self) -> &str {
-        self.registration_key.as_str()
+    /// The bucket the producer publishes this scope's live registration to, derived from the scope and recovery
+    /// fence exactly as the producer derives it.
+    pub fn registration_bucket(&self) -> &str {
+        self.live.bucket()
+    }
+
+    pub fn registration_key(&self) -> String {
+        self.live.key()
     }
 
     pub fn reply_inbox_prefix(&self) -> &DottedNatsToken {

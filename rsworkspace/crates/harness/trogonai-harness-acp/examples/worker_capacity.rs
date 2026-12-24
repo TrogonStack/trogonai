@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Offline worker lifetime measurements through the production embedding API.
 
 #[path = "support/worker_capacity_host.rs"]

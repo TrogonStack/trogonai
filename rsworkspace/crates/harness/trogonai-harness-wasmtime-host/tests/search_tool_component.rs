@@ -3,6 +3,8 @@
 //! result reaches the follow-up request, and startup refuses what it cannot
 //! serve safely.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;
@@ -26,6 +28,7 @@ use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::workspace::{Com
 use trogonai_harness_wasmtime_host::embed::exports::trogonstack::trogonai::agent::{
     Disposition, Observation, PermissionChoice, SessionEvent, TurnOutcome,
 };
+use trogonai_harness_wasmtime_host::tool_role::bindings::trogonstack::trogonai_tool::types::LabelArgKind;
 use trogonai_harness_wasmtime_host::{
     Capability, HostProviderBackend, HostState, HostStores, HostToolCallContext, NativeBootstrapOptions,
     NativeCapabilityOptions, NativeToolRoles, StoreScope, StoreSelection, ToolComponentPath, embed, embed_linker,
@@ -76,11 +79,11 @@ impl Drop for Workspace {
 }
 
 fn grep_artifact() -> PathBuf {
-    required_component("trogonai-grep-tool.wasm").expect("component required")
+    required_component("trogonai-grep-tool.wasm")
 }
 
 fn glob_artifact() -> PathBuf {
-    required_component("trogonai-glob-tool.wasm").expect("component required")
+    required_component("trogonai-glob-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -219,7 +222,7 @@ struct Turn {
 }
 
 async fn drive_turn(choice: PermissionChoice) -> anyhow::Result<Turn> {
-    let embed_path = required_component("trogonai-embed.wasm").expect("component required");
+    let embed_path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, embed_path)?;
     let workspace = Workspace::new();
@@ -502,6 +505,41 @@ async fn a_role_searches_only_the_admitted_workspace_not_ids_the_guest_names() -
     let found = roles.call(request, context(4096)).await.expect("grep");
 
     assert!(matches!(&found.content[0], RichContent::Text(text) if text.contains(MARKER)));
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
+#[tokio::test]
+async fn each_search_role_is_labelled_after_the_pattern_it_looks_for() -> anyhow::Result<()> {
+    let workspace = Workspace::new();
+    let roles = roles(&workspace).await?;
+
+    let mut labels: Vec<_> = roles
+        .definitions()
+        .into_iter()
+        .map(|definition| {
+            let presentation = definition.presentation;
+            (
+                definition.name,
+                presentation.action_label,
+                presentation.completed_action_label,
+                matches!(presentation.label_arg_kind, LabelArgKind::Pattern),
+            )
+        })
+        .collect();
+    labels.sort();
+    assert_eq!(
+        labels,
+        [
+            ("glob_files".to_owned(), "Finding".to_owned(), "Found".to_owned(), true),
+            (
+                "grep_files".to_owned(),
+                "Searching for".to_owned(),
+                "Searched for".to_owned(),
+                true
+            ),
+        ]
+    );
     Ok(())
 }
 

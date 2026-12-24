@@ -1,5 +1,7 @@
 //! Running-component proof for native store slots, OAuth writes, and file tools.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::path::PathBuf;
@@ -85,12 +87,8 @@ fn temp_workspace() -> PathBuf {
 )]
 #[tokio::test]
 async fn native_session_round_trips_through_a_running_core_and_terminal() -> anyhow::Result<()> {
-    let (Some(core_path), Some(terminal_path)) = (
-        required_component("trogonai-core.wasm"),
-        required_component("trogonai-term.wasm"),
-    ) else {
-        return Ok(());
-    };
+    let core_path = required_component("trogonai-core.wasm");
+    let terminal_path = required_component("trogonai-term.wasm");
 
     let native = native_session_store();
     let stores = HostStores::in_memory().with_sessions(Arc::new(NativeSessionBackend::new(native.clone())));
@@ -156,9 +154,7 @@ async fn native_session_round_trips_through_a_running_core_and_terminal() -> any
 )]
 #[tokio::test]
 async fn native_oauth_accepts_the_api_key_write_path() -> anyhow::Result<()> {
-    let Some(core_path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let core_path = required_component("trogonai-core.wasm");
 
     let profile = PrivateStore::new(MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR));
     let secrets = Arc::new(MemorySecretStore::new());
@@ -198,9 +194,7 @@ async fn native_oauth_accepts_the_api_key_write_path() -> anyhow::Result<()> {
 )]
 #[tokio::test]
 async fn host_file_tools_are_served_by_components_beside_a_running_core() -> anyhow::Result<()> {
-    let Some(core_path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let core_path = required_component("trogonai-core.wasm");
 
     let root = temp_workspace();
     std::fs::write(root.join("note.txt"), "hello").unwrap();
@@ -236,7 +230,7 @@ async fn host_file_tools_are_served_by_components_beside_a_running_core() -> any
         Err(ToolError::Denied)
     ));
     assert!(!root.join("nested").exists());
-    let staged = store.data_mut().stage_host_mutation(write).expect("stage");
+    let staged = store.data_mut().stage_host_mutation(write).await.expect("stage");
     let preview = host_mutations::HostStagedMutation::preview(store.data_mut(), Resource::new_borrow(staged.rep()))
         .expect("preview");
     assert_eq!(preview.after_bytes, 5);
@@ -270,9 +264,7 @@ async fn host_file_tools_are_served_by_components_beside_a_running_core() -> any
 )]
 #[tokio::test]
 async fn running_core_mixes_replaced_default_and_unavailable_stores() -> anyhow::Result<()> {
-    let Some(core_path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let core_path = required_component("trogonai-core.wasm");
 
     let native = native_session_store();
     let stores = HostStores::in_memory()

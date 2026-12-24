@@ -120,7 +120,7 @@ fn append_projected_single_line(out: &mut String, text: &str, width: usize, plac
 
 /// Appends an ANSI cursor-position sequence for the one-indexed absolute column.
 pub fn append_absolute_column(out: &mut String, column: u16) {
-    write!(out, "\x1b[{column}G").expect("writing to a string cannot fail");
+    let _ = write!(out, "\x1b[{column}G");
 }
 
 /// Pads `out` with spaces until its visible width reaches `target_column`.

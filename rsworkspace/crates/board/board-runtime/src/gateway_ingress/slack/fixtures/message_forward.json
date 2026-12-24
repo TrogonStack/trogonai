@@ -1,0 +1,28 @@
+{
+  "type": "event_callback",
+  "team_id": "T0123",
+  "api_app_id": "A0123",
+  "event": {
+    "type": "message",
+    "channel": "C0123",
+    "channel_type": "channel",
+    "user": "U0123",
+    "ts": "1730000004.000500",
+    "text": "",
+    "attachments": [
+      {
+        "is_share": true,
+        "is_msg_unfurl": true,
+        "channel_id": "C0777",
+        "ts": "1729999990.000100",
+        "from_url": "https://example.slack.com/archives/C0777/p1729999990000100",
+        "author_id": "U0777",
+        "author_subname": "Alex Example",
+        "text": "the original\nsecond line"
+      }
+    ],
+    "event_ts": "1730000004.000500"
+  },
+  "event_id": "Ev0131",
+  "event_time": 1730000004
+}

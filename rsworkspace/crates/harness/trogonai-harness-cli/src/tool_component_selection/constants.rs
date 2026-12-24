@@ -18,17 +18,21 @@ pub(super) const MISSING: &str = "this build carries no file-tool components, so
 
 /// The file-tool components this binary carries, when it was built with them.
 #[cfg(trogonai_embedded_tool_components)]
+#[allow(
+    unsafe_code,
+    reason = "a release vouches for the precompiled code it embeds; see `embedded_component!`"
+)]
 pub(super) const EMBEDDED: Option<&Embedded> = Some(embedded!(
-    "trogonai-workspace-read-tool.wasm",
-    "trogonai-list-files-tool.wasm",
-    "trogonai-grep-tool.wasm",
-    "trogonai-glob-tool.wasm",
-    "trogonai-write-tool.wasm",
-    "trogonai-edit-tool.wasm",
-    "trogonai-create-folder-tool.wasm",
-    "trogonai-delete-tool.wasm",
-    "trogonai-rename-tool.wasm",
-    "trogonai-copy-tool.wasm",
+    "trogonai-workspace-read-tool",
+    "trogonai-list-files-tool",
+    "trogonai-grep-tool",
+    "trogonai-glob-tool",
+    "trogonai-write-tool",
+    "trogonai-edit-tool",
+    "trogonai-create-folder-tool",
+    "trogonai-delete-tool",
+    "trogonai-rename-tool",
+    "trogonai-copy-tool",
 ));
 
 /// The file-tool components this binary carries, when it was built with them.

@@ -606,8 +606,6 @@ pub mod delivery {
             use super::*;
             #[doc(inline)]
             pub use super::super::super::__buffa::oneof::delivery::nats_message::source::Kind;
-            #[doc(inline)]
-            pub use super::super::super::__buffa::view::oneof::delivery::nats_message::source::Kind as KindView;
         }
         /// LatestFromSubject asks NATS to use the latest message from a subject as the payload.
         #[derive(Clone, PartialEq, Default)]
@@ -714,21 +712,7 @@ pub mod delivery {
             from_json: ::buffa::type_registry::any_from_json::<LatestFromSubject>,
             is_wkt: false,
         };
-        #[doc(inline)]
-        pub use super::super::__buffa::view::delivery::nats_message::SourceView;
-        #[doc(inline)]
-        pub use super::super::__buffa::view::delivery::nats_message::SourceOwnedView;
-        #[doc(inline)]
-        pub use super::super::__buffa::view::delivery::nats_message::LatestFromSubjectView;
-        #[doc(inline)]
-        pub use super::super::__buffa::view::delivery::nats_message::LatestFromSubjectOwnedView;
     }
     #[doc(inline)]
     pub use super::__buffa::oneof::delivery::Kind;
-    #[doc(inline)]
-    pub use super::__buffa::view::delivery::NatsMessageView;
-    #[doc(inline)]
-    pub use super::__buffa::view::delivery::NatsMessageOwnedView;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::delivery::Kind as KindView;
 }

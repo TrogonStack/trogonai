@@ -1,13 +1,15 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#[path = "board/gateway.rs"]
+mod gateway;
 #[path = "board/issues/mod.rs"]
 mod issues;
 #[path = "board/views.rs"]
 mod views;
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use board_client::board::v1::{change_task_request::Action, *};
+use board_client::trogonai::board::v1alpha1::{change_task_request::Action, *};
+use board_client::{label_map, new_message_id, new_schedule_id, new_task_id, new_thread_id};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;
 use serde::Serialize;
@@ -134,6 +136,11 @@ enum Command {
         #[command(subcommand)]
         operation: views::Operation,
     },
+    /// Manage gateway ingress: location bindings and poison records.
+    Gateway {
+        #[command(subcommand)]
+        operation: gateway::Operation,
+    },
     #[command(alias = "issue")]
     Issues {
         #[command(subcommand)]
@@ -169,6 +176,8 @@ enum Command {
         name: String,
     },
     Channels,
+    /// List the boards in the tenant that you can read, with their IDs.
+    Boards,
     #[command(name = "create-channel")]
     CreateChannel {
         channel: String,
@@ -388,7 +397,7 @@ enum TaskOp {
     },
     Run {
         #[arg(required_unless_present = "ready", conflicts_with = "ready")]
-        thread: Option<String>,
+        task: Option<String>,
         #[arg(long, value_name = "CHANNEL")]
         ready: Option<String>,
         #[arg(long, default_value_t = 60000)]
@@ -418,7 +427,7 @@ enum TaskOp {
         draft: Draft,
     },
     Claim {
-        thread: String,
+        task: String,
         #[arg(long, default_value_t = 60000)]
         lease_ms: u64,
     },
@@ -432,75 +441,61 @@ enum TaskOp {
         labels: Vec<String>,
     },
     Renew {
-        thread: String,
+        task: String,
         epoch: u64,
         #[arg(long)]
         lease_ms: u64,
     },
     Complete {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     /// Accept linked review work at the current lease epoch.
     AcceptReview {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     /// Close a linked review without accepting the work.
     CloseReview {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     Fail {
-        thread: String,
+        task: String,
         epoch: u64,
         reason: String,
     },
     Release {
-        thread: String,
+        task: String,
         epoch: u64,
     },
     Block {
-        thread: String,
+        task: String,
         reason: String,
         #[arg(long)]
         epoch: Option<u64>,
     },
     Unblock {
-        thread: String,
+        task: String,
     },
     Reopen {
-        thread: String,
+        task: String,
     },
     Cancel {
-        thread: String,
+        task: String,
     },
     Assign {
-        thread: String,
+        task: String,
         assignee: Option<String>,
     },
     Needs {
-        thread: String,
+        task: String,
         needs: Vec<String>,
     },
 }
 
-fn new_id(prefix: &str) -> String {
-    format!("{prefix}-{}", Ulid::new().to_string().to_ascii_lowercase())
-}
-fn write_id(id: Option<String>, prefix: &str, key: Option<&str>) -> String {
-    id.unwrap_or_else(|| if key.is_some() { String::new() } else { new_id(prefix) })
-}
-fn label_map(labels: &[String]) -> Result<BTreeMap<String, String>> {
-    let mut result = BTreeMap::new();
-    for label in labels {
-        let (k, v) = label.split_once('=').context("label must be KEY=VALUE")?;
-        ensure!(
-            !k.is_empty() && result.insert(k.to_owned(), v.to_owned()).is_none(),
-            "label key is empty or repeated"
-        );
-    }
-    Ok(result)
+fn write_id(id: Option<String>, generate: fn() -> String, key: Option<&str>) -> String {
+    id.unwrap_or_else(|| if key.is_some() { String::new() } else { generate() })
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -521,14 +516,14 @@ fn print_response(value: &impl Serialize, compact: bool) -> Result<()> {
 
 impl TaskOp {
     fn request(self, board: &str, key: Option<&str>) -> Result<ChangeTaskRequest> {
-        let (thread_id, action) = match self {
+        let (task_id, action) = match self {
             Self::Create {
                 channel,
                 id,
                 needs,
                 draft,
             } => (
-                write_id(id, "thr", key),
+                write_id(id, new_task_id, key),
                 CreateTask {
                     post: buffa::MessageField::some(draft.post(&channel)?),
                     needs,
@@ -536,20 +531,16 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Claim { thread, lease_ms } => (
-                thread,
+            Self::Claim { task, lease_ms } => (
+                task,
                 Claim {
                     lease_ms,
                     ..Default::default()
                 }
                 .into(),
             ),
-            Self::Renew {
-                thread,
-                epoch,
-                lease_ms,
-            } => (
-                thread,
+            Self::Renew { task, epoch, lease_ms } => (
+                task,
                 Renew {
                     epoch,
                     lease_ms,
@@ -557,29 +548,29 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Complete { thread, epoch } => (
-                thread,
+            Self::Complete { task, epoch } => (
+                task,
                 Action::Complete(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::AcceptReview { thread, epoch } => (
-                thread,
+            Self::AcceptReview { task, epoch } => (
+                task,
                 Action::AcceptReview(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::CloseReview { thread, epoch } => (
-                thread,
+            Self::CloseReview { task, epoch } => (
+                task,
                 Action::CloseReview(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::Fail { thread, epoch, reason } => (
-                thread,
+            Self::Fail { task, epoch, reason } => (
+                task,
                 Fail {
                     epoch,
                     reason,
@@ -587,15 +578,15 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Release { thread, epoch } => (
-                thread,
+            Self::Release { task, epoch } => (
+                task,
                 Action::Release(Box::new(LeaseEpoch {
                     epoch,
                     ..Default::default()
                 })),
             ),
-            Self::Block { thread, reason, epoch } => (
-                thread,
+            Self::Block { task, reason, epoch } => (
+                task,
                 BlockTask {
                     reason,
                     epoch,
@@ -603,19 +594,19 @@ impl TaskOp {
                 }
                 .into(),
             ),
-            Self::Unblock { thread } => (thread, Action::Unblock(Default::default())),
-            Self::Reopen { thread } => (thread, Action::Reopen(Default::default())),
-            Self::Cancel { thread } => (thread, Action::Cancel(Default::default())),
-            Self::Assign { thread, assignee } => (
-                thread,
+            Self::Unblock { task } => (task, Action::Unblock(Default::default())),
+            Self::Reopen { task } => (task, Action::Reopen(Default::default())),
+            Self::Cancel { task } => (task, Action::Cancel(Default::default())),
+            Self::Assign { task, assignee } => (
+                task,
                 Assign {
                     assignee,
                     ..Default::default()
                 }
                 .into(),
             ),
-            Self::Needs { thread, needs } => (
-                thread,
+            Self::Needs { task, needs } => (
+                task,
                 ChangeNeeds {
                     needs,
                     ..Default::default()
@@ -628,13 +619,32 @@ impl TaskOp {
         };
         Ok(ChangeTaskRequest {
             board_id: board.into(),
-            thread_id,
+            task_id,
             idempotency_key: key.map(str::to_owned),
             action: Some(action),
             ..Default::default()
         })
     }
 }
+
+fn select_board(board: Option<String>, command: &Command) -> Result<String> {
+    match (board, command) {
+        (_, Command::Views { dashboard: true, .. }) => Ok(String::new()),
+        (_, Command::Gateway { operation }) if operation.is_tenant_scoped() => Ok(String::new()),
+        (Some(id), _) => Ok(id),
+        (None, Command::Create { .. }) => Ok(board_client::new_board_id()),
+        (
+            None,
+            Command::Boards
+            | Command::Schemas { .. }
+            | Command::Issues {
+                operation: issues::Operation::Discover { .. } | issues::Operation::Definitions { .. },
+            },
+        ) => Ok(String::new()),
+        (None, _) => bail!("select a board with --board or BOARD_ID"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -649,22 +659,7 @@ async fn main() -> Result<()> {
             None
         },
     )?;
-    let board = match cli.board {
-        _ if matches!(cli.command, Command::Views { dashboard: true, .. }) => String::new(),
-        Some(id) => id,
-        None if matches!(cli.command, Command::Create { .. }) => new_id("brd"),
-        None if matches!(
-            cli.command,
-            Command::Schemas { .. }
-                | Command::Issues {
-                    operation: issues::Operation::Discover { .. } | issues::Operation::Definitions { .. }
-                }
-        ) =>
-        {
-            String::new()
-        }
-        None => bail!("select a board with --board or BOARD_ID"),
-    };
+    let board = select_board(cli.board, &cli.command)?;
     let rpc = if cli.can.is_empty() {
         rpc
     } else {
@@ -687,6 +682,7 @@ async fn main() -> Result<()> {
             compact,
         )?,
         Command::Views { operation, .. } => print_response(&Box::pin(operation.run(&rpc, &board)).await?, compact)?,
+        Command::Gateway { operation } => print_response(&operation.run(&rpc, &board).await?, compact)?,
         Command::Issues { operation } => {
             if let Some(value) = Box::pin(operation.run(&rpc, &board, key)).await? {
                 print_response(&value, compact)?;
@@ -789,7 +785,7 @@ async fn main() -> Result<()> {
             };
             let p = CreateScheduleRequest {
                 board_id: board,
-                schedule_id: id.unwrap_or_else(|| new_id("sch")),
+                schedule_id: id.unwrap_or_else(new_schedule_id),
                 spec: buffa::MessageField::some(spec),
                 ..Default::default()
             };
@@ -907,6 +903,10 @@ async fn main() -> Result<()> {
                 compact,
             )?;
         }
+        Command::Boards => print_response(
+            &rpc.list_boards(ListBoardsRequest::default()).await?.into_owned(),
+            compact,
+        )?,
         Command::Channels => print_response(
             &rpc.get_board(GetBoardRequest {
                 board_id: board,
@@ -1056,7 +1056,7 @@ async fn main() -> Result<()> {
         Command::Tasks {
             task:
                 TaskOp::Run {
-                    thread,
+                    task,
                     ready,
                     lease_ms,
                     wait_ms,
@@ -1067,16 +1067,16 @@ async fn main() -> Result<()> {
                     argv,
                 },
         } => {
-            let target = match (thread, ready) {
-                (Some(thread), None) => board_client::tasks::RunTarget::Thread(thread),
+            let target = match (task, ready) {
+                (Some(task), None) => board_client::tasks::RunTarget::Task(task),
                 (None, Some(channel)) => board_client::tasks::RunTarget::Ready {
                     channel,
                     labels: label_map(&labels)?,
                     wait_ms,
                 },
-                _ => bail!("select a thread or --ready CHANNEL"),
+                _ => bail!("select a task or --ready CHANNEL"),
             };
-            let key = key.map(str::to_owned).unwrap_or_else(|| Ulid::new().to_string());
+            let key = key.map(str::to_owned).unwrap_or_else(|| Ulid::generate().to_string());
             let status = board_client::tasks::run_with_outputs(
                 &rpc,
                 &board,
@@ -1114,7 +1114,9 @@ async fn main() -> Result<()> {
         }
         other => {
             let (thread_id, action) = match other {
-                Command::Post { channel, id, draft } => (write_id(id, "thr", key), draft.post(&channel)?.into()),
+                Command::Post { channel, id, draft } => {
+                    (write_id(id, new_thread_id, key), draft.post(&channel)?.into())
+                }
                 Command::Reply {
                     thread,
                     id,
@@ -1123,7 +1125,7 @@ async fn main() -> Result<()> {
                 } => (
                     thread,
                     Reply {
-                        message_id: write_id(id, "msg", key),
+                        message_id: write_id(id, new_message_id, key),
                         after_message_id: after,
                         content: buffa::MessageField::some(draft.content()?),
                         labels: label_map(&draft.labels)?.into_iter().collect(),

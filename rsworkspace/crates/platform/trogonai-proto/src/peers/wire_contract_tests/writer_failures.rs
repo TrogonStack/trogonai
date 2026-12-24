@@ -1,7 +1,6 @@
 use std::io::{self, Write};
 
-use buffa::bytes::Bytes;
-use buffa::{HasMessageView, Message};
+use buffa::Message;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -49,16 +48,8 @@ fn assert_write_errors(message: &impl Serialize, expected: &Value) {
 
 pub(super) fn assert_message_writes<M>(fixture: &Value)
 where
-    M: Message + HasMessageView + Serialize + DeserializeOwned,
-    for<'a> M::View<'a>: Serialize,
-    M::ViewHandle: Serialize,
+    M: Message + Serialize + DeserializeOwned,
 {
     let message: M = serde_json::from_value(fixture.clone()).unwrap();
     assert_write_errors(&message, fixture);
-    let wire = message.encode_to_vec();
-    let view = M::decode_view(&wire).unwrap();
-    assert_write_errors(&view, fixture);
-    drop(view);
-    let retained = M::decode_view_handle(Bytes::from(wire)).unwrap();
-    assert_write_errors(&retained, fixture);
 }

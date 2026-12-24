@@ -272,8 +272,14 @@ fn validate_known_settings(object: &Map<String, Value>, containers: UserContaine
     if let Some(value) = object.get("max_subagent_steps") {
         at_least("max_subagent_steps", value, 0)?;
     }
+    if let Some(value) = object.get("max_turn_tokens") {
+        at_least("max_turn_tokens", value, 0)?;
+    }
     if let Some(value) = object.get("max_running_subagents") {
         at_least("max_running_subagents", value, 0)?;
+    }
+    if let Some(value) = object.get("max_session_tokens") {
+        at_least("max_session_tokens", value, 0)?;
     }
     if let Some(value) = object.get("max_tool_result_bytes") {
         at_least(

@@ -6,7 +6,11 @@
 //!
 //! [`private_state`] is Unix-only.
 
-#![forbid(unsafe_code)]
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+// Unsafe code is allowed only where an `#[allow(unsafe_code)]` names why:
+// loading precompiled Wasmtime code, and the `pre_exec` hooks of the pty and of
+// the exit reaper.
+#![deny(unsafe_code)]
 
 pub mod abnormal_exit;
 #[cfg(unix)]
@@ -22,9 +26,11 @@ pub mod control_io;
 pub mod current_process;
 #[cfg(target_os = "macos")]
 pub mod darwin_process_spawn;
+pub mod definition_files;
 #[cfg(unix)]
 pub mod directory;
 pub mod durable_journal;
+pub mod embedded_component;
 pub mod entropy;
 pub mod env;
 pub mod executable;
@@ -65,6 +71,7 @@ pub mod private_listener;
 #[cfg(unix)]
 pub mod private_state;
 mod scope_admin;
+pub use embedded_component::{ComponentCode, EmbeddedComponent, component_engine_config};
 pub use execution::DirectExecution;
 
 pub mod contract_approver;

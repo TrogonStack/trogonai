@@ -6,7 +6,8 @@
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ScheduleOccurrenceRecorded {
-    /// Stable NATS token used as the schedule stream id and schedule key.
+    /// Object id of the schedule, `sch_<uuid>`. Older events hold the bare
+    /// UUID, so do not reject a stored event for breaking this rule.
     ///
     /// Field 1: `schedule_id`
     #[serde(
@@ -33,7 +34,7 @@ pub struct ScheduleOccurrenceRecorded {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
-    /// Wall-clock instant the aggregate recorded the occurrence; audit only, never
+    /// Wall-clock instant the aggregate recorded the occurrence; never
     /// an identity input. Lateness is recorded_at - occurrence_at.
     ///
     /// Field 4: `recorded_at`
@@ -42,6 +43,12 @@ pub struct ScheduleOccurrenceRecorded {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// True when lateness exceeded the catch-up window at recording time.
+    /// Unset on older events and on-time occurrences.
+    ///
+    /// Field 5: `expired`
+    #[serde(rename = "expired", skip_serializing_if = "::core::option::Option::is_none")]
+    pub expired: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for ScheduleOccurrenceRecorded {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -50,6 +57,7 @@ impl ::core::fmt::Debug for ScheduleOccurrenceRecorded {
             .field("occurrence_sequence", &self.occurrence_sequence)
             .field("occurrence_at", &self.occurrence_at)
             .field("recorded_at", &self.recorded_at)
+            .field("expired", &self.expired)
             .finish()
     }
 }
@@ -66,6 +74,13 @@ impl ScheduleOccurrenceRecorded {
     ///Sets [`Self::occurrence_sequence`] to `Some(value)`, consuming and returning `self`.
     pub fn with_occurrence_sequence(mut self, value: u64) -> Self {
         self.occurrence_sequence = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expired`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expired(mut self, value: bool) -> Self {
+        self.expired = Some(value);
         self
     }
 }
@@ -109,6 +124,9 @@ impl ::buffa::Message for ScheduleOccurrenceRecorded {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.expired.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -137,6 +155,9 @@ impl ::buffa::Message for ScheduleOccurrenceRecorded {
                 buf,
             );
             self.recorded_at.write_to(__cache, buf);
+        }
+        if let Some(v) = self.expired {
+            ::buffa::types::put_bool_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -188,6 +209,15 @@ impl ::buffa::Message for ScheduleOccurrenceRecorded {
                     ctx,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expired = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -199,6 +229,7 @@ impl ::buffa::Message for ScheduleOccurrenceRecorded {
         self.occurrence_sequence = ::core::option::Option::None;
         self.occurrence_at = ::buffa::MessageField::none();
         self.recorded_at = ::buffa::MessageField::none();
+        self.expired = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ScheduleOccurrenceRecorded {

@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-pub(crate) const AUTH_TRACE_SCOPE: &str = "auth";
-
 pub(crate) const INPUT_TRACE_SCOPE: &str = "input";
 
 /// Bound on how long a fresh-session transition (`/new`, `/clear`,
@@ -21,8 +19,6 @@ pub const SESSION_TOOL_NAME_PREVIEW_MAX: usize = 8;
 
 /// Maximum MCP servers shown in a session assembly record.
 pub const SESSION_MCP_SERVER_PREVIEW_MAX: usize = 10;
-
-pub(crate) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
 
 pub(crate) const TRACE_TAIL_BYTES: usize = 6 * 1_024;
 

@@ -16,10 +16,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use trogonai_harness_host::{CancelToken, LeafName, Mode, PrivateFileHandle, PrivateStore};
 use trogonai_harness_host_native::{BlockingTimer, SystemClock, open_private_dir};
-use trogonai_harness_types::time::UnixMillis;
-use trogonai_harness_types::{GenerationId, Profile};
-use trogonai_harness_usage_ledger::profile::store::{AppendOutcome, LOCK_DEADLINE_MS, LedgerError, Store};
-use trogonai_harness_usage_ledger::report::{PendingMarker, ProfileEvent};
+use trogonai_harness_types::{
+    GatewayTimestamp, GenerationCost, GenerationId, GenerationRecord, GenerationTokens, ModelId, Profile,
+};
+use trogonai_harness_usage_ledger::event::ProfileEvent;
+use trogonai_harness_usage_ledger::profile::store::{AppendOutcome, LOCK_DEADLINE, LedgerError, Store};
 
 struct ScratchDir {
     root: PathBuf,
@@ -33,7 +34,7 @@ impl ScratchDir {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
         let ordinal = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("trogonai-session-usage-lock-bounds-{label}-{stamp}-{ordinal}"));
+        let root = std::env::temp_dir().join(format!("trogonai-usage-ledger-lock-bounds-{label}-{stamp}-{ordinal}"));
         std::fs::create_dir_all(&root).expect("the platform temp root is writable");
         Self { root }
     }
@@ -83,13 +84,17 @@ async fn hold_lock_externally(home: &PrivateStore) -> Box<dyn PrivateFileHandle>
     file
 }
 
-fn marker(suffix: char, observed_at_ms: i64) -> ProfileEvent {
+fn generation(suffix: char, created_at_ms: i64) -> ProfileEvent {
     let mut raw = String::from("gen_");
     raw.push_str(&"0".repeat(25));
     raw.push(suffix);
-    ProfileEvent::Pending(PendingMarker {
+    ProfileEvent::Generation(GenerationRecord {
         id: GenerationId::parse(&raw).expect("a generation id"),
-        observed_at: UnixMillis::new(observed_at_ms),
+        created_at: GatewayTimestamp::from_millis(created_at_ms),
+        model: ModelId::new("anthropic/claude-opus-4").expect("a model id"),
+        cost: GenerationCost::new(0.25).expect("a cost"),
+        tokens: GenerationTokens::new(120, 40, 8, 4, Some(16)).expect("token counts"),
+        billable_web_search_calls: 0,
     })
 }
 
@@ -108,7 +113,7 @@ fn an_externally_held_lock_blocks_append_event_until_the_deadline_elapses() {
     let _held = futures_executor::block_on(hold_lock_externally(&home));
 
     let mut store = futures_executor::block_on(Store::open(&home)).expect("the ledger can open");
-    let event = marker('A', 1);
+    let event = generation('A', 1);
     let cancel = CancelToken::new();
 
     let started = Instant::now();
@@ -120,11 +125,11 @@ fn an_externally_held_lock_blocks_append_event_until_the_deadline_elapses() {
         "an externally held lock must be reported as busy, got {outcome:?}"
     );
     assert!(
-        elapsed >= Duration::from_millis(LOCK_DEADLINE_MS - 200),
+        elapsed >= LOCK_DEADLINE - Duration::from_millis(200),
         "a busy lock must be waited out for close to the full deadline, took {elapsed:?}"
     );
     assert!(
-        elapsed < Duration::from_millis(LOCK_DEADLINE_MS + 3000),
+        elapsed < LOCK_DEADLINE + Duration::from_millis(3000),
         "the wait must still be bounded, took {elapsed:?}"
     );
 }
@@ -138,7 +143,7 @@ fn an_externally_held_lock_blocks_load_until_the_deadline_elapses() {
     // looks for through `lock_existing` is actually there to contend over.
     {
         let mut seeding = futures_executor::block_on(Store::open(&home)).expect("the ledger can open");
-        futures_executor::block_on(seeding.append_event(&marker('B', 1), &clock(), &timer(), &CancelToken::new()))
+        futures_executor::block_on(seeding.append_event(&generation('B', 1), &clock(), &timer(), &CancelToken::new()))
             .expect("seeding the ledger with no contention succeeds");
     }
 
@@ -155,14 +160,14 @@ fn an_externally_held_lock_blocks_load_until_the_deadline_elapses() {
         "an externally held lock must be reported as busy, got {outcome:?}"
     );
     assert!(
-        elapsed >= Duration::from_millis(LOCK_DEADLINE_MS - 200),
+        elapsed >= LOCK_DEADLINE - Duration::from_millis(200),
         "a busy lock must be waited out for close to the full deadline, took {elapsed:?}"
     );
 }
 
 /// Proves the exact mechanism `entry::mod::shutdown` relies on: cancelling the
 /// token mid-wait bails out promptly rather than waiting out the full
-/// `LOCK_DEADLINE_MS`, because `PrivateStore::wait_for` checks
+/// `LOCK_DEADLINE`, because `PrivateStore::wait_for` checks
 /// `cancel.is_cancelled()` on every poll rather than only once at the start.
 #[test]
 fn cancelling_mid_wait_bails_out_well_under_the_lock_deadline() {
@@ -171,7 +176,7 @@ fn cancelling_mid_wait_bails_out_well_under_the_lock_deadline() {
     let _held = futures_executor::block_on(hold_lock_externally(&home));
 
     let mut store = futures_executor::block_on(Store::open(&home)).expect("the ledger can open");
-    let event = marker('C', 1);
+    let event = generation('C', 1);
     let cancel = CancelToken::new();
 
     let waking = cancel.clone();
@@ -190,8 +195,8 @@ fn cancelling_mid_wait_bails_out_well_under_the_lock_deadline() {
         "a cancelled wait must surface as cancelled, got {outcome:?}"
     );
     assert!(
-        elapsed < Duration::from_millis(LOCK_DEADLINE_MS / 2),
-        "cancellation must bail out well under the {LOCK_DEADLINE_MS}ms deadline, took {elapsed:?}"
+        elapsed < LOCK_DEADLINE / 2,
+        "cancellation must bail out well under the {LOCK_DEADLINE:?} deadline, took {elapsed:?}"
     );
     assert!(
         elapsed >= Duration::from_millis(100),
@@ -209,7 +214,7 @@ fn cancelling_mid_wait_also_bounds_load() {
 
     {
         let mut seeding = futures_executor::block_on(Store::open(&home)).expect("the ledger can open");
-        futures_executor::block_on(seeding.append_event(&marker('D', 1), &clock(), &timer(), &CancelToken::new()))
+        futures_executor::block_on(seeding.append_event(&generation('D', 1), &clock(), &timer(), &CancelToken::new()))
             .expect("seeding the ledger with no contention succeeds");
     }
 
@@ -233,21 +238,21 @@ fn cancelling_mid_wait_also_bounds_load() {
         "a cancelled wait must surface as cancelled, got {outcome:?}"
     );
     assert!(
-        elapsed < Duration::from_millis(LOCK_DEADLINE_MS / 2),
-        "cancellation must bail out well under the {LOCK_DEADLINE_MS}ms deadline, took {elapsed:?}"
+        elapsed < LOCK_DEADLINE / 2,
+        "cancellation must bail out well under the {LOCK_DEADLINE:?} deadline, took {elapsed:?}"
     );
 }
 
 /// After the external holder releases the lock, a retry with the same event
 /// succeeds and the fact that was staged for retry is not lost.
 #[test]
-fn a_retry_after_the_external_lock_releases_succeeds_and_keeps_the_pending_fact() {
+fn a_retry_after_the_external_lock_releases_succeeds_and_keeps_the_fact() {
     let scratch = ScratchDir::new("retry");
     let home = home(&scratch.root());
     let held = futures_executor::block_on(hold_lock_externally(&home));
 
     let mut store = futures_executor::block_on(Store::open(&home)).expect("the ledger can open");
-    let event = marker('E', 42);
+    let event = generation('E', 42);
 
     let cancel = CancelToken::new();
     let waking = cancel.clone();
@@ -276,16 +281,10 @@ fn a_retry_after_the_external_lock_releases_succeeds_and_keeps_the_pending_fact(
     let mut reopened = futures_executor::block_on(Store::open(&home)).expect("the ledger can be reopened");
     let loaded = futures_executor::block_on(reopened.load(&clock(), &timer(), &CancelToken::new()))
         .expect("the ledger reads back without contention");
+    let ProfileEvent::Generation(fact) = event;
     assert_eq!(
-        loaded.pending.len(),
-        1,
-        "the pending fact that survived the retry must be the only record"
-    );
-    assert_eq!(
-        loaded.pending[0].id,
-        match &event {
-            ProfileEvent::Pending(marker) => marker.id.clone(),
-            _ => unreachable!("the event built above is always a pending marker"),
-        }
+        loaded.facts,
+        vec![fact],
+        "the fact that survived the retry must be the only record"
     );
 }

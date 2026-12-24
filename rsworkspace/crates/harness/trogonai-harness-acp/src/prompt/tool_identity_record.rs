@@ -88,7 +88,7 @@ impl UnsavedRecord {
     /// Writes the record through `capability`. A failed write keeps the
     /// identity in memory only, which costs replay detail and nothing else.
     pub async fn persist(self, capability: &mut SessionChildCapability) {
-        let file_name = ManagedName::new(FILE_NAME).expect("a valid managed name");
+        let file_name = const { ManagedName::from_static(FILE_NAME) };
         let _ = capability
             .atomic_replace(ManagedChildKind::ClientContext, &file_name, self.0.as_bytes())
             .await;
@@ -188,7 +188,7 @@ impl Record {
     /// Returns [`RecordLoadError`] when the session's managed children cannot
     /// be reached, or what was stored is not a valid record.
     pub async fn load(capability: &mut SessionChildCapability) -> Result<Self, RecordLoadError> {
-        let file_name = ManagedName::new(FILE_NAME).expect("a valid managed name");
+        let file_name = const { ManagedName::from_static(FILE_NAME) };
         let file = match capability
             .open_file_read_only(ManagedChildKind::ClientContext, &file_name)
             .await

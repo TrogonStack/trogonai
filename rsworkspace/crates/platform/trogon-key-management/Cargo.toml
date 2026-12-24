@@ -3,7 +3,7 @@ name = "trogon-key-management"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Provider-neutral envelope-wrapping contract and conformance harness"
+description = "Provider-neutral envelope-wrapping and JWS-signing contracts and conformance harness"
 publish = false
 
 [lints]

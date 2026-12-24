@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -17,7 +17,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -59,7 +59,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     .await?;
     let schedule = &scheduled["schedule"];
     let id = schedule["id"].as_str().unwrap();
-    let native_id = id.replacen("sch_", "sch-", 1);
+    assert!(id.starts_with("sch_"));
     assert_eq!(schedule["author"]["handle"], "owner");
     assert_eq!(schedule["by"]["actor"], "owner");
     assert_eq!(schedule["state"], "pending");
@@ -82,6 +82,14 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     let canceled = post("/schedules", json!({"re":root,"text":"Canceled wake","in":"0s"})).await?;
     let canceled_id = canceled["schedule"]["id"].as_str().unwrap();
     let cancel_path = format!("/schedules/{canceled_id}/cancel");
+    let wrong_prefix = canceled_id.replacen("sch_", "sch-", 1);
+    let rejected = http
+        .post(format!("{mount}/schedules/{wrong_prefix}/cancel"))
+        .bearer_auth(&auth.owner)
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(rejected.status(), 404);
     let list_scoped = async |scope: &str| -> anyhow::Result<Value> {
         Ok(http
             .get(format!("{mount}/schedules"))
@@ -119,10 +127,10 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
 
     let native_schedules = Schedules::open(&gateway.store).await?;
     let due = native_schedules.due().await?;
-    assert_eq!(due, vec![(board.clone(), native_id.clone())]);
+    assert_eq!(due, vec![(board.clone(), id.to_owned())]);
     let owner = auth.caller(&gateway.store, &board, &auth.owner, None).await?;
     native_schedules
-        .step(&board, &native_id, async |stored| {
+        .step(&board, id, async |stored| {
             assert_eq!(*stored, owner.owner());
             Ok(Some(owner.clone()))
         })
@@ -164,11 +172,11 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
             .error_for_status()?
             .json()
             .await?;
-        let native_id = scoped["schedule"]["id"].as_str().unwrap().replacen("sch_", "sch-", 1);
+        let native_id = scoped["schedule"]["id"].as_str().unwrap();
         let mut downgraded = owner.clone();
         downgraded.access.role_cap.remove(&Permission::Post);
         let result = native_schedules
-            .step(&board, &native_id, async |_| Ok(Some(downgraded.clone())))
+            .step(&board, native_id, async |_| Ok(Some(downgraded.clone())))
             .await?;
         assert_eq!(result.status, board_domain::schedule::ScheduleStatus::AccessRevoked);
         assert!(result.last_message.is_none());
@@ -203,13 +211,12 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     )
     .await?;
     let scheduled_root = scheduled_root["schedule"]["id"].as_str().unwrap();
-    let native_root = scheduled_root.replacen("sch_", "sch-", 1);
     assert_eq!(
         native_schedules.due().await?,
-        vec![(board.clone(), native_root.clone())]
+        vec![(board.clone(), scheduled_root.to_owned())]
     );
     let delivered = native_schedules
-        .step(&board, &native_root, async |_| Ok(Some(owner.clone())))
+        .step(&board, scheduled_root, async |_| Ok(Some(owner.clone())))
         .await?;
     let delivered = delivered.last_message.unwrap();
     let landing = get(&format!("/messages/{delivered}"), &auth.owner).await?;
@@ -276,9 +283,8 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     .await?;
     assert_eq!(file_schedule["schedule"]["attachments"], json!([attachment]));
     let file_schedule = file_schedule["schedule"]["id"].as_str().unwrap();
-    let native_file_schedule = file_schedule.replacen("sch_", "sch-", 1);
     let delivered = native_schedules
-        .step(&board, &native_file_schedule, async |_| Ok(Some(owner.clone())))
+        .step(&board, file_schedule, async |_| Ok(Some(owner.clone())))
         .await?;
     let file_message = delivered.last_message.unwrap();
     let thread = get(&format!("/messages/{root}"), &auth.owner).await?;
@@ -351,9 +357,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
         .await?;
     let observer = auth.caller(&gateway.store, &board, &auth.observer, None).await?;
     let denied = native_schedules
-        .step(&board, &borrowed.replacen("sch_", "sch-", 1), async |_| {
-            Ok(Some(observer.clone()))
-        })
+        .step(&board, borrowed, async |_| Ok(Some(observer.clone())))
         .await?;
     assert_eq!(denied.status, board_domain::schedule::ScheduleStatus::AccessRevoked);
     assert!(denied.last_message.is_none());
@@ -375,7 +379,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
         let status = created.status();
         let created: Value = created.json().await?;
         assert_eq!(status, 200, "{created}");
-        let scoped_id = created["schedule"]["id"].as_str().unwrap().replacen("sch_", "sch-", 1);
+        let scoped_id = created["schedule"]["id"].as_str().unwrap();
         assert_eq!(
             scoped_post("dev/scoped-schedules=read", target.clone())
                 .send()
@@ -396,7 +400,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
         let store = Box::pin(Store::open(broker.jetstream().await)).await?;
         let reopened = Schedules::open(&store).await?;
         let result = reopened
-            .step(&board, &scoped_id, async |stored| {
+            .step(&board, scoped_id, async |stored| {
                 assert_eq!(*stored, owner.owner());
                 Ok(Some(owner.clone()))
             })
@@ -416,10 +420,10 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
 
 #[tokio::test]
 async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result<()> {
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Box::pin(Store::open(broker.jetstream().await)).await?,
@@ -427,7 +431,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let router = gateway.router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let native = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
@@ -462,7 +466,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
             .await?;
     }
 
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let http = reqwest::Client::new();
     let root: Value = http
         .post(format!("{base}/messages:write"))
@@ -488,7 +492,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
     let file = upload["attachment"]["id"].as_str().unwrap();
 
     let ids: Vec<_> = (0..2)
-        .map(|_| format!("sch-{}", Ulid::new().to_string().to_ascii_lowercase()))
+        .map(|_| format!("sch_{}", Ulid::generate().to_string().to_ascii_lowercase()))
         .collect();
     let past = (chrono::Utc::now().timestamp_millis() - 2000).to_string();
     for (id, mut spec) in ids.iter().zip([
@@ -544,7 +548,7 @@ async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result
             let state = store
                 .read_thread(&board, &observer, destination.unwrap_or(&message))
                 .await?;
-            let content = state.messages[&message].content.as_ref().unwrap();
+            let content = state.message(&message).unwrap().content.as_option().unwrap();
             assert_eq!(content.attachments[0].id, file);
             assert!(content.markdown.is_empty());
             assert!(occurrences.insert(message));

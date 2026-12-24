@@ -66,10 +66,10 @@ impl Native {
     async fn start() -> anyhow::Result<Self> {
         let broker = common::Server::start().await;
         let auth = Arc::new(SourceAuthority(TestAuthority {
-            owner: Ulid::new().to_string(),
-            observer: Ulid::new().to_string(),
+            owner: Ulid::generate().to_string(),
+            observer: Ulid::generate().to_string(),
         }));
-        let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+        let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let gateway = Gateway {
             store: Store::open(broker.jetstream().await).await?,
             auth: auth.clone(),
@@ -83,7 +83,7 @@ impl Native {
             server: server.abort_handle(),
             auth,
             http: Client::new(),
-            board_url: format!("{endpoint}/v1/boards/{board}"),
+            board_url: format!("{endpoint}/v1alpha1/boards/{board}"),
         };
         native
             .mutate(

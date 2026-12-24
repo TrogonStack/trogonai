@@ -1557,8 +1557,6 @@ pub mod provider_federation_configuration {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_federation_configuration::Target;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_federation_configuration::Target as TargetView;
 }
 /// Public provider setup text. Presence does not enable a CEL evaluator or admit
 /// a caller. Evaluation requires a supported, qualified environment and version.
@@ -2678,8 +2676,6 @@ pub mod provider_public_jwks {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_public_jwks::Source;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_public_jwks::Source as SourceView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -2971,8 +2967,6 @@ pub mod provider_federation_principal {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::provider_federation_principal::Selector;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::provider_federation_principal::Selector as SelectorView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

@@ -127,25 +127,36 @@ def collect(root, paths):
         paths.update(Path(directory, name) for name in names if Path(directory, name).is_file())
 
 
-# Which crate builds each artifact: the workspace guests declare theirs under
+# Which crates build each artifact: the workspace guests declare theirs under
 # [package.metadata.wasm-guest.artifacts]; the standalone guest is not a
-# workspace member, so it is named here.
+# workspace member, so it is named here. A composition under
+# [package.metadata.wasm-guest.compositions] plugs the crate's component into
+# another artifact, its socket, so it is built from the crates of both.
 metadata(Path("Cargo.toml"))
-guests = {"trogonai-script-sandbox.wasm": "standalone/trogonai-harness-script-sandbox"}
+guests = {"trogonai-script-sandbox.wasm": ["standalone/trogonai-harness-script-sandbox"]}
+sockets = {}
 workspace = Path.cwd().resolve()
 for directory, package in list(packages.items()):
-    for artifact in ((package["metadata"] or {}).get("wasm-guest") or {}).get("artifacts", {}):
-        guests[artifact + ".wasm"] = Path(os.path.relpath(directory, workspace)).as_posix()
+    guest = (package["metadata"] or {}).get("wasm-guest") or {}
+    crate = Path(os.path.relpath(directory, workspace)).as_posix()
+    for artifact in guest.get("artifacts", {}):
+        guests[artifact + ".wasm"] = [crate]
+    for artifact, composed in guest.get("compositions", {}).items():
+        guests[artifact + ".wasm"] = [crate]
+        sockets[artifact + ".wasm"] = composed["socket"] + ".wasm"
+for artifact, socket in sockets.items():
+    guests[artifact] += guests[socket]
 
 # Every artifact records every component task: which one builds it, and which
 # others that one runs, is the tasks' business.
 tasks = sorted(Path("../.config/mise/tasks/harness").glob("component*"))
 for named in record["artifacts"]:
     if named not in guests:
-        sys.exit(f"component-provenance: no guest crate declares {named} in [package.metadata.wasm-guest.artifacts]")
+        sys.exit(f"component-provenance: no guest crate declares {named} in [package.metadata.wasm-guest]")
     # The verifiers rehash every file now under these roots, so a file added
     # to one counts as a changed input.
-    roots = package_closure(guests[named]) + [root for root in ("wasm-shared", ".cargo") if Path(root).is_dir()]
+    roots = sorted({root for guest in guests[named] for root in package_closure(guest)})
+    roots += [root for root in ("wasm-shared", ".cargo") if Path(root).is_dir()]
     paths = {path for path in [Path("Cargo.toml"), Path("Cargo.lock"), *tasks] if path.is_file()}
     for root in roots:
         collect(Path(root), paths)

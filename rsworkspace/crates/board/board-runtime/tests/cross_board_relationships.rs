@@ -6,12 +6,13 @@ use anyhow::Result;
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
     issue::{Issue, IssueStatus, NewIssue},
-    issue_relationships::RelationshipAction as Action,
+    issue_relationships::{RelationshipAction as Action, RelationshipEvent, RelationshipEventCase, v1},
 };
 use board_runtime::{Store, access::Caller, issue_relationships::BoardCallers};
+use trogon_decider::{EventEncode, EventType};
 
-const FIRST: &str = "brd-01jd0000000000000000000030";
-const SECOND: &str = "brd-01jd0000000000000000000031";
+const FIRST: &str = "brd_01jd0000000000000000000030";
+const SECOND: &str = "brd_01jd0000000000000000000031";
 
 struct Credentials {
     who: Caller,
@@ -126,20 +127,22 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     second_write.unwrap();
     let remote = format!("{SECOND}/{}", b.id);
     let a_remote = format!("{FIRST}/{}", a.id);
-    let legacy = board_domain::issue_relationships::RelationshipEvent::RelatedAdded {
-        issue: a.id.clone(),
-        other: c.id.clone(),
+    let local_link = RelationshipEvent {
+        event: Some(RelationshipEventCase::RelatedAdded(Box::new(v1::RelatedAdded {
+            issue: a.id.clone(),
+            other: c.id.clone(),
+        }))),
     };
     let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Trogon-Event-Type", legacy.kind());
+    headers.insert("Trogon-Event-Type", local_link.event_type().unwrap());
     headers.insert(
         "Nats-Msg-Id",
         trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
     );
     js.publish_with_headers(
-        format!("board.v1.events.{FIRST}.issue_relationships.relationships"),
+        format!("trogonai.board.v1.events.{FIRST}.issue_relationships.relationships"),
         headers,
-        serde_json::to_vec(&legacy).unwrap().into(),
+        local_link.encode().unwrap().into(),
     )
     .await
     .unwrap()
@@ -244,7 +247,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     let visible = first.scoped_relationships(FIRST, &all, &a.id).await.unwrap();
     assert_eq!(visible.children, [remote.clone(), c.id.clone()]);
     let filter = board_runtime::feed::EventFilter {
-        thread: Some(a.id.clone()),
+        thread: Some(a.thread_id.clone()),
         kinds: ["issue.child_placed".into()].into(),
         ..Default::default()
     };
@@ -316,7 +319,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     }
     let (canonical_board, canonical_id) = if l.is_ok() { (SECOND, &b.id) } else { (FIRST, &a.id) };
     let filter = board_runtime::feed::EventFilter {
-        thread: Some(canonical_id.clone()),
+        thread: board_domain::board::issue_thread_id(canonical_id),
         kinds: ["issue.duplicate_marked".into()].into(),
         ..Default::default()
     };

@@ -256,6 +256,11 @@ fn request_options_from_wit(value: wit::RequestOptions) -> Result<RequestOptions
             wit::AttemptOwner::Agent => AttemptOwner::Agent,
         },
         provider: ProviderOptions {
+            responses: Default::default(),
+            prompt_cache_key: None,
+            tool_errors: Default::default(),
+            imported_calls: Vec::new(),
+            statuses: Default::default(),
             reasoning: value
                 .provider
                 .reasoning
@@ -351,6 +356,7 @@ fn tool_spec_from_wit(value: wit::ToolSpec) -> Result<ToolSpec, ProviderConversi
             wit::PermissionTarget::CommandCwd => PermissionTarget::CommandCwd,
             wit::PermissionTarget::Url => PermissionTarget::Url,
         },
+        permission_category: None,
     })
 }
 
@@ -690,6 +696,7 @@ pub fn completion_from_wit(outcome: wit::TurnOutcome) -> Result<ProviderCompleti
             wit::ProviderFailureCause::NonRetryable => ProviderFailureCause::NonRetryable,
             wit::ProviderFailureCause::RateLimited => ProviderFailureCause::RateLimited,
             wit::ProviderFailureCause::MalformedAnswer => ProviderFailureCause::MalformedAnswer,
+            wit::ProviderFailureCause::QuotaExhausted => ProviderFailureCause::QuotaExhausted,
         }),
         provider_failure_detail: outcome.provider_failure_detail,
         provider_state_json: outcome.provider_state_json,
@@ -763,6 +770,7 @@ pub fn completion_to_wit(outcome: &ProviderCompletion) -> Result<wit::TurnOutcom
             ProviderFailureCause::NonRetryable => wit::ProviderFailureCause::NonRetryable,
             ProviderFailureCause::RateLimited => wit::ProviderFailureCause::RateLimited,
             ProviderFailureCause::MalformedAnswer => wit::ProviderFailureCause::MalformedAnswer,
+            ProviderFailureCause::QuotaExhausted => wit::ProviderFailureCause::QuotaExhausted,
         }),
         provider_failure_detail: outcome.provider_failure_detail.clone(),
         provider_state_json: outcome.provider_state_json.clone(),
@@ -853,10 +861,10 @@ pub fn error_to_wit(value: ProviderError) -> wit::ProviderError {
                 },
             },
         }),
-        // The component contract has no name for this. A malformed answer is the
-        // one failure it has that a guest neither retries nor counts as unbilled.
-        ProviderError::OutcomeUnknown(_) => wit::ProviderError::Malformed(value.to_string()),
-        ProviderError::Malformed(message) => wit::ProviderError::Malformed(message),
+        ProviderError::OutcomeUnknown(_) => wit::ProviderError::Malformed(ProviderError::WIT_OUTCOME_UNKNOWN.into()),
+        ProviderError::Malformed(message) => {
+            wit::ProviderError::Malformed(ProviderError::encode_wit_malformed(message))
+        }
         ProviderError::Cancelled => wit::ProviderError::Cancelled,
     }
 }
@@ -940,7 +948,7 @@ pub fn error_from_wit(value: wit::ProviderError) -> ProviderError {
                 },
             },
         },
-        wit::ProviderError::Malformed(message) => ProviderError::Malformed(message),
+        wit::ProviderError::Malformed(message) => ProviderError::from_wit_malformed(message),
         wit::ProviderError::Cancelled => ProviderError::Cancelled,
     }
 }

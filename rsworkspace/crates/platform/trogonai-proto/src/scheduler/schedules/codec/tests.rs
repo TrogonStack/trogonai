@@ -12,6 +12,7 @@ fn schedule_created() -> v1::ScheduleCreated {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: MessageField::some(buffa_types::google::protobuf::Duration {
@@ -19,6 +20,7 @@ fn schedule_created() -> v1::ScheduleCreated {
                         nanos: 0,
                         ..buffa_types::google::protobuf::Duration::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -81,6 +83,7 @@ fn event_encode_writes_all_lifecycle_event_payloads() {
         schedule_id: "backup".to_string(),
     };
     let occurrence_recorded = v1::ScheduleOccurrenceRecorded {
+        expired: None,
         schedule_id: "backup".to_string(),
         occurrence_sequence: Some(1),
         occurrence_at: MessageField::some(timestamp()),
@@ -167,6 +170,7 @@ fn event_decode_dispatches_all_lifecycle_event_types() {
         schedule_id: "backup".to_string(),
     };
     let occurrence_recorded = v1::ScheduleOccurrenceRecorded {
+        expired: None,
         schedule_id: "backup".to_string(),
         occurrence_sequence: Some(1),
         occurrence_at: MessageField::some(timestamp()),
@@ -325,6 +329,7 @@ fn event_type_returns_all_lifecycle_event_full_names() {
     let event = v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: "backup".to_string(),
                 occurrence_sequence: Some(1),
                 occurrence_at: MessageField::some(timestamp()),

@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/pushNotificationConfig/delete` — remove a push notification configuration.
+/// `DeleteTaskPushNotificationConfig` — remove a push notification configuration.
 #[derive(Debug)]
 pub struct PushDeleteSubject {
     prefix: A2aPrefix,

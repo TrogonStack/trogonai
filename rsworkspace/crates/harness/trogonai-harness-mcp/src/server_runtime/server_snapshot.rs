@@ -3,67 +3,17 @@
 
 use trogonai_harness_text::TerminalSafe;
 
-use crate::contract::{ConfigScope, ConfigSource, McpTransport, WorkspaceAdmission};
 use crate::health::{
     self, AuthenticationState, CapabilityCounts, ConnectionState, ServerSnapshot, SubscriptionObservation,
     SubscriptionState,
 };
 use crate::model_catalog::{self, ServerSummary};
+pub use crate::server_runtime::server_config_facts::ServerConfigFacts;
 use crate::server_runtime::server_health::{CatalogMetadata, health_failure_for_state};
 use crate::startup_admission;
 
 mod constants;
 use constants::{NAME_ECHO_LIMIT, VERSION_ECHO_LIMIT};
-
-/// What the profile says about one server, independent of whether it is
-/// connected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServerConfigFacts {
-    /// Which surface configured it.
-    pub source: ConfigSource,
-    /// How long that configuration is meant to last.
-    pub scope: ConfigScope,
-    /// Whether the runtime cannot proceed without it.
-    pub required: bool,
-    /// Whether it is configured on at all.
-    pub enabled: bool,
-    /// How the runtime talks to it.
-    pub transport: McpTransport,
-    /// Whether a workspace-scoped server has been trusted to connect.
-    pub workspace_admission: Option<WorkspaceAdmission>,
-    /// Whether the profile carries credentials for it, in any of the three
-    /// forms the configuration accepts.
-    pub authentication_configured: bool,
-}
-
-impl Default for ServerConfigFacts {
-    fn default() -> Self {
-        Self {
-            source: ConfigSource::default(),
-            scope: ConfigScope::default(),
-            required: false,
-            enabled: true,
-            transport: McpTransport::default(),
-            workspace_admission: None,
-            authentication_configured: false,
-        }
-    }
-}
-
-impl ServerConfigFacts {
-    /// How far authentication has got, going by the configuration alone.
-    ///
-    /// This is the answer before the server has been talked to. It says
-    /// credentials exist, not that they work.
-    #[must_use]
-    pub const fn configured_authentication_state(self) -> AuthenticationState {
-        if self.authentication_configured {
-            AuthenticationState::Configured
-        } else {
-            AuthenticationState::None
-        }
-    }
-}
 
 /// What a server has said about itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -243,12 +193,7 @@ impl ServerHealthFacts<'_> {
                 .aggregate_retry_attempt(self.catalogs.restart_attempts),
             retry_in_ms: health::retry_delay(self.catalogs.metadata.aggregate_next_retry(), captured_at_ms),
             last_successful_discovery_ms: self.catalogs.last_successful_discovery_ms,
-            failure: health_failure_for_state(
-                self.config.required,
-                connection,
-                authentication,
-                self.identity.configured_name,
-            ),
+            failure: health_failure_for_state(self.config, connection, authentication, self.identity.configured_name),
         }
     }
 }
@@ -296,7 +241,7 @@ pub fn snapshot_before_discovery_publication(
         retry_attempt: 0,
         retry_in_ms: None,
         last_successful_discovery_ms: None,
-        failure: health_failure_for_state(config.required, connection, authentication, configured_name),
+        failure: health_failure_for_state(config, connection, authentication, configured_name),
     }
 }
 

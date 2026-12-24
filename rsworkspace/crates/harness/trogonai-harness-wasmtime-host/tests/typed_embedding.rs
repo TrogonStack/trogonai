@@ -1,5 +1,7 @@
 //! Guest-driven typed session, replay and retry proofs with an offline provider.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 mod support;
@@ -100,7 +102,7 @@ impl Drop for Collect {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn typed_turn_retries_and_dropped_stream_reconnect_keep_exact_order() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -138,7 +140,7 @@ async fn typed_turn_retries_and_dropped_stream_reconnect_keep_exact_order() -> a
         .await??;
     assert_eq!(receipt.disposition, Disposition::Pending);
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             loop {
                 let result = agent
@@ -207,7 +209,7 @@ async fn typed_turn_retries_and_dropped_stream_reconnect_keep_exact_order() -> a
                 done: Some(send),
             },
         )?;
-        tokio::time::timeout(Duration::from_secs(15), store.run_concurrent(async |_| receive.await)).await???;
+        tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| receive.await)).await???;
         all.extend(std::mem::take(&mut *events.lock().unwrap()));
     }
     assert!(all.len() > 2, "must exercise partial stream consumption");
@@ -242,7 +244,7 @@ async fn typed_turn_retries_and_dropped_stream_reconnect_keep_exact_order() -> a
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn configuration_that_carries_a_credential_is_refused() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let mut store = store(&engine, HostState::in_memory());
@@ -270,7 +272,7 @@ async fn configuration_that_carries_a_credential_is_refused() -> anyhow::Result<
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn typed_unsupported_backend_refuses_child_creation_without_child_provider_execution() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -309,7 +311,7 @@ async fn typed_unsupported_backend_refuses_child_creation_without_child_provider
         .await??;
     assert_eq!(receipt.disposition, Disposition::Pending);
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             loop {
                 let result = agent
@@ -378,7 +380,7 @@ async fn typed_unsupported_backend_refuses_child_creation_without_child_provider
                 done: Some(send),
             },
         )?;
-        tokio::time::timeout(Duration::from_secs(15), store.run_concurrent(async |_| receive.await)).await???;
+        tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| receive.await)).await???;
         all.extend(std::mem::take(&mut *events.lock().unwrap()));
     }
     assert!(all.len() > 2, "must exercise partial stream consumption");
@@ -414,7 +416,7 @@ async fn typed_unsupported_backend_refuses_child_creation_without_child_provider
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn native_typed_child_completion_is_delivered_once_across_parent_retry_and_replay() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -464,7 +466,7 @@ async fn native_typed_child_completion_is_delivered_once_across_parent_retry_and
         .await??;
     assert_eq!(receipt.disposition, Disposition::Pending);
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             loop {
                 let result = agent
@@ -533,7 +535,7 @@ async fn native_typed_child_completion_is_delivered_once_across_parent_retry_and
                 done: Some(send),
             },
         )?;
-        tokio::time::timeout(Duration::from_secs(15), store.run_concurrent(async |_| receive.await)).await???;
+        tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| receive.await)).await???;
         all.extend(std::mem::take(&mut *events.lock().unwrap()));
     }
     assert!(all.len() > 2, "must exercise partial stream consumption");
@@ -734,7 +736,7 @@ async fn native_typed_sensitive_child_cancel() -> anyhow::Result<()> {
 async fn native_typed_sensitive_child(
     choice: Option<embed::exports::trogonstack::trogonai::agent::PermissionChoice>,
 ) -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -800,7 +802,7 @@ async fn native_typed_sensitive_child(
     .application_client();
     let mut approvals = 0;
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         store.run_concurrent(async |a| {
             while let Some(event) = receive.recv().await {
                 if let Observation::PermissionRequested(permission) = event.event {
@@ -887,7 +889,7 @@ async fn native_typed_sensitive_child(
         return Ok(());
     }
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         store.run_concurrent(async |accessor| {
             loop {
                 let result = agent
@@ -956,7 +958,7 @@ async fn native_typed_sensitive_child(
                 done: Some(send),
             },
         )?;
-        tokio::time::timeout(Duration::from_secs(15), store.run_concurrent(async |_| receive.await)).await???;
+        tokio::time::timeout(support::HANG_GUARD, store.run_concurrent(async |_| receive.await)).await???;
         all.extend(std::mem::take(&mut *events.lock().unwrap()));
     }
     assert!(all.len() > 2, "must exercise partial stream consumption");
@@ -1101,7 +1103,7 @@ impl HostProviderBackend for OrdinaryLifecycleProvider {
         admission
             .admit()
             .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
-        let child_turn = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::User { content, .. } if content == "ordinary child work"));
+        let child_turn = request.messages.iter().any(|message| matches!(message, trogonai_harness_types::chat::Message::User { content, .. } if support::runtime_note::without_note(content) == "ordinary child work"));
         let completion = if child_turn {
             self.child_calls.fetch_add(1, Ordering::SeqCst);
             ProviderCompletion {
@@ -1137,7 +1139,8 @@ impl HostProviderBackend for OrdinaryLifecycleProvider {
                     serde_json::json!({"command":{"message":{"send":{"id":child,"content":"ordinary child work"}}}}),
                 ))
             } else if let Some(created) = result("ordinary-create") {
-                let created: serde_json::Value = serde_json::from_str(created).expect("ordinary create outcome");
+                let created: serde_json::Value = serde_json::from_str(support::runtime_note::without_note(created))
+                    .unwrap_or_else(|error| panic!("ordinary create outcome: {error}; {created:?}"));
                 let child = created["child_id"]
                     .as_str()
                     .expect("admitted ordinary child")
@@ -1183,7 +1186,7 @@ impl HostProviderBackend for OrdinaryLifecycleProvider {
 #[tokio::test]
 async fn native_typed_ordinary_create_configure_queue_and_resume_use_host_application_authority() -> anyhow::Result<()>
 {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let disk = NativeWorkspace::create()?;
@@ -1242,7 +1245,7 @@ async fn native_typed_ordinary_create_configure_queue_and_resume_use_host_applic
         .await??;
     assert_eq!(pending.disposition, Disposition::Pending);
     tokio::time::timeout(
-        Duration::from_secs(15),
+        support::HANG_GUARD,
         store.run_concurrent(async |a| {
             loop {
                 let status = agent
@@ -1350,7 +1353,7 @@ async fn retained_embed_mutation(action: &str) -> anyhow::Result<()> {
     let root = workspace.to_string_lossy().into_owned();
     let provider = retained_mutation::MutationProvider::shared(action == "allow_always");
     let engine = engine()?;
-    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm").unwrap())?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let capabilities = NativeCapabilityOptions::default()
         .with_tool_roles(support::file_tool_roles(std::path::Path::new(&root)).await?)
         .with_workspace_info(
@@ -1422,7 +1425,7 @@ async fn retained_embed_mutation(action: &str) -> anyhow::Result<()> {
     let mut approvals = 0;
     let mut finished = None;
     tokio::time::timeout(
-        Duration::from_secs(20),
+        support::HANG_GUARD,
         store.run_concurrent(async |a| {
             while let Some(event) = receive.recv().await {
                 if let Observation::PermissionRequested(question) = event.event {

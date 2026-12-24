@@ -864,6 +864,11 @@ pub fn compose_compact_command_menu_hint_row(
         ],
         CompactCommandMenuProjection::Mcp(_) => ["↑↓ navigate     esc close", "↑↓ move  esc", "esc"],
         CompactCommandMenuProjection::Panel(_) => ["↑↓ scroll     esc close", "↑↓ scroll  esc", "esc"],
+        CompactCommandMenuProjection::Session(_) => [
+            "↑↓ navigate     enter resume     esc close",
+            "↑↓ move  enter resume  esc",
+            "enter esc",
+        ],
         CompactCommandMenuProjection::Model(_) => {
             unreachable!("the models hint row is composed by compose_models_menu_hint_row")
         }
@@ -1186,8 +1191,7 @@ fn append_layout_unit_content(
                 return;
             }
             let attachment = &source.images[attachment_index];
-            write_image_badge_clipped(row, attachment.id, &attachment.path, emit_cells)
-                .expect("writing to a string cannot fail");
+            let _ = write_image_badge_clipped(row, attachment.id, &attachment.path, emit_cells);
             row.push_str(tint);
             *remaining_cells -= emit_cells;
             *omitted_positive_unit = unit.cell_width > emit_cells;

@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use trogonai_harness_skills::SkillDiagnosticCause;
+
 /// A JavaScript package manager, told apart by the lockfile it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackageManager {
@@ -102,6 +104,85 @@ pub struct WorkspaceFacts {
     /// Directory names the workspace ignores (`target`, `node_modules`, ...),
     /// under which a missing path is a build output, not a stale reference.
     pub ignored_names: BTreeSet<String>,
+    /// Skill files the skill loader would skip, and why, keyed by the
+    /// workspace-relative `SKILL.md` path.
+    pub skipped_skills: BTreeMap<PathBuf, SkillDiagnosticCause>,
+    /// Skills that share a name with another skill the loader reads, keyed by
+    /// the workspace-relative `SKILL.md` path.
+    pub duplicate_skills: BTreeMap<PathBuf, DuplicateSkill>,
+    /// Where listing the skill roots stopped at the walk budget, when it did.
+    pub skill_catalog_cut: Option<SkillCatalogCut>,
+    /// Where a walk stopped short of a limit (the entry budget, the depth
+    /// limit, or both), and what it was looking for.
+    pub walk_cuts: Vec<WalkCut>,
+    /// Guidance files found by walking that resolve outside the workspace
+    /// through a link, so they were not read.
+    pub outside_workspace: BTreeSet<PathBuf>,
+    /// `AGENTS.md` links whose target leaves the directory holding them, which
+    /// the agent's instruction loader refuses, so lint did not read them.
+    pub unloaded_instructions: BTreeSet<PathBuf>,
+}
+
+/// A walk stopped at a limit, so files past where it stopped were not seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkCut {
+    /// The workspace-relative directory where the walk stopped; `.` for the
+    /// workspace root. For the depth limit, the first directory not entered.
+    pub at: PathBuf,
+    /// Which limit stopped it.
+    pub limit: WalkLimit,
+    /// What the walk was looking for.
+    pub walk: Walk,
+}
+
+/// What one walk of the workspace looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Walk {
+    /// Guidance files to lint.
+    Guidance,
+    /// `package.json` files, for the scripts package tasks name.
+    PackageManifests,
+    /// mise task files.
+    MiseTasks,
+}
+
+/// A limit on how far one lint run walks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkLimit {
+    /// The budget of directory entries looked at, in total.
+    Entries(usize),
+    /// Directory levels below the root.
+    Depth(usize),
+}
+
+/// The skill roots held more entries than one run lists, so some checks
+/// covered only part of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCatalogCut {
+    /// The workspace-relative skill root being listed when the budget ran out.
+    pub root: PathBuf,
+    /// The budget, in directory entries.
+    pub limit: usize,
+    /// Whether skills listed past the cut went unchecked, as in a default run.
+    /// When `false` only duplicate names went unchecked.
+    pub skills_unchecked: bool,
+}
+
+/// A skill whose name another skill under the workspace's skill roots also
+/// resolves to.
+///
+/// The loader keeps every one of them in its catalog and lists them all, but
+/// a request by name matches none of them: it is refused as ambiguous and the
+/// caller must name a location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateSkill {
+    /// The shared name.
+    pub name: String,
+    /// The other `SKILL.md` files with that name, in the order the loader
+    /// lists them, at most `MAX_LISTED_DUPLICATES` of them.
+    pub others: Vec<PathBuf>,
+    /// How many more there are beyond `others`.
+    pub omitted: usize,
 }
 
 impl WorkspaceFacts {

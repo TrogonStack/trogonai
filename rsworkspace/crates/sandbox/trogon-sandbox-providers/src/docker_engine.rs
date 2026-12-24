@@ -14,6 +14,20 @@ pub trait DockerEngine: Send + Sync {
     async fn ensure_image(&self, _image: &str) -> Result<(), DockerError> {
         Ok(())
     }
+    /// The daemon's immutable identity (`sha256:...`) for `image` under that exact
+    /// reference, or `None` when the daemon does not have it. Unlike
+    /// [`DockerEngine::ensure_image`], this never pulls: a local-only reference (an
+    /// imported snapshot rootfs, for example) is served by no registry, so a missing
+    /// answer must not fall back to one. An engine that cannot answer returns an error
+    /// rather than guessing, so callers never mistake an engine failure for a missing
+    /// image.
+    async fn image_identity(&self, image: &str) -> Result<Option<String>, DockerError>;
+    /// Whether the daemon can apply a CPU limit to the containers it creates. A daemon without the CPU CFS scheduler
+    /// or the cgroup `cpu` controller (common on rootless Docker) refuses one, so its containers run without a limit
+    /// and a caller must refuse work that asks for one. The default is `true`.
+    async fn enforces_cpu_limit(&self) -> Result<bool, DockerError> {
+        Ok(true)
+    }
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError>;
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError>;
     /// Kills one container by id. A container that is gone or no longer running is not an error.

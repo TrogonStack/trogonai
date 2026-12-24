@@ -208,6 +208,7 @@ fn evidence_rig(calls: &Arc<Mutex<Vec<trogonai_harness_types::ToolCallId>>>) -> 
             input_schema: serde_json::json!({"type":"object","properties":{"path":{"type":"string"},"provider_native":{"type":"boolean"}},"required":["path"]}),
             risk: trogonai_harness_contracts::ToolRisk::Reversible,
             permission_target: trogonai_harness_contracts::PermissionTarget::PathExisting,
+            permission_category: None,
         },
         calls: calls.clone(),
     })).unwrap();
@@ -268,6 +269,7 @@ fn with_evidence_tools<T>(
         mutations: None,
         journal: None,
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: None,
     });
     crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |baseline| {

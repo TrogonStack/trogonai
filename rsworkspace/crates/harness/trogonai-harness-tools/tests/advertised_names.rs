@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! The file tool names the components register are the names the permission
 //! layer keys on.
 //!

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{Principal, vercel_projects_group};
 use board_runtime::Store;
 use board_server::{
@@ -141,7 +141,7 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
         .group_membership(&group, &project_workload, "OPERATION_TOUCH")
         .await?;
 
-    let store = Store::open(broker.jetstream().await).await?;
+    let store = Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT);
     let auth = Arc::new(TenantAuthority::with_verifier(
         verifier,
         ACCOUNT,
@@ -155,7 +155,7 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let delivery = Arc::new(TestDelivery {
         store,
         board: board.clone(),
@@ -252,7 +252,7 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
     assert_eq!(delivery.calls.lock().await.iter().collect::<Vec<_>>(), [&expected]);
 
     let reopened = Gateway {
-        store: Store::open(broker.jetstream().await).await?,
+        store: Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT),
         auth: gateway.auth.clone(),
     };
     let (_, worker) =

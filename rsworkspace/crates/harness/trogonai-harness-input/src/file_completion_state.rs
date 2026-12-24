@@ -282,10 +282,10 @@ impl FileCompletionState {
             && self.directory_request.is_none()
             && self.scope_epoch == scope_epoch
             && self.indexed == indexed
-            && self.lookup_len.is_some()
-            && lookup.is_some()
-            && self.lookup_query[..self.lookup_len.expect("checked above")]
-                == *lookup.expect("checked above").as_bytes();
+            && match (self.lookup_len, lookup) {
+                (Some(len), Some(lookup)) => self.lookup_query[..len] == *lookup.as_bytes(),
+                _ => false,
+            };
 
         self.directory_request = None;
         self.refresh_requested =

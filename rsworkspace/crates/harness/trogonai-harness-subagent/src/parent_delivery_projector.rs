@@ -27,13 +27,14 @@ use trogonai_harness_host::trace_log;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::summary_index::RELATIONSHIP_MIGRATION_CANDIDATE_LIMIT;
 use trogonai_harness_session::writable::SessionHost;
-use trogonai_harness_types::{SessionId, SubagentId};
+use trogonai_harness_types::SessionId;
 
 use crate::communication::{
     ConsumerId, MAX_DELIVERY_PAGE, PageLimit as DeliveryPageLimit, ParentAcknowledgement, ParentDeliveryPart,
     ParentDeliveryState, render_trusted_context,
 };
 use crate::communication_manager::{self, DeliveryRoute};
+use crate::manager::as_session;
 use crate::paging::PageLimit;
 use crate::relationship_index::{IndexError, MAX_CANDIDATE_READS, MigrationStats, ScanLimit};
 
@@ -43,6 +44,10 @@ use constants::{PARENT_MODEL, PARENT_RELATIONSHIP_SCAN_LIMIT, PARENT_TURN_LIMIT,
 
 /// What the parent turn is called as a reader of its children's records.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "the reader name is a short constant with no NUL, inside the bound"
+)]
 pub fn consumer_id() -> ConsumerId {
     ConsumerId::new(PARENT_MODEL).expect("a reader name trogonai chose itself")
 }
@@ -117,9 +122,18 @@ struct PrepareLimits {
 impl Default for PrepareLimits {
     fn default() -> Self {
         Self {
-            turn: PageLimit::new(PARENT_TURN_LIMIT).expect("the delivery page bound is a page"),
-            relationship_scan: ScanLimit::new(PARENT_RELATIONSHIP_SCAN_LIMIT)
-                .expect("what the migration pass leaves is a scan somebody may ask for"),
+            turn: const {
+                match PageLimit::new(PARENT_TURN_LIMIT) {
+                    Ok(limit) => limit,
+                    Err(_) => panic!("the delivery page bound is a page"),
+                }
+            },
+            relationship_scan: const {
+                match ScanLimit::new(PARENT_RELATIONSHIP_SCAN_LIMIT) {
+                    Ok(limit) => limit,
+                    Err(_) => panic!("what the migration pass leaves is a scan somebody may ask for"),
+                }
+            },
         }
     }
 }
@@ -233,6 +247,10 @@ impl<'sessions> Projector<'sessions> {
             counters.discovery_control_reads += 1;
             let later_candidates = child_page.candidates.len() - position - 1;
             let reserved = later_candidates.min(remaining - 1);
+            #[expect(
+                clippy::expect_used,
+                reason = "remaining is at least one and at most the turn's page, and reserved leaves at least one of it"
+            )]
             let child_limit =
                 DeliveryPageLimit::new(remaining - reserved).expect("a share of a page is a page somebody may ask for");
             let owner = as_session(&candidate.child_id);
@@ -389,14 +407,6 @@ const fn circular_slot_distance(slot: u64, start: u64, high_watermark: u64) -> u
     } else {
         high_watermark - start + slot
     }
-}
-
-/// The same identifier, read as a session rather than as a child.
-///
-/// A child identifier and a session identifier are held to the same shape, so
-/// this cannot fail.
-fn as_session(child_id: &SubagentId) -> SessionId {
-    SessionId::new(child_id.as_str()).expect("a child of a session names a directory, and so does a session")
 }
 
 /// Writes down that this parent's children could not be walked.

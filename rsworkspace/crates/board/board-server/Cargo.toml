@@ -15,7 +15,7 @@ board-runtime = { workspace = true }
 a2a-auth-callout = { workspace = true }
 async-nats = { workspace = true, features = ["service"] }
 grpc-nats-micro = { workspace = true }
-trogonai-proto = { workspace = true }
+trogonai-proto = { workspace = true, features = ["board"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 async-stream = { workspace = true }
@@ -34,7 +34,6 @@ percent-encoding = { workspace = true }
 chrono = { workspace = true }
 axum = { workspace = true, features = ["http2"] }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -42,19 +41,29 @@ ulid = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "net", "signal", "time"] }
 tokio-util = { workspace = true, features = ["io"] }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 
 opentelemetry = { workspace = true, features = ["metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics"] }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "http-proto", "reqwest-blocking-client"] }
+otlp-reqwest = { workspace = true }
+trogon-nats.workspace = true
 trogon-semconv.workspace = true
-trogon-std.workspace = true
+trogon-std = { workspace = true, features = ["rpc-health", "signal"] }
+trogon-dashboard-auth.workspace = true
 sfv = { workspace = true }
 
 [dev-dependencies]
+a2a-auth-callout = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["signal", "test-support", "tls"] }
+axum-server = { workspace = true }
+rcgen = { workspace = true }
 board-runtime = { workspace = true, features = ["test-support"] }
 reqwest = { workspace = true }
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prost = { workspace = true }
 jsonwebtoken = { workspace = true }
 rsa = { workspace = true }
 
@@ -65,3 +74,7 @@ prost = { workspace = true }
 prost-types = { workspace = true }
 serde_yaml_ng = { workspace = true }
 serde_json = { workspace = true }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

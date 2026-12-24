@@ -1,3 +1,6 @@
+use trogon_sandbox_providers::BoundedDocker;
+
+use super::snapshot_restore::LiveCheckpointRestore;
 use super::*;
 
 impl DockerWorkerProvider {
@@ -23,7 +26,7 @@ impl DockerWorkerProvider {
             // so a stuck pause cannot keep the lease registered.
             let mut recyclable = active.warm_pool_eligible;
             if self.container_is_paused(&active.container_id).await.unwrap_or(false)
-                && let Err(error) = self.docker.unpause_container(&active.container_id).await
+                && let Err(error) = self.docker.bounded_unpause_container(&active.container_id).await
             {
                 warn!(lease_id = %lease_id, %error, "could not unpause container before teardown");
                 recyclable = false;
@@ -79,7 +82,9 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<ProviderLease> {
-        trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &crate::profile::PROFILE)?;
+        trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &self.profile)?;
+        trogon_sandbox_protocol::reject_unsupported_resources(&req.spec, &self.profile)?;
+        trogon_sandbox_protocol::reject_unsupported_guest(&req.spec, self.profile.placement.guest)?;
         #[cfg(unix)]
         if let Some(slots) = &self.workspace_slots {
             slots.check_external_mount(req.spec.workspace())?;
@@ -91,6 +96,7 @@ impl DockerWorkerProvider {
         if browser.is_none() {
             login_for_pull_secret(
                 &self.nats_url,
+                self.nats_creds_file.as_deref(),
                 &req.tenant,
                 req.spec.image(),
                 req.ttl_seconds,
@@ -99,13 +105,17 @@ impl DockerWorkerProvider {
             .await?;
         }
 
-        if let SandboxImage::Snapshot { reference, parent } = req.spec.image()
-            && let Some(lease) = self
+        let snapshot_manifest = if let SandboxImage::Snapshot { reference, parent } = req.spec.image() {
+            match self
                 .try_restore_live_checkpoint(reference, parent.as_ref(), req, lease_id, assignment)
                 .await?
-        {
-            return Ok(lease);
-        }
+            {
+                LiveCheckpointRestore::Restored(lease) => return Ok(lease),
+                LiveCheckpointRestore::NotCheckpoint(manifest) => Some(manifest),
+            }
+        } else {
+            None
+        };
 
         // Warm containers are shaped at refill time, so a lease that asks for
         // its own size cannot be handed one.
@@ -195,7 +205,7 @@ impl DockerWorkerProvider {
 
         self.cold_start_count.fetch_add(1, Ordering::Relaxed);
 
-        let (prepared, _scratch) = self.prepare_lease_request(req, lease_id).await?;
+        let (prepared, _scratch) = self.prepare_lease_request(req, lease_id, snapshot_manifest).await?;
 
         let snapshot_meta = match req.spec.image() {
             SandboxImage::Snapshot { reference, .. } => Some((reference.digest.clone(), reference.clone())),
@@ -428,6 +438,7 @@ impl DockerWorkerProvider {
         &self,
         req: &LeaseRequest,
         lease_id: &LeaseId,
+        snapshot_manifest: Option<SnapshotLayerManifest>,
     ) -> anyhow::Result<(LeaseRequest, Option<PathBuf>)> {
         let mut req = req.clone();
         let mut scratch_dir: Option<PathBuf> = None;
@@ -480,7 +491,7 @@ impl DockerWorkerProvider {
 
         if let SandboxImage::Snapshot { reference, .. } = req.spec.image() {
             let image_ref = self
-                .restore_snapshot_image(reference)
+                .restore_snapshot_image(reference, snapshot_manifest)
                 .await
                 .context("restore snapshot image")?;
             let image = SandboxImage::Registry {

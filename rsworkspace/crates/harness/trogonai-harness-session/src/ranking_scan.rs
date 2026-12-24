@@ -4,7 +4,7 @@ use crate::constants::LEGACY_SNAPSHOT_TMP_PREFIX;
 use crate::constants::RANKING_SCAN_TRACE_SCOPE as TRACE_SCOPE;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::FileKind;
-use trogonai_harness_host::private_state::{LeafName, PrivateStore};
+use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_types::id::SessionId;
@@ -190,7 +190,7 @@ pub async fn ranking_publication_fingerprint(
     let sessions = store.root().sessions()?;
     let dir_stat = sessions
         .handle()
-        .stat_child(&session_leaf(session_id))
+        .stat_child(&crate::own_names::session_dir_leaf(session_id))
         .await
         .ok()
         .flatten()?;
@@ -224,7 +224,7 @@ pub async fn reuse_ranking_candidate(
     };
     let Some(before) = sessions
         .handle()
-        .stat_child(&session_leaf(session_id))
+        .stat_child(&crate::own_names::session_dir_leaf(session_id))
         .await
         .ok()
         .flatten()
@@ -274,10 +274,6 @@ pub async fn probe_first_generation(session_dir: &PrivateStore) -> Option<EventI
 #[must_use]
 pub fn metadata_is_internal_child(metadata: &crate::session_metadata::SessionMetadata) -> bool {
     metadata.subagent_child
-}
-
-fn session_leaf(session_id: &SessionId) -> LeafName {
-    LeafName::new(session_id.as_str()).expect("a session id is a leaf name")
 }
 
 #[cfg(test)]

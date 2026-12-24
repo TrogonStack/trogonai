@@ -55,8 +55,12 @@ async fn cancelling_shared_startup_retains_evidence_and_removes_the_owned_contai
         "cancelling_shared_startup_retains_evidence_and_removes_the_owned_container",
         "cancel",
     );
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{stderr}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     assert!(stderr.contains("startup_future_did_not_return_container"), "{stderr}");
     assert!(stderr.contains("Server is ready"), "{stderr}");
     assert!(stderr.contains("connection_not_attempted"));
@@ -159,6 +163,8 @@ async fn sdk_error_categories_retain_only_the_static_startup_contract() {
         diagnostics.record(FixtureObservation::StartupResult {
             startup_result: startup_error(&error),
             client_phase: "connection_not_attempted",
+            client_operation: None,
+            docker_status: None,
         });
         let report = diagnostics.report();
         assert!(report.contains(&format!("\"startup_result\":\"{expected}\"")));
@@ -178,7 +184,12 @@ fn child(test: &str, mode: &str) -> std::process::Output {
         .env(CHILD_MODE, mode)
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stdout).contains("running 1 test"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("running 1 test"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     output
 }
 

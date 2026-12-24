@@ -1,0 +1,465 @@
+edition = "2024";
+
+package trogonai.board.threads.v1;
+
+import "trogonai/board/board/v1/values.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/claim_check.proto";
+import "trogonai/files/types/v1alpha1/declared_file.proto";
+import "trogonai/files/types/v1alpha1/file_import_id.proto";
+import "trogonai/files/types/v1alpha1/provider_file_ref.proto";
+import "trogonai/files/types/v1alpha1/provider_location.proto";
+
+message Empty {}
+
+// Labels is kept as ordered entries so replay preserves BTree ordering.
+message Labels {
+  repeated Label entries = 1;
+}
+
+message Label {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  string value = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message StringSet {
+  repeated string values = 1;
+}
+
+message MentionedActors {
+  repeated MentionedActor entries = 1;
+}
+
+message MentionedActor {
+  string handle = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorActor actor = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Block {
+  string schema = 1 [features.field_presence = LEGACY_REQUIRED];
+  string data_json = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Attachment {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string content_type = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 size = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Where the bytes come from. An attachment recorded before sources existed
+  // has none and was uploaded to Board.
+  oneof source {
+    UploadedSource uploaded = 5;
+    ProviderSource provider = 6;
+  }
+  AttachmentAvailability availability = 7;
+  // The import attempt this attachment last settled from. Zero before the
+  // first outcome. Board ignores outcomes below this attempt.
+  uint32 settled_attempt = 8 [features.field_presence = IMPLICIT];
+  // While pending after a user retry, the attempt every outcome it accepts
+  // must exceed. Zero when no retry is pending.
+  uint32 retry_floor = 9 [features.field_presence = IMPLICIT];
+  // Who uploaded the bytes of a direct upload. Provider attachments have none.
+  trogonai.board.board.v1.Principal uploader = 10;
+  // Why a provider attachment is unavailable. Set with availability
+  // UNAVAILABLE and cleared when a retry returns it to pending.
+  trogonai.files.imports.v1alpha1.FetchFailureReason unavailable_reason = 11 [features.field_presence = IMPLICIT];
+  // Whether a user retry can plausibly succeed. Meaningful with
+  // unavailable_reason.
+  bool unavailable_retryable = 12 [features.field_presence = IMPLICIT];
+}
+
+// Whether Board holds the bytes of an attachment.
+enum AttachmentAvailability {
+  ATTACHMENT_AVAILABILITY_UNSPECIFIED = 0;
+  // Known by reference only; the bytes are still on the provider.
+  ATTACHMENT_AVAILABILITY_PENDING = 1;
+  ATTACHMENT_AVAILABILITY_AVAILABLE = 2;
+  // The provider no longer serves the bytes, or refused to.
+  ATTACHMENT_AVAILABILITY_UNAVAILABLE = 3;
+}
+
+// The bytes were uploaded to Board under the attachment id.
+message UploadedSource {}
+
+// The bytes stay on the provider that hosted the file. Board records the
+// reference only: it never downloads the bytes and holds no provider
+// credentials, so a later process resolves `ref` with the provider's access.
+message ProviderSource {
+  trogonai.files.types.v1alpha1.ProviderFileRef ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Where the source event said the provider serves the file. A hint only:
+  // a fetch resolves `ref` and never follows this URL blindly.
+  trogonai.files.types.v1alpha1.ProviderLocation location = 2;
+  // The connection whose access resolves `ref`, when the source event names one.
+  trogonai.connections.types.v1alpha1.ConnectionRef connection = 3;
+  trogonai.files.types.v1alpha1.DeclaredFile declared = 4 [features.field_presence = LEGACY_REQUIRED];
+  // The FileImport this reference resolves to, once Board has asked Files.
+  trogonai.files.types.v1alpha1.FileImportId file_import_id = 5;
+  // The stored bytes, once Files reports the import stored.
+  trogonai.files.types.v1alpha1.ClaimCheck claim_check = 6;
+}
+
+message Content {
+  string markdown = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated Block blocks = 2;
+  repeated Attachment attachments = 3;
+}
+
+message SlackImportOrigin {
+  string channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 2 [features.field_presence = LEGACY_REQUIRED];
+  string message = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message SlackImportMetadata {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  SlackImportOrigin origin = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum ConnectorActorKind {
+  CONNECTOR_ACTOR_KIND_UNSPECIFIED = 0;
+  CONNECTOR_ACTOR_KIND_PERSON = 1;
+  CONNECTOR_ACTOR_KIND_BOT = 2;
+}
+
+message ActorProfile {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  string avatar = 2;
+  string workflow_repository = 3;
+  string workflow_repository_id = 4;
+}
+
+message ConnectorActor {
+  string handle = 1 [features.field_presence = LEGACY_REQUIRED];
+  ActorProfile profile = 2 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorActorKind kind = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorKey {
+  string value = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorLinkFile {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  string url = 2;
+}
+
+message ConnectorLinkSnapshot {
+  string author = 1 [features.field_presence = LEGACY_REQUIRED];
+  string text = 2 [features.field_presence = LEGACY_REQUIRED];
+  string created_at = 3;
+  repeated ConnectorLinkFile files = 4;
+}
+
+message ConnectorLink {
+  string url = 1 [features.field_presence = LEGACY_REQUIRED];
+  string message = 2;
+  ConnectorLinkSnapshot snapshot = 3;
+  string unavailable = 4;
+}
+
+message ConnectorOrigin {
+  string channel = 1;
+  string thread = 2 [features.field_presence = LEGACY_REQUIRED];
+  string message = 3 [features.field_presence = LEGACY_REQUIRED];
+  string subthread = 4;
+  string context = 5;
+}
+
+message ConnectorImportMetadata {
+  ConnectorKey key = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorKey from = 2;
+  ConnectorOrigin origin = 3;
+  ConnectorActor author = 4 [features.field_presence = LEGACY_REQUIRED];
+  MentionedActors mentioned = 5 [features.field_presence = LEGACY_REQUIRED];
+  repeated ConnectorLink links = 6;
+}
+
+message ConnectorTarget {
+  string value = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorCopy {
+  ConnectorTarget thread = 1 [features.field_presence = LEGACY_REQUIRED];
+  string message = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorFiles {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_REFUSED = 1;
+    STATUS_SENT = 2;
+  }
+  Status status = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string ids = 2;
+}
+
+enum ConnectorTargetKind {
+  CONNECTOR_TARGET_KIND_UNSPECIFIED = 0;
+  CONNECTOR_TARGET_KIND_CHANNEL = 1;
+  CONNECTOR_TARGET_KIND_THREAD = 2;
+}
+
+enum ConnectorSyncCause {
+  CONNECTOR_SYNC_CAUSE_UNSPECIFIED = 0;
+  CONNECTOR_SYNC_CAUSE_CONFIG = 1;
+  CONNECTOR_SYNC_CAUSE_REQUEST = 2;
+}
+
+message ConnectorThreadDelivery {
+  ConnectorTargetKind target_kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorSyncCause cause = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorMessageDelivery {
+  ConnectorCopy external = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorFiles files = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorFilesDelivery {
+  ConnectorFiles files = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorFailedDelivery {
+  string error = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorDelivery {
+  trogonai.board.board.v1.PrincipalId owner = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorTarget target = 2 [features.field_presence = LEGACY_REQUIRED];
+  oneof action {
+    ConnectorThreadDelivery thread = 3;
+    ConnectorMessageDelivery message = 4;
+    ConnectorFilesDelivery files = 5;
+    ConnectorFailedDelivery failed = 6;
+  }
+}
+
+message ConnectorTargetState {
+  ConnectorTargetKind kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorSyncCause cause = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorTargetStateEntry {
+  ConnectorTarget target = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorTargetState state = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorExternalEntry {
+  ConnectorTarget target = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorTarget external = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorMessageReceipt {
+  ConnectorCopy external = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorFiles files = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorCopyState {
+  ConnectorMessageReceipt message_receipt = 1;
+  ConnectorFiles file_receipt = 2;
+  string failed_receipt = 3;
+  ConnectorCopy external = 4;
+  ConnectorFiles files = 5 [features.field_presence = LEGACY_REQUIRED];
+  string error = 6;
+}
+
+message ConnectorCopyStateEntry {
+  ConnectorTarget target = 1 [features.field_presence = LEGACY_REQUIRED];
+  ConnectorCopyState state = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorMessageCopies {
+  string message_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ConnectorCopyStateEntry copies = 2;
+}
+
+message ConnectorOwnerDeliveryState {
+  trogonai.board.board.v1.PrincipalId owner = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ConnectorTargetStateEntry targets = 2;
+  repeated ConnectorExternalEntry external = 3;
+  repeated ConnectorMessageCopies messages = 4;
+}
+
+message ConnectorDeliveryState {
+  repeated ConnectorOwnerDeliveryState owners = 1;
+}
+
+message ConversationLock {
+  string reason = 1;
+}
+
+message ConversationUnlock {}
+
+message ConversationPin {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConversationUnpin {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConversationAddReaction {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+  string content = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConversationRemoveReaction {
+  string message = 1 [features.field_presence = LEGACY_REQUIRED];
+  string content = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConversationAction {
+  oneof action {
+    ConversationLock lock = 1;
+    ConversationUnlock unlock = 2;
+    ConversationPin pin = 3;
+    ConversationUnpin unpin = 4;
+    ConversationAddReaction add_reaction = 5;
+    ConversationRemoveReaction remove_reaction = 6;
+  }
+}
+
+message ReactionEntry {
+  string content = 1 [features.field_presence = LEGACY_REQUIRED];
+  StringSet actors = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message MessageReactions {
+  string message_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ReactionEntry reactions = 2;
+}
+
+message Conversation {
+  bool locked = 1 [features.field_presence = LEGACY_REQUIRED];
+  string lock_reason = 2;
+  repeated string pinned = 3;
+  repeated MessageReactions reactions = 4;
+}
+
+message Message {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string author = 2 [features.field_presence = LEGACY_REQUIRED];
+  bool no_sync = 3;
+  SlackImportMetadata slack_origin = 4;
+  ConnectorImportMetadata sync_import = 5;
+  MentionedActors mentioned_actors = 6 [features.field_presence = LEGACY_REQUIRED];
+  repeated ConnectorLink links = 7;
+  string reply_to = 8;
+  uint64 revision = 9 [features.field_presence = LEGACY_REQUIRED];
+  Content content = 10;
+  Labels labels = 11 [features.field_presence = LEGACY_REQUIRED];
+  StringSet mentions = 12 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Lease {
+  string holder = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 epoch = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 expires_at_ms = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskStatusCreated {}
+
+message TaskStatusReady {}
+
+message TaskStatusClaimed {
+  Lease lease = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskStatusBlocked {
+  string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskStatusCompleted {}
+
+message TaskStatusFailed {
+  string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskStatusCanceled {}
+
+message TaskStatus {
+  oneof state {
+    TaskStatusCreated created = 1;
+    TaskStatusReady ready = 2;
+    TaskStatusClaimed claimed = 3;
+    TaskStatusBlocked blocked = 4;
+    TaskStatusCompleted completed = 5;
+    TaskStatusFailed failed = 6;
+    TaskStatusCanceled canceled = 7;
+  }
+}
+
+enum WorkDisposition {
+  WORK_DISPOSITION_UNSPECIFIED = 0;
+  WORK_DISPOSITION_EXECUTION_COMPLETED = 1;
+  WORK_DISPOSITION_REVIEW_ACCEPTED = 2;
+  WORK_DISPOSITION_REVIEW_CLOSED = 3;
+  WORK_DISPOSITION_FAILED = 4;
+  WORK_DISPOSITION_CANCELED = 5;
+}
+
+message WorkCompletion {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool workload = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 epoch = 3 [features.field_presence = LEGACY_REQUIRED];
+  WorkDisposition disposition = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskPermissionOption {
+  string option_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string label = 2 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+message TaskPermission {
+  uint64 epoch = 1 [features.field_presence = LEGACY_REQUIRED];
+  string session = 2 [features.field_presence = LEGACY_REQUIRED];
+  string tool_call = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated TaskPermissionOption options = 4;
+  // Empty while the request is pending. Set once by the reviewer or worker.
+  string response_option_id = 5;
+  bool response_cancelled = 6;
+  // Agent-reported operation summary. Absent when the agent gave no description.
+  string operation = 7;
+  string request_id = 8;
+  uint64 expires_at_ms = 9;
+}
+message TaskLiveRun {
+  string checkout = 1;
+  string machine = 2;
+  string agent = 3;
+  string liveness = 4;
+  string terminal = 5;
+  string diff = 6;
+  string result = 7;
+}
+message Task {
+  bool lease_is_workload = 1;
+  WorkCompletion completion = 2;
+  bytes claim_token_hash = 3;
+  string result = 4;
+  string cancel_reason = 5;
+  string block_kind = 6;
+  TaskStatus status = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 attempts = 8 [features.field_presence = LEGACY_REQUIRED];
+  bool workload_only = 9 [features.field_presence = LEGACY_REQUIRED];
+  string assignee = 10;
+  StringSet needs = 11 [features.field_presence = LEGACY_REQUIRED];
+  StringSet completed_needs = 12 [features.field_presence = LEGACY_REQUIRED];
+  map<string, uint64> observed_positions = 13;
+  // The session the task's work runs in, as its last claim holder recorded it.
+  string session = 14;
+  // The one permission request currently waiting for a reviewer response.
+  TaskPermission permission = 15;
+  TaskLiveRun live_run = 16;
+  // Request identifiers cannot be reused within a lease, even after clearing.
+  repeated string permission_request_ids = 17;
+}
+
+message Receipt {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool actor_is_workload = 2;
+  bytes fingerprint = 3 [features.field_presence = LEGACY_REQUIRED];
+  string message_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 5 [features.field_presence = LEGACY_REQUIRED];
+}

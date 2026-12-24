@@ -72,9 +72,6 @@ async fn run_report(mounted: bool) -> anyhow::Result<()> {
     let reconciliation = reconcile(&queue, &connector.fixture.board);
     let process = tokio::task::spawn_blocking(move || {
         let mut command = std::process::Command::new("node");
-        if mounted {
-            command.arg("--experimental-transform-types");
-        }
         command
             .arg(if mounted {
                 concat!(

@@ -86,6 +86,10 @@ impl WasiHttpHooks for UsageHttpGrant {
         None
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the authority was bound just above in the same critical section"
+    )]
     fn send_request(
         &mut self,
         request: http::Request<Body>,

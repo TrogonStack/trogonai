@@ -9,8 +9,8 @@ use ulid::Ulid;
 async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()> {
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
-        owner: Ulid::new().to_string(),
-        observer: Ulid::new().to_string(),
+        owner: Ulid::generate().to_string(),
+        observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
         store: Store::open(broker.jetstream().await).await?,
@@ -19,7 +19,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let reader = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
     owner
@@ -30,7 +30,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
     owner.mutate_board(serde_json::from_value(json!({"boardId":board,"grant":{"id":"shared-owner","pattern":"shared","grantee":{"person":"owner"},"permissions":["PERMISSION_READ","PERMISSION_POST","PERMISSION_LABEL","PERMISSION_MANAGE"]}}))?).await.context("grant owner shared channel management")?;
     owner.mutate_board(serde_json::from_value(json!({"boardId":board,"grant":{"id":"reader","pattern":"shared","grantee":{"person":"observer"},"permissions":["PERMISSION_READ","PERMISSION_POST"]}}))?).await?;
     let http = reqwest::Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let mut posted = Vec::new();
     for (channel, title, labels) in [
         ("shared", "One", vec!["bug", "rust"]),
@@ -45,7 +45,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
             .context("create issue in test channel")?
             .into_owned();
         let message = http
-            .post(format!("{base}/threads/{}/messages:write", issue.id))
+            .post(format!("{base}/threads/{}/messages:write", issue.thread_id))
             .bearer_auth(&auth.owner)
             .json(&json!({"reply":{"content":{"markdown":title}}}))
             .send()
@@ -59,7 +59,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
             message["cursor"].as_str().context("reply cursor")?.to_string(),
         ));
     }
-    let ordinary = format!("thr-{}", Ulid::new().to_string().to_lowercase());
+    let ordinary = format!("thr_{}", Ulid::generate().to_string().to_lowercase());
     for action in [
         json!({"post":{"channel":"shared","content":{"markdown":"Independent discussion"}}}),
         json!({"reply":{"content":{"markdown":"Ordinary reply"}}}),
@@ -95,6 +95,7 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
     let first = &one.comments[0];
     assert_eq!(first.message.as_option().unwrap().id, posted[0].1);
     assert_eq!(first.issue_number, 1);
+    assert_eq!(first.thread_id, posted[0].0.thread_id);
     assert_eq!(first.created_cursor, posted[0].2);
     let two = reader
         .list_issue_comments(comments(one.next_cursor.clone()))
@@ -112,7 +113,11 @@ async fn board_comment_endpoints_filter_paginate_edit_and_revoke() -> Result<()>
         ErrorCode::NotFound
     );
     assert_eq!(
-        reader.get_issue_comment(get(&posted[0].0.id)).await.unwrap_err().code,
+        reader
+            .get_issue_comment(get(&posted[0].0.thread_id))
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::NotFound
     );
     let event = |cursor: &str| api::GetBoardEventRequest {

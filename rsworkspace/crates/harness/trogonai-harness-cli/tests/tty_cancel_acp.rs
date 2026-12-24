@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent acp` binary: a `tty: true` shell run that
 //! is still running when its turn is cancelled does not outlive the cancel.
+#![allow(clippy::expect_used)]
 
 use std::time::{Duration, Instant};
 
@@ -29,7 +30,7 @@ fn acp_a_tty_run_cancelled_mid_command_does_not_outlive_the_cancel() {
     let provider = Provider::with_titles_apart(vec![
         Reply::Tool {
             id: "call_tty",
-            name: "shell",
+            name: "shell_session",
             arguments: json!({
                 "action": "run", "command": "echo $$ > pid.txt; exec sleep 600",
                 "profile": "clean", "tty": true, "yield_time_ms": 30_000,

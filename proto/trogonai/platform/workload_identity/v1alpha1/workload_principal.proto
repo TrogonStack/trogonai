@@ -1,0 +1,54 @@
+edition = "2024";
+
+package trogonai.platform.workload_identity.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/platform/workload_identity/v1alpha1/workload_role.proto";
+
+// The identity an attested registration assigns to one workload replica.
+// It is derived from the authenticated registration, never supplied by the
+// caller (ADR#0098, ADR#0109). application_id is present only for an Agent
+// registration, exactly as on RegistrationBinding.
+message WorkloadPrincipal {
+  option (buf.validate.message).cel = {
+    id: "workload_principal.application_identity"
+    message: "only an agent principal has an application identity"
+    expression: "has(this.application_id) == (this.role == 2)"
+  };
+  string spiffe_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 2048
+      pattern: "^spiffe://[a-z0-9._-]{1,255}(?:/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*|[.][A-Za-z0-9_-][A-Za-z0-9._-]*|[.][.][A-Za-z0-9._-]+))+$"
+    }
+  ];
+  string tenant = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+      pattern: "^[A-Za-z0-9_.-]+$"
+    }
+  ];
+  string project = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+      pattern: "^[A-Za-z0-9_.-]+$"
+    }
+  ];
+  WorkloadRole role = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  string application_id = 5 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+    pattern: "^[A-Za-z0-9_.:-]+$"
+  }];
+}

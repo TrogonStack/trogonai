@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { Digest, ExecutionId, LeaseId, PullSecretId, ServiceAccountId, StdinSeq, TenantId } from './ids.ts';
+import type { VirtaxNativeOptions } from './virtax.ts';
 
 export const providerKindSchema = z.enum([
   'k8s_micro_vm',
@@ -12,6 +13,10 @@ export const providerKindSchema = z.enum([
   'vercel',
   'space',
   'agent37',
+  'instabox',
+  'celesto',
+  'virtax',
+  'docker_sandboxes',
   'fly',
   'proxmox',
   'hyperlight',
@@ -27,7 +32,14 @@ export const providerKindSchema = z.enum([
 
 export type ProviderKind = z.infer<typeof providerKindSchema>;
 
-export type IsolationTier = 'container' | 'bwrap' | 'user_space_kernel' | 'micro_vm' | 'full_vm' | 'wasm_micro_vm';
+export type IsolationTier =
+  | 'container'
+  | 'bwrap'
+  | 'user_space_kernel'
+  | 'micro_vm'
+  | 'full_vm'
+  | 'wasm_micro_vm'
+  | 'emulated_vm';
 
 export type LeaseStatus =
   | 'pending'
@@ -295,7 +307,7 @@ export const guestTargetSchema = z
   .strictObject({
     os: z.enum(['darwin', 'linux']),
     architecture: z.enum(['arm64', 'amd64']),
-    execution_mode: z.enum(['native']).optional(),
+    execution_mode: z.enum(['native', 'wasm', 'emulated']).optional(),
     accelerator: z.literal('metal').optional(),
   })
   .refine(
@@ -375,7 +387,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_checkpoint_running: z.boolean().default(false),
   needs_restore: z.boolean().default(false),
   min_isolation_tier: z
-    .enum(['container', 'bwrap', 'user_space_kernel', 'micro_vm', 'full_vm', 'wasm_micro_vm'])
+    .enum(['container', 'bwrap', 'user_space_kernel', 'micro_vm', 'full_vm', 'wasm_micro_vm', 'emulated_vm'])
     .optional(),
   max_cold_restore_p50_ms: capabilityU32.optional(),
   needs_warm_pool: z.boolean().default(false),
@@ -453,7 +465,7 @@ export interface LeaseRequest {
    * `{ daytona: { auto_stop_interval: 30 } }`. Denied unless the tenant is
    * allowed it; only the named provider's worker sees its entry.
    */
-  native?: Record<string, Record<string, unknown>>;
+  native?: Record<string, Record<string, unknown>> & { virtax?: VirtaxNativeOptions };
   /** Region to place the sandbox in. Absent means any worker. */
   region?: string;
   /** Regions to try, in order, when no worker serves `region`. Needs `region`. */
@@ -1459,7 +1471,18 @@ export interface TenantUsage {
   suspended_seconds?: number;
 }
 
+export interface TerminalAttachRequest {
+  /** Observe output without acquiring control of the terminal. */
+  read_only?: boolean;
+  lease_id: LeaseId;
+  terminal_id: string;
+  /** Last sequence number already displayed. Omit to request all retained output. */
+  resume_from?: number;
+}
+
 export interface TerminalOpenRequest {
+  /** Keep the PTY alive across socket disconnects until closed or the lease ends. */
+  persistent?: boolean;
   lease_id: LeaseId;
   cols: number;
   rows: number;

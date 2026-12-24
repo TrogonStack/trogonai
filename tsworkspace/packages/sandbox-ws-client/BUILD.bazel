@@ -56,7 +56,7 @@ alias(name = "typecheck_api", actual = ":typecheck")
 
 js_library(
     name = "test_inputs",
-    srcs = ["package.json", "vitest.config.ts", "acceptance/darwin-cold.mjs", ":sources", ":unit_tests"],
+    srcs = ["package.json", "vitest.config.ts", ":sources", ":unit_tests"] + glob(["acceptance/darwin-*.mjs"]),
 )
 
 vitest_bin.vitest_test(
@@ -88,7 +88,17 @@ oxlint_bin.oxlint_test(
     name = "lint",
     args = ["--deny-warnings", "."],
     chdir = package_name(),
-    data = ["scripts/check-doc-snippets.ts", "tests/build-smoke.mjs", "vitest.config.ts", ":acceptance_scripts", ":gateway_tests", ":public_api_types", ":sources", ":unit_tests"],
+    data = [
+        "scripts/check-doc-snippets.ts",
+        "tests/build-smoke.mjs",
+        "vitest.config.ts",
+        ":acceptance_scripts",
+        ":gateway_tests",
+        ":public_api_types",
+        ":sources",
+        ":unit_tests",
+        "//tsworkspace:oxlint_config",
+    ] + glob(["acceptance/**/*.mjs"]),
 )
 
 npm_package(

@@ -13,7 +13,7 @@ use crate::runtime::{CallMeta, Continuation, InputResponder};
 use crate::server_runtime::catalog_store::feature_protocol;
 
 mod constants;
-use constants::{IDEMPOTENCY_KEY_META, TEXT_SERIALIZE_CANNOT_FAIL, WRITE_CANNOT_FAIL};
+use constants::IDEMPOTENCY_KEY_META;
 
 /// The `_meta` block a modern request carries.
 #[must_use]
@@ -22,7 +22,7 @@ pub fn modern_request_metadata(app_version: &str, progress_token: Option<u64>, c
     out.push_str("{\"io.modelcontextprotocol/protocolVersion\":\"");
     out.push_str(MODERN_PROTOCOL_VERSION);
     out.push_str("\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"trogonai\",\"version\":");
-    out.push_str(&serde_json::to_string(app_version).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(app_version));
     out.push_str("},\"io.modelcontextprotocol/clientCapabilities\":{");
     if capabilities.any() {
         out.push_str("\"elicitation\":{");
@@ -39,7 +39,7 @@ pub fn modern_request_metadata(app_version: &str, progress_token: Option<u64>, c
     }
     out.push('}');
     if let Some(token) = progress_token {
-        write!(out, ",\"progressToken\":{token}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, ",\"progressToken\":{token}");
     }
     out.push('}');
     out
@@ -87,7 +87,7 @@ pub fn build_legacy_initialize_request(
     capabilities: Capabilities,
     app_version: &str,
 ) -> String {
-    let version = serde_json::to_string(protocol_version).expect(TEXT_SERIALIZE_CANNOT_FAIL);
+    let version = crate::json_text::string(protocol_version);
     let mut out = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{request_id},\"method\":\"initialize\",\"params\":{{\"protocolVersion\":{version},\"capabilities\":{{"
     );
@@ -108,7 +108,7 @@ pub fn build_legacy_initialize_request(
         _ => {}
     }
     out.push_str("},\"clientInfo\":{\"name\":\"trogonai\",\"version\":");
-    out.push_str(&serde_json::to_string(app_version).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(app_version));
     out.push_str("}}}");
     out
 }
@@ -159,12 +159,11 @@ pub struct ToolCallRequest<'call> {
 #[must_use]
 pub fn build_tool_call_request(request: &ToolCallRequest<'_>) -> String {
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"jsonrpc\":\"2.0\",\"id\":{},\"method\":\"tools/call\",\"params\":{{",
         request.request_id
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     // `traceparent` sits at the root of `_meta`, unprefixed: MCP reserves it
     // there (SEP-414) for W3C Trace Context. The idempotency key has no
     // standard name yet, so it carries the project's own prefix.
@@ -173,14 +172,7 @@ pub fn build_tool_call_request(request: &ToolCallRequest<'_>) -> String {
         (IDEMPOTENCY_KEY_META, request.meta.idempotency_key),
     ]
     .into_iter()
-    .filter_map(|(key, value)| {
-        value.map(|value| {
-            format!(
-                "\"{key}\":{}",
-                serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL)
-            )
-        })
-    })
+    .filter_map(|(key, value)| value.map(|value| format!("\"{key}\":{}", crate::json_text::string(value))))
     .collect::<Vec<_>>();
     if request.protocol == StdioProtocol::Modern {
         out.push_str("\"_meta\":");
@@ -204,11 +196,11 @@ pub fn build_tool_call_request(request: &ToolCallRequest<'_>) -> String {
         }
         entries.extend(call_entries);
         if !entries.is_empty() {
-            write!(out, "\"_meta\":{{{}}},", entries.join(",")).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "\"_meta\":{{{}}},", entries.join(","));
         }
     }
     out.push_str("\"name\":");
-    out.push_str(&serde_json::to_string(request.original_name).expect(TEXT_SERIALIZE_CANNOT_FAIL));
+    out.push_str(&crate::json_text::string(request.original_name));
     out.push_str(",\"arguments\":");
     write_compact(&mut out, request.arguments_json);
     if let Some(continuation) = request.continuation {

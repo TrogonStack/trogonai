@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{
     LeaseId, LeaseRequest, NetworkPolicy, ProviderCapabilityProfile, ProviderKind, ProviderLease, SandboxId,
 };
-use trogon_sandbox_protocol::{Provider, ProviderError, subjects};
+use trogon_sandbox_protocol::{Provider, ProviderError, ResourceUnsupportedError, subjects};
 use trogon_sandbox_windows_fence::{
     FenceHelper, FsAccessSet, InstallContext, ProxyPortRange, SandboxStatus, WindowsFence, check_capabilities,
     check_dependencies,
@@ -359,7 +359,12 @@ impl Provider for WindowsWorker {
     }
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        let pid = self.launch_lease(req, lease_id).await.map_err(ProviderError::backend)?;
+        let pid = self.launch_lease(req, lease_id).await.map_err(|error| {
+            match error.downcast::<ResourceUnsupportedError>() {
+                Ok(refusal) => ProviderError::ResourceUnsupported(refusal),
+                Err(error) => ProviderError::backend(error),
+            }
+        })?;
         Ok(ProviderLease {
             epoch: None,
             sandbox_id: SandboxId::new(pid.to_string()).map_err(ProviderError::backend)?,

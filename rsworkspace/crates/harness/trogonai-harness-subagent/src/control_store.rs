@@ -342,11 +342,11 @@ impl<'a> Store<'a> {
 }
 
 fn record_name() -> ManagedName {
-    ManagedName::new(RECORD_FILE).expect("the control record's own file name")
+    const { ManagedName::from_static(RECORD_FILE) }
 }
 
 fn lock_name() -> ManagedName {
-    ManagedName::new(LOCK_FILE).expect("the control lock's own file name")
+    const { ManagedName::from_static(LOCK_FILE) }
 }
 
 /// Reduces a record until it fits, dropping only what nothing needs.

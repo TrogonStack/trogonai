@@ -6,7 +6,7 @@ connector:
   category: Developer tools
   icon: gitlab
   capabilities:
-    events: available
+    events: public_preview
 ---
 
 <ConnectorHeader />

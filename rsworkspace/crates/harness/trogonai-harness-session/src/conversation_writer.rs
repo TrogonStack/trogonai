@@ -260,6 +260,8 @@ pub struct ConversationWriter {
     pending_tool_calls: Vec<PendingToolCall>,
     failure: Option<ConversationWriterFailure>,
     sync_hook: Arc<dyn ConversationWriterSync>,
+    /// Whether opening cut bytes off the log's tail.
+    cut_back_tail: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -401,6 +403,7 @@ impl ConversationWriter {
             pending_tool_calls: Vec::new(),
             failure: None,
             sync_hook,
+            cut_back_tail: false,
         };
         writer.replay_existing(&text, length).await?;
         Ok(writer)
@@ -438,6 +441,7 @@ impl ConversationWriter {
             pending_tool_calls: Vec::new(),
             failure: None,
             sync_hook: Arc::new(DefaultSync),
+            cut_back_tail: false,
         };
         let physical = writer
             .replay_existing_with_scan(&text, length, Some(replay_scan), false)
@@ -496,6 +500,7 @@ impl ConversationWriter {
             pending_tool_calls: Vec::new(),
             failure: None,
             sync_hook,
+            cut_back_tail: false,
         };
         if text.len() as u64 != length {
             return Err(crate::conversation_storage::ConversationStorageError::InvalidMetadata);
@@ -533,6 +538,7 @@ impl ConversationWriter {
             pending_tool_calls: Vec::new(),
             failure: None,
             sync_hook: writer.sync_hook,
+            cut_back_tail: false,
         };
         writer
             .replay_existing_with_scan(&text, length, replay_scan, true)
@@ -569,6 +575,7 @@ impl ConversationWriter {
                 Ok(None) => break,
                 Err(ReplayError::TruncatedEventFrame) => {
                     if repair {
+                        self.cut_back_tail = true;
                         self.file
                             .set_length(offset)
                             .await
@@ -588,7 +595,8 @@ impl ConversationWriter {
             match &decoded.event {
                 ConversationEvent::ComponentPublication
                 | ConversationEvent::ReplyUsage(_)
-                | ConversationEvent::TaskContract(_) => {
+                | ConversationEvent::TaskContract(_)
+                | ConversationEvent::TranscriptAdopted(_) => {
                     if open_turn_offset.is_some() {
                         return Err(ConversationWriterError::InvalidConversationFrame);
                     }
@@ -643,6 +651,7 @@ impl ConversationWriter {
         };
         if let Some(truncate_from) = open_turn_offset {
             if repair {
+                self.cut_back_tail |= truncate_from < length;
                 self.file
                     .set_length(truncate_from)
                     .await
@@ -673,6 +682,13 @@ impl ConversationWriter {
     #[must_use]
     pub const fn committed_bytes(&self) -> u64 {
         self.committed_bytes
+    }
+
+    /// Whether opening the log cut bytes off its tail: a torn frame, or a turn
+    /// open past its last context checkpoint.
+    #[must_use]
+    pub(crate) const fn cut_back_tail(&self) -> bool {
+        self.cut_back_tail
     }
 
     /// Whether a turn is still open in the log.
@@ -894,10 +910,11 @@ impl ConversationWriter {
                 },
                 None,
             )?;
-            if view.len() != 1 {
+            let mut turns = view.into_iter();
+            let (Some(only), None) = (turns.next(), turns.next()) else {
                 return Err(ConversationWriterError::InvalidConversationEvent("compaction-history"));
-            }
-            view.into_iter().next().expect("one turn")
+            };
+            only
         } else {
             turn.clone()
         };
@@ -1130,6 +1147,7 @@ impl ConversationWriter {
             ConversationEvent::ComponentPublication
             | ConversationEvent::ReplyUsage(_)
             | ConversationEvent::TaskContract(_)
+            | ConversationEvent::TranscriptAdopted(_)
             | ConversationEvent::User(_)
             | ConversationEvent::Assistant(_)
             | ConversationEvent::ContextState(_)
@@ -1176,7 +1194,8 @@ pub(crate) fn next_conversation_turn_open(
     Ok(match event {
         ConversationEvent::ComponentPublication
         | ConversationEvent::ReplyUsage(_)
-        | ConversationEvent::TaskContract(_) => {
+        | ConversationEvent::TaskContract(_)
+        | ConversationEvent::TranscriptAdopted(_) => {
             if open {
                 return Err(ConversationWriterError::InvalidConversationFrame);
             }

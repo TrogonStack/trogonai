@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The built-in tools.
 
 #![forbid(unsafe_code)]
@@ -27,6 +28,7 @@ pub mod open;
 pub mod read_tool_result;
 pub mod result_store;
 pub mod search;
+pub mod session_history;
 pub mod session_replay;
 pub mod shell;
 pub mod skill;
@@ -67,6 +69,7 @@ pub use read_tool_result::{
 };
 pub use result_store::SessionToolResults;
 pub use search::SemanticSearchTool;
+pub use session_history::SessionHistoryTool;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use shell::NativeShellProcesses;
 pub use shell::{

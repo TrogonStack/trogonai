@@ -22,6 +22,7 @@ pub(crate) use constants::NO_CHECKER;
 use constants::{CREDENTIAL_FRAGMENTS, PASS_ENV_VARIABLE, SELECTED, VARIABLE};
 use trogonai_harness_host::ContractChecker;
 use trogonai_harness_host::env::Environment;
+use trogonai_harness_host_native::EmbeddedComponent;
 use trogonai_harness_host_native::contract_checker::ContractCheckerComponent;
 
 /// Loads the component `environment` selects, or the embedded one.
@@ -74,7 +75,7 @@ fn pass_env(environment: &dyn Environment) -> Result<Vec<String>, String> {
 /// [`select`]'s choice, with the embedded component given rather than compiled in.
 fn load_with(
     environment: &dyn Environment,
-    embedded: Option<&[u8]>,
+    embedded: Option<EmbeddedComponent<'static>>,
 ) -> Result<Option<ContractCheckerComponent>, String> {
     if let Some(path) = environment.var(VARIABLE).filter(|path| !path.trim().is_empty()) {
         return ContractCheckerComponent::from_file(Path::new(path.trim()))
@@ -82,8 +83,8 @@ fn load_with(
             .map_err(|error| format!("{VARIABLE}: {error}"));
     }
     embedded
-        .map(|bytes| {
-            ContractCheckerComponent::from_bytes(bytes.to_vec())
+        .map(|component| {
+            ContractCheckerComponent::from_bytes(component)
                 .map_err(|error| format!("the embedded contract checker: {error}"))
         })
         .transpose()

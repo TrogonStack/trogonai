@@ -211,6 +211,7 @@ pub(super) async fn sized_lease(
 pub(super) fn sized_resources() -> anyhow::Result<ResourceCapability> {
     Ok(ResourceCapability {
         vcpu_millis: Some(ResourceRange::new(250, 4000)?),
+        memory_mib: None,
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
         enforces_cpu_time_limit: CapabilitySupport::Unsupported,

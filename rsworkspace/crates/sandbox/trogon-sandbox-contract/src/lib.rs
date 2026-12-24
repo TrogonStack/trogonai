@@ -195,6 +195,7 @@ mod idle_policy;
 mod idle_policy_error;
 mod idle_policy_wire;
 mod idle_stage;
+mod image_kind;
 mod image_pattern;
 mod image_reference_parts;
 mod ingress_capability;
@@ -683,6 +684,7 @@ pub use idle_pause_retry::IdlePauseRetry;
 pub use idle_policy::IdlePolicy;
 pub use idle_policy_error::IdlePolicyError;
 pub use idle_stage::IdleStage;
+pub use image_kind::ImageKind;
 pub use image_pattern::{pattern_matches_legacy, pattern_matches_oci_image_ref};
 pub use ingress_capability::IngressCapability;
 pub use inject_hosts::InjectHosts;
@@ -749,7 +751,7 @@ pub use native::*;
 pub use nested_sandbox_mode::NestedSandboxMode;
 pub use nested_user_namespace_access::NestedUserNamespaceAccess;
 pub use network_options::{HostMatch, NetworkOptions};
-pub use network_policy::{NetworkPolicy, ShadowedRule};
+pub use network_policy::{NetworkGrant, NetworkPolicy, ShadowedRule};
 pub use network_policy_update_request::NetworkPolicyUpdateRequest;
 pub use network_policy_update_response::NetworkPolicyUpdateResponse;
 pub use no_proxy::NoProxy;
@@ -983,7 +985,7 @@ pub use write_stdin_response::WriteStdinResponse;
 
 pub use constants::{
     DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT, MAX_ACTIVITY_BINDINGS,
-    MAX_ACTIVITY_DESTINATIONS,
+    MAX_ACTIVITY_DESTINATIONS, WORKLOAD_IDENTITY_HEADER,
 };
 pub use darwin_git_relay::darwin_git_relay_socket_name;
 pub use darwin_guest_relays::DarwinGuestRelays;
@@ -993,5 +995,5 @@ pub use guest_git_relay_grant::GuestGitRelayGrant;
 pub use guest_model_relay_grant::GuestModelRelayGrant;
 pub use guest_preview_request::GuestPreviewRequest;
 pub use guest_preview_response::GuestPreviewResponse;
-pub use guest_target::{GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget};
+pub use guest_target::*;
 pub use preview_http_result::PreviewHttpResult;

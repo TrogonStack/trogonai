@@ -1,0 +1,47 @@
+# Copy these settings and supply the tenant's actual endpoints and existing Secret names.
+# Source charts also require serviceImage.tag and serviceImage.digest from the published image.
+board:
+  tenant: TENANT_ACCOUNT
+  nats:
+    url: tls://nats.example.invalid:4222
+    # Set exactly one NATS identity: this credentials Secret, or natsTLS.existingSecret below.
+    credentialsSecret:
+      name: board-nats-credentials
+      key: credentials.creds
+  oidc:
+    issuer: https://identity.example.invalid
+    audience: board
+    # Add the Console's OIDC client id so the Console can call Board with the person's own sign-in.
+    # acceptedAudiences:
+    #   - console
+  spicedb:
+    endpoint: https://permissions.example.invalid
+    tokenSecret:
+      name: board-spicedb-token
+      key: token
+    # Name a Secret holding a PEM bundle when SpiceDB presents a certificate from a private CA.
+    caSecret:
+      name: ""
+      key: ca.crt
+  telemetry:
+    otlpMetricsEndpoint: ""
+# For a client certificate instead of a credentials file, clear board.nats.credentialsSecret.name
+# and name a Secret with ca.crt, tls.crt and tls.key, such as one cert-manager issues.
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/board/nats-tls
+# Route outbound HTTPS, such as OIDC discovery, through a proxy and keep in-cluster SpiceDB direct.
+extraEnv: []
+#  - name: HTTPS_PROXY
+#    value: http://127.0.0.1:3128
+#  - name: NO_PROXY
+#    value: .svc,.cluster.local
+ingress:
+  enabled: true
+  className: nginx
+  host: board.example.invalid
+  tlsSecretName: board-tls
+  notFoundBackend:
+    # Existing Service that returns HTTP 404 for both operational prefixes.
+    name: edge-not-found
+    port: 80

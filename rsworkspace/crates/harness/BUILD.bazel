@@ -1,4 +1,4 @@
-load("//.config/bazel:harness_components.bzl", "harness_component_directory", "harness_components")
+load("//.config/bazel:harness_components.bzl", "harness_component_directory", "harness_components", "harness_precompiled_components")
 
 # The harness guest components laid out as `mise run harness:components` leaves
 # them under rsworkspace/target/components, with the provenance record the host
@@ -13,6 +13,7 @@ harness_components(
         "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-bound-embed_component",
         "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-embed_component",
         "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-embed_component",
+        "//rsworkspace/crates/harness/trogonai-harness-definitions-builtin:trogonai-definitions-builtin_component",
         "//rsworkspace/crates/harness/trogonai-harness-desktop-tool:trogonai-desktop-tool_component",
         "//rsworkspace/crates/harness/trogonai-harness-herdr-hook:trogonai-herdr-hook_component",
         "//rsworkspace/crates/harness/trogonai-harness-http-tool:trogonai-http-tool_component",
@@ -47,25 +48,62 @@ harness_components(
     wit_root = "rsworkspace",
 )
 
-# The tool components the release agent and TUI embed, as one directory holding
-# exactly the files the CLI's TOOL_COMPONENTS and CHECK_TOOL_COMPONENT name.
+# Model Access exercises the measured guest through the same host import as a deployed Session.
+harness_components(
+    name = "model_access_guest",
+    testonly = True,
+    components = ["//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-bound-embed_component"],
+    visibility = ["//rsworkspace/crates/provider/trogon-model-access:__pkg__"],
+    wit = "//rsworkspace:wit",
+    wit_root = "rsworkspace",
+)
+
+# The tool components the release agent and TUI embed: exactly the files the
+# CLI's TOOL_COMPONENTS and CHECK_TOOL_COMPONENT name.
+# Bazel cannot read that Rust list, so these labels are the one copy of it
+# here: the CLI build script, which names `release_tool_components` as its
+# component directory, fails the build when a label is missing or when a label
+# other than the check tool's adds a file the list does not name.
+_RELEASE_TOOL_COMPONENTS = [
+    "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-workspace-read-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-list-files-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-write-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-edit-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-create-folder-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-delete-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-rename-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-copy-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-check-tool:trogonai-check-tool_component",
+]
+
 harness_component_directory(
     name = "release_tool_components",
-    components = [
-        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-workspace-read-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-list-files-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-write-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-edit-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-create-folder-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-delete-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-rename-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-copy-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-check-tool:trogonai-check-tool_component",
-    ],
+    components = _RELEASE_TOOL_COMPONENTS,
     visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-agent:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__",
-        "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-sdk-native:__pkg__",
     ],
+)
+
+# Their code precompiled for the target, as `mise run harness:release` builds
+# it, so a release loads them without compiling. It is compiled here from the
+# same components the release embeds, so the binary can trust it as its own.
+harness_precompiled_components(
+    name = "release_precompiled_tool_components",
+    components = ":release_tool_components",
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__"],
+)
+
+# What the release terminal tests read: the tool components, and the Herdr hook
+# that one of them loads from disk. The hook stays out of the directory above
+# because a release does not embed it as a tool.
+harness_component_directory(
+    name = "release_terminal_test_components",
+    components = _RELEASE_TOOL_COMPONENTS + [
+        "//rsworkspace/crates/harness/trogonai-harness-herdr-hook:trogonai-herdr-hook_component",
+    ],
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
 )

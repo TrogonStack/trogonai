@@ -393,3 +393,30 @@ fn a_model_named_for_the_run_outranks_the_one_a_resumed_session_records() {
         assert_eq!(route(runtime), before);
     });
 }
+
+#[test]
+fn a_resume_of_a_session_that_is_not_there_is_an_error_not_an_ordinary_nothing_saved() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        drop(runtime.writable.lock().unwrap().take());
+        runtime.launch.lock().unwrap().requested_resume = Some(LaunchResumeTarget::Id("no-such-session".to_owned()));
+
+        let refused = block_on(trogonai_harness_core::app::AppRuntimeComposition::resume_selected_session(runtime))
+            .expect_err("a named session that is not saved is not resumed");
+
+        assert!(!refused.is_nothing_saved(), "{refused:?}");
+        assert!(!refused.to_string().is_empty());
+        assert!(runtime.writable.lock().unwrap().is_none(), "nothing was installed");
+    });
+}
+
+#[test]
+fn a_picker_launch_resumes_nothing_until_a_session_is_chosen() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        runtime.launch.lock().unwrap().requested_resume = Some(LaunchResumeTarget::Pick);
+
+        assert!(
+            !block_on(trogonai_harness_core::app::AppRuntimeComposition::resume_selected_session(runtime))
+                .expect("a picker launch has nothing to refuse"),
+        );
+    });
+}

@@ -1,4 +1,5 @@
 //! Session menu search pages retain ordering and eligible match floors.
+#![allow(clippy::unwrap_used)]
 use std::num::NonZeroUsize;
 use trogonai_harness_session::ResumableSessionContinuation;
 use trogonai_harness_session::{

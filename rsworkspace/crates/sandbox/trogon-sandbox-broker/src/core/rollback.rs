@@ -85,14 +85,14 @@ impl BrokerCore {
                 return RollbackLeaseResponse::Denied(backend(e));
             }
         };
-        match serde_json::from_slice::<SandboxRollbackResponse>(&reply) {
+        match decode_worker_reply::<SandboxRollbackResponse>("rollback", &reply) {
             Ok(SandboxRollbackResponse::Done) => {
                 info!(lease_id = %req.lease_id, "lease rolled back");
                 RollbackLeaseResponse::RolledBack { operation_id: None }
             }
             Ok(SandboxRollbackResponse::Unsupported) => RollbackLeaseResponse::Unsupported,
             Ok(SandboxRollbackResponse::Denied(e)) => RollbackLeaseResponse::Denied(e),
-            Err(e) => RollbackLeaseResponse::Denied(backend(format!("rollback reply decode failed: {e}"))),
+            Err(e) => RollbackLeaseResponse::Denied(e),
         }
     }
 }

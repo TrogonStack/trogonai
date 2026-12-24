@@ -842,7 +842,7 @@ fn is_network_tool(tool_name: &ToolName) -> bool {
 }
 
 fn needs_shell_approval(tool_name: &ToolName) -> bool {
-    matches!(tool_name.as_str(), "run_command" | "terminal" | "shell")
+    trogonai_harness_types::command_tool::is_command_tool(tool_name.as_str())
 }
 
 fn access_denied_suggestion() -> &'static str {
@@ -852,8 +852,13 @@ fn access_denied_suggestion() -> &'static str {
     "Do not retry this path unchanged or propose a symlink. trogonai-agent permissions cannot override the operating system. Ask the user to correct OS filesystem permissions or move/copy the project to an accessible location."
 }
 
+/// Reads only the body at the start of `output`: a runtime note the model is
+/// shown can follow it in the same text.
 fn error_type_is(output: &str, expected: &str) -> bool {
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(output) else {
+    let Some(Ok(root)) = serde_json::Deserializer::from_str(output)
+        .into_iter::<serde_json::Value>()
+        .next()
+    else {
         return false;
     };
     root.get("error")
@@ -862,6 +867,10 @@ fn error_type_is(output: &str, expected: &str) -> bool {
         == Some(expected)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "every failure body is a struct of strings, numbers and string-keyed maps, which serde_json always serializes"
+)]
 fn write_body<T: Serialize>(error: &T) -> String {
     serde_json::to_string(&Body { error }).expect("a failure body serializes")
 }

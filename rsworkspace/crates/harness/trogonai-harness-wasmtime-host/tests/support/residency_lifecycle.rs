@@ -157,7 +157,7 @@ impl ResidencyAdapter for Adapter {
                     .messages
                     .iter()
                     .filter(|message| matches!(message,
-                        trogonai_harness_types::chat::Message::ToolResult { content, .. } if content.as_str() == RESULT
+                        trogonai_harness_types::chat::Message::ToolResult { content, .. } if crate::support::runtime_note::without_note(content) == RESULT
                     ))
                     .count(),
                 1
@@ -192,8 +192,7 @@ impl ResidencyPolicy for ExplicitPolicy {
 }
 
 async fn real_residency_lifecycle(depth: SleepDepth) {
-    let artifact =
-        support::required_component(durable_bound_lifecycle::ARTIFACT).expect("official fresh bound component");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     let directory = Directory::new();
     let storage = native_store(&directory.0);
     let first = claim(storage.as_ref(), None, "residency-original").await;

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! A chat-completions tool slip reaches the tool loop instead of failing the turn.
 
 use std::collections::BTreeMap;
@@ -72,6 +73,7 @@ fn request() -> ProviderRequest {
             input_schema: serde_json::json!({"type":"object"}),
             risk: ToolRisk::ReadOnly,
             permission_target: Default::default(),
+            permission_category: None,
         }],
         selected_dynamic: Vec::new(),
         tool_choice: ToolChoice::Auto,

@@ -129,6 +129,7 @@ impl InstallSkillTool {
                 .to_value(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             managed_skills_dir,
             seams,
@@ -186,9 +187,9 @@ struct InstallRefusedError(String);
 /// the model as structure the runtime put there.
 fn installed_output(installed: &[String]) -> String {
     let mut out = String::new();
-    writeln!(out, "Installed {} skill(s) into trogonai.", installed.len()).expect("writing into a String cannot fail");
+    let _ = writeln!(out, "Installed {} skill(s) into trogonai.", installed.len());
     for name in installed {
-        writeln!(out, "- {}", ModelScalar::encode(name)).expect("writing into a String cannot fail");
+        let _ = writeln!(out, "- {}", ModelScalar::encode(name));
     }
     out
 }
@@ -246,7 +247,7 @@ impl CommandCompatibility for InstallSkillTool {
         let output = self.install(command, None, context).await.map_err(|error| {
             ToolError::Failed(
                 ExecutionFailure::new(
-                    ToolName::new(CAPTURED_COMMAND_TOOL).expect("static name"),
+                    const { ToolName::from_static(CAPTURED_COMMAND_TOOL) },
                     "terminal failed",
                 )
                 .with_detail(Detail::text("error", error.to_string()))

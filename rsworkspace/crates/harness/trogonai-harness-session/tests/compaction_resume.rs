@@ -1,4 +1,5 @@
 //! Persisted native compaction retains recoverable source and complete tool exchanges.
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use trogonai_harness_session::durable_state::{
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted, RecoveryCheckpointSet};
 use trogonai_harness_session::history_messages::append_history_messages;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::{EVENTS_FILE, OpenMode};
 use trogonai_harness_session::native_writable::NativeWritableSession;
 use trogonai_harness_session::root::SessionsRoot;
@@ -138,8 +139,6 @@ impl Conversation {
                 turn,
             }),
             UnixMillis::new(120),
-            FailedTailDisposition::RollbackBeforeAdapterContinue,
-            &Options::default(),
             &harness.host(),
         ))
         .expect("turn committed");
@@ -215,7 +214,7 @@ fn the_direct_conversation_commit_boundary_also_refuses_a_blank_candidate() {
     let harness = Harness::new();
     let mut conversation = Conversation::new(&harness);
     conversation.append(source_turn(), &harness);
-    let mut loaded = conversation.native.into_conversation().expect("conversation variant");
+    let mut loaded = conversation.native.into_conversation();
     let position = loaded.position();
     assert!(
         block_on(loaded.commit_context_compaction(
@@ -237,32 +236,6 @@ fn the_direct_conversation_commit_boundary_also_refuses_a_blank_candidate() {
     ))
     .expect("resume");
     assert_eq!(resumed.state().history.turns(), &[source_turn()]);
-}
-
-#[test]
-fn the_native_legacy_event_log_boundary_also_refuses_a_blank_candidate() {
-    let harness = Harness::new();
-    let conversation = Conversation::new(&harness);
-    let mut state = conversation.native.state().clone();
-    state.id = SessionId::new("event-log-blank-summary").expect("session id");
-    let event_log = block_on(
-        conversation
-            .root
-            .start_writable_session(state, &Options::default(), &harness.host()),
-    )
-    .expect("legacy event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-    let before = native.state().clone();
-    assert_eq!(
-        block_on(native.commit_context_compaction(
-            CompactedSummaryHistoryTurn::new(" \t\n", 1, 1),
-            None,
-            None,
-            &harness.host(),
-        )),
-        Err(CommitError::EmptyCompactionSummary)
-    );
-    assert_eq!(native.state(), &before);
 }
 
 #[test]
@@ -328,8 +301,6 @@ fn prepared_turn_resume(case: PreparedResume) {
             checkpoint: checkpoint.clone(),
         })),
         UnixMillis::new(125),
-        FailedTailDisposition::RollbackBeforeAdapterContinue,
-        &Options::default(),
         &harness.host(),
     ))
     .expect("prepared source checkpoint");

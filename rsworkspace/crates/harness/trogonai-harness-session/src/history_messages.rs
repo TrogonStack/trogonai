@@ -7,11 +7,13 @@
 //! a later summary is the person recapping, so it is framed as their message.
 
 use trogonai_harness_types::chat::{Message, ToolStatus};
+use trogonai_harness_types::context_note::ContextNoteKind;
 use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering, UserTurn};
 use trogonai_harness_types::history::{CONTEXT_HANDOFF_OPEN, HistoryTurn, InterruptedChatProjection};
 use trogonai_harness_types::persisted_result::PersistedToolStatus;
 
 use crate::compaction::{estimate_history_turn_tokens, format_budget_trimmed_history_context};
+use crate::constants::HISTORY_TRIM_HEADROOM_DIVISOR;
 use crate::history_context::{
     format_compacted_continuation_message, format_execution_file_context, format_interrupted_assistant_closed_content,
     format_interrupted_assistant_tool_content,
@@ -123,6 +125,9 @@ pub fn append_execution_memory_messages(messages: &mut Vec<Message>, execution: 
 }
 
 /// Replays execution with a caller-selected representation of retained guidance.
+///
+/// The files the turn touched are left out: a settled turn's history places
+/// them after its answer, and a turn still running never sent them.
 pub fn append_execution_memory_messages_with_steering(
     messages: &mut Vec<Message>,
     execution: &ExecutionMemory,
@@ -144,20 +149,13 @@ pub fn append_execution_memory_messages_with_steering(
                 note: entry.note.clone(),
             });
         }
-        while external
-            .peek()
-            .is_some_and(|entry| entry.after_tool_steps <= step_index)
-        {
+        while let Some(entry) = external.next_if(|entry| entry.after_tool_steps <= step_index) {
             messages.push(Message::ExternalObservation {
-                observation: external.next().expect("peeked external data").observation.clone(),
+                observation: entry.observation.clone(),
             });
         }
-        while steering.peek().is_some_and(|item| item.after_tool_steps == step_index) {
-            append_steering_messages(
-                messages,
-                steering.next().expect("the item was peeked"),
-                &mut guidance_message,
-            );
+        while let Some(item) = steering.next_if(|item| item.after_tool_steps == step_index) {
+            append_steering_messages(messages, item, &mut guidance_message);
         }
         if step.tool_calls.is_empty() && step.provider_replay.is_none() {
             continue;
@@ -180,9 +178,9 @@ pub fn append_execution_memory_messages_with_steering(
                 .created_at(result.created_at),
             );
         }
-        while notes.peek().is_some_and(|note| note.after_tool_steps <= step_index + 1) {
+        while let Some(entry) = notes.next_if(|note| note.after_tool_steps <= step_index + 1) {
             messages.push(Message::ContextNote {
-                note: notes.next().expect("peeked note").note.clone(),
+                note: entry.note.clone(),
             });
         }
         for result in &step.tool_results {
@@ -200,9 +198,6 @@ pub fn append_execution_memory_messages_with_steering(
         messages.push(Message::ContextNote {
             note: note.note.clone(),
         });
-    }
-    if !execution.files.is_empty() {
-        messages.push(Message::user(format_execution_file_context(&execution.files)));
     }
     for item in steering {
         append_steering_messages(messages, item, &mut guidance_message);
@@ -324,6 +319,18 @@ fn append_history_messages_with_trailing_projection_and_steering(
     );
 }
 
+/// What the model is told about the files a settled turn touched.
+///
+/// It goes after the turn's answer, where it joins the next prompt. The
+/// requests that ran the turn never carried it, so placing it among the turn's
+/// tool rounds would rewrite what the provider already saw and lose the
+/// answer's thinking and the prompt cache from there on.
+fn append_file_evidence(messages: &mut Vec<Message>, execution: &ExecutionMemory) {
+    if !execution.files.is_empty() {
+        messages.push(Message::user(format_execution_file_context(&execution.files)));
+    }
+}
+
 fn append_history_messages_impl_with_steering(
     messages: &mut Vec<Message>,
     history: &[HistoryTurn],
@@ -346,19 +353,30 @@ fn append_history_messages_impl_with_steering(
                 });
             }
             HistoryTurn::Assistant(entry) => {
-                messages.push(user_message(&entry.user));
+                messages.push(user_message(&entry.user, &entry.execution));
                 append_execution_memory_messages_with_steering(messages, &entry.execution, steering);
                 if !entry.assistant.is_empty() || entry.provider_replay.is_some() {
-                    messages.push(Message::Assistant {
-                        content: (!entry.assistant.is_empty()).then(|| entry.assistant.clone()),
-                        tool_calls: Vec::new(),
-                        provider_replay: entry.provider_replay.clone(),
-                        standalone_response: false,
-                    });
+                    // Execution is stored separately from the final answer. Its trailing
+                    // status belongs after that answer, outside the previously sent prefix.
+                    let answer_index = messages.len()
+                        - usize::from(matches!(
+                            messages.last(),
+                            Some(Message::ContextNote { note }) if note.kind == ContextNoteKind::AnswerStatus
+                        ));
+                    messages.insert(
+                        answer_index,
+                        Message::Assistant {
+                            content: (!entry.assistant.is_empty()).then(|| entry.assistant.clone()),
+                            tool_calls: Vec::new(),
+                            provider_replay: entry.provider_replay.clone(),
+                            standalone_response: false,
+                        },
+                    );
                 }
+                append_file_evidence(messages, &entry.execution);
             }
             HistoryTurn::Interrupted(entry) => {
-                messages.push(user_message(&entry.user));
+                messages.push(user_message(&entry.user, &entry.execution));
                 append_execution_memory_messages_with_steering(messages, &entry.execution, steering);
                 if let Some(tool_call) = entry.in_flight_call() {
                     messages.push(Message::assistant(
@@ -380,6 +398,7 @@ fn append_history_messages_impl_with_steering(
                 if interrupted_projection == InterruptedChatProjection::Closed {
                     messages.push(Message::user(INTERRUPTED_TURN_CONTEXT));
                 }
+                append_file_evidence(messages, &entry.execution);
             }
         }
     }
@@ -393,33 +412,44 @@ fn continues_leading_summary_prefix(in_leading_summary_prefix: bool, turn: &Hist
 
 /// Which turns fit under the budget, or nothing when they all do.
 ///
-/// Walked newest first, so what is dropped is the oldest. The newest turn is
-/// taken whatever it costs.
+/// What is kept is the newest turns, an unbroken run; the newest turn is kept
+/// whatever it costs. The cut is found by replaying how the conversation grew:
+/// whenever the turns after the cut overflow the budget, the cut moves forward
+/// until they fill no more than the budget less its
+/// [`HISTORY_TRIM_HEADROOM_DIVISOR`] share. A conversation past its budget is
+/// so trimmed once every several turns rather than on every one, and the
+/// requests between two trims each start with the bytes of the one before,
+/// which keeps the provider's prompt cache and the thinking signed against it.
+/// The replay depends on the history alone, so a resumed session cuts where
+/// the running one did.
 fn select_budgeted_history_turns(history: &[HistoryTurn], budget: HistoryBudget) -> Option<Vec<bool>> {
     let max_tokens = budget.max_tokens()?;
-    if history.is_empty() {
-        return None;
-    }
+    let low_water = max_tokens - max_tokens / HISTORY_TRIM_HEADROOM_DIVISOR;
+    let costs: Vec<usize> = history.iter().map(estimate_history_turn_tokens).collect();
 
-    let mut keep = vec![false; history.len()];
+    let mut cut = 0usize;
     let mut used_tokens = 0usize;
-    let mut kept_count = 0usize;
-    for (index, turn) in history.iter().enumerate().rev() {
-        let cost = estimate_history_turn_tokens(turn);
-        if kept_count == 0 || used_tokens + cost <= max_tokens {
-            keep[index] = true;
-            used_tokens += cost;
-            kept_count += 1;
+    for (index, cost) in costs.iter().enumerate() {
+        used_tokens = used_tokens.saturating_add(*cost);
+        if used_tokens > max_tokens {
+            while cut < index && used_tokens > low_water {
+                used_tokens -= costs[cut];
+                cut += 1;
+            }
         }
     }
 
-    (kept_count != history.len()).then_some(keep)
+    (cut > 0).then(|| (0..history.len()).map(|index| index >= cut).collect())
 }
 
-/// What the person asked, with whatever they attached to it.
-fn user_message(user: &UserTurn) -> Message {
+/// What the person asked, with whatever they attached to it and the
+/// instructions of the skills they named, as the turn first sent it.
+fn user_message(user: &UserTurn, execution: &ExecutionMemory) -> Message {
     Message::User {
-        content: user.text.clone(),
+        content: trogonai_harness_types::context_note::prompt_with_skills(
+            &user.text,
+            trogonai_harness_types::context_note::named_skill_text(&execution.context_notes).unwrap_or_default(),
+        ),
         images: user.images.clone(),
     }
 }

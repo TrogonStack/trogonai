@@ -1,3 +1,4 @@
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
@@ -12,6 +13,9 @@ use crate::model::{
 };
 
 const SECOND: u64 = 1_000_000_000;
+const VERSION: &str = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+/// The profile an Anthropic model's turn runs under.
+const PROFILE: &str = "family/anthropic";
 
 fn config() -> Config {
     Config {
@@ -70,6 +74,8 @@ fn started() -> Record {
             span_id: [9; 8],
             flags: 0x01,
         }),
+        agent_version: Some(VERSION.to_owned()),
+        model_profile: Some(PROFILE.to_owned()),
     })
 }
 
@@ -80,6 +86,8 @@ fn finished(outcome: TurnOutcome) -> Record {
         started_at: 100 * SECOND,
         duration: 12 * SECOND,
         outcome,
+        agent_version: Some(VERSION.to_owned()),
+        model_profile: Some(PROFILE.to_owned()),
     })
 }
 
@@ -244,6 +252,16 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         Some("session-1")
     );
     assert_eq!(
+        string(&turn.attributes, "gen_ai.agent.version").as_deref(),
+        Some(VERSION)
+    );
+    assert_eq!(string(&chat.attributes, "gen_ai.agent.version"), None);
+    assert_eq!(
+        string(&turn.attributes, "trogonai.model_profile.id").as_deref(),
+        Some(PROFILE)
+    );
+    assert_eq!(string(&chat.attributes, "trogonai.model_profile.id"), None);
+    assert_eq!(
         string(&chat.attributes, "gen_ai.provider.name").as_deref(),
         Some("anthropic")
     );
@@ -255,8 +273,11 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         attribute(&chat.attributes, "gen_ai.response.finish_reasons"),
         Some(any_value::Value::ArrayValue(array)) if array.values.len() == 1
     ));
-    assert_eq!(chat.events.len(), 1);
-    assert_eq!(chat.events[0].name, "trogonai.first_output");
+    assert!(chat.events.is_empty(), "first output is a log record, not a span event");
+    let logs = ExportLogsServiceRequest::decode(outgoing.logs[0].0.as_slice()).unwrap();
+    let first = &logs.resource_logs[0].scope_logs[0].log_records[0];
+    assert_eq!(first.event_name, "trogonai.first_output");
+    assert_eq!(first.span_id, chat.span_id);
     assert!(chat.status.is_none());
     assert_eq!(
         string(&tool.attributes, "gen_ai.tool.type").as_deref(),
@@ -450,7 +471,58 @@ fn a_turn_still_open_at_shutdown_is_closed_as_abandoned() {
         attribute(&spans[0].attributes, "trogonai.turn.abandoned"),
         Some(&any_value::Value::BoolValue(true))
     );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.agent.version").as_deref(),
+        Some(VERSION)
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "trogonai.model_profile.id").as_deref(),
+        Some(PROFILE)
+    );
     assert!(spans_of(&exporter.close(131 * SECOND)).is_empty());
+}
+
+#[test]
+fn a_turn_under_no_served_definition_names_no_agent_version() {
+    let mut exporter = Exporter::new(config(), 0);
+    let Record::TurnFinished(turn) = finished(TurnOutcome::Completed) else {
+        unreachable!("a finished turn");
+    };
+
+    let outgoing = exporter.take(
+        vec![Record::TurnFinished(TurnFinished {
+            agent_version: None,
+            ..turn
+        })],
+        113 * SECOND,
+    );
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(string(&spans[0].attributes, "gen_ai.agent.version"), None);
+}
+
+#[test]
+fn a_turn_whose_opening_was_never_seen_still_names_its_model_profile() {
+    let mut exporter = Exporter::new(config(), 0);
+    let Record::TurnFinished(turn) = finished(TurnOutcome::Completed) else {
+        unreachable!("a finished turn");
+    };
+
+    let outgoing = exporter.take(
+        vec![Record::TurnFinished(TurnFinished {
+            model_profile: Some("model/zai/glm-5.2".to_owned()),
+            ..turn
+        })],
+        113 * SECOND,
+    );
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        string(&spans[0].attributes, "trogonai.model_profile.id").as_deref(),
+        Some("model/zai/glm-5.2")
+    );
 }
 
 #[test]

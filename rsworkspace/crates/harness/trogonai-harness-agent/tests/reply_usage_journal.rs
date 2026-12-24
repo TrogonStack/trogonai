@@ -1,5 +1,7 @@
 //! Portable session reply receipts cross acknowledged host storage independently of turns.
 
+#![allow(clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use std::sync::Arc;
 use trogonai_harness_agent::portable_journal::{Journal, JournalError, JournalEvent};

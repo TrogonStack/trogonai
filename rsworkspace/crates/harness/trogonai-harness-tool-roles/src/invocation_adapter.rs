@@ -240,6 +240,12 @@ pub fn add_to_linker(linker: &mut Linker<InvocationAdapter>) -> wasmtime::Result
     invocation_context::add_to_linker::<_, InvocationData>(linker, |state| state)
 }
 
+/// Traps the guest call that named an invocation or authority the host no
+/// longer holds, instead of panicking the host.
+fn trap(error: InvocationError) -> wasmtime::Error {
+    wasmtime::Error::msg(format!("invocation resource is not live: {error:?}"))
+}
+
 fn duration_nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
@@ -290,24 +296,27 @@ impl invocation_context::HostInvocation for InvocationAdapter {
         Ok(())
     }
 
-    fn info(&mut self, resource: Resource<invocation_context::Invocation>) -> wit_types::InvocationInfo {
-        self.read_info(&Resource::new_borrow(resource.rep()))
-            .expect("invocation resources are created by the host")
+    fn info(
+        &mut self,
+        resource: Resource<invocation_context::Invocation>,
+    ) -> wasmtime::Result<wit_types::InvocationInfo> {
+        self.read_info(&Resource::new_borrow(resource.rep())).map_err(trap)
     }
 
-    fn capabilities(&mut self, resource: Resource<invocation_context::Invocation>) -> wit_types::CapabilityCatalog {
+    fn capabilities(
+        &mut self,
+        resource: Resource<invocation_context::Invocation>,
+    ) -> wasmtime::Result<wit_types::CapabilityCatalog> {
         self.read_capabilities(&Resource::new_borrow(resource.rep()))
-            .expect("invocation resources are created by the host")
+            .map_err(trap)
     }
 
-    fn cancelled(&mut self, resource: Resource<invocation_context::Invocation>) -> bool {
-        self.is_cancelled(&Resource::new_borrow(resource.rep()))
-            .expect("invocation resources are created by the host")
+    fn cancelled(&mut self, resource: Resource<invocation_context::Invocation>) -> wasmtime::Result<bool> {
+        self.is_cancelled(&Resource::new_borrow(resource.rep())).map_err(trap)
     }
 
-    fn request_cancel(&mut self, resource: Resource<invocation_context::Invocation>) {
-        self.cancel_call(&Resource::new_borrow(resource.rep()))
-            .expect("invocation resources are created by the host");
+    fn request_cancel(&mut self, resource: Resource<invocation_context::Invocation>) -> wasmtime::Result<()> {
+        self.cancel_call(&Resource::new_borrow(resource.rep())).map_err(trap)
     }
 }
 
@@ -319,34 +328,39 @@ impl invocation_context::HostToolAuthority for InvocationAdapter {
         Ok(())
     }
 
-    fn call(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> wit_types::ToolCallId {
+    fn call(
+        &mut self,
+        resource: Resource<invocation_context::ToolAuthority>,
+    ) -> wasmtime::Result<wit_types::ToolCallId> {
         let proof = self
             .authority_proof(&Resource::new_borrow(resource.rep()))
-            .expect("tool authority is created by the host");
-        wit_types::ToolCallId {
+            .map_err(trap)?;
+        Ok(wit_types::ToolCallId {
             value: proof.call.clone(),
-        }
+        })
     }
 
-    fn tool(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> wit_types::ToolName {
+    fn tool(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> wasmtime::Result<wit_types::ToolName> {
         let proof = self
             .authority_proof(&Resource::new_borrow(resource.rep()))
-            .expect("tool authority is created by the host");
-        wit_types::ToolName {
+            .map_err(trap)?;
+        Ok(wit_types::ToolName {
             value: proof.tool.clone(),
-        }
+        })
     }
 
-    fn generation(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> u64 {
-        self.authority_proof(&Resource::new_borrow(resource.rep()))
-            .expect("tool authority is created by the host")
-            .generation
+    fn generation(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> wasmtime::Result<u64> {
+        Ok(self
+            .authority_proof(&Resource::new_borrow(resource.rep()))
+            .map_err(trap)?
+            .generation)
     }
 
-    fn valid(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> bool {
-        self.authority_proof(&Resource::new_borrow(resource.rep()))
-            .expect("tool authority is created by the host")
-            .valid
+    fn valid(&mut self, resource: Resource<invocation_context::ToolAuthority>) -> wasmtime::Result<bool> {
+        Ok(self
+            .authority_proof(&Resource::new_borrow(resource.rep()))
+            .map_err(trap)?
+            .valid)
     }
 }
 

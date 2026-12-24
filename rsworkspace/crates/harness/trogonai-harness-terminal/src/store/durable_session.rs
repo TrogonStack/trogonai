@@ -343,13 +343,15 @@ pub(crate) struct DurableSession {
 }
 
 /// What `record` says its terminal is right now.
+#[expect(
+    clippy::expect_used,
+    reason = "a validated record's own fields never run past its cursor"
+)]
 pub(crate) fn facts_from_record(record: &Record) -> SessionFacts {
     let unread_range = (record.available_from.segment() == record.output_cursor.segment()
         && record.available_from < record.output_cursor)
-        .then(|| {
-            RawRange::new(record.available_from, record.output_cursor)
-                .expect("same segment and start before end were just checked")
-        });
+        .then(|| RawRange::new(record.available_from, record.output_cursor).ok())
+        .flatten();
     SessionFacts {
         session_id: record.session_id.clone(),
         lifecycle: record.lifecycle,
@@ -607,7 +609,8 @@ impl DurableSession {
         }
         let mut start = requested.max(self.record.available_from);
         let mut gap = (requested < start)
-            .then(|| RawGap::new(requested, start).expect("start was just found to be past requested"));
+            .then(|| RawGap::new(requested, start).ok())
+            .flatten();
         if let Some(raw_gap) = self.record.raw_gap
             && start >= raw_gap.missing_from()
             && start < raw_gap.available_from()
@@ -1617,6 +1620,7 @@ impl DurableSession {
             schema_version: EVENT_SCHEMA_VERSION,
             event,
         };
+        #[expect(clippy::expect_used, reason = "an event writes down")]
         let bytes = serde_json::to_vec(&wire).expect("an event writes down");
         if bytes.len() > MAX_EVENT_BYTES {
             return Err(StoreError::DurableEventTooLarge);
@@ -2292,6 +2296,7 @@ impl DurableSession {
     /// their respective test-only failure points, [`StoreError::AuthorityGenerationExhausted`]
     /// once the generation counter has run out, and whatever stops the
     /// authority file or the record from being read back or put down.
+    #[expect(clippy::expect_used, reason = "a fixed all-ones holder proof is never all zeroes")]
     pub async fn revoke(&mut self, now: UnixMillis) -> Result<(), StoreError> {
         if self.record.authority_revoked {
             return self.persist_attention(AttentionState::idle(), now).await;
@@ -2307,6 +2312,10 @@ impl DurableSession {
         let previous_owner_pid = self.record.takeover_owner_pid.clone();
         let previous_owner_process_token = self.record.takeover_owner_process_token.clone();
         let previous_updated_at_ms = self.record.updated_at_ms;
+        #[expect(
+            clippy::expect_used,
+            reason = "only the generation changed; the grant's controls and probes already validated"
+        )]
         let grant = AuthorityGrant::new(
             authority.grant.principal().clone(),
             authority.grant.actor(),
@@ -2397,6 +2406,10 @@ impl DurableSession {
                 workspace_root,
                 transport_role: claim.principal.transport_role,
             };
+            #[expect(
+                clippy::expect_used,
+                reason = "a HolderProof's bytes are already an owner-catalog proof's bytes"
+            )]
             let proof = OwnerCatalogProof::new(*claim.proof.bytes())
                 .expect("a HolderProof's bytes are already an owner-catalog proof's bytes");
             let catalog_claim = OwnerCatalogAuthorityClaim {
@@ -2497,6 +2510,10 @@ impl DurableSession {
             if current_lease == WriteLease::Human && !takeover_owner_matches(&self.record, &owner) {
                 return Err(StoreError::LeaseConflict);
             }
+            #[expect(
+                clippy::expect_used,
+                reason = "a human takeover always pairs with a human write lease"
+            )]
             let attention = AttentionState::new(Attention::UserTakeover, WriteLease::Human)
                 .expect("a human takeover always pairs with a human write lease");
             self.persist_attention_with_owner(attention, &owner, now).await?;
@@ -2618,6 +2635,7 @@ impl DurableSession {
     /// # Errors
     ///
     /// Whatever persisting the new attention state returns.
+    #[expect(clippy::expect_used, reason = "an agent's wait never holds a human's write lease")]
     pub(crate) async fn finish_wait(
         &mut self,
         actor: ActorRole,
@@ -2775,6 +2793,7 @@ impl DurableSession {
     /// names, [`StoreError::InjectedCrash`] at its test-only failure
     /// points, and whatever stops the authority, the record or the event
     /// from being read back or put down.
+    #[expect(clippy::expect_used, reason = "a fixed all-ones holder proof is never all zeroes")]
     async fn reconcile_close_authority(&mut self, transaction: &CloseTransaction) -> Result<(), StoreError> {
         let authority = authority_store::load_authority(&mut self.state, &self.record.session_id).await?;
         validate_recovery_principal(&self.record, &authority)?;
@@ -2782,6 +2801,10 @@ impl DurableSession {
             return Err(StoreError::InvalidCloseTransaction);
         }
         if authority.grant.generation() < transaction.authority_generation || !authority.revoked {
+            #[expect(
+                clippy::expect_used,
+                reason = "only the generation changed; the grant's controls and probes already validated"
+            )]
             let grant = AuthorityGrant::new(
                 authority.grant.principal().clone(),
                 authority.grant.actor(),
@@ -2909,17 +2932,20 @@ impl DurableSession {
         };
         self.reconcile_close_authority(&transaction).await?;
 
-        if transaction.lifecycle_event.is_none() {
-            transaction.lifecycle_event = Some(DurableEvent {
+        let lifecycle_event = if let Some(event) = transaction.lifecycle_event {
+            event
+        } else {
+            let event = DurableEvent {
                 id: self.record.next_event_id,
                 kind: HostEvent::Lifecycle,
                 lifecycle: Lifecycle::Closed,
                 cursor: self.record.output_cursor,
                 created_at_ms: now.as_millis(),
-            });
+            };
+            transaction.lifecycle_event = Some(event);
             write_close_transaction(&mut self.state, &self.record.session_id, &transaction).await?;
-        }
-        let lifecycle_event = transaction.lifecycle_event.expect("just set above when it was empty");
+            event
+        };
 
         if self.record.lifecycle != Lifecycle::Closed {
             let previous_lifecycle = self.record.lifecycle;

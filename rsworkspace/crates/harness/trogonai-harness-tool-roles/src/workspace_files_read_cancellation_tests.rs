@@ -34,14 +34,38 @@ struct Gate {
     original_file_drops: AtomicUsize,
     opens: AtomicUsize,
     original_reads: AtomicUsize,
+    /// Signalled whenever a drop counter changes, so a test can wait for a drop that
+    /// happens on another thread instead of sampling the counter at an arbitrary instant.
+    dropped: (Mutex<()>, Condvar),
 }
 
 impl Gate {
+    fn note_drop(&self) {
+        let _held = self.dropped.0.lock().unwrap();
+        self.dropped.1.notify_all();
+    }
+
+    /// Waits until the held future and the original handle have dropped as often as
+    /// `handles` says, or the bound passes. The read runs on a blocking-pool thread, so
+    /// cancelling the guest call returns before that thread has dropped them.
+    fn wait_for_drops(&self, handles: usize) {
+        let settled = |gate: &Self| {
+            gate.future_drops.load(Ordering::SeqCst) >= 1 && gate.original_file_drops.load(Ordering::SeqCst) >= handles
+        };
+        let guard = self.dropped.0.lock().unwrap();
+        let _ = self
+            .dropped
+            .1
+            .wait_timeout_while(guard, Duration::from_secs(5), |()| !settled(self))
+            .unwrap();
+    }
+
     async fn hold(self: &Arc<Self>) {
         struct Held(Arc<Gate>);
         impl Drop for Held {
             fn drop(&mut self) {
                 self.0.future_drops.fetch_add(1, Ordering::SeqCst);
+                self.0.note_drop();
             }
         }
         let _held = Held(Arc::clone(self));
@@ -169,6 +193,7 @@ impl Drop for HeldFile {
     fn drop(&mut self) {
         if self.id == 1 {
             self.gate.original_file_drops.fetch_add(1, Ordering::SeqCst);
+            self.gate.note_drop();
         }
     }
 }
@@ -244,9 +269,7 @@ fn read_call() -> ToolRoleCall {
 }
 
 fn check_pending_read(operation: HeldOperation) {
-    let Some(artifact) = support::required_component("trogonai-workspace-read-tool.wasm") else {
-        return;
-    };
+    let artifact = support::required_component("trogonai-workspace-read-tool.wasm");
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let (entered_tx, entered_rx) = mpsc::channel();
@@ -262,6 +285,7 @@ fn check_pending_read(operation: HeldOperation) {
         original_file_drops: AtomicUsize::new(0),
         opens: AtomicUsize::new(0),
         original_reads: AtomicUsize::new(0),
+        dropped: (Mutex::new(()), Condvar::new()),
     });
     let mut state = ToolRoleState::new(WorkspaceFileLimits {
         read_bytes: 4,
@@ -326,6 +350,7 @@ fn check_pending_read(operation: HeldOperation) {
         gate.release();
     }
     let completed = done_rx.recv_timeout(Duration::from_secs(2));
+    gate.wait_for_drops(usize::from(operation != HeldOperation::Open));
     let dropped_before_release = gate.future_drops.load(Ordering::SeqCst);
     let handles_before_release = gate.original_file_drops.load(Ordering::SeqCst);
     let original_reads = gate.original_reads.load(Ordering::SeqCst);
@@ -367,16 +392,28 @@ fn check_pending_read(operation: HeldOperation) {
     );
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[test]
 fn built_read_cancels_a_pending_open_without_blocking_its_executor() {
     check_pending_read(HeldOperation::Open);
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[test]
 fn built_read_cancels_a_pending_data_read_and_releases_its_handle() {
     check_pending_read(HeldOperation::Read);
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[test]
 fn built_read_does_not_publish_content_after_a_cancelled_blocking_read_returns() {
     check_pending_read(HeldOperation::BlockingRead);
@@ -396,6 +433,7 @@ fn unheld_directory() -> HeldDirectory {
         original_file_drops: AtomicUsize::new(0),
         opens: AtomicUsize::new(0),
         original_reads: AtomicUsize::new(0),
+        dropped: (Mutex::new(()), Condvar::new()),
     }))
 }
 
@@ -448,11 +486,13 @@ fn a_replaced_root_cannot_publish_an_open_prepared_under_its_predecessor() {
     assert_eq!(files.open_file_count(), 0);
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[tokio::test]
 async fn a_built_read_cannot_turn_an_unadmitted_root_into_file_authority() {
-    let Some(artifact) = support::required_component("trogonai-workspace-read-tool.wasm") else {
-        return;
-    };
+    let artifact = support::required_component("trogonai-workspace-read-tool.wasm");
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let directory = unheld_directory();

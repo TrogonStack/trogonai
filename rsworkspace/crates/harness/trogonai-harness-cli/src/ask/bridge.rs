@@ -201,7 +201,7 @@ fn finish_json_line(root: Map<String, Value>, stream: bool) -> String {
     } else {
         root
     };
-    let mut out = serde_json::to_string(&Value::Object(root)).expect("json values serialize infallibly");
+    let mut out = Value::Object(root).to_string();
     out.push('\n');
     out
 }
@@ -490,9 +490,7 @@ struct AbsentMigrationSettings;
 #[async_trait::async_trait]
 impl MigrationSettings for AbsentMigrationSettings {
     async fn for_workspace(&self, _workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
-        DurableSessionPreferences::new(
-            ModelId::new(ABSENT_SESSION_DEFAULT_MODEL).expect("the built-in default is valid"),
-        )
+        DurableSessionPreferences::new(const { ModelId::from_static(ABSENT_SESSION_DEFAULT_MODEL) })
     }
 }
 
@@ -674,8 +672,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .cloned()
             .unwrap_or_else(|| trogonai_harness_types::Profile::in_home(&self.deps.home));
         let display_root = selected.sessions_dir();
-        let workspace_root = WorkspaceRoot::new(&self.workspace_root.to_string_lossy())
-            .expect("a run's workspace root is validated absolute before AskContext is built");
+        let workspace_root =
+            WorkspaceRoot::new(&self.workspace_root.to_string_lossy()).ok_or_else(|| InitializeSessionStoresError {
+                message: "trogonai-agent ask: the workspace root cannot name a session workspace".to_owned(),
+            })?;
 
         let store_host = trogonai_harness_config::settings_store::StoreHost::new(
             Arc::clone(&self.deps.clock),
@@ -686,7 +686,9 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             Some(handle) => {
                 let home = trogonai_harness_host::PrivateStore::new(Arc::clone(handle))
                     .with_profile(&selected)
-                    .expect("validated selected profile");
+                    .map_err(|error| InitializeSessionStoresError {
+                        message: format!("trogonai-agent ask: cannot open the selected profile: {error}"),
+                    })?;
                 let root = SessionsRoot::from_profile(handle.as_ref(), &selected, SessionOpenMode::Writable)
                     .await
                     .unwrap_or_else(|_| SessionsRoot::absent(display_root.clone()));
@@ -770,7 +772,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 },
             );
             match start_writable_session(&store, state, &self.log_options, wait, &host).await {
-                Ok(writable) => NativeWritableSession::from_event_log(writable),
+                Ok(writable) => NativeWritableSession::from_conversation(writable),
                 Err(error) => {
                     let line = format!(
                         "trogonai-agent ask: warning: session persistence unavailable; error={error}; \
@@ -819,6 +821,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         self.register_shell_tool(Some(sessions_root)).await;
         self.register_mcp_catalog_tools();
         self.register_task_contract_tool();
+        self.read_earlier_sessions().await;
         self.remember_tool_session_id_from_writable();
         super::subagent_host::recover_managed_children_after_parent_open(self)
             .await
@@ -886,6 +889,70 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
     }
 
+    /// Offers the transcripts of the project's earlier sessions to search, when
+    /// the `session_history` setting asks for it, and keeps them for the review
+    /// of the project notes, when the `notes_review` setting asks for that.
+    ///
+    /// They are read once here: an earlier session does not change while this
+    /// one runs. The note each turn opens with is built from them here too.
+    ///
+    /// A resumed session is never reviewed, so it reads them only to search
+    /// them, and a review alone reads only the ones written since it last
+    /// checked them: in a project with many earlier sessions, reading them all
+    /// costs seconds.
+    pub(crate) async fn read_earlier_sessions(&mut self) {
+        let asked = self.notes_review && self.project_notes;
+        if !self.session_history && !asked {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let (current, reviewed) = {
+            let writable = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let writable = writable.as_ref();
+            let current = writable.map(|writable| writable.active_id().clone());
+            (
+                current,
+                notes_reviewed(asked, writable.map(NativeWritableSession::state)),
+            )
+        };
+        if !self.session_history && !reviewed {
+            return;
+        }
+        // A search needs every earlier session; a review only the ones written
+        // since it last checked them.
+        let host = self.session_host();
+        let transcripts = if self.session_history {
+            trogonai_harness_session::project_transcripts::earlier_transcripts(&store, &host, current.as_ref(), |_| {
+                false
+            })
+            .await
+        } else {
+            let notes = trogonai_harness_agent::project_notes::ProjectNotes::under(
+                self.deps.host.file_system(),
+                &self.workspace_root,
+            );
+            trogonai_harness_agent::notes_review::unchecked_sessions(&notes, &store, &host, current.as_ref()).await
+        };
+        let transcripts: Arc<[_]> = transcripts.into();
+        if reviewed {
+            self.notes_review_earlier = Some(Arc::clone(&transcripts));
+        }
+        if !self.session_history {
+            return;
+        }
+        let note = trogonai_harness_agent::session_history::note(&transcripts);
+        let tool = trogonai_harness_tools::SessionHistoryTool::new(transcripts);
+        if let Err(error) = self.deps.tool_registry.register(Arc::new(tool)) {
+            let _ = self.write_stderr(&format!(
+                "trogonai-agent ask: the search_session_history tool was not registered: {error}\n"
+            ));
+            return;
+        }
+        self.session_history_note = note;
+    }
+
     /// Registers the `shell` tool on the headless path.
     ///
     /// A `--no-save` run still registers captured shell execution, but has no durable terminal source to attach.
@@ -931,12 +998,22 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
         #[expect(
             clippy::arc_with_non_send_sync,
+            reason = "shell_session carries the same terminal owner seam as shell"
+        )]
+        let shell_session = Arc::new(shell_tool.session());
+        #[expect(
+            clippy::arc_with_non_send_sync,
             reason = "shell carries a terminal owner seam that is not Send/Sync on an ACP host"
         )]
         let shell_tool = Arc::new(shell_tool);
         if let Err(error) = self.deps.tool_registry.register(shell_tool) {
             let _ = (self.deps.write_stderr)(&format!(
                 "trogonai-agent ask: warning: shell tool registration failed; error={error}\n"
+            ));
+        }
+        if let Err(error) = self.deps.tool_registry.register(shell_session) {
+            let _ = (self.deps.write_stderr)(&format!(
+                "trogonai-agent ask: warning: shell_session tool registration failed; error={error}\n"
             ));
         }
     }
@@ -1036,10 +1113,13 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         if self.mcp_servers_configured() {
             return;
         }
-        let mut unused = vec!["mcp_select_tool"];
-        if !skills_omitted {
-            unused.push("capability_search");
-        }
+        let mut unused: Vec<&str> = [
+            trogonai_harness_tooling::MCP_SELECT_TOOL,
+            trogonai_harness_tooling::CAPABILITY_SEARCH,
+        ]
+        .into_iter()
+        .filter(|name| trogonai_harness_tooling::is_idle_search_tool(name, skills_omitted))
+        .collect();
         if self.language.is_none() {
             unused.push("mcp_run_script");
         }
@@ -1239,8 +1319,7 @@ impl RevokedTools for RuleRevocation<'_> {
 /// `mcp_features_tool_name`, for the same reason [`RuleRevocation`] is
 /// mirrored rather than imported.
 fn mcp_features_tool_name() -> ToolName {
-    ToolName::new(trogonai_harness_tooling::mcp_features::MCP_FEATURES)
-        .expect("the shipped `mcp_features` name is a valid tool name")
+    const { ToolName::from_static(trogonai_harness_tooling::mcp_features::MCP_FEATURES) }
 }
 
 /// Resolves the authority a headless `trogonai-agent ask` run's subagents inherit from
@@ -1354,6 +1433,15 @@ impl HostResolver for AskSubagentAuthority<'_> {
 /// judges proposals.
 fn task_contract_offered(person: bool, contract_requested: bool, approver_named: bool) -> bool {
     person || contract_requested || approver_named
+}
+
+/// Whether the notes are reviewed before this run's first turn: when the
+/// settings ask for it and `state` has not run a turn yet.
+fn notes_reviewed(asked: bool, state: Option<&trogonai_harness_session::DurableSessionState>) -> bool {
+    if state.is_some_and(|state| !state.history.is_empty() || state.recovery_checkpoint.is_some()) {
+        return false;
+    }
+    asked
 }
 
 #[cfg(test)]

@@ -43,8 +43,11 @@ pub(crate) const POLICY_FILE_NAME: &str = "policy.json";
 #[cfg(target_os = "linux")]
 pub(crate) const SOCKET_NAME: &str = "proxy.sock";
 pub(crate) const CA_FILE_NAME: &str = "ca.pem";
-pub(crate) const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const READY_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+/// How long a failed proxy start waits for its secret handoff writer to notice the read end is gone. A descendant
+/// that kept the read end can hold the writer past the proxy's own death, so the wait is bounded instead of open.
+#[cfg(unix)]
+pub(crate) const HANDOFF_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const TOKEN_BYTES: usize = 16;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -54,6 +57,17 @@ pub(crate) const INPUT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration:
 pub(crate) const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_SHELL: &str = "/bin/sh";
+/// What the default shell starts with when the backend puts it in a PID
+/// namespace of its own. There the pseudo-terminal's foreground process group
+/// belongs to the launcher outside the namespace and reads back as 0. With job
+/// control on, dash gives the terminal back to that group when it exits, fails
+/// with ESRCH and leaves with status 2 whatever the user asked for. Job
+/// control stays off; the shell still runs interactively on the terminal. A
+/// backend without that namespace keeps job control.
+#[cfg(target_os = "linux")]
+pub(crate) const PID_NAMESPACE_SHELL_ARGS: &[&str] = &["+m"];
+#[cfg(target_os = "macos")]
+pub(crate) const PID_NAMESPACE_SHELL_ARGS: &[&str] = &[];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_TERM: &str = "xterm-256color";
 

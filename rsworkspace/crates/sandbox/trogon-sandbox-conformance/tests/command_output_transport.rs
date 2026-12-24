@@ -66,7 +66,7 @@ async fn oversized_command_output_arrives_truncated_instead_of_refused() -> Resu
 
     let mut run = client.subscribe("test.run_command").await?;
     let mut poll = client.subscribe("test.poll_command").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = {
         let client = client.clone();
         tokio::spawn(async move {

@@ -66,6 +66,7 @@ fn publication_digest_streams_large_journals_and_refuses_early_eof() {
                     standalone_response: true,
                 }),
                 ConversationEvent::TurnCompleted(crate::conversation_event::ConversationTurnCompleted {
+                    definition: None,
                     files: Vec::new(),
                     turn_summary: None,
                 }),

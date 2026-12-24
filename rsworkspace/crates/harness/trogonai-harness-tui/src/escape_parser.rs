@@ -663,7 +663,7 @@ fn ctrl_o_key_action(meta_pref: bool, modifiers: u16) -> Action {
 
 fn keypad_character(keycode: u16) -> Option<u8> {
     Some(match keycode {
-        57_399..=57_408 => b'0' + u8::try_from(keycode - 57_399).expect("keypad digit"),
+        57_399..=57_408 => b'0' + u8::try_from(keycode - 57_399).ok()?,
         57_409 => b'.',
         57_410 => b'/',
         57_411 => b'*',
@@ -826,7 +826,7 @@ fn kitty_unicode_key_action(keycode: u16, modifiers: u16, meta_pref: bool) -> Ac
     if keycode == 127 && modifiers & SUPER_MODIFIER != 0 {
         return Action::DeleteToLineStart;
     }
-    if keycode == 127 && modifiers & ALT_MODIFIER != 0 {
+    if keycode == 127 && modifiers & (ALT_MODIFIER | CTRL_MODIFIER) != 0 {
         return Action::DeleteWordLeft;
     }
     match keycode {

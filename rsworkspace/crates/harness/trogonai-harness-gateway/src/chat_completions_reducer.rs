@@ -2,15 +2,15 @@
 
 use serde_json::{Map, Value};
 use thiserror::Error;
-use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice};
+use trogonai_harness_contracts::provider::{RequestData, StreamEvent, ToolChoice, names_quota_exhaustion};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_types::chat::ProviderReplay;
 use trogonai_harness_types::{
     FinishReason, GenerationId, HttpStatus, ProviderCompletion, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };
 
-use crate::responses_stream::{StreamFailureKind, failure_kind};
 use crate::sse::{SseError, SseReader, SseSource};
+use crate::stream_failure::{StreamFailureKind, failure_kind, named_failure_kind};
 
 mod constants;
 pub(crate) use constants::MAX_ERROR_DETAIL_BYTES;
@@ -132,8 +132,6 @@ pub enum ReducerError {
     InvalidToolCallId,
     #[error("invalid chat completions tool name")]
     InvalidToolName,
-    #[error("invalid chat completions tool arguments")]
-    InvalidToolArguments,
     #[error("SSE read failed")]
     ReadFailed,
 }
@@ -149,14 +147,14 @@ enum ReasoningPresence {
 #[derive(Debug, Default)]
 struct ReasoningPart {
     presence: ReasoningPresence,
-    bytes: Vec<u8>,
+    text: String,
 }
 
 #[derive(Debug, Default)]
 struct ToolAccumulator {
     id: Option<String>,
-    name: Vec<u8>,
-    arguments: Vec<u8>,
+    name: String,
+    arguments: String,
     announced: bool,
     emitted_arguments: usize,
 }
@@ -185,7 +183,7 @@ pub struct Reducer {
     choice: ToolChoice,
     names: Vec<String>,
     tools: Vec<ToolAccumulator>,
-    content: Vec<u8>,
+    content: String,
     generation_id: Option<String>,
     response_model: Option<String>,
     usage: ProviderUsage,
@@ -223,7 +221,7 @@ impl Reducer {
             choice: ToolChoice::Auto,
             names: Vec::new(),
             tools: Vec::new(),
-            content: Vec::new(),
+            content: String::new(),
             generation_id: None,
             response_model: None,
             usage: ProviderUsage::default(),
@@ -318,6 +316,9 @@ impl Reducer {
         let Value::Object(delta) = choice.get("delta").ok_or(ReducerError::InvalidChunk)? else {
             return Err(ReducerError::InvalidChunk);
         };
+        if self.phase == Phase::Finished && non_null(choice, "finish_reason").is_none() {
+            return self.accept_late_content(&root, delta);
+        }
         if self.phase == Phase::Finished {
             let reason = string(non_null(choice, "finish_reason").ok_or(ReducerError::InconsistentFinishReason)?)?;
             // Compare parsed values: `FinishReason::label` is the internal
@@ -363,7 +364,7 @@ impl Reducer {
             let text = string(value)?;
             append_bounded(
                 &mut self.content,
-                text.as_bytes(),
+                &text,
                 self.limits.content_bytes,
                 ReducerError::ContentTooLarge,
             )?;
@@ -384,12 +385,40 @@ impl Reducer {
             self.phase = Phase::Finished;
         }
         Ok(Deltas {
-            content: (self.content.len() > content_start).then(|| {
-                std::str::from_utf8(&self.content[content_start..])
-                    .expect("utf-8")
-                    .to_owned()
-            }),
+            content: (self.content.len() > content_start).then(|| self.content[content_start..].to_owned()),
             reasoning: reasoning_delta,
+        })
+    }
+
+    /// Text a server streams after the finish chunk, without a finish reason of
+    /// its own. NVIDIA-served models send the words that led up to a tool call
+    /// this way. The text still belongs to the turn; anything else after the
+    /// finish is refused.
+    fn accept_late_content(
+        &mut self,
+        root: &Map<String, Value>,
+        delta: &Map<String, Value>,
+    ) -> Result<Deltas, ReducerError> {
+        let content_start = self.content.len();
+        for (key, value) in delta {
+            match (key.as_str(), value) {
+                (_, Value::Null) => {}
+                ("role", Value::String(role)) if role == "assistant" => {}
+                ("content", Value::String(text)) => append_bounded(
+                    &mut self.content,
+                    text,
+                    self.limits.content_bytes,
+                    ReducerError::ContentTooLarge,
+                )?,
+                _ => return Err(ReducerError::InconsistentFinishReason),
+            }
+        }
+        if let Some(usage) = non_null(root, "usage") {
+            self.accept_usage(usage, true)?;
+        }
+        Ok(Deltas {
+            content: (self.content.len() > content_start).then(|| self.content[content_start..].to_owned()),
+            reasoning: [None, None],
         })
     }
 
@@ -408,7 +437,7 @@ impl Reducer {
             let text = string(value.clone())?;
             let encoded = serde_json::to_string(value).map_err(|_| ReducerError::InvalidChunk)?;
             self.count_reasoning(encoded.len())?;
-            self.reasoning[index].bytes.extend_from_slice(text.as_bytes());
+            self.reasoning[index].text.push_str(&text);
             self.reasoning[index].presence = ReasoningPresence::Value;
             if !text.is_empty() {
                 deltas[index] = Some(text);
@@ -430,10 +459,10 @@ impl Reducer {
                     }
                     let encoded = serde_json::to_string(item).map_err(|_| ReducerError::InvalidChunk)?;
                     self.count_reasoning(encoded.len() + 1)?;
-                    if !self.reasoning_details.bytes.is_empty() {
-                        self.reasoning_details.bytes.push(b',');
+                    if !self.reasoning_details.text.is_empty() {
+                        self.reasoning_details.text.push(',');
                     }
-                    self.reasoning_details.bytes.extend_from_slice(encoded.as_bytes());
+                    self.reasoning_details.text.push_str(&encoded);
                 }
             }
         }
@@ -466,8 +495,7 @@ impl Reducer {
             out.push_str("\":");
             match part.presence {
                 ReasoningPresence::Value => {
-                    let text = std::str::from_utf8(&part.bytes).expect("utf-8");
-                    out.push_str(&serde_json::to_string(text).expect("string"));
+                    out.push_str(&serde_json::to_string(&part.text).map_err(|_| ReducerError::InvalidChunk)?);
                 }
                 ReasoningPresence::NullValue => out.push_str("null"),
                 ReasoningPresence::Absent => {}
@@ -481,7 +509,7 @@ impl Reducer {
                 ReasoningPresence::NullValue => out.push_str("null"),
                 ReasoningPresence::Value => {
                     out.push('[');
-                    out.push_str(std::str::from_utf8(&details.bytes).expect("utf-8"));
+                    out.push_str(&details.text);
                     out.push(']');
                 }
                 ReasoningPresence::Absent => {}
@@ -494,7 +522,7 @@ impl Reducer {
                 out.push(',');
             }
             let id = tool.id.as_deref().ok_or(ReducerError::InvalidToolCallId)?;
-            out.push_str(&serde_json::to_string(id).expect("id"));
+            out.push_str(&serde_json::to_string(id).map_err(|_| ReducerError::InvalidToolCallId)?);
         }
         out.push_str("]}");
         let limit = self.limits.reasoning_bytes.min(ProviderReplay::MAX_BYTES);
@@ -557,7 +585,7 @@ impl Reducer {
                     let fragment = string(name_value)?;
                     append_bounded(
                         &mut tool.name,
-                        fragment.as_bytes(),
+                        &fragment,
                         MAX_NAME_BYTES.min(self.limits.identity_bytes),
                         ReducerError::IdentityTooLarge,
                     )?;
@@ -565,7 +593,7 @@ impl Reducer {
                 if let Some(arguments) = non_null(&function, "arguments") {
                     append_bounded(
                         &mut tool.arguments,
-                        string(arguments)?.as_bytes(),
+                        &string(arguments)?,
                         self.limits.arguments_bytes,
                         ReducerError::ArgumentsTooLarge,
                     )?;
@@ -696,8 +724,7 @@ impl Reducer {
             // the way an Anthropic refusal settles.
             FinishReason::ContentFilter => {
                 self.phase = Phase::Closed;
-                let content =
-                    (!self.content.is_empty()).then(|| std::str::from_utf8(&self.content).expect("utf-8").to_owned());
+                let content = (!self.content.is_empty()).then(|| self.content.clone());
                 let generation_id = self.generation_id.take().and_then(|id| GenerationId::parse(&id).ok());
                 return Ok(crate::completion::declined_turn(
                     content,
@@ -712,6 +739,13 @@ impl Reducer {
         if self.refusal_seen {
             return Err(ReducerError::Refused);
         }
+        // NVIDIA-served models finish a turn that called tools with `stop`. The
+        // calls are complete, so settle the turn as the tool turn it is.
+        let reason = if reason == FinishReason::Stop && !self.tools.is_empty() {
+            FinishReason::ToolCalls
+        } else {
+            reason
+        };
         if reason != FinishReason::Length && (reason == FinishReason::ToolCalls) == self.tools.is_empty() {
             return Err(ReducerError::InconsistentFinishReason);
         }
@@ -722,24 +756,21 @@ impl Reducer {
             if tool.id.is_none() {
                 return Err(ReducerError::InvalidToolCallId);
             }
-            let name = std::str::from_utf8(&tool.name).expect("utf-8");
-            validate_name(name)?;
-            check_json_depth(std::str::from_utf8(&tool.arguments).unwrap_or(""))?;
+            validate_name(&tool.name)?;
+            check_json_depth(&tool.arguments)?;
         }
         let provider_state_json = self.reasoning_state()?;
         let mut calls = Vec::with_capacity(self.tools.len());
         while let Some(mut tool) = self.tools.pop() {
             let id = tool.id.take().ok_or(ReducerError::InvalidToolCallId)?;
-            let name = std::str::from_utf8(&tool.name).expect("utf-8").to_owned();
-            let arguments = std::str::from_utf8(&tool.arguments).expect("utf-8").to_owned();
             calls.push(ToolCall::local(
                 ToolCallId::new(&id).map_err(|_| ReducerError::InvalidToolCallId)?,
-                ToolName::new(name).map_err(|_| ReducerError::InvalidToolName)?,
-                arguments,
+                ToolName::new(tool.name).map_err(|_| ReducerError::InvalidToolName)?,
+                tool.arguments,
             ));
         }
         calls.reverse();
-        let content = (!self.content.is_empty()).then(|| std::str::from_utf8(&self.content).expect("utf-8").to_owned());
+        let content = (!self.content.is_empty()).then(|| self.content.clone());
         let generation_id = self.generation_id.take().and_then(|id| GenerationId::parse(&id).ok());
         self.phase = Phase::Closed;
         Ok(ProviderCompletion {
@@ -772,7 +803,7 @@ impl Reducer {
             let Some(id) = tool.id.as_deref() else {
                 continue;
             };
-            let name = std::str::from_utf8(&tool.name).map_err(|_| ReducerError::InvalidToolName)?;
+            let name = tool.name.as_str();
             let complete = done || !tool.arguments.is_empty() || self.names.iter().any(|candidate| candidate == name);
             if name.is_empty() || !complete {
                 continue;
@@ -788,9 +819,7 @@ impl Reducer {
             if tool.arguments.len() > tool.emitted_arguments {
                 events.push(StreamEvent::ToolArguments {
                     id,
-                    chunk: std::str::from_utf8(&tool.arguments[tool.emitted_arguments..])
-                        .map_err(|_| ReducerError::InvalidToolArguments)?
-                        .to_owned(),
+                    chunk: tool.arguments[tool.emitted_arguments..].to_owned(),
                 });
                 tool.emitted_arguments = tool.arguments.len();
             }
@@ -1017,15 +1046,15 @@ fn token_count(fields: &Map<String, Value>, key: &str) -> Result<Option<u64>, Re
 }
 
 fn append_bounded(
-    destination: &mut Vec<u8>,
-    text: &[u8],
+    destination: &mut String,
+    text: &str,
     limit: usize,
     failure: ReducerError,
 ) -> Result<(), ReducerError> {
     if text.len() > limit.saturating_sub(destination.len()) {
         return Err(failure);
     }
-    destination.extend_from_slice(text);
+    destination.push_str(text);
     Ok(())
 }
 
@@ -1048,14 +1077,11 @@ fn parse_finish_reason(raw: &str) -> Result<FinishReason, ReducerError> {
 /// turn as it always has: retrying a failure nobody named could repeat a
 /// request the provider will never accept.
 fn stream_failure(error: &Value) -> ReducerError {
-    let kind = match error.get("code") {
-        Some(Value::Number(code)) => code.as_u64().and_then(status_failure_kind),
-        Some(Value::String(code)) => match code.parse::<u64>() {
-            Ok(status) => status_failure_kind(status),
-            Err(_) => named_failure_kind(code),
-        },
-        _ => None,
-    };
+    let kind = error
+        .as_object()
+        .is_some_and(names_quota_exhaustion)
+        .then_some(StreamFailureKind::QuotaExhausted)
+        .or_else(|| stream_failure_kind(error));
     let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
     let detail = if message.is_empty() {
         "the provider reported an error".to_owned()
@@ -1068,6 +1094,17 @@ fn stream_failure(error: &Value) -> ReducerError {
     }
 }
 
+fn stream_failure_kind(error: &Value) -> Option<StreamFailureKind> {
+    match error.get("code") {
+        Some(Value::Number(code)) => code.as_u64().and_then(status_failure_kind),
+        Some(Value::String(code)) => match code.parse::<u64>() {
+            Ok(status) => status_failure_kind(status),
+            Err(_) => named_failure_kind(code),
+        },
+        _ => None,
+    }
+}
+
 /// The failure an HTTP-like status names, when it names one the runtime
 /// classifies rather than its catch-all.
 fn status_failure_kind(status: u64) -> Option<StreamFailureKind> {
@@ -1075,15 +1112,6 @@ fn status_failure_kind(status: u64) -> Option<StreamFailureKind> {
         .ok()
         .filter(|status| (400..=599).contains(status))?;
     Some(failure_kind(HttpStatus::new(status))).filter(|kind| *kind != StreamFailureKind::ProviderError)
-}
-
-fn named_failure_kind(code: &str) -> Option<StreamFailureKind> {
-    match code {
-        "rate_limit_exceeded" | "rate_limited" | "rate_limit_error" => Some(StreamFailureKind::RateLimited),
-        "server_error" => Some(StreamFailureKind::ServerError),
-        "overloaded" | "overloaded_error" | "service_unavailable" => Some(StreamFailureKind::Unavailable),
-        _ => None,
-    }
 }
 
 fn bounded_detail(message: &str) -> String {

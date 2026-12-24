@@ -5,13 +5,17 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
+  # Branch rules require CodeQL result on the merge queue commit too.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
 
 concurrency:
   # Keyed by event too, so a merge to main cannot cancel the nightly Rust run.
-  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  # A rerun after merge can have the main ref. Keep the original PR group.
+  group: codeql-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -50,7 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
@@ -61,7 +65,7 @@ jobs:
           threads: ${{ matrix.language == 'rust' && '2' || '' }}
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           category: '/language:${{ matrix.language }}'
   result:
@@ -79,7 +83,7 @@ jobs:
           sparse-checkout: .config/mise
 
       - name: Install mise
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: '2026.11.14'
           install: false

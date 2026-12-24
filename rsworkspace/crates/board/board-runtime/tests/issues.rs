@@ -18,7 +18,7 @@ use board_runtime::{
 };
 use std::collections::BTreeSet;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 
 fn caller(id: &str) -> Caller {
     Caller {
@@ -77,16 +77,21 @@ async fn issue_lifecycle_is_guarded_replayable_and_shares_a_conversation() {
         store.create_issue(BOARD, &who, draft.clone(), Some("submit"))
     );
     let issue = a.unwrap();
+    assert!(issue.id.starts_with("iss_"));
+    assert!(issue.thread_id.starts_with("thr_"));
+    assert!(store.get_issue(BOARD, &who, &issue.thread_id).await.is_err());
+    assert!(store.read_thread(BOARD, &who, &issue.id).await.is_err());
+    assert_eq!(issue.id.get(14..17), Some("brd"));
     assert_eq!(issue, b.unwrap());
     assert_eq!((issue.number, issue.revision), (1, 1));
     assert_eq!(store.get_issue(BOARD, &who, "1").await.unwrap(), issue);
-    let conversation = store.read_thread(BOARD, &who, &issue.id).await.unwrap();
+    let conversation = store.read_thread(BOARD, &who, &issue.thread_id).await.unwrap();
     assert_eq!(conversation.channel.as_deref(), Some("eng"));
     store
         .write_message(
             BOARD,
             &who,
-            &issue.id,
+            &issue.thread_id,
             None,
             ThreadAction::Reply {
                 no_sync: None,
@@ -241,7 +246,7 @@ async fn issue_lifecycle_is_guarded_replayable_and_shares_a_conversation() {
             &who.access,
             None,
             &EventFilter {
-                thread: Some(issue.id.clone()),
+                thread: Some(issue.thread_id.clone()),
                 kinds: [
                     "issue.created",
                     "issue.updated",
@@ -394,12 +399,12 @@ async fn metadata_catalog_migrates_existing_issues_and_validates_managed_values(
         )
         .await
         .unwrap();
-    let mut legacy = new("team", "Prior issue");
-    legacy.labels = ["defect".into(), "unmanaged".into()].into();
-    legacy.fields.insert("effort".into(), FieldValue::Number(4.5));
-    legacy.issue_type = Some("Bug".into());
-    legacy.milestone = Some("Release".into());
-    let t = store.create_issue(BOARD, &owner, legacy, Some("old")).await.unwrap();
+    let mut prior = new("team", "Prior issue");
+    prior.labels = ["defect".into(), "unmanaged".into()].into();
+    prior.fields.insert("effort".into(), FieldValue::Number(4.5));
+    prior.issue_type = Some("Bug".into());
+    prior.milestone = Some("Release".into());
+    let t = store.create_issue(BOARD, &owner, prior, Some("old")).await.unwrap();
     let entry = |id: &str, name: &str, definition: Definition| CatalogEntry {
         id: id.into(),
         name: name.into(),

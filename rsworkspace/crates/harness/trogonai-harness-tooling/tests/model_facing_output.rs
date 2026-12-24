@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! Nothing reaches the model through dispatch without being sanitized first.
 
 use std::sync::Arc;
@@ -27,6 +29,7 @@ impl Leaky {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             fails,
         })

@@ -31,6 +31,11 @@ impl StreamProvider for Finishing {
     }
 }
 
+/// A child started after its parent's run entered the wind-down: its report is already due.
+fn report_already_due() -> crate::run_clock::RunClock {
+    crate::run_clock::RunClock::new(std::time::Duration::ZERO, std::time::Duration::ZERO).for_subagent()
+}
+
 fn finished(content: Option<&str>, reason: FinishReason) -> StreamEvent {
     StreamEvent::Finished(Box::new(answering(content, reason)))
 }
@@ -103,6 +108,10 @@ fn partial_content_filter_output_does_not_become_success_or_a_retry() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn content_filter_cannot_dispatch_a_local_call_from_its_failed_completion() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -193,6 +202,10 @@ fn recognized_other_without_calls_keeps_its_explicit_nonblank_answer_policy() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn recognized_other_with_calls_is_refused_without_dispatch_or_retry() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -259,52 +272,11 @@ fn a_length_limited_answer_without_calls_retains_its_presentation_tag_and_text()
 }
 
 #[test]
-fn an_empty_length_limited_reply_retries_once_with_a_bounded_limit() {
-    let rig = Rig::new();
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].options.max_output_tokens, None);
-    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
-    assert!(
-        rig.said
-            .operational()
-            .iter()
-            .any(|line| line.contains("Retrying with a higher limit"))
-    );
-    assert_eq!(
-        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
-        Some("Recovered answer")
-    );
-}
-
-#[test]
-fn a_twice_empty_length_limited_reply_says_why_instead_of_done() {
-    let rig = Rig::new();
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![finished(None, FinishReason::Length)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 2);
-    assert_eq!(
-        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
-        Some("The reply ran out of output tokens before any text.")
-    );
-    assert!(!rig.said.operational().iter().any(|line| line.trim() == "Done."));
-}
-
-#[test]
-fn an_empty_length_retry_respects_the_context_window_and_catalog_limit() {
-    for (window, advertised, expected_requests, expected_limit) in [
-        (Some(65_536), None, 2, Some(8_192)),
-        (Some(200_000), Some(8_000), 1, Some(8_000)),
+fn a_route_without_a_catalog_limit_asks_for_a_bounded_reply() {
+    for (window, advertised, expected) in [
+        (None, None, Some(32_768)),
+        (Some(65_536), None, Some(8_192)),
+        (Some(200_000), Some(8_000), Some(8_000)),
     ] {
         let mut rig = Rig::new();
         rig.catalog.capabilities = Some(Capabilities::resolve(
@@ -315,59 +287,27 @@ fn an_empty_length_retry_respects_the_context_window_and_catalog_limit() {
                 ..Default::default()
             }),
         ));
-        let provider = Finishing::with(vec![
-            vec![finished(Some(" \t\n"), FinishReason::Length)],
-            vec![finished(Some("Recovered answer"), FinishReason::Stop)],
-        ]);
+        let provider = Finishing::with(vec![vec![finished(Some("Answer"), FinishReason::Stop)]]);
         rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
             .unwrap();
         let requests = provider.requests.lock().unwrap();
-        assert_eq!(requests.len(), expected_requests);
-        assert_eq!(requests.last().unwrap().options.max_output_tokens, expected_limit);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].options.max_output_tokens, expected, "window {window:?}");
     }
 }
 
 #[test]
-fn an_empty_length_reply_on_codex_is_not_retried() {
+fn an_empty_length_limited_reply_says_why_instead_of_done() {
     let rig = Rig::new();
-    let mut job = a_named_job();
-    job.provider = trogonai_harness_types::ProviderId::Codex;
     let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
-    rig.run(&a_config(), &job, &Serving(provider.clone())).unwrap();
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
     assert_eq!(
         rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
         Some("The reply ran out of output tokens before any text.")
     );
-}
-
-#[test]
-fn the_empty_length_retry_is_spent_once_across_later_tool_steps() {
-    let rig = Rig::new();
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
-            tool_calls: vec![provider_call()],
-            ..answering(None, FinishReason::ToolCalls)
-        }))],
-        vec![finished(None, FinishReason::Length)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
-    assert_eq!(requests[2].options.max_output_tokens, Some(32_768));
-}
-
-#[test]
-fn an_empty_length_reply_cannot_retry_past_the_step_budget() {
-    let rig = Rig::new();
-    let mut config = a_config();
-    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(1);
-    let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
-    rig.run(&config, &a_named_job(), &Serving(provider.clone())).unwrap();
-    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert!(!rig.said.operational().iter().any(|line| line.trim() == "Done."));
 }
 
 #[test]
@@ -388,32 +328,10 @@ fn an_empty_limited_provider_replay_keeps_the_explanation_in_durable_history() {
 }
 
 #[test]
-fn a_catalog_limit_arriving_before_the_empty_retry_overrides_its_fallback_limit() {
-    let rig = Rig::new();
-    rig.catalog.transitions.borrow_mut().extend([
-        Capabilities::default(),
-        Capabilities::default(),
-        Capabilities::resolve(
-            "rust/fixture1",
-            Some(&trogonai_harness_gateway::GatewayMetadata {
-                context_window: std::num::NonZeroU32::new(200_000),
-                max_output_tokens: std::num::NonZeroU32::new(8_000),
-                ..Default::default()
-            }),
-        ),
-    ]);
-    let provider = Finishing::with(vec![
-        vec![finished(None, FinishReason::Length)],
-        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
-    ]);
-    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
-        .unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].options.max_output_tokens, Some(8_000));
-}
-
-#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
     let mut rig = Rig::new();
     // Nothing runs: the tools only have to be there to be called.
@@ -421,6 +339,17 @@ fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
         &trogonai_harness_host::memory::MemoryFileSystem::new(),
         "/w",
     );
+    // The cut-off reply is resent at a lower effort the catalog offers.
+    rig.catalog.capabilities = Some(Capabilities::resolve(
+        "rust/test1",
+        Some(&trogonai_harness_gateway::GatewayMetadata {
+            reasoning: trogonai_harness_gateway::Reasoning::declared(
+                true,
+                trogonai_harness_gateway::ReasoningEfforts::new(["low".parse().unwrap(), "high".parse().unwrap()]),
+            ),
+            ..Default::default()
+        }),
+    ));
     let reports = Arc::new(ReplyUsageRecorder::default());
     rig.usage = Some(reports.clone());
     let first_usage = trogonai_harness_types::ProviderUsage {
@@ -628,12 +557,23 @@ fn provider_step(id: &str) -> Vec<StreamEvent> {
     }))]
 }
 
+fn told(request: &ProviderRequest, text: &str) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|message| message.content().is_some_and(|content| content.contains(text)))
+}
+
+/// Whether a request sends back an assistant message with neither text nor calls.
+fn carries_an_empty_reply(request: &ProviderRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|message| matches!(message, Message::Assistant { content: None, tool_calls, .. } if tool_calls.is_empty()))
+}
+
 fn told_to_wrap_up(request: &ProviderRequest) -> bool {
-    request.messages.iter().any(|message| {
-        message
-            .content()
-            .is_some_and(|content| content.contains(crate::runtime_config::STEP_LIMIT_WRAP_UP_GUIDANCE))
-    })
+    told(request, crate::runtime_config::STEP_LIMIT_WRAP_UP_GUIDANCE)
 }
 
 /// Runs a turn offered the rig's real registry, so a request that withholds
@@ -654,7 +594,7 @@ fn run_offering_tools(rig: &Rig, config: &RuntimeConfig, provider: &Arc<Finishin
 const WRAP_UP_SUMMARY: &str = "Read two files; the third is still unread.";
 
 #[test]
-fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_completes() {
+fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_calling_tools_and_completes() {
     let rig = Rig::new();
     let mut config = a_config();
     config.steps =
@@ -671,8 +611,7 @@ fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_complet
     assert_eq!(requests.len(), 3, "the wrap-up is one of the budget's steps");
     assert!(!requests[1].tools.is_empty());
     assert!(!told_to_wrap_up(&requests[1]));
-    assert!(requests[2].tools.is_empty());
-    assert!(requests[2].selected_dynamic.is_empty());
+    assert_eq!(requests[2].tools, requests[1].tools, "the cached tool list stays");
     assert_eq!(
         requests[2].tool_choice,
         trogonai_harness_contracts::provider::ToolChoice::None
@@ -683,6 +622,90 @@ fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_complet
     let kept = finished[0].turn.assistant_text().unwrap_or_default();
     assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
     assert!(kept.ends_with(crate::runtime_config::STEP_LIMIT_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_turn_with_a_step_limit_is_told_it_before_the_wrap_up() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        provider_step("p-2"),
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    let step_notes = |request: &ProviderRequest| {
+        request
+            .messages
+            .iter()
+            .filter(|message| {
+                message
+                    .content()
+                    .is_some_and(|content| content.contains("steps for this task"))
+            })
+            .count()
+    };
+    assert!(
+        requests[0].messages.iter().any(|message| message
+            .content()
+            .is_some_and(|content| content.contains("You have 2 steps for this task"))),
+        "the first step is told the limit"
+    );
+    assert_eq!(
+        step_notes(&requests[1]),
+        1,
+        "a note is not repeated before the wind-down"
+    );
+    assert_eq!(step_notes(&requests[2]), 1, "the wrap-up adds no step note of its own");
+}
+
+#[test]
+fn a_subagent_whose_report_is_due_summarizes_without_calling_tools_and_completes() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2, "the step after the first is the report");
+    assert!(!requests[0].tools.is_empty());
+    assert_eq!(requests[1].tools, requests[0].tools, "the cached tool list stays");
+    assert_eq!(
+        requests[1].tool_choice,
+        trogonai_harness_contracts::provider::ToolChoice::None
+    );
+    assert!(told(&requests[1], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    let time_notes = |request: &ProviderRequest| {
+        request
+            .messages
+            .iter()
+            .filter(|message| {
+                message
+                    .content()
+                    .is_some_and(|content| content.contains("Your report is due in"))
+            })
+            .count()
+    };
+    assert_eq!(
+        time_notes(&requests[1]),
+        time_notes(&requests[0]),
+        "the last word adds no time note of its own"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
 }
 
 #[test]
@@ -701,6 +724,199 @@ fn a_turn_that_fails_at_its_limit_still_fails_with_its_tools_offered_to_the_end(
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
     assert!(rig.said.text().contains(&config.steps.notice));
     assert!(rig.traced().contains("step_limit_reached"), "{}", rig.traced());
+}
+
+/// `event`, reporting that its reply used `input` input and 100 output tokens.
+fn using_tokens(mut event: StreamEvent, input: u64) -> StreamEvent {
+    if let StreamEvent::Finished(completion) = &mut event {
+        completion.usage = trogonai_harness_types::ProviderUsage {
+            input_tokens: Some(input),
+            output_tokens: Some(100),
+            ..Default::default()
+        };
+    }
+    event
+}
+
+/// A step of provider-executed tool work whose reply used 700 tokens.
+fn costly_provider_step(id: &str) -> Vec<StreamEvent> {
+    provider_step(id)
+        .into_iter()
+        .map(|event| using_tokens(event, 600))
+        .collect()
+}
+
+fn costly_tool_work() -> Vec<Vec<StreamEvent>> {
+    vec![
+        costly_provider_step("p-1"),
+        costly_provider_step("p-2"),
+        costly_provider_step("p-3"),
+    ]
+}
+
+#[test]
+fn a_turn_stops_once_its_replies_have_used_the_token_budget() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(costly_tool_work());
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "700 tokens leave room for a second reply, 1400 leave none for a third"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    let notice = crate::constants::token_limit_notice(1000);
+    assert!(rig.said.text().contains(&notice), "{}", rig.said.text());
+    assert!(!rig.said.text().contains(SENTINEL));
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn a_turn_without_a_token_budget_runs_on_whatever_its_replies_use() {
+    let rig = Rig::new();
+    let config = a_config();
+    let provider = Finishing::with(costly_tool_work());
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 4);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert!(!rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn a_subagent_that_calls_a_tool_when_its_report_is_due_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![local_call()],
+            ..answering(None, FinishReason::ToolCalls)
+        }))],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
+    assert!(!rig.said.text().contains(&config.steps.notice));
+    assert!(rig.traced().contains("report_due_tool_rejected"), "{}", rig.traced());
+}
+
+#[test]
+fn a_subagent_whose_due_report_comes_back_empty_is_asked_for_it_once_more() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "one more ask after the empty report");
+    assert_eq!(requests[2].tools, requests[0].tools, "the cached tool list stays");
+    assert_eq!(
+        requests[2].tool_choice,
+        trogonai_harness_contracts::provider::ToolChoice::None
+    );
+    assert!(told(&requests[2], crate::constants::REPORT_DUE_SILENT_RETRY));
+    assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    assert!(
+        !carries_an_empty_reply(&requests[2]),
+        "the empty reply is not sent back"
+    );
+    assert!(rig.traced().contains("last_word_asked_again"), "{}", rig.traced());
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_due_report_asked_again_on_the_wrap_up_step_keeps_its_own_mark() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    assert!(!told_to_wrap_up(&requests[2]));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_due_report_on_the_last_step_that_comes_back_empty_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    config.steps = crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(2));
+    let provider = Finishing::with(vec![provider_step("p-1"), vec![finished(None, FinishReason::Stop)]]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "no step is left to ask again"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
+    assert!(!rig.said.text().contains(&config.steps.notice));
+}
+
+#[test]
+fn a_subagent_whose_due_report_comes_back_empty_twice_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(None, FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 3, "asked once more, not again");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
 }
 
 #[test]
@@ -748,4 +964,143 @@ fn a_wrap_up_that_says_nothing_ends_as_the_step_limit_would_have() {
     assert_eq!(provider.requests.lock().unwrap().len(), 2);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
     assert!(rig.said.text().contains(&config.steps.notice));
+}
+
+/// A tool step that read a file, first saying `narration` when there is any.
+fn narrated_provider_step(narration: Option<&str>) -> Vec<StreamEvent> {
+    vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+        tool_calls: vec![provider_call()],
+        ..answering(narration, FinishReason::ToolCalls)
+    }))]
+}
+
+const ACCOUNT: &str = "Read the file; nothing in it needs changing.";
+
+/// Runs a turn whose model takes `first` as its tool step, ends with an empty
+/// answer, and answers whatever it is asked next with [`ACCOUNT`].
+fn ending_empty_after(first: Vec<StreamEvent>) -> (Rig, Arc<Finishing>) {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        first,
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(ACCOUNT), FinishReason::Stop)],
+    ]);
+    run_offering_tools(&rig, &a_config(), &provider);
+    (rig, provider)
+}
+
+fn assert_asked_what_it_did(rig: &Rig, provider: &Finishing) {
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "one ask after the empty answer");
+    assert!(told(&requests[2], crate::constants::SUMMARIZE_WHAT_YOU_DID));
+    assert!(
+        !carries_an_empty_reply(&requests[2]),
+        "the empty answer is not sent back"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    assert_eq!(finished[0].turn.assistant_text().unwrap_or_default(), ACCOUNT);
+}
+
+#[test]
+fn an_empty_answer_after_one_silent_tool_step_is_asked_what_it_did() {
+    let (rig, provider) = ending_empty_after(provider_step("p-1"));
+
+    assert_asked_what_it_did(&rig, &provider);
+}
+
+#[test]
+fn an_empty_answer_after_a_narrated_tool_step_is_asked_what_it_did() {
+    let (rig, provider) = ending_empty_after(narrated_provider_step(Some("Let me read it.")));
+
+    assert_asked_what_it_did(&rig, &provider);
+}
+
+/// A tool step whose note before the call came back as a progress-update
+/// thinking block, as Claude Opus 5.5 writes it, with no text of its own.
+fn tool_step_narrated_in_thinking() -> Vec<StreamEvent> {
+    let mut step = vec![StreamEvent::Reasoning("Reading the file next.".to_owned())];
+    step.extend(narrated_provider_step(None));
+    step
+}
+
+#[test]
+fn an_answer_after_a_tool_step_narrated_in_thinking_settles_without_asking() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        tool_step_narrated_in_thinking(),
+        vec![finished(Some(ACCOUNT), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &a_config(), &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2, "nothing is asked");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+#[test]
+fn an_empty_answer_after_a_tool_step_narrated_in_thinking_is_asked_what_it_did() {
+    let (rig, provider) = ending_empty_after(tool_step_narrated_in_thinking());
+
+    assert_asked_what_it_did(&rig, &provider);
+}
+
+#[test]
+fn an_empty_answer_on_the_last_step_completes_without_asking_what_it_did() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(2);
+    let provider = Finishing::with(vec![provider_step("p-1"), vec![finished(None, FinishReason::Stop)]]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2, "no step is left to ask in");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+/// `event`, reporting that its reply used 1200 tokens, more than a 1000-token budget.
+fn over_budget(event: StreamEvent) -> StreamEvent {
+    using_tokens(event, 1100)
+}
+
+#[test]
+fn a_failed_reply_that_spends_the_token_budget_is_not_retried() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(vec![
+        vec![over_budget(finished(None, FinishReason::ProviderError))],
+        vec![finished(Some(SENTINEL), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        1,
+        "no recovery request past the budget"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn an_empty_answer_that_spends_the_token_budget_completes_without_asking_what_it_did() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.turn_tokens = trogonai_harness_config::MaxTurnTokens::from_count(1000);
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![over_budget(finished(None, FinishReason::Stop))],
+        vec![finished(Some(ACCOUNT), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "no budget is left to ask in"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }

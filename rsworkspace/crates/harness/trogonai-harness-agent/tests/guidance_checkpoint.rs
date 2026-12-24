@@ -1,5 +1,7 @@
 //! The durable recovery boundary retains consumed guidance.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use async_trait::async_trait;
 use futures_executor::block_on;
 use std::{cell::RefCell, num::NonZeroU64};
@@ -223,6 +225,7 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
         &compaction_input,
         &mut storage,
         trogonai_harness_agent::context_compaction::ContextCompactionRequest {
+            summary_prompt: None,
             cooperative_pulse: None,
             model: ModelId::new("fixture/compactor").unwrap(),
             retry_count: 0,
@@ -242,6 +245,7 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
             observation: None,
             telemetry: None,
             network: None,
+            cached_prefix: None,
         },
     ))
     .expect("public recovered-skill compaction");
@@ -268,7 +272,10 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
         Box::new(completed),
     ))
     .to_string();
-    assert!(!stored.contains("ORIGINAL_NAMED_SKILL_BODY"));
+    // A completed turn keeps the body it was sent with, so later requests
+    // replay that prompt unchanged.
+    assert!(stored.contains("ORIGINAL_NAMED_SKILL_BODY"));
+    assert!(!stored.contains("REPLACEMENT_NAMED_SKILL_BODY"));
     assert!(stored.contains("Named skills used in this turn: build"));
 }
 

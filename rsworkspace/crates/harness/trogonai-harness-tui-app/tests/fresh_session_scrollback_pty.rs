@@ -4,7 +4,12 @@
 //! must not go on to route its reply, or a queued prompt behind it, into
 //! the session that replaced it. Skips when tmux is not installed, mirroring
 //! `tmux_reset_pty.rs`.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
+
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -76,7 +81,7 @@ impl TmuxTrogonai {
             "TROGONAI_AGENT_DISABLE_KEYCHAIN=1",
             "-e",
             "TERM=xterm-256color",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
@@ -218,6 +223,10 @@ const HELP_MARKER: &str = "/help /clear /new /reset /resume";
 /// Acceptance bullet 1: `/new` preserves each previously visible transcript
 /// row exactly once; no duplicate scrollback after the transition.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn new_preserves_prior_transcript_exactly_once_with_no_duplication() {
     let home = scratch_home("scrollback");
     let Some(trogonai) = TmuxTrogonai::start("scrollback", &home, true) else {
@@ -265,6 +274,10 @@ fn new_preserves_prior_transcript_exactly_once_with_no_duplication() {
 /// and a resize that lands during that bounded wait must not corrupt the
 /// transition.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn new_during_an_active_turn_bounds_the_wait_and_starts_a_clean_session() {
     let provider = Provider::new(vec![
         Reply::PendingStream("TROGONAI_FRESH_SESSION_PENDING"),
@@ -342,6 +355,10 @@ fn new_during_an_active_turn_bounds_the_wait_and_starts_a_clean_session() {
 /// smuggled into the fresh session's first submitted turn, while the whole
 /// transition still completes in bounded time.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn new_during_an_active_turn_settles_split_utf8_and_a_pending_paste_without_leaking_into_the_fresh_session() {
     let provider = Provider::new(vec![
         Reply::PendingStream("TROGONAI_FRESH_SESSION_PENDING"),

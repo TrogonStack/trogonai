@@ -1,5 +1,7 @@
 //! Cleared presentation rows remain absent while canonical history stays intact.
 
+#![allow(clippy::expect_used)]
+
 use trogonai_harness_render::retired_settings::PresentationMode;
 use trogonai_harness_render::source_preparation::{self, TranscriptPreparationState};
 use trogonai_harness_render::tool_group_projection::{self, ProjectionAction, SummaryStyle};

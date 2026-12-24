@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Check harness:sealed on a Linux runner, failing where its test would skip"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+command -v bwrap >/dev/null || { sudo apt-get update && sudo apt-get install -y bubblewrap; }
+# Ubuntu 24.04 lets only programs with an AppArmor profile create the user
+# namespaces bwrap needs.
+if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
+# The test skips without these, and a skip would pass.
+command -v ssh-agent >/dev/null
+bwrap --dev-bind / / true
+
+exec .config/mise/tasks/check/harness-sealed

@@ -38,7 +38,7 @@ impl Runtime {
         if self.interaction.take_redraw() {
             let mut rendering = self.rendering.borrow_mut();
             rendering.transcript.render_requests.request(Reason::Modal);
-            rendering.transcript.render_requests.request(Reason::Footer);
+            rendering.request_footer();
         }
     }
     pub(crate) fn write_transcript_block(&self, text: &str) -> Result<(), String> {
@@ -51,6 +51,10 @@ impl Runtime {
 }
 
 impl Rendering {
+    pub(crate) fn request_footer(&mut self) {
+        self.transcript.render_requests.request(Reason::Footer);
+    }
+
     pub(crate) fn initialize(&mut self, rows: u16, cols: u16, version: &str) -> Result<(), String> {
         self.geometry(rows, cols)?;
         self.active = true;

@@ -217,6 +217,10 @@ impl<T: HttpTransport + Clone + 'static> SessionHost<T> {
             .scope
             .clone();
         let removed_scope = self.control.scheduler.take_registration(&scope)?;
+        #[expect(
+            clippy::expect_used,
+            reason = "the session was found above and only this method removes it"
+        )]
         let removed_registration = self
             .control
             .sessions

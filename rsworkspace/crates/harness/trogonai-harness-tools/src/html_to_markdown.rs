@@ -8,7 +8,7 @@ use trogonai_harness_text::ascii::is_whitespace;
 
 mod constants;
 pub use constants::DEFAULT_MAX_OUTPUT_BYTES;
-use constants::{ATTRIBUTE_DECODE_SLACK, MAX_ENTITY_SCAN_BYTES, MAX_TAG_NAME_BYTES, TAG_NAMES_ARE_ASCII};
+use constants::{ATTRIBUTE_DECODE_SLACK, MAX_ENTITY_SCAN_BYTES, MAX_TAG_NAME_BYTES};
 
 /// How much markdown the caller is willing to be handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,8 +97,8 @@ impl TagName {
         Self { bytes, len }
     }
 
-    fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..self.len]).expect(TAG_NAMES_ARE_ASCII)
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
     }
 }
 
@@ -186,9 +186,9 @@ impl Parser {
         }
         let attrs = &tag[name_end..];
         let lowered = TagName::lowercased(&tag[..name_end]);
-        let name = lowered.as_str();
+        let name = lowered.as_bytes();
 
-        if name == "title" {
+        if name == b"title" {
             if closing {
                 self.title_active = false;
             } else if !self_closing && self.title.is_empty() {
@@ -221,29 +221,28 @@ impl Parser {
         }
 
         match name {
-            "p" | "div" | "section" | "article" | "main" | "header" | "footer" | "blockquote" | "ul" | "ol" => {
-                self.block_break()
-            }
-            "br" => self.soft_break(),
-            "li" => {
+            b"p" | b"div" | b"section" | b"article" | b"main" | b"header" | b"footer" | b"blockquote" | b"ul"
+            | b"ol" => self.block_break(),
+            b"br" => self.soft_break(),
+            b"li" => {
                 self.block_break();
                 if !closing {
                     self.append_slice(b"- ");
                 }
             }
-            "a" => {
+            b"a" => {
                 if closing {
                     self.flush_link();
                 } else if self.link.is_none() {
                     self.link = attribute_value(attrs, b"href").map(|href| ActiveLink { href, text: Vec::new() });
                 }
             }
-            "code" => {
+            b"code" => {
                 if self.pre_depth == 0 {
                     self.append_byte(b'`');
                 }
             }
-            "pre" => {
+            b"pre" => {
                 if closing {
                     self.pre_depth = self.pre_depth.saturating_sub(1);
                     self.trim_trailing_whitespace();
@@ -255,14 +254,14 @@ impl Parser {
                     self.pre_depth += 1;
                 }
             }
-            "tr" => {
+            b"tr" => {
                 if closing {
                     self.close_table_cell();
                     self.append_byte(b'|');
                 }
                 self.block_break();
             }
-            "th" | "td" => {
+            b"th" | b"td" => {
                 if closing {
                     self.close_table_cell();
                 } else {
@@ -270,7 +269,7 @@ impl Parser {
                     self.table_cell_open = true;
                 }
             }
-            "img" => {
+            b"img" => {
                 if !closing && let Some(alt) = attribute_value(attrs, b"alt") {
                     self.append_text(&alt);
                 }
@@ -554,15 +553,14 @@ fn tag_name_end(tag: &[u8]) -> usize {
         .unwrap_or(tag.len())
 }
 
-fn is_suppressed_tag(name: &str) -> bool {
+fn is_suppressed_tag(name: &[u8]) -> bool {
     matches!(
         name,
-        "script" | "style" | "head" | "noscript" | "template" | "svg" | "canvas"
+        b"script" | b"style" | b"head" | b"noscript" | b"template" | b"svg" | b"canvas"
     )
 }
 
-fn heading_level(name: &str) -> Option<u8> {
-    let bytes = name.as_bytes();
+fn heading_level(bytes: &[u8]) -> Option<u8> {
     if bytes.len() != 2 || bytes[0] != b'h' {
         return None;
     }

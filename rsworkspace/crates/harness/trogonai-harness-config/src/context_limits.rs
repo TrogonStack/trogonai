@@ -35,6 +35,8 @@ pub enum Name {
     McpServerInstructionsBytes,
     /// The schema of an MCP tool the model selected.
     McpSelectedSchemaBytes,
+    /// Every MCP tool offered from a turn's first request, before any search.
+    McpUpfrontSchemaBytes,
     /// One project instruction file.
     ProjectInstructionFileBytes,
     /// Every project instruction file together.
@@ -45,7 +47,7 @@ pub enum Name {
 
 impl Name {
     /// How many limits there are.
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 12;
 
     /// Every limit, in the order they are stored.
     pub const ALL: [Self; Self::COUNT] = [
@@ -57,6 +59,7 @@ impl Name {
         Self::McpSearchResultBytes,
         Self::McpServerInstructionsBytes,
         Self::McpSelectedSchemaBytes,
+        Self::McpUpfrontSchemaBytes,
         Self::ProjectInstructionFileBytes,
         Self::ProjectInstructionsTotalBytes,
         Self::ImageAdapterOutputBytes,
@@ -74,6 +77,7 @@ impl Name {
             Self::McpSearchResultBytes => "mcp_search_result_bytes",
             Self::McpServerInstructionsBytes => "mcp_server_instructions_bytes",
             Self::McpSelectedSchemaBytes => "mcp_selected_schema_bytes",
+            Self::McpUpfrontSchemaBytes => "mcp_upfront_schema_bytes",
             Self::ProjectInstructionFileBytes => "project_instruction_file_bytes",
             Self::ProjectInstructionsTotalBytes => "project_instructions_total_bytes",
             Self::ImageAdapterOutputBytes => "image_adapter_output_bytes",
@@ -89,6 +93,7 @@ impl Name {
             Self::SkillChunkBytes | Self::ImageAdapterOutputBytes => 20 * 1024,
             Self::SkillFileBytes => 1024 * 1024,
             Self::McpServerInstructionsBytes => 2 * 1024,
+            Self::McpUpfrontSchemaBytes => 32 * 1024,
             Self::McpSelectedSchemaBytes | Self::ProjectInstructionFileBytes => 64 * 1024,
             Self::ProjectInstructionsTotalBytes => 128 * 1024,
         }

@@ -1,0 +1,54 @@
+[package]
+name = "board-acp-worker"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+acp-nats = { workspace = true }
+agent-client-protocol = { workspace = true }
+anyhow = { workspace = true }
+async-nats = { workspace = true }
+async-trait = { workspace = true }
+board-client = { workspace = true }
+clap = { workspace = true, features = ["env"] }
+connectrpc = { workspace = true }
+futures-util = { workspace = true }
+hex = { workspace = true }
+humantime = { workspace = true }
+opentelemetry = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+trogon-nats = { workspace = true }
+trogon-sandbox-client = { workspace = true }
+trogon-sandbox-contract = { workspace = true }
+trogon-std = { workspace = true, features = ["signal"] }
+trogon-telemetry = { workspace = true }
+ulid = { workspace = true }
+
+[dev-dependencies]
+acp-nats-agent = { workspace = true }
+axum = { workspace = true, features = ["http2"] }
+board-domain = { workspace = true }
+board-runtime = { workspace = true, features = ["test-support"] }
+board-server = { workspace = true }
+buffa = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["signal", "test-support"] }
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }

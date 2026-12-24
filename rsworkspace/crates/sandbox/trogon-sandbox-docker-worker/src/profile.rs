@@ -11,13 +11,17 @@ mod constants;
 use constants::{MIN_DISK_MIB, MIN_VCPU_MILLIS};
 
 /// The ranges this worker claims. Each maximum is clamped up to its minimum, so a range is always valid.
-/// CPU is always enforceable (NanoCPUs). A disk
+/// A CPU size rides on `NanoCPUs`, which a daemon without the CPU CFS scheduler or the cgroup `cpu` controller
+/// refuses, so it is advertised only when `cpu_limit` says the daemon accepted one at startup. A disk
 /// quota rides on `StorageOpt size`, which only some storage drivers accept
 /// (overlay2 on xfs with `pquota`, zfs, btrfs), so it is advertised only when
 /// the operator names a ceiling.
-pub fn resources(max_vcpus: u32, max_disk_mib: Option<u32>) -> ResourceCapability {
+pub fn resources(max_vcpus: u32, max_disk_mib: Option<u32>, cpu_limit: bool) -> ResourceCapability {
     ResourceCapability {
-        vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, max_vcpus.saturating_mul(1000).max(MIN_VCPU_MILLIS)).ok(),
+        vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, max_vcpus.saturating_mul(1000).max(MIN_VCPU_MILLIS))
+            .ok()
+            .filter(|_| cpu_limit),
+        memory_mib: None,
         disk_mib: max_disk_mib.and_then(|max| ResourceRange::new(MIN_DISK_MIB, max.max(MIN_DISK_MIB)).ok()),
         reports_usage_gauges: CapabilitySupport::Supported,
         enforces_cpu_time_limit: CapabilitySupport::Unsupported,
@@ -115,7 +119,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         // The container engine is the worker's own host: no region choice.
         regions: Vec::new(),
         supports_native_passthrough: CapabilitySupport::Supported,
-        ..Default::default()
+        ..PlacementCapability::container_only()
     },
     ingress: Default::default(),
 });

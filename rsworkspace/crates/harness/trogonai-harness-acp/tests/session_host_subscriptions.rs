@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Subscription intake requests bounded continuation without creating user intent.
 
 #[path = "support/external_worker_e1_host.rs"]
@@ -201,6 +202,7 @@ impl Watch {
                 }),
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::default(),
+                permission_category: None,
             },
             calls: AtomicUsize::new(0),
             live: Arc::default(),

@@ -1,0 +1,192 @@
+{
+  "schema": 1,
+  "description": "Interoperability qualification matrix. observed.json records the last real-engine run.",
+  "protocol": "2026-04-01",
+  "planes": {
+    "durableObjects": {
+      "capability": "object.state.v1",
+      "exclusiveTurns": {
+        "capability": "object.turn.v1",
+        "fifo": {
+          "capability": "object.turn.fifo.v1",
+          "coverage": "All four SDKs queued on one key over alternating transports, then reversed",
+          "expectedBalances": [1, 2, 3, 4]
+        },
+        "coverage": "Same ordered SDK and transport pairs as durableObjects",
+        "scenarios": ["wait-before-handler", "renew-while-running", "commit-and-release", "recover-earlier-receipt"]
+      },
+      "identity": ["origin", "name", "key"],
+      "nativeCodec": "JSON then base64url without padding for state and retained results",
+      "fingerprints": "../object_fingerprints.json",
+      "writers": ["rust", "python", "typescript", "elixir"],
+      "readers": ["rust", "python", "typescript", "elixir"],
+      "transportPairs": [
+        {"writer": "nats", "reader": "connect"},
+        {"writer": "connect", "reader": "nats"}
+      ],
+      "coverage": "Every writer, reader and transport pair with fresh processes, without codec adapters",
+      "scenarios": ["read-after-write", "retry-after-later-write", "command-conflict", "update-and-retry"]
+    },
+    "durableActors": {
+      "capability": "object.invoke.v1",
+      "identity": ["origin", "name", "key", "invocationId"],
+      "rotation": ["rust", "python", "typescript", "elixir"],
+      "roles": ["caller", "worker", "replacement", "observer"],
+      "transportPairs": [["nats", "connect"], ["connect", "nats"]],
+      "scenarios": ["offline-submit", "deduplicate", "checkpoint", "kill-worker", "resume-before-next", "retain-results"],
+      "expectedAttempts": [2, 1],
+      "interruptAfterStep": 3,
+      "expectedResults": [4, 7]
+    },
+    "clientWorkerInvocation": {
+      "transport": {
+        "request": "Connect-RPC HTTP for high-level clients; NATS for the low-level NatsNetwork row",
+        "delivery": "NATS execute messages in every row"
+      },
+      "nativeCodec": {
+        "rust": "JSON then padded standard base64",
+        "python": "JSON then base64url without padding",
+        "typescript": "JSON then base64url without padding",
+        "elixir": "JSON then base64url without padding"
+      },
+      "workerParamShapes": {
+        "rust": "with workflow:args, an array of Value; without it, the whole param as one Value",
+        "python": "decoded object {func, args, kwargs}",
+        "typescript": "decoded array of arguments",
+        "elixir": "decoded list of arguments"
+      },
+      "rows": [
+        {"client": "rust", "worker": "rust", "nativeQualified": true, "adapter": "none"},
+        {"client": "rust", "worker": "python", "nativeQualified": false, "adapter": "manual URL-safe result decode"},
+        {"client": "rust", "worker": "typescript", "nativeQualified": false, "adapter": "manual URL-safe result decode"},
+        {"client": "rust", "worker": "elixir", "nativeQualified": false, "adapter": "URL-safe request Value plus manual URL-safe result decode"},
+        {"client": "python", "worker": "rust", "nativeQualified": false, "adapter": "standard-base64 codec for request and result"},
+        {"client": "python", "worker": "python", "nativeQualified": true, "adapter": "none"},
+        {"client": "python", "worker": "typescript", "nativeQualified": true, "adapter": "none"},
+        {"client": "python", "worker": "elixir", "nativeQualified": true, "adapter": "none"},
+        {"client": "typescript", "worker": "rust", "nativeQualified": false, "adapter": "standard-base64 codec for request and result"},
+        {"client": "typescript", "worker": "python", "nativeQualified": true, "adapter": "none"},
+        {"client": "typescript", "worker": "typescript", "nativeQualified": true, "adapter": "none"},
+        {"client": "typescript", "worker": "elixir", "nativeQualified": true, "adapter": "none"},
+        {"client": "elixir", "worker": "rust", "nativeQualified": false, "adapter": "standard-base64 raw request Value and result decode"},
+        {"client": "elixir", "worker": "python", "nativeQualified": true, "adapter": "none"},
+        {"client": "elixir", "worker": "typescript", "nativeQualified": true, "adapter": "none"},
+        {"client": "elixir", "worker": "elixir", "nativeQualified": true, "adapter": "none"}
+      ]
+    },
+    "signalInbox": {
+      "transport": {
+        "request": "Connect-RPC HTTP SignalService",
+        "delivery": "engine-native logical inbox scoped to one origin"
+      },
+      "identity": "(inbox, signal, messageId) within one origin",
+      "nativeCodec": {
+        "rust": "JSON then padded standard base64",
+        "python": "JSON then base64url without padding",
+        "typescript": "JSON then base64url without padding",
+        "elixir": "JSON then base64url without padding"
+      },
+      "codecRule": "The sender supplies the receiver's required payload wire shape. Same-codec-family pairs are native. Across families, a Rust sender uses URL-safe no-pad data for a URL-safe receiver, and a non-Rust sender uses padded standard base64 for a Rust receiver. Dedupe pairs use one common encoding: native within a family, URL-safe no-pad across families.",
+      "expectedOutcomes": {
+        "sendReceive": "received",
+        "roundRobin": "chained-across-four-sdks",
+        "rollover": "rolled-over",
+        "dedupe": "duplicate-and-conflict",
+        "receiptClose": "closed"
+      },
+      "scenarios": [
+        {
+          "name": "sendReceive",
+          "coverage": "all 16 ordered pairs",
+          "checks": "payload, headers, messageId, sequence and delivery count round-trip"
+        },
+        {
+          "name": "roundRobin",
+          "coverage": "one inbox across all four SDKs",
+          "checks": "Rust to Python to TypeScript to Elixir to Rust; each receiver gets the preceding sender's payload and messageId"
+        },
+        {
+          "name": "rollover",
+          "coverage": "all 16 ordered pairs",
+          "checks": "successor binds generation 2 and receives the first unconsumed sequence; both SDKs then observe generation_closed at an unassigned generation-1 cursor"
+        },
+        {
+          "name": "dedupe",
+          "coverage": "all 16 ordered pairs",
+          "checks": "same identity and payload returns duplicate; different payload returns conflict"
+        },
+        {
+          "name": "receiptClose",
+          "coverage": "all 12 ordered pairs with distinct SDKs",
+          "checks": "observer reads the receipt, closes the inbox, and reads the retained receipt"
+        }
+      ],
+      "rows": [
+        {"writer": "rust", "reader": "rust", "nativeQualified": true, "adapter": "none"},
+        {"writer": "rust", "reader": "python", "nativeQualified": false, "adapter": "Rust sender encodes the payload Value as URL-safe base64 without padding"},
+        {"writer": "rust", "reader": "typescript", "nativeQualified": false, "adapter": "Rust sender encodes the payload Value as URL-safe base64 without padding"},
+        {"writer": "rust", "reader": "elixir", "nativeQualified": false, "adapter": "Rust sender encodes the payload Value as URL-safe base64 without padding"},
+        {"writer": "python", "reader": "rust", "nativeQualified": false, "adapter": "Python sender uses the padded standard-base64 codec for the payload"},
+        {"writer": "python", "reader": "python", "nativeQualified": true, "adapter": "none"},
+        {"writer": "python", "reader": "typescript", "nativeQualified": true, "adapter": "none"},
+        {"writer": "python", "reader": "elixir", "nativeQualified": true, "adapter": "none"},
+        {"writer": "typescript", "reader": "rust", "nativeQualified": false, "adapter": "TypeScript sender uses the padded standard-base64 codec for the payload"},
+        {"writer": "typescript", "reader": "python", "nativeQualified": true, "adapter": "none"},
+        {"writer": "typescript", "reader": "typescript", "nativeQualified": true, "adapter": "none"},
+        {"writer": "typescript", "reader": "elixir", "nativeQualified": true, "adapter": "none"},
+        {"writer": "elixir", "reader": "rust", "nativeQualified": false, "adapter": "Elixir sender uses padded standard base64 for the payload Value"},
+        {"writer": "elixir", "reader": "python", "nativeQualified": true, "adapter": "none"},
+        {"writer": "elixir", "reader": "typescript", "nativeQualified": true, "adapter": "none"},
+        {"writer": "elixir", "reader": "elixir", "nativeQualified": true, "adapter": "none"}
+      ]
+    },
+    "journalReplay": {
+      "runAffinity": "A run's live replay and takeover must stay on the SDK that wrote its journal. Offline cross-SDK replay probes are diagnostics only.",
+      "layouts": {
+        "rust": "slash: <root>/<seq>",
+        "python": "slash: <root>/<seq>",
+        "typescript": "dot: <root>.<seq>",
+        "elixir": "slash: <root>/<seq>"
+      },
+      "rows": [
+        {"writer": "rust", "reader": "rust", "qualified": true},
+        {"writer": "rust", "reader": "python", "qualified": false},
+        {"writer": "rust", "reader": "typescript", "qualified": false},
+        {"writer": "rust", "reader": "elixir", "qualified": false},
+        {"writer": "python", "reader": "rust", "qualified": false},
+        {"writer": "python", "reader": "python", "qualified": true},
+        {"writer": "python", "reader": "typescript", "qualified": false},
+        {"writer": "python", "reader": "elixir", "qualified": false},
+        {"writer": "typescript", "reader": "rust", "qualified": false},
+        {"writer": "typescript", "reader": "python", "qualified": false},
+        {"writer": "typescript", "reader": "typescript", "qualified": true},
+        {"writer": "typescript", "reader": "elixir", "qualified": false},
+        {"writer": "elixir", "reader": "rust", "qualified": false},
+        {"writer": "elixir", "reader": "python", "qualified": false},
+        {"writer": "elixir", "reader": "typescript", "qualified": false},
+        {"writer": "elixir", "reader": "elixir", "qualified": true}
+      ]
+    },
+    "recovery": {
+      "runAffinity": "A run's recovery qualification stays on the SDK that wrote its journal. Each SDK runs the shared cases against its own local backend and a live engine.",
+      "cases": "recovery/cases.json",
+      "runner": "DURABLE_NATS_E2E=1 pnpm --dir sdks/ts exec vitest run test/recovery.test.ts",
+      "rows": [
+        {
+          "sdk": "typescript",
+          "localBackend": "LocalNetwork",
+          "engine": "durable-nats",
+          "sameSdkAffinity": true,
+          "qualified": true
+        },
+        {
+          "sdk": "rust",
+          "localBackend": "LocalNetwork",
+          "engine": "durable-nats",
+          "sameSdkAffinity": true,
+          "qualified": true
+        }
+      ]
+    }
+  }
+}

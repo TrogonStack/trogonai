@@ -1,5 +1,6 @@
 //! Cancellation of a polled replacement at the public directory-sync boundary.
 #![cfg(unix)]
+#![allow(clippy::unwrap_used)]
 
 #[path = "support/archive_replacement_boundary.rs"]
 mod support;

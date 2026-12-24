@@ -165,6 +165,7 @@ fn turn_ctx_tapped(tap: Collected, hooks: bool) -> AcpContext<OfflineTransport> 
     state.active_session = Some(active_session());
     let handles = state.prompt_handles().expect("a session to run in");
     let dispatched = PromptRequest {
+        input: Default::default(),
         id: Some(RequestId::Integer(1)),
         params: None,
         mode: ModeId::new("inspect").expect("valid mode id"),
@@ -212,6 +213,7 @@ fn child_dispatch_carries_exact_admission_without_retaining_or_widening_it() {
                     input_schema: serde_json::json!({}),
                     permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
                     risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+                    permission_category: None,
                 })))
                 .unwrap(),
         );

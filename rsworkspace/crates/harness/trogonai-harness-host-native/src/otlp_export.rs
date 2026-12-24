@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::embedded_component::{ComponentCode, component_engine_config};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use http_body_util::combinators::UnsyncBoxBody;
@@ -32,7 +33,7 @@ use trogonai_harness_telemetry::{
     TurnOutcome,
 };
 use wasmtime::component::{Component, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::clocks::{WasiClocksCtx, WasiClocksCtxView, WasiClocksView};
 use wasmtime_wasi::random::{WasiRandomCtx, WasiRandomView};
 use wasmtime_wasi_http::{
@@ -140,19 +141,6 @@ impl WasiHttpHooks for CollectorGrant {
             let (response, io) = default_send_request(request, options).await?;
             Ok((response.map(BodyExt::boxed_unsync), Box::new(io) as HttpIo))
         })
-    }
-}
-
-/// Makes the workspace's TLS provider the process default, unless one is set.
-///
-/// The exporter's HTTPS goes through `wasmtime-wasi-http`, which builds its
-/// client from the process default. Two providers are compiled in (`ureq`
-/// brings `ring`, the workspace `aws-lc-rs`), so rustls will not pick one on
-/// its own and the first HTTPS export panicked.
-fn install_tls_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // Losing a race to another installer leaves a default all the same.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     }
 }
 
@@ -267,10 +255,7 @@ impl WasiRandomView for State {
 ///
 /// [`OtlpExportError::Component`] when the engine cannot be configured.
 pub fn exporter_engine() -> Result<Engine, OtlpExportError> {
-    let mut config = Config::new();
-    config.wasm_component_model_async(true);
-    config.epoch_interruption(true);
-    Engine::new(&config).map_err(|error| OtlpExportError::Component(error.to_string()))
+    Engine::new(&component_engine_config()).map_err(|error| OtlpExportError::Component(error.to_string()))
 }
 
 /// A loaded, configured exporter instance. Mutable access serializes calls.
@@ -284,16 +269,18 @@ pub struct OtlpExporterComponent {
 }
 
 impl OtlpExporterComponent {
-    /// Instantiates the component in `bytes`, grants it the configured
+    /// Instantiates the component in `code`, grants it the configured
     /// endpoints' origins, and configures it.
     ///
     /// # Errors
     ///
     /// When an endpoint is not a usable URL, the component is not an
     /// `otlp-exporter`, or it refuses the configuration.
-    pub async fn load(engine: &Engine, bytes: &[u8], config: &ExporterConfig) -> Result<Self, OtlpExportError> {
+    pub async fn load(engine: &Engine, code: &ComponentCode, config: &ExporterConfig) -> Result<Self, OtlpExportError> {
         let grant = CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
-        let component = Component::new(engine, bytes).map_err(|error| OtlpExportError::Component(error.to_string()))?;
+        let component = code
+            .load(engine)
+            .map_err(|error| OtlpExportError::Component(error.to_string()))?;
         admissible(engine, &component)?;
         let timeout = config.timeout.saturating_add(SLACK);
         let mut store = Store::new(
@@ -522,9 +509,18 @@ impl OtlpExport {
     ///
     /// [`OtlpExportError::Endpoint`] for an endpoint that is not a URL, and
     /// [`OtlpExportError::Thread`] when the thread cannot start.
-    pub fn start(bytes: Vec<u8>, config: ExporterConfig, tracer: Arc<Tracer>) -> Result<Arc<Self>, OtlpExportError> {
+    pub fn start(
+        code: impl Into<ComponentCode>,
+        config: ExporterConfig,
+        tracer: Arc<Tracer>,
+    ) -> Result<Arc<Self>, OtlpExportError> {
+        let code = code.into();
         CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
-        install_tls_provider();
+        // The exporter's HTTPS goes through `wasmtime-wasi-http`, which builds
+        // its client from the process default. Two providers are compiled in
+        // (`ureq` brings `ring`, the workspace `aws-lc-rs`), so without one
+        // installed rustls panics on the first HTTPS export.
+        trogon_std::install_default_crypto_provider();
         let engine = exporter_engine()?;
         let (queue, records) = tokio::sync::mpsc::channel(BUFFERED_RECORDS);
         let counts = Arc::new(ExportCounts::default());
@@ -541,7 +537,7 @@ impl OtlpExport {
                         stopped: &stopped,
                         tracer: &tracer,
                     };
-                    run(&run_seams, &bytes, &config, records);
+                    run(&run_seams, &code, &config, records);
                 })
                 .map_err(|error| OtlpExportError::Thread(error.to_string()))?
         };
@@ -665,7 +661,12 @@ impl Run<'_> {
 }
 
 /// The export thread: one instance, records in order, sent in batches.
-fn run(seams: &Run<'_>, bytes: &[u8], config: &ExporterConfig, mut records: tokio::sync::mpsc::Receiver<Message>) {
+fn run(
+    seams: &Run<'_>,
+    code: &ComponentCode,
+    config: &ExporterConfig,
+    mut records: tokio::sync::mpsc::Receiver<Message>,
+) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         seams.stopped.store(true, Ordering::Release);
         seams.counts.problem("the export runtime could not start".to_owned());
@@ -686,7 +687,7 @@ fn run(seams: &Run<'_>, bytes: &[u8], config: &ExporterConfig, mut records: toki
             .ok()
     };
     runtime.block_on(async {
-        let mut exporter = match OtlpExporterComponent::load(seams.engine, bytes, config).await {
+        let mut exporter = match OtlpExporterComponent::load(seams.engine, code, config).await {
             Ok(loaded) => Some(loaded),
             Err(error) => {
                 seams.failed("exporter_unavailable", error.to_string());
@@ -860,6 +861,8 @@ pub fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             started_at: unix_nanos(started.started_at),
             trace_state: started.trace_state.as_ref().map(|state| state.as_str().to_owned()),
             previous_turn: started.previous_turn.map(context_out),
+            agent_version: started.agent_version.clone(),
+            model_profile: started.model_profile.clone(),
         }),
         TelemetryRecord::TurnFinished(finished) => types::TelemetryRecord::TurnFinished(types::TurnFinished {
             span: position_out(&finished.span),
@@ -867,6 +870,8 @@ pub fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             started_at: unix_nanos(finished.started_at),
             duration_nanos: nanos(finished.duration),
             outcome: outcome_out(finished.outcome),
+            agent_version: finished.agent_version.clone(),
+            model_profile: finished.model_profile.clone(),
         }),
         TelemetryRecord::ModelCall(call) => types::TelemetryRecord::ModelCall(types::ModelCall {
             span: position_out(&call.span),

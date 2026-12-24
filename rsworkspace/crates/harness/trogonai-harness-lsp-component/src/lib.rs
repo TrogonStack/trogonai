@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! `language-server` guest: the Language Server Protocol client behind the
 //! typed `trogonstack:trogonai-lsp` interface.
 //!

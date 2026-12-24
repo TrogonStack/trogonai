@@ -8,6 +8,8 @@
 //! rest of the settings document out of the guest's reach and untouched, is
 //! tested against the document itself.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::sync::Arc;

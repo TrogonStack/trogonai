@@ -36,7 +36,7 @@ async fn outstanding<T: serde::Serialize>(
 ) -> Result<async_nats::Subscriber, Boxed> {
     let inbox = fixture.nats.client.new_inbox();
     let subscriber = fixture.nats.client.subscribe(inbox.clone()).await?;
-    fixture.nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&fixture.nats.client).await?;
     let payload = serde_json::to_vec_pretty(request)?;
     let mut headers = async_nats::HeaderMap::new();
     headers.insert(AUTH_HEADER, fixture.signer.sign_verb(&subject, &payload, &lease.scope)?);

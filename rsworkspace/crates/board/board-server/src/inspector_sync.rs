@@ -5,12 +5,21 @@ use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
 };
-use board_domain::{board::ConnectorSyncGrant, thread::SlackImportOrigin};
+use board_domain::{
+    board::{ChannelPath, ConnectorSyncGrant, Principal, PrincipalId},
+    thread::{
+        ConnectorDeliveryStateExt, ConnectorImportMetadata, ConnectorOrigin, ConnectorTarget, Message,
+        SlackImportOrigin, ThreadState,
+    },
+};
 use connectrpc::RequestContext;
 use http::{HeaderMap, header::CACHE_CONTROL};
 use serde::Serialize;
 
 use crate::{Gateway, rpc::service_error, wire_error::failure};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Serialize)]
 struct ExternalOrigin {
@@ -34,6 +43,25 @@ struct ExternalThread {
     thread_id: String,
     origin: Option<ExternalOrigin>,
     messages: Vec<ExternalMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct SlackThread {
+    key: String,
+    origin: SlackImportOrigin,
+    owner: PrincipalId,
+}
+
+impl SlackThread {
+    fn message_origin(&self, metadata: &ConnectorImportMetadata, author: &str) -> Option<SlackImportOrigin> {
+        let key = metadata.key.as_option()?;
+        let origin = metadata.origin.as_option()?;
+        (key.value == self.key
+            && actor_owned_by(author, &self.owner)
+            && origin.thread == self.origin.thread
+            && origin.channel.as_deref() == Some(self.origin.channel.as_str()))
+        .then(|| connector_origin(origin))?
+    }
 }
 
 fn timestamp(value: &str) -> bool {
@@ -67,6 +95,86 @@ fn permalink(key: &str, origin: &SlackImportOrigin) -> Option<String> {
     })
 }
 
+fn connector_origin(origin: &ConnectorOrigin) -> Option<SlackImportOrigin> {
+    Some(SlackImportOrigin {
+        channel: origin.channel.clone()?,
+        thread: origin.thread.clone(),
+        message: origin.message.clone(),
+    })
+}
+
+fn actor_owned_by(author: &str, owner: &PrincipalId) -> bool {
+    let principal = owner.as_str().replace('%', "%25").replace('+', "%2B");
+    author == principal
+        || author
+            .strip_prefix(&principal)
+            .is_some_and(|suffix| suffix.starts_with('+'))
+}
+
+fn slack_thread_from_registration(
+    metadata: &ConnectorImportMetadata,
+    author: &str,
+    bound_workload: &PrincipalId,
+    registration_owner: &Principal,
+    registrations: &[board_runtime::pull_watchers::SyncRegistration],
+) -> Option<SlackThread> {
+    let Principal::Workload(registered_workload) = registration_owner else {
+        return None;
+    };
+    if registered_workload != bound_workload || !actor_owned_by(author, bound_workload) {
+        return None;
+    }
+    let key = metadata.key.as_option()?;
+    if !registrations
+        .iter()
+        .any(|entry| entry.key == key.value && entry.platform == "slack")
+    {
+        return None;
+    }
+    let origin = connector_origin(metadata.origin.as_option()?)?;
+    Some(SlackThread {
+        key: key.value.clone(),
+        origin,
+        owner: bound_workload.clone(),
+    })
+}
+
+async fn imported_slack_thread(
+    gateway: &Gateway,
+    board: &str,
+    state: &ThreadState,
+    root: &Message,
+) -> anyhow::Result<Option<SlackThread>> {
+    let Some(metadata) = root.sync_import.as_option() else {
+        return Ok(None);
+    };
+    let Some(key) = metadata.key.as_option() else {
+        return Ok(None);
+    };
+    let Some(channel) = state.channel.as_deref() else {
+        return Ok(None);
+    };
+    let Ok(channel) = channel.parse::<ChannelPath>() else {
+        return Ok(None);
+    };
+    let board_state = gateway.store.board_state(board).await?;
+    let Some(workload) = board_state.connector_sync_workload(&channel, &key.value).cloned() else {
+        return Ok(None);
+    };
+    let owner = Principal::Workload(workload.clone());
+    let snapshot = gateway.store.pull_watchers().await?.snapshot(board, &owner).await?;
+    let Some(registration) = snapshot.registration() else {
+        return Ok(None);
+    };
+    Ok(slack_thread_from_registration(
+        metadata,
+        &root.author,
+        &workload,
+        registration.owner(),
+        registration.sync(),
+    ))
+}
+
 async fn project(
     gateway: &Gateway,
     caller: &board_runtime::access::Caller,
@@ -74,46 +182,84 @@ async fn project(
     thread: &str,
 ) -> anyhow::Result<ExternalThread> {
     let state = gateway.store.read_thread(board, caller, thread).await?;
-    let linked = state
-        .root()
-        .filter(|root| !root.is_deleted())
-        .and_then(|root| root.slack_origin.as_ref());
-    let origin = linked.and_then(|metadata| {
-        permalink(&metadata.key, &metadata.origin).map(|url| ExternalOrigin {
-            key: metadata.key.clone(),
-            url,
-        })
-    });
-    let copies = if origin.is_some() {
-        gateway.store.slack_copy_records(board, caller, thread).await?
-    } else {
-        Default::default()
+    let root = state.root().filter(|root| !root.is_deleted());
+    let linked = root.and_then(|root| root.slack_origin.as_option());
+    let imported = match root {
+        Some(root) if linked.is_none() => imported_slack_thread(gateway, board, &state, root).await?,
+        _ => None,
     };
+    let origin = linked
+        .and_then(|metadata| {
+            permalink(&metadata.key, metadata.origin.as_option()?).map(|url| ExternalOrigin {
+                key: metadata.key.clone(),
+                url,
+            })
+        })
+        .or_else(|| {
+            let linked = imported.as_ref()?;
+            let url = permalink(&linked.key, &linked.origin)?;
+            Some(ExternalOrigin {
+                key: linked.key.clone(),
+                url,
+            })
+        });
     let messages = state
-        .messages
-        .values()
+        .messages()
         .filter(|message| !message.is_deleted())
         .map(|message| {
-            let origin_url = message.slack_origin.as_ref().and_then(|metadata| {
+            let legacy_origin_url = message.slack_origin.as_option().and_then(|metadata| {
                 linked
                     .filter(|root| {
                         root.key == metadata.key
-                            && root.origin.thread == metadata.origin.thread
-                            && root.origin.channel == metadata.origin.channel
+                            && root.origin.as_option().map(|origin| &origin.thread)
+                                == metadata.origin.as_option().map(|origin| &origin.thread)
+                            && root.origin.as_option().map(|origin| &origin.channel)
+                                == metadata.origin.as_option().map(|origin| &origin.channel)
                     })
-                    .and_then(|_| permalink(&metadata.key, &metadata.origin))
+                    .and_then(|_| permalink(&metadata.key, metadata.origin.as_option()?))
             });
-            let copy_url = copies.get(&message.id).and_then(|copy| {
-                let metadata = linked?;
-                permalink(
-                    &metadata.key,
-                    &SlackImportOrigin {
-                        channel: metadata.origin.channel.clone(),
-                        thread: copy.thread.clone(),
-                        message: copy.message.clone(),
-                    },
-                )
+            let imported_origin = imported
+                .as_ref()
+                .and_then(|linked| linked.message_origin(message.sync_import.as_option()?, &message.author));
+            let origin_url = legacy_origin_url.or_else(|| {
+                let linked = imported.as_ref()?;
+                permalink(&linked.key, imported_origin.as_ref()?)
             });
+            let copy_url = if let Some(metadata) = linked {
+                origin.as_ref().and_then(|_| {
+                    let root = metadata.origin.as_option()?;
+                    let copy = state.connector_delivery().delivered_copy(&message.id, &root.thread)?;
+                    permalink(
+                        &metadata.key,
+                        &SlackImportOrigin {
+                            channel: root.channel.clone(),
+                            thread: copy.thread().value.clone(),
+                            message: copy.message().to_owned(),
+                        },
+                    )
+                })
+            } else if let Some(linked) = imported.as_ref() {
+                origin.as_ref().and_then(|_| {
+                    let owner = trogonai_proto::board::v1::PrincipalId {
+                        value: linked.owner.as_str().to_owned(),
+                    };
+                    let copies = state.connector_delivery().copies(&owner, &message.id);
+                    let target = ConnectorTarget {
+                        value: linked.origin.thread.clone(),
+                    };
+                    let (copy, _) = copies.get(&target)?;
+                    permalink(
+                        &linked.key,
+                        &SlackImportOrigin {
+                            channel: linked.origin.channel.clone(),
+                            thread: copy.thread().value.clone(),
+                            message: copy.message().to_owned(),
+                        },
+                    )
+                })
+            } else {
+                None
+            };
             ExternalMessage {
                 id: message.id.clone(),
                 origin_url,
@@ -133,6 +279,10 @@ pub(crate) async fn read(
     Path((board, thread)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
+    let gateway = match gateway.for_board(&board).await {
+        Ok(scoped) => scoped,
+        Err(error) => return failure(error),
+    };
     let caller = match gateway.caller(&RequestContext::new(headers), &board).await {
         Ok(caller) => caller,
         Err(error) => return failure(error),

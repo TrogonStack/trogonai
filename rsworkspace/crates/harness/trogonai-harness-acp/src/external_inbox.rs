@@ -13,10 +13,14 @@ use trogonai_harness_agent::external_work::{
     PendingExternalResult, ProducerId, RegisteredOperation,
 };
 use trogonai_harness_agent::portable_journal::{Journal, JournalError, JournalEvent, JournalToolResult};
+use trogonai_harness_host::claim_guard::on_own_wake;
 use trogonai_harness_host::handoff::{ClaimAccess, HandoffError, HandoffStore, WorkerClaim};
 use trogonai_harness_host::journal::{JournalId, JournalStoreError};
 
 use crate::worker_handoff::WorkerAuthority;
+
+mod constants;
+use constants::REGISTER_ATTEMPTS;
 
 /// A producer/session binding installed by an admitted host transport.
 #[derive(Clone)]
@@ -34,7 +38,28 @@ impl ExternalInbox {
     }
 
     /// Registers an operation under the current worker's recorded intent.
+    ///
+    /// A store that could not decide (a lock wait that ran out under load, or
+    /// an append it may have kept without acknowledging) is asked again a
+    /// bounded number of times: an exact retry reopens the journal and finds
+    /// the operation if the first attempt stored it. The attempts are bounded
+    /// because the inbox has no cancellation or timer of its own, and a
+    /// cancelled store stays undecided.
     pub async fn register(&self, claim: &WorkerClaim, operation: RegisteredOperation) -> Result<(), ExternalWorkError> {
+        for _ in 1..REGISTER_ATTEMPTS {
+            match self.register_once(claim, operation.clone()).await {
+                Err(error) if undecided(&error) => yield_once().await,
+                result => return result,
+            }
+        }
+        self.register_once(claim, operation).await
+    }
+
+    async fn register_once(
+        &self,
+        claim: &WorkerClaim,
+        operation: RegisteredOperation,
+    ) -> Result<(), ExternalWorkError> {
         let mut journal = self.claimed_journal(claim).await?;
         if let Some(existing) = journal
             .state()
@@ -325,7 +350,7 @@ async fn run_transport<T>(
     let mut completed = None;
     loop {
         let step = {
-            let guarded = Box::pin(poll_fn(|cx| {
+            let guarded = Box::pin(on_own_wake(poll_fn(|cx| {
                 match store.check(claim) {
                     Ok(()) => {}
                     Err(HandoffError::Storage(JournalStoreError::Unavailable)) => {
@@ -350,7 +375,7 @@ async fn run_transport<T>(
                     }
                     Err(error) => Poll::Ready(Err(ExternalWorkError::Authority(error))),
                 }
-            }));
+            })));
             match select(guarded, Box::pin(store.revoked(claim))).await {
                 Either::Left((step, observer)) => {
                     drop(observer);
@@ -375,6 +400,17 @@ async fn run_transport<T>(
         }
         yield_once().await;
     }
+}
+
+/// Whether the store only failed to decide, so an exact retry is safe and may
+/// succeed: a refusal, conflict, or bound is final.
+fn undecided(error: &ExternalWorkError) -> bool {
+    matches!(
+        error,
+        ExternalWorkError::Authority(HandoffError::Storage(JournalStoreError::Unavailable))
+            | ExternalWorkError::Journal(JournalError::Store(JournalStoreError::Unavailable))
+            | ExternalWorkError::Indeterminate(JournalError::Unacknowledged)
+    )
 }
 
 async fn yield_once() {

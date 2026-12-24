@@ -1,5 +1,7 @@
 //! Host provider binding and saved authority contract.
 
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use async_trait::async_trait;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

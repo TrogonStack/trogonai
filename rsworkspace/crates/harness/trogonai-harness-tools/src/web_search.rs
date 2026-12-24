@@ -67,6 +67,7 @@ impl WebSearchTool {
                 .to_value(),
                 risk: WEB_SEARCH_RISK,
                 permission_target: PermissionTarget::ToolName,
+                permission_category: None,
             },
             runtime: None,
             progress: None,

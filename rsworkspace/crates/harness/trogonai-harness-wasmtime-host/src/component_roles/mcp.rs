@@ -464,7 +464,10 @@ impl McpServerComponent {
         let (context, active) = self.context()?;
         let context_rep = context.rep();
         let guest = &self.guest;
-        let runtime = self.runtime.as_mut().unwrap();
+        let runtime = self
+            .runtime
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("MCP connection closed"))?;
         runtime.store.data_mut().base.start();
         let base = &runtime.store.data().base;
         let result = bounded(base.policy.timeout, base.cancel.clone(), async {
@@ -516,7 +519,10 @@ impl McpServerComponent {
         let (context, active) = self.context()?;
         let context_rep = context.rep();
         let guest = &self.guest;
-        let runtime = self.runtime.as_mut().unwrap();
+        let runtime = self
+            .runtime
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("MCP connection closed"))?;
         runtime.store.data_mut().base.start();
         let base = &runtime.store.data().base;
         let result = bounded(base.policy.timeout, base.cancel.clone(), async {
@@ -557,7 +563,10 @@ impl McpServerComponent {
                     "MCP interactive continuations not granted"
                 );
                 let guest = &self.guest;
-                let runtime = self.runtime.as_mut().unwrap();
+                let runtime = self
+                    .runtime
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("MCP connection closed"))?;
                 anyhow::ensure!(
                     self.continuations.len() < runtime.store.data().base.policy.continuations,
                     "MCP continuation capacity reached"
@@ -639,7 +648,10 @@ impl McpServerComponent {
             validate_answer(question, &answer.response)?;
         }
         let guest = &self.guest;
-        let runtime = self.runtime.as_mut().unwrap();
+        let runtime = self
+            .runtime
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("MCP connection closed"))?;
         runtime.store.data_mut().base.start();
         let base = &runtime.store.data().base;
         let result = bounded(base.policy.timeout, base.cancel.clone(), async {
@@ -680,7 +692,10 @@ impl McpServerComponent {
         pending.active.store(false, Ordering::Release);
         self.runtime()?.store.data_mut().contexts.remove(&pending.context);
         let guest = &self.guest;
-        let runtime = self.runtime.as_mut().unwrap();
+        let runtime = self
+            .runtime
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("MCP connection closed"))?;
         runtime.store.data_mut().base.start();
         let base = &runtime.store.data().base;
         let result = bounded(base.policy.timeout, base.cancel.clone(), async {

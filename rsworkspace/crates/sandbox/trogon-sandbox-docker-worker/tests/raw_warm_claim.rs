@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 use std::sync::Arc;
@@ -5,13 +6,17 @@ use std::time::Duration;
 
 use anyhow::{Context, ensure};
 use futures::FutureExt;
-use trogon_sandbox_contract::{CommandEnv, LeaseId, LeaseRequest, NativeHandleResponse, SandboxImage, StreamedOutput};
+use trogon_sandbox_contract::{
+    CommandEnv, LeaseId, LeaseRequest, NativeHandleResponse, ResourceCapability, ResourceRange, SandboxImage,
+    StreamedOutput,
+};
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
-use trogon_sandbox_providers::LocalDockerProvider;
+use trogon_sandbox_providers::{BollardEngine, LifelineTie, LocalDockerProvider};
 
+mod cpu_limit_support;
 mod image_support;
 mod raw_warm_claim_support;
 #[path = "targeted_process_support/snapshot.rs"]
@@ -33,7 +38,7 @@ async fn command(
     provider
         .run_command_for_lease(
             lease,
-            vec!["node".into(), "-e".into(), script],
+            vec!["node".into(), "--input-type=module".into(), "-e".into(), script],
             Some("/tmp".into()),
             &CommandEnv::default(),
             5,
@@ -46,6 +51,9 @@ async fn command(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_native_custody() -> anyhow::Result<()> {
+    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
+        return Ok(());
+    }
     let nats = Nats::start().await?;
     let nonce = fresh_id();
     let owner = format!("raw-warm-provider-{nonce}");
@@ -60,13 +68,18 @@ async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_nat
         snapshot = Some(snapshot::SnapshotFixture::prepare(&docker, &mut fixture_native, &fixture_owner).await?);
         let snapshot = snapshot.as_mut().context("fixture state not prepared")?;
         provider = Some(DockerWorkerProvider::new(
-            LocalDockerProvider::with_default_engine(IMAGE.into())?.with_owner(owner.clone()),
+            LocalDockerProvider::new(
+                Arc::new(BollardEngine::connect()?.with_test_lifeline(nats.lifeline.to_owned(), LifelineTie::LabelOnly)),
+                IMAGE.into(),
+            )
+            .with_owner(owner.clone()),
             IMAGE.into(), async_nats::jetstream::new(nats.client.clone()), nats.url.clone(),
             "raw-warm-library-worker".into(), adapter::build_oci_client(vec![trogon_sandbox_oci::RegistryHost::new(snapshot.reference.registry.clone())?])?,
             snapshot.reference.registry.clone(), None, Arc::new(DigestCache::new(4)),
             trogon_sandbox_volumes::VolumeRegion::new("us-east-1").ok(), None,
             WarmPoolConfig { enabled: false, max_pool_size_per_digest: 1, max_total_warm: 1, max_idle_seconds: 600 },
-        )?);
+        )?
+        .with_resources(ResourceCapability { vcpu_millis: ResourceRange::new(100, 4000).ok(), ..ResourceCapability::default() }));
         let provider = provider.as_ref().context("provider not built")?;
         let image = SandboxImage::Snapshot { reference: snapshot.reference.clone(), parent: None };
         let positive_lease = LeaseId::new(format!("raw-warm-valid-positive-{nonce}"));
@@ -79,7 +92,7 @@ async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_nat
         ensure!(docker.inspect_container(receipt.sandbox_id.as_str(), None).await?.image.as_ref() == Some(&imported_id),
             "raw claim positive did not use its actual immutable snapshot import");
         let output = command(provider, &positive_lease,
-            format!("if(require('fs').readFileSync('/tmp/rollback-snapshot-control','utf8')!=={:?})process.exit(7);process.stdout.write('raw-claim-valid-snapshot')", snapshot.marker())).await?;
+            format!("import fs from 'node:fs';if(fs.readFileSync('/tmp/rollback-snapshot-control','utf8')!=={:?})process.exit(7);process.stdout.write('raw-claim-valid-snapshot')", snapshot.marker())).await?;
         ensure!(output.exit_code == 0 && output.stdout == b"raw-claim-valid-snapshot" && output.stderr.is_empty()
             && output.timed_out.is_within_deadline() && output.truncated.is_complete(), "raw claim valid snapshot ordinary command positive failed");
         provider.cancel(&positive_lease).await?;
@@ -108,7 +121,7 @@ async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_nat
             let foreign_borrowed = result.as_ref().is_ok_and(|receipt| receipt.sandbox_id.as_str() == allocated.id);
             if let Ok(receipt) = &result { native.register_id(receipt.sandbox_id.as_str()); }
             let command_result = command(provider, &requested_lease,
-                format!("require('fs').writeFileSync('{FORBIDDEN_MARKER}','untrusted-raw-claim');process.stdout.write('counterfeit-executed')")).await;
+                format!("import fs from 'node:fs';fs.writeFileSync('{FORBIDDEN_MARKER}','untrusted-raw-claim');process.stdout.write('counterfeit-executed')")).await;
             let command_refused = command_result.is_err();
             let no_forbidden_effect = allocated.forbidden_effect_absent(&docker).await?;
             let native_birth_preserved = allocated.verify(&docker).await.is_ok();

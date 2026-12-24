@@ -1,5 +1,10 @@
 //! Remembered MCP calls still use the current catalog and ordinary permissions.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +26,7 @@ use terminal_acceptance_tests as terminal_acceptance;
 fn configure(profile: &Profile) -> std::path::PathBuf {
     let wire = profile.home().join("remembered-wire.internal.trogonai.md");
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), json!({"mcp":{"wire":{
-        "command":"/usr/bin/python3", "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable",wire],"required":true
+        "command":"/usr/bin/python3", "args":["-I","-S",stale_tool_scenarios::fixture(),"stdio-mutable-large",wire],"required":true
     }}}).to_string()).unwrap();
     wire
 }
@@ -41,7 +46,7 @@ fn echo(id: &'static str) -> Reply {
     }
 }
 fn ask(profile: &Profile, resume: Option<&str>) -> Value {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = Command::new(tui_binary::path());
     command.args(["ask", "--json"]);
     if let Some(session) = resume {
         command.args(["--resume", session]);
@@ -64,6 +69,10 @@ fn ask(profile: &Profile, resume: Option<&str>) -> Value {
     serde_json::from_slice(&output.stdout).expect("ask JSON")
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
     let provider = Provider::new(vec![
@@ -80,12 +89,17 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
     let _ = ask(&profile, Some(session));
     let requests = provider.requests();
     assert_eq!(requests.len(), 5);
+    let resumed_tools: Vec<_> = requests[3]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    // The server is deferred, so the resumed turn offers selection, and offers the tool only
+    // because the session selected it before. It runs without being selected again.
     assert!(
-        !requests[3]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|tool| tool["function"]["name"] == "mcp_wire_echo_0")
+        resumed_tools.contains(&"mcp_select_tool") && resumed_tools.contains(&"mcp_wire_echo_0"),
+        "{resumed_tools:?}"
     );
     let output = pty_harness::tool_result(&requests[4], "remembered");
     assert!(!output.contains("not selected"), "{output}");
@@ -96,6 +110,10 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls() {
     let name = "native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls";
     if pty_harness::acceptance_child_or_skip(name) {
@@ -128,6 +146,10 @@ fn native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls
     terminal.finish();
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_denied_unselected_mcp_tool_never_reaches_the_server() {
     let provider = Provider::new(vec![echo("denied"), Reply::Text("DENIED_DONE")]);
@@ -143,6 +165,10 @@ fn a_denied_unselected_mcp_tool_never_reaches_the_server() {
     assert!(!output.contains("fixture echo"), "{output}");
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn an_unknown_unselected_mcp_name_never_reaches_the_server() {
     let provider = Provider::new(vec![

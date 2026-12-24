@@ -5,18 +5,20 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_executor::block_on;
 use trogonai_harness_contracts::{
-    AllowAll, ModelContentKind, PermissionMode, PermissionTarget, Tool, ToolError, ToolObservations, ToolOutcome,
-    ToolRisk, ToolSpec,
+    AllowAll, ApprovalPolicy, CallPresentation, FileMutationTool, HostToolExecutionPolicy, ModelContentKind,
+    PermissionMode, PermissionTarget, Tool, ToolError, ToolObservations, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::Host;
 use trogonai_harness_host::memory::{FixedClock, MemoryFileSystem, memory_host};
 use trogonai_harness_mcp::call_result::CallResult;
 use trogonai_harness_mcp::runtime::RuntimeError;
 use trogonai_harness_permissions::SessionGrants;
-use trogonai_harness_tooling::TracedPayloads;
+use trogonai_harness_tooling::argument_mapping::ArgumentMapping;
+use trogonai_harness_tooling::host_tool_runtime::HostToolDefinition;
 use trogonai_harness_tooling::mcp_features::INPUT_REQUIRED_FAILURE;
 use trogonai_harness_tooling::mcp_registry::unsupported_tool_message;
-use trogonai_harness_types::{SessionId, ToolCallId, ToolName, ToolResultMemory, ToolUsage, TurnId};
+use trogonai_harness_tooling::{HostFileMutation, HostToolExecutor, HostToolRuntime, TracedPayloads};
+use trogonai_harness_types::{SessionId, ToolActivityKind, ToolCallId, ToolName, ToolResultMemory, ToolUsage, TurnId};
 
 use super::*;
 use crate::tool_contracts::LiveToolAuthority;
@@ -42,6 +44,7 @@ struct Probe {
     available: bool,
     rejects: Option<String>,
     reply: Reply,
+    declares_mutation: bool,
 }
 
 impl Probe {
@@ -53,10 +56,12 @@ impl Probe {
                 input_schema: serde_json::json!({}),
                 permission_target: PermissionTarget::ToolName,
                 risk: ToolRisk::ReadOnly,
+                permission_category: None,
             },
             available: true,
             rejects: None,
             reply: Reply::Answers(ToolOutcome::text("ran")),
+            declares_mutation: false,
         }
     }
 
@@ -87,6 +92,11 @@ impl Probe {
 
     fn rejecting(mut self, reason: &str) -> Self {
         self.rejects = Some(reason.to_owned());
+        self
+    }
+
+    fn declaring_file_mutation(mut self) -> Self {
+        self.declares_mutation = true;
         self
     }
 }
@@ -123,6 +133,74 @@ impl Tool for Probe {
             None => Ok(()),
         }
     }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        self.declares_mutation.then_some(self as &dyn FileMutationTool)
+    }
+
+    fn host_execution_policy(&self) -> Option<HostToolExecutionPolicy> {
+        self.declares_mutation.then(HostToolExecutionPolicy::default)
+    }
+}
+
+impl FileMutationTool for Probe {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        let text = |field: &str| {
+            arguments
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("{field} is required")))
+        };
+        Ok(MutationInput::Write {
+            path: text("path")?,
+            content: text("content")?,
+        })
+    }
+}
+
+struct HostEditExecutor;
+
+#[async_trait(?Send)]
+impl HostToolExecutor for HostEditExecutor {
+    async fn call(
+        &self,
+        _call_id: &ToolCallId,
+        _name: &ToolName,
+        _arguments_json: &str,
+        _max_result_bytes: usize,
+    ) -> Result<ToolOutcome, ToolError> {
+        Ok(ToolOutcome::text("host result"))
+    }
+}
+
+fn host_edit_registry() -> Registry {
+    let definition = HostToolDefinition {
+        spec: ToolSpec {
+            name: ToolName::new("edit").expect("a host tool may be named edit"),
+            description: "Edit a note through the host".to_owned(),
+            input_schema: serde_json::json!({"type": "object"}),
+            risk: ToolRisk::Irreversible,
+            permission_target: PermissionTarget::PathExisting,
+            permission_category: None,
+        },
+        approval_policy: ApprovalPolicy::AskOnly,
+        requires_approval: true,
+        available: true,
+        provider_executed: false,
+        runs_in_parallel: false,
+        execution_policy: HostToolExecutionPolicy::default(),
+        advertised: true,
+        guidance: None,
+        presentation: CallPresentation::new(ToolActivityKind::Edit),
+        file_mutation: Some(HostFileMutation::Edit),
+        arguments: ArgumentMapping::default(),
+    };
+    let runtime = HostToolRuntime::from_definitions(vec![definition], Arc::new(HostEditExecutor))
+        .expect("the host edit declaration is valid");
+    let mut registry = Registry::new();
+    runtime.register_into(&mut registry).expect("one host tool");
+    registry
 }
 
 /// An MCP runtime that answers every call the same way.
@@ -242,11 +320,12 @@ struct Fixtures {
 
 impl Fixtures {
     fn with(tool: Probe) -> Self {
+        Self::with_registry(Registry::new().with(Arc::new(tool)).expect("a registry of one"))
+    }
+
+    fn with_registry(registry: Registry) -> Self {
         Self {
-            dispatcher: Dispatcher::new(
-                Registry::new().with(Arc::new(tool)).expect("a registry of one"),
-                Arc::new(AllowAll),
-            ),
+            dispatcher: Dispatcher::new(registry, Arc::new(AllowAll)),
             context: ToolContext {
                 cancel: trogonai_harness_host::cancel::CancelToken::new(),
                 trace_parent: None,
@@ -303,6 +382,7 @@ impl Fixtures {
             mutations: None,
             journal: Some(&self.journal),
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         }
     }
@@ -860,6 +940,7 @@ fn dispatched_operational_observations_reach_execution_memory() {
             output_tokens: 3,
             web_search_requests: 1,
         }),
+        selected_dynamic_tool: None,
     });
 
     let result = execution_result_from_dispatch(outcome);
@@ -967,7 +1048,7 @@ fn retained_invocation_scope(same_session: bool, same_turn: bool, same_budget: b
         contents: None,
     });
     assert_eq!(retained.session.as_str(), "s1");
-    let mut fixtures = Fixtures::with(Probe::new("mutation"));
+    let mut fixtures = Fixtures::with(Probe::new("mutation").declaring_file_mutation());
     if !same_session {
         fixtures.context.session_id = SessionId::new("s2").unwrap();
     }
@@ -1044,7 +1125,8 @@ fn commit_retained_write(before: Option<&str>, after: &str, held: bool) -> (Tool
         trogonai_harness_text::PreviewPath::new("note.txt".into(), 0, false).unwrap(),
         vec![trogonai_harness_text::PreviewRow::Addition {
             new_line: Some(1),
-            text: after.into(),
+            // A preview row is one escaped line, without its newline.
+            text: after.trim_end_matches('\n').into(),
         }],
         trogonai_harness_text::PreviewSummary {
             additions: 1,
@@ -1063,7 +1145,7 @@ fn commit_retained_write(before: Option<&str>, after: &str, held: bool) -> (Tool
         commits: std::cell::Cell::new(0),
         contents: held.then(|| (before.map(str::to_owned), after.to_owned())),
     });
-    let mut fixtures = Fixtures::with(Probe::new("mutation"));
+    let mut fixtures = Fixtures::with(Probe::new("mutation").declaring_file_mutation());
     fixtures.context.session_id = SessionId::new("s1").unwrap();
     let authority = FileExecutionAuthorization::new(
         input,
@@ -1103,6 +1185,124 @@ fn a_retained_commit_is_reported_and_tracked_like_a_native_one() {
 }
 
 #[test]
+fn a_host_tool_named_edit_declaring_an_edit_is_prepared_previewed_and_committed() {
+    let registry = host_edit_registry();
+    let root = trogonai_harness_workspace::WorkspaceRoot::new("/w").unwrap();
+    let files = MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_file("/w/note.txt", "before\n");
+    let call = call(
+        "edit",
+        r#"{"path":"note.txt","old_string":"before\n","new_string":"after\n"}"#,
+    );
+
+    let prepared = block_on(trogonai_harness_tooling::prepare_file_mutation_call(
+        &registry,
+        &FileTargetPreparer::new(Arc::new(files.clone())),
+        &root,
+        &call,
+    ))
+    .expect("the host declaration prepares as an edit");
+    assert!(matches!(prepared.input(), MutationInput::Edit { .. }));
+
+    let policy = trogonai_harness_permissions::authorize_prepared(prepared.targets().clone());
+    let change = block_on(trogonai_harness_tooling::approved_change(
+        &files,
+        prepared.input(),
+        &policy,
+    ))
+    .expect("the edit can be previewed");
+    let previewed = trogonai_harness_tooling::prepared_mutation(
+        &change,
+        trogonai_harness_tooling::MutationBinding::new(call.id.as_str(), &call.arguments_json),
+        prepared.input(),
+        policy.clone(),
+    )
+    .expect("the preview fits");
+    assert_eq!(previewed.display_path(), "note.txt");
+    assert_eq!(previewed.after_content(), "after\n");
+
+    let retained = std::rc::Rc::new(RetainedProbe {
+        call: call.clone(),
+        session: SessionId::new("s1").unwrap(),
+        proof: prepared.targets().clone(),
+        preview: previewed.preview().clone(),
+        commits: std::cell::Cell::new(0),
+        contents: Some((Some("before\n".to_owned()), "after\n".to_owned())),
+    });
+    let fixtures = Fixtures::with_registry(registry);
+    let authority = FileExecutionAuthorization::new(prepared.input().clone(), policy)
+        .with_retained(RetainedMutation(retained.clone()));
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::FileMutation(Box::new(authority)),
+        &NOTHING_GRANTED,
+        &[],
+        4096,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id.clone()));
+    request.mutation_approver = Some(trogonai_harness_contracts::MutationApprover::PersonOnce);
+
+    let result = block_on(execute_authorized(&fixtures.machine(), request)).unwrap();
+
+    assert_eq!(retained.commits.get(), 1);
+    assert_eq!(result.status, ToolExecutionStatus::Success);
+    assert_eq!(result.model_output, "edited note.txt (6 bytes)");
+    assert!(result.committed_file_handoff.is_some());
+}
+
+#[test]
+fn a_name_without_a_mutation_declaration_cannot_use_mutation_authority() {
+    let input = MutationInput::Write {
+        path: "note.txt".into(),
+        content: "after".into(),
+    };
+    let proof = block_on(
+        FileTargetPreparer::new(Arc::new(MemoryFileSystem::new().with_directory("/w")))
+            .prepare(&trogonai_harness_workspace::WorkspaceRoot::new("/w").unwrap(), &input),
+    )
+    .unwrap();
+    let call = call("write_file", r#"{"path":"note.txt","content":"after"}"#);
+    let retained = std::rc::Rc::new(RetainedProbe {
+        call: call.clone(),
+        session: SessionId::new("s1").unwrap(),
+        proof: proof.clone(),
+        preview: trogonai_harness_text::FileChangePreview::new(
+            trogonai_harness_text::PreviewPath::new("note.txt".into(), 0, false).unwrap(),
+            vec![trogonai_harness_text::PreviewRow::Addition {
+                new_line: Some(1),
+                text: "after".into(),
+            }],
+            trogonai_harness_text::PreviewSummary {
+                additions: 1,
+                deletions: 0,
+                truncated: false,
+            },
+        )
+        .unwrap(),
+        commits: std::cell::Cell::new(0),
+        contents: None,
+    });
+    let fixtures = Fixtures::with(Probe::new("write_file"));
+    let authority = FileExecutionAuthorization::new(input, trogonai_harness_permissions::authorize_prepared(proof))
+        .with_retained(RetainedMutation(retained.clone()));
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::FileMutation(Box::new(authority)),
+        &NOTHING_GRANTED,
+        &[],
+        4096,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id.clone()));
+    request.mutation_approver = Some(trogonai_harness_contracts::MutationApprover::PersonOnce);
+
+    let result = block_on(execute_authorized(&fixtures.machine(), request));
+
+    assert!(matches!(result, Err(ToolRunError::Failed(reason)) if reason == INVALID_MUTATION_AUTHORITY));
+    assert_eq!(retained.commits.get(), 0);
+}
+
+#[test]
 fn a_retained_commit_that_changes_nothing_says_so() {
     let (result, commits) = commit_retained_write(Some("same\n"), "same\n", true);
 
@@ -1127,3 +1327,108 @@ fn a_lease_without_its_contents_is_reported_in_the_hosts_words() {
 /// turn's dispatcher. The sandbox is the memory host's scripted one, so each
 /// test states exactly which calls the program makes.
 mod script_run_tests;
+
+/// An MCP runtime that keeps the idempotency key each call arrived with.
+#[derive(Default)]
+struct KeyRecording(Mutex<Vec<String>>);
+
+#[async_trait::async_trait(?Send)]
+impl DynamicToolCaller for KeyRecording {
+    async fn call(&self, _name: &str, _arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
+        unreachable!("a tool calls through call_with_meta")
+    }
+
+    async fn call_with_meta(
+        &self,
+        _name: &str,
+        _arguments_json: &str,
+        _access: Access<'_>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
+    ) -> Result<Option<CallResult>, RuntimeError> {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .push(meta.idempotency_key.expect("every MCP call has a key").to_owned());
+        Ok(Some(CallResult {
+            model_output: "mcp ok".to_owned(),
+            ..CallResult::default()
+        }))
+    }
+}
+
+/// Runs the MCP call `c1` as turn `turn` of the session and returns the key its server saw.
+fn mcp_key_in_turn(fixtures: &Fixtures, keys: &KeyRecording, turn: u64) -> String {
+    mcp_key_on(&fixtures.machine(), keys, turn)
+}
+
+/// Runs the MCP call `c1` on `machine` as turn `turn` and returns the key its server saw.
+fn mcp_key_on(machine: &ToolMachine<'_>, keys: &KeyRecording, turn: u64) -> String {
+    let advertised = ["mcp_fs_read".to_owned()];
+    let call = call("mcp_fs_read", "{}");
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &advertised,
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(turn), call.id));
+    let result = block_on(execute_authorized(machine, request)).expect("a result");
+    assert_eq!(result.model_output, "mcp ok");
+    keys.0
+        .lock()
+        .expect("not poisoned")
+        .last()
+        .expect("the call reached the server")
+        .clone()
+}
+
+#[test]
+fn an_mcp_call_in_a_later_turn_with_the_same_call_id_gets_another_idempotency_key() {
+    let mut fixtures = Fixtures::new();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+
+    let first_turn = mcp_key_in_turn(&fixtures, &keys, 1);
+    let retried = mcp_key_in_turn(&fixtures, &keys, 1);
+    let second_turn = mcp_key_in_turn(&fixtures, &keys, 2);
+
+    assert_eq!(first_turn, retried, "a rerun of the same call keeps its key");
+    assert_ne!(
+        first_turn, second_turn,
+        "the same call id in the next turn is another call"
+    );
+}
+
+/// The key the MCP call `c1` of child `child`'s turn `turn` reaches its server with, on its
+/// parent's tool context.
+fn child_mcp_key(fixtures: &Fixtures, keys: &KeyRecording, child: &str, turn: u64) -> String {
+    let session = SessionId::new(child).expect("child id");
+    let machine = ToolMachine {
+        turn_source: trogonai_harness_types::TurnSource::Durable,
+        subagent: Some(ChildCalls {
+            ordinal: std::num::NonZeroU64::MIN,
+            session: Some(&session),
+        }),
+        ..fixtures.machine()
+    };
+    mcp_key_on(&machine, keys, turn)
+}
+
+#[test]
+fn two_child_turns_that_reuse_a_call_id_in_one_run_get_distinct_mcp_keys() {
+    let mut fixtures = Fixtures::new();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+
+    let first = child_mcp_key(&fixtures, &keys, "child-a", 1);
+    let rerun = child_mcp_key(&fixtures, &keys, "child-a", 1);
+    let next_turn = child_mcp_key(&fixtures, &keys, "child-a", 2);
+    let other_child = child_mcp_key(&fixtures, &keys, "child-b", 1);
+    let parent = mcp_key_in_turn(&fixtures, &keys, 1);
+
+    assert_eq!(first, rerun, "a rerun of one child call keeps its key");
+    assert_ne!(first, next_turn, "the child's next turn is another call");
+    assert_ne!(first, other_child, "another child's turn is another call");
+    assert_ne!(first, parent, "the parent's turn with the same number is another call");
+}

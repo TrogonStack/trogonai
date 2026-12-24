@@ -94,6 +94,9 @@ impl Gateway {
     ) -> ServiceResult<api::IssueView> {
         let req = input.to_owned_message();
         let caller = self.caller(&ctx, &req.board_id).await?;
+        if let Some(filter) = req.filter.as_option() {
+            issues::tenant_filter(filter)?;
+        }
         let filter = req
             .filter
             .into_option()
@@ -105,27 +108,33 @@ impl Gateway {
             .into_option()
             .map(|options| {
                 if let Some(group) = options.multi_select_swimlane.as_option() {
-                    let id = match &group.field {
-                        Some(Field::BoardFieldId(id) | Field::TenantFieldId(id)) => id,
+                    let valid_id = match &group.field {
+                        Some(Field::TenantFieldId(id)) => board_domain::tenant_definitions::valid_definition_id(id),
+                        Some(Field::BoardFieldId(id)) => {
+                            !id.is_empty()
+                                && id.len() <= 128
+                                && id
+                                    .bytes()
+                                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                        }
                         None => return Err(invalid("missing multi-select swimlane field")),
                     };
-                    if options.swimlane.as_known() != Some(api::RepositorySwimlane::Unspecified)
-                        || id.is_empty()
-                        || id.len() > 128
-                        || !id
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                    {
+                    if options.swimlane.as_known() != Some(api::RepositorySwimlane::Unspecified) || !valid_id {
                         return Err(invalid("invalid multi-select swimlane field"));
                     }
                 }
                 let mut seen = std::collections::BTreeSet::new();
+                let mut seen_steps = std::collections::BTreeSet::new();
                 if options.swimlane.as_known().is_none()
                     || options.hidden_columns.iter().any(|column| {
                         matches!(column.as_known(), None | Some(api::IssueStatus::Unspecified))
                             || !seen.insert(column.to_i32())
                     })
-                    || seen.len() == 7
+                    || options.hidden_workflow_step_ids.iter().any(|id| {
+                        board_domain::workflow_step::WorkflowStepId::parse(id.clone()).is_err()
+                            || !seen_steps.insert(id.clone())
+                    })
+                    || (seen.len() == 7 && seen_steps.is_empty())
                 {
                     return Err(invalid("invalid swimlane or hidden status columns"));
                 }

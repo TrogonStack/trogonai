@@ -9,53 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use trogonai_harness_contracts::{DenyingRule, PermissionAction, PermissionMode, RuleDecision};
 use trogonai_harness_types::ToolName;
+use trogonai_harness_types::command_tool::{SHELL_TOOL_NAME, is_shell_tool};
 
 use crate::domain::DomainPattern;
 use crate::pattern::GlobPattern;
 
 mod constants;
 pub use constants::{WEB_FETCH_PERMISSION, WEB_SEARCH_PERMISSION};
-
-/// The permission category a tool's calls are filed under.
-///
-/// Several tools share one category, so a user who allows `edit` has allowed both
-/// `write_file` and `edit_file` without having to know that runtime splits them. The
-/// mapping is one way on purpose: a rule may also name a tool directly, and
-/// [`PermissionRuleSet`] tries both.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PermissionName(String);
-
-impl PermissionName {
-    /// The category `tool` belongs to, which is the tool's own name when it has
-    /// no broader one.
-    #[must_use]
-    pub fn for_tool(tool: &ToolName) -> Self {
-        let name = match tool.as_str() {
-            "read_file" => "read",
-            "write_file" | "edit_file" => "edit",
-            "glob_files" => "glob",
-            "grep_files" => "grep",
-            "run_command" => "bash",
-            "skill" | "install_skill" => "skill",
-            "shell" => "terminal",
-            other => other,
-        };
-        Self(name.to_string())
-    }
-
-    /// Names a category directly.
-    #[must_use]
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
-    }
-
-    /// The category name.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+pub use trogonai_harness_contracts::{PermissionName, PermissionSubject};
 
 /// One stored rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,8 +75,16 @@ impl PermissionRule {
 /// grant may name the category (`edit`) or the tool (`write_file`), and the two
 /// must be interchangeable or the same approval means different things depending
 /// on which word the user happened to use.
+///
+/// A pattern naming `shell` also selects every other shell tool: `shell_session` is `shell`
+/// with the interactive fields, and a rule or grant someone wrote for `shell` would otherwise
+/// stop at the tool boundary the runtime drew for schema size. A pattern naming `shell_session`
+/// selects only that tool.
 pub(crate) fn covers(pattern: &GlobPattern, permission: &PermissionName, tool: Option<&ToolName>) -> bool {
-    pattern.matches(permission.as_str()) || tool.is_some_and(|tool| pattern.matches(tool.as_str()))
+    pattern.matches(permission.as_str())
+        || tool.is_some_and(|tool| {
+            pattern.matches(tool.as_str()) || (is_shell_tool(tool.as_str()) && pattern.matches(SHELL_TOOL_NAME))
+        })
 }
 
 /// Why a run's own rules cannot be enforced as given.
@@ -220,17 +189,23 @@ impl PermissionRuleSet {
     /// What the rules say about `target` for a specific tool.
     ///
     /// Wider than [`Self::decision_for`]: a rule naming the tool directly matches
-    /// too, which is how a user narrows `edit` down to just `write_file`.
+    /// too, which is how a user narrows `edit` down to just `write_file`. The
+    /// category is the one the tool declares, and otherwise the one its name implies.
     #[must_use]
-    pub fn decision_for_tool(&self, tool: &ToolName, target: &str, fallback: RuleDecision) -> RuleDecision {
+    pub fn decision_for_tool(
+        &self,
+        tool: &impl PermissionSubject,
+        target: &str,
+        fallback: RuleDecision,
+    ) -> RuleDecision {
         self.rule_for_tool(tool, target)
             .map_or(fallback, PermissionRule::decision)
     }
 
     /// The rule that decides `tool` on `target`, so a caller that refuses can name it.
     #[must_use]
-    pub fn rule_for_tool(&self, tool: &ToolName, target: &str) -> Option<&PermissionRule> {
-        self.matched_rule(&PermissionName::for_tool(tool), Some(tool), target)
+    pub fn rule_for_tool(&self, tool: &impl PermissionSubject, target: &str) -> Option<&PermissionRule> {
+        self.matched_rule(&PermissionName::for_tool(tool), Some(tool.subject_name()), target)
     }
 
     /// Whether the rules prove they refuse every possible target of `tool`.
@@ -241,14 +216,16 @@ impl PermissionRuleSet {
     /// A false result can also mean that a wildcard exception's closure could
     /// not be proven; individual calls still use the complete rule matcher.
     ///
-    /// `web_fetch` never qualifies, because its targets are domains and a blanket
-    /// pattern is not a domain, so no rule can cover all of them.
+    /// `web_fetch` never qualifies, whether it is the tool's name or the category it
+    /// declares, because its targets are domains and a blanket pattern is not a domain,
+    /// so no rule can cover all of them.
     #[must_use]
-    pub fn denies_all_targets_for_tool(&self, tool: &ToolName) -> bool {
-        if tool.as_str() == WEB_FETCH_PERMISSION {
+    pub fn denies_all_targets_for_tool(&self, tool: &impl PermissionSubject) -> bool {
+        let permission = PermissionName::for_tool(tool);
+        if tool.subject_name().as_str() == WEB_FETCH_PERMISSION || permission.as_str() == WEB_FETCH_PERMISSION {
             return false;
         }
-        self.denies_all_targets(&PermissionName::for_tool(tool), Some(tool))
+        self.denies_all_targets(&permission, Some(tool.subject_name()))
     }
 
     /// Whether the rules prove they refuse every target of a permission category.
@@ -373,11 +350,15 @@ fn deny_covers_pattern(deny: &GlobPattern, exception: &GlobPattern) -> bool {
         })
 }
 
-/// Whether calls to this tool change what is on disk.
+/// Whether the reference's name rule calls this tool one that changes what is on disk.
 ///
 /// Keyed on the advertised tool name rather than on a tool's risk classification, because the
 /// question is narrower than "does this have effects": a tool that posts to the network is
 /// irreversible and changes nothing a person can look at afterwards in their editor.
+///
+/// Kept so the parity fixtures can pin the reference's answer. No gate decision reads it:
+/// dispatch asks the tool's [`file_mutation`](trogonai_harness_contracts::Tool::file_mutation)
+/// declaration, so a host tool that declares a change under another name is judged as one.
 #[must_use]
 pub fn mutates_the_filesystem(tool: &str) -> bool {
     matches!(tool, "write_file" | "edit_file")
@@ -389,8 +370,11 @@ fn rule_target_matches(
     pattern: &GlobPattern,
     candidate: &str,
 ) -> bool {
-    if action != RuleDecision::Allow || permission.as_str() != "bash" {
+    if permission.as_str() != "bash" {
         return pattern.matches(candidate);
+    }
+    if action != RuleDecision::Allow {
+        return refusal_matches(pattern, candidate);
     }
 
     if !contains_wildcard(pattern.as_str()) {
@@ -400,6 +384,35 @@ fn rule_target_matches(
         return false;
     }
     static_command_wildcard_match(pattern.as_str(), candidate)
+}
+
+/// Whether a deny or ask shell rule covers the command.
+fn refusal_matches(pattern: &GlobPattern, candidate: &str) -> bool {
+    if matches_with_blanks_collapsed(pattern, candidate) {
+        return true;
+    }
+    pattern.matches(candidate)
+}
+
+/// Whether a refusing shell rule matches once every run of blanks is one space.
+///
+/// A shell reads `rm  -rf /` and `rm<TAB>-rf /` as the same words as `rm -rf /`,
+/// and a wildcard allow such as `bash: *` admits all three spellings, so a deny
+/// or ask rule compared byte for byte would refuse only the one a person typed
+/// and let the others through. Collapsing blanks can only widen what a refusal
+/// covers, never narrow it: the byte-for-byte comparison still runs first, and
+/// a refusal that also catches a quoted run of blanks asks or denies more, not
+/// less.
+fn matches_with_blanks_collapsed(pattern: &GlobPattern, candidate: &str) -> bool {
+    GlobPattern::new(blanks_collapsed(pattern.as_str())).matches(&blanks_collapsed(candidate))
+}
+
+/// The text with blanks at either end dropped and every inner run of them one space.
+fn blanks_collapsed(text: &str) -> String {
+    text.split([' ', '\t'])
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn contains_wildcard(pattern: &str) -> bool {

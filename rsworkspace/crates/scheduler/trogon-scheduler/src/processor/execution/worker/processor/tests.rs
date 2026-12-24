@@ -12,8 +12,8 @@ use super::super::testkit::{
 };
 use super::*;
 use crate::commands::domain::{
-    Delivery, MessageContent, MessageEnvelope, Schedule, ScheduleEventDelivery, ScheduleEventSchedule,
-    ScheduleEventStatus, ScheduleHeaders, ScheduleMessage,
+    CatchupWindow, Delivery, MessageContent, MessageEnvelope, Schedule, ScheduleEventDelivery, ScheduleEventSchedule,
+    ScheduleEventStatus, ScheduleHeaders, ScheduleMessage, ScheduleOccurrenceSequence,
 };
 use crate::processor::execution::checkpoints::{ReconcileOutcome, ScheduleCheckpointStore, ScheduleStatus};
 use crate::processor::execution::execution_schedules::ExecutionScheduleWriter;
@@ -54,19 +54,38 @@ impl Harness {
     }
 
     fn checkpoint_key(&self, id: &str) -> String {
-        format!("v1.{}", key_for_stream(id))
+        format!("v1.{}", key_for_stream(id).storage_key())
     }
 
     async fn process(&self, event: &v1::ScheduleEvent, id: &str, position: u64) -> Processed {
+        self.process_stream(&stream_event(event, id, position)).await
+    }
+
+    async fn process_stream(&self, event: &StreamEvent) -> Processed {
+        self.seed_creation(event);
         self.processor
-            .process(&stream_event(event, id, position), recorded_at())
+            .process(event, recorded_at())
             .await
             .expect("durable outcome")
     }
 
-    async fn process_stream(&self, event: &StreamEvent) -> Processed {
+    /// Hand-built creations are also stored so the processor can arm the
+    /// schedule's first occurrence against its aggregate.
+    fn seed_creation(&self, event: &StreamEvent) {
+        if event.event.r#type == "trogonai.scheduler.schedules.v1.ScheduleCreated"
+            && self.event_store.events(&event.stream_id).is_empty()
+        {
+            self.event_store.seed(event);
+        }
+    }
+
+    /// Processes the latest event the aggregate appended (the armed occurrence
+    /// or its completion) as if the stream delivered it at `position`.
+    async fn process_armed(&self, id: &str, position: u64) -> Processed {
+        let mut event = self.event_store.events(id).pop().expect("an armed event");
+        event.stream_position = StreamPosition::try_new(position).unwrap();
         self.processor
-            .process(event, recorded_at())
+            .process(&event, recorded_at())
             .await
             .expect("durable outcome")
     }
@@ -144,6 +163,7 @@ fn occurrence_recorded(id: &str, occurrence_sequence: u64, occurrence_at: &str) 
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: schedule_id(id).to_string(),
                 occurrence_sequence: Some(occurrence_sequence),
                 occurrence_at: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(
@@ -211,7 +231,7 @@ fn unsupported_outcome_has_a_metric_label() {
 }
 
 #[tokio::test]
-async fn enabled_create_publishes_and_persists() {
+async fn enabled_create_arms_and_persists() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
 
@@ -221,8 +241,13 @@ async fn enabled_create_publishes_and_persists() {
 
     assert_eq!(processed.outcome, ProcessedOutcome::Published);
     assert_eq!(processed.ack, AckAction::Ack);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
     assert!(harness.kv.contains(&harness.checkpoint_key(id)));
+
+    let published = harness.process_armed(id, 2).await;
+    assert_eq!(published.outcome, ProcessedOutcome::Published);
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
 }
 
 #[tokio::test]
@@ -232,24 +257,39 @@ async fn enabled_create_matches_the_e2e_io_contract_with_mocks() {
     let key = key_for_stream(id);
     let subject = harness.subject(id);
     let event = created(id, ScheduleEventStatus::Scheduled, every());
-    let stream_event = stream_event(&event, id, 1);
-    let event_id = stream_event.event.id.to_string();
+    harness.process(&event, id, 1).await;
+    let armed = harness.event_store.events(id).pop().unwrap();
+    let event_id = armed.event.id.to_string();
 
-    let processed = harness.processor.process(&stream_event, now()).await.unwrap();
+    let processed = harness.processor.process(&armed, now()).await.unwrap();
 
     assert_eq!(processed.outcome, ProcessedOutcome::Published);
     assert_eq!(processed.ack, AckAction::Ack);
     assert_eq!(harness.execution.scheduled_count(subject.as_str()), 1);
 
+    // Every kind fires through the scheduler-owned wakeup, one interval after
+    // the schedule was armed.
     let headers = harness.execution.headers_for(subject.as_str()).unwrap();
-    assert_eq!(headers.get("Nats-Schedule").unwrap().as_str(), "@every 30s");
-    assert_eq!(headers.get("Nats-Schedule-Target").unwrap().as_str(), "agent.run");
-    assert_eq!(headers.get("Nats-Msg-Id").unwrap().as_str(), event_id.as_str());
+    assert_eq!(
+        headers.get("Nats-Schedule").unwrap().as_str(),
+        "@at 2026-06-04T00:00:30Z"
+    );
+    assert_eq!(
+        headers.get("Nats-Schedule-Target").unwrap().as_str(),
+        ScheduleSubject::rrule_wakeup(&key).as_str()
+    );
+    assert!(
+        headers
+            .get("Nats-Msg-Id")
+            .unwrap()
+            .as_str()
+            .starts_with(&format!("{event_id}:"))
+    );
     assert_eq!(headers.get("Content-Type").unwrap().as_str(), "application/json");
     assert_eq!(headers.get("Trogon-Schedule-Id").unwrap().as_str(), key.to_string());
     assert_eq!(
         harness.execution.payload_for(subject.as_str()).unwrap().as_ref(),
-        br#"{"ok":true}"#
+        format!(r#"{{"schedule_id":"{key}","occurrence_at":"2026-06-04T00:00:30Z"}}"#).as_bytes()
     );
 
     let checkpoint = ScheduleCheckpointStore::new(harness.kv.clone())
@@ -262,7 +302,7 @@ async fn enabled_create_matches_the_e2e_io_contract_with_mocks() {
     assert_eq!(checkpoint.key(), &key);
     assert_eq!(checkpoint.subject(), subject);
     assert_eq!(checkpoint.status, ScheduleStatus::Scheduled);
-    assert_eq!(checkpoint.last_applied_stream_position.as_u64(), 1);
+    assert_eq!(checkpoint.last_applied_stream_position.as_u64(), 2);
     assert_eq!(checkpoint.last_applied_event_id.as_deref(), Some(event_id.as_str()));
     assert_eq!(checkpoint.last_outcome, ReconcileOutcome::Published);
     assert_eq!(checkpoint.message.content.as_slice(), br#"{"ok":true}"#);
@@ -276,9 +316,12 @@ async fn trace_context_is_present_on_the_execution_publish() {
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
     let traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
     let headers = Headers::one(HeaderName::new("traceparent").unwrap(), traceparent).unwrap();
-    let event = created(id, ScheduleEventStatus::Scheduled, every());
+    harness
+        .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
+        .await;
+    let event = occurrence_scheduled(id, "2026-06-04T00:00:30Z");
 
-    self_process_with_headers(&harness, &event, id, 1, headers).await;
+    self_process_with_headers(&harness, &event, id, 2, headers).await;
 
     let published = harness.execution.headers_for(harness.subject(id).as_str()).unwrap();
     assert!(
@@ -306,7 +349,7 @@ async fn self_process_with_headers(
 }
 
 #[tokio::test]
-async fn past_due_at_expires_without_publishing() {
+async fn past_due_at_completes_without_publishing() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c20";
     let past = Schedule::At {
@@ -315,32 +358,15 @@ async fn past_due_at_expires_without_publishing() {
             .with_timezone(&Utc),
     };
 
-    let processed = harness
+    let armed = harness
         .process(&created(id, ScheduleEventStatus::Scheduled, past), id, 1)
         .await;
+    assert_eq!(armed.outcome, ProcessedOutcome::Published);
+    let completed = harness.process_armed(id, 2).await;
 
-    assert_eq!(processed.outcome, ProcessedOutcome::Expired);
+    assert_eq!(completed.outcome, ProcessedOutcome::Expired);
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
-}
-
-#[tokio::test]
-async fn resuming_a_past_due_at_reports_a_distinct_resumed_expired_outcome() {
-    let harness = Harness::new();
-    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c20";
-    let past = Schedule::At {
-        at: DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
-    };
-
-    harness
-        .process(&created(id, ScheduleEventStatus::Scheduled, past), id, 1)
-        .await;
-    harness.process(&paused(id), id, 2).await;
-    let processed = harness.process(&resumed(id), id, 3).await;
-
-    assert_eq!(processed.outcome, ProcessedOutcome::ResumedExpired);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
+    assert_eq!(harness.execution.scheduled_count("agent.run"), 0);
 }
 
 #[tokio::test]
@@ -349,6 +375,7 @@ async fn enabled_rrule_arms_then_publishes_the_next_one_shot_wakeup() {
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let wakeup = ScheduleSubject::rrule_wakeup(&key_for_stream(id));
     let create = crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=2", None).unwrap(),
@@ -395,6 +422,7 @@ async fn rrule_recorded_dispatches_scheduled_publishes_and_completed_expires() {
 
     // Seed the schedule into the event store so the arm command can read it.
     let create = crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=3", None).unwrap(),
@@ -490,6 +518,7 @@ async fn arm_is_idempotent_when_already_armed() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let create = crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=3", None).unwrap(),
@@ -523,6 +552,7 @@ async fn arm_is_idempotent_when_completion_was_appended_before_checkpoint_save()
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let create = crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=1", None).unwrap(),
@@ -562,6 +592,7 @@ async fn arm_reports_missing_or_deleted_schedules_for_retry() {
             },
             "event-missing",
             command_id(),
+            recorded_at(),
             &trace_headers,
         )
         .await
@@ -571,6 +602,7 @@ async fn arm_reports_missing_or_deleted_schedules_for_retry() {
     CommandExecution::new(
         &harness.event_store,
         &crate::CreateSchedule {
+            catchup_window: None,
             id: schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c18"),
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=3", None).unwrap(),
@@ -598,6 +630,7 @@ async fn arm_reports_missing_or_deleted_schedules_for_retry() {
             },
             "event-deleted",
             command_id(),
+            recorded_at(),
             &trace_headers,
         )
         .await
@@ -610,6 +643,7 @@ async fn rrule_pause_purges_then_resume_rearms() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let create = crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=3", None).unwrap(),
@@ -655,6 +689,7 @@ async fn paused_rrule_recorded_occurrence_still_dispatches_user_message() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let create = crate::CreateSchedule {
+        catchup_window: None,
         id: schedule_id(id),
         status: ScheduleEventStatus::Scheduled,
         schedule: Schedule::rrule("2026-06-03T00:00:00Z", "FREQ=DAILY;COUNT=3", None).unwrap(),
@@ -714,8 +749,10 @@ async fn paused_rrule_recorded_occurrence_still_dispatches_user_message() {
 #[tokio::test]
 async fn direct_dispatch_action_uses_the_event_id_without_disambiguation() {
     let harness = Harness::new();
-    let request = crate::processor::execution::reconciliation::DispatchRequest::build(
+    let request = crate::processor::execution::reconciliation::DispatchRequest::build_occurrence(
         &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c15"),
+        ScheduleOccurrenceSequence::try_new(1).unwrap(),
+        recorded_at(),
         &Delivery::nats_event("agent.run").unwrap(),
         &message(),
     )
@@ -728,6 +765,7 @@ async fn direct_dispatch_action_uses_the_event_id_without_disambiguation() {
             &ReconcileAction::Dispatch(request),
             "event-2",
             command_id(),
+            recorded_at(),
             &trace_headers,
         )
         .await
@@ -763,7 +801,7 @@ async fn rrule_occurrence_event_reports_missing_checkpoints() {
 }
 
 #[tokio::test]
-async fn rrule_occurrence_event_acks_non_rrule_checkpoints_as_duplicate_stale() {
+async fn every_recorded_occurrence_dispatches_with_occurrence_identity() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
     let record = checkpoint_record(id, every(), Delivery::nats_event("agent.run").unwrap());
@@ -773,10 +811,19 @@ async fn rrule_occurrence_event_acks_non_rrule_checkpoints_as_duplicate_stale() 
         .unwrap();
 
     let processed = harness
-        .process(&occurrence_recorded(id, 1, "2026-06-04T00:00:00Z"), id, 2)
+        .process(&occurrence_recorded(id, 3, "2026-06-04T00:00:30Z"), id, 2)
         .await;
 
-    assert_eq!(processed.outcome, ProcessedOutcome::DuplicateStale);
+    assert_eq!(processed.outcome, ProcessedOutcome::Published);
+    let headers = harness.execution.headers_for("agent.run").unwrap();
+    assert_eq!(
+        headers.get("Trogon-Schedule-Occurrence-Sequence").unwrap().as_str(),
+        "3"
+    );
+    assert_eq!(
+        headers.get("Trogon-Schedule-Occurrence-At").unwrap().as_str(),
+        "2026-06-04T00:00:30Z"
+    );
 }
 
 #[tokio::test]
@@ -812,21 +859,23 @@ async fn paused_create_stores_without_publishing() {
 }
 
 #[tokio::test]
-async fn pause_then_resume_purges_then_republishes() {
+async fn pause_then_resume_purges_then_rearms() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
 
     harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
+    harness.process_armed(id, 2).await;
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
 
-    let paused = harness.process(&paused(id), id, 2).await;
+    let paused = harness.process(&paused(id), id, 3).await;
     assert_eq!(paused.outcome, ProcessedOutcome::Purged);
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
 
-    let resumed = harness.process(&resumed(id), id, 3).await;
+    let resumed = harness.process(&resumed(id), id, 4).await;
     assert_eq!(resumed.outcome, ProcessedOutcome::Published);
+    harness.process_armed(id, 5).await;
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
 }
 
@@ -851,11 +900,11 @@ async fn duplicate_redelivery_after_ack_is_a_no_op() {
     let record = stream_event(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1);
 
     harness.process_stream(&record).await;
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 
     let again = harness.process_stream(&record).await;
     assert_eq!(again.outcome, ProcessedOutcome::DuplicateStale);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 }
 
 #[tokio::test]
@@ -864,8 +913,9 @@ async fn stale_record_below_watermark_is_a_no_op() {
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
 
     harness
-        .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 5)
+        .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 4)
         .await;
+    harness.process_armed(id, 5).await;
     // A record below the stored watermark (position 3 < 5).
     let stale = harness.process(&paused(id), id, 3).await;
     assert_eq!(stale.outcome, ProcessedOutcome::DuplicateStale);
@@ -877,27 +927,20 @@ async fn stale_record_below_watermark_is_a_no_op() {
 async fn crash_after_execution_schedule_write_before_checkpoint_write_retries_and_converges() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
-    // Execution schedule write (purge+publish) succeeds, but the checkpoint create fails transiently.
+    // Arming succeeds, but the checkpoint create fails transiently.
+    let event = stream_event(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1);
+    harness.seed_creation(&event);
     harness.kv.fail_next_create();
 
-    let error = harness
-        .processor
-        .process(
-            &stream_event(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1),
-            now(),
-        )
-        .await
-        .unwrap_err();
+    let error = harness.processor.process(&event, now()).await.unwrap_err();
     assert!(matches!(error, RetryableError::Checkpoint { .. }));
     assert!(!harness.kv.contains(&harness.checkpoint_key(id)));
 
-    // Redelivery: purge-then-publish converges to exactly one schedule and
-    // the checkpoint write now succeeds.
-    let retried = harness
-        .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
-        .await;
+    // Redelivery finds the occurrence already armed, so it converges to
+    // exactly one armed occurrence and the checkpoint write now succeeds.
+    let retried = harness.process_stream(&event).await;
     assert_eq!(retried.outcome, ProcessedOutcome::Published);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
     assert!(harness.kv.contains(&harness.checkpoint_key(id)));
 }
 
@@ -905,19 +948,23 @@ async fn crash_after_execution_schedule_write_before_checkpoint_write_retries_an
 async fn transient_execution_schedule_failure_does_not_advance_checkpoint() {
     let harness = Harness::new();
     let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
+    harness
+        .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
+        .await;
     harness.execution.fail_next_publish();
 
-    let error = harness
-        .processor
-        .process(
-            &stream_event(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1),
-            now(),
-        )
-        .await
-        .unwrap_err();
+    let mut armed = harness.event_store.events(id).pop().unwrap();
+    armed.stream_position = StreamPosition::try_new(2).unwrap();
+    let error = harness.processor.process(&armed, now()).await.unwrap_err();
 
     assert!(matches!(error, RetryableError::ExecutionSchedule { .. }));
-    assert!(!harness.kv.contains(&harness.checkpoint_key(id)));
+    let checkpoint = ScheduleCheckpointStore::new(harness.kv.clone())
+        .load(&key_for_stream(id))
+        .await
+        .unwrap()
+        .unwrap()
+        .record;
+    assert_eq!(checkpoint.last_applied_stream_position.as_u64(), 1);
 }
 
 #[tokio::test]
@@ -961,6 +1008,34 @@ async fn decoded_foreign_event_is_skipped_and_acked() {
 
     assert_eq!(processed.outcome, ProcessedOutcome::SkippedForeign);
     assert_eq!(processed.ack, AckAction::Ack);
+}
+
+#[tokio::test]
+async fn a_schedule_recorded_before_ids_were_prefixed_keeps_running() {
+    let harness = Harness::new();
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c01";
+    let mut creation = created(id, ScheduleEventStatus::Scheduled, every());
+    let Some(v1::__buffa::oneof::schedule_event::Event::ScheduleCreated(inner)) = &mut creation.event else {
+        panic!("expected a creation");
+    };
+    inner.schedule_id = id.to_string();
+    let pause = v1::ScheduleEvent {
+        event: Some(
+            v1::SchedulePaused {
+                schedule_id: id.to_string(),
+            }
+            .into(),
+        ),
+    };
+
+    assert_eq!(
+        harness.process(&creation, id, 1).await.outcome,
+        ProcessedOutcome::Published
+    );
+    assert_eq!(harness.process_armed(id, 2).await.outcome, ProcessedOutcome::Published);
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    harness.process(&pause, id, 3).await;
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
 }
 
 #[tokio::test]
@@ -1010,14 +1085,13 @@ async fn stale_corrupt_checkpoint_create_redelivery_repairs_the_record() {
     harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
     harness.kv.corrupt_definition(&harness.checkpoint_key(id));
 
     let again = harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
     assert_eq!(again.outcome, ProcessedOutcome::Published);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 
     let checkpoint = ScheduleCheckpointStore::new(harness.kv.clone())
         .load(&key_for_stream(id))
@@ -1037,7 +1111,6 @@ async fn truncated_corrupt_checkpoint_redelivery_repairs_then_resume_succeeds() 
     harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
     // Truncate the blob inside the trailing nested snapshot; the envelope
     // fields parsed before the truncation point identify the duplicate.
     harness.kv.truncate_tail(&harness.checkpoint_key(id), 5);
@@ -1046,7 +1119,7 @@ async fn truncated_corrupt_checkpoint_redelivery_repairs_then_resume_succeeds() 
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
     assert_eq!(again.outcome, ProcessedOutcome::Published);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 
     // The rewritten record is decodable again, so a later pause/resume
     // cycle reconciles instead of hitting the corrupt path.
@@ -1054,7 +1127,6 @@ async fn truncated_corrupt_checkpoint_redelivery_repairs_then_resume_succeeds() 
     assert_eq!(paused.outcome, ProcessedOutcome::Purged);
     let resumed = harness.process(&resumed(id), id, 3).await;
     assert_eq!(resumed.outcome, ProcessedOutcome::Published);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
 }
 
 #[tokio::test]
@@ -1084,11 +1156,12 @@ async fn inflated_corrupt_watermark_does_not_skip_newer_events() {
     harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
+    harness.process_armed(id, 2).await;
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
     harness.kv.corrupt_definition(&harness.checkpoint_key(id));
     harness.kv.inflate_watermark(&harness.checkpoint_key(id), 99);
 
-    let processed = harness.process(&paused(id), id, 2).await;
+    let processed = harness.process(&paused(id), id, 3).await;
     assert_eq!(processed.outcome, ProcessedOutcome::Purged);
     assert_eq!(processed.ack, AckAction::Ack);
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
@@ -1102,11 +1175,12 @@ async fn corrupt_cached_checkpoint_control_event_purges_and_overwrites_tombstone
     harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
+    harness.process_armed(id, 2).await;
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
     // Corrupt the rebuildable cache entry so it can no longer be decoded.
     harness.kv.corrupt(&harness.checkpoint_key(id));
 
-    let processed = harness.process(&paused(id), id, 2).await;
+    let processed = harness.process(&paused(id), id, 3).await;
     assert_eq!(processed.outcome, ProcessedOutcome::Purged);
     assert_eq!(processed.ack, AckAction::Ack);
     assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
@@ -1118,11 +1192,11 @@ async fn corrupt_cached_checkpoint_control_event_purges_and_overwrites_tombstone
         .unwrap()
         .record;
     assert_eq!(checkpoint.status, ScheduleStatus::Paused);
-    assert_eq!(checkpoint.last_applied_stream_position.as_u64(), 2);
+    assert_eq!(checkpoint.last_applied_stream_position.as_u64(), 3);
 
     let processed = harness
         .processor
-        .process(&stream_event(&resumed(id), id, 3), now())
+        .process(&stream_event(&resumed(id), id, 4), now())
         .await
         .expect("durable outcome");
     assert_eq!(processed.outcome, ProcessedOutcome::DurableFailure);
@@ -1145,7 +1219,7 @@ async fn corrupt_cached_checkpoint_create_event_rebuilds_checkpoint() {
 
     assert_eq!(processed.outcome, ProcessedOutcome::Published);
     assert_eq!(processed.ack, AckAction::Ack);
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 
     let checkpoint = ScheduleCheckpointStore::new(harness.kv.clone())
         .load(&key_for_stream(id))
@@ -1208,7 +1282,7 @@ async fn checkpoint_create_race_loser_acks_duplicate_stale() {
     harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 
     // The loser loaded before the winner's first write landed, so it sees
     // no checkpoint and its save is a create that hits AlreadyExists.
@@ -1219,8 +1293,8 @@ async fn checkpoint_create_race_loser_acks_duplicate_stale() {
 
     assert_eq!(processed.outcome, ProcessedOutcome::DuplicateStale);
     assert_eq!(processed.ack, AckAction::Ack);
-    // The loser's idempotent upsert did not duplicate the schedule.
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    // The loser's arm found the occurrence already armed and appended nothing.
+    assert_eq!(harness.event_store.events(id).len(), 2);
 }
 
 #[tokio::test]
@@ -1286,13 +1360,13 @@ async fn kv_loss_is_recovered_by_replaying_creation() {
     assert!(!harness.kv.contains(&harness.checkpoint_key(id)));
 
     // A durable reset replays creation (DeliverPolicy::All); the checkpoint is
-    // rebuilt and the execution schedule converges to exactly one message.
+    // rebuilt and the schedule keeps exactly one armed occurrence.
     let replayed = harness
         .process(&created(id, ScheduleEventStatus::Scheduled, every()), id, 1)
         .await;
     assert_eq!(replayed.outcome, ProcessedOutcome::Published);
     assert!(harness.kv.contains(&harness.checkpoint_key(id)));
-    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 1);
+    assert_eq!(harness.event_store.events(id).len(), 2);
 }
 
 #[test]
@@ -1405,4 +1479,136 @@ async fn corrupt_create_with_invalid_delivery_is_poisoned_on_schedule_request() 
 
     assert_eq!(processed.outcome, ProcessedOutcome::DurableFailure);
     assert_eq!(processed.ack, AckAction::Term);
+}
+
+#[tokio::test]
+async fn catchup_window_dispatches_due_and_expired_slots_using_the_recorded_time() {
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
+    let limit = chrono::Duration::minutes(10);
+    for (late_by, expired) in [
+        (chrono::Duration::minutes(7), None),
+        (limit, None),
+        (limit + chrono::Duration::nanoseconds(1), Some("true")),
+    ] {
+        let harness = Harness::new();
+        let at = now() - late_by;
+        let create = crate::CreateSchedule {
+            id: schedule_id(id),
+            status: ScheduleEventStatus::Scheduled,
+            schedule: Schedule::At { at },
+            catchup_window: Some(CatchupWindow::new(Duration::from_secs(600)).unwrap()),
+            delivery: Delivery::nats_event("agent.run").unwrap(),
+            message: message(),
+        };
+        CommandExecution::new(&harness.event_store, &create)
+            .execute()
+            .await
+            .unwrap();
+        harness.process_stream(&harness.event_store.events(id)[0]).await;
+        harness.process_stream(&harness.event_store.events(id)[1]).await;
+        CommandExecution::new(
+            &harness.event_store,
+            &crate::RecordScheduleOccurrence::new(schedule_id(id), at, now()),
+        )
+        .execute()
+        .await
+        .expect("late slots must still be armed");
+
+        let events = harness.event_store.events(id);
+        let result = harness
+            .processor
+            .process(&events[2], now() + chrono::Duration::days(1))
+            .await
+            .unwrap();
+        assert_eq!(result.outcome, ProcessedOutcome::Published);
+        let headers = harness.execution.headers_for("agent.run").unwrap();
+        assert_eq!(
+            headers
+                .get("Trogon-Schedule-Occurrence-Expired")
+                .map(|value| value.as_str()),
+            expired
+        );
+        assert_eq!(
+            headers.get("Trogon-Schedule-Occurrence-At").unwrap().as_str(),
+            at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+        );
+    }
+}
+
+#[tokio::test]
+async fn resuming_an_overdue_one_shot_expires_only_when_completion_is_processed() {
+    let harness = Harness::new();
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c20";
+    let create = crate::CreateSchedule {
+        catchup_window: None,
+        id: schedule_id(id),
+        status: ScheduleEventStatus::Paused,
+        schedule: Schedule::At {
+            at: now() - chrono::Duration::hours(1),
+        },
+        delivery: Delivery::nats_event("agent.run").unwrap(),
+        message: message(),
+    };
+    CommandExecution::new(&harness.event_store, &create)
+        .execute()
+        .await
+        .unwrap();
+    harness.process_stream(&harness.event_store.events(id)[0]).await;
+    CommandExecution::new(&harness.event_store, &crate::ResumeSchedule::new(schedule_id(id)))
+        .execute()
+        .await
+        .unwrap();
+    let resumed = harness.process_stream(&harness.event_store.events(id)[1]).await;
+    assert_eq!(resumed.outcome, ProcessedOutcome::Published);
+    let events = harness.event_store.events(id);
+    assert_eq!(events.len(), 3);
+    assert_eq!(
+        harness.process_stream(&events[2]).await.outcome,
+        ProcessedOutcome::Expired
+    );
+    assert_eq!(harness.execution.scheduled_count(harness.subject(id).as_str()), 0);
+    assert_eq!(harness.execution.scheduled_count("agent.run"), 0);
+}
+
+#[tokio::test]
+async fn catchup_window_recovers_delayed_creation_without_synthesizing_earlier_slots() {
+    let id = "0198fa2f6d0a7b1a8cf9f762e73a1c15";
+    let due = now() + chrono::Duration::minutes(1);
+    let processing = now() + chrono::Duration::minutes(12);
+    for schedule in [
+        Schedule::every(Duration::from_secs(60)).unwrap(),
+        Schedule::cron("0 1 * * * *", None).unwrap(),
+        Schedule::rrule("2026-06-04T00:01:00Z", "FREQ=DAILY;COUNT=1", None).unwrap(),
+    ] {
+        let harness = Harness::new();
+        let create = crate::CreateSchedule {
+            id: schedule_id(id),
+            status: ScheduleEventStatus::Scheduled,
+            schedule,
+            catchup_window: Some(CatchupWindow::new(Duration::from_secs(600)).unwrap()),
+            delivery: Delivery::nats_event("agent.run").unwrap(),
+            message: message(),
+        };
+        CommandExecution::new(&harness.event_store, &create)
+            .execute()
+            .await
+            .unwrap();
+        let created = harness.event_store.events(id);
+        harness.processor.process(&created[0], processing).await.unwrap();
+        harness.process_stream(&harness.event_store.events(id)[1]).await;
+        CommandExecution::new(
+            &harness.event_store,
+            &crate::RecordScheduleOccurrence::new(schedule_id(id), due, processing),
+        )
+        .execute()
+        .await
+        .expect("slot after creation was missed while the processor was down");
+        let events = harness.event_store.events(id);
+        harness.process_stream(&events[2]).await;
+        let headers = harness.execution.headers_for("agent.run").unwrap();
+        assert_eq!(
+            headers.get("Trogon-Schedule-Occurrence-Expired").unwrap().as_str(),
+            "true"
+        );
+    }
 }

@@ -1,5 +1,7 @@
 //! Public ownership and cancellation contract for pluggable residency policies.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

@@ -25,7 +25,7 @@ async fn write_file_larger_than_nats_payload_limit() -> TestResult {
         let (_server, nats) = start_small_payload_server().await?;
         let mut broker_requests = nats.subscribe("sandbox.lease.*.*").await?;
         let mut worker_requests = nats.subscribe("relay.*.*").await?;
-        nats.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats).await?;
         let expected: Vec<u8> = (0..512 * 1024).map(|i| (i % 256) as u8).collect();
         let expected_worker = expected.clone();
         let worker = nats.clone();
@@ -87,7 +87,7 @@ async fn cancelling_a_large_request_removes_its_chunk_server() -> TestResult {
     tokio::time::timeout(DEADLINE, async {
         let (_server, nats) = start_small_payload_server().await?;
         let mut requests = nats.subscribe("test.transfer").await?;
-        nats.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats).await?;
         let sender = nats.clone();
         let pending = tokio::spawn(async move {
             nats_transfer::request(
@@ -124,7 +124,7 @@ async fn malformed_transfer_descriptors_are_rejected() -> TestResult {
     tokio::time::timeout(DEADLINE, async {
         let (_server, nats) = start_small_payload_server().await?;
         let mut requests = nats.subscribe("test.transfer").await?;
-        nats.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&nats).await?;
         for descriptor in [
             serde_json::json!({"inbox": "_INBOX.test", "length": usize::MAX, "chunk_size": 1024}),
             serde_json::json!({"inbox": "_INBOX.test", "length": 42, "chunk_size": 0}),

@@ -198,8 +198,7 @@ pub fn run(support: FeatureSupport<'_>, input: &McpFeaturesInput) -> Result<Tool
         Ok(result) => Ok(ToolOutcome::text(result.model_output).with_images(result.images)),
         Err(FeatureCallError::InputRequired) => Err(ToolError::Failed(INPUT_REQUIRED_FAILURE.to_owned())),
         Err(FeatureCallError::Failed { message }) => Err(ToolError::Failed(
-            ExecutionFailure::from_error_name(ToolName::new(MCP_FEATURES).expect("a static tool name"), &message)
-                .to_json(),
+            ExecutionFailure::from_error_name(const { ToolName::from_static(MCP_FEATURES) }, &message).to_json(),
         )),
     }
 }

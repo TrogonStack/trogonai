@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Host capabilities the harness core depends on, expressed as traits.
 
 #![forbid(unsafe_code)]
@@ -85,6 +86,9 @@ pub mod tmux_reset;
 pub mod trace;
 pub mod url_launcher;
 
+mod shared_lock;
+pub(crate) use shared_lock::lock;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -155,8 +159,8 @@ pub use private_state::{
 };
 pub use process::{
     Command, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents, PipelineSpawn,
-    PipelineStream, ProcessError, ProcessOutput, ProcessSpawn, TERMINATION_GRACE, TERMINATION_SETTLE_TIMEOUT,
-    TerminationSource, reconcile_foreground_termination_source, termination_settle_expired,
+    PipelineStream, ProcessError, ProcessOutput, ProcessSpawn, RetainedProcess, TERMINATION_GRACE,
+    TERMINATION_SETTLE_TIMEOUT, TerminationSource, reconcile_foreground_termination_source, termination_settle_expired,
 };
 pub use process_lineage::{
     CompletionStanding, LineageError, NoProcessLineage, ProcessEntry, ProcessGroupId, ProcessGroupState, ProcessId,

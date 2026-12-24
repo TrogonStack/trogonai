@@ -7,7 +7,7 @@ use serde::Serialize;
 use trogonai_harness_types::{Credential, OutputFormat, TeamId};
 
 mod constants;
-use constants::{CREDITS_UNAVAILABLE, WRITE_CANNOT_FAIL};
+use constants::CREDITS_UNAVAILABLE;
 
 /// The fields the runtime knows how to name, when the gateway sent them.
 ///
@@ -94,24 +94,26 @@ impl<'a> CreditsSnapshot<'a> {
         let mut out = String::new();
         let (credits, raw_json) = match self {
             Self::Failed { message } => {
-                writeln!(out, "[credits] error: {message}").expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "[credits] error: {message}");
                 return out;
             }
             Self::Reported { credits, raw_json } => (credits, raw_json),
         };
 
         if let Some(balance) = credits.balance {
-            writeln!(out, "[credits] balance={balance}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[credits] balance={balance}");
         }
         if let Some(used) = credits.used {
-            writeln!(out, "[credits] used={used}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[credits] used={used}");
         }
         if let Some(plan) = credits.plan {
-            writeln!(out, "[credits] plan={plan}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[credits] plan={plan}");
         }
         if credits.is_empty() {
             match raw_json {
-                Some(raw) => writeln!(out, "[credits] {raw}").expect(WRITE_CANNOT_FAIL),
+                Some(raw) => {
+                    let _ = writeln!(out, "[credits] {raw}");
+                }
                 None => out.push_str("[credits] no data returned by gateway\n"),
             }
         }
@@ -136,7 +138,7 @@ impl<'a> CreditsSnapshot<'a> {
             if !out.is_empty() {
                 out.push('\n');
             }
-            write!(out, "{name}={value}").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "{name}={value}");
         }
         if credits.is_empty() {
             out.push_str(raw_json.unwrap_or("no data returned by gateway"));
@@ -152,6 +154,7 @@ impl<'a> CreditsSnapshot<'a> {
     pub fn render_json(&self) -> String {
         let document = match self {
             Self::Failed { message } => {
+                #[expect(clippy::expect_used, reason = "a struct of two strings always serializes as JSON")]
                 return serde_json::to_string(&FailedJson {
                     kind: "credits",
                     error: message,
@@ -165,7 +168,12 @@ impl<'a> CreditsSnapshot<'a> {
                 plan: credits.plan,
             },
         };
-        serde_json::to_string(&document).expect("three optional strings serialize")
+        #[expect(
+            clippy::expect_used,
+            reason = "a struct of a string and three optional strings always serializes as JSON"
+        )]
+        let encoded = serde_json::to_string(&document).expect("three optional strings serialize");
+        encoded
     }
 }
 

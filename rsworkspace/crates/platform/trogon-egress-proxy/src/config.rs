@@ -92,18 +92,16 @@ pub struct Args {
     pub client_ca: Option<PathBuf>,
 
     /// Isolated Unix SPIFFE Workload API socket owned by the trusted runtime.
-    #[arg(long, env = "TROGON_EGRESS_WORKLOAD_API_ENDPOINT", requires_all = ["workload_spiffe_id", "registration_bucket", "registration_fence", "policy_bucket"])]
+    #[arg(long, env = "TROGON_EGRESS_WORKLOAD_API_ENDPOINT", requires_all = ["workload_spiffe_id", "registration_fence", "policy_bucket"])]
     pub workload_api_endpoint: Option<String>,
 
     /// Exact governed identity this proxy must receive from the Workload API.
     #[arg(long, env = "TROGON_EGRESS_WORKLOAD_SPIFFE_ID", requires = "workload_api_endpoint")]
     pub workload_spiffe_id: Option<String>,
 
-    /// Existing scoped registration projection. Never provisioned by this process.
-    #[arg(long, env = "TROGON_EGRESS_REGISTRATION_BUCKET", requires = "workload_api_endpoint")]
-    pub registration_bucket: Option<String>,
-
-    /// Independently provisioned recovery fence, never adopted from projection data.
+    /// Independently provisioned recovery fence, never adopted from projection data. With the tenant, project and
+    /// trust domain it names the live registration bucket the registration producer publishes to; this process
+    /// never provisions it.
     #[arg(long, env = "TROGON_EGRESS_REGISTRATION_FENCE", requires = "workload_api_endpoint")]
     pub registration_fence: Option<NonZeroU64>,
 
@@ -263,21 +261,20 @@ impl Config {
             &args.client_ca,
             &args.workload_api_endpoint,
             &args.workload_spiffe_id,
-            &args.registration_bucket,
             args.registration_fence,
         ) {
-            (Some(certificate_chain), Some(private_key), Some(client_trust_anchors), None, None, None, None) => {
+            (Some(certificate_chain), Some(private_key), Some(client_trust_anchors), None, None, None) => {
                 TlsInput::Files(TlsFiles {
                     certificate_chain: certificate_chain.clone(),
                     private_key: private_key.clone(),
                     client_trust_anchors: client_trust_anchors.clone(),
                 })
             }
-            (None, None, None, Some(endpoint), Some(identity), Some(bucket), Some(fence))
+            (None, None, None, Some(endpoint), Some(identity), Some(fence))
                 if matches!(policy, PolicyInput::NatsKv(_)) =>
             {
                 TlsInput::Workload(
-                    WorkloadIdentityConfig::new(endpoint, identity, bucket, fence, &trust_domain, &audit)
+                    WorkloadIdentityConfig::new(endpoint, identity, fence, &trust_domain, &audit)
                         .map_err(ConfigError::WorkloadIdentity)?,
                 )
             }

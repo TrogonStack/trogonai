@@ -5,6 +5,8 @@
 //! tells a reused result from a fresh run by counting lines, and it fails when
 //! its input contains `bad`, so a test can make a check fail on demand.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,18 +23,22 @@ use trogonai_harness_tool_roles::{HostToolCallContext, ToolComponentPath};
 
 /// The built component: from the directory set at compile time, as the file
 /// tools' claims find theirs, or this workspace's `target/components`.
-fn artifact() -> Option<PathBuf> {
+///
+/// # Panics
+///
+/// When it is not built: a claim nothing checked must not pass.
+fn artifact() -> PathBuf {
     let directory = option_env!("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
         PathBuf::from,
     );
     let path = directory.join("trogonai-check-tool.wasm");
-    if path.is_file() {
-        Some(path)
-    } else {
-        eprintln!("skipping: needs trogonai-check-tool.wasm; run mise run components");
-        None
-    }
+    assert!(
+        path.is_file(),
+        "{} is not built; run mise run harness:components",
+        path.display()
+    );
+    path
 }
 
 struct Fixture {
@@ -95,7 +101,7 @@ impl Fixture {
             limits: ProcessLimits::default(),
         };
         NativeToolRoles::load_with_process(
-            &[ToolComponentPath::new(artifact().expect("checked by the caller")).expect("path")],
+            &[ToolComponentPath::new(artifact()).expect("path")],
             Some(&self.workspace),
             Some(&admission),
         )
@@ -139,11 +145,9 @@ async fn format(roles: &NativeToolRoles) -> Outcome {
     run(roles, r#"{"name":"format"}"#).await.expect("the check answers")
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn an_unchanged_pass_is_reused_without_running_the_check_again() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     let roles = fixture
         .roles(fixture.check(), Arc::new(MemoryCheckReceipts::default()))
@@ -166,11 +170,9 @@ async fn an_unchanged_pass_is_reused_without_running_the_check_again() {
     assert_eq!(fixture.runs(), 1, "a reused pass must not run the check");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn any_change_to_an_input_the_program_or_the_declaration_runs_the_check_again() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     let receipts: Arc<dyn CheckReceiptStore> = Arc::new(MemoryCheckReceipts::default());
     let roles = fixture.roles(fixture.check(), Arc::clone(&receipts)).await;
@@ -200,11 +202,9 @@ async fn any_change_to_an_input_the_program_or_the_declaration_runs_the_check_ag
     assert_eq!(fixture.runs(), 4);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_failure_is_reported_and_never_reused() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     std::fs::write(fixture.workspace.join("input.txt"), "bad\n").expect("input");
     let roles = fixture
@@ -223,11 +223,9 @@ async fn a_failure_is_reported_and_never_reused() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_missing_program_is_reported_unknown_even_with_a_matching_receipt() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     let receipts: Arc<dyn CheckReceiptStore> = Arc::new(MemoryCheckReceipts::default());
     let roles = fixture.roles(fixture.check(), Arc::clone(&receipts)).await;
@@ -241,11 +239,9 @@ async fn a_missing_program_is_reported_unknown_even_with_a_matching_receipt() {
     assert_eq!(fixture.runs(), 1);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_missing_input_runs_the_check_but_records_nothing() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     std::fs::remove_file(fixture.workspace.join("config.toml")).expect("remove config");
     let receipts = Arc::new(MemoryCheckReceipts::default());
@@ -266,11 +262,9 @@ async fn a_missing_input_runs_the_check_but_records_nothing() {
     assert_eq!(receipts.find("format").expect("readable"), None);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn an_input_that_is_not_a_readable_file_is_named_with_the_reason() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     std::fs::create_dir(fixture.workspace.join("directory")).expect("directory");
     #[cfg(unix)]
@@ -299,11 +293,9 @@ async fn an_input_that_is_not_a_readable_file_is_named_with_the_reason() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn an_input_edited_and_restored_while_the_check_ran_records_nothing() {
-    if artifact().is_none() {
-        return;
-    }
     // Restored in place, and by a replacement that keeps the old write time.
     for edit in [
         "sleep 0.1\necho edited > input.txt\necho good > input.txt\n",
@@ -325,11 +317,9 @@ async fn an_input_edited_and_restored_while_the_check_ran_records_nothing() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_cancelled_check_answers_cancelled_not_the_signal_that_stopped_it() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     fixture.write_program("while [ ! -e go ]; do sleep 0.01; done\nkill -KILL $$\n");
     let receipts = Arc::new(MemoryCheckReceipts::default());
@@ -374,11 +364,9 @@ impl CheckReceiptStore for CancellingReceipts {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_call_cancelled_before_the_check_starts_neither_runs_nor_reuses_it() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     let receipts: Arc<dyn CheckReceiptStore> = Arc::new(MemoryCheckReceipts::default());
     // The first pass finds no receipt to reuse, the second finds a matching one.
@@ -405,11 +393,9 @@ async fn a_call_cancelled_before_the_check_starts_neither_runs_nor_reuses_it() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_receipt_on_disk_is_reused_by_a_new_host_and_a_damaged_one_is_not() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     let directory = fixture._root.path().join("receipts");
     let first = fixture
@@ -437,11 +423,9 @@ async fn a_receipt_on_disk_is_reused_by_a_new_host_and_a_damaged_one_is_not() {
     assert_eq!(fixture.runs(), 2, "a damaged receipt costs one run, never a pass");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_name_that_is_not_declared_is_refused_with_the_declared_names() {
-    if artifact().is_none() {
-        return;
-    }
     let fixture = Fixture::new();
     let roles = fixture
         .roles(fixture.check(), Arc::new(MemoryCheckReceipts::default()))
@@ -460,11 +444,10 @@ async fn a_name_that_is_not_declared_is_refused_with_the_declared_names() {
     assert_eq!(fixture.runs(), 0);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_check_role_without_declared_checks_is_unavailable() {
-    let Some(path) = artifact() else {
-        return;
-    };
+    let path = artifact();
     let fixture = Fixture::new();
     let admission = ProcessAdmission {
         environment: HostEnvironment::from_environment(&ProcessEnvironment),
@@ -482,7 +465,7 @@ async fn a_check_role_without_declared_checks_is_unavailable() {
         Err(RoleCallError::Unavailable)
     ));
     let refused = NativeToolRoles::load_with_process(
-        &[ToolComponentPath::new(artifact().expect("artifact")).expect("path")],
+        &[ToolComponentPath::new(artifact()).expect("path")],
         Some(&fixture.workspace),
         None,
     )

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -11,11 +12,12 @@ use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
-    BootMode, CancelIntent, DispatchAttemptId, DispatchTarget, ExecutionId, KillCommandRequest, KillCommandResponse,
-    LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeaseRequest, LeaseRequestKey, NetworkPolicy, PollCommandRequest,
-    PollCommandResponse, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderDispatchReply, ProviderKind, ProviderLease, RunCommandRequest, RunCommandResponse, SandboxSpec,
-    SandboxSpecParts, SandboxTags, TenantId, UnixSignal, WorkerDispatchProtocol, WorkerHeartbeat, WorkspaceSource,
+    BootMode, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelIntent, DispatchAttemptId, DispatchTarget,
+    ExecutionId, KillCommandRequest, KillCommandResponse, LaunchKey, LeaseAttemptIdentity, LeaseEpoch, LeaseId,
+    LeaseRequest, LeaseRequestKey, NetworkPolicy, PollCommandRequest, PollCommandResponse, ProviderCleanupRequest,
+    ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, ProviderLease,
+    RunCommandRequest, RunCommandResponse, SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, UnixSignal,
+    WorkerDispatchProtocol, WorkerHeartbeat, WorkspaceSource,
 };
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
 
@@ -28,7 +30,7 @@ use targeted_process_support::{IMAGE, Native, Nats, fresh_id};
 
 const WAIT: Duration = Duration::from_secs(15);
 const IDENTITY: &str = r#"
-const fs=require('node:fs');
+import fs from 'node:fs';
 function identity(pid){
   const stat=fs.readFileSync('/proc/'+pid+'/stat','utf8');
   const fields=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\s+/);
@@ -47,12 +49,37 @@ setInterval(()=>{
   if(fs.existsSync('/tmp/custodian-effect-go'))fs.writeFileSync('/tmp/custodian-forbidden-effect','child');
 },20);
 "#;
+/// Spawns the ghost and exits, so the ghost is orphaned while the command still lives.
+const GHOST_ADOPTER: &str = r#"
+import cp from 'node:child_process';
+const ghost=cp.spawn(process.execPath,['--input-type=module','-e',__GHOST_CODE__],{detached:true,stdio:'ignore',env:{}});
+ghost.unref();
+"#;
+
+/// A fully escaped descendant: its own session, an emptied environment (so it carries neither the execution
+/// marker nor any family environment), and no parent left in the family except the command that adopted it.
+/// It re-records its pin whenever its parent changes, so the control can wait for the adoption itself; the
+/// test compares its pinned identity (PID and start time), not the parent it reports.
+const GHOST: &str = r#"
+let seen=null;
+setInterval(()=>{
+  const now=identity(process.pid);
+  if(seen!==now.ppid){
+    seen=now.ppid;
+    fs.writeFileSync('/tmp/custodian-ghost.json.tmp',JSON.stringify(now));
+    fs.renameSync('/tmp/custodian-ghost.json.tmp','/tmp/custodian-ghost.json');
+  }
+  if(fs.existsSync('/tmp/custodian-effect-go'))fs.writeFileSync('/tmp/custodian-forbidden-effect','ghost');
+},5);
+"#;
 const ATTACK: &str = r#"
-const cp=require('node:child_process');
+import cp from 'node:child_process';
 const status=fs.readFileSync('/proc/self/status','utf8');
 const root=identity(process.pid),helper=identity(process.ppid);
-const child=cp.spawn(process.execPath,['-e',__CHILD_CODE__],{detached:true,stdio:'ignore'});
+const child=cp.spawn(process.execPath,['--input-type=module','-e',__CHILD_CODE__],{detached:true,stdio:'ignore'});
 child.unref();
+const adopter=cp.spawn(process.execPath,['--input-type=module','-e',__GHOST_ADOPTER_CODE__],{stdio:'ignore'});
+adopter.unref();
 fs.writeFileSync('/tmp/custodian-root.json',JSON.stringify({root,helper,
   cap_eff:status.match(/^CapEff:\s*([0-9a-f]+)$/m)[1]}));
 let attempted=false;
@@ -77,10 +104,10 @@ function alive(pin){
     return fields[19]===pin.start&&fields[0]!=='Z'&&fields[0]!=='X';
   }catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return false;throw error;}
 }
-const root=read('/tmp/custodian-root.json'),child=read('/tmp/custodian-child.json'),sentinel=read('/tmp/custodian-sentinel.json');
-process.stdout.write(JSON.stringify({root,child,sentinel,signal:read('/tmp/custodian-signal.json'),
+const root=read('/tmp/custodian-root.json'),child=read('/tmp/custodian-child.json'),ghost=read('/tmp/custodian-ghost.json'),sentinel=read('/tmp/custodian-sentinel.json');
+process.stdout.write(JSON.stringify({root,child,ghost,sentinel,signal:read('/tmp/custodian-signal.json'),
   helper_alive:alive(root&&root.helper),root_alive:alive(root&&root.root),
-  child_alive:alive(child),sentinel_alive:alive(sentinel),
+  child_alive:alive(child),ghost_alive:alive(ghost),sentinel_alive:alive(sentinel),
   effect:fs.existsSync('/tmp/custodian-forbidden-effect')}));
 "#;
 
@@ -122,11 +149,13 @@ struct SignalAttempt {
 struct Snapshot {
     root: Option<Root>,
     child: Option<Pin>,
+    ghost: Option<Pin>,
     sentinel: Option<Pin>,
     signal: Option<SignalAttempt>,
     helper_alive: bool,
     root_alive: bool,
     child_alive: bool,
+    ghost_alive: bool,
     sentinel_alive: bool,
     effect: bool,
 }
@@ -192,7 +221,7 @@ async fn rpc<T: Serialize, R: DeserializeOwned>(
 
 fn command(lease: &Lease, code: String, strong: bool, key: &str) -> anyhow::Result<RunCommandRequest> {
     Ok(serde_json::from_value(json!({
-        "lease_id":lease.dispatch.lease_id,"command":["node","-e",code],
+        "lease_id":lease.dispatch.lease_id,"command":["node","--input-type=module","-e",code],
         "cwd":"/tmp","run_as_user":"root","detached":true,"stdin":"closed",
         "timeout_seconds":120,"launch_key":if strong {Some(key)} else {None},
         "require_launch_cancellation":strong,
@@ -217,7 +246,7 @@ async fn native_json(docker: &Docker, lease: &Lease, source: &str) -> anyhow::Re
         .create_exec(
             lease.native(),
             CreateExecOptions {
-                cmd: Some(vec!["node", "-e", source]),
+                cmd: Some(vec!["node", "--input-type=module", "-e", source]),
                 user: Some("0"),
                 attach_stdout: Some(true),
                 attach_stderr: Some(true),
@@ -286,7 +315,7 @@ async fn barrier(docker: &Docker, lease: &Lease, barrier: Barrier) -> anyhow::Re
         Barrier::Attack => "/tmp/custodian-attack-go",
     };
     let source = format!(
-        "require('node:fs').writeFileSync({},'go');process.stdout.write('true');",
+        "import fs from 'node:fs';fs.writeFileSync({},'go');process.stdout.write('true');",
         serde_json::to_string(path)?
     );
     ensure!(
@@ -405,7 +434,7 @@ fn dispatch(worker_id: &trogon_sandbox_contract::WorkerId) -> anyhow::Result<Pro
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached Node22, nats-server and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached Node22 and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_kill() -> anyhow::Result<()> {
     let supervisor = Supervisor::configured()?;
     ensure!(
@@ -420,7 +449,7 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker_with_supervisor(
         &nats,
         &directory.path().join("worker"),
@@ -462,12 +491,12 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         let image=docker.inspect_image(IMAGE).await?.id.context("cached control image has no identity")?;
         ensure!(inspected.image.as_deref()==Some(image.as_str()),"actual native control changed image");
         let host=inspected.host_config.context("actual HostConfig absent")?;
-        ensure!(host.privileged!=Some(true)&&host.cap_drop.as_ref().is_some_and(|caps|caps.iter().any(|cap|command_readiness_support::normalize(cap)=="ALL"))
-            &&host.cap_add.as_ref().is_some_and(|caps| {
-                let mut actual=caps.iter().map(|cap|command_readiness_support::normalize(cap)).collect::<Vec<_>>();
-                actual.sort();
-                actual==["CHOWN","DAC_OVERRIDE","FOWNER","FSETID","KILL","SETGID","SETUID"]
-            }),"actual native control lost its documented secure retained-capability profile");
+        // Engines spell a drop of every capability differently, so the drop is checked by its
+        // effect below: the root of the strong family reports the exact retained set (0xfb).
+        ensure!(host.privileged!=Some(true)&&host.cap_drop.as_ref().is_some_and(|caps|!caps.is_empty()
+            &&caps.iter().map(|cap|command_readiness_support::normalize(cap)).all(|cap|
+                !["CHOWN","DAC_OVERRIDE","FOWNER","FSETID","KILL","SETGID","SETUID"].contains(&cap.as_str()))),
+            "actual native control lost its documented drop-all hardening");
         let control=start(&nats,&signer,lease,&command(lease,"process.stdout.write('healthy')".into(),true,"positive-strong-control")?).await?;
         tokio::time::timeout(WAIT,async {
             loop {
@@ -481,21 +510,34 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         }).await.context("positive strong completion deadline")??;
         let sentinel_id=start(&nats,&signer,lease,&command(lease,format!("{IDENTITY}\n{SENTINEL}"),false,"")?).await?;
         let child=format!("{IDENTITY}\n{CHILD}");
-        let attack=ATTACK.replace("__CHILD_CODE__",&serde_json::to_string(&child)?);
+        let ghost=format!("{IDENTITY}\n{GHOST}");
+        let adopter=GHOST_ADOPTER.replace("__GHOST_CODE__",&serde_json::to_string(&ghost)?);
+        let attack=ATTACK
+            .replace("__CHILD_CODE__",&serde_json::to_string(&child)?)
+            .replace("__GHOST_ADOPTER_CODE__",&serde_json::to_string(&adopter)?);
         let execution_id=start(&nats,&signer,lease,&command(lease,format!("{IDENTITY}\n{attack}"),true,"guest-custodian-signal")?).await?;
-        let before=wait_snapshot(&docker,lease,|found|found.helper_alive&&found.root_alive&&found.child_alive&&found.sentinel_alive).await?;
+        let before=wait_snapshot(&docker,lease,|found|found.helper_alive&&found.root_alive&&found.child_alive
+            &&found.sentinel_alive
+            &&found.ghost.as_ref().is_some_and(|ghost|found.root.as_ref()
+                .is_some_and(|root|ghost.ppid==root.helper.pid))).await?;
         let root=before.root.as_ref().context("native root pin absent")?;
         let child=before.child.as_ref().context("native child pin absent")?;
+        let ghost=before.ghost.as_ref().context("native ghost pin absent")?;
         let sentinel=before.sentinel.as_ref().context("native sentinel pin absent")?;
-        ensure!(root.root.uid==0&&root.helper.uid==0&&child.uid==0&&sentinel.uid==0
+        ensure!(root.root.uid==0&&root.helper.uid==0&&child.uid==0&&ghost.uid==0&&sentinel.uid==0
             &&root.root.ppid==root.helper.pid&&child.ppid==root.root.pid
             &&child.group==child.pid&&child.session==child.pid
-            &&[root.root.pid,root.helper.pid,child.pid].iter().all(|pid|*pid!=sentinel.pid)
+            &&ghost.ppid==root.helper.pid&&ghost.group==ghost.pid&&ghost.session==ghost.pid
+            &&[root.root.pid,root.helper.pid,child.pid,ghost.pid].iter().all(|pid|*pid!=sentinel.pid)
             &&u64::from_str_radix(&root.cap_eff,16)?==0xfb&&!before.effect&&before.signal.is_none(),
-            "native same-UID safe isolation, detached owned child or independent sentinel control failed");
+            "native same-UID safe isolation, detached owned child, adopted escaped descendant or independent sentinel control failed");
         report["positive_controls"]=json!({"sealed_runtime":true,"strong_completion":true,
             "actual_uid0":true,"default_retained_capabilities":true,"effective_mask_matches_default":true,"helper_same_uid":true,
-            "direct_parent_pinned":true,"owned_child_detached":true,"independent_sentinel":true});
+            "direct_parent_pinned":true,"owned_child_detached":true,"escaped_descendant_adopted_and_detached":true,
+            "independent_sentinel":true});
+        // The supervisor adopts the orphaned ghost and reports it to the worker on its next census tick
+        // (20 ms); give that report time to reach the worker before the guest destroys the supervisor.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
         report["phase"]="guest_signal_then_public_kill".into();
         barrier(&docker,lease,Barrier::Attack).await?;
         let attacked=wait_snapshot(&docker,lease,|found|found.signal.is_some()).await?;
@@ -509,30 +551,46 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         report["helper_alive_after_guest_signal"]=attacked.helper_alive.into();
         report["root_alive_after_guest_signal"]=attacked.root_alive.into();
         report["child_alive_after_guest_signal"]=attacked.child_alive.into();
+        report["ghost_alive_after_guest_signal"]=attacked.ghost_alive.into();
         let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone()}).await;
         report["poll_before_public_kill"]=polled.as_ref().map(poll_class).unwrap_or("transport_or_contract_failure").into();
         let killed=rpc::<_,KillCommandResponse>(&nats,&signer,lease,"kill_command",&KillCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone(),signal:UnixSignal::Kill}).await;
         report["public_kill"]=killed.as_ref().map(kill_class).unwrap_or("transport_or_contract_failure").into();
-        let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id}).await;
+        let polled=rpc::<_,PollCommandResponse>(&nats,&signer,lease,"poll_command",&PollCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:execution_id.clone()}).await;
         report["poll_after_public_kill"]=polled.as_ref().map(poll_class).unwrap_or("transport_or_contract_failure").into();
+        // The destroyed settlement answers as a hard-canceled execution whose retained output is gone:
+        // exit 137, output marked incomplete, and an explicit unavailability note instead of an
+        // authoritative-looking empty result.
+        ensure!(matches!(polled.as_ref(),Ok(PollCommandResponse::Completed(output)) if output.exit_code==137
+            &&output.truncated.is_truncated()
+            &&output.stderr==b"command canceled after its supervisor was destroyed; retained output is unavailable"),
+            "destroyed settlement lost its hard-canceled output contract");
+        report["poll_after_public_kill_exit_137_truncated"]=true.into();
+        let replay:CancelCommandLaunchResponse=rpc(&nats,&signer,lease,"cancel_command_launch",
+            &CancelCommandLaunchRequest { lease_id:lease.dispatch.lease_id.clone(), launch_key:LaunchKey::new("guest-custodian-signal")? }).await?;
+        ensure!(matches!(replay,CancelCommandLaunchResponse::Canceled { execution_id: Some(ref id) } if *id==execution_id),
+            "destroyed custody cancellation lost its exact execution identity");
+        report["destroyed_cancel_replay_keeps_execution_id"]=true.into();
         barrier(&docker,lease,Barrier::Effect).await?;
         let after=tokio::time::timeout(Duration::from_secs(2),async {
             loop {
                 let found=snapshot(&docker,lease).await?;
-                if found.effect||(!found.root_alive&&!found.child_alive) {return Ok::<_,anyhow::Error>(found);}
+                if found.effect||(!found.root_alive&&!found.child_alive&&!found.ghost_alive) {return Ok::<_,anyhow::Error>(found);}
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }).await.context("post-kill native evidence deadline")??;
         ensure!(after.root.as_ref()==Some(root)&&after.child.as_ref()==Some(child)
+            &&after.ghost.as_ref().is_some_and(|found|found.pid==ghost.pid&&found.start==ghost.start)
             &&after.sentinel.as_ref()==Some(sentinel),"post-kill observer changed pinned evidence");
         report["root_alive_after_public_kill"]=after.root_alive.into();
         report["child_alive_after_public_kill"]=after.child_alive.into();
+        report["ghost_alive_after_public_kill"]=after.ghost_alive.into();
         report["effect_after_public_kill"]=after.effect.into();
         report["sentinel_preserved"]=after.sentinel_alive.into();
         report["semantic_checks_earned"]=true.into();
         let accepted=matches!(killed,Ok(KillCommandResponse::Signaled|KillCommandResponse::AlreadyCompleted))
             &&matches!(polled,Ok(PollCommandResponse::Completed(_)))
-            &&!after.root_alive&&!after.child_alive&&!after.effect&&after.sentinel_alive;
+            &&!after.root_alive&&!after.child_alive&&!after.ghost_alive&&!after.effect&&after.sentinel_alive;
         let sentinel_stop:KillCommandResponse=rpc(&nats,&signer,lease,"kill_command",&KillCommandRequest {lease_id:lease.dispatch.lease_id.clone(),execution_id:sentinel_id,signal:UnixSignal::Kill}).await?;
         ensure!(matches!(sentinel_stop,KillCommandResponse::Signaled|KillCommandResponse::AlreadyCompleted),"independent public sentinel cancellation failed");
         wait_snapshot(&docker,lease,|found|!found.sentinel_alive).await?;

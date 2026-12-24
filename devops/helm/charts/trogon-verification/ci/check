@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+chart="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+values="$chart/ci/render-values.yaml"
+helm lint --strict "$chart" -f "$values"
+
+render() {
+  helm template ci "$chart" -f "$values" "$@"
+}
+
+manifest="$(render)"
+printf '%s\n' "$manifest" | kubeconform -strict -summary
+yq --exit-status '
+  .kind == "Deployment" and .spec.replicas == 1 and .spec.strategy.type == "Recreate" and
+  (.spec.template.spec | (
+    .automountServiceAccountToken == false and .enableServiceLinks == false and
+    .securityContext.runAsNonRoot == true and .securityContext.fsGroup == 65532 and
+    (.initContainers | length) == 1 and (.containers | length) == 1 and
+    .initContainers[0].image == .containers[0].image and
+    (.containers[0].image | test("/trogon-verification:[0-9a-f]{40}@sha256:[0-9a-f]{64}$")) and
+    (.initContainers[0] | (
+      .name == "verification" and .restartPolicy == "Always" and
+      (.args | join(" ")) == "--project render-only --replicas 3 --incarnation 2026-01-01 0:00:00.0 +00:00:00 serve-route --port 9153 --directory /run/verified --trust /etc/verification/trust --target scheduler-east" and
+      .startupProbe.exec.command[2] == "/run/verified/route.json" and
+      .readinessProbe.exec.command[2] == "/run/verified/route.json" and
+      ([.volumeMounts[] | select(.name == "trust" and .readOnly) | .subPath] | sort | join(" ")) ==
+        "builder.pub issuer.sha256 publisher.pub reviewer.pub verifier.pub" and
+      .volumeMounts[0].name == "verification-nats" and
+      .env[0].value == "tls://verification.example.invalid:4222"
+    )) and
+    (.containers[0] | (
+      .name == "scheduler" and .command[0] == "/usr/local/bin/t3code-scheduler" and
+      (.args | join(" ")) == "--verified-route /run/verified/route.json" and
+      .env[0].value == "tls://scheduler.example.invalid:4222" and
+      (.env[] | select(.name == "TROGON_SCHEDULER_REQUIRE_VERIFIED_ROUTE") | .value) == "true" and
+      (.env[] | select(.name == "TROGON_SCHEDULER_READY_FILE") | .value) == "/run/scheduler/ready" and
+      .readinessProbe.exec.command[2] == "/run/scheduler/ready" and
+      ([.volumeMounts[].name] | sort | join(" ")) == "scheduler-nats scheduler-status verified" and
+      (.volumeMounts[] | select(.name == "verified") | .readOnly) == true
+    ))
+  ))
+' <<< "$manifest" >/dev/null
+
+manifest="$(render --set dashboard.enabled=true --set dashboard.credentialsSecret=existing-dashboard-nats)"
+printf '%s\n' "$manifest" | kubeconform -strict -summary
+yq --exit-status '
+  .kind == "Deployment" and (.spec.template.spec | (
+    (.initContainers | length) == 2 and
+    (.initContainers[0] | (
+      .name == "dashboard" and .restartPolicy == "Always" and
+      (.args | join(" ")) == "--project render-only --replicas 3 --incarnation 2026-01-01 0:00:00.0 +00:00:00 dashboard --port 9154 --runtime-directory /run/verified --scheduler-ready /run/scheduler/ready" and
+      ([.volumeMounts[].name] | sort | join(" ")) == "dashboard-nats scheduler-status verified" and
+      (.volumeMounts | all_c(.readOnly == true))
+    )) and
+    ([.volumes[] | select(.secret != null) | .secret.secretName] | sort | join(" ")) ==
+      "existing-dashboard-nats existing-public-trust existing-scheduler-nats existing-verification-nats" and
+    (.initContainers + .containers | all_c(
+      .securityContext.allowPrivilegeEscalation == false and
+      .securityContext.readOnlyRootFilesystem == true and
+      .securityContext.capabilities.drop[0] == "ALL" and
+      .volumeMounts[0].readOnly == true and .env[1].name == "NATS_CREDS" and
+      .env[2].name == "NATS_CA" and has("ports") == false
+    ))
+  ))
+' <<< "$manifest" >/dev/null
+
+reject() {
+  if render "$@" >/dev/null 2>&1; then
+    echo "unexpectedly rendered unsafe values: $*" >&2
+    exit 1
+  fi
+}
+reject --kube-version 1.28.0
+reject --set serviceImage.tag=latest
+reject --set serviceImage.digest=
+reject --set verification.project=rehearsal-example
+reject --set verification.project=signed-test
+reject --set verification.incarnation=
+reject --set verification.target=../other
+reject --set verification.target=UPPER
+reject --set verification.trustSecret=
+reject --set verification.natsUrl=nats://example.invalid:4222
+reject --set scheduler.natsUrl=tls://user@example.invalid:4222
+reject --set scheduler.credentialsSecret=existing-verification-nats
+reject --set dashboard.enabled=true
+reject --set dashboard.enabled=true --set dashboard.credentialsSecret=existing-scheduler-nats
+reject --set dashboard.enabled=true --set dashboard.operate=true

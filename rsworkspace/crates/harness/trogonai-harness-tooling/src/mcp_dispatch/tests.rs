@@ -1,6 +1,6 @@
 use futures_executor::block_on;
 
-use super::{MCP_SEARCH_TOOLS, run_search, run_select};
+use super::{CAPABILITY_SEARCH, MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, is_idle_search_tool, run_search, run_select};
 use crate::mcp_dispatch_args::{
     McpSearchToolsInput, McpSelectToolInput, NO_MCP_RUNTIME, selected_tool_message, unselectable_tool_message,
 };
@@ -301,4 +301,22 @@ fn a_selection_advertises_the_schema_for_the_next_step() {
         observations.context_notices,
         vec!["one server is unreachable".to_owned()],
     );
+}
+
+#[test]
+fn select_is_always_idle_once_every_mcp_tool_is_offered() {
+    assert!(is_idle_search_tool(MCP_SELECT_TOOL, false));
+    assert!(is_idle_search_tool(MCP_SELECT_TOOL, true));
+}
+
+#[test]
+fn capability_search_stays_while_skills_are_left_out() {
+    assert!(is_idle_search_tool(CAPABILITY_SEARCH, false));
+    assert!(!is_idle_search_tool(CAPABILITY_SEARCH, true));
+}
+
+#[test]
+fn other_tools_are_never_idle_search() {
+    assert!(!is_idle_search_tool(MCP_SEARCH_TOOLS, false));
+    assert!(!is_idle_search_tool("read_file", false));
 }

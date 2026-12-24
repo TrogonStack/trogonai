@@ -38,3 +38,27 @@ path "secret/metadata/trogonai/+/credentials/" {
 path "secret/undelete/trogonai/+/credentials/*" {
   capabilities = ["deny"]
 }
+
+# OAuth token sets, including abandoned staged bundles (ADR#0095 Decision 6).
+# Metadata read and list let reconciliation find those stages; delete and
+# destroy remove them. There is no data read, and undelete stays denied.
+
+path "secret/delete/trogonai/+/token-sets/*" {
+  capabilities = ["update"]
+}
+
+path "secret/destroy/trogonai/+/token-sets/*" {
+  capabilities = ["update"]
+}
+
+path "secret/metadata/trogonai/+/token-sets/*" {
+  capabilities = ["read", "list"]
+}
+
+path "secret/metadata/trogonai/+/token-sets/" {
+  capabilities = ["list"]
+}
+
+path "secret/undelete/trogonai/+/token-sets/*" {
+  capabilities = ["deny"]
+}

@@ -1,14 +1,18 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Tool registry and dispatch.
 
 #![forbid(unsafe_code)]
 
 pub mod admission_context;
 pub mod advertisement;
+pub mod argument_mapping;
 pub mod auto_review;
 pub mod automatic_review;
 pub mod builtin_modes;
 pub mod call_target;
 pub mod capability_retrieval;
+mod clamp_policy;
 pub mod command_admission;
 pub mod command_artifact;
 pub mod command_contract;
@@ -71,6 +75,7 @@ pub mod process_tree;
 pub mod proven_bindings;
 pub mod provider_tool;
 pub mod read_access;
+pub mod read_reach;
 pub mod read_result_label;
 pub mod registry;
 pub mod request_budget;
@@ -109,7 +114,7 @@ pub mod web_search_runtime;
 pub use admission_context::{AutomaticReview, OrdinaryAdmission};
 pub use advertisement::{AdvertisedScope, Advertisement, GUIDANCE_SEPARATOR};
 pub use auto_review::{
-    creation_may_bypass_auto_review, file_mutation_permission_targets, may_bypass_auto_review, may_use_auto_review,
+    auto_reviewable_change, creation_may_bypass_auto_review, file_mutation_permission_targets, may_bypass_auto_review,
     path_contains_component_sequence, sensitive_auto_write_target, targets_contain_configured_ask,
 };
 pub use builtin_modes::{DEFAULT_MODE_ID, builtin_mode_set, builtin_modes, default_mode_id};
@@ -121,6 +126,7 @@ pub use capability_retrieval::{
     Request as CapabilityRequest, RetrieveError as CapabilityRetrieveError,
     ValidationError as CapabilityValidationError, retrieve as retrieve_capabilities,
 };
+pub use clamp_policy::OutputShape;
 pub use command_admission::CommandExecutionMode;
 pub use command_contract::{
     ChildTerm, RunCommandResult, SpilledCommandResultSnapshot, command_status_from_term, format_output_with_status,
@@ -175,7 +181,9 @@ pub use lexical_relevance::{
     contains_complete_identity, order as lexical_order, score as lexical_score,
 };
 pub use limits::{OutputLimit, TruncatedOutput};
-pub use mcp_dispatch::{MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, run_search, run_select};
+pub use mcp_dispatch::{
+    CAPABILITY_SEARCH, MCP_SEARCH_TOOLS, MCP_SELECT_TOOL, is_idle_search_tool, run_search, run_select,
+};
 pub use mcp_dispatch_args::{
     MCP_DISPATCH_RISK, McpSearchToolsInput, McpSelectToolInput, NO_MCP_RUNTIME, decode_search, decode_select,
     selected_tool_message, unselectable_tool_message,
@@ -191,8 +199,8 @@ pub use model_output::{
 };
 pub use modes::{DEFAULT_DENIAL_MESSAGE, Mode, Modes, PolicyDenial, ReadOnlyTools, ToolPolicy};
 pub use mutation::{
-    CommitClaim, FileExecutionAuthorization, MutationBinding, MutationPrepareError, PrepareFailure, PrepareResult,
-    PreparedContent, PreparedFileMutation, SemanticError, SemanticFailure,
+    AuthorizedChange, CommitClaim, FileExecutionAuthorization, MutationBinding, MutationPrepareError, PrepareFailure,
+    PrepareResult, PreparedContent, PreparedFileMutation, SemanticError, SemanticFailure,
 };
 pub use mutation_admission::{
     FileMutationAdmission, FileMutationPreflight, FileMutationRequest, PendingFileMutation, admit_file_mutation,
@@ -229,7 +237,9 @@ pub use permission_state_action::{
 };
 pub use presentation::ProgressLabelKind;
 pub use process_tree::{CompletionDelivery, DeliverySummary, ProcessTree};
-pub use proven_bindings::{direct_git_push_branch, literal_shell_token, proven_bindings_for_action};
+pub use proven_bindings::{
+    command_runs_repository_programs, direct_git_push_branch, literal_shell_token, proven_bindings_for_action,
+};
 pub use provider_tool::{
     ProviderToolDescriptor, ProviderToolName, SplitError as ProviderToolSplitError, SplitHostDefinitions,
     UnknownProviderTool, UnknownProviderToolError, split_host_definitions,

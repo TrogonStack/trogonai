@@ -1,6 +1,7 @@
 //! Running terminal-attached commands over an owned pseudo-terminal.
 //!
-//! Direct spawning wires all child standard streams to duplicates of the pty slave. It has no
+//! Direct spawning wires all child standard streams to duplicates of the pty slave and makes the
+//! child a session leader with that slave as its controlling terminal. It has no
 //! separate launcher/bootstrap boundary: successful spawn publishes [`TerminalLifecycle::Prepared`]
 //! and [`TerminalLifecycle::ShellReady`] with the child pid, followed by
 //! [`TerminalLifecycle::CommandStarted`] when [`TerminalLaunch::names_a_distinct_command`] applies.
@@ -79,7 +80,7 @@ impl TerminalSessions for NativeTerminalSessions {
         os.stdin(Stdio::from(child_stdin));
         os.stdout(Stdio::from(child_stdout));
         os.stderr(Stdio::from(child_stderr));
-        crate::process::own_group(&mut os);
+        pty::lead_session_on_pty(&mut os);
         let child = crate::process::started(os, &launch.command)
             .map_err(|error| TerminalSessionError::Refused(error.to_string()))?;
         let pid = process_id(&child);
@@ -145,7 +146,9 @@ impl TerminalSessions for NativeTerminalSessions {
                 // Descendants holding the slave must retain the leader's PID
                 // anchor even when the leader has already exited naturally.
                 let status = {
-                    let mut child = supervisor_child.lock().expect("terminal child poisoned");
+                    let mut child = supervisor_child
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     #[cfg(test)]
                     if let Some(gate) = &supervisor_gate {
                         gate.wait_armed();
@@ -224,17 +227,18 @@ impl ObservedProcesses {
         let mut observed = OBSERVED_PROCESSES
             .get_or_init(|| Mutex::new(None))
             .lock()
-            .expect("terminal process observation poisoned");
-        if observed
-            .as_ref()
-            .is_none_or(|previous| previous.at.elapsed() >= TRACKING_POLL_INTERVAL)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(previous) = observed.as_ref()
+            && previous.at.elapsed() < TRACKING_POLL_INTERVAL
         {
-            *observed = Some(Arc::new(Self {
-                at: Instant::now(),
-                table: crate::process_lineage::NativeProcessLineage::snapshot().ok(),
-            }));
+            return Arc::clone(previous);
         }
-        Arc::clone(observed.as_ref().expect("terminal observation installed"))
+        let current = Arc::new(Self {
+            at: Instant::now(),
+            table: crate::process_lineage::NativeProcessLineage::snapshot().ok(),
+        });
+        *observed = Some(Arc::clone(&current));
+        current
     }
 }
 
@@ -295,10 +299,6 @@ impl TerminalDescendants {
         })
     }
 
-    fn refresh_and_signal(&mut self, signal: Signal) {
-        self.signal(signal);
-    }
-
     fn refresh_for_cleanup(&mut self) -> Option<Vec<ProcessEntry>> {
         let prior = self.processes.clone();
         let table = self.refresh_snapshot();
@@ -344,15 +344,21 @@ impl TerminalDescendants {
     }
 
     fn signal(&mut self, signal: Signal) {
+        if let Some(table) = self.discover() {
+            self.signal_observed(signal, &table);
+        }
+    }
+
+    /// Reads who is running now, with one retry, and adopts new descendants.
+    fn discover(&mut self) -> Option<Vec<ProcessEntry>> {
         #[cfg(test)]
         detached_child_public_close_tests::note_tracked_before_refresh(self);
         let Some(table) = self.refresh_for_cleanup() else {
-            self.signal_known(signal);
-            return;
+            return self.discover_known();
         };
         #[cfg(test)]
         tests::record_signal_identity_observation(&table);
-        self.signal_observed(signal, &table);
+        Some(table)
     }
 
     fn retain_uncontradicted(&mut self, prior: &[ProcessEntry]) {
@@ -369,23 +375,32 @@ impl TerminalDescendants {
     }
 
     fn signal_known(&mut self, signal: Signal) {
-        let Ok(table) = Self::read_snapshot() else {
-            return;
-        };
+        if let Some(table) = self.discover_known() {
+            self.signal_observed(signal, &table);
+        }
+    }
+
+    fn discover_known(&mut self) -> Option<Vec<ProcessEntry>> {
+        let table = Self::read_snapshot().ok()?;
         let prior = self.processes.clone();
         self.remember(&table);
         self.retain_uncontradicted(&prior);
         #[cfg(test)]
         tests::record_signal_identity_observation(&table);
-        self.signal_observed(signal, &table);
+        Some(table)
     }
 
+    /// Signals the tracked descendants, each one after the parent it was found
+    /// through: a detached shell that outlived its child's signal would go on
+    /// to its next command.
     fn signal_observed(&self, signal: Signal, table: &[ProcessEntry]) {
-        for owned in self.processes.iter().skip(1).rev() {
+        for owned in self.processes.iter().skip(1) {
             if table.iter().any(|live| same_process(owned, live))
                 && let Some(pid) = rustix::process::Pid::from_raw(owned.pid.get())
             {
                 let _ = rustix::process::kill_process(pid, signal);
+                #[cfg(test)]
+                tests::cancelled_script_tests::after_descendant_signal();
             }
         }
     }
@@ -460,6 +475,27 @@ impl TerminalChild {
         self.status
     }
 
+    /// Signals the root's process group and then the tracked descendants.
+    ///
+    /// Signalling a descendant first would end the command a shell is waiting
+    /// for while the shell is still free to run the next one. The descendants
+    /// are looked up before the group signal, because a detached one can only
+    /// be traced to the root while the root is alive.
+    fn signal_tree(&mut self, escalation: crate::process::Escalation) {
+        let signal = match escalation {
+            crate::process::Escalation::Asked => Signal::TERM,
+            crate::process::Escalation::Told => Signal::KILL,
+        };
+        let table = self.descendants.discover();
+        // A reaped root's number can already lead another process group.
+        if self.status.is_none() || self.descendants.root.is_some() {
+            crate::process::signal_group(&self.child, escalation);
+        }
+        if let Some(table) = table {
+            self.descendants.signal_observed(signal, &table);
+        }
+    }
+
     fn close(&mut self, deadline: Instant) {
         #[cfg(test)]
         confirmation_snapshot_test::prepare(self);
@@ -474,21 +510,16 @@ impl TerminalChild {
             return;
         }
         if Instant::now() < deadline {
-            self.descendants.refresh_and_signal(Signal::TERM);
-            crate::process::signal_group(&self.child, crate::process::Escalation::Asked);
+            self.signal_tree(crate::process::Escalation::Asked);
             while Instant::now() < deadline {
                 if self.poll().is_some() {
                     break;
                 }
-                self.descendants.refresh_and_signal(Signal::TERM);
+                self.descendants.signal(Signal::TERM);
                 thread::sleep(CLOSE_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
             }
         }
-        // Descendant KILL precedes the root group kill, including a zero grace.
-        self.descendants.refresh_and_signal(Signal::KILL);
-        if self.status.is_none() || self.descendants.root.is_some() {
-            crate::process::signal_group(&self.child, crate::process::Escalation::Told);
-        }
+        self.signal_tree(crate::process::Escalation::Told);
         #[cfg(test)]
         detached_child_public_close_tests::after_root_group_kill(self);
         if self.status.is_none() {
@@ -550,7 +581,10 @@ impl TerminalChild {
 #[async_trait]
 impl TerminalHandle for NativeTerminalHandle {
     fn events(&mut self) -> Option<TerminalEvents> {
-        self.events.get_mut().expect("terminal handle poisoned").take()
+        self.events
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     async fn write(&self, bytes: &[u8]) -> Result<(), TerminalSessionError> {
@@ -582,7 +616,7 @@ impl TerminalHandle for NativeTerminalHandle {
 
     async fn signal(&self, signal: TerminalSignal) -> Result<(), TerminalSessionError> {
         self.refuse_if_ended()?;
-        let child = self.child.lock().expect("terminal child poisoned");
+        let child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if child.status.is_some() {
             return Err(TerminalSessionError::Ended);
         }
@@ -622,7 +656,7 @@ impl TerminalHandle for NativeTerminalHandle {
                 gate.observe_close_lock(&child);
             }
             {
-                let mut child = child.lock().expect("terminal child poisoned");
+                let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 child.close(deadline);
             }
             ended.store(true, Ordering::Release);
@@ -683,7 +717,10 @@ fn read_output(
             Err(errno) if errno == Errno::AGAIN || errno == Errno::WOULDBLOCK => {
                 drain = match drain {
                     OutputDrain::CommandRunning(slave) => {
-                        let exited = child.lock().expect("terminal child poisoned").has_exited();
+                        let exited = child
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .has_exited();
                         match exited {
                             Ok(true) => OutputDrain::CommandExited(slave),
                             Ok(false) => {

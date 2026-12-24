@@ -125,22 +125,44 @@ Which tools work on a lease depends on the capabilities of its provider. A tool 
 
 ### Examples
 
-Request a lease. The input is a `LeaseRequest` without the tenant:
+Request a lease. An image is the whole request:
+
+```json
+{
+  "name": "sandbox_lease",
+  "arguments": {"image": "python:3-slim"}
+}
+```
+
+The tenant comes from `--tenant`. A request may still carry `tenant` when it equals the flag; any other value is refused. Whatever the call leaves out is filled in:
+
+| Omitted | Default |
+| --- | --- |
+| `provider_pref` | live providers in broker order, excluding `virtax` and including `celesto` only when no other default is available. The call fails if no default has a live worker |
+| `ttl_seconds` | 600 |
+| `cpu_seconds` | 300 |
+| `memory_mib` | 512 |
+| `idempotency_key` | a fresh `mcp-<16 hex digits>` key on every call, so an unkeyed retry after a timeout creates a second lease: pass your own key whenever the call may be retried. A key reused after its lease was cancelled returns the ended lease (#2899), so use a new key for a new lease |
+| workspace | empty |
+
+Without an enforced worker registry, the broker skips providers whose live workers cannot meet the lease
+lifetime, capacity or inferred requirements. It falls back to the first listed provider only when none fits.
+With an enforced registry, the broker tries providers with a likely match first. Name the provider when
+the image requires a particular one. Request `virtax` or `celesto` as the sole provider when selecting either.
+
+The published input schema lists every field. Anything the shorthand fields do not cover goes in `spec`, which takes the contract's `SandboxSpec` fields (for example `platform`, `network_policy`, `working_dir`, or a full `image` object):
 
 ```json
 {
   "name": "sandbox_lease",
   "arguments": {
     "provider_pref": ["docker"],
-    "spec": {
-      "image": {"kind": "registry", "reference": {"registry": "", "repository": "ubuntu"}},
-      "workspace": {"empty": {}},
-      "cpu_seconds": 60,
-      "memory_mib": 512,
-      "env": {}
-    },
-    "ttl_seconds": 600,
-    "idempotency_key": "demo-1"
+    "image": "ubuntu:24.04",
+    "cpu_seconds": 60,
+    "memory_mib": 1024,
+    "ttl_seconds": 1800,
+    "idempotency_key": "demo-1",
+    "spec": {"network_policy": "deny_all"}
   }
 }
 ```
@@ -167,10 +189,17 @@ Start it detached and poll for the result:
 
 Set `stream_progress` to `true`, with a progress token on the call, to receive the output as MCP progress notifications while an attached command runs. Use `redact_values` to scrub exact literal secrets from the output.
 
-Write and read a file. File content travels as base64:
+A finished command (from `sandbox_run_command` or `sandbox_poll_command`) reports `exit_code` and, per stream, either decoded text or base64. A stream that is valid UTF-8 comes back as `stdout` / `stderr` text, exactly as the command wrote it. A stream that is not valid UTF-8 (binary data, or text in another encoding) has no text field: it comes back only as `stdout_base64` / `stderr_base64`, so its bytes are never altered. Each stream carries exactly one of the two. `sandbox_read_logs` chunks stay base64, because a chunk boundary can fall inside a multi-byte character.
 
 ```json
-{"name": "sandbox_write_files", "arguments": {"lease_id": "<lease-id>", "files": [{"path": "hello.txt", "content_base64": "aGVsbG8K"}]}}
+{"outcome": "completed", "exit_code": 0, "stdout": "hello\n", "stderr": ""}
+{"outcome": "completed", "exit_code": 0, "stdout_base64": "/wBh", "stderr": ""}
+```
+
+Write and read a file. A file entry takes its content as UTF-8 `content` text or as `content_base64` (for binary data), exactly one of them. Reads return base64:
+
+```json
+{"name": "sandbox_write_files", "arguments": {"lease_id": "<lease-id>", "files": [{"path": "hello.txt", "content": "hello\n"}]}}
 {"name": "sandbox_read_file", "arguments": {"lease_id": "<lease-id>", "path": "hello.txt"}}
 ```
 

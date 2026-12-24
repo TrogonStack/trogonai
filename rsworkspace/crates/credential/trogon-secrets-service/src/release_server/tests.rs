@@ -48,13 +48,14 @@ fn answered(headers: &[async_nats::HeaderMap], payloads: &[bytes::Bytes], index:
 fn failure(outcome: Outcome) -> ResolveFailure {
     match outcome {
         Outcome::Failure(failure) => *failure,
-        Outcome::Access(_) => panic!("a call answered an access"),
+        Outcome::Access(_) | Outcome::VersionedStaticAccess(_) => panic!("a call answered an access"),
     }
 }
 
 fn access(outcome: Outcome) -> SealedAccess {
     match outcome {
         Outcome::Access(access) => *access,
+        Outcome::VersionedStaticAccess(_) => panic!("a legacy call answered a versioned access"),
         Outcome::Failure(failure) => panic!("a call answered a failure: {failure:?}"),
     }
 }

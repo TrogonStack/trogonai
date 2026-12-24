@@ -19,7 +19,7 @@ use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, IntoC
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, tool_handler};
 use trogon_sandbox_client::SandboxClient;
-use trogon_sandbox_contract::{FileOp, FileOpResponse, LeaseId, SandboxUserName};
+use trogon_sandbox_contract::{FileOp, FileOpResponse, LeaseId, ProviderKind, SandboxUserName};
 
 use crate::parse;
 use crate::policy::{Probe, verify_no_symlinks};
@@ -75,6 +75,32 @@ impl SandboxMcpServer {
             .into_iter()
             .map(str::to_string)
             .collect()
+    }
+
+    /// The providers that have a live worker, in the order the broker lists them: what a lease request without
+    /// `provider_pref` may be served by. Without `enforce_worker_registry` the broker passes over a listed provider
+    /// whose live workers are known unable to run the lease (lifetime, capacity, inferred requirements) and falls back
+    /// to the first listed only when none fits; an enforced registry tries providers with a likely worker first. A
+    /// caller whose image needs a particular provider names it.
+    async fn live_providers(&self) -> Result<Vec<ProviderKind>, ToolError> {
+        let mut providers = Vec::new();
+        for profile in self.client()?.list_capabilities(None).await? {
+            if profile.provider != ProviderKind::Virtax && !providers.contains(&profile.provider) {
+                providers.push(profile.provider);
+            }
+        }
+        // The broker lets Celesto (operator-metered capacity) serve only a request that names it alone, and drops it
+        // from any longer list, so it is a default only when nothing else is live.
+        if providers.len() > 1 {
+            providers.retain(|provider| *provider != ProviderKind::Celesto);
+        }
+        if providers.is_empty() {
+            return Err(ToolError::Rejected {
+                field: "provider_pref",
+                message: "no default provider has a live worker; start one or name `provider_pref`".to_string(),
+            });
+        }
+        Ok(providers)
     }
 
     fn client(&self) -> Result<&SandboxClient, ToolError> {

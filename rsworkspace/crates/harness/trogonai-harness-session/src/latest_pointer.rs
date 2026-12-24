@@ -7,7 +7,7 @@
 //! belong to the store.
 
 use crate::constants::LATEST_POINTER_SCHEMA_VERSION;
-use crate::constants::LATEST_POINTER_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
+use crate::constants::LATEST_POINTER_SUFFIX;
 pub use crate::constants::LATEST_SESSIONS_DIR;
 pub use crate::constants::LATEST_SESSIONS_LOCK_FILE;
 pub use crate::constants::MAX_LATEST_POINTER_BYTES;
@@ -175,7 +175,10 @@ pub fn latest_candidate_newer_than_state(candidate: &LatestCandidate, state: &Du
 /// somewhere else.
 #[must_use]
 pub fn latest_pointer_filename(workspace_root: &WorkspaceRoot) -> String {
-    format!("{}.json", ContentHash::of(workspace_root.as_str().as_bytes()))
+    format!(
+        "{}{LATEST_POINTER_SUFFIX}",
+        ContentHash::of(workspace_root.as_str().as_bytes())
+    )
 }
 
 /// The bytes of a pointer naming `session_id` for `workspace_root`.
@@ -187,7 +190,7 @@ pub fn encode_latest_pointer(
     updated_at: Option<UnixMillis>,
 ) -> String {
     let mut out = String::new();
-    write!(out, "{{\"schema_version\":{LATEST_POINTER_SCHEMA_VERSION},\"status\":").expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "{{\"schema_version\":{LATEST_POINTER_SCHEMA_VERSION},\"status\":");
     out.push_str(&json_string(status.as_str()));
     out.push_str(",\"workspace_root\":");
     out.push_str(&json_string(workspace_root.as_str()));
@@ -195,7 +198,9 @@ pub fn encode_latest_pointer(
     out.push_str(&json_string(session_id.as_str()));
     out.push_str(",\"updated_at_ms\":");
     match updated_at {
-        Some(moment) => write!(out, "{}", moment.as_millis()).expect(WRITE_CANNOT_FAIL),
+        Some(moment) => {
+            let _ = write!(out, "{}", moment.as_millis());
+        }
         None => out.push_str("null"),
     }
     out.push('}');
@@ -382,7 +387,7 @@ impl LatestCache {
             self.lock = Some(
                 self.sessions
                     .lock(
-                        &leaf(LATEST_SESSIONS_LOCK_FILE),
+                        &crate::own_names::fixed_leaf(LATEST_SESSIONS_LOCK_FILE),
                         wait.within,
                         wait.clock,
                         wait.timer,
@@ -536,10 +541,13 @@ impl LatestCache {
         session_id: &SessionId,
         updated_at: Option<UnixMillis>,
     ) -> Result<(), LatestError> {
-        let latest = self.sessions.child(&leaf(LATEST_SESSIONS_DIR)).await?;
+        let latest = self
+            .sessions
+            .child(&crate::own_names::fixed_leaf(LATEST_SESSIONS_DIR))
+            .await?;
         let text = encode_latest_pointer(workspace_root, status, session_id, updated_at);
         latest
-            .replace(&leaf(&latest_pointer_filename(workspace_root)), text.as_bytes())
+            .replace(&latest_pointer_leaf(workspace_root), text.as_bytes())
             .await?;
         Ok(())
     }
@@ -645,7 +653,11 @@ async fn read_pointer_bytes(
 
 /// The directory pointers are kept in, without making one.
 async fn open_latest_dir(sessions: &PrivateStore) -> Result<Option<Arc<dyn PrivateDirHandle>>, LatestError> {
-    match sessions.handle().open_child_dir(&leaf(LATEST_SESSIONS_DIR)).await {
+    match sessions
+        .handle()
+        .open_child_dir(&crate::own_names::fixed_leaf(LATEST_SESSIONS_DIR))
+        .await
+    {
         Ok(directory) => Ok(directory),
         Err(HostFailureError::NotFound) => Ok(None),
         Err(HostFailureError::Symlink | HostFailureError::WrongKind) => Err(LatestError::PathUnsafe),
@@ -658,10 +670,7 @@ async fn open_pointer(
     latest: &dyn PrivateDirHandle,
     workspace_root: &WorkspaceRoot,
 ) -> Result<Option<Box<dyn PrivateFileHandle>>, LatestError> {
-    match latest
-        .open_child_file(&leaf(&latest_pointer_filename(workspace_root)))
-        .await
-    {
+    match latest.open_child_file(&latest_pointer_leaf(workspace_root)).await {
         Ok(file) => Ok(file),
         Err(HostFailureError::NotFound) => Ok(None),
         Err(HostFailureError::Symlink | HostFailureError::WrongKind) => Err(LatestError::Invalid),
@@ -669,9 +678,12 @@ async fn open_pointer(
     }
 }
 
-/// A name the runtime chose for itself, which is therefore a name.
-fn leaf(name: &str) -> LeafName {
-    LeafName::new(name).expect("a name trogonai chose itself is a leaf name")
+/// The pointer file's entry name for `workspace_root`, as the host takes it.
+fn latest_pointer_leaf(workspace_root: &WorkspaceRoot) -> LeafName {
+    crate::own_names::digest_leaf(
+        &ContentHash::of(workspace_root.as_str().as_bytes()),
+        LATEST_POINTER_SUFFIX,
+    )
 }
 
 fn json_string(value: &str) -> String {

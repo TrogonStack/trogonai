@@ -17,7 +17,7 @@ fn credentials(token: &str) -> Credentials {
         endpoint: "https://docs.test/mcp".to_owned(),
         resource: "https://docs.test/".to_owned(),
         issuer: "https://issuer.test".to_owned(),
-        client_id: "client".to_owned(),
+        client_id: Some("client".to_owned()),
         client_secret: None,
         access_token: Credential::new(token).expect("a non-empty token"),
         refresh_token: None,
@@ -25,7 +25,7 @@ fn credentials(token: &str) -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 100_000,
-        authorization_endpoint: "https://issuer.test/authorize".to_owned(),
+        authorization_endpoint: Some("https://issuer.test/authorize".to_owned()),
         token_endpoint: "https://issuer.test/token".to_owned(),
         revocation_endpoint: None,
     }

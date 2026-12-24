@@ -71,13 +71,21 @@ pub struct ApprovedMutation {
 #[derive(Debug)]
 pub struct ComponentMutationApproval {
     approved: ApprovedMutation,
+    write_staged: std::sync::atomic::AtomicBool,
+    directory_created: std::sync::atomic::AtomicBool,
+    refused_changed: std::sync::atomic::AtomicBool,
 }
 
 impl ComponentMutationApproval {
     /// Seals what the host approved.
     #[must_use]
     pub fn new(approved: ApprovedMutation) -> Self {
-        Self { approved }
+        Self {
+            approved,
+            write_staged: std::sync::atomic::AtomicBool::new(false),
+            directory_created: std::sync::atomic::AtomicBool::new(false),
+            refused_changed: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     /// Who approved the change.
@@ -127,23 +135,86 @@ impl ComponentMutationApproval {
     /// for, to the approved path, over the file it was previewed against.
     #[must_use]
     pub fn matches(&self, change: &WorkspaceChange) -> bool {
+        self.check(change) == ApprovalCheck::Matches
+    }
+
+    /// How `change` stands against this approval.
+    ///
+    /// A write to the approved path over a file other than the one previewed
+    /// is [`ApprovalCheck::Changed`]: the file changed after approval, which
+    /// the component should be told apart from a change nobody approved.
+    #[must_use]
+    pub fn check(&self, change: &WorkspaceChange) -> ApprovalCheck {
         let WorkspaceChange::Write { target, bytes } = change else {
-            return false;
+            return ApprovalCheck::Different;
         };
-        if target.workspace_id != self.approved.workspace
-            || target.relative_path != self.approved.path
-            || bytes.len() != self.approved.bytes
-            || ContentHash::of(bytes) != self.approved.after
-        {
-            return false;
+        if target.workspace_id != self.approved.workspace || target.relative_path != self.approved.path {
+            return ApprovalCheck::Different;
         }
-        match (&target.expected, self.approved.identity, self.approved.before) {
+        let over_approved_file = match (&target.expected, self.approved.identity, self.approved.before) {
             (Precondition::Absent, None, None) => true,
             (Precondition::Matches(revision), Some(identity), Some(before)) => {
                 revision.identity_bytes() == crate::workspace_files::encode_identity(&identity)
                     && revision.content_bytes() == *before.as_bytes()
             }
             _ => false,
+        };
+        if !over_approved_file {
+            return ApprovalCheck::Changed;
+        }
+        if bytes.len() == self.approved.bytes && ContentHash::of(bytes) == self.approved.after {
+            ApprovalCheck::Matches
+        } else {
+            ApprovalCheck::Different
         }
     }
+
+    /// Records that the component's write was accepted for staging, so a
+    /// failure after it can no longer be taken for a change nothing began.
+    pub(crate) fn note_write_staged(&self) {
+        self.write_staged.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the component staged the approved write, which is the only
+    /// way it can reach the file.
+    #[must_use]
+    pub fn write_staged(&self) -> bool {
+        self.write_staged.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Records that the component began creating the approved directory
+    /// chain, which stays on disk whatever happens to the write after it.
+    pub(crate) fn note_directory_created(&self) {
+        self.directory_created.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether the component created the approved directory chain, so a
+    /// failure before its write still left that directory behind.
+    #[must_use]
+    pub fn directory_created(&self) -> bool {
+        self.directory_created.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Records that a write was refused because the file is not the one
+    /// previewed.
+    pub(crate) fn note_changed(&self) {
+        self.refused_changed.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether a write was refused because the file is not the one previewed.
+    #[must_use]
+    pub fn refused_changed(&self) -> bool {
+        self.refused_changed.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// How a staged change stands against its approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalCheck {
+    /// It is the change that was approved.
+    Matches,
+    /// It writes the approved path over a file other than the one previewed.
+    Changed,
+    /// It is not the approved change.
+    Different,
 }

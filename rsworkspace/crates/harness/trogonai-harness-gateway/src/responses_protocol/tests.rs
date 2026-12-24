@@ -1,10 +1,82 @@
 use serde_json::json;
 
-use trogonai_harness_types::chat::{Message, ToolCall};
+use trogonai_harness_images::VerifiedSnapshot;
+use trogonai_harness_types::chat::{ImageAttachment, Message, ToolCall};
 use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
-use trogonai_harness_types::{ToolCallId, ToolImage, ToolName, ToolResultMemory};
+use trogonai_harness_types::{ToolCallId, ToolImage, ToolName, ToolResultMemory, ToolStatus};
 
 use super::*;
+
+fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, ResponsesInputError> {
+    write_input_with_options(
+        messages,
+        limits,
+        ToolErrorPresentation::default(),
+        &VerifiedImages::none(),
+    )
+}
+
+#[test]
+fn unresolved_attachments_and_misplaced_snapshots_stop_the_request() {
+    let prompt = Message::User {
+        content: "check".to_owned(),
+        images: vec![ImageAttachment {
+            id: 1,
+            path: "photo.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            snapshot_path: None,
+            snapshot_sha256: None,
+        }],
+    };
+    assert_eq!(
+        write_input(&[prompt], ReplayLimits::default()),
+        Err(ResponsesInputError::UnsupportedMessage { index: 0 })
+    );
+    let messages = [
+        Message::user("check"),
+        Message::assistant(Some("ok".to_owned()), vec![]),
+    ];
+    for index in [1, 2] {
+        let snapshot = VerifiedSnapshot::from_admitted(b"png".to_vec(), "image/png");
+        let images = VerifiedImages::attached_to(index, vec![snapshot]);
+        assert_eq!(
+            write_input_with_options(
+                &messages,
+                ReplayLimits::default(),
+                ToolErrorPresentation::default(),
+                &images
+            ),
+            Err(ResponsesInputError::UnsupportedMessage { index })
+        );
+    }
+}
+
+#[test]
+fn verbatim_errors_only_change_the_wire_text_of_failed_tools() {
+    let id = ToolCallId::new("read-call").expect("valid fixture");
+    let name = ToolName::new("read").expect("valid fixture");
+    let messages = [
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".into())]),
+        Message::tool_result(id, name, "missing file", ToolStatus::Error),
+    ];
+    let ordinary = write_input(&messages, ReplayLimits::default()).expect("valid fixture");
+    let verbatim = write_input_with_options(
+        &messages,
+        ReplayLimits::default(),
+        ToolErrorPresentation::Verbatim,
+        &Default::default(),
+    )
+    .expect("valid fixture");
+    assert_eq!(ordinary[1]["output"], "Tool error: missing file");
+    assert_eq!(verbatim[1]["output"], "missing file");
+    assert!(matches!(
+        messages[1],
+        Message::ToolResult {
+            status: ToolStatus::Error,
+            ..
+        }
+    ));
+}
 
 #[test]
 fn malformed_tool_arguments_are_rejected_before_encoding() {
@@ -113,6 +185,7 @@ fn tool_result_images_are_written_beside_the_text() {
     assert_eq!(input[1]["output"][0]["type"], "input_text");
     assert_eq!(input[1]["output"][0]["text"], "result");
     assert_eq!(input[1]["output"][1]["type"], "input_image");
+    assert_eq!(input[1]["output"][1]["detail"], "auto");
     assert_eq!(input[1]["output"][1]["image_url"], "data:image/png;base64,cG5n");
 }
 
@@ -248,6 +321,7 @@ fn responses_tools_use_the_flat_function_shape() {
         input_schema: json!({"type":"object","properties":{}}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let (encoded, count) = write_tools(&tools, &[]);
     assert_eq!(count, 1);
@@ -272,6 +346,7 @@ fn an_argument_that_says_more_than_a_provider_is_sent_is_cut_short() {
         input_schema: schema.clone(),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -303,6 +378,7 @@ fn a_selected_mcp_tool_is_written_beside_the_registered_ones() {
         input_schema: json!({"type":"object","properties":{}}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -330,6 +406,7 @@ fn a_selected_tool_already_advertised_is_not_written_twice() {
         input_schema: json!({"type":"object"}),
         risk: trogonai_harness_contracts::tool::ToolRisk::ReadOnly,
         permission_target: trogonai_harness_contracts::tool::PermissionTarget::default(),
+        permission_category: None,
     }];
     let dynamic = [DynamicFunctionTool {
         name: ToolName::new("mcp_livecheck_add").expect("name"),
@@ -341,4 +418,25 @@ fn a_selected_tool_already_advertised_is_not_written_twice() {
     let (_, count) = write_tools(&tools, &dynamic);
 
     assert_eq!(count, 1);
+}
+
+/// The harness sends a recovery note as its own user message after the tool
+/// result, so the note is never written into the tool's output.
+#[test]
+fn a_note_after_a_tool_result_is_its_own_message_not_part_of_the_output() {
+    let id = ToolCallId::new("call_list").expect("id");
+    let name = ToolName::new("list_files").expect("name");
+    let note = "<context-note kind=\"runtime-guidance\">\nContinue.\n</context-note>";
+    let messages = vec![
+        Message::user("go"),
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".to_owned())]),
+        Message::tool_result(id, name, "a.txt b.txt", ToolStatus::Success),
+        Message::user(note),
+    ];
+
+    let input = write_input(&messages, ReplayLimits::default()).expect("input");
+    assert_eq!(input[2]["type"], "function_call_output");
+    assert_eq!(input[2]["output"], "a.txt b.txt");
+    assert_eq!(input[3]["role"], "user");
+    assert_eq!(input[3]["content"][0]["text"], note);
 }

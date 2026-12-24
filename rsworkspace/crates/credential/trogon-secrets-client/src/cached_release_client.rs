@@ -106,7 +106,7 @@ where
 
     /// The copy held for `release`, or what the secrets service releases for
     /// it now, through the call already on its way for the same key when
-    /// there is one.
+    /// there is one. Static-version requests always go to the service.
     ///
     /// A release that was on its way when an invalidation covered its
     /// credential, or when the reader lost or regained its place, may carry
@@ -130,6 +130,13 @@ where
         release: &ReleaseRequest,
         key: &ReleaseCacheKey,
     ) -> Result<Option<ReleasedValue>, ReleaseError> {
+        if release.static_version().is_some() {
+            // Re-check the current version in custody while preserving the
+            // invalidation fence for a reply that was already on its way.
+            let ticket = self.cache().ticket();
+            let released = self.client.release(release).await?;
+            return Ok(self.cache().is_current(ticket, key).then_some(released));
+        }
         let flight = {
             let mut cache = self.cache();
             if let Some(held) = cache.get(key, self.client.clock().system_time()) {

@@ -1,5 +1,7 @@
 //! Provider-issued scheduler admissions retain turn and replay identity.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 
 use std::collections::VecDeque;

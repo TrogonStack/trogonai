@@ -503,6 +503,11 @@ impl NativeChildOutputs {
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
             ("GIT_NO_REPLACE_OBJECTS".into(), "1".into()),
             ("GIT_NO_LAZY_FETCH".into(), "1".into()),
+            // Git before 2.44 ignores `GIT_NO_LAZY_FETCH` and fetches a partial
+            // clone's missing objects through whichever transport the
+            // repository's config names. An empty allow-list outranks every
+            // `protocol.*.allow` that config can set, and child gits inherit it.
+            ("GIT_ALLOW_PROTOCOL".into(), String::new()),
             ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
             ("LC_ALL".into(), "C".into()),
         ]));

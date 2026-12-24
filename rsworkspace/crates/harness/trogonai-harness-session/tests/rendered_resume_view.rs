@@ -1,4 +1,5 @@
 //! Renderer output remains safe and complete at the durable cached-view boundary.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use trogonai_harness_session::resume_view::{MAX_TEXT_BYTES, RenderedText, ResumeViewError};
 

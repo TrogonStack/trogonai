@@ -1,8 +1,9 @@
 //! Tool output prepared for the model.
 
-use trogonai_harness_text::ModelText;
+use trogonai_harness_text::{ModelText, is_model_safe};
 use trogonai_harness_types::{ToolName, ToolResultMemory};
 
+use crate::clamp_policy::OutputShape;
 use crate::limits::OutputLimit;
 
 /// A tool result cleared for the model, with whether the cap dropped anything.
@@ -50,6 +51,7 @@ pub struct ModelOutput {
     raw_bytes: usize,
     dropped_bytes: usize,
     was_replaced: bool,
+    was_clamped: bool,
 }
 
 impl ModelOutput {
@@ -68,6 +70,29 @@ impl ModelOutput {
         Self::from_sanitized(tool, ModelText::from_bytes(raw), raw.len(), limit)
     }
 
+    /// Prepares one tool's result, cutting it by the tool's own shape before
+    /// the cap.
+    ///
+    /// A result that has to be described rather than sent keeps its whole
+    /// description, so the shape never cuts it apart. The cap still applies to
+    /// what the shape kept, so no shape can raise the ceiling. Without a shape
+    /// this is [`Self::prepare`].
+    #[must_use]
+    pub fn prepare_shaped(tool: &ToolName, raw: &str, shape: Option<OutputShape>, limit: OutputLimit) -> Self {
+        match shaped(raw, shape) {
+            Some(shaped) => Self::prepare_cut(tool, &shaped, raw.len(), limit),
+            None => Self::prepare(tool, raw, limit),
+        }
+    }
+
+    /// Prepares a result the tool's own shape already cut from `raw_bytes`.
+    pub(crate) fn prepare_cut(tool: &ToolName, shaped: &str, raw_bytes: usize, limit: OutputLimit) -> Self {
+        Self {
+            was_clamped: true,
+            ..Self::from_sanitized(tool, ModelText::sanitized(shaped), raw_bytes, limit)
+        }
+    }
+
     fn from_sanitized(tool: &ToolName, sanitized: ModelText<'_>, raw_bytes: usize, limit: OutputLimit) -> Self {
         let was_replaced = sanitized.was_replaced();
         let capped = limit.apply_for(tool, sanitized.into_string());
@@ -76,6 +101,7 @@ impl ModelOutput {
             raw_bytes,
             dropped_bytes: capped.dropped_bytes,
             was_replaced,
+            was_clamped: false,
         }
     }
 
@@ -109,10 +135,16 @@ impl ModelOutput {
         self.text.len()
     }
 
-    /// Whether the cap dropped anything.
+    /// Whether the tool's shape or the cap dropped anything.
     #[must_use]
     pub fn was_truncated(&self) -> bool {
-        self.dropped_bytes > 0
+        self.was_clamped || self.dropped_bytes > 0
+    }
+
+    /// Whether the tool's own shape cut the result.
+    #[must_use]
+    pub(crate) fn was_clamped(&self) -> bool {
+        self.was_clamped
     }
 
     /// Whether the result could not be sent as it was and was described instead.
@@ -120,6 +152,18 @@ impl ModelOutput {
     pub fn was_replaced(&self) -> bool {
         self.was_replaced
     }
+}
+
+/// `raw` as the tool's own shape keeps it, or `None` when the shape kept all of
+/// it.
+///
+/// Text that cannot go to the model as it is gets described instead, and the
+/// description is never cut.
+pub(crate) fn shaped(raw: &str, shape: Option<OutputShape>) -> Option<String> {
+    if !is_model_safe(raw.as_bytes()) {
+        return None;
+    }
+    shape?.apply_clamped(raw)
 }
 
 /// Whether the model projection of `raw` is byte-identical to `raw`.

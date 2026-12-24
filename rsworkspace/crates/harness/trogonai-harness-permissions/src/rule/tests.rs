@@ -1,3 +1,5 @@
+use trogonai_harness_contracts::{PermissionTarget, ToolRisk, ToolSpec};
+
 use super::*;
 
 #[test]
@@ -162,6 +164,41 @@ fn deny_and_ask_rules_keep_generic_wildcard_matching() {
 }
 
 #[test]
+fn a_refusing_shell_rule_is_not_dodged_by_respacing_the_command() {
+    let set = rules(&[
+        ("bash", "*", PermissionAction::Allow),
+        ("bash", "rm -rf *", PermissionAction::Deny),
+        ("bash", "git  push *", PermissionAction::Ask),
+    ]);
+    let bash = PermissionName::new("bash");
+    for command in [
+        "rm -rf /",
+        "rm  -rf /",
+        "rm\t-rf /",
+        "rm \t -rf /",
+        " rm -rf /",
+        "rm -rf / ",
+    ] {
+        assert_eq!(
+            set.decision_for(&bash, command, RuleDecision::None),
+            RuleDecision::Deny,
+            "{command:?}"
+        );
+    }
+    for command in ["git push origin", "git  push origin", "git\tpush origin"] {
+        assert_eq!(
+            set.decision_for(&bash, command, RuleDecision::None),
+            RuleDecision::Ask,
+            "{command:?}"
+        );
+    }
+    assert_eq!(
+        set.decision_for(&bash, "rmdir -rf /", RuleDecision::None),
+        RuleDecision::Allow
+    );
+}
+
+#[test]
 fn static_shell_grammar_is_an_explicit_allowlist() {
     for command in [
         "git status --short",
@@ -316,6 +353,69 @@ fn only_the_tools_that_touch_the_disk_are_filesystem_mutations() {
     ] {
         assert!(!mutates_the_filesystem(tool), "{tool}");
     }
+}
+
+fn declaring_edit(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: tool(name),
+        description: String::new(),
+        input_schema: serde_json::Value::Null,
+        risk: ToolRisk::Reversible,
+        permission_target: PermissionTarget::PathExisting,
+        permission_category: Some(PermissionName::new("edit")),
+    }
+}
+
+#[test]
+fn edit_rules_hold_a_tool_that_declares_the_edit_category() {
+    let allowing = rules(&[("edit", "src/**", PermissionAction::Allow)]);
+    let denying = rules(&[("edit", "src/**", PermissionAction::Deny)]);
+    for name in ["edit", "write"] {
+        let declared = declaring_edit(name);
+        assert_eq!(
+            allowing.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+            RuleDecision::Allow,
+            "{name}"
+        );
+        assert_eq!(
+            denying.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+            RuleDecision::Deny,
+            "{name}"
+        );
+    }
+    for name in ["write", "patch"] {
+        assert_eq!(
+            denying.decision_for_tool(&tool(name), "src/lib.rs", RuleDecision::None),
+            RuleDecision::None,
+            "{name} known only by its name is not an edit"
+        );
+    }
+}
+
+#[test]
+fn a_builtin_name_declaring_another_category_is_filed_under_the_declaration() {
+    let edit_rules = rules(&[("edit", "src/**", PermissionAction::Allow)]);
+    let read_rules = rules(&[("read", "src/**", PermissionAction::Deny)]);
+    let declared = declaring_edit("read_file");
+    assert_eq!(
+        edit_rules.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+        RuleDecision::Allow
+    );
+    assert_eq!(
+        read_rules.decision_for_tool(&declared, "src/lib.rs", RuleDecision::None),
+        RuleDecision::None
+    );
+}
+
+#[test]
+fn a_declared_web_fetch_category_is_never_wholly_denied() {
+    let set = rules(&[("web_fetch", "*", PermissionAction::Deny)]);
+    let declared = ToolSpec {
+        permission_category: Some(PermissionName::new(WEB_FETCH_PERMISSION)),
+        ..declaring_edit("fetch")
+    };
+    assert!(!set.denies_all_targets_for_tool(&declared));
+    assert!(!set.denies_all_targets_for_tool(&tool("web_fetch")));
 }
 
 mod constants;
@@ -536,4 +636,46 @@ fn a_fix_survives_being_stored_and_read_back() {
 
     assert_eq!(read.rules(), [rule, plain]);
     assert!(stored[1].get("fix").is_none(), "a rule without a fix stores no fix");
+}
+
+#[test]
+fn a_rule_naming_shell_also_decides_shell_session() {
+    let denied = rules(&[("shell", "*", PermissionAction::Deny)]);
+    for name in ["shell", "shell_session"] {
+        assert_eq!(
+            denied.decision_for_tool(&tool(name), "shell-r", RuleDecision::None),
+            RuleDecision::Deny,
+            "{name}"
+        );
+        assert!(denied.denies_all_targets_for_tool(&tool(name)), "{name}");
+    }
+    assert_eq!(
+        denied.decision_for_tool(&tool("subagent"), "shell-r", RuleDecision::None),
+        RuleDecision::None
+    );
+}
+
+#[test]
+fn a_rule_naming_shell_session_leaves_shell_alone() {
+    let denied = rules(&[("shell_session", "*", PermissionAction::Deny)]);
+    assert_eq!(
+        denied.decision_for_tool(&tool("shell_session"), "shell-r", RuleDecision::None),
+        RuleDecision::Deny
+    );
+    assert_eq!(
+        denied.decision_for_tool(&tool("shell"), "shell-r", RuleDecision::None),
+        RuleDecision::None
+    );
+}
+
+#[test]
+fn shell_and_shell_session_share_the_terminal_category() {
+    let denied = rules(&[("terminal", "*", PermissionAction::Deny)]);
+    for name in ["shell", "shell_session"] {
+        assert_eq!(
+            denied.decision_for_tool(&tool(name), "shell-r", RuleDecision::None),
+            RuleDecision::Deny,
+            "{name}"
+        );
+    }
 }

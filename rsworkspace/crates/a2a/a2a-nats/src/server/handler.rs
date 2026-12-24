@@ -2,7 +2,7 @@
 //!
 //! The `A2aExecutor` trait that handler implementations satisfy grows method-by-method
 //! as each operation lands in its own PR. This file ships the error type those methods
-//! return and the streaming alias `message/stream` and `tasks/resubscribe` reach for.
+//! return and the streaming alias `SendStreamingMessage` and `SubscribeToTask` reach for.
 
 use std::pin::Pin;
 

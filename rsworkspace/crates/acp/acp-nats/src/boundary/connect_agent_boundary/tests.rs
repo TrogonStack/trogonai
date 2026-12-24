@@ -14,6 +14,7 @@ use agent_client_protocol::v1::schema::{
     TerminalExitStatus, TerminalOutputRequest, TerminalOutputResponse, ToolCallUpdate, ToolCallUpdateFields,
     WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest, WriteTextFileResponse,
 };
+use agent_client_protocol::{ErrorCode, JsonRpcMessage};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 struct StubAgent;
@@ -729,7 +730,7 @@ fn request_adapter_preserves_sdk_methods_and_parameters() {
         ("session/unrecognized", serde_json::json!({"nested": {"value": 3}})),
     ];
     for (method, params) in requests {
-        let request = BoundaryRequest::parse_message(method, &params).unwrap();
+        let request = BoundaryRequest::<ClientRequest>::parse_message(method, &params).unwrap();
         assert_eq!(request.method(), method);
         let untyped = request.to_untyped_message().unwrap();
         assert_eq!(untyped.method(), method);

@@ -1,15 +1,18 @@
 //! `trogonai-agent` has every command but the interactive one, and names the
 //! `trogonai-tui` binary that has it rather than failing some other way.
+#![allow(clippy::expect_used)]
 
 use std::process::{Command, Output};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
 use terminal_acceptance_tests::Profile;
 
 fn run(profile: &Profile, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    Command::new(agent_binary::path())
         .args(args)
         .env_clear()
         .env("HOME", profile.home())

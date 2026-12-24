@@ -234,3 +234,6 @@ impl Tier1SpiceDbConfig {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, not(feature = "spicedb")))]
+mod default_build_tests;

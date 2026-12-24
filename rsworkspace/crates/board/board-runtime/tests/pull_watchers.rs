@@ -2,16 +2,19 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use std::{collections::BTreeSet, sync::Arc};
+
 use anyhow::Context;
 use board_domain::board::{AccessContext, GithubIdentity, Principal};
 use board_runtime::{
     Store,
     pull_watchers::{ClaimCheck, MatchSource, PullWatcherError, VercelWakeTarget},
 };
+use futures_util::future::join_all;
 
 #[tokio::test]
 async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let owner = Principal::Workload("owner".to_owned().try_into()?);
     let mut access = AccessContext {
         principal: owner.clone(),
@@ -20,7 +23,7 @@ async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> an
         role_cap: Default::default(),
         delegated_cap: None,
     };
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     let registration = queue
@@ -107,7 +110,7 @@ async fn leased_match_survives_broker_restart_and_replacement_fences_ack() -> an
 
 #[tokio::test]
 async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatchers() -> anyhow::Result<()> {
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let owner = Principal::Workload("deployment".to_owned().try_into()?);
     let access = AccessContext {
         principal: owner.clone(),
@@ -123,7 +126,7 @@ async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatch
         path: "/board".into(),
         branch: Some("review".into()),
     };
-    let broker = common::Server::start().await;
+    let broker = common::Server::start_restartable().await;
     let store = Store::open(broker.jetstream().await).await?;
     let queue = store.pull_watchers().await?;
     let registration = queue
@@ -144,7 +147,7 @@ async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatch
     let source = MatchSource {
         position: 11,
         watcher: "review".into(),
-        thread: "thr-fixture".into(),
+        thread: "thr_fixture".into(),
     };
     assert!(queue.advance(&snapshot, 11, vec![source]).await?);
     let snapshot = queue.snapshot(board, &owner).await?;
@@ -189,5 +192,135 @@ async fn watcher_wake_reservation_survives_restart_and_fences_competing_dispatch
     let snapshot = queue.snapshot(board, &owner).await?;
     assert_eq!(snapshot.claimable(now)[0].source.position, 11);
     assert!(!queue.reserve_wake(&snapshot, retry_due).await?);
+    Ok(())
+}
+
+fn workload(name: &str) -> anyhow::Result<(Principal, AccessContext)> {
+    let owner = Principal::Workload(name.to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    Ok((owner, access))
+}
+
+fn source(position: u64, thread: &str) -> MatchSource {
+    MatchSource {
+        position,
+        watcher: "review".into(),
+        thread: thread.into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_claims_lease_each_match_exactly_once() -> anyhow::Result<()> {
+    let board = "brd_01jd0000000000000000000000";
+    let (owner, access) = workload("claimer")?;
+    let broker = common::Server::start().await;
+    let store = Arc::new(Store::open(broker.jetstream().await).await?);
+    let queue = store.pull_watchers().await?;
+    queue
+        .register(board, &access, [("review".into(), "releases".into())].into(), 10)
+        .await?;
+    let snapshot = queue.snapshot(board, &owner).await?;
+    let sources = ["a", "b", "c", "d"]
+        .into_iter()
+        .zip(11..)
+        .map(|(thread, position)| source(position, thread))
+        .collect();
+    assert!(queue.advance(&snapshot, 14, sources).await?);
+
+    let now = 1_000;
+    let workers = (0..8).map(|_| {
+        let store = store.clone();
+        let owner = owner.clone();
+        tokio::spawn(async move {
+            let queue = store.pull_watchers().await?;
+            let mut leased = Vec::new();
+            loop {
+                let snapshot = queue.snapshot(board, &owner).await?;
+                let checks: Vec<_> = snapshot
+                    .claimable(now)
+                    .into_iter()
+                    .map(|item| ClaimCheck {
+                        id: item.id,
+                        visible: true,
+                    })
+                    .collect();
+                if checks.is_empty() {
+                    return anyhow::Ok(leased);
+                }
+                if let Some(matches) = queue.claim(&snapshot, now, 1, checks).await? {
+                    leased.extend(matches.into_iter().map(|item| item.id));
+                }
+            }
+        })
+    });
+    let mut leased = Vec::new();
+    for worker in join_all(workers).await {
+        leased.extend(worker??);
+    }
+    let total = leased.len();
+    let unique: BTreeSet<_> = leased.into_iter().collect();
+    assert_eq!(total, 4, "every match is leased exactly once");
+    assert_eq!(unique.len(), 4);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_wake_reservations_admit_one_dispatcher() -> anyhow::Result<()> {
+    let board = "brd_01jd0000000000000000000000";
+    let (owner, access) = workload("waker")?;
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    let target = VercelWakeTarget {
+        team_id: "team_fixture".into(),
+        project_id: "prj_fixture".into(),
+        environment: "preview".into(),
+        path: "/board".into(),
+        branch: None,
+    };
+    queue
+        .register_with_wake(
+            board,
+            &access,
+            [("review".into(), "releases".into())].into(),
+            10,
+            Some(target),
+        )
+        .await?;
+    let snapshot = queue.snapshot(board, &owner).await?;
+    assert!(queue.advance(&snapshot, 11, vec![source(11, "a")]).await?);
+    let snapshot = queue.snapshot(board, &owner).await?;
+    let reserved = join_all((0..8).map(|_| queue.reserve_wake(&snapshot, 1_000))).await;
+    let admitted = reserved
+        .into_iter()
+        .collect::<anyhow::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|admitted| *admitted)
+        .count();
+    assert_eq!(admitted, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_identical_registrations_record_one_registration() -> anyhow::Result<()> {
+    let board = "brd_01jd0000000000000000000000";
+    let (owner, access) = workload("registrar")?;
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let queue = store.pull_watchers().await?;
+    let watch: board_runtime::pull_watchers::WatchDefinitions = [("review".into(), "releases".into())].into();
+    let registered = join_all((0..6).map(|_| queue.register(board, &access, watch.clone(), 10))).await;
+    let registered = registered.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
+    assert!(registered.windows(2).all(|pair| pair[0] == pair[1]));
+    let stream = js.get_stream("BOARD_PULL_WATCHERS").await?;
+    assert_eq!(stream.get_info().await?.state.messages, 1);
+    assert_eq!(queue.snapshot(board, &owner).await?.registration(), registered.first());
     Ok(())
 }

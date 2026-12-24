@@ -493,8 +493,7 @@ pub(super) fn own_parent_delivery_part(
                 end_offset: end as u64,
                 total_bytes: text.len() as u64,
                 more: end != text.len(),
-                content: DeliveryContent::new(&text[start..end])
-                    .expect("a stretch of bounded content is bounded content"),
+                content: DeliveryContent::new(&text[start..end]).map_err(|_| MutationError::InvalidDelivery)?,
             })
         }
         DeliveryPayload::Milestone(name) => ParentDeliveryPayload::Milestone(name.clone()),
@@ -544,7 +543,7 @@ pub(super) fn own_parent_retention_gap(
     Ok(ParentDeliveryPart {
         sequence: evicted_through,
         revision: 0,
-        id: OperationId::new(PARENT_RETENTION_GAP_ID).expect("the retention gap id is an operation id"),
+        id: OperationId::new(PARENT_RETENTION_GAP_ID).map_err(|_| MutationError::InvalidDelivery)?,
         source_id: source_id.clone(),
         target_id: target_id.clone(),
         work_id: None,

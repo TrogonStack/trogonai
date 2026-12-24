@@ -10,7 +10,7 @@ use trogonai_harness_types::{ToolStatus, project_provider_replay};
 
 use crate::anthropic_messages_reducer::AnthropicReducerError;
 use crate::chat_completions_protocol::{
-    ASSOCIATION_FIELD, ChatCompletionsProtocolError, FunctionSchema, MAX_SELECTED_TOOLS, check_json_depth,
+    ASSOCIATION_FIELD, ChatCompletionsProtocolError, Function, FunctionSchema, MAX_SELECTED_TOOLS, check_json_depth,
     replayed_arguments, select_functions, validate_history, validate_request,
 };
 use crate::tool_call_ids::ToolCallProjection;
@@ -19,8 +19,8 @@ use crate::wire::{TextPart, ToolUseReference, to_value};
 mod constants;
 pub use crate::anthropic_replay::REPLAY_FIELD;
 pub(crate) use crate::anthropic_replay::write_replay;
-pub use constants::{DEFAULT_MAX_TOKENS, THINKING_BINDING_BETA};
-use constants::{EMPTY_ERROR_RESULT, MAX_NAME_BYTES};
+pub use constants::{DEFAULT_MAX_TOKENS, SERVER_SIDE_FALLBACK_BETA, THINKING_BINDING_BETA};
+use constants::{DEFERRED_TOOLS, EMPTY_ERROR_RESULT, MAX_NAME_BYTES, TOOL_SEARCH_NAME, TOOL_SEARCH_TYPE};
 
 /// The `anthropic-version` header value a provider sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +87,21 @@ pub enum ThinkingBinding {
     Unmanaged,
 }
 
+/// How long a cache entry the request writes stays alive without a read.
+///
+/// A read refreshes the entry on either lifetime. The hour costs twice the
+/// input price per written token where five minutes costs a quarter more, so
+/// it pays off only when requests sharing a prefix are often more than five
+/// minutes apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CacheTtl {
+    /// The API default.
+    #[default]
+    FiveMinutes,
+    /// The extended lifetime.
+    OneHour,
+}
+
 /// How a model is asked to think.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThinkingMode {
@@ -97,6 +112,20 @@ pub enum ThinkingMode {
     Omitted,
 }
 
+/// Whether a request a safety classifier declines is answered by another model.
+///
+/// Off unless a model's definition turns it on: a person paying for one model
+/// has not agreed to be answered by a different one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RefusalFallback {
+    /// The declined turn ends as a refusal.
+    #[default]
+    Off,
+    /// The API retries the request on the model it picks for the refusal's
+    /// category.
+    ServerDefault,
+}
+
 /// Per-provider options of the Anthropic Messages protocol.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AnthropicMessagesOptions {
@@ -104,6 +133,8 @@ pub struct AnthropicMessagesOptions {
     pub version: AnthropicVersion,
     /// What to ask about thinking the API can no longer verify.
     pub thinking_binding: ThinkingBinding,
+    /// How long the cache entries a request writes live.
+    pub cache_ttl: CacheTtl,
 }
 
 /// Options applied while one Messages body is built.
@@ -117,10 +148,21 @@ pub struct Options {
     pub thinking: ThinkingMode,
     /// What to ask about thinking the API can no longer verify.
     pub thinking_binding: ThinkingBinding,
+    /// Whether a declined request is answered by another model.
+    pub refusal_fallback: RefusalFallback,
+    /// How long the cache entries the request writes live.
+    pub cache_ttl: CacheTtl,
     /// The model's output cap, when its metadata names one.
     pub model_max_tokens: Option<u32>,
+    /// Whether the model has the API's tool search, so rarely used tools can be sent deferred.
+    /// When false every tool is sent loaded.
+    pub tool_search: bool,
     /// Whether saved thinking is sent back. False on the one retry after the
     /// API refused a thinking block outright.
+    ///
+    /// That retry edits what was already sent, on purpose: it loses the cache
+    /// and every earlier thinking block, but the history as sent cannot be
+    /// answered at all, and resending it unchanged would be refused again.
     pub replay_thinking: bool,
 }
 
@@ -176,7 +218,7 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
         validate_name(&function.name)?;
     }
     let projection = ToolCallProjection::new(messages).map_err(|_| ChatCompletionsProtocolError::InvalidToolCallId)?;
-    let caching = input.options.provider.prompt_caching;
+    let caching = input.options.provider.prompt_caching.then_some(options.cache_ttl);
 
     let mut request = Map::new();
     request.insert("model".to_owned(), Value::from(input.model.as_str()));
@@ -192,21 +234,44 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
     );
     request.insert("stream".to_owned(), Value::Bool(true));
 
+    let searching = functions.iter().any(|function| defers(input, options, &function.name));
     if !functions.is_empty() {
-        let mut tools: Vec<Value> = functions
-            .iter()
-            .map(|function| {
-                let (FunctionSchema::Builtin(schema) | FunctionSchema::Dynamic(schema)) = &function.schema;
-                to_value(&ToolDeclaration {
-                    name: &function.name,
-                    description: &capped_description(&function.description),
-                    input_schema: schema,
-                })
+        let declare = |function: &Function, defer_loading: bool| {
+            let (FunctionSchema::Builtin(schema) | FunctionSchema::Dynamic(schema)) = &function.schema;
+            to_value(&ToolDeclaration {
+                name: &function.name,
+                description: &capped_description(&function.description),
+                input_schema: schema,
+                defer_loading,
             })
-            .collect();
-        if caching && let Some(last) = tools.last_mut() {
-            mark_cached(last);
+        };
+        // The search tool and the loaded tools come first, so the cache breakpoint closes the
+        // part of the list the model sees from the start. A deferred tool never carries one: the
+        // API refuses it.
+        let mut tools: Vec<Value> = Vec::with_capacity(functions.len() + 1);
+        if searching {
+            tools.push(to_value(&Declared {
+                kind: TOOL_SEARCH_TYPE,
+                name: TOOL_SEARCH_NAME,
+            }));
         }
+        tools.extend(
+            functions
+                .iter()
+                .filter(|function| !defers(input, options, &function.name))
+                .map(|function| declare(function, false)),
+        );
+        if let Some(ttl) = caching
+            && let Some(last) = tools.last_mut()
+        {
+            mark_cached(last, ttl);
+        }
+        tools.extend(
+            functions
+                .iter()
+                .filter(|function| defers(input, options, &function.name))
+                .map(|function| declare(function, true)),
+        );
         request.insert("tools".to_owned(), Value::Array(tools));
         if let Some(choice) = write_tool_choice(input) {
             request.insert("tool_choice".to_owned(), choice);
@@ -225,17 +290,29 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
             })
         })
         .collect();
-    if caching && let Some(last) = system.last_mut() {
-        mark_cached(last);
+    if let Some(ttl) = caching
+        && let Some(last) = system.last_mut()
+    {
+        mark_cached(last, ttl);
     }
     if !system.is_empty() {
         request.insert("system".to_owned(), Value::Array(system));
     }
 
-    let (written, carries_thinking) = write_messages(messages, &projection, &input.images, options)?;
+    let (written, carries_thinking, carries_fallback) =
+        write_messages(messages, &projection, &input.images, options, searching)?;
+    let mut betas = betas(options.thinking, options.thinking_binding, options.refusal_fallback);
+    // A turn another model took over is sent back with its fallback block,
+    // which the API takes only under the beta, even once the model has
+    // stopped opting in.
+    if carries_fallback && options.refusal_fallback != RefusalFallback::ServerDefault {
+        betas.push(SERVER_SIDE_FALLBACK_BETA);
+    }
     request.insert("messages".to_owned(), Value::Array(written));
 
-    let betas = betas(options.thinking, options.thinking_binding);
+    if options.refusal_fallback == RefusalFallback::ServerDefault {
+        request.insert("fallbacks".to_owned(), Value::from("default"));
+    }
     if options.thinking == ThinkingMode::Adaptive {
         let thinking = Thinking {
             kind: "adaptive",
@@ -254,10 +331,11 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
             );
         }
     }
-    if caching {
+    if let Some(ttl) = caching {
         // The API places this breakpoint on the last cacheable block, which
-        // is the conversation tail.
-        request.insert("cache_control".to_owned(), ephemeral());
+        // is the conversation tail. Every breakpoint carries the same
+        // lifetime: the API refuses a longer one after a shorter one.
+        request.insert("cache_control".to_owned(), ephemeral(ttl));
     }
     let body =
         serde_json::to_string(&Value::Object(request)).map_err(|_| ChatCompletionsProtocolError::InvalidToolSchema)?;
@@ -271,17 +349,20 @@ pub fn build_request(input: &RequestData, options: &Options) -> Encode<EncodedRe
 /// The beta names a request needs, which depend on the provider and the
 /// model and not on the conversation.
 #[must_use]
-pub(crate) fn betas(thinking: ThinkingMode, binding: ThinkingBinding) -> Vec<&'static str> {
+pub(crate) fn betas(thinking: ThinkingMode, binding: ThinkingBinding, fallback: RefusalFallback) -> Vec<&'static str> {
+    let mut betas = Vec::new();
     // The binding control only exists on adaptive thinking.
     if thinking == ThinkingMode::Adaptive && binding == ThinkingBinding::DropMismatched {
-        vec![THINKING_BINDING_BETA]
-    } else {
-        Vec::new()
+        betas.push(THINKING_BINDING_BETA);
     }
+    if fallback == RefusalFallback::ServerDefault {
+        betas.push(SERVER_SIDE_FALLBACK_BETA);
+    }
+    betas
 }
 
-fn mark_cached(block: &mut Value) {
-    block["cache_control"] = ephemeral();
+fn mark_cached(block: &mut Value, ttl: CacheTtl) {
+    block["cache_control"] = ephemeral(ttl);
 }
 
 /// One function the model may call.
@@ -290,6 +371,24 @@ struct ToolDeclaration<'a> {
     name: &'a str,
     description: &'a str,
     input_schema: &'a Value,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    defer_loading: bool,
+}
+
+/// A tool the API defines, named by its type.
+#[derive(Serialize)]
+struct Declared {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    name: &'static str,
+}
+
+/// Whether the function named `name` is sent deferred: the model has tool search, the tool is
+/// one of the rarely used ones, and the request does not name it as the one to call.
+fn defers(input: &RequestData, options: &Options, name: &str) -> bool {
+    options.tool_search
+        && DEFERRED_TOOLS.contains(&name)
+        && !matches!(&input.tool_choice, ToolChoice::Named(named) if named.as_str() == name)
 }
 
 /// Adaptive thinking, with the binding control when the route carries its beta.
@@ -319,8 +418,23 @@ struct Tagged {
     kind: &'static str,
 }
 
-fn ephemeral() -> Value {
-    to_value(&Tagged { kind: "ephemeral" })
+fn ephemeral(ttl: CacheTtl) -> Value {
+    to_value(&CacheControl {
+        kind: "ephemeral",
+        ttl: match ttl {
+            CacheTtl::FiveMinutes => None,
+            CacheTtl::OneHour => Some("1h"),
+        },
+    })
+}
+
+/// A cache breakpoint. The five-minute default is sent without a lifetime.
+#[derive(Serialize)]
+struct CacheControl {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ttl: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -394,7 +508,8 @@ fn write_messages(
     projection: &ToolCallProjection,
     images: &VerifiedImages,
     options: &Options,
-) -> Encode<(Vec<Value>, bool)> {
+    searching: bool,
+) -> Encode<(Vec<Value>, bool, bool)> {
     // Each saved document is parsed once, here.
     let mut saved: Vec<Option<Vec<ReplayBlock>>> = messages.iter().map(saved_blocks).collect();
     // Thinking sent back must be an unbroken run. A turn whose saved blocks
@@ -412,6 +527,7 @@ fn write_messages(
 
     let mut turns: Vec<Turn> = Vec::new();
     let mut carries_thinking = false;
+    let mut carries_fallback = false;
     for (index, message) in messages.iter().enumerate() {
         let wire_role = if message.role() == Role::Assistant {
             Role::Assistant
@@ -438,7 +554,21 @@ fn write_messages(
                                         blocks.push(value);
                                     }
                                 }
+                                // Sent wherever the thinking around it is.
+                                ReplayBlock::Fallback(value) => {
+                                    if index >= first_faithful {
+                                        carries_fallback = true;
+                                        blocks.push(value);
+                                    }
+                                }
                                 ReplayBlock::Text(value) => blocks.push(value),
+                                // A search only reads as one while the request can search:
+                                // without the search tool the API refuses its blocks.
+                                ReplayBlock::ToolSearch(value) => {
+                                    if searching {
+                                        blocks.push(value);
+                                    }
+                                }
                                 ReplayBlock::ToolUse(_) => {
                                     if let Some(call) = calls.next() {
                                         blocks.push(tool_use(call, projection)?);
@@ -543,7 +673,11 @@ fn write_messages(
     if !bounded {
         return Err(AnthropicMessagesProtocolError::PromptNotUserBounded);
     }
-    Ok((turns.into_iter().map(Turn::finish).collect(), carries_thinking))
+    Ok((
+        turns.into_iter().map(Turn::finish).collect(),
+        carries_thinking,
+        carries_fallback,
+    ))
 }
 
 fn is_assistant_turn(message: &Message) -> bool {
@@ -635,6 +769,13 @@ enum ReplayBlock {
     Text(Value),
     /// A reference to one of the message's calls, by id.
     ToolUse(String),
+    /// A `fallback` block, verbatim: where another model took over the
+    /// turn. The API reads its position to check the thinking around it.
+    Fallback(Value),
+    /// A tool search the API ran, as its `server_tool_use` call or its
+    /// `tool_search_tool_result`, verbatim. The result names the deferred
+    /// tools the search loaded.
+    ToolSearch(Value),
 }
 
 struct ReplayDocument {
@@ -645,7 +786,12 @@ struct ReplayDocument {
 impl ReplayDocument {
     /// Whether the document was saved for exactly these calls, in this order.
     fn describes(&self, calls: &[ToolCall]) -> bool {
-        self.ids.len() == calls.len() && self.ids.iter().zip(calls).all(|(id, call)| id == call.id.as_str())
+        self.ids.len() == calls.len()
+            && self
+                .ids
+                .iter()
+                .zip(calls)
+                .all(|(id, call)| id == call.wire_id().as_str())
     }
 }
 
@@ -705,6 +851,10 @@ fn parse_replay(raw: &str) -> Result<ReplayDocument, ChatCompletionsProtocolErro
             "thinking" if text_field("thinking") && text_field("signature") => ReplayBlock::Thinking(block),
             "redacted_thinking" if text_field("data") => ReplayBlock::Thinking(block),
             "text" if text_field("text") => ReplayBlock::Text(block),
+            // Kept as the API sent it, as the reducer saved it.
+            "fallback" => ReplayBlock::Fallback(block),
+            "server_tool_use" if text_field("id") && text_field("name") => ReplayBlock::ToolSearch(block),
+            "tool_search_tool_result" if text_field("tool_use_id") => ReplayBlock::ToolSearch(block),
             "tool_use" => {
                 let id = block.get("id").and_then(Value::as_str).ok_or(INVALID)?;
                 // References appear once each, in the order the calls were made.
@@ -749,7 +899,7 @@ pub fn project_replay(
     }
     // The calls must be the saved ones, in order, with some removed.
     let mut saved = document.ids.iter();
-    let subset = calls.iter().all(|call| saved.any(|id| id == call.id.as_str()));
+    let subset = calls.iter().all(|call| saved.any(|id| id == call.wire_id().as_str()));
     if !subset {
         return Ok(None);
     }
@@ -757,9 +907,9 @@ pub fn project_replay(
         .content
         .into_iter()
         .filter_map(|block| match block {
-            ReplayBlock::Thinking(value) => Some(value),
+            ReplayBlock::Thinking(value) | ReplayBlock::Fallback(value) | ReplayBlock::ToolSearch(value) => Some(value),
             ReplayBlock::Text(value) => include_text.then_some(value),
-            ReplayBlock::ToolUse(id) => calls.iter().any(|call| call.id.as_str() == id).then(|| {
+            ReplayBlock::ToolUse(id) => calls.iter().any(|call| call.wire_id().as_str() == id).then(|| {
                 to_value(&ToolUseReference {
                     kind: "tool_use",
                     id: &id,
@@ -767,7 +917,7 @@ pub fn project_replay(
             }),
         })
         .collect();
-    let ids: Vec<String> = calls.iter().map(|call| call.id.as_str().to_owned()).collect();
+    let ids: Vec<String> = calls.iter().map(|call| call.wire_id().as_str().to_owned()).collect();
     Ok(Some(ProviderReplay {
         source: source.source.clone(),
         parts_json: write_replay(kept, &ids),

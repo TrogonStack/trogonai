@@ -59,6 +59,7 @@ proptest = "1"
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 
 [[bench]]

@@ -1,4 +1,5 @@
 //! Host provider binding and saved authority contract.
+#![allow(clippy::unwrap_used)]
 
 use serde_json::Value;
 use trogonai_harness_session::durable_state_codec::{parse_recovery_checkpoint, recovery_checkpoint_json};

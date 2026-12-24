@@ -9,7 +9,7 @@ mod suggestions;
 
 use anyhow::{Context, Result, ensure};
 use api::issue_patch::{MilestoneChange, TypeChange};
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1alpha1 as api};
 use buffa::Map;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
@@ -300,7 +300,7 @@ pub(super) enum Operation {
     Unpin {
         issue: String,
     },
-    /// Read by repository issue number or thread ID.
+    /// Read by repository issue number or issue ID.
     Get {
         issue: String,
     },

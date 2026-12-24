@@ -1,6 +1,6 @@
 use super::*;
 use board_domain::watcher::{Target, Watcher};
-use board_runtime::watchers::{DeliveryOutcome, Watchers};
+use board_runtime::watchers::{DeliveryOutcome, Watchers, delivery_id};
 use futures_util::StreamExt;
 use std::time::Duration;
 
@@ -93,7 +93,7 @@ async fn watcher_records_each_status_once_and_delivers_only_public_status_data()
         assert_eq!(payload["cursor"], event.cursor.0);
         assert_eq!(
             received.headers.unwrap().get("Nats-Msg-Id").unwrap().as_str(),
-            event.cursor.0
+            delivery_id(BOARD, "status", &event.cursor)?
         );
         assert!(!payload.to_string().contains("private-issue"));
         let body = &payload["event"]["event"];
@@ -108,67 +108,5 @@ async fn watcher_records_each_status_once_and_delivers_only_public_status_data()
             previous_reason
         );
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn legacy_journal_reconstructs_the_previous_revision_after_restart() -> anyhow::Result<()> {
-    let broker = common::Server::start().await;
-    let js = broker.jetstream().await;
-    let owner = caller("owner");
-    let store = Store::open(js.clone()).await?;
-    store
-        .mutate_board(BOARD, &owner, BoardAction::Create { name: "History".into() })
-        .await?;
-    let issue = store.create_issue(BOARD, &owner, new("dev", "Legacy"), None).await?;
-    let mut prior = issue;
-    for status in [IssueStatus::InProgress, IssueStatus::InReview] {
-        let next = prior.apply(&[IssueChange::Status(status)], prior.updated_at_ms + 1)?;
-        let old = serde_json::json!({"issue":next,"kind":"status_changed","actor":owner.actor(),"receipt":null});
-        let mut headers = async_nats::HeaderMap::new();
-        headers.insert("Trogon-Event-Type", "issue.status_changed");
-        headers.insert(
-            "Nats-Msg-Id",
-            trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
-        );
-        js.publish_with_headers(
-            format!("board.v1.events.{BOARD}.issue.issues"),
-            headers,
-            serde_json::to_vec(&old)?.into(),
-        )
-        .await?
-        .await?;
-        prior = next;
-    }
-    drop(store);
-    let broker = broker.restart().await;
-    let store = Store::open(broker.jetstream().await).await?;
-    let events = Feed::new(&store)
-        .read(
-            BOARD,
-            &owner.access,
-            None,
-            &EventFilter {
-                kinds: ["issue.status_changed".into()].into(),
-                ..Default::default()
-            },
-            32,
-        )
-        .await?;
-    let transitions: Vec<_> = events
-        .into_iter()
-        .map(|e| {
-            let FeedPayload::Issue {
-                status_change: Some(change),
-                current_status: Some(now),
-                ..
-            } = e.event
-            else {
-                panic!("missing captured status")
-            };
-            (change.from.map(|s| s.id), change.to.id, now.id)
-        })
-        .collect();
-    assert_eq!(transitions, [(None, 1, 4), (Some(1), 3, 4), (Some(3), 4, 4)]);
     Ok(())
 }

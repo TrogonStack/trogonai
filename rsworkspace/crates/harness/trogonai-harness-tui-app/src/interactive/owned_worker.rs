@@ -79,10 +79,14 @@ impl InteractiveRegistryFactory {
             clippy::arc_with_non_send_sync,
             reason = "shell objects remain local to their calling thread"
         )]
+        let shell_session = Arc::new(shell.session());
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "shell objects remain local to their calling thread"
+        )]
         let shell = Arc::new(shell);
-        registry
-            .register(shell)
-            .expect("the shell tool has a distinct shipped name");
+        registry.register(shell).map_err(|error| error.to_string())?;
+        registry.register(shell_session).map_err(|error| error.to_string())?;
         let subagent_provider = trogonai_harness_cli::ask::subagent_provider::AskSubagentProvider::new();
         trogonai_harness_cli::ask::subagent_registry::register_native_subagent_tool(
             &mut registry,
@@ -107,7 +111,7 @@ impl InteractiveRegistryFactory {
             &self.timer,
             &self.tracer,
             &self.cancel,
-        );
+        )?;
         native_web::register_native_web_tools(
             &mut registry,
             Arc::new(native_web::NativeGatewaySearchProvider::from_seam(
@@ -115,6 +119,8 @@ impl InteractiveRegistryFactory {
                 NativeHttpTransport::new(),
             )),
             Arc::clone(&self.tracer),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.timer),
         );
         Ok((registry, subagent_provider))
     }

@@ -266,3 +266,25 @@ fn subagent_history_makes_removed_manager_actions_inert() {
             .contains("Prior subagent create action completed")
     );
 }
+
+#[test]
+fn a_request_sent_inside_command_is_kept_and_unwrapped_in_history() {
+    let calls = vec![subagent_call(
+        "nested",
+        r#"{"command":{"request":{"action":"run","task":"sum parts/east.txt"}}}"#,
+    )];
+    let messages = vec![assistant(None, calls), tool_result("nested", "subagent", "437")];
+    let projected = project_subagent_request_messages(true, true, &messages, &route("test"), noop_replay)
+        .expect("projection")
+        .expect("changed");
+    assert_eq!(
+        projected[0].tool_calls().len(),
+        1,
+        "the call is kept, not dropped as inert"
+    );
+    assert_eq!(
+        projected[0].tool_calls()[0].arguments_json,
+        r#"{"request":{"action":"run","task":"sum parts/east.txt"}}"#
+    );
+    assert_eq!(projected[1].content(), Some("437"));
+}

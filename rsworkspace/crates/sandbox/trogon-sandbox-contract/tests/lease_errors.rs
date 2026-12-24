@@ -190,6 +190,11 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
             "lease is not running: lease-1",
         ),
         (
+            LeaseError::IdempotencyKeyLeaseEnded { lease_id: lease() },
+            json!({ "kind": "idempotency_key_lease_ended", "lease_id": "lease-1" }),
+            "idempotency key already used for lease lease-1, which has ended; lease again with a new key",
+        ),
+        (
             LeaseError::InvalidTags { reason: text("six") },
             json!({ "kind": "invalid_tags", "reason": "six" }),
             "invalid tags: six",
@@ -340,7 +345,7 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
 #[test]
 fn every_lease_error_is_tagged_by_kind_and_keeps_its_message() -> TestResult {
     let cases = cases()?;
-    assert_eq!(cases.len(), 44);
+    assert_eq!(cases.len(), 45);
     for (error, wire, message) in cases {
         assert_eq!(error.to_string(), message);
         assert_eq!(serde_json::to_value(&error)?, wire, "{message}");

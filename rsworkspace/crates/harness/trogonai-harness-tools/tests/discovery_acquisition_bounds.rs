@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Registered discovery bounds raw directory work and preserves honest coverage.
 
 use std::num::NonZeroUsize;

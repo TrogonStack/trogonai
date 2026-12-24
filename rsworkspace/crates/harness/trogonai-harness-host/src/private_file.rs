@@ -80,26 +80,19 @@ impl MemoryPrivateFiles {
     /// What was last written to `path`, if anything was.
     #[must_use]
     pub fn written(&self, path: &Path) -> Option<Vec<u8>> {
-        self.written
-            .lock()
-            .expect("private file store poisoned")
-            .get(path)
-            .cloned()
+        crate::lock(&self.written).get(path).cloned()
     }
 }
 
 #[async_trait]
 impl PrivateFiles for MemoryPrivateFiles {
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), PrivateFileError> {
-        self.written
-            .lock()
-            .expect("private file store poisoned")
-            .insert(path.to_path_buf(), bytes.to_vec());
+        crate::lock(&self.written).insert(path.to_path_buf(), bytes.to_vec());
         Ok(())
     }
 
     async fn create_exclusive(&self, path: &Path, bytes: &[u8]) -> Result<(), PrivateFileError> {
-        let mut written = self.written.lock().expect("private file store poisoned");
+        let mut written = crate::lock(&self.written);
         if written.contains_key(path) {
             return Err(PrivateFileError::Failed(format!("{} already exists", path.display())));
         }

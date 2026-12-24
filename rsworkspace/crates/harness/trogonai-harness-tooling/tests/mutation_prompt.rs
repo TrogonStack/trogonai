@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Putting a change to a file to a person, and what their answer lets it do.
 
 use std::sync::{Arc, Mutex};
@@ -76,6 +78,7 @@ fn registry() -> Registry {
                 input_schema: serde_json::json!({}),
                 risk: ToolRisk::Irreversible,
                 permission_target: PermissionTarget::PathCreateParent,
+                permission_category: None,
             },
         }) as Arc<dyn Tool>)
         .expect("a distinct name");

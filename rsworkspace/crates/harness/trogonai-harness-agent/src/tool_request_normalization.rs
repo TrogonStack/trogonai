@@ -7,7 +7,7 @@ use trogonai_harness_types::{ToolCall, ToolName};
 /// Whether a registered tool uses the terminal executor kind.
 #[must_use]
 fn is_terminal_executor_tool(name: &ToolName) -> bool {
-    matches!(name.as_str(), "shell" | "terminal")
+    trogonai_harness_types::command_tool::is_terminal_executor_tool(name.as_str())
 }
 
 /// Whether a registered tool uses the subagent executor kind.

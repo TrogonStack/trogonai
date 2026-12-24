@@ -53,7 +53,7 @@ impl ContextTurnId {
 }
 
 pub use crate::constants::{CONTRACT_NAME, EMPTY_CONTEXT_PROVIDER};
-use crate::constants::{CURRENT_INVENTORY, ENTRYPOINT_LAYOUT, REQUIRED_FRAGMENTS, WRITE_INTO_STRING_CANNOT_FAIL};
+use crate::constants::{CURRENT_INVENTORY, ENTRYPOINT_LAYOUT, REQUIRED_FRAGMENTS};
 
 /// What a context provider is allowed to spend before it gives up.
 ///
@@ -929,10 +929,10 @@ pub const fn inventory() -> &'static [EntrypointInventory] {
 #[must_use]
 pub fn minimum_contract_snapshot() -> String {
     let mut out = String::new();
-    writeln!(out, "contract: {CONTRACT_NAME}").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    let _ = writeln!(out, "contract: {CONTRACT_NAME}");
     out.push_str("required_fragments:\n");
     for fragment in required_fragments() {
-        writeln!(out, "- {}: {}", fragment.label(), fragment.contract_text()).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        let _ = writeln!(out, "- {}: {}", fragment.label(), fragment.contract_text());
     }
     out
 }
@@ -941,18 +941,18 @@ pub fn minimum_contract_snapshot() -> String {
 #[must_use]
 pub fn entrypoint_inventory_snapshot() -> String {
     let mut out = String::new();
-    writeln!(out, "contract: {CONTRACT_NAME}").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    let _ = writeln!(out, "contract: {CONTRACT_NAME}");
     out.push_str("entrypoints:\n");
     for item in inventory() {
-        writeln!(out, "- entrypoint: {}", item.entrypoint.label()).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  assembly_path: {}", item.assembly_path).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  static_context: {}", item.static_context).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  transient_context: {}", item.transient_context).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  tools: {}", item.tools).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  permission: {}", item.permission).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  session: {}", item.session).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  drift_status: {}", item.drift_status.label()).expect(WRITE_INTO_STRING_CANNOT_FAIL);
-        writeln!(out, "  drift: {}", item.drift).expect(WRITE_INTO_STRING_CANNOT_FAIL);
+        let _ = writeln!(out, "- entrypoint: {}", item.entrypoint.label());
+        let _ = writeln!(out, "  assembly_path: {}", item.assembly_path);
+        let _ = writeln!(out, "  static_context: {}", item.static_context);
+        let _ = writeln!(out, "  transient_context: {}", item.transient_context);
+        let _ = writeln!(out, "  tools: {}", item.tools);
+        let _ = writeln!(out, "  permission: {}", item.permission);
+        let _ = writeln!(out, "  session: {}", item.session);
+        let _ = writeln!(out, "  drift_status: {}", item.drift_status.label());
+        let _ = writeln!(out, "  drift: {}", item.drift);
     }
     out
 }
@@ -961,7 +961,7 @@ pub fn entrypoint_inventory_snapshot() -> String {
 #[must_use]
 pub fn entrypoint_layout_snapshot() -> String {
     let mut out = String::new();
-    writeln!(out, "contract: {CONTRACT_NAME}").expect(WRITE_INTO_STRING_CANNOT_FAIL);
+    let _ = writeln!(out, "contract: {CONTRACT_NAME}");
     out.push_str(ENTRYPOINT_LAYOUT);
     out
 }

@@ -306,6 +306,7 @@ fn dispatched(
         tracer: &tracer,
         trace_context: TraceContext::default(),
         identical_failure_escalation: &mut crate::tool_admission::IdenticalFailureEscalationState::default(),
+        registry: &registry,
     };
     block_on(dispatchable_group(seams, group, &PreparedCalls::default(), 0, prepared))
 }
@@ -453,6 +454,24 @@ fn a_call_admitted_under_an_authority_a_parallel_run_cannot_use_is_refused() {
     .expect_err("an authority a parallel run cannot use");
 
     assert!(matches!(failure, GroupDispatchError::UnexpectedAuthority));
+}
+
+#[test]
+fn a_run_whose_asking_fails_closes_the_row_it_opened_before_the_failure_ends_the_turn() {
+    let cancel = CancelToken::new();
+    let sink = Rows::default();
+    let prepared = vec![
+        PreparedToolCall::Ready(a_read("a-call")),
+        PreparedToolCall::Ready(a_read("b-call")),
+    ];
+    let mut group = ParallelGroup::of(prepared.len());
+    let answering = Answering::saying(Says::Nothing);
+
+    let failure = dispatched(&cancel, &answering, &sink, &mut group, &prepared).expect_err("nobody could answer");
+
+    assert!(matches!(failure, GroupDispatchError::Permission(_)));
+    assert_eq!(answering.asked(), vec!["a-call".to_owned()]);
+    assert_eq!(endings(&sink), vec![ToolOutcomeKind::Denied]);
 }
 
 #[test]
@@ -961,7 +980,7 @@ fn every_member_of_a_run_reaches_its_tool() {
 }
 
 #[test]
-fn a_member_of_a_real_run_that_resolves_a_dynamic_tool_never_reaches_the_accumulator() {
+fn every_member_of_a_real_run_that_resolves_a_dynamic_tool_reaches_the_accumulator_in_call_order() {
     let prepared = vec![
         PreparedToolCall::Ready(a_read("a-call")),
         PreparedToolCall::Ready(a_read("b-call")),
@@ -983,19 +1002,13 @@ fn a_member_of_a_real_run_that_resolves_a_dynamic_tool_never_reaches_the_accumul
     );
 
     assert!(matches!(outcome, GroupRun::Ran));
-    assert!(
-        selected_dynamic_tools.is_empty(),
-        "a read-only member's resolved dynamic tool is a side effect, and is stripped \
-             before the write side ever sees it"
-    );
-    assert_eq!(
-        told(&suffix),
-        vec![
-            "Parallel read-only tool returned an unsupported side-effect payload.".to_owned(),
-            "Parallel read-only tool returned an unsupported side-effect payload.".to_owned(),
-        ],
-        "both members report an unsupported-side-effect failure"
-    );
+    let selected: Vec<&str> = selected_dynamic_tools
+        .as_slice()
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(selected, ["a-call", "b-call"]);
+    assert_eq!(told(&suffix), vec!["read it".to_owned(), "read it".to_owned()]);
 }
 
 #[test]
@@ -1400,6 +1413,21 @@ fn a_change_that_no_longer_lands_where_it_was_prepared_for_is_stale() {
     let freshness = judged(&workspace(), &asked, Some(&about));
 
     assert!(matches!(freshness, CallFreshness::Stale));
+}
+
+#[test]
+fn a_change_declared_under_another_name_is_prepared_like_edit_file() {
+    let asked = prep_call(
+        "patch_file",
+        &serde_json::json!({ "path": "note.txt", "old_string": "before", "new_string": "after" }),
+    );
+
+    let freshness = judged(&workspace(), &asked, None);
+
+    let CallFreshness::Fresh(Some(prepared)) = freshness else {
+        panic!("a tool that declares an edit carries a prepared proof whatever it is called");
+    };
+    assert_eq!(prepared.target_path(), "/w/note.txt");
 }
 
 /// An authority that answers the same way at a generation of its own.
@@ -1985,12 +2013,8 @@ fn changing(offered: bool) -> ToolExecutionAuthority<'static> {
         change_proof(),
     );
     let authorization = if offered {
-        let offer = structured_file_grant_offer(
-            Some(Path::new("/workspace")),
-            &ToolName::new("write_file").expect("a static tool name"),
-            &change_proof(),
-        )
-        .expect("one approval covers the proof");
+        let offer = structured_file_grant_offer(Some(Path::new("/workspace")), &change_proof())
+            .expect("one approval covers the proof");
         authorization.with_grant_offer(offer)
     } else {
         authorization

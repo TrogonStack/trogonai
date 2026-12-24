@@ -1,3 +1,4 @@
+#![allow(clippy::panic, clippy::unwrap_used)]
 //! Registered keyword search bounds acquisition and observes cancellation.
 
 use std::future::{Future, pending};

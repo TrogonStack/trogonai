@@ -1,4 +1,7 @@
 //! Generated binding contracts for canonical Manager services.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 mod support;
 use std::sync::Arc;
 use trogonai_harness_contracts::PermissionMode;

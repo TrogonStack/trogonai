@@ -54,6 +54,18 @@ pub trait FetchFile {
     async fn fetch(&self, file: &MediaFile, max: u64) -> Result<Vec<u8>, FetchError<Self::Error>>;
 }
 
+/// The wait a `Retry-After` header asks for, given in seconds, whole or not,
+/// as Discord and Slack both send it. `None` for one that is not a number of
+/// seconds, such as an HTTP date, which neither sends.
+pub fn retry_after(seconds: &str) -> Option<Duration> {
+    seconds
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map(Duration::from_secs_f64)
+}
+
 /// Read `body` whole, or stop at the chunk that takes it past `max`. The
 /// `reported` size only sizes the buffer, and never past `max`, so a platform
 /// that overstates a file cannot make it allocate beyond the limit; what

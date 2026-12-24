@@ -21,6 +21,8 @@
 //! cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-core.wasm --native --script-sandbox target/components/trogonai-script-sandbox.wasm
 //! cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-core.wasm --native --session-store memory --provider-component target/components/trogonai-reference-provider.wasm --configuration '{"defaultModel":"reference/offline"}'
 //! ```
+
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(
@@ -51,6 +53,8 @@ mod authority_reads;
 /// Executable optional component roles with explicit host grants.
 pub mod component_roles;
 mod context_service;
+mod definitions;
+pub use definitions::{BuiltinDefinitions, DefinitionSource, DirectoryDefinitions, NoDefinitions};
 pub mod durable_journal;
 pub mod guest_journal;
 pub mod headless;
@@ -81,6 +85,7 @@ pub mod provider_conversion;
 mod relationship_records;
 pub mod residency;
 mod session_writers;
+mod workspace_git_programs;
 pub use language_service::LanguageOpenFn;
 pub use session_writers::WriterBackend;
 mod language_service;
@@ -189,6 +194,7 @@ pub struct HostState {
     available_capabilities: BTreeSet<Capability>,
     clipboard: Option<String>,
     telemetry: Option<Arc<dyn trogonai_harness_telemetry::TelemetrySink>>,
+    definitions: Arc<dyn DefinitionSource>,
     limits: StoreLimits,
     interruption: Interruption,
 }
@@ -354,6 +360,22 @@ pub trait HostPolicy: Send + Sync + 'static {
         Err(core::trogonstack::trogonai::workspace::WorkspaceError::Denied)
     }
 
+    /// What the repository's git config would make a workspace command run.
+    ///
+    /// The default cannot say.
+    fn git_programs(
+        &self,
+        _command: String,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            core::trogonstack::trogonai::workspace::RepositoryGitPrograms,
+            core::trogonstack::trogonai::workspace::WorkspaceError,
+        >,
+    > {
+        Box::pin(async { Err(core::trogonstack::trogonai::workspace::WorkspaceError::Unavailable) })
+    }
+
     /// Authorizes access to prompt history.
     fn history_access(&self) -> Result<(), core::trogonstack::trogonai::prompt_history::HistoryError> {
         Err(core::trogonstack::trogonai::prompt_history::HistoryError::Unavailable)
@@ -470,6 +492,22 @@ pub trait NativeWorkspaceExecutor: Send + Sync + 'static {
             self.execute(request.command, timeout_ms)
         })
     }
+
+    /// What the repository's git config would make `command` run, were it
+    /// run here: read from the directory [`Self::workspace_info`] names as
+    /// where commands run.
+    fn git_programs(
+        &self,
+        command: String,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            core::trogonstack::trogonai::workspace::RepositoryGitPrograms,
+            core::trogonstack::trogonai::workspace::WorkspaceError,
+        >,
+    > {
+        Box::pin(workspace_git_programs::in_workspace(self.workspace_info(), command))
+    }
 }
 
 /// Opens URLs explicitly enabled for a native component.
@@ -576,6 +614,13 @@ impl NativeCapabilityOptions {
             }
         }
         Ok(())
+    }
+
+    /// Whether a tool component given here was admitted to run commands in the workspace.
+    fn tool_components_run_commands(&self) -> bool {
+        self.tool_roles
+            .as_ref()
+            .is_some_and(|roles| roles.run_workspace_commands())
     }
 
     fn native_tool_definitions(&self) -> Vec<core::trogonstack::trogonai::host_tools::Definition> {
@@ -868,6 +913,27 @@ impl HostPolicy for NativeHostPolicy {
             .as_ref()
             .ok_or(core::trogonstack::trogonai::workspace::WorkspaceError::Denied)?
             .execute(command, timeout_ms)
+    }
+
+    fn git_programs(
+        &self,
+        command: String,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            core::trogonstack::trogonai::workspace::RepositoryGitPrograms,
+            core::trogonstack::trogonai::workspace::WorkspaceError,
+        >,
+    > {
+        match self.capabilities.workspace_executor.as_ref() {
+            Some(executor) => executor.git_programs(command),
+            // A tool component, such as the process tool, runs the workspace's commands
+            // where the host says they run.
+            None if self.capabilities.tool_components_run_commands() => {
+                Box::pin(workspace_git_programs::in_workspace(self.workspace_info(), command))
+            }
+            None => Box::pin(async { Err(core::trogonstack::trogonai::workspace::WorkspaceError::Denied) }),
+        }
     }
 
     fn history_access(&self) -> Result<(), core::trogonstack::trogonai::prompt_history::HistoryError> {
@@ -1441,6 +1507,7 @@ impl HostState {
             available_capabilities: BTreeSet::new(),
             clipboard: None,
             telemetry: None,
+            definitions: Arc::new(NoDefinitions),
             limits: ResourceBudget::default().store_limits(),
             interruption: Interruption::default(),
         }
@@ -1454,6 +1521,14 @@ impl HostState {
     #[must_use]
     pub fn with_telemetry_sink(mut self, sink: Arc<dyn trogonai_harness_telemetry::TelemetrySink>) -> Self {
         self.telemetry = Some(sink);
+        self
+    }
+
+    /// Serves the guest's agent definition from `source`. Without one the
+    /// guest runs with no system prompt and no turn guidance.
+    #[must_use]
+    pub fn with_definitions(mut self, source: Arc<dyn DefinitionSource>) -> Self {
+        self.definitions = source;
         self
     }
 
@@ -1628,6 +1703,10 @@ impl HostState {
         self
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "only capabilities the active profile declares are granted, and a declared capability is always grantable"
+    )]
     fn make_capability_available(&mut self, capability: Capability) {
         self.granted_capabilities.insert(capability);
         self.available_capabilities.insert(capability);
@@ -1641,6 +1720,10 @@ impl HostState {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "only capabilities the active profile declares are granted, and a declared capability is always grantable"
+    )]
     fn activate_profile(&mut self, profile: ComponentProfile) {
         let authority = CapabilityAuthority::new(profile);
         for capability in self.granted_capabilities.iter().copied() {

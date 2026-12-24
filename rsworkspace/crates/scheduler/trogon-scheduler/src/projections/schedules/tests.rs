@@ -29,12 +29,14 @@ fn proto_job_created(id: &str) -> v1::ScheduleCreated {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
         }),
         schedule: MessageField::some(v1::Schedule {
+            catchup_window: Default::default(),
             kind: Some(
                 v1::schedule::Every {
                     every: MessageField::some(Duration {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -117,6 +119,7 @@ fn occurrence_recorded_event(id: &str, sequence: u64, at: &str) -> v1::ScheduleE
     v1::ScheduleEvent {
         event: Some(
             v1::ScheduleOccurrenceRecorded {
+                expired: None,
                 schedule_id: id.to_string(),
                 occurrence_sequence: Some(sequence),
                 occurrence_at: MessageField::some(timestamp_from_str(at)),
@@ -340,6 +343,21 @@ fn mismatched_payload_id_is_rejected() {
 }
 
 #[test]
+fn both_forms_of_an_id_fold_into_one_view_stored_under_its_key() {
+    let key = "0198fa2f6d0a7b1a8cf9f762e73a1c07";
+    let object_id = "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c07";
+    for (created, removed) in [(key, object_id), (object_id, key)] {
+        let view = present(apply(key, initial_state(), &added_event(created)).unwrap());
+        assert_eq!(view.schedule_id, key);
+        let state = ScheduleStreamState::Present(view);
+        assert!(matches!(
+            apply(key, state, &removed_event(removed)).unwrap(),
+            AppliedSchedule::Deleted(id) if id == key
+        ));
+    }
+}
+
+#[test]
 fn projection_change_upserts_then_deletes() {
     let before = initial_state();
     let after = apply("backup", before, &added_event("backup")).unwrap();
@@ -381,8 +399,8 @@ fn round_trips_through_the_kv_codec() {
 #[test]
 fn schedule_id_from_event_subject_extracts_last_segment() {
     let id = crate::commands::domain::ScheduleId::parse("0198fa2f6d0a7b1a8cf9f762e73a1c07").unwrap();
-    let subject = format!("{EVENTS_SUBJECT_PREFIX}{id}");
-    assert_eq!(schedule_id_from_event_subject(&subject).unwrap(), id);
+    let subject = "scheduler.schedules.events.0198fa2f6d0a7b1a8cf9f762e73a1c07";
+    assert_eq!(schedule_id_from_event_subject(subject).unwrap(), id);
 }
 
 #[test]
@@ -401,6 +419,7 @@ fn event_replay_consumer_config_filters_to_schedule_events() {
 #[test]
 fn twin_converts_every_schedule_kind() {
     let at = twin::schedule_to_projection(v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::At {
                 at: MessageField::some(Timestamp {
@@ -414,6 +433,7 @@ fn twin_converts_every_schedule_kind() {
     assert!(matches!(at.kind, Some(ViewScheduleKind::At(_))));
 
     let cron = twin::schedule_to_projection(v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::Cron {
                 expr: "0 * * * *".to_string(),
@@ -425,6 +445,7 @@ fn twin_converts_every_schedule_kind() {
     assert!(matches!(cron.kind, Some(ViewScheduleKind::Cron(_))));
 
     let rrule = twin::schedule_to_projection(v1::Schedule {
+        catchup_window: Default::default(),
         kind: Some(
             v1::schedule::RRule {
                 dtstart: MessageField::some(Timestamp {
@@ -566,19 +587,19 @@ fn apply_schedule_created_rejects_missing_definition_fields() {
 
     let mut no_status = base.clone();
     no_status.status = MessageField::none();
-    assert!(apply_schedule_created(&no_status).is_err());
+    assert!(apply_schedule_created("backup", &no_status).is_err());
 
     let mut no_schedule = base.clone();
     no_schedule.schedule = MessageField::none();
-    assert!(apply_schedule_created(&no_schedule).is_err());
+    assert!(apply_schedule_created("backup", &no_schedule).is_err());
 
     let mut no_delivery = base.clone();
     no_delivery.delivery = MessageField::none();
-    assert!(apply_schedule_created(&no_delivery).is_err());
+    assert!(apply_schedule_created("backup", &no_delivery).is_err());
 
     let mut no_message = base;
     no_message.message = MessageField::none();
-    assert!(apply_schedule_created(&no_message).is_err());
+    assert!(apply_schedule_created("backup", &no_message).is_err());
 }
 
 #[test]

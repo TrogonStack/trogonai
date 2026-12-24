@@ -96,7 +96,7 @@ pub fn encode(document: &LaunchDocument) -> Vec<u8> {
     if launch.saved_directories_suppressed {
         document.insert(SAVED_DIRECTORIES_SUPPRESSED.to_owned(), Value::Bool(true));
     }
-    serde_json::to_vec(&Value::Object(document)).expect("a launch document is plain JSON")
+    Value::Object(document).to_string().into_bytes()
 }
 
 /// Parses `configuration` bytes produced by [`encode`].

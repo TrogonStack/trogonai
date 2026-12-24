@@ -664,6 +664,7 @@ impl SseTransport {
             queue: VecDeque::new(),
             events: Some(events_tx),
         };
+        trogon_std::install_default_crypto_provider();
         let client = Client::builder().no_proxy().build().unwrap_or_else(|_| Client::new());
         let shared = Shared {
             options,

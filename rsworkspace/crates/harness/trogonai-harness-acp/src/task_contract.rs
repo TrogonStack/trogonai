@@ -15,7 +15,6 @@ use std::sync::Arc;
 use serde_json::Value;
 use trogonai_harness_agent::contract_gate::{ActiveContract, ContractStart, contract_start};
 use trogonai_harness_session::event_log::Event;
-use trogonai_harness_session::log::FailedTailDisposition;
 use trogonai_harness_session::task_contract::TaskContractRecord;
 use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::contract::TaskContract;
@@ -63,13 +62,7 @@ impl ActiveSessionState {
         let now =
             UnixMillis::from_system_time(host.clock.now()).ok_or_else(|| "the clock is before 1970".to_owned())?;
         writable
-            .append_event(
-                Event::TaskContractRecorded(Box::new(record)),
-                now,
-                FailedTailDisposition::RetryExpectedTail,
-                &host.log_options,
-                &session_host,
-            )
+            .append_event(Event::TaskContractRecorded(Box::new(record)), now, &session_host)
             .await
             .map(|_| ())
             .map_err(|error| error.to_string())

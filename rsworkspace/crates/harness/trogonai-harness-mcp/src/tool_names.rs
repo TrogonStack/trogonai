@@ -57,7 +57,7 @@ impl Registry {
     pub fn server_name(&self, alias: &str) -> Option<String> {
         self.inner
             .lock()
-            .expect("tool name registry mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .aliases
             .get(alias)
             .cloned()
@@ -74,7 +74,7 @@ impl Registry {
     /// distinct tool identity.
     pub fn name(&self, server: &str, tool: &str, reserved: &dyn ReservedToolNames) -> Result<String, ToolNameError> {
         let identity = format!("{}:{server}{tool}", server.len());
-        let mut inner = self.inner.lock().expect("tool name registry mutex poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(existing) = inner.by_identity.get(&identity) {
             return Ok(existing.clone());
         }

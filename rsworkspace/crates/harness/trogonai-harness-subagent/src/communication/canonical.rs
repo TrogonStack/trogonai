@@ -29,9 +29,7 @@ pub(super) const fn base64_text_bytes(len: usize) -> usize {
 
 /// How long one canonical value is once written out.
 fn bytes_of(value: &Value) -> usize {
-    serde_json::to_string(value)
-        .expect("a value built here is always encodable")
-        .len()
+    value.to_string().len()
 }
 
 fn opaque(bytes: &[u8]) -> Value {
@@ -265,6 +263,10 @@ pub(super) fn approval_charge(approval: &Approval) -> usize {
     if let Some(command) = approval.subject.command() {
         bytes += base64_text_bytes(command.as_str().len());
     }
+    if let Some(programs) = approval.subject.repository_git_programs() {
+        bytes += bytes_of(&Value::from("repository_git_programs")) + 2;
+        bytes += base64_text_bytes(programs.as_str().len());
+    }
     for grant in approval.subject.grants() {
         bytes += base64_text_bytes(grant.pattern.as_str().len());
     }
@@ -491,7 +493,7 @@ pub(super) fn parent_part_json(view: &PartView<'_>) -> String {
     );
     object.insert("timestamp_ms".to_owned(), Value::from(view.timestamp_ms.as_millis()));
     object.insert("payload".to_owned(), parent_payload_value(&view.payload, view.id));
-    serde_json::to_string(&Value::Object(object)).expect("a value built here is always encodable")
+    Value::Object(object).to_string()
 }
 
 /// How text a record stores is written into it.
@@ -583,6 +585,7 @@ fn work_notification_value(notification: &WorkNotification) -> Value {
     Value::Object(object)
 }
 
+#[expect(clippy::expect_used, reason = "a unit enum variant always serializes")]
 fn grant_matching_value(object: &mut Map<String, Value>, grant: &SessionGrant) {
     if !grant.target_matching.is_pattern() {
         object.insert(
@@ -644,6 +647,14 @@ fn approval_value(approval: &Approval, form: TextForm) -> Value {
             .command()
             .map_or(Value::Null, |command| text_value(command.as_str(), form)),
     );
+    // Written only when there is one, so a record without it reads the same
+    // to a reader that predates it.
+    if let Some(programs) = approval.subject.repository_git_programs() {
+        object.insert(
+            "repository_git_programs".to_owned(),
+            text_value(programs.as_str(), form),
+        );
+    }
     object.insert(
         "file".to_owned(),
         approval.subject.file().map_or(Value::Null, file_value),
@@ -752,5 +763,5 @@ pub(crate) fn wire_record_json(version: u64, ledger: &Ledger) -> String {
     let mut record = Map::new();
     record.insert("schema_version".to_owned(), Value::from(version));
     record.insert("ledger".to_owned(), Value::Object(wire));
-    serde_json::to_string(&Value::Object(record)).expect("a value built here is always encodable")
+    Value::Object(record).to_string()
 }

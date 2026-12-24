@@ -21,6 +21,7 @@ corpora is linked rather than restated.
 ## Product dossiers
 
 - [LiteLLM Proxy](./products/litellm.md)
+- [llama-swap](./products/llama-swap.md) and its local routing probe
 
 Evidence on the same product held in neighbouring corpora:
 
@@ -63,7 +64,8 @@ Evidence on the same product held in neighbouring corpora:
   and fail-closed behaviours that service owes is undecided.
 - Gateway as route executor. Whether an off-the-shelf gateway can run behind
   [ADR#0032](../../adr/0032-model-route-and-credential-binding.md) with substitution features disabled, and how that configuration
-  would be verified, is open.
+  would be verified, is open. The [llama-swap probe](./products/llama-swap.md)
+  distinguishes worker scheduling from upstream model identity.
 - Caller-supplied attribution. Which request fields, if any, the model access
   path should accept as labelled claims for spend, caching, and tracing is
   open.

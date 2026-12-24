@@ -38,35 +38,14 @@ fn spend(store: &mut Store, event: &ProfileEvent, now_ms: i64) -> AppendOutcome 
     block_on(store.append_event(event, &clock, &timer, &CancelToken::new())).expect("a ledger trogonai can write")
 }
 
-#[allow(dead_code)]
-fn record_index(bytes: &[u8]) -> RecordIndex {
-    load_index_from_bytes(bytes).expect("a valid ledger")
-}
-
 fn index_from_loaded(loaded: &Loaded) -> RecordIndex {
     let mut index = RecordIndex {
         coverage_started_at: loaded.coverage_started_at,
-        facts: Vec::new(),
-        pending: Vec::new(),
-        incidents: loaded.incidents.clone(),
-        fact_indexes: HashMap::new(),
-        pending_indexes: HashMap::new(),
         record_count: loaded.record_count,
-        boundary: 0,
-        tail_sample: [0; TAIL_SAMPLE_BYTES],
-        tail_sample_len: 0,
-        incremental_absorbs: 0,
+        ..RecordIndex::default()
     };
     for fact in &loaded.facts {
         keep_variant(&mut index.facts, &mut index.fact_indexes, fact.id.clone(), fact.clone());
-    }
-    for marker in &loaded.pending {
-        keep_variant(
-            &mut index.pending,
-            &mut index.pending_indexes,
-            marker.id.clone(),
-            marker.clone(),
-        );
     }
     index
 }
@@ -75,10 +54,7 @@ fn index_with_facts(facts: Vec<GenerationRecord>) -> RecordIndex {
     let mut index = RecordIndex {
         coverage_started_at: Some(UnixMillis::new(NOW_MS)),
         facts: Vec::new(),
-        pending: Vec::new(),
-        incidents: Vec::new(),
         fact_indexes: HashMap::new(),
-        pending_indexes: HashMap::new(),
         record_count: facts.len() + 1,
         boundary: 0,
         tail_sample: [0; TAIL_SAMPLE_BYTES],
@@ -165,7 +141,7 @@ fn a_profile_that_is_not_there_reads_as_nothing_spent_and_stays_not_there() {
 }
 
 #[test]
-fn a_record_some_process_died_partway_through_is_replaced_by_an_admission() {
+fn a_record_some_process_died_partway_through_is_dropped() {
     let (dir, store) = home();
     let profile = dir.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR);
     let mut opening = String::new();
@@ -182,14 +158,35 @@ fn a_record_some_process_died_partway_through_is_replaced_by_an_admission() {
 
     let written = written_ledger(&store).expect("a ledger was written");
     let lines: Vec<&str> = written.lines().collect();
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("\"kind\":\"coverage\""));
-    assert!(lines[1].contains("\"kind\":\"incident\""));
-    assert!(lines[2].contains("\"kind\":\"generation\""));
+    assert!(lines[1].contains("\"kind\":\"generation\""));
     assert!(
         !written.contains("\"gener\""),
         "the fragment is gone rather than left in the middle"
     );
+}
+
+#[test]
+fn a_fragment_is_dropped_even_when_the_event_is_already_there() {
+    let (dir, store) = home();
+    let profile = dir.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR);
+    let spent = fact('A', NOW_MS, 0.25);
+    let mut opening = [coverage_line(NOW_MS), generation_line(&spent)].concat();
+    opening.push_str("{\"schema_version\":1,\"kind\":\"gener");
+    profile.put_file(Profile::USAGE_FILE, opening.into_bytes(), Mode::PRIVATE_FILE);
+    let mut ledger_store = block_on(Store::open(&store)).expect("a profile that is there");
+
+    let outcome = spend(&mut ledger_store, &ProfileEvent::Generation(spent.clone()), NOW_MS);
+
+    assert_eq!(outcome, AppendOutcome::Duplicate);
+    assert_eq!(
+        written_ledger(&store).expect("a ledger was written"),
+        [coverage_line(NOW_MS), generation_line(&spent)].concat()
+    );
+    let (clock, timer) = at(NOW_MS);
+    let loaded = block_on(ledger_store.load(&clock, &timer, &CancelToken::new())).expect("a whole ledger");
+    assert_eq!(loaded.facts, vec![spent]);
 }
 
 #[test]
@@ -257,13 +254,6 @@ fn fact(suffix: char, created_at_ms: i64, cost: f64) -> GenerationRecord {
     }
 }
 
-fn marker(suffix: char, observed_at_ms: i64) -> PendingMarker {
-    PendingMarker {
-        id: id(suffix),
-        observed_at: UnixMillis::new(observed_at_ms),
-    }
-}
-
 fn ledger(records: &[String]) -> Vec<u8> {
     records.concat().into_bytes()
 }
@@ -277,18 +267,6 @@ fn coverage_line(started_at_ms: i64) -> String {
 fn generation_line(fact: &GenerationRecord) -> String {
     let mut out = String::new();
     write_generation(&mut out, fact);
-    out
-}
-
-fn pending_line(marker: &PendingMarker) -> String {
-    let mut out = String::new();
-    write_pending(&mut out, marker);
-    out
-}
-
-fn incident_line(incident: Incident) -> String {
-    let mut out = String::new();
-    write_incident(&mut out, incident);
     out
 }
 
@@ -310,54 +288,19 @@ fn what_is_written_is_what_is_read_back() {
         ParsedRecord::Generation(spent.clone())
     );
 
-    let seen = marker('B', NOW_MS);
-    let line = pending_line(&seen);
-    assert!(line.contains("\"id\":\"gen_"), "{line}");
-    assert_eq!(
-        parse_record(line.trim_end().as_bytes()).expect("a pending record"),
-        ParsedRecord::Pending(seen.clone())
-    );
-
-    let broke = Incident {
-        occurred_at: UnixMillis::new(NOW_MS),
-        kind: IncidentKind::Incomplete,
-    };
-    assert_eq!(
-        incident_line(broke),
-        format!(
-            "{{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":{NOW_MS},\"completeness\":\"incomplete\"}}\n"
-        )
-    );
-    assert_eq!(
-        parse_record(incident_line(broke).trim_end().as_bytes()).expect("an incident record"),
-        ParsedRecord::Incident(broke)
-    );
-
     assert_eq!(
         serialize_event(&ProfileEvent::Generation(spent.clone())).expect("a line"),
         generation_line(&spent)
-    );
-    assert_eq!(
-        serialize_event(&ProfileEvent::Pending(seen.clone())).expect("a line"),
-        pending_line(&seen)
-    );
-    assert_eq!(
-        serialize_event(&ProfileEvent::Incident(broke)).expect("a line"),
-        incident_line(broke)
     );
 
     assert_eq!(
         event_timestamp(&ProfileEvent::Generation(spent)),
         UnixMillis::new(NOW_MS)
     );
-    let observed_at = seen.observed_at;
-    assert_eq!(event_timestamp(&ProfileEvent::Pending(seen)), observed_at);
-    assert_eq!(event_timestamp(&ProfileEvent::Incident(broke)), broke.occurred_at);
 }
 
 #[test]
 fn a_line_that_is_not_a_record_is_not_read_as_one() {
-    let good = id('A');
     for line in [
         "",
         "not json",
@@ -372,25 +315,13 @@ fn a_line_that_is_not_a_record_is_not_read_as_one() {
         "{\"schema_version\":1,\"kind\":\"coverage\",\"started_at_ms\":-1}",
         "{\"schema_version\":1,\"kind\":\"coverage\",\"started_at_ms\":1,\"extra\":2}",
         "{\"schema_version\":1,\"kind\":\"coverage\"}",
-        "{\"schema_version\":1,\"kind\":\"pending\",\"id\":\"nope\",\"observed_at_ms\":1}",
-        "{\"schema_version\":1,\"kind\":\"pending\",\"id\":5,\"observed_at_ms\":1}",
-        "{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":1,\"completeness\":\"complete\"}",
-        "{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":1,\"completeness\":7}",
-        "{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":1}",
+        "{\"schema_version\":1,\"kind\":\"pending\",\"id\":\"gen_00000000000000000000000000\",\"observed_at_ms\":1}",
+        "{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":1,\"completeness\":\"incomplete\"}",
         "{\"schema_version\":1,\"kind\":\"generation\",\"fact\":{}}",
         "{\"schema_version\":1,\"kind\":\"generation\"}",
     ] {
         assert_eq!(parse_record(line.as_bytes()), Err(StoreError::Invalid), "{line}");
     }
-
-    let pending_without_a_moment = format!(
-        "{{\"schema_version\":1,\"kind\":\"pending\",\"id\":\"{}\",\"observed_at_ms\":-1}}",
-        good.as_str()
-    );
-    assert_eq!(
-        parse_record(pending_without_a_moment.as_bytes()),
-        Err(StoreError::Invalid)
-    );
 }
 
 #[test]
@@ -400,25 +331,10 @@ fn nothing_is_watched_before_the_ledger_says_it_started_watching() {
         load_from_bytes(&ledger(&[generation_line(&spent)])),
         Err(StoreError::Invalid)
     );
-    assert_eq!(
-        load_from_bytes(&ledger(&[pending_line(&marker('A', NOW_MS))])),
-        Err(StoreError::Invalid)
-    );
 
     let with_coverage = load_from_bytes(&ledger(&[coverage_line(NOW_MS), generation_line(&spent)])).expect("a ledger");
     assert_eq!(with_coverage.facts, vec![spent]);
     assert_eq!(with_coverage.record_count, 2);
-}
-
-#[test]
-fn an_incident_needs_no_coverage_because_it_is_the_absence_of_it() {
-    let broke = Incident {
-        occurred_at: UnixMillis::new(NOW_MS),
-        kind: IncidentKind::Pending,
-    };
-    let loaded = load_from_bytes(&ledger(&[incident_line(broke)])).expect("a ledger");
-    assert_eq!(loaded.incidents, vec![broke]);
-    assert_eq!(loaded.coverage_started_at, None);
 }
 
 #[test]
@@ -441,44 +357,20 @@ fn a_ledger_cut_off_partway_through_a_record_is_not_read() {
 #[test]
 fn a_record_repeated_byte_for_byte_is_one_record() {
     let spent = fact('A', NOW_MS, 0.25);
-    let seen = marker('B', NOW_MS);
-    let broke = Incident {
-        occurred_at: UnixMillis::new(NOW_MS),
-        kind: IncidentKind::Pending,
-    };
     let loaded = load_from_bytes(&ledger(&[
         coverage_line(NOW_MS),
         coverage_line(NOW_MS),
         generation_line(&spent),
         generation_line(&spent),
-        pending_line(&seen),
-        pending_line(&seen),
-        incident_line(broke),
     ]))
     .expect("a ledger");
 
     assert_eq!(loaded.coverage_started_at, Some(UnixMillis::new(NOW_MS)));
     assert_eq!(loaded.facts, vec![spent.clone()]);
-    assert_eq!(loaded.pending, vec![seen.clone()]);
-    assert_eq!(loaded.incidents, vec![broke]);
-    assert_eq!(loaded.record_count, 7);
+    assert_eq!(loaded.record_count, 4);
 
     assert_eq!(
         classify_event(&index_from_loaded(&loaded), &ProfileEvent::Generation(spent)),
-        AppendDecision {
-            outcome: AppendOutcome::Duplicate,
-            write: false,
-        }
-    );
-    assert_eq!(
-        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Pending(seen)),
-        AppendDecision {
-            outcome: AppendOutcome::Duplicate,
-            write: false,
-        }
-    );
-    assert_eq!(
-        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Incident(broke)),
         AppendDecision {
             outcome: AppendOutcome::Duplicate,
             write: false,
@@ -509,64 +401,39 @@ fn two_accounts_of_one_generation_are_both_kept_and_a_third_is_not() {
     .expect("a ledger");
 
     assert_eq!(loaded.facts, vec![first.clone(), second.clone()]);
-    assert!(loaded.incidents.is_empty());
 
     assert_eq!(
-        classify_generation(&index_from_loaded(&loaded), &first),
+        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Generation(first.clone())),
         AppendDecision {
             outcome: AppendOutcome::Duplicate,
             write: false,
         }
     );
     assert_eq!(
-        classify_generation(&index_from_loaded(&loaded), &third),
+        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Generation(third.clone())),
         AppendDecision {
             outcome: AppendOutcome::Conflict,
             write: false,
         }
     );
     assert_eq!(
-        classify_generation(&index_with_facts(vec![first.clone()]), &second),
+        classify_event(
+            &index_with_facts(vec![first.clone()]),
+            &ProfileEvent::Generation(second.clone())
+        ),
         AppendDecision {
             outcome: AppendOutcome::Conflict,
             write: true,
         }
     );
     assert_eq!(
-        classify_generation(&index_with_facts(Vec::new()), &fact('C', NOW_MS, 0.0),),
+        classify_event(
+            &index_with_facts(Vec::new()),
+            &ProfileEvent::Generation(fact('C', NOW_MS, 0.0))
+        ),
         AppendDecision {
             outcome: AppendOutcome::Appended,
             write: true,
-        }
-    );
-}
-
-#[test]
-fn two_accounts_of_one_marker_are_an_incident_in_themselves() {
-    let first = marker('A', NOW_MS);
-    let second = marker('A', NOW_MS + 5);
-    let third = marker('A', NOW_MS + 9);
-    let loaded = load_from_bytes(&ledger(&[
-        coverage_line(NOW_MS),
-        pending_line(&first),
-        pending_line(&second),
-        pending_line(&third),
-    ]))
-    .expect("a ledger");
-
-    assert_eq!(loaded.pending, vec![first, second.clone()]);
-    assert_eq!(
-        loaded.incidents,
-        vec![Incident {
-            occurred_at: second.observed_at,
-            kind: IncidentKind::Incomplete,
-        }]
-    );
-    assert_eq!(
-        classify_pending(&index_from_loaded(&loaded), &third),
-        AppendDecision {
-            outcome: AppendOutcome::Conflict,
-            write: false,
         }
     );
 }
@@ -581,14 +448,6 @@ fn an_event_a_report_could_not_account_for_is_refused() {
         validate_event(&ProfileEvent::Generation(fact('A', -1, 0.25))),
         Err(StoreError::Invalid)
     );
-    assert_eq!(validate_event(&ProfileEvent::Pending(marker('A', NOW_MS))), Ok(()));
-    assert_eq!(
-        validate_event(&ProfileEvent::Incident(Incident {
-            occurred_at: UnixMillis::new(NOW_MS),
-            kind: IncidentKind::Pending,
-        })),
-        Ok(())
-    );
 }
 
 #[test]
@@ -596,69 +455,25 @@ fn what_has_expired_is_what_a_compaction_drops() {
     let old = NOW_MS - RETENTION_MS - 1;
     let kept_fact = fact('A', NOW_MS, 0.25);
     let expired_fact = fact('B', old, 0.25);
-    let kept_marker = marker('C', NOW_MS);
-    let expired_marker = marker('D', old);
-    let kept_incident = Incident {
-        occurred_at: UnixMillis::new(NOW_MS),
-        kind: IncidentKind::Pending,
-    };
-    let expired_incident = Incident {
-        occurred_at: UnixMillis::new(old),
-        kind: IncidentKind::Incomplete,
-    };
 
     let loaded = load_from_bytes(&ledger(&[
         coverage_line(1),
         generation_line(&kept_fact),
         generation_line(&expired_fact),
-        pending_line(&kept_marker),
-        pending_line(&expired_marker),
-        incident_line(kept_incident),
-        incident_line(expired_incident),
     ]))
     .expect("a ledger");
 
     let index = index_from_loaded(&loaded);
-    assert!(has_expired_records(&index, NOW_MS));
-    assert_eq!(retained_record_count(&index, NOW_MS), 4);
-
-    let mut retained = String::new();
-    write_retained_records(&mut retained, &index, NOW_MS);
-    assert_eq!(
-        retained,
-        [
-            coverage_line(1),
-            generation_line(&kept_fact),
-            pending_line(&kept_marker),
-            incident_line(kept_incident),
-        ]
-        .concat()
-    );
-
-    let compacted = load_from_bytes(retained.as_bytes()).expect("a ledger");
-    assert_eq!(compacted.record_count, 4);
-    assert!(!has_expired_records(&index_from_loaded(&compacted), NOW_MS));
-}
-
-#[test]
-fn a_marker_since_settled_is_dropped_however_recent_it_is() {
-    let settled = marker('A', NOW_MS);
-    let account = fact('A', NOW_MS, 0.25);
-    let loaded = load_from_bytes(&ledger(&[
-        coverage_line(1),
-        pending_line(&settled),
-        generation_line(&account),
-    ]))
-    .expect("a ledger");
-
-    let index = index_from_loaded(&loaded);
-    assert!(pending_resolved(&index, &settled.id));
     assert!(has_expired_records(&index, NOW_MS));
     assert_eq!(retained_record_count(&index, NOW_MS), 2);
 
     let mut retained = String::new();
     write_retained_records(&mut retained, &index, NOW_MS);
-    assert_eq!(retained, [coverage_line(1), generation_line(&account)].concat());
+    assert_eq!(retained, [coverage_line(1), generation_line(&kept_fact)].concat());
+
+    let compacted = load_from_bytes(retained.as_bytes()).expect("a ledger");
+    assert_eq!(compacted.record_count, 2);
+    assert!(!has_expired_records(&index_from_loaded(&compacted), NOW_MS));
 }
 
 #[test]
@@ -735,6 +550,11 @@ fn a_ledger_holds_only_so_many_records() {
     assert_eq!(checked_record_count(MAX_RECORDS, 0), Ok(MAX_RECORDS));
     assert_eq!(checked_record_count(MAX_RECORDS, 1), Err(StoreError::CapacityExceeded));
     assert_eq!(checked_record_count(usize::MAX, 1), Err(StoreError::CapacityExceeded));
-    assert!(!exceeds_record_capacity(MAX_RECORDS, 0));
-    assert!(exceeds_record_capacity(MAX_RECORDS, 1));
+    assert!(checked_record_count(MAX_RECORDS, 0).is_ok());
+    assert!(checked_record_count(MAX_RECORDS, 1).is_err());
+}
+
+/// The profile directory's name, which the runtime chose, and which is therefore a name.
+fn profile_name() -> LeafName {
+    LeafName::new(Profile::DIR_NAME).expect("a name trogonai chose itself is a leaf name")
 }

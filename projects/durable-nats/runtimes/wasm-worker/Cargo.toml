@@ -1,0 +1,38 @@
+[package]
+name = "durable-nats-wasm-worker"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Prototype Wasm worker kind for durable-nats: guest host calls are journaled through the SDK context."
+
+[dependencies]
+wat = "1"
+wasmparser = { version = "0.252", default-features = false, features = ["component-model"] }
+futures = "0.3"
+async-trait = "0.1"
+base64 = "0.22"
+reqwest = "0.12"
+serde = { version = "1", features = ["derive"] }
+durable-nats-sdk = { path = "../../sdks/rust/durable-nats-sdk", features = ["payload-protection"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+thiserror = "1"
+tokio = { version = "1", features = ["net", "rt", "macros"] }
+wasmtime-environ = { version = "47.0.3", default-features = false }
+wasmtime = { version = "47.0.3", default-features = false, features = ["runtime", "cranelift", "wat", "async", "component-model"] }
+
+[dev-dependencies]
+durable-nats-tracing = { path = "../../telemetry", features = ["otlp"] }
+async-nats = "0.42"
+tempfile = "3"
+testcontainers = "0.27"
+tokio = { version = "1", features = ["full"] }
+# Ties every test container to the test process, so it goes however the process ends (abort, SIGKILL).
+trogon-nats = { path = "../../../../rsworkspace/crates/platform/trogon-nats", features = ["test-support"] }
+
+# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
+testcontainers = { version = "0.27", features = ["watchdog"] }
+
+[workspace]

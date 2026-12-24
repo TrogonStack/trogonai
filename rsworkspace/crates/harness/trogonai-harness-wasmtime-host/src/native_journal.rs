@@ -174,6 +174,10 @@ impl NativeJournalStore {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a hex digest and a fixed suffix always name one directory entry"
+)]
 fn leaf(id: &JournalId, suffix: &str) -> LeafName {
     LeafName::new(format!("{}.{}", ContentHash::of(id.as_str().as_bytes()), suffix))
         .expect("hash and fixed suffix are a private leaf")

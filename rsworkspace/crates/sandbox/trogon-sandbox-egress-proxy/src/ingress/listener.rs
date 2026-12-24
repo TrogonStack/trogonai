@@ -107,6 +107,8 @@ impl Listener {
         match self {
             Self::Tcp(listener) => {
                 let (stream, peer) = listener.accept().await?;
+                // No Nagle delay on the client leg either; see `dial::marked_socket`.
+                let _ = stream.set_nodelay(true);
                 Ok((AcceptedStream::Tcp(stream), PeerAddr::Tcp(peer)))
             }
             #[cfg(unix)]

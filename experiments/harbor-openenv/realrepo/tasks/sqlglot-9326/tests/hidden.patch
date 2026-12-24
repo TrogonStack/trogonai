@@ -1,0 +1,12 @@
+diff --git a/tests/dialects/test_snowflake.py b/tests/dialects/test_snowflake.py
+index 132d00e6b2489f74658545dd58a5d9800d897d2a..7d24c37c2bd71307ccdeb1efd22c78e8fbbd328b 100644
+--- a/tests/dialects/test_snowflake.py
++++ b/tests/dialects/test_snowflake.py
+@@ -6748,6 +6748,7 @@ SINGLE = TRUE""",
+         self.assertEqual(expr.find(exp.Placeholder), exp.Placeholder(this="1"))
+         self.validate_identity("SELECT :1, :2")
+         self.validate_identity("SELECT :1 + :2")
++        self.validate_identity("SELECT ?::NUMBER(10,2)", "SELECT CAST(? AS DECIMAL(10, 2))")
+ 
+     def test_max_by_min_by(self):
+         max_by = self.validate_identity("MAX_BY(DISTINCT selected_col, filtered_col)")

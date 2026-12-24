@@ -40,6 +40,7 @@ fn created(id: &str, status: ScheduleEventStatus, schedule: Schedule) -> Schedul
 
 fn occurrence_recorded(id: &str, occurrence_sequence: u64, occurrence_at: &str) -> ScheduleChange {
     ScheduleChange::OccurrenceRecorded {
+        expired: false,
         schedule_id: schedule_id(id),
         occurrence_sequence: ScheduleOccurrenceSequence::try_new(occurrence_sequence).unwrap(),
         occurrence_at: instant(occurrence_at),
@@ -73,96 +74,71 @@ fn scheduled_record(id: &str, schedule: Schedule) -> ScheduleCheckpointRecord {
 }
 
 #[test]
-fn enabled_creation_with_future_at_publishes_schedule() {
-    let reconciliation = reconcile(
-        None,
-        &created(
-            "0198fa2f6d0a7b1a8cf9f762e73a1c05",
-            ScheduleEventStatus::Scheduled,
-            Schedule::At {
-                at: instant("2999-01-01T00:00:00Z"),
-            },
-        ),
-        position(1),
-        Some("event-1"),
-        now(),
-    )
-    .unwrap();
+fn enabled_creation_arms_the_next_occurrence_for_every_kind() {
+    for schedule in [
+        Schedule::At {
+            at: instant("2999-01-01T00:00:00Z"),
+        },
+        Schedule::At {
+            at: instant("2000-01-01T00:00:00Z"),
+        },
+        Schedule::every(Duration::from_secs(30)).unwrap(),
+        Schedule::cron("0 0 * * * *", Some("America/New_York".to_string())).unwrap(),
+    ] {
+        let reconciliation = reconcile(
+            None,
+            &created(
+                "0198fa2f6d0a7b1a8cf9f762e73a1c05",
+                ScheduleEventStatus::Scheduled,
+                schedule.clone(),
+            ),
+            position(1),
+            Some("event-1"),
+            now(),
+        )
+        .unwrap();
 
-    assert!(matches!(reconciliation.action, ReconcileAction::Publish(_)));
-    assert_eq!(reconciliation.next_checkpoint.status, ScheduleStatus::Scheduled);
-    assert_eq!(reconciliation.next_checkpoint.last_outcome, ReconcileOutcome::Published);
-    assert_eq!(reconciliation.next_checkpoint.last_applied_stream_position, position(1));
-    assert_eq!(
-        reconciliation.next_checkpoint.last_applied_event_id.as_deref(),
-        Some("event-1")
-    );
+        // Whether a past `at` still fires is the aggregate's decision, so even
+        // an overdue one-shot hands off to the arm command.
+        assert_eq!(
+            reconciliation.action,
+            ReconcileAction::ArmNext {
+                schedule_id: schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05"),
+                now: now(),
+            },
+            "{schedule:?}"
+        );
+        assert_eq!(reconciliation.next_checkpoint.status, ScheduleStatus::Scheduled);
+        assert_eq!(reconciliation.next_checkpoint.last_outcome, ReconcileOutcome::Published);
+        assert_eq!(reconciliation.next_checkpoint.last_applied_stream_position, position(1));
+        assert_eq!(
+            reconciliation.next_checkpoint.last_applied_event_id.as_deref(),
+            Some("event-1")
+        );
+    }
 }
 
 #[test]
-fn enabled_creation_with_at_within_the_grace_window_still_publishes() {
-    let reconciliation = reconcile(
-        None,
-        &created(
-            "0198fa2f6d0a7b1a8cf9f762e73a1c05",
-            ScheduleEventStatus::Scheduled,
-            Schedule::At {
-                at: now() - PAST_AT_GRACE + chrono::Duration::seconds(1),
-            },
-        ),
-        position(1),
-        Some("event-1"),
-        now(),
-    )
-    .unwrap();
+fn enabled_creation_with_scheduler_internal_target_fails_before_arming() {
+    let id = schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05");
+    let event = ScheduleChange::Created {
+        schedule_id: id.clone(),
+        definition: Box::new(ScheduleDefinition {
+            status: ScheduleEventStatus::Scheduled,
+            schedule: Schedule::every(Duration::from_secs(30)).unwrap(),
+            delivery: Delivery::nats_event(ScheduleSubject::execution(&id).as_str()).unwrap(),
+            message: message(),
+        }),
+    };
 
-    assert!(matches!(reconciliation.action, ReconcileAction::Publish(_)));
-    assert_eq!(reconciliation.next_checkpoint.status, ScheduleStatus::Scheduled);
-    assert_eq!(reconciliation.next_checkpoint.last_outcome, ReconcileOutcome::Published);
-}
+    let error = reconcile(None, &event, position(1), None, now()).unwrap_err();
 
-#[test]
-fn enabled_creation_with_at_at_the_grace_boundary_expires() {
-    let reconciliation = reconcile(
-        None,
-        &created(
-            "0198fa2f6d0a7b1a8cf9f762e73a1c05",
-            ScheduleEventStatus::Scheduled,
-            Schedule::At {
-                at: now() - PAST_AT_GRACE,
-            },
-        ),
-        position(1),
-        None,
-        now(),
-    )
-    .unwrap();
-
-    assert_eq!(reconciliation.action, ReconcileAction::CheckpointOnly);
-    assert_eq!(reconciliation.next_checkpoint.status, ScheduleStatus::Expired);
-    assert_eq!(reconciliation.next_checkpoint.last_outcome, ReconcileOutcome::Expired);
-}
-
-#[test]
-fn enabled_creation_with_past_at_expires_without_publishing() {
-    let reconciliation = reconcile(
-        None,
-        &created(
-            "0198fa2f6d0a7b1a8cf9f762e73a1c05",
-            ScheduleEventStatus::Scheduled,
-            Schedule::At {
-                at: instant("2000-01-01T00:00:00Z"),
-            },
-        ),
-        position(1),
-        None,
-        now(),
-    )
-    .unwrap();
-
-    assert_eq!(reconciliation.action, ReconcileAction::CheckpointOnly);
-    assert_eq!(reconciliation.next_checkpoint.status, ScheduleStatus::Expired);
-    assert_eq!(reconciliation.next_checkpoint.last_outcome, ReconcileOutcome::Expired);
+    assert!(matches!(
+        error,
+        ReconcileError::ScheduleRequest {
+            source: ScheduleRequestError::TargetIsSchedulerInternal { .. }
+        }
+    ));
 }
 
 #[test]
@@ -274,7 +250,6 @@ fn scheduled_occurrence_publishes_the_planned_wakeup() {
     let expected = ScheduleRequest::build_rrule_wakeup(
         &schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c15"),
         instant("2026-06-04T00:00:00Z"),
-        &Delivery::nats_event("agent.run").unwrap(),
     )
     .unwrap();
     assert_eq!(continuation.action, ReconcileAction::Publish(expected));
@@ -304,27 +279,29 @@ fn completed_event_purges_and_expires() {
 }
 
 #[test]
-fn completed_event_noops_for_non_rrule_checkpoints() {
-    let current = scheduled_record(
-        "0198fa2f6d0a7b1a8cf9f762e73a1c15",
+fn completed_event_purges_and_expires_every_kind() {
+    for schedule in [
+        Schedule::At {
+            at: instant("2026-06-03T00:00:00Z"),
+        },
         Schedule::every(Duration::from_secs(30)).unwrap(),
-    );
+        Schedule::cron("0 0 * * * *", None).unwrap(),
+    ] {
+        let current = scheduled_record("0198fa2f6d0a7b1a8cf9f762e73a1c15", schedule);
 
-    let completion = reconcile(
-        Some(&current),
-        &completed("0198fa2f6d0a7b1a8cf9f762e73a1c15"),
-        position(3),
-        Some("event-3"),
-        now(),
-    )
-    .unwrap();
+        let completion = reconcile(
+            Some(&current),
+            &completed("0198fa2f6d0a7b1a8cf9f762e73a1c15"),
+            position(3),
+            Some("event-3"),
+            now(),
+        )
+        .unwrap();
 
-    assert_eq!(completion.action, ReconcileAction::CheckpointOnly);
-    assert_eq!(completion.next_checkpoint.status, ScheduleStatus::Scheduled);
-    assert_eq!(
-        completion.next_checkpoint.last_outcome,
-        ReconcileOutcome::DuplicateStale
-    );
+        assert_eq!(completion.action, ReconcileAction::Purge(current.subject()));
+        assert_eq!(completion.next_checkpoint.status, ScheduleStatus::Expired);
+        assert_eq!(completion.next_checkpoint.last_outcome, ReconcileOutcome::Expired);
+    }
 }
 
 #[test]
@@ -350,26 +327,43 @@ fn completed_event_expires_paused_rrule_checkpoints() {
 }
 
 #[test]
-fn recorded_occurrence_noops_for_non_rrule_checkpoints() {
-    let current = scheduled_record(
-        "0198fa2f6d0a7b1a8cf9f762e73a1c15",
+fn recorded_occurrence_dispatches_identity_headers_for_every_kind() {
+    for schedule in [
+        Schedule::At {
+            at: instant("2026-06-03T00:00:00Z"),
+        },
         Schedule::every(Duration::from_secs(30)).unwrap(),
-    );
+        Schedule::cron("0 0 * * * *", Some("America/New_York".to_string())).unwrap(),
+    ] {
+        let current = scheduled_record("0198fa2f6d0a7b1a8cf9f762e73a1c15", schedule.clone());
 
-    let continuation = reconcile(
-        Some(&current),
-        &occurrence_recorded("0198fa2f6d0a7b1a8cf9f762e73a1c15", 1, "2026-06-03T00:00:00Z"),
-        position(2),
-        Some("event-2"),
-        now(),
-    )
-    .unwrap();
+        let continuation = reconcile(
+            Some(&current),
+            &occurrence_recorded("0198fa2f6d0a7b1a8cf9f762e73a1c15", 4, "2026-06-03T04:00:00Z"),
+            position(2),
+            Some("event-2"),
+            now(),
+        )
+        .unwrap();
 
-    assert_eq!(continuation.action, ReconcileAction::CheckpointOnly);
-    assert_eq!(
-        continuation.next_checkpoint.last_outcome,
-        ReconcileOutcome::DuplicateStale
-    );
+        let ReconcileAction::Dispatch(dispatch) = continuation.action else {
+            panic!("expected a dispatch for {schedule:?}");
+        };
+        let header = |name: &str| {
+            dispatch
+                .headers()
+                .iter()
+                .find(|header| header.name().as_str() == name)
+                .map(|header| header.value().as_str().to_string())
+        };
+        assert_eq!(dispatch.subject().as_str(), "agent.run");
+        assert_eq!(header("Trogon-Schedule-Occurrence-Sequence").as_deref(), Some("4"));
+        assert_eq!(
+            header("Trogon-Schedule-Occurrence-At").as_deref(),
+            Some("2026-06-03T04:00:00Z")
+        );
+        assert_eq!(continuation.next_checkpoint.last_outcome, ReconcileOutcome::Published);
+    }
 }
 
 #[test]
@@ -446,7 +440,7 @@ fn pause_purges_the_subject() {
 }
 
 #[test]
-fn resume_republishes_from_the_stored_definition() {
+fn resume_rearms_from_the_stored_definition() {
     let paused = reconcile(
         None,
         &created(
@@ -472,7 +466,13 @@ fn resume_republishes_from_the_stored_definition() {
     )
     .unwrap();
 
-    assert!(matches!(reconciliation.action, ReconcileAction::Publish(_)));
+    assert_eq!(
+        reconciliation.action,
+        ReconcileAction::ArmNext {
+            schedule_id: schedule_id("0198fa2f6d0a7b1a8cf9f762e73a1c05"),
+            now: now(),
+        }
+    );
     assert_eq!(reconciliation.next_checkpoint.status, ScheduleStatus::Scheduled);
 }
 
@@ -645,11 +645,13 @@ fn reconcile_errors_display_and_expose_sources() {
     assert!(std::error::Error::source(&unrecoverable).is_none());
 
     let request = ReconcileError::ScheduleRequest {
-        source: ScheduleRequestError::UnsupportedSchedule,
+        source: ScheduleRequestError::SourceIsSchedulerInternal {
+            subject: "trogon.scheduler.cache".into(),
+        },
     };
     assert_eq!(
         request.to_string(),
-        "schedule request failed: schedule kind is not supported by NATS message scheduling"
+        "schedule request failed: sampling source 'trogon.scheduler.cache' is inside a scheduler-owned namespace"
     );
     assert!(std::error::Error::source(&request).is_some());
 }

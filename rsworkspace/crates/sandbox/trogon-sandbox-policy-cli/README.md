@@ -38,10 +38,13 @@ about while it runs, so it shows up nowhere else:
 - protections that are weaker than the default, such as every Unix socket or
   local port binding.
 
+The broker logs the same kind of list for each lease it creates; see the
+broker's README.
+
 ```
 [SandboxDebug] Grant: write: /work except /work/.git
 [SandboxDebug] Grant: read: every path except /Users/me/.ssh
-[SandboxDebug] Grant: network: api.example.com, not inspected
+[SandboxDebug] Grant: network: api.example.com passes through uninspected
 ```
 
 ## Unknown settings keys
@@ -80,6 +83,10 @@ anything else, so the broker also refuses an `allow_ranges` entry that lies
 inside a `deny_ranges` entry, and a rule for a single address one holds.
 An IPv4-mapped range such as `::ffff:10.0.0.0/104` counts as the IPv4 range it
 spells; other ranges are compared within their own address family.
+Request rules are tried in order too, so the broker refuses a request rule an
+earlier one matches every request of: the earlier rule names every domain and
+method the later one does, its path prefix is the later one's or lies above it
+on a segment boundary, and each header it asks for the later one asks for too.
 
 ## Settings updates on a control descriptor
 

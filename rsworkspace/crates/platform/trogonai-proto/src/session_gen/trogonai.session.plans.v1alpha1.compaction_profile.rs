@@ -268,8 +268,6 @@ pub mod compaction_profile {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::compaction_profile::Profile;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::compaction_profile::Profile as ProfileView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -1095,8 +1093,6 @@ pub mod compaction_trigger_policy {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::compaction_trigger_policy::Trigger;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::compaction_trigger_policy::Trigger as TriggerView;
 }
 /// Limits are checked with the exact registered encoder before admission;
 /// token budgets alone cannot bound the stored summary, envelope or headers.

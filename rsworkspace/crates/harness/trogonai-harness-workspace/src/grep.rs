@@ -8,6 +8,10 @@
 //! Only regular files are read. A pipe or a device found by a walk is skipped,
 //! because reading one waits for a writer that may never come.
 //!
+//! Running out of open files is not an unreadable file: the files after it
+//! were never tried, so a search that meets it fails with
+//! [`FsError::OutOfDescriptors`] instead of answering from what it had read.
+//!
 //! Nothing that is not text reaches a match. A file whose bytes are not
 //! model-safe is skipped whole, even when the matching line itself reads
 //! cleanly, because the bytes around it are what would arrive in the reply.
@@ -82,7 +86,8 @@ pub struct Match {
 }
 
 impl Match {
-    /// The authorized scan resource, retained for bounded context rereads.
+    /// The authorized scan resource, retained for bounded context rereads
+    /// when the query asked for it with [`GrepQuery::keeping_sources`].
     pub fn source(&self) -> Option<&dyn trogonai_harness_host::OpenedRegularFile> {
         self.source.as_deref()
     }
@@ -226,6 +231,8 @@ pub struct GrepQuery {
     case_insensitive: bool,
     regex: Option<LineRegex>,
     include: Option<PathGlob>,
+    /// Whether each match keeps its file open for a context reread.
+    keep_sources: bool,
 }
 
 /// A compiled regular expression matched against one line at a time.
@@ -250,6 +257,7 @@ impl GrepQuery {
             case_insensitive: false,
             regex: None,
             include: None,
+            keep_sources: false,
         }
     }
 
@@ -272,6 +280,7 @@ impl GrepQuery {
             case_insensitive,
             regex: Some(LineRegex { compiled }),
             include: None,
+            keep_sources: false,
         })
     }
 
@@ -280,6 +289,25 @@ impl GrepQuery {
     pub fn ignoring_case(mut self) -> Self {
         self.case_insensitive = true;
         self
+    }
+
+    /// Keeps each matched file open on its matches, so context around them
+    /// can be reread from the same authorized file.
+    ///
+    /// Off by default: a kept file is an open descriptor per matching file for
+    /// as long as the matches live, and a search over a large tree would hold
+    /// hundreds of them for nothing when no context is wanted (#2561).
+    #[must_use]
+    pub fn keeping_sources(mut self) -> Self {
+        self.keep_sources = true;
+        self
+    }
+
+    /// Whether matched files stay open on their matches
+    /// ([`Self::keeping_sources`]).
+    #[must_use]
+    pub fn keeps_sources(&self) -> bool {
+        self.keep_sources
     }
 
     /// Searches only the files whose path the pattern matches.
@@ -650,6 +678,7 @@ impl<'read> GrepSearch<'read> {
             let candidate = match self.candidate_file(workspace, &absolute).await {
                 Ok(Some(candidate)) => candidate,
                 Ok(None) => continue,
+                Err(error @ FsError::OutOfDescriptors(_)) => return Err(GrepError::Fs(error)),
                 Err(_) => {
                     found.read_coverage.record_unreadable();
                     continue;
@@ -669,6 +698,7 @@ impl<'read> GrepSearch<'read> {
                 Ok(None) => {}
                 Err(GrepError::Cancelled) => return Err(GrepError::Cancelled),
                 Err(GrepError::ReadPolicy) => return Err(GrepError::ReadPolicy),
+                Err(error @ GrepError::Fs(FsError::OutOfDescriptors(_))) => return Err(error),
                 Err(GrepError::ReadDenied) => found.content_coverage.record(SearchContentGap::Unauthorized),
                 Err(_) => found.read_coverage.record_unreadable(),
             }
@@ -694,6 +724,7 @@ impl<'read> GrepSearch<'read> {
             let candidate = match self.candidate_file(workspace, &absolute).await {
                 Ok(Some(candidate)) => candidate,
                 Ok(None) => continue,
+                Err(error @ FsError::OutOfDescriptors(_)) => return Err(GrepError::Fs(error)),
                 Err(_) => {
                     counts.read_coverage.record_unreadable();
                     continue;
@@ -707,6 +738,7 @@ impl<'read> GrepSearch<'read> {
                 Ok(None) => continue,
                 Err(GrepError::Cancelled) => return Err(GrepError::Cancelled),
                 Err(GrepError::ReadPolicy) => return Err(GrepError::ReadPolicy),
+                Err(error @ GrepError::Fs(FsError::OutOfDescriptors(_))) => return Err(error),
                 Err(GrepError::ReadDenied) => {
                     counts.content_coverage.record(SearchContentGap::Unauthorized);
                     continue;
@@ -786,6 +818,7 @@ impl<'read> GrepSearch<'read> {
         };
         let first = collected.len();
         let mut capped = false;
+        let kept = if scan.query.keep_sources { source.clone() } else { None };
         let result = self
             .scan_file(read, source.as_deref(), scan, |line, text| {
                 if collected.len() < COLLECTION_CAP {
@@ -793,7 +826,7 @@ impl<'read> GrepSearch<'read> {
                         path: Arc::clone(display),
                         line,
                         text: text.to_owned(),
-                        source: source.clone(),
+                        source: kept.clone(),
                     });
                 }
                 capped |= collected.len() >= COLLECTION_CAP;

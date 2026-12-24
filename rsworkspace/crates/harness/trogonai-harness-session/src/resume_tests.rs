@@ -15,6 +15,7 @@ use trogonai_harness_types::config::ReasoningEffort;
 use trogonai_harness_types::{ModelId, Profile, UnixMillis};
 
 use crate::event_log::EventIdentifier;
+use crate::event_log_session::write_event_log_session;
 use crate::log::{Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::{AUTHORITY_INTENT_FILE, AuthorityIntent, AuthorityKind, MANIFEST_FILE, OpenMode};
 use crate::replay::CommitPosition;
@@ -192,6 +193,28 @@ fn started(store: &SessionStore, harness: &Harness, id: &str) {
     ))
     .expect("a fresh session");
     drop(session);
+}
+
+/// An event-log session, which only sessions an older runtime wrote still use.
+///
+/// That runtime also named it as its project's latest, so the fixture does too.
+fn started_event_log(store: &SessionStore, harness: &Harness, state: &DurableSessionState) {
+    let directory = block_on(
+        store
+            .root()
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::new(state.id.as_str()).expect("a directory name")),
+    )
+    .expect("a session directory");
+    block_on(write_event_log_session(&directory, state, harness.host().entropy));
+    block_on(crate::latest_publish::publish_latest_pointer(
+        store,
+        state,
+        crate::summary_scan::initial_index_effect(state),
+        &harness.wait(),
+    ))
+    .expect("the pointer the older runtime left");
 }
 
 #[test]
@@ -373,7 +396,7 @@ fn a_session_create_fence_an_older_trogonai_left_standing_is_recognized_and_refu
     let (home, sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started(&store, &harness, "s1");
+    started_event_log(&store, &harness, &state("s1"));
 
     // An older runtime fenced native creation the same way it fenced a
     // migration: this intent, seen once before with a legacy prior, is
@@ -467,39 +490,6 @@ fn a_session_copied_back_into_place_is_still_the_one_a_latest_resume_opens() {
 }
 
 #[test]
-fn a_run_killed_after_a_bookkeeping_commit_is_still_the_one_a_latest_resume_opens() {
-    let (home, _sessions) = home();
-    let store = store_in(&home, "/projects/trogonai");
-    let harness = Harness::new();
-    started(&store, &harness, "s1");
-    harness.advance(Duration::from_millis(50));
-    let mut session = block_on(start_writable_session(
-        &store,
-        state("s2"),
-        &Options::default(),
-        harness.wait(),
-        &harness.host(),
-    ))
-    .expect("a fresh session");
-    block_on(session.append_event(
-        crate::event_log::Event::RecoveryCheckpointCleared,
-        UnixMillis::new(900),
-        crate::log::FailedTailDisposition::RetryExpectedTail,
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a bookkeeping commit that lands");
-    // The run is killed here: nothing settles, so the pointer still carries the
-    // time of the last listing commit while the log has moved past it.
-    drop(session);
-
-    let resumed = latest(&store, &harness).expect("the session this project was last in");
-
-    assert_eq!(resumed.state().id.as_str(), "s2");
-    assert_eq!(resumed.state().updated_at, UnixMillis::new(900));
-}
-
-#[test]
 fn a_project_that_has_never_had_a_session_has_none_to_go_back_to() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
@@ -585,7 +575,7 @@ fn an_admission_for_another_session_is_not_taken_up_as_the_one_asked_for() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started(&store, &harness, "s1");
+    started_event_log(&store, &harness, &state("s1"));
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
         .expect("the session this project was last in")
@@ -622,7 +612,7 @@ fn an_admitted_session_is_taken_up_where_it_was_left() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started(&store, &harness, "s1");
+    started_event_log(&store, &harness, &state("s1"));
     let id = SessionId::new("s1").expect("a session id");
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Id(id.clone()), &harness.host()))
@@ -640,6 +630,124 @@ fn an_admitted_session_is_taken_up_where_it_was_left() {
     .expect("the session that was admitted");
 
     assert_eq!(session.state().id, id);
+}
+
+#[test]
+fn an_event_log_session_an_older_runtime_left_is_resumed_with_its_history() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    let mut written = state("s1");
+    written.updated_at = UnixMillis::new(200);
+    written.total_input_tokens = 2;
+    written.total_output_tokens = 3;
+    written
+        .history
+        .push(trogonai_harness_types::HistoryTurn::Assistant(Box::new(
+            trogonai_harness_types::history::AssistantHistoryTurn::new(
+                trogonai_harness_types::execution::UserTurn::new("what was said"),
+                "what came back",
+            ),
+        )));
+    started_event_log(&store, &harness, &written);
+
+    let resumed = latest(&store, &harness).expect("the session this project was last in");
+
+    assert_eq!(resumed.state().id.as_str(), "s1");
+    assert_eq!(resumed.state().history.len(), 1);
+    assert_eq!(resumed.state().total_input_tokens, 2);
+    assert_eq!(resumed.state().total_output_tokens, 3);
+    drop(resumed);
+    let again = latest(&store, &harness).expect("the session, now in the conversation format");
+    assert_eq!(again.state().history.len(), 1);
+}
+
+#[test]
+fn a_session_in_the_conversation_format_is_admitted_with_no_screen_and_taken_up() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    let id = SessionId::new("s1").expect("a session id");
+
+    let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
+        .expect("the session this project was last in")
+        .expect("there is a session to admit");
+    assert_eq!(admission.session_id(), &id);
+    assert!(matches!(admission.view(), crate::resume_view::LoadOutcome::Missing));
+
+    let session = block_on(store.resume_admitted_for_write(
+        admission,
+        &id,
+        &ResumeOptions::default(),
+        &Recorder::default(),
+        &harness.wait(),
+        &harness.host(),
+    ))
+    .expect("the session that was admitted");
+
+    assert_eq!(session.state().id, id);
+}
+
+fn painted() -> crate::resume_view::Capture {
+    crate::resume_view::Capture {
+        terminal_rows: std::num::NonZeroU16::new(24).expect("a terminal has rows"),
+        terminal_cols: std::num::NonZeroU16::new(80).expect("a terminal has columns"),
+        complete: true,
+    }
+}
+
+#[test]
+fn a_conversation_session_is_admitted_with_the_screen_it_cached() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    let session = block_on(start_writable_session(
+        &store,
+        state("s1"),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    let native = crate::NativeWritableSession::from_conversation(session);
+    block_on(native.write_resume_view(painted(), "hello".to_owned())).expect("the screen is cached");
+    drop(native);
+
+    let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
+        .expect("the session this project was last in")
+        .expect("there is a session to admit");
+
+    assert!(matches!(
+        admission.view(),
+        crate::resume_view::LoadOutcome::Exact(view) if view.text == "hello" && view.capture == painted()
+    ));
+}
+
+#[test]
+fn a_conversation_log_written_again_refuses_the_screen_cached_before() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    let mut session = block_on(start_writable_session(
+        &store,
+        state("s1"),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    block_on(session.write_resume_view(painted(), "hello".to_owned())).expect("the screen is cached");
+    let rewritten = session.state().clone();
+    block_on(session.commit_durable_state_replacement(rewritten, 2_000)).expect("the log is written again");
+    assert!(session.resume_view_stale());
+    drop(session);
+
+    let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
+        .expect("the session this project was last in")
+        .expect("there is a session to admit");
+
+    assert!(matches!(admission.view(), crate::resume_view::LoadOutcome::Stale));
 }
 
 #[test]

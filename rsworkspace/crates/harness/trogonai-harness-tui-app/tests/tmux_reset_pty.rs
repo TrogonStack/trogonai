@@ -1,6 +1,11 @@
 //! The interactive binary resizing inside a real tmux server on its own
 //! socket, with tmux as the terminal. Skips when tmux is not installed.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
+
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -68,7 +73,7 @@ impl TmuxTrogonai {
             "TROGONAI_AGENT_DISABLE_KEYCHAIN=1",
             "-e",
             "TERM=xterm-256color",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
@@ -168,6 +173,10 @@ fn assert_draft_intact(trogonai: &TmuxTrogonai, draft: &str) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_resize_in_copy_mode_keeps_the_pane_in_copy_mode_and_the_draft_intact() {
     let Some(trogonai) = TmuxTrogonai::start("copy") else {
         return;
@@ -189,6 +198,10 @@ fn a_resize_in_copy_mode_keeps_the_pane_in_copy_mode_and_the_draft_intact() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_chooser_zoom_keeps_the_chooser_open_and_the_draft_intact() {
     let Some(trogonai) = TmuxTrogonai::start("chooser") else {
         return;
@@ -211,6 +224,10 @@ fn a_chooser_zoom_keeps_the_chooser_open_and_the_draft_intact() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_resize_outside_any_mode_clears_the_pane_history_and_keeps_the_draft() {
     let Some(trogonai) = TmuxTrogonai::start("plain") else {
         return;

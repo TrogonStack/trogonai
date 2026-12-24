@@ -50,6 +50,10 @@ impl std::fmt::Debug for ToolBuild {
 impl ToolBuild {
     /// The tools this build advertises.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a registry holding one tool has no name for it to collide with"
+    )]
     pub fn registry(&self) -> Registry {
         match self {
             Self::Native { managed_skills_dir } => builtin_registry(managed_skills_dir.clone()),

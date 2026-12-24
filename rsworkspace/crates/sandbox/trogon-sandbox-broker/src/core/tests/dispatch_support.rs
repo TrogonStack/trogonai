@@ -1,5 +1,8 @@
 use super::*;
 
+/// What a worker's verified subscription answers, in place of the verb's reply, to a request it cannot verify.
+pub(super) const DISPATCH_AUTH_REFUSAL: &str = r#"{"error":"dispatch_auth","message":"request is not signed"}"#;
+
 pub(super) struct MockBus {
     pub(super) provider_response: Bytes,
 }
@@ -19,6 +22,7 @@ impl crate::bus::BrokerBus for MockBus {
 pub(super) struct CapturingBus {
     pub(super) provider_response: Bytes,
     pub(super) last_payload: std::sync::Mutex<Option<Bytes>>,
+    pub(super) last_request_timeout: std::sync::Mutex<Option<Duration>>,
     pub(super) published: std::sync::Mutex<Vec<(String, Bytes)>>,
     pub(super) max_payload: Option<usize>,
 }
@@ -272,6 +276,7 @@ impl CapturingBus {
         Self {
             provider_response,
             last_payload: std::sync::Mutex::new(None),
+            last_request_timeout: std::sync::Mutex::new(None),
             max_payload: None,
             published: Default::default(),
         }
@@ -305,6 +310,11 @@ impl crate::bus::BrokerBus for CapturingBus {
             return Ok(serde_json::to_vec(&receipt)?.into());
         }
         Ok(self.provider_response.clone())
+    }
+
+    async fn request_with_timeout(&self, subject: &str, payload: Bytes, timeout: Duration) -> anyhow::Result<Bytes> {
+        *locked(&self.last_request_timeout)? = Some(timeout);
+        self.request(subject, payload).await
     }
 
     async fn publish(&self, subject: &str, payload: Bytes) -> anyhow::Result<()> {
