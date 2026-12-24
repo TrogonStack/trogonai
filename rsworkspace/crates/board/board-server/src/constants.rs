@@ -12,3 +12,6 @@ pub(super) const TRANSFER_RECOVERY_MAX_BACKOFF: std::time::Duration = std::time:
 
 pub(super) const TASK_CLAIM_RETENTION_SECS: &str = "BOARD_TASK_CLAIM_RETENTION_SECS";
 pub(super) const TASK_CLAIM_RETENTION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How long a scheduler that could not start waits before it tries again.
+pub(super) const SCHEDULER_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);

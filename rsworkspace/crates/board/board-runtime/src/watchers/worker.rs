@@ -3,26 +3,18 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use async_nats::jetstream::{Message, consumer::DeliverPolicy};
+use async_nats::jetstream::Message;
 use board_domain::{board::AccessContext, watcher::Owner};
 use futures_util::{FutureExt, StreamExt};
 use tokio::time::MissedTickBehavior;
 
 use super::{
     DeliveryOutcome, Watchers, clock_ms,
-    constants::{STEPS_PER_TURN, SWEEP_INTERVAL, WAKE_BATCH, WATCHED_EVENTS},
+    constants::{STEPS_PER_TURN, SWEEP_INTERVAL, WAKE, WAKE_BATCH},
 };
 use crate::{
     constants::DURABLE_REOPEN_DELAY,
-    durable::{Durable, Next, settle},
-};
-
-/// Starts at new events: a watcher's own cursor says where it continues, so the first sweep
-/// delivers what was stored before.
-const WAKE: Durable = Durable {
-    name: "board_watchers",
-    filter: WATCHED_EVENTS,
-    deliver: DeliverPolicy::New,
+    durable::{Next, settle},
 };
 
 /// How a failed delivery is retried before it becomes a dead letter.

@@ -1,19 +1,11 @@
 use crate::Gateway;
 use anyhow::{Context, Result};
 use board_domain::watcher::Owner;
-use board_runtime::{
-    Store,
-    attachment_imports::AttachmentImports,
-    schedules::Schedules,
-    watchers::{RetryPolicy, Watchers},
-};
-use std::time::Duration;
+use board_runtime::{Store, attachment_imports::AttachmentImports, schedules::Schedules, watchers::Watchers};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-const WATCHER_RETRY: RetryPolicy = RetryPolicy {
-    limit: 3,
-    initial_backoff: Duration::from_secs(1),
-};
+mod constants;
+use constants::WATCHER_RETRY;
 
 pub struct Reactors {
     schedules: Schedules,

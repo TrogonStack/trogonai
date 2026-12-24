@@ -2,14 +2,16 @@ pub(super) use crate::constants::VERCEL_OCCURRENCE;
 
 use std::time::Duration;
 
+use async_nats::jetstream::consumer::DeliverPolicy;
+
+use crate::durable::Durable;
+
 /// The actor the schedule reactor writes revocations and cancellations as.
 pub(super) const SCHEDULER_ACTOR: &str = "board.scheduler";
 pub(super) const SCHEDULE_RETRIES: u32 = 3;
 /// How long a step that records a schedule command may still be running it.
 pub(super) const ATTEMPT_LEASE: Duration = Duration::from_secs(60);
 
-/// Every Board schedule event, across boards.
-pub(super) const SCHEDULE_EVENTS: &str = "trogonai.board.v1.events.*.schedule.*";
 /// Where the scheduler rings a due occurrence, and the stream that keeps it until Board worked on it.
 pub(super) const DUE_SUBJECT: &str = "board.schedule";
 pub(super) const DUE_STREAM: &str = "BOARD_SCHEDULE_DUE";
@@ -28,3 +30,16 @@ pub(super) const LEASE_RENEW_SECONDS: u64 = 5;
 pub(super) const LEASE_IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a Board that does not run the scheduler waits before it tries to take over.
 pub(super) const STANDBY_DELAY: Duration = Duration::from_secs(5);
+
+/// Arms the alarm of every changed schedule.
+pub(super) const ARM: Durable = Durable {
+    name: "board_schedule_arm",
+    filter: "trogonai.board.v1.events.*.schedule.*",
+    deliver: DeliverPolicy::All,
+};
+/// Works on every occurrence whose alarm rang.
+pub(super) const DUE: Durable = Durable {
+    name: "board_schedule_due",
+    filter: DUE_SUBJECT,
+    deliver: DeliverPolicy::All,
+};

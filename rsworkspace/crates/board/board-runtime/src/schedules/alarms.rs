@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{Message, consumer::DeliverPolicy, stream};
+use async_nats::jetstream::{Message, stream};
 use board_domain::{
     schedule::{ScheduleError, ScheduleStatus, ScheduleView},
     watcher::Owner,
@@ -20,27 +20,11 @@ use trogon_scheduler::{
 use super::{
     Schedules, clock_ms,
     constants::{
-        DUE_STREAM, DUE_SUBJECT, LEASE_BUCKET, LEASE_IO_TIMEOUT, LEASE_KEY, LEASE_RENEW_SECONDS, LEASE_TTL_SECONDS,
-        RECHECK_DELAY, SCHEDULE_EVENTS, STANDBY_DELAY,
+        ARM, DUE, DUE_STREAM, DUE_SUBJECT, LEASE_BUCKET, LEASE_IO_TIMEOUT, LEASE_KEY, LEASE_RENEW_SECONDS,
+        LEASE_TTL_SECONDS, RECHECK_DELAY, STANDBY_DELAY,
     },
 };
-use crate::{
-    Store,
-    access::Caller,
-    durable::{Durable, Next},
-    valid_schedule_id,
-};
-
-const ARM: Durable = Durable {
-    name: "board_schedule_arm",
-    filter: SCHEDULE_EVENTS,
-    deliver: DeliverPolicy::All,
-};
-const DUE: Durable = Durable {
-    name: "board_schedule_due",
-    filter: DUE_SUBJECT,
-    deliver: DeliverPolicy::All,
-};
+use crate::{Store, access::Caller, durable::Next, valid_schedule_id};
 
 /// The occurrence an alarm rings for, as the alarm's message body.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
