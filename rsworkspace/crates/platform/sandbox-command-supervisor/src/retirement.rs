@@ -13,8 +13,8 @@ use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use constants::{
-    RETIRE_ENVIRON_PAUSE, RETIRE_MAX_ENVIRON_READS, RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES, RETIRE_MAX_ROUNDS,
-    RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE,
+    PF_KTHREAD, RETIRE_ENVIRON_PAUSE, RETIRE_MAX_ENVIRON_READS, RETIRE_MAX_MARKER_BYTES, RETIRE_MAX_PASSES,
+    RETIRE_MAX_ROUNDS, RETIRE_MAX_TOKENS, RETIRE_PASS_PAUSE,
 };
 
 /// One process pinned by its PID and `/proc` stat start time.
@@ -32,9 +32,6 @@ impl Token {
         Some(Self { pid, start_time: start })
     }
 }
-
-/// The kernel's flag for a kernel thread in the stat flags field.
-const PF_KTHREAD: u64 = 0x0020_0000;
 
 /// One live `/proc/<pid>/stat` snapshot.
 #[derive(Clone, Copy)]

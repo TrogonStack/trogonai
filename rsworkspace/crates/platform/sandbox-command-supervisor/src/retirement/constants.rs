@@ -18,3 +18,5 @@ pub(super) const RETIRE_ENVIRON_PAUSE: Duration = Duration::from_millis(1);
 pub(super) const RETIRE_MAX_PASSES: usize = 20;
 /// Pause between a sealed retirement census's kill passes.
 pub(super) const RETIRE_PASS_PAUSE: Duration = Duration::from_millis(100);
+/// The kernel's flag for a kernel thread in the stat flags field.
+pub(super) const PF_KTHREAD: u64 = 0x0020_0000;
