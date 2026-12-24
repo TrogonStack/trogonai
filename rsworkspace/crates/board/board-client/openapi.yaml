@@ -793,7 +793,7 @@ paths:
                       required:
                         - threadId
               title: MarkInboxReadRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -855,7 +855,7 @@ paths:
                       required:
                         - threadId
               title: DismissInboxItemRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -919,7 +919,7 @@ paths:
                       required:
                         - threadId
               title: MarkInboxReadRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -981,7 +981,7 @@ paths:
                       required:
                         - threadId
               title: SetInboxReminderRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -1043,7 +1043,7 @@ paths:
                       required:
                         - threadId
               title: SnoozeInboxItemRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -2361,7 +2361,7 @@ paths:
                       required:
                         - unpinMessageId
               title: ChangeIssueCollaborationRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -2704,7 +2704,7 @@ paths:
                       required:
                         - unmarkDuplicate
               title: ChangeIssueRelationshipsRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -3651,7 +3651,7 @@ paths:
                       required:
                         - reply
               title: WriteMessageRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -4025,7 +4025,7 @@ paths:
                       required:
                         - unlink
               title: ChangeBoardProjectRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -4424,7 +4424,7 @@ paths:
                       required:
                         - unblock
               title: ChangeTaskRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -4637,7 +4637,7 @@ paths:
                       required:
                         - unblock
               title: ChangeTaskRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -4968,7 +4968,7 @@ paths:
                       required:
                         - reply
               title: WriteMessageRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -5881,7 +5881,7 @@ paths:
                       required:
                         - setConnectorSync
               title: MutateBoardRequest
-              additionalProperties: false
+              unevaluatedProperties: false
         required: true
       responses:
         "200":
@@ -7086,7 +7086,7 @@ components:
               required:
                 - unlink
       title: ChangeBoardProjectRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.ChangeIssueCollaborationRequest:
       type: object
       allOf:
@@ -7152,7 +7152,7 @@ components:
               required:
                 - unpinMessageId
       title: ChangeIssueCollaborationRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.ChangeIssueRelationshipsRequest:
       type: object
       allOf:
@@ -7253,7 +7253,7 @@ components:
               required:
                 - unmarkDuplicate
       title: ChangeIssueRelationshipsRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.ChangeLabels:
       type: object
       properties:
@@ -7488,7 +7488,7 @@ components:
               required:
                 - unblock
       title: ChangeTaskRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.Claim:
       type: object
       properties:
@@ -8342,7 +8342,7 @@ components:
               required:
                 - threadId
       title: DismissInboxItemRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.DismissedGatewayPoisonRecord:
       type: object
       properties:
@@ -10535,7 +10535,7 @@ components:
               required:
                 - upload
       title: IssueFormQuestion
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.IssueFormTriage:
       type: object
       properties:
@@ -10707,7 +10707,7 @@ components:
               required:
                 - textField
       title: IssueMetadata
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.IssueMetadataList:
       type: object
       properties:
@@ -10852,7 +10852,7 @@ components:
             - "null"
           title: workflow_step_id
       title: IssuePatch
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.IssuePatch.FieldsEntry:
       type: object
       properties:
@@ -11378,7 +11378,7 @@ components:
               required:
                 - equals
       title: LabelChange
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.Lease:
       type: object
       properties:
@@ -11995,7 +11995,7 @@ components:
               required:
                 - threadId
       title: MarkInboxReadRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.Message:
       type: object
       properties:
@@ -12307,7 +12307,7 @@ components:
               required:
                 - setConnectorSync
       title: MutateBoardRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.MutateBoardResponse:
       type: object
       properties:
@@ -13551,7 +13551,7 @@ components:
               required:
                 - threadId
       title: ScheduleSpec
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.ScheduleSpec.LabelsEntry:
       type: object
       properties:
@@ -13696,7 +13696,7 @@ components:
               required:
                 - threadId
       title: SetInboxReminderRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.SetIssueSubscriptionRequest:
       type: object
       properties:
@@ -13786,7 +13786,7 @@ components:
               required:
                 - threadId
       title: SnoozeInboxItemRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.SnoozeIssueTriageRequest:
       type: object
       properties:
@@ -14223,7 +14223,7 @@ components:
               required:
                 - issueType
       title: TenantIssueDefinition
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.TenantIssueDefinitions:
       type: object
       properties:
@@ -14292,7 +14292,7 @@ components:
               required:
                 - text
       title: TenantIssueFieldDefinition
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.TenantSelectOption:
       type: object
       properties:
@@ -14622,7 +14622,7 @@ components:
               required:
                 - natsSubject
       title: Watcher
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.WorkflowColumn:
       type: object
       properties:
@@ -14721,7 +14721,7 @@ components:
               required:
                 - reply
       title: WriteMessageRequest
-      additionalProperties: false
+      unevaluatedProperties: false
     trogonai.board.v1alpha1.WriteResponse:
       type: object
       properties:
