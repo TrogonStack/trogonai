@@ -44,8 +44,26 @@ interface workflow {
     http: func(method: string, url: string, body: list<u8>) -> result<http-response, http-error>;
 }
 
+/// Application state as bytes. A guest uses either this interface or the s64
+/// checkpoint calls in workflow for the whole run, never both.
+interface byte-checkpoint {
+    record state {
+        /// Chosen by the guest to identify how it encoded the data.
+        schema-version: u32,
+        /// At most 65536 bytes. Saving more fails the run.
+        data: list<u8>,
+    }
+
+    /// Call before any other workflow import. The guest must check the schema
+    /// version and must not start over when it does not recognize it.
+    restore: func() -> option<state>;
+    /// Persist state after the work it represents has settled.
+    save: func(state: state);
+}
+
 world worker {
     import workflow;
+    import byte-checkpoint;
     export run: func(input: s64) -> s64;
 }
 

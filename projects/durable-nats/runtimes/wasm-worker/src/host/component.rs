@@ -1,4 +1,5 @@
 use super::*;
+use serde::{de::DeserializeOwned, Serialize};
 use wasmtime::component::{Component, HasSelf, Linker};
 
 wasmtime::component::bindgen!({
@@ -8,7 +9,8 @@ wasmtime::component::bindgen!({
     exports: { default: async },
 });
 
-use self::durable::nats::{diagnostics, workflow};
+use self::durable::nats::{byte_checkpoint, diagnostics, workflow};
+use crate::checkpoint::ByteCheckpoint;
 
 pub(super) async fn execute(
     store: &mut Store<HostState>,
@@ -19,6 +21,7 @@ pub(super) async fn execute(
     let mut linker = Linker::new(store.engine());
     let wrap = |e: wasmtime::Error| ClientError::from(WasmError::Instantiate(e.to_string()));
     workflow::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state).map_err(wrap)?;
+    byte_checkpoint::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state).map_err(wrap)?;
     if store.data().playback.as_ref().is_some_and(|p| p.patched) {
         diagnostics::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state).map_err(wrap)?;
     }
@@ -40,6 +43,51 @@ impl diagnostics::Host for HostState {
         }
         Ok(())
     }
+}
+
+impl byte_checkpoint::Host for HostState {
+    async fn restore(&mut self) -> wasmtime::Result<Option<byte_checkpoint::State>> {
+        let stored = restore_state::<serde_json::Value>(self)
+            .await
+            .and_then(|stored| stored.map(ByteCheckpoint::decode).transpose())
+            .map_err(|e| self.fail(e))?;
+        Ok(stored.map(|state| {
+            let (schema_version, data) = state.into_parts();
+            byte_checkpoint::State {
+                schema_version,
+                data,
+            }
+        }))
+    }
+
+    async fn save(&mut self, state: byte_checkpoint::State) -> wasmtime::Result<()> {
+        let stored = ByteCheckpoint::new(state.schema_version, state.data)
+            .and_then(|state| state.encode())
+            .map_err(|e| self.fail(e))?;
+        save_state(self, "byte-checkpoint", &stored)
+            .await
+            .map_err(|e| self.fail(e))
+    }
+}
+
+async fn restore_state<T: DeserializeOwned>(state: &mut HostState) -> Result<Option<T>> {
+    if !state.trace.is_empty() {
+        return Err(ClientError::Terminal(
+            "restore-checkpoint must precede other workflow calls".into(),
+        ));
+    }
+    state.ctx.restore_checkpoint().await
+}
+
+async fn save_state<T: Serialize>(state: &mut HostState, operation: &str, value: &T) -> Result<()> {
+    coarse(
+        state,
+        ChildIdentity::Function(durable_nats_sdk::context::CHECKPOINT_FUNCTION.into()),
+        operation,
+        |ctx, headers| async move { ctx.checkpoint_with_headers(value, &headers).await },
+    )
+    .await
+    .and_then(|(_, outcome)| outcome)
 }
 
 pub(super) use workflow::Host;
@@ -94,27 +142,13 @@ impl workflow::Host for HostState {
     }
 
     async fn restore_checkpoint(&mut self) -> wasmtime::Result<Option<i64>> {
-        if !self.trace.is_empty() {
-            return Err(self.fail(ClientError::Terminal(
-                "restore-checkpoint must precede other workflow calls".into(),
-            )));
-        }
-        self.ctx
-            .restore_checkpoint::<i64>()
-            .await
-            .map_err(|e| self.fail(e))
+        restore_state(self).await.map_err(|e| self.fail(e))
     }
 
     async fn checkpoint(&mut self, state: i64) -> wasmtime::Result<()> {
-        coarse(
-            self,
-            ChildIdentity::Function(durable_nats_sdk::context::CHECKPOINT_FUNCTION.into()),
-            "checkpoint",
-            |ctx, headers| async move { ctx.checkpoint_with_headers(&state, &headers).await },
-        )
-        .await
-        .and_then(|(_, outcome)| outcome)
-        .map_err(|e| self.fail(e))
+        save_state(self, "checkpoint", &state)
+            .await
+            .map_err(|e| self.fail(e))
     }
 
     async fn call(&mut self, function: String, arg: i64) -> wasmtime::Result<i64> {

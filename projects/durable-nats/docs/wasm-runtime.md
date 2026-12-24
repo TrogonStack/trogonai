@@ -112,6 +112,26 @@ saves its completed count and uses it as the input to the next call.
 A checkpoint preserves application data only. Memory, locals and pending
 operations remain the guest's responsibility.
 
+When a signed integer cannot hold the state, import `byte-checkpoint` and use
+its `save` and `restore`. The same rules apply. A run must use one interface
+throughout. Changing a guest from one to the other changes its journal.
+
+- **Schema version.** The guest sets `schema-version` and receives it back
+  from `restore`. Trap on a version the guest cannot decode instead of
+  starting over. The run is rejected if the checkpoint is its last journal
+  entry. Otherwise the unread entries count as a divergence and the run stays
+  pending.
+- **Size.** `data` can hold 65,536 bytes. A larger save rejects the root before
+  a marker is written. The limit is fixed because the marker stores the encoded
+  state twice, at about four times its raw size, and must fit the broker's
+  default 1 MiB payload.
+- **Storage format.** The worker wraps the state in an envelope with its own
+  format number. A worker that finds a format it does not know releases the
+  task, so a newer worker can resume the run.
+
+A worker built before this interface cannot instantiate a guest that imports
+it, and rejects the root. Existing guests keep working unchanged.
+
 Each marker consumes one journal position. The worker searches for resolved
 markers by parent and function, reads the newest by numeric position, then
 loads the remaining children. Search scans the origin's promises and returns
