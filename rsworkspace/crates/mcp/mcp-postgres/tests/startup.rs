@@ -48,6 +48,7 @@ async fn configured_binary_authenticates_http_and_stops_on_termination() {
                 "memory",
                 "--grpc-preshared-key",
                 "startup-test-token",
+                "--telemetry-endpoint=",
             ])
     })
     .await

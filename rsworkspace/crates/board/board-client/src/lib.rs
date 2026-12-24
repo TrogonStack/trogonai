@@ -20,7 +20,39 @@ use http::{HeaderMap, HeaderValue, Uri, header};
 use std::sync::Arc;
 use trogon_std::post_quantum_preferred_provider;
 
-pub type BoardClient = trogonai::board::v1::BoardServiceClient<HttpClient>;
+pub type BoardClient = trogonai::board::v1alpha1::BoardServiceClient<HttpClient>;
+
+fn new_id(prefix: &str) -> String {
+    format!("{prefix}_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase())
+}
+
+pub fn new_board_id() -> String {
+    new_id("brd")
+}
+
+pub fn new_tenant_definition_id() -> String {
+    new_id("def")
+}
+
+pub fn new_tenant_option_id() -> String {
+    new_id("opt")
+}
+
+pub fn new_thread_id() -> String {
+    new_id("thr")
+}
+
+pub fn new_task_id() -> String {
+    new_id("tsk")
+}
+
+pub fn new_message_id() -> String {
+    new_id("msg")
+}
+
+pub fn new_schedule_id() -> String {
+    new_id("sch")
+}
 
 /// Connect with the host trust store. The server verifies the bearer and any requested profile.
 pub fn connect(endpoint: &str, protocol: Protocol, token: Option<&str>, profile: Option<&str>) -> Result<BoardClient> {
@@ -80,10 +112,10 @@ pub async fn as_handle(
     parent: &BoardClient,
     board_id: &str,
     profile: &str,
-    can: &[trogonai::board::v1::Permission],
+    can: &[trogonai::board::v1alpha1::Permission],
     ttl_seconds: u32,
 ) -> Result<BoardClient> {
-    let request = trogonai::board::v1::NarrowHandleRequest {
+    let request = trogonai::board::v1alpha1::NarrowHandleRequest {
         board_id: board_id.into(),
         profile: profile.into(),
         can: can.iter().copied().map(Into::into).collect(),

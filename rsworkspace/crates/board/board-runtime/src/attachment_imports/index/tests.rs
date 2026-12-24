@@ -4,15 +4,34 @@ use super::{AttachmentIndex, FloorWrite, IndexKey};
 use crate::Store;
 use crate::test_support::Server;
 
+fn key_fixture() -> IndexKey {
+    IndexKey::new(
+        "import",
+        "brd_01jd0000000000000000000a01",
+        "thr_01jd0000000000000000000b01",
+        &crate::attachments::attachment_id(uuid::Uuid::new_v4()),
+    )
+}
+
+#[test]
+fn import_index_checks_all_resource_ids() {
+    let key = key_fixture();
+    let encoded = key.to_key();
+    assert_eq!(IndexKey::parse(&encoded), Some(key));
+    for prefix in ["brd_", "thr_", "att_"] {
+        assert!(IndexKey::parse(&encoded.replace(prefix, "")).is_none());
+    }
+}
+
 #[tokio::test]
 async fn live_entries_are_puts_and_delete_markers_are_absent() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let index = AttachmentIndex::open(&store.tenant_store().js).await.unwrap();
-    let key = IndexKey::new("import", "board", "message", "attachment");
+    let key = key_fixture();
 
     assert!(matches!(index.write_floor(&key, 4).await.unwrap(), FloorWrite::Written));
     let entry = index.bucket.entry(key.to_key()).await.unwrap().unwrap();
@@ -35,9 +54,9 @@ async fn concurrent_readds_keep_the_highest_floor() {
     let store = Store::open(server.jetstream().await)
         .await
         .unwrap()
-        .with_tenant_id("tenant-a");
+        .with_parent("tenant-a");
     let index = AttachmentIndex::open(&store.tenant_store().js).await.unwrap();
-    let key = IndexKey::new("import", "board", "message", "attachment");
+    let key = key_fixture();
     index.write_floor(&key, 4).await.unwrap();
     assert!(index.delete_current(&key).await.unwrap());
 

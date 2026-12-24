@@ -12,10 +12,10 @@ use board_domain::{
 };
 use board_runtime::{Store, access::Caller, issue_relationships::BoardCallers};
 
-const A: &str = "brd-01jd0000000000000000000050";
-const B: &str = "brd-01jd0000000000000000000051";
-const FIRST: &str = "msg-01jd0000000000000000000050";
-const SECOND: &str = "msg-01jd0000000000000000000051";
+const A: &str = "brd_01jd0000000000000000000050";
+const B: &str = "brd_01jd0000000000000000000051";
+const FIRST: &str = "msg_01jd0000000000000000000050";
+const SECOND: &str = "msg_01jd0000000000000000000051";
 
 struct Credentials(Caller);
 
@@ -115,10 +115,10 @@ async fn message_times_survive_moves_restarts_and_a_second_hop() -> Result<()> {
             .await?;
     }
     let issue = store.create_issue(A, &who, data("Timestamped"), None).await?;
-    reply(&store, &who, A, &issue.id, FIRST, "created").await?;
+    reply(&store, &who, A, &issue.thread_id, FIRST, "created").await?;
     tokio::time::sleep(Duration::from_millis(10)).await;
-    edit(&store, &who, A, &issue.id, FIRST, "edited on A").await?;
-    let source = store.read_thread_history(A, &who, &issue.id).await?;
+    edit(&store, &who, A, &issue.thread_id, FIRST, "edited on A").await?;
+    let source = store.read_thread_history(A, &who, &issue.thread_id).await?;
     let created = source.messages[FIRST].created_at;
     let edited = source.messages[FIRST].edited_at;
     assert!(edited.is_some());
@@ -129,14 +129,14 @@ async fn message_times_survive_moves_restarts_and_a_second_hop() -> Result<()> {
     let restarted = Store::open(broker_b.jetstream().await)
         .await?
         .with_board_routes([(A.to_owned(), broker_a.jetstream().await)])?;
-    let on_b = restarted.read_thread_history(B, &who, &issue.id).await?;
+    let on_b = restarted.read_thread_history(B, &who, &issue.thread_id).await?;
     assert_eq!(on_b.messages[FIRST].created_at, created);
     assert_eq!(on_b.messages[FIRST].edited_at, edited);
 
-    reply(&restarted, &who, B, &issue.id, SECOND, "created on B").await?;
+    reply(&restarted, &who, B, &issue.thread_id, SECOND, "created on B").await?;
     tokio::time::sleep(Duration::from_millis(10)).await;
-    edit(&restarted, &who, B, &issue.id, SECOND, "edited on B").await?;
-    let on_b = restarted.read_thread_history(B, &who, &issue.id).await?;
+    edit(&restarted, &who, B, &issue.thread_id, SECOND, "edited on B").await?;
+    let on_b = restarted.read_thread_history(B, &who, &issue.thread_id).await?;
     let second_created = on_b.messages[SECOND].created_at;
     let second_edited = on_b.messages[SECOND].edited_at;
     assert!(second_edited.is_some());
@@ -148,7 +148,7 @@ async fn message_times_survive_moves_restarts_and_a_second_hop() -> Result<()> {
     drop(broker_b);
     let broker_a = broker_a.restart().await;
     let restarted = Store::open(broker_a.jetstream().await).await?;
-    let on_a = restarted.read_thread_history(A, &who, &issue.id).await?;
+    let on_a = restarted.read_thread_history(A, &who, &issue.thread_id).await?;
     assert_eq!(on_a.messages[FIRST].created_at, created);
     assert_eq!(on_a.messages[FIRST].edited_at, edited);
     assert_eq!(on_a.messages[SECOND].created_at, second_created);

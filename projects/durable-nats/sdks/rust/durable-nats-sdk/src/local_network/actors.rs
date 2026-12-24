@@ -214,8 +214,6 @@ struct Record {
     wait_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     steering: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resume_value: Option<Value>,
 }
 
 #[derive(Clone, Serialize)]
@@ -229,14 +227,19 @@ struct Entry {
     accepted_at: i64,
     record: Record,
     lease: Option<Lease>,
+    attempt_ended: bool,
+    // Only a claim exposes the value. Keep it until the worker commits progress.
+    resume_value: Option<Value>,
 }
 
 impl Entry {
     fn fail(&mut self, retryable: bool) {
         self.lease = None;
+        self.attempt_ended = true;
         self.record.status = if retryable && self.record.attempt < self.record.max_attempts {
             ActorStatus::Queued
         } else {
+            self.resume_value = None;
             ActorStatus::Failed
         };
     }
@@ -331,7 +334,10 @@ fn claim(
         .entries[index];
     let token = next.to_string();
     entry.record.status = ActorStatus::Running;
-    entry.record.attempt += 1;
+    if entry.record.attempt == 0 || entry.attempt_ended {
+        entry.record.attempt += 1;
+    }
+    entry.attempt_ended = false;
     entry.lease = Some(Lease {
         token: token.clone(),
         expires_at: now.saturating_add(lease_ms.into()),
@@ -341,8 +347,10 @@ fn claim(
     if let Some(object) = local.objects.get(&address) {
         reply["state"] = json!(object.state);
     }
+    if let Some(value) = &entry.resume_value {
+        reply["resumeValue"] = json!(value);
+    }
     entry.record.steering = None;
-    entry.record.resume_value = None;
     ok(KIND, corr_id, reply)
 }
 
@@ -410,13 +418,14 @@ pub(super) fn invoke(
             result: None,
             wait_id: None,
             steering: None,
-            resume_value: None,
         };
         let reply = ok(KIND, corr_id, json!(record));
         inbox.entries.push(Entry {
             accepted_at: now,
             record,
             lease: None,
+            attempt_ended: false,
+            resume_value: None,
         });
         return reply;
     }
@@ -433,6 +442,8 @@ pub(super) fn invoke(
         Action::Cancel {} => {
             if !entry.record.status.is_terminal() {
                 entry.record.status = ActorStatus::Cancelled;
+                entry.record.wait_id = None;
+                entry.resume_value = None;
                 entry.lease = None;
             }
         }
@@ -449,19 +460,26 @@ pub(super) fn invoke(
             }
             entry.record.status = ActorStatus::Suspended;
             entry.record.wait_id = Some(wait_id);
+            if turn_token.is_some() {
+                entry.resume_value = None;
+            }
             entry.lease = None;
         }
         Action::Resume { wait_id, value } => {
             if entry.record.status != ActorStatus::Suspended
-                || wait_id
-                    .as_ref()
-                    .is_some_and(|wait| entry.record.wait_id.as_ref() != Some(wait))
+                || wait_id.is_none()
+                || entry.record.wait_id != wait_id
             {
                 return conflict("not_suspended");
             }
+            if entry.resume_value.is_some() && value.is_some() {
+                return conflict("resume_pending");
+            }
             entry.record.status = ActorStatus::Queued;
             entry.record.wait_id = None;
-            entry.record.resume_value = value;
+            if value.is_some() {
+                entry.resume_value = value;
+            }
         }
         Action::Steer {
             turn_token,
@@ -530,6 +548,7 @@ pub(super) fn invoke(
             if !entry.owns(&turn_token) {
                 return conflict("turn_lost");
             }
+            entry.resume_value = None;
             entry.fail(retryable);
         }
         Action::Checkpoint {
@@ -591,6 +610,7 @@ pub(super) fn invoke(
             for (message_id, intent) in intents {
                 local.actor_messages.entry(message_id).or_insert(intent);
             }
+            entry.resume_value = None;
             match action {
                 Action::Checkpoint { progress, .. } => {
                     let Some(next) = checkpoint_index.checked_add(1) else {

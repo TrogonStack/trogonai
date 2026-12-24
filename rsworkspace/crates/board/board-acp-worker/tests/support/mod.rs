@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use board_acp_worker::WorkerSettings;
 use board_client::tasks::create_plan;
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_domain::task::TaskCommand;
 use board_domain::thread::{ThreadAction, ThreadCommand};
@@ -82,7 +82,7 @@ pub async fn board_with_router(wrap: impl FnOnce(axum::Router) -> axum::Router) 
     let router = wrap(gateway.router());
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let client = board_client::connect(&endpoint, connectrpc::Protocol::Connect, Some(&owner), None).unwrap();
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = board_client::new_board_id();
     client
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -104,7 +104,7 @@ pub async fn thread(fixture: &BoardFixture, id: &str) -> api::Thread {
         .client
         .get_thread(api::GetThreadRequest {
             board_id: fixture.board.clone(),
-            thread_id: id.into(),
+            thread_id: board_domain::board::task_thread_id(id).unwrap(),
             ..Default::default()
         })
         .await
@@ -123,7 +123,7 @@ pub fn settings(fixture: &BoardFixture, lease: Duration) -> WorkerSettings {
     }
 }
 
-/// Queue one task on the worker's channel and return its thread id.
+/// Queue one task on the worker's channel and return its task ID.
 pub async fn ready_task(fixture: &BoardFixture, text: &str) -> String {
     let plan = serde_json::to_vec(&serde_json::json!([{ "text": text }])).unwrap();
     create_plan(&fixture.client, &fixture.board, "agents", "plan", &plan)
@@ -147,7 +147,7 @@ pub async fn try_expire_claim(fixture: &BoardFixture, id: &str, lease: &api::Lea
             actor_profile: None,
             actor_is_workload: false,
             can_write_locked: true,
-            thread_id: id.into(),
+            thread_id: board_domain::board::task_thread_id(id).unwrap(),
             idempotency_key: None,
             action: ThreadAction::Task {
                 command: TaskCommand::Expire { epoch: lease.epoch },

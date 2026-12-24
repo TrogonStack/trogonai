@@ -2,15 +2,25 @@
 
 On a pull request, the `Bazel PR validation` job loads all Bazel packages with
 `bazel query //...`, runs the workflow linter and builds the crates whose
-manifests changed. The required `Bazel result` check passes only when that job,
-Dylint, the journal source proof and the sandbox file size and ignored-test
-ratchets succeed. Other source compilation, workspace tests, Rust lint and
-coverage run on pushes to `main`.
+manifests changed. The required `Bazel result` check is reported by the
+`CI Bazel Result` continuation from the run's job results: it passes only when
+`Bazel PR validation`, Dylint, the journal source proof and the sandbox file
+size and ignored-test ratchets succeed. It is pending while a newer CI Bazel run
+for the same commit is queued or running. A cancelled run reports failure, and a
+superseded run's handler reports the newest eligible run's state, which may be
+success. If the continuation could not report (for example its runner failed),
+re-run the `CI Bazel Result` workflow run or the CI Bazel run to reconcile the
+check. Other source compilation, workspace tests, Rust lint and coverage run on
+pushes to `main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it
-starts full verification of the current PR merge commit. Later pushes also get
-full verification while the label is present. The full run covers Bazel coverage and lint, Cargo,
-Dylint, sandbox conformance, Windows and the substrate bindings check in parallel where
+starts full verification of the current PR merge commit. Opening a PR that
+already carries `ci:full` leaves the opened event a no-op and starts full
+verification from the label event, so it does not start two full runs. Later
+pushes also get full verification while the label is present. A labeled event
+for any other label starts no work (adding `rust:coverage-baseline-reset`
+re-runs to apply the coverage waiver). The full run covers Bazel coverage and lint, Cargo, Dylint,
+sandbox conformance, Windows and the substrate bindings check in parallel where
 their dependencies allow. `Bazel result` requires all selected jobs to pass.
 CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
@@ -24,6 +34,7 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
 | `CI Automation` | CI selection tests, the canary helper tests, and `bash -n` over the mise tasks | `.bazelignore` leaves `.config/mise/tasks` out of Bazel. |
 | `CI Bazel Fork Coverage` | Independently compare a fork's report and publish its PR comment | Publishing needs a trusted default-branch workflow with separate token permissions. |
+| `CI Bazel Result` | Reports the required `Bazel result` check from the completed run's job results | A `workflow_run` continuation outside the CI Bazel concurrency group, so a cancelled run releases the group without waiting for a runner. |
 | `CI FOSSA` | Dependency license and vulnerability scan | It uploads dependency metadata to the hosted FOSSA service, which cannot run inside a Bazel target. |
 
 `CI FOSSA` uploads one dependency report per revision to the TrogonAI
@@ -74,8 +85,8 @@ each tool pinned there from mise's installs into its own Bazel repository, fetch
 only when a target uses it, and provides Go and Rust as native toolchains. Their compiler, standard-library, and
 executable files become hashed build inputs, so cached results follow the
 installed versions rather than an arbitrary `buf` or `go` on `PATH`. Missing tools
-fail with an installation hint. The Rust toolchain supports macOS ARM64 and Linux
-x86-64 execution hosts.
+fail with an installation hint. The Rust toolchain supports macOS ARM64, Linux
+ARM64, and Linux x86-64 execution hosts.
 
 Only rule sets remain Bazel dependencies. Buf compiles the scheduler schema into
 its descriptor set and runs the WIT plugin, so Bazel builds no protobuf compiler.

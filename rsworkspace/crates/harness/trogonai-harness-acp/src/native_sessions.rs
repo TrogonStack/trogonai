@@ -14,6 +14,7 @@ use crate::session_journal::SessionJournal;
 use trogonai_harness_agent::portable_journal::{JournalError, JournalState};
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::journal::{JournalId, JournalStore};
+use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{ProcessAttach, trace_log};
 use trogonai_harness_mcp::legacy_url_registry::Waiters;
 use trogonai_harness_mcp::runtime::Access;
@@ -28,7 +29,7 @@ use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::WorkspaceRoot as SessionWorkspaceRoot;
 use trogonai_harness_session::authority::AuthorityError;
 use trogonai_harness_session::child_store::ChildStoreError;
-use trogonai_harness_session::discovery::CandidateError;
+use trogonai_harness_session::discovery::{CandidateError, classify_read_only_candidate};
 use trogonai_harness_session::durable_state::{
     DurableSessionPreferences, DurableSessionState, RecoveryCheckpoint, RecoveryToolState,
 };
@@ -37,7 +38,7 @@ use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::layout::{generate_session_id, session_dir};
 use trogonai_harness_session::legacy_background_migration;
 use trogonai_harness_session::listing;
-use trogonai_harness_session::log::{FailedTailDisposition, SessionLockError, SessionOpenError};
+use trogonai_harness_session::log::{SessionLockError, SessionOpenError};
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::resume::{LegacyImageRepair, WritableResumeError};
@@ -198,9 +199,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
     }
 
     async fn has_saved_session(&self, state: &ServerState<Transport>, id: &SessionId) -> bool {
-        use trogonai_harness_host::private_state::PrivateStore;
-        use trogonai_harness_session::discovery::classify_read_only_candidate;
-
         let Some(root) = state.connection.borrow().workspace_root.clone() else {
             return false;
         };
@@ -251,8 +249,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     fast_mode: Some(speed.fast_mode()),
                 }),
                 now,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -281,8 +277,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     fast_mode: None,
                 }),
                 now,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -308,8 +302,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     service_tier: Some(speed.service_tier().persisted),
                 }),
                 now(host).ok_or(ModelCommitError::PersistenceUnavailable)?,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -338,8 +330,6 @@ impl<Transport: HttpTransport> SessionBackend<Transport> for NativeSessionBacken
                     fast_mode: Some(speed.fast_mode()),
                 }),
                 now,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &host.log_options,
                 &host.session_host(),
             )
             .await?;
@@ -1362,13 +1352,7 @@ async fn write_back_journal(
         record.updated_at = now;
     }
     writable
-        .commit_state_replacement(
-            record,
-            trogonai_harness_session::event_log::ReplacementReason::Recovery,
-            FailedTailDisposition::RetryExpectedTail,
-            &host.log_options,
-            &host.session_host(),
-        )
+        .commit_state_replacement(record, &host.session_host())
         .await
         .map_err(|error| JournalRestoreError::Local(error.to_string()))?;
     Ok(())

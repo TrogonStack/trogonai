@@ -41,7 +41,7 @@ async fn event_types(stream: &Stream, subject: &str) -> Result<Vec<String>> {
     }
 }
 
-const QUEUED: &str = "thr-01jd0000000000000000000059";
+const QUEUED: &str = "thr_01jd0000000000000000000059";
 
 async fn queued_task(store: &Store) -> Result<()> {
     store

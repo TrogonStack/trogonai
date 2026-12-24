@@ -21,20 +21,21 @@ impl Gateway {
             Scope::All | Scope::Unspecified => true,
             Scope::Assigned => issue.data.assignees.contains(&principal_id(caller)),
             Scope::Created => issue.author == caller.actor(),
-            Scope::Subscribed => Box::pin(self.store.subscription(board, caller, &issue.id))
+            Scope::Subscribed => Box::pin(self.store.subscription(board, caller, &issue.thread_id))
                 .await
                 .map_err(service_error)?
                 .is_some(),
             Scope::Mentioned => {
                 let actor = caller.actor();
-                let thread = Box::pin(self.store.read_thread(board, caller, &issue.id))
+
+                let thread = Box::pin(self.store.read_thread(board, caller, &issue.thread_id))
                     .await
                     .map_err(service_error)?;
                 (!issue.silent_mentions.contains(&actor)
                     && (board_domain::thread::mentioned_handles(&issue.data.body).contains(&actor)
                         || board_domain::thread::mentioned_handles(&issue.data.title).contains(&actor)))
                     || thread.messages().any(|message| {
-                        message.id != issue.id && !message.is_deleted() && message.mentions.contains(&actor)
+                        message.id != issue.thread_id && !message.is_deleted() && message.mentions.contains(&actor)
                     })
             }
         })

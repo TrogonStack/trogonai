@@ -43,11 +43,11 @@ pub(crate) const POLICY_FILE_NAME: &str = "policy.json";
 #[cfg(target_os = "linux")]
 pub(crate) const SOCKET_NAME: &str = "proxy.sock";
 pub(crate) const CA_FILE_NAME: &str = "ca.pem";
-/// How long a lease proxy may take to serve, not counting the time it waits for a CPU.
-pub(crate) const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-/// The most a lease proxy may take to serve, however long it waits for a CPU.
-pub(crate) const READY_CEILING: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const READY_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+/// How long a failed proxy start waits for its secret handoff writer to notice the read end is gone. A descendant
+/// that kept the read end can hold the writer past the proxy's own death, so the wait is bounded instead of open.
+#[cfg(unix)]
+pub(crate) const HANDOFF_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const TOKEN_BYTES: usize = 16;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

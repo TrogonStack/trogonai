@@ -327,13 +327,27 @@ impl NativeTurnRuntime {
         }
     }
 
+    /// Takes a direct command's registration as soon as the worker owns its
+    /// prompt, so a prompt the worker takes off the queue is never left
+    /// registered when it stops before running it.
+    fn take_direct_command(
+        &self,
+        turn_id: trogonai_harness_types::TurnId,
+    ) -> Option<trogonai_harness_terminal::text::CommandText> {
+        self.direct_commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&turn_id)
+    }
+
     pub(super) fn process_queued_prompt_sync(&self, prompt: QueuedPrompt) -> Result<(), String> {
+        let direct = self.take_direct_command(prompt.turn_id);
         let generation = self.take_admitted_prompt_epoch(prompt.turn_id)?;
         let authority = NativePromptAuthority {
             generation,
             turn: Some(prompt.turn_id),
         };
-        self.process_queued_prompt_with_authority(prompt, authority)
+        self.process_queued_prompt_with_authority(prompt, authority, direct)
     }
 
     /// Writes down the model, provider, effort and fast mode a turn runs
@@ -384,13 +398,9 @@ impl NativeTurnRuntime {
             cancel: &self.cancel,
             tracer: &self.tracer,
         };
-        if let Err(error) = block_on(writable.append_event(
-            trogonai_harness_session::Event::PreferencesChanged(change),
-            now,
-            trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-            &SessionLogOptions::default(),
-            &host,
-        )) {
+        if let Err(error) =
+            block_on(writable.append_event(trogonai_harness_session::Event::PreferencesChanged(change), now, &host))
+        {
             trace_log!(self.tracer, "session", "turn preferences not recorded err={error}");
         }
     }
@@ -399,6 +409,7 @@ impl NativeTurnRuntime {
         &self,
         prompt: QueuedPrompt,
         authority: NativePromptAuthority,
+        direct: Option<trogonai_harness_terminal::text::CommandText>,
     ) -> Result<(), String> {
         let generation = authority.generation;
         {
@@ -424,11 +435,6 @@ impl NativeTurnRuntime {
         let (completion, publish) = WorkerCompletionCapture::wrap(live.publish_finished_prompt);
         live.publish_finished_prompt = publish;
         let completed_cancel = live.cancel.clone();
-        let direct = self
-            .direct_commands
-            .lock()
-            .map_err(|_| "direct command lock poisoned")?
-            .remove(&prompt.turn_id);
         let direct_command = direct.is_some();
         let result = match direct {
             Some(command) => block_on(owned_direct_command::run_direct_command(self, command, &live.cancel)),
@@ -453,13 +459,7 @@ impl NativeTurnRuntime {
             if shutting_down && cancelled {
                 finished.queued_turn_id = Some(prompt.turn_id);
                 self.park_turn_writable();
-                if let Err(error) = self.settle_completion_with_owner(finished, original_owner, Some(authority)) {
-                    self.session_persistence
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .record_shutdown_failure(error.clone());
-                    return Err(error);
-                }
+                self.settle_completion_with_owner(finished, original_owner, Some(authority))?;
             }
         }
         {
@@ -605,6 +605,7 @@ impl NativeTurnRuntime {
             };
 
             let completed_turn = prompt.turn_id;
+            let direct_command = self.take_direct_command(completed_turn);
             let original_epoch = self.take_admitted_prompt_epoch(completed_turn);
             let completed_epoch = original_epoch.as_ref().copied().unwrap_or(u64::MAX);
             self.accept_pending_presented_prompt(prompt.turn_id, completed_epoch);
@@ -619,6 +620,7 @@ impl NativeTurnRuntime {
                         generation,
                         turn: Some(completed_turn),
                     },
+                    direct_command,
                 )
             });
             if let Err(error) = result {
@@ -659,7 +661,7 @@ impl NativeTurnRuntime {
 }
 
 impl NativeTurnRuntime {
-    fn settle_accepted_completions(&self) {
+    pub(super) fn settle_accepted_completions(&self) {
         self.discard_pending_authorities();
         self.park_turn_writable();
         let parked = self
@@ -680,21 +682,20 @@ impl NativeTurnRuntime {
             })
             .chain(parked)
         {
-            if let Err(error) = self.settle_accepted_completion(finished) {
-                self.session_persistence
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .record_shutdown_failure(error);
-            }
+            // Settle failures are recorded by the settle path itself.
+            let _ = self.settle_accepted_completion(finished);
         }
     }
 
     fn settle_accepted_completion(&self, finished: FinishedPrompt) -> Result<(), String> {
-        let accepted = finished
+        let accepted = match finished
             .queued_turn_id
             .map(|turn| self.accepted_completion_owner(turn))
-            .transpose()?
-            .flatten();
+            .transpose()
+        {
+            Ok(accepted) => accepted.flatten(),
+            Err(error) => return Err(self.settle_failed(SettleFailure::Failed(error))),
+        };
         self.settle_completion_with_owner(finished, accepted, None)
     }
 
@@ -704,17 +705,50 @@ impl NativeTurnRuntime {
         accepted: Option<native_turn_queue::AcceptedCompletionOwner>,
         authority: Option<NativePromptAuthority>,
     ) -> Result<(), String> {
+        match self.settle_completion(finished, accepted, authority) {
+            Err(failure) => Err(self.settle_failed(failure)),
+            Ok(()) => Ok(()),
+        }
+    }
+
+    /// Records a settle failure that is not a refused save, and returns its message.
+    ///
+    /// A refused save is recorded by the interaction layer and cleared when its
+    /// kept turn is written, so settling must not record it again.
+    fn settle_failed(&self, failure: SettleFailure) -> String {
+        match failure {
+            SettleFailure::Failed(message) => {
+                self.session_persistence
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .record_shutdown_failure(message.clone());
+                message
+            }
+            SettleFailure::SaveRefused(message) => message,
+        }
+    }
+
+    fn settle_completion(
+        &self,
+        finished: FinishedPrompt,
+        accepted: Option<native_turn_queue::AcceptedCompletionOwner>,
+        authority: Option<NativePromptAuthority>,
+    ) -> Result<(), SettleFailure> {
+        let failed = |message: &str| SettleFailure::Failed(message.to_owned());
         let mut persistence = self
             .session_persistence
             .lock()
-            .map_err(|_| "session persistence lock poisoned")?;
+            .map_err(|_| failed("session persistence lock poisoned"))?;
         if let Some(authority) = authority {
-            let gate = self.publication.lock().map_err(|_| "publication lock poisoned")?;
+            let gate = self
+                .publication
+                .lock()
+                .map_err(|_| failed("publication lock poisoned"))?;
             if !*gate
                 || self.publication_generation.load(Ordering::SeqCst) != authority.generation
                 || finished.queued_turn_id != authority.turn
             {
-                return Err("finished prompt no longer owns its shutdown epoch".into());
+                return Err(failed("finished prompt no longer owns its shutdown epoch"));
             }
         }
         if finished.queued_turn_id.is_some()
@@ -723,7 +757,7 @@ impl NativeTurnRuntime {
                 .zip(persistence.writable())
                 .is_some_and(|(owner, writable)| owner.matches(writable))
         {
-            return Err("finished prompt no longer owns the current session writer".into());
+            return Err(failed("finished prompt no longer owns the current session writer"));
         }
         let session_id = persistence.writable().map(|writer| writer.active_id().clone());
         let (input, output) = persistence
@@ -733,7 +767,10 @@ impl NativeTurnRuntime {
                 (state.total_input_tokens, state.total_output_tokens)
             })
             .unwrap_or((0, 0));
-        let mut session = self.session.lock().map_err(|_| "session lock poisoned")?;
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| failed("session runtime lock poisoned"))?;
         let host = SessionHost {
             clock: &self.clock_handle,
             timer: self.timer.as_ref(),
@@ -750,23 +787,23 @@ impl NativeTurnRuntime {
             None,
             timestamp,
             HistoryAppendMode::FinishedPrompt,
-            &SessionLogOptions::default(),
             &host,
         ))
-        .map_err(|error| error.to_string())?
+        .map_err(|error| SettleFailure::Failed(error.to_string()))?
         {
             HistoryAppendOutcome::Committed => {}
             HistoryAppendOutcome::CommittedWithPersistenceFailure(reason) => {
-                return Err(reason.to_string());
+                return Err(SettleFailure::SaveRefused(reason));
             }
             HistoryAppendOutcome::Uncommitted => {
-                return Err("finished prompt was not committed".into());
+                return Err(SettleFailure::Failed("finished prompt was not committed".into()));
             }
         }
         drop(session);
         drop(persistence);
         if let (Some(session), Some(turn)) = (session_id, finished.queued_turn_id) {
-            self.finish_confirmed_history(&session, turn)?;
+            self.finish_confirmed_history(&session, turn)
+                .map_err(SettleFailure::Failed)?;
         }
         Ok(())
     }
@@ -775,6 +812,15 @@ impl NativeTurnRuntime {
 /// The interactive transcript, as the place a live turn's full-only detail
 /// records go.
 struct FullDetailSink(Arc<std::sync::Mutex<TranscriptRuntime>>);
+
+/// Why settling a finished prompt failed.
+enum SettleFailure {
+    /// The turn's save was refused. The interaction layer records it, and writing
+    /// the kept turn clears it, so settling must not record it again.
+    SaveRefused(String),
+    /// Anything else settling the turn failed with.
+    Failed(String),
+}
 
 /// The interactive transcript keeps a live turn's full-only detail records.
 impl trogonai_harness_cli::ask::run::FullDetailTranscript for FullDetailSink {

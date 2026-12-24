@@ -248,7 +248,7 @@ or a handoff between physical devices.
 [record-session]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-acp-worker/src/worker.rs
 [operation]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/acp/acp-nats/src/client_proxy.rs#L51
 [trogonai]: https://github.com/TrogonStack/trogonai/tree/590caf8c7a05576fde9f9815cda8cd508b8da188
-[inspector]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-server/web/inspector.js
+[inspector]: https://github.com/TrogonStack/trogonai/blob/ba099fb61607f1667798f84bf60b31f8b93d6548/rsworkspace/crates/board/board-server/web/inspector.js
 [picker]: https://github.com/TrogonStack/trogonai/blob/258471403ef93580e6103feaeba861e05feed730/rsworkspace/crates/harness/trogonai-harness-tui-app/src/interactive.rs#L2357
 [listing]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/harness/trogonai-harness-acp/src/native_sessions.rs#L891
 [dashboard]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/sandbox/trogon-sandbox-dashboard/README.md#L3
@@ -258,7 +258,7 @@ or a handoff between physical devices.
 [suggestions]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/board/board-server/web/suggestions.js#L92
 [permission-inbox]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-runtime/src/inbox.rs
 [supervised-tests]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-acp-worker/tests/worker.rs
-[inspector-tests]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-server/tests/sdk/inspector-task-lifecycle.mjs
+[inspector-tests]: https://github.com/TrogonStack/trogonai/blob/ba099fb61607f1667798f84bf60b31f8b93d6548/rsworkspace/crates/board/board-server/tests/sdk/inspector-task-lifecycle.mjs
 [inbox-sync]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/board/board-runtime/src/inbox/triage.rs#L34
 [board-worker]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-acp-worker/src/lib.rs
 [policy]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-acp-worker/src/agent_client.rs

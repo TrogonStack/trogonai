@@ -1,15 +1,13 @@
 // @vitest-environment-options { "url": "https://localhost:8444/provider-settings" }
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
+import { capabilities } from '@/test/dashboard-capabilities';
 
 import ProviderSettings from './provider-settings';
 import { pending } from './test-support';
 
-const markers = [['trogonai-worker-access', 'enabled']].map(([name, content]) =>
-  Object.assign(document.createElement('meta'), { name, content }),
-);
 const plan = {
   state: 'active',
   deployment: { organization: 'example', environment: 'dev', displayName: 'Local account' },
@@ -19,13 +17,18 @@ const plan = {
 const button = (name: string) => screen.getByRole('button', { name });
 const login = 'Continue with Keycloak';
 const switchAccount = 'Use a different Keycloak account';
-const auth = (ttl = '3600') => new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': ttl } });
+const auth = (ttl = '3600', tag = 'shown-tag') =>
+  new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': ttl, 'trogonai-session': tag } });
 const expired = () => new Response(null, { status: 401 });
 const failed = () => new Response('private upstream detail', { status: 503 });
 
 function open(session: Response | Promise<Response>) {
   const request = vi.fn<typeof fetch>().mockReturnValueOnce(Promise.resolve(session));
-  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('fetch', (path: RequestInfo | URL, init?: RequestInit) =>
+    path === '/api/capabilities'
+      ? Promise.resolve(capabilities('worker-access', 'sample-dashboard', 'request-history'))
+      : request(path, init),
+  );
   render(
     <ConsoleSession>
       <ProviderSettings local />
@@ -73,12 +76,7 @@ function expectHidden() {
   expect(screen.queryByRole('button', { name: 'Check OpenRouter access' })).toBeNull();
 }
 
-beforeEach(() => {
-  document.head.append(...markers);
-});
-
 afterEach(() => {
-  markers.forEach((marker) => marker.remove());
   vi.useRealTimers();
   sessionStorage.clear();
   vi.unstubAllGlobals();
@@ -163,6 +161,47 @@ it('hides accounts immediately on sign-out and only confirms after the Console a
     '/auth/logout',
     '/auth/logout',
   ]);
+});
+
+function expectReplaced() {
+  expect(screen.getByRole('alert')).toHaveTextContent(/signed in again in another tab/i);
+  expect(button('Reload')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry sign-out' })).toBeNull();
+  expect(screen.queryByRole('button', { name: login })).toBeNull();
+  expectHidden();
+}
+
+it('names the session it shows when signing out, and again on every retry', async () => {
+  const request = await active();
+  request.mockResolvedValueOnce(failed()).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fireEvent.click(button('Sign out'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry sign-out' }));
+  expect(await screen.findByRole('button', { name: login })).toBeVisible();
+  const signOuts = request.mock.calls.filter(([path]) => path === '/auth/logout');
+  expect(signOuts.map(([, init]) => new Headers(init?.headers).get('trogonai-session'))).toEqual([
+    'shown-tag',
+    'shown-tag',
+  ]);
+});
+
+it('leaves a newer session signed in when a stale tab signs out', async () => {
+  const request = await active();
+  request.mockResolvedValueOnce(new Response(null, { status: 409, headers: { 'trogonai-session': 'mismatch' } }));
+  fireEvent.click(button('Sign out'));
+  await screen.findByRole('alert');
+  expectReplaced();
+  fireEvent.focus(window);
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('stops when another session replaced the one this tab shows', async () => {
+  const request = await active();
+  request.mockResolvedValueOnce(auth('3600', 'newer-tag'));
+  fireEvent.focus(window);
+  await screen.findByRole('alert');
+  expectReplaced();
+  fireEvent.focus(window);
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it.each(['Check connection', 'Manage workers', 'Show events', 'Check OpenRouter access', 'Send test prompt'])(
@@ -296,3 +335,95 @@ it.each(['//other.test/projects', 'https://other.test', '/\\other.test', 'javasc
     expect(request).toHaveBeenCalledTimes(2);
   },
 );
+it('discards a saved destination after the deployment disables that page', async () => {
+  window.history.replaceState(null, '', '/provider-settings?view=personal');
+  sessionStorage.setItem('trogonai.console.return-path', '/gateway');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  open(auth()).mockResolvedValueOnce(Response.json(plan));
+  expect(await screen.findByRole('button', { name: 'Manage workers' })).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Gateway dashboard' })).toBeNull();
+});
+
+it('does not extend the session while waiting for capabilities', async () => {
+  vi.useFakeTimers();
+  const lookup = pending();
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(auth('2')).mockReturnValueOnce(lookup.response);
+  vi.stubGlobal('fetch', request);
+  await act(async () => {
+    render(
+      <ConsoleSession>
+        <ProviderSettings local />
+      </ConsoleSession>,
+    );
+  });
+  expectHidden();
+  await act(async () => vi.advanceTimersByTimeAsync(2_001));
+  await act(async () => lookup.resolve(capabilities()));
+  expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
+  expect(screen.getByRole('status')).toHaveTextContent(/session expired/i);
+  expectHidden();
+});
+
+function openHosted(session: Response) {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(Promise.resolve(session))
+    .mockResolvedValueOnce(capabilities('board'));
+  vi.stubGlobal('fetch', request);
+  render(
+    <ConsoleSession hosted>
+      <p>Hosted page</p>
+    </ConsoleSession>,
+  );
+  return request;
+}
+
+it.each([
+  '/boards/brd-1/issues/ISS-1',
+  '/boards/brd-1/channels?view=tasks&thread=thr-2&message=m-2#comment',
+  '/boards/brd-1/issues/ISS-1#comment?detail',
+])('restores the hosted Board destination %s once after sign-in', async (path) => {
+  window.history.replaceState(null, '', path);
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(path);
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`https://localhost:8444${path}`));
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it.each([
+  '/keys/backends/new',
+  '//other.test/boards?view=tasks',
+  '/boards/../boards#comment',
+  '/boards/%2e%2e/boards?view=tasks',
+])('discards invalid hosted destinations such as %s', async (path) => {
+  window.history.replaceState(null, '', '/provider-settings');
+  sessionStorage.setItem('trogonai.console.return-path', path);
+  const replace = vi.fn();
+  vi.stubGlobal('location', { ...window.location, replace });
+  openHosted(auth());
+  expect(await screen.findByText('Hosted page')).toBeVisible();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});
+
+it.each([
+  ['/provider-settings?view=personal', 'personal'],
+  ['/provider-settings', null],
+] as const)('keeps the settings view on hosted sign-in from %s', async (path, view) => {
+  window.history.replaceState(null, '', path);
+  sessionStorage.setItem('trogonai.console.return-path', '/boards/brd-1');
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.provider-settings.return-view')).toBe(view);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+});

@@ -284,7 +284,7 @@ impl Store {
                 None => None,
             };
             Some(triage::Intake {
-                entry_id: format!("tre-{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
+                entry_id: format!("tre_{}", ulid::Ulid::generate().to_string().to_ascii_lowercase()),
                 form_id: form.id.clone(),
                 form_revision: form.revision,
                 submission_id: issue_key.clone().unwrap_or_default(),

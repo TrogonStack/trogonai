@@ -13,6 +13,11 @@ and no `check:*` task runs them.
 
 Follow repository ADRs during implementation and review.
 
+When adding, extending or reviewing a sandbox provider, use the
+[sandbox provider integration skill](.agents/skills/sandbox-provider-integration/SKILL.md).
+Check the upstream API and configuration inventory and distinguish tenant
+operations, operator access and real backend verification.
+
 A Rust test that needs NATS uses `trogon_nats::test_support` (see
 [ADR 0010](docs/adr/0010-testcontainers-for-infrastructure-tests.md)) and never
 spawns `nats-server` itself, so the testcontainers watchdog removes the server
@@ -37,6 +42,10 @@ to make that a failure, so a run meant to exercise the sandbox cannot pass witho
 doing so. CI sets it in the "Real-bubblewrap tests" job of `ci-sandbox-conformance.yml`
 (`ci:full` on a pull request). The shared bench box's builder image has no bubblewrap:
 run these tests there with `--host-native`, not in the builder container.
+
+The `trogon-sandbox-wasmcloud-worker` tests that compose guests in wasmtime load
+`rsworkspace/target/components/sandbox-wasmcloud`, which `mise run sandbox:wasmcloud-runner`
+builds. Run that task before a scoped worker test run, locally and on the shared bench box.
 
 When an experiment or benchmark compares conditions, follow the
 [run controlled experiments](.agents/skills/run-controlled-experiments/SKILL.md)

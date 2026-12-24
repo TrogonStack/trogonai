@@ -2,7 +2,7 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Tail {
     CorrelatedAbsent,
     WrongRequest,
@@ -16,6 +16,16 @@ enum Tail {
     StaleSignalResult,
     /// The worker closes the input instead of releasing the command.
     Withdrawn,
+    /// The stream ends inside a frame, after the terminal absence: a partial final frame.
+    PartialFrame,
+    /// The stream carries out-of-band control data after the terminal absence.
+    OutOfBand,
+    /// The stream ends cleanly on a frame boundary after a family report, without the terminal absence.
+    EndsWithoutAbsence,
+    /// A single family report names more members than the worker can pin.
+    OversizedFamily,
+    /// The transport itself fails: the connection is reset mid-read after a family report.
+    TransportError,
 }
 
 struct Api {
@@ -107,6 +117,12 @@ async fn control(stream: &mut TcpStream) -> anyhow::Result<CommandWire> {
         );
         bytes.push(byte);
     }
+}
+
+/// Arms an abortive close: a zero linger sends RST when the socket is dropped, so the reader fails
+/// with a transport error instead of seeing the stream end. The reset takes effect on drop.
+fn reset_on_close(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_zero_linger()
 }
 
 fn absence(id: &ExecutionId) -> EventWire {
@@ -206,6 +222,86 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
         ],
     )
     .await?;
+    if matches!(tail, Tail::TransportError) {
+        // A family report and an answered signal prove the collector is reading, then the transport
+        // fails mid-read: the collector's read errors instead of reaching the stream's end, so nothing
+        // may record a clean, frame-aligned end.
+        events(
+            stream,
+            &[EventWire::Family {
+                execution_id: id.clone(),
+                members: vec![Identity {
+                    pid: 44,
+                    start_time: 103,
+                }],
+            }],
+        )
+        .await?;
+        let (request_id, signal) = signal_request(stream, &id).await?;
+        events(
+            stream,
+            &[EventWire::SignalResult {
+                execution_id: id.clone(),
+                request_id,
+                signal,
+                delivered: Delivery::Delivered,
+            }],
+        )
+        .await?;
+        reset_on_close(stream)?;
+        return Ok(());
+    }
+    if matches!(tail, Tail::OversizedFamily) {
+        // A full report at the pinning bound, then a growth report naming new members: the pins must stop
+        // at the bound so the sealed census's argument list stays within its limit, and the family is
+        // marked unprovable.
+        let full = (2..(MAX_FAMILY_MEMBERS as u32 + 2))
+            .map(|pid| Identity {
+                pid,
+                start_time: u64::from(pid) + 1000,
+            })
+            .collect();
+        let growth = (5000..5033)
+            .map(|pid| Identity {
+                pid,
+                start_time: u64::from(pid) + 1000,
+            })
+            .collect();
+        events(
+            stream,
+            &[
+                EventWire::Family {
+                    execution_id: id.clone(),
+                    members: full,
+                },
+                EventWire::Family {
+                    execution_id: id.clone(),
+                    members: growth,
+                },
+            ],
+        )
+        .await?;
+        return Ok(());
+    }
+    if matches!(tail, Tail::EndsWithoutAbsence) {
+        // A family report, then the stream ends on a frame boundary with no terminal absence — what a
+        // collector sees when the guest destroys the supervisor before it reports absence. The concurrent
+        // signal is drained first: closing with unread input would send RST and turn the clean end into a
+        // transport error.
+        events(
+            stream,
+            &[EventWire::Family {
+                execution_id: id.clone(),
+                members: vec![Identity {
+                    pid: 43,
+                    start_time: 102,
+                }],
+            }],
+        )
+        .await?;
+        let _ = signal_request(stream, &id).await?;
+        return Ok(());
+    }
     let (mut request_id, mut signal) = signal_request(stream, &id).await?;
     if matches!(tail, Tail::StaleSignalResult) {
         let stale = EventWire::SignalResult {
@@ -272,6 +368,23 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
         matches!(control(stream).await?, CommandWire::Acknowledge { execution_id } if execution_id == id),
         "fixture expected absence acknowledgement"
     );
+    if matches!(tail, Tail::PartialFrame) {
+        // A frame whose promised body never arrives: the stream ends inside it.
+        let body = br#"{"kind":"Status","execution_id""#;
+        let mut header = vec![1, 0, 0, 0];
+        header.extend_from_slice(&u32::try_from(body.len())?.to_be_bytes());
+        header.extend_from_slice(body);
+        stream.write_all(&header).await?;
+        return Ok(());
+    }
+    if matches!(tail, Tail::OutOfBand) {
+        // Control data outside the framed supervisor protocol on the stderr channel.
+        let mut header = vec![2, 0, 0, 0];
+        header.extend_from_slice(&u32::try_from(5)?.to_be_bytes());
+        header.extend_from_slice(b"noise");
+        stream.write_all(&header).await?;
+        return Ok(());
+    }
     Ok(())
 }
 
@@ -375,6 +488,69 @@ async fn in_flight_signal_after_natural_family_absence_preserves_completed_outpu
     ensure!(
         !controller.signal(15).await?,
         "completed command did not remain a signal no-op"
+    );
+    Ok(())
+}
+
+/// A supervisor stream that ends inside a frame or carries out-of-band control data never proves a clean
+/// end: the collector errors, so a destroyed-custody takeover cannot settle on its family report.
+#[tokio::test]
+async fn a_partial_final_frame_or_out_of_band_data_fails_the_collector() -> anyhow::Result<()> {
+    for tail in [Tail::PartialFrame, Tail::OutOfBand] {
+        let (output, _, controller) = case(tail).await?;
+        ensure!(
+            output.is_err(),
+            "a broken supervisor stream earned completed output for {tail:?}"
+        );
+        ensure!(
+            !controller.stream_ended_cleanly(),
+            "a broken supervisor stream ({tail:?}) recorded a clean end, so its family report would look final"
+        );
+    }
+    Ok(())
+}
+
+/// A stream that ends cleanly on a frame boundary — even without the supervisor's terminal absence, as after
+/// the guest destroys the supervisor — proves every family frame was read, so its report is final.
+#[tokio::test]
+async fn a_clean_stream_end_without_terminal_absence_still_proves_the_family_report_final() -> anyhow::Result<()> {
+    let (output, _, controller) = case(Tail::EndsWithoutAbsence).await?;
+    ensure!(
+        output.is_err(),
+        "a stream without terminal absence earned completed output"
+    );
+    ensure!(
+        controller.stream_ended_cleanly(),
+        "a clean frame-aligned stream end did not record a final family report"
+    );
+    Ok(())
+}
+
+/// A family report larger than the pinning bound stops at the bound: the extra members are not pinned,
+/// the family is marked unprovable, and the pins fit the sealed census's argument limit.
+#[tokio::test]
+async fn an_oversized_family_report_pins_only_up_to_the_bound() -> anyhow::Result<()> {
+    let (_, _, controller) = case(Tail::OversizedFamily).await?;
+    let (family, capped) = controller.family_report();
+    ensure!(capped, "an oversized family report was not marked unprovable");
+    ensure!(
+        family.len() == MAX_FAMILY_MEMBERS,
+        "the pins ({}) must stop at the bound {MAX_FAMILY_MEMBERS}",
+        family.len()
+    );
+    Ok(())
+}
+
+/// A transport failure of the supervisor stream itself — the connection resets mid-read after a family
+/// report — must not record a clean end: the family report it fed the controller is incomplete, so a
+/// destroyed-custody takeover cannot settle on it.
+#[tokio::test]
+async fn a_transport_error_does_not_record_a_clean_stream_end() -> anyhow::Result<()> {
+    let (output, _, controller) = case(Tail::TransportError).await?;
+    ensure!(output.is_err(), "a reset supervisor stream earned completed output");
+    ensure!(
+        !controller.stream_ended_cleanly(),
+        "a reset supervisor stream recorded a clean end, so its family report would look final"
     );
     Ok(())
 }

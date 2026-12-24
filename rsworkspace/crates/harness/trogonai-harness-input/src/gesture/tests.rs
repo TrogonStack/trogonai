@@ -87,6 +87,46 @@ fn a_hint_lapses_exactly_where_its_own_window_ends() {
 }
 
 #[test]
+fn expiring_every_hint_takes_each_down_where_its_own_window_ends() {
+    // The three windows end at 3300, 900 and 1500, so one pass over a growing
+    // clock takes the hints down one at a time, in the order their windows
+    // lapse, and reports exactly which ones were still showing.
+    let mut armed = Gestures::new();
+    armed.press_ctrl_c_exit(at(300));
+    armed.press_escape_clear(at(400));
+    armed.press_escape_interrupt(at(500));
+
+    let at_899 = {
+        let mut gestures = armed;
+        gestures.expire(at(899));
+        gestures
+    };
+    assert!(at_899.is_ctrl_c_exit_armed());
+    assert!(at_899.is_escape_clear_armed());
+    assert!(at_899.is_escape_interrupt_armed());
+
+    let at_901 = {
+        let mut gestures = armed;
+        gestures.expire(at(901));
+        gestures
+    };
+    assert!(at_901.is_ctrl_c_exit_armed());
+    assert!(!at_901.is_escape_clear_armed());
+    assert!(at_901.is_escape_interrupt_armed());
+
+    let mut lapsed = armed;
+    let cleared = lapsed.expire(at(3300));
+    assert!(cleared.ctrl_c_exit());
+    assert!(cleared.escape_clear());
+    assert!(cleared.escape_interrupt());
+    assert!(cleared.any());
+    assert_eq!(lapsed, Gestures::new());
+
+    let unarmed = Gestures::new().expire(at(3300));
+    assert!(!unarmed.any());
+}
+
+#[test]
 fn taking_hints_down_reports_exactly_what_was_showing() {
     let mut gestures = Gestures::new();
     gestures.press_ctrl_c_exit(at(10));

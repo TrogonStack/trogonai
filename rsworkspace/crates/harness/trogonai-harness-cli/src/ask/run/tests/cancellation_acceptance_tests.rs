@@ -477,7 +477,6 @@ fn check_deferred_native_cancellation(publication: DeferredPublication) {
                         None,
                         trogonai_harness_types::UnixMillis::from_system_time(ctx.clock.now()).unwrap(),
                         HistoryAppendMode::FinishedPrompt,
-                        &ctx.log_options,
                         &host,
                     )
                     .await

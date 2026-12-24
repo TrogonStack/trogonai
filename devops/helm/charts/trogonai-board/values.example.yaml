@@ -11,14 +11,9 @@ board:
   oidc:
     issuer: https://identity.example.invalid
     audience: board
-  # Browser sign-in: register <publicUrl>/auth/callback as the client's redirect URI.
-  signIn:
-    publicUrl: https://board.example.invalid
-    clientId: board-web
-    clientSecret:
-      existingSecret: board-oidc-client
-      key: client-secret
-    sessionLifetimeSeconds: 28800
+    # Add the Console's OIDC client id so the Console can call Board with the person's own sign-in.
+    # acceptedAudiences:
+    #   - console
   spicedb:
     endpoint: https://permissions.example.invalid
     tokenSecret:
@@ -46,3 +41,7 @@ ingress:
   className: nginx
   host: board.example.invalid
   tlsSecretName: board-tls
+  notFoundBackend:
+    # Existing Service that returns HTTP 404 for both operational prefixes.
+    name: edge-not-found
+    port: 80

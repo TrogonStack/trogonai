@@ -3,7 +3,7 @@ info:
   title: Board coordination API
   version: 0.1.0
 paths:
-  /v1/boards/{board}/attachments:
+  /v1alpha1/boards/{board}/attachments:
     post:
       operationId: UploadMessageAttachment
       summary: Upload a file of up to 4 MB for a message.
@@ -38,7 +38,7 @@ paths:
           description: The caller cannot upload to this board.
         '413':
           description: The file exceeds the upload limit.
-  /v1/boards/{board}/attachments/{id}:
+  /v1alpha1/boards/{board}/attachments/{id}:
     get:
       operationId: DownloadMessageAttachment
       summary: Read an attachment with current board access.
@@ -55,7 +55,7 @@ paths:
           description: A current Board credential is required.
         '404':
           description: The attachment is unavailable to the caller.
-  /v1/boards/{board}/issues/{issue}/attachments/{number}/download:
+  /v1alpha1/boards/{board}/issues/{issue}/attachments/{number}/download:
     get:
       operationId: DownloadIssueAttachment
       summary: Download an issue attachment as its original binary file.

@@ -1,4 +1,4 @@
-use board_client::{BoardClient, trogonai::board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1alpha1 as api};
 use connectrpc::ErrorCode;
 use serde_json::json;
 
@@ -21,7 +21,7 @@ pub async fn verify(
         .unwrap()
         .into_owned();
     let http = reqwest::Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}/issues/{}/suggestions", issue.id);
+    let base = format!("{endpoint}/v1alpha1/boards/{board}/issues/{}/suggestions", issue.id);
     let proposal = http
         .post(&base)
         .bearer_auth(credential)

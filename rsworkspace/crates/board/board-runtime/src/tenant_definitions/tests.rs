@@ -3,8 +3,15 @@ use crate::access::Caller;
 use crate::test_support::Server;
 use board_domain::board::{AccessContext, Principal};
 use board_domain::tenant_definitions::DefinitionKind;
+use buffa::Message;
 use trogon_decider_runtime::{SnapshotPayloadEncode, SnapshotType, StreamPosition, snapshot::EncodedSnapshot};
 use trogonai_proto::tenants::state_v1;
+
+const PROBLEM_ID: &str = "def_00000000000000000000000001";
+
+const CUSTOM_PROBLEM_ID: &str = "def_00000000000000000000000002";
+
+const GHOST_ID: &str = "def_00000000000000000000000003";
 
 fn admin() -> Caller {
     Caller {
@@ -24,7 +31,7 @@ fn admin() -> Caller {
 
 fn definition(name: &str) -> Definition {
     Definition {
-        id: "problem".into(),
+        id: PROBLEM_ID.into(),
         name: name.into(),
         description: String::new(),
         revision: 0,
@@ -40,16 +47,16 @@ async fn tenant_reads_are_pinned_to_the_requested_head() -> Result<()> {
     let admin = admin();
 
     store
-        .change_tenant_issue_definition(&admin, "problem", 0, Some(definition("Bug")))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 0, Some(definition("Bug")))
         .await?;
     let first_head = store.stream.get_info().await?.state.last_sequence;
     store
-        .change_tenant_issue_definition(&admin, "problem", 1, Some(definition("Incident")))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 1, Some(definition("Incident")))
         .await?;
 
     let at_first = store.tenant_definitions_at(first_head).await?;
-    assert_eq!(at_first.entries["problem"].name, "Bug");
-    assert_eq!(store.tenant_definitions().await?.entries["problem"].name, "Incident");
+    assert_eq!(at_first.entries[PROBLEM_ID].name, "Bug");
+    assert_eq!(store.tenant_definitions().await?.entries[PROBLEM_ID].name, "Incident");
     Ok(())
 }
 
@@ -90,17 +97,17 @@ async fn tenant_reads_reuse_the_decider_command_snapshot() -> Result<()> {
     let admin = admin();
 
     store
-        .change_tenant_issue_definition(&admin, "problem", 0, Some(definition("Bug")))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 0, Some(definition("Bug")))
         .await?;
     let head = store.stream.get_info().await?.state.last_sequence;
     let mut ghost = Catalog::default();
-    ghost.entries.insert("ghost".into(), identified("ghost", "Ghost"));
+    ghost.entries.insert(GHOST_ID.into(), identified(GHOST_ID, "Ghost"));
     let snapshot = TenantDefinitionsState::from_catalog(&ghost);
     let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
     put_snapshot(&bucket, head, &snapshot).await?;
 
     let at_head = store.tenant_definitions_at(head).await?;
-    assert_eq!(at_head.entries["ghost"].name, "Ghost");
+    assert_eq!(at_head.entries[GHOST_ID].name, "Ghost");
     Ok(())
 }
 
@@ -115,46 +122,46 @@ async fn tenant_history_replays_for_missing_corrupt_and_ahead_snapshots() -> Res
     store
         .change_tenant_issue_definition(
             &admin,
-            "custom-problem",
+            CUSTOM_PROBLEM_ID,
             0,
-            Some(identified("custom-problem", "Custom Bug")),
+            Some(identified(CUSTOM_PROBLEM_ID, "Custom Bug")),
         )
         .await?;
     let created_head = store.stream.get_info().await?.state.last_sequence;
     store
         .change_tenant_issue_definition(
             &admin,
-            "custom-problem",
+            CUSTOM_PROBLEM_ID,
             1,
-            Some(identified("custom-problem", "Custom Incident")),
+            Some(identified(CUSTOM_PROBLEM_ID, "Custom Incident")),
         )
         .await?;
     store
-        .change_tenant_issue_definition(&admin, "custom-problem", 2, None)
+        .change_tenant_issue_definition(&admin, CUSTOM_PROBLEM_ID, 2, None)
         .await?;
     let deleted_head = store.stream.get_info().await?.state.last_sequence;
 
     let _ = bucket.delete(snapshot_key()?).await;
     let at_created = store.tenant_definitions_at(created_head).await?;
-    assert_eq!(at_created.entries["custom-problem"].name, "Custom Bug");
+    assert_eq!(at_created.entries[CUSTOM_PROBLEM_ID].name, "Custom Bug");
 
     bucket.put(snapshot_key()?, b"not a snapshot".to_vec().into()).await?;
     let at_created = store.tenant_definitions_at(created_head).await?;
-    assert_eq!(at_created.entries["custom-problem"].name, "Custom Bug");
+    assert_eq!(at_created.entries[CUSTOM_PROBLEM_ID].name, "Custom Bug");
 
     put_snapshot(&bucket, created_head + 100, &TenantDefinitionsState::default()).await?;
     let at_created = store.tenant_definitions_at(created_head).await?;
-    assert_eq!(at_created.entries["custom-problem"].name, "Custom Bug");
+    assert_eq!(at_created.entries[CUSTOM_PROBLEM_ID].name, "Custom Bug");
 
     let at_deleted = store.tenant_state_at(deleted_head).await?;
     assert!(at_deleted.starter_initialized());
-    assert!(!at_deleted.catalog()?.entries.contains_key("custom-problem"));
+    assert!(!at_deleted.catalog()?.entries.contains_key(CUSTOM_PROBLEM_ID));
     assert_eq!(
         at_deleted
             .0
             .revisions
             .iter()
-            .find(|entry| entry.id == "custom-problem")
+            .find(|entry| entry.id == CUSTOM_PROBLEM_ID)
             .map(|entry| entry.revision),
         Some(3)
     );
@@ -167,7 +174,7 @@ async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition(
     let store = Store::open(broker.jetstream().await).await?;
     let admin = admin();
     store
-        .change_tenant_issue_definition(&admin, "problem", 0, Some(definition("Bug")))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 0, Some(definition("Bug")))
         .await?;
     let head = store.stream.get_info().await?.state.last_sequence;
     let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
@@ -179,12 +186,52 @@ async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition(
         ..Default::default()
     });
     put_snapshot(&bucket, head, &malformed).await?;
-    assert_eq!(store.tenant_definitions_at(head).await?.entries["problem"].name, "Bug");
+    assert_eq!(store.tenant_definitions_at(head).await?.entries[PROBLEM_ID].name, "Bug");
     put_snapshot(&bucket, head, &malformed).await?;
     let change = store
-        .change_tenant_issue_definition(&admin, "problem", 1, Some(definition("Incident")))
+        .change_tenant_issue_definition(&admin, PROBLEM_ID, 1, Some(definition("Incident")))
         .await?;
     assert_eq!(change.revision, 2);
-    assert_eq!(store.tenant_definitions().await?.entries["problem"].name, "Incident");
+    assert_eq!(store.tenant_definitions().await?.entries[PROBLEM_ID].name, "Incident");
+    Ok(())
+}
+
+#[tokio::test]
+async fn tenant_catalog_ids_reject_unprefixed_history_at_startup() -> Result<()> {
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let mut bug = identified("bug", "Bug");
+    bug.revision = 1;
+    let changed = v1::DefinitionChanged {
+        id: bug.id.clone(),
+        revision: bug.revision,
+        definition: v1::Definition::from(&bug).into(),
+    };
+    assert!(
+        store
+            .seed_fixture_event(
+                0,
+                SUBJECT.into(),
+                "trogonai.board.tenants.v1.DefinitionChanged",
+                "board-service",
+                changed.encode_to_vec()
+            )
+            .await?
+    );
+    assert!(
+        store
+            .seed_fixture_event(
+                1,
+                SUBJECT.into(),
+                "trogonai.board.tenants.v1.StarterInitialized",
+                "board-service",
+                Vec::new()
+            )
+            .await?
+    );
+    let reopened = Store::open(broker.jetstream().await).await?;
+    let error = reopened.provision_starter_definitions().await.unwrap_err();
+    assert!(format!("{error:#}").contains("tenant definition ID"), "{error:#}");
+    assert_eq!(reopened.stream.get_info().await?.state.last_sequence, 2);
     Ok(())
 }

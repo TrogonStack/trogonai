@@ -29,8 +29,9 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true, optional = true }
+trogon_object_id = { workspace = true, features = ["alloc", "macros", "uuid"] }
 trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
-uuid = { version = "=1.24.0", default-features = false }
+uuid = { version = "=1.29.3", default-features = false }
 
 [dev-dependencies]
 proptest = "1"

@@ -30,7 +30,7 @@ use crate::gateway_ingress::{
 use crate::pull_watchers::SyncRegistration;
 use crate::test_support::Server;
 
-const BOARD: &str = "brd-01jd0000000000000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000000";
 const KEY: &str = "slack-support";
 const TEAM: &str = "T0123";
 const CHANNEL: &str = "C0123";
@@ -295,7 +295,7 @@ fn a_file_keeps_the_same_attachment_id_when_translated_again() {
     let first = content::attachments(TEAM, &message);
     let again = content::attachments(TEAM, &message);
     assert_eq!(first, again);
-    assert_eq!(first[0].id.len(), 22);
+    assert!(first[0].id.starts_with("att_"));
     assert!(crate::attachments::valid_attachment_id(&first[0].id));
     let other_team = content::attachments("T0999", &message);
     assert_ne!(first[0].id, other_team[0].id, "the id is scoped to the message");

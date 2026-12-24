@@ -17,6 +17,10 @@ only, so a results directory whose ``run.json`` names a registry ``dataset``,
 such as Terminal-Bench, is scored as it stands. ``results`` may also be a
 ``results/<name>`` directory.
 
+For every pair of arms it also lists the regressions: tasks one arm passed
+and the other failed on every trial, in both directions, over the tasks both
+ran. A net pass-rate gain never hides a previously solved task that now fails.
+
 When the rows carry token counts, as ``export.py`` writes them, it also
 reports tokens per solved task and compares arms on the same trials: pairs
 match by task and attempt, a pair where either side has no count is skipped,
@@ -116,6 +120,26 @@ def pairs(outcomes: Outcomes) -> dict[tuple[str, str], Estimate]:
     return result
 
 
+def regressions(outcomes: Outcomes) -> dict[tuple[str, str], list[str]]:
+    """Tasks that passed in the first arm and failed in the second, over the
+    tasks both ran. A task counts as passed when any trial passed and failed
+    when no trial passed. Both directions are listed for every pair."""
+    result = {}
+    for a, b in itertools.combinations(sorted(outcomes), 2):
+        shared = sorted(outcomes[a].keys() & outcomes[b].keys())
+        result[(a, b)] = [
+            task
+            for task in shared
+            if any(outcomes[a][task]) and not any(outcomes[b][task])
+        ]
+        result[(b, a)] = [
+            task
+            for task in shared
+            if any(outcomes[b][task]) and not any(outcomes[a][task])
+        ]
+    return result
+
+
 def report(outcomes: Outcomes, dropped: dict[str, int]) -> str:
     lines = ["arm  pass  [95% CI]  SE  tasks"]
     for arm, e in arms(outcomes).items():
@@ -129,6 +153,9 @@ def report(outcomes: Outcomes, dropped: dict[str, int]) -> str:
             f"{a} - {b}: {e.mean:+.1%}  [{e.low:+.1%}, {e.high:+.1%}]  {e.se:.1%}"
             f"  {e.tasks}" + ("" if clear else "  (no clear difference)")
         )
+    lines += ["", "regressions (passed in first, failed in second)  tasks"]
+    for (a, b), tasks in regressions(outcomes).items():
+        lines.append(f"{a} -> {b}: {', '.join(tasks) if tasks else 'none'}")
     if dropped:
         summary = ", ".join(f"{task} ({n})" for task, n in sorted(dropped.items()))
         lines += ["", f"excluded tasks, trials dropped: {summary}"]

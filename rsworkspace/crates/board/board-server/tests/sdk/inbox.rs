@@ -30,7 +30,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let owner = board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?;
     let observer_rpc = board_client::connect(&endpoint, Protocol::Grpc, Some(&auth.observer), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     owner
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -39,7 +39,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         })
         .await?;
     let http = reqwest::Client::new();
-    let mutate = format!("{endpoint}/v1/boards/{board}:mutate");
+    let mutate = format!("{endpoint}/v1alpha1/boards/{board}:mutate");
     http.post(&mutate)
         .bearer_auth(&auth.owner)
         .json(&json!({"grant":{"id":"observer","pattern":"*","grantee":{"person":"observer"},"permissions":["PERMISSION_READ","PERMISSION_POST"]}}))
@@ -47,7 +47,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .await?
         .error_for_status()?;
     let issue: Value = http
-        .post(format!("{endpoint}/v1/boards/{board}/issues"))
+        .post(format!("{endpoint}/v1alpha1/boards/{board}/issues"))
         .bearer_auth(&auth.owner)
         .json(&json!({"channel":"eng","title":"Review the release"}))
         .send()
@@ -56,7 +56,8 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .json()
         .await?;
     let issue_id = issue["id"].as_str().unwrap().to_owned();
-    let subscription = format!("{endpoint}/v1/boards/{board}/issues/{issue_id}/subscription");
+    let thread_id = issue["threadId"].as_str().unwrap();
+    let subscription = format!("{endpoint}/v1alpha1/boards/{board}/issues/{issue_id}/subscription");
     http.put(&subscription)
         .bearer_auth(&auth.observer)
         .json(&json!({"subscribed":true}))
@@ -65,7 +66,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .error_for_status()?;
     let comment = |key: &str, text: &str| {
         http.post(format!(
-            "{endpoint}/v1/boards/{board}/threads/{issue_id}/messages:write"
+            "{endpoint}/v1alpha1/boards/{board}/threads/{thread_id}/messages:write"
         ))
         .bearer_auth(&auth.owner)
         .header("Idempotency-Key", key)
@@ -76,7 +77,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .await?
         .error_for_status()?;
 
-    let inbox_url = format!("{endpoint}/v1/boards/{board}/inbox");
+    let inbox_url = format!("{endpoint}/v1alpha1/boards/{board}/inbox");
     let read = || http.get(&inbox_url).bearer_auth(&auth.observer);
     let first: Value = read().send().await?.error_for_status()?.json().await?;
     assert_eq!(first["unreadCount"], "1");
@@ -158,7 +159,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
             .any(|reason| reason["kind"] == "reminder")
     );
     let before: Value = http
-        .get(format!("{endpoint}/v1/boards/{board}/issues/{issue_id}"))
+        .get(format!("{endpoint}/v1alpha1/boards/{board}/issues/{issue_id}"))
         .bearer_auth(&auth.owner)
         .send()
         .await?
@@ -172,7 +173,7 @@ async fn authenticated_inbox_rest_and_rpc_cover_read_rules() -> anyhow::Result<(
         .await?
         .error_for_status()?;
     let after: Value = http
-        .get(format!("{endpoint}/v1/boards/{board}/issues/{issue_id}"))
+        .get(format!("{endpoint}/v1alpha1/boards/{board}/issues/{issue_id}"))
         .bearer_auth(&auth.owner)
         .send()
         .await?

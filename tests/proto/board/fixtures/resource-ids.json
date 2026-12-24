@@ -1,0 +1,256 @@
+[
+  {
+    "name": "issue uses its own ID",
+    "type": "trogonai.board.v1alpha1.GetIssueRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "iss_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "issue lookup rejects a hyphenated ID",
+    "type": "trogonai.board.v1alpha1.GetIssueRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "iss-01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.pattern",
+        "fieldPath": [
+          {
+            "fieldName": "issue_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "board-local decimal issue number",
+    "type": "trogonai.board.v1alpha1.GetIssueRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "42"
+    },
+    "valid": true
+  },
+  {
+    "name": "board-local issue number with leading hash",
+    "type": "trogonai.board.v1alpha1.GetIssueRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "#42"
+    },
+    "valid": true
+  },
+  {
+    "name": "reply ID cannot identify an issue",
+    "type": "trogonai.board.v1alpha1.GetIssueRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "msg_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.pattern",
+        "fieldPath": [
+          {
+            "fieldName": "issue_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "reply lookup resolves to its thread",
+    "type": "trogonai.board.v1alpha1.GetThreadRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "threadId": "msg_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "first message shares its thread ID",
+    "type": "trogonai.board.v1alpha1.Message",
+    "message": {
+      "id": "thr_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "reply ID can be allocated by the server",
+    "type": "trogonai.board.v1alpha1.Reply",
+    "message": {},
+    "valid": true
+  },
+  {
+    "name": "task creation allows server allocation",
+    "type": "trogonai.board.v1alpha1.ChangeTaskRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "create": {}
+    },
+    "valid": true
+  },
+  {
+    "name": "schedule uses a schedule ID",
+    "type": "trogonai.board.v1alpha1.GetScheduleRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "scheduleId": "sch_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "a project cannot identify a schedule",
+    "type": "trogonai.board.v1alpha1.GetScheduleRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "scheduleId": "bpr_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "schedule_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "project accepts a generated client ID",
+    "type": "trogonai.board.v1alpha1.GetBoardProjectRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "projectId": "bpr_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "triage entry belongs to an issue",
+    "type": "trogonai.board.v1alpha1.IssueTriageEntry",
+    "message": {
+      "id": "tre_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "iss_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "artifact belongs to an issue",
+    "type": "trogonai.board.v1alpha1.IssueArtifact",
+    "message": {
+      "id": "art_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "iss_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "thread lookup rejects a hyphenated reply ID",
+    "type": "trogonai.board.v1alpha1.GetThreadRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "threadId": "msg-01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.pattern",
+        "fieldPath": [
+          {
+            "fieldName": "thread_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "issue lookup rejects discussion ID",
+    "type": "trogonai.board.v1alpha1.GetIssueRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "thr_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.pattern",
+        "fieldPath": [
+          {
+            "fieldName": "issue_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "task accepts task ID",
+    "type": "trogonai.board.v1alpha1.ChangeTaskRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "taskId": "tsk_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "cancel": {}
+    },
+    "valid": true
+  },
+  {
+    "name": "task rejects discussion ID",
+    "type": "trogonai.board.v1alpha1.ChangeTaskRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "taskId": "thr_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "cancel": {}
+    },
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "string.prefix",
+        "fieldPath": [
+          {
+            "fieldName": "task_id"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "qualified parent issue",
+    "type": "trogonai.board.v1alpha1.SetParent",
+    "message": {
+      "parentIssueId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2/iss_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "qualified parent by number",
+    "type": "trogonai.board.v1alpha1.SetParent",
+    "message": {
+      "parentIssueId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2/#5"
+    },
+    "valid": true
+  },
+  {
+    "name": "inbox targets threadId",
+    "type": "trogonai.board.v1alpha1.MarkInboxReadRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "threadId": "thr_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  },
+  {
+    "name": "inbox targets issueId",
+    "type": "trogonai.board.v1alpha1.MarkInboxReadRequest",
+    "message": {
+      "boardId": "brd_01hzx3k5m7n9p1q3r5s7t9v0w2",
+      "issueId": "iss_01hzx3k5m7n9p1q3r5s7t9v0w2"
+    },
+    "valid": true
+  }
+]

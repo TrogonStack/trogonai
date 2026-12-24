@@ -162,7 +162,7 @@ pub(super) async fn threads(
     let board = &reads.board;
     let channel = query.channel.as_deref().map(channel_selector).transpose()?;
     let after = match query.after.as_deref() {
-        Some(value) if value.starts_with("thr-") || value.starts_with("msg-") => {
+        Some(value) if board_runtime::valid_message_id(value) => {
             let anchor = Lookups::open(store)
                 .await
                 .map_err(|_| ReadError::UNAVAILABLE)?

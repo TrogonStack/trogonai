@@ -11,8 +11,8 @@ use board_domain::{
 use board_runtime::{Store, access::Caller, issue_relationships::BoardCallers};
 use trogon_decider::{EventEncode, EventType};
 
-const FIRST: &str = "brd-01jd0000000000000000000030";
-const SECOND: &str = "brd-01jd0000000000000000000031";
+const FIRST: &str = "brd_01jd0000000000000000000030";
+const SECOND: &str = "brd_01jd0000000000000000000031";
 
 struct Credentials {
     who: Caller,
@@ -247,7 +247,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     let visible = first.scoped_relationships(FIRST, &all, &a.id).await.unwrap();
     assert_eq!(visible.children, [remote.clone(), c.id.clone()]);
     let filter = board_runtime::feed::EventFilter {
-        thread: Some(a.id.clone()),
+        thread: Some(a.thread_id.clone()),
         kinds: ["issue.child_placed".into()].into(),
         ..Default::default()
     };
@@ -319,7 +319,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
     }
     let (canonical_board, canonical_id) = if l.is_ok() { (SECOND, &b.id) } else { (FIRST, &a.id) };
     let filter = board_runtime::feed::EventFilter {
-        thread: Some(canonical_id.clone()),
+        thread: board_domain::board::issue_thread_id(canonical_id),
         kinds: ["issue.duplicate_marked".into()].into(),
         ..Default::default()
     };

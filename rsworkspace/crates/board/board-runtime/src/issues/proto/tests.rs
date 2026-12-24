@@ -4,6 +4,7 @@ use crate::test_support::Server;
 #[cfg(feature = "test-support")]
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
 use board_domain::issue::{IssueStatus, NewIssue};
+use board_domain::tenant_definitions::constants::{BUG_ID, PRIORITY_ID, URGENT_ID};
 #[cfg(feature = "test-support")]
 use board_domain::transfer_process::RecordTransferProgress;
 #[cfg(feature = "test-support")]
@@ -12,12 +13,67 @@ use trogon_decider::{EventData, EventDecode, EventType};
 #[cfg(feature = "test-support")]
 use trogon_decider_runtime::{StreamPosition, snapshot::EncodedSnapshot};
 
+#[test]
+fn stored_resource_ids_require_their_own_prefix() {
+    let mut entry = v1::TriageEntry {
+        id: "tre_01jd0000000000000000000001".into(),
+        issue_id: "iss_01jd0000000000000000000001".into(),
+        form_id: "form".into(),
+        state: "pending".into(),
+        ..Default::default()
+    };
+    assert!(triage::entry_from_proto(&entry).is_ok());
+    entry.id = entry.issue_id.clone();
+    assert!(triage::entry_from_proto(&entry).is_err());
+    entry.id = "tre_01jd0000000000000000000001".into();
+    entry.issue_id = "issue".into();
+    assert!(triage::entry_from_proto(&entry).is_err());
+}
+
+#[test]
+fn stored_resource_ids_reject_unprefixed_workflow_steps() {
+    let change = |id: &str| v1::StatusChange {
+        to: v1::StatusDescriptor::default().into(),
+        to_step: v1::StatusStepDescriptor {
+            id: id.into(),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    assert!(status_change_from_proto(&change("wfs_in-progress")).is_ok());
+    assert!(status_change_from_proto(&change("in-progress")).is_err());
+}
+
+#[test]
+fn stored_resource_ids_require_a_suggestion_and_its_issue() {
+    let mut item = v1::Suggestion {
+        id: "sug_01jd0000000000000000000001".into(),
+        issue_id: "iss_01jd0000000000000000000001".into(),
+        proposal: proposal_to_proto(&Proposal {
+            action: Action::AddLabel("bug".into()),
+            confidence: None,
+            rationale: None,
+        })
+        .into(),
+        state: suggestion_state_to_proto(State::Pending).into(),
+        ..Default::default()
+    };
+    assert!(suggestion_from_proto(&item).is_ok());
+    item.id = "01jd0000000000000000000001".into();
+    assert!(suggestion_from_proto(&item).is_err());
+    item.id = "sug_01jd0000000000000000000001".into();
+    item.issue_id = item.id.clone();
+    assert!(suggestion_from_proto(&item).is_err());
+}
+
 fn issue(id: &str, number: u64, revision: u64) -> Issue {
     Issue {
         silent_mentions: Default::default(),
         attachments: Vec::new(),
         attachment_origin: None,
         id: id.to_owned(),
+        thread_id: board_domain::board::issue_thread_id(id).unwrap(),
         number,
         revision,
         pinned: false,
@@ -45,34 +101,48 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
 fn lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-a".to_owned(),
-            id: "issue-1".to_owned(),
+            board: "brd_01jd0000000000000000000001".to_owned(),
+            id: "iss_01jd0000000000000000000001".to_owned(),
             number: 7,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
     )
     .unwrap();
-    TransferLock::new(identity, issue("issue-1", 7, 3), "board-a", 7, 1_000).unwrap()
+    TransferLock::new(
+        identity,
+        issue("iss_01jd0000000000000000000001", 7, 3),
+        "brd_01jd0000000000000000000001",
+        7,
+        1_000,
+    )
+    .unwrap()
 }
 
 #[cfg(feature = "test-support")]
 fn competing_lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-c".to_owned(),
-            id: "issue-2".to_owned(),
+            board: "brd_01jd0000000000000000000003".to_owned(),
+            id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
     )
     .unwrap();
-    TransferLock::new(identity, issue("issue-2", 8, 3), "board-c", 8, 1_000).unwrap()
+    TransferLock::new(
+        identity,
+        issue("iss_01jd0000000000000000000002", 8, 3),
+        "brd_01jd0000000000000000000003",
+        8,
+        1_000,
+    )
+    .unwrap()
 }
 
 fn arrival(lock: &TransferLock) -> TransferArrival {
@@ -83,7 +153,7 @@ fn arrival(lock: &TransferLock) -> TransferArrival {
         transfer_id: lock.id.clone(),
         source: lock.identity.source.clone(),
         destination: IssueLocation {
-            board: "board-b".to_owned(),
+            board: "brd_01jd0000000000000000000002".to_owned(),
             id: accepted.id.clone(),
             number: accepted.number,
         },
@@ -112,6 +182,17 @@ fn round_trip(event: TransferEvent) -> TransferEvent {
         .into_decoded()
         .unwrap();
     decode_transfer(&decoded).unwrap().unwrap()
+}
+
+#[test]
+fn transfer_decode_rejects_invalid_resource_ids() {
+    let mut moved = arrival(&lock()).transfer;
+    assert_eq!(transfer_from_proto(&transfer_to_proto(&moved)).unwrap(), moved);
+    moved.destination_step_id = Some("review".into());
+    assert!(transfer_from_proto(&transfer_to_proto(&moved)).is_err());
+    moved.destination_step_id = None;
+    moved.receipt.destination.id = "other".into();
+    assert!(transfer_from_proto(&transfer_to_proto(&moved)).is_err());
 }
 
 #[test]
@@ -153,13 +234,16 @@ fn saga_snapshots_restore_the_fencing_and_decision_indexes() {
     let book = book
         .evolve(&TransferEvent::Locked(lock.clone()).ledger_event())
         .unwrap();
-    assert!(matches!(book.get("issue-1"), Err(IssueError::TransferLocked { .. })));
+    assert!(matches!(
+        book.get("iss_01jd0000000000000000000001"),
+        Err(IssueError::TransferLocked { .. })
+    ));
     assert!(matches!(book.get("#7"), Err(IssueError::TransferLocked { .. })));
 
     let restored = Book::from_state(book.to_state()).unwrap();
     assert_eq!(restored.transfers.saga.lock(&lock.id), Some(&lock));
     assert!(matches!(
-        restored.get("issue-1"),
+        restored.get("iss_01jd0000000000000000000001"),
         Err(IssueError::TransferLocked { .. })
     ));
 
@@ -174,7 +258,7 @@ fn saga_snapshots_restore_the_fencing_and_decision_indexes() {
         restored.transfers.saga.retry("actor", "key"),
         Some(TransferRetry::Unlocked(rejection))
     );
-    assert!(restored.get("issue-1").is_ok());
+    assert!(restored.get("iss_01jd0000000000000000000001").is_ok());
 }
 
 #[cfg(feature = "test-support")]
@@ -182,7 +266,7 @@ fn saga_snapshots_restore_the_fencing_and_decision_indexes() {
 async fn an_ambiguous_snapshot_is_rejected_and_replayed_from_the_stream() -> Result<()> {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
-    let board = "brd-01jd0000000000000000000063";
+    let board = "brd_01jd0000000000000000000063";
     let who = Caller {
         access: AccessContext {
             github: None,
@@ -200,7 +284,7 @@ async fn an_ambiguous_snapshot_is_rejected_and_replayed_from_the_stream() -> Res
         .mutate_board(board, &who, BoardAction::Create { name: board.into() })
         .await?;
     let created = store
-        .create_issue(board, &who, issue("issue-1", 1, 1).data, None)
+        .create_issue(board, &who, issue("iss_01jd0000000000000000000001", 1, 1).data, None)
         .await?;
 
     let winner_lock = lock();
@@ -248,10 +332,17 @@ fn a_duplicate_arrival_does_not_overwrite_newer_issue_state() {
         issue: arrival.issue.clone(),
     };
     let mut book = Book::default().evolve(&event.ledger_event()).unwrap();
-    book.issues.get_mut("issue-1").unwrap().data.title = "Newer title".to_owned();
+    book.issues
+        .get_mut("iss_01jd0000000000000000000001")
+        .unwrap()
+        .data
+        .title = "Newer title".to_owned();
 
     let book = book.evolve(&event.ledger_event()).unwrap();
-    assert_eq!(book.issues.get("issue-1").unwrap().data.title, "Newer title");
+    assert_eq!(
+        book.issues.get("iss_01jd0000000000000000000001").unwrap().data.title,
+        "Newer title"
+    );
 
     let mut conflicting = arrival;
     conflicting.issue.data.title = "Conflicting".to_owned();
@@ -301,9 +392,9 @@ fn catalog_changes_that_would_invalidate_a_locked_suggestion_are_fenced() {
         .entry(lock.issue.id.clone())
         .or_default()
         .insert(
-            "suggestion-1".to_owned(),
+            "sug_01jd0000000000000000000001".to_owned(),
             Suggestion {
-                id: "suggestion-1".to_owned(),
+                id: "sug_01jd0000000000000000000001".to_owned(),
                 issue_id: lock.issue.id.clone(),
                 actor_id: "actor".to_owned(),
                 proposal: Proposal {
@@ -338,7 +429,7 @@ fn catalog_changes_that_would_invalidate_a_locked_suggestion_are_fenced() {
 async fn concurrent_starts_append_one_lock_receipt() {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await.unwrap();
-    let board = "brd-01jd0000000000000000000000";
+    let board = "brd_01jd0000000000000000000000";
     let lock = lock();
     let command = RecordTransferProgress {
         event: v1::TransferProcessEvent {
@@ -361,4 +452,27 @@ async fn concurrent_starts_append_one_lock_receipt() {
         .unwrap();
     let last = store.stream().get_last_raw_message_by_subject(&subject).await.unwrap();
     assert_eq!(first.sequence, last.sequence);
+}
+
+#[test]
+fn tenant_catalog_ids_are_required_on_replayed_assignments() {
+    let decode = |issue_type: &str, field: &str, value: FieldValue| {
+        assignments_from_proto(&assignments_to_proto(&Assignments {
+            issue_type: Some(issue_type.into()),
+            fields: [(field.into(), value)].into(),
+            ..Default::default()
+        }))
+    };
+    assert!(decode(BUG_ID, PRIORITY_ID, FieldValue::SingleSelect(URGENT_ID.into())).is_ok());
+    assert!(decode("bug", PRIORITY_ID, FieldValue::Text("ok".into())).is_err());
+    assert!(decode(BUG_ID, "priority", FieldValue::Text("ok".into())).is_err());
+    assert!(decode(BUG_ID, PRIORITY_ID, FieldValue::SingleSelect("p0".into())).is_err());
+    assert!(
+        decode(
+            BUG_ID,
+            PRIORITY_ID,
+            FieldValue::MultiSelect([URGENT_ID.into(), "p1".into()].into())
+        )
+        .is_err()
+    );
 }

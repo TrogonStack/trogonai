@@ -21,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use board_client::live_probe::{ProbeReply, ProbeRequest, probe_subject};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use connectrpc::RequestContext;
 use futures_util::StreamExt;
 use http::{HeaderMap, header::CACHE_CONTROL};
@@ -229,8 +229,10 @@ async fn recorded(
     let now = now_ms().map_err(|error| failure(service_error(error)))?;
     Ok(state
         .task()
-        .map(crate::rpc::task_out)
-        .and_then(|task| RecordedRun::of(board, thread, &task, now)))
+        .map(|task| crate::rpc::task_out(thread, task))
+        .transpose()
+        .map_err(failure)?
+        .and_then(|task| RecordedRun::of(board, &task.id, &task, now)))
 }
 
 async fn verify(gateway: &Gateway, board: &str, thread: &str, headers: HeaderMap) -> Result<Outcome, Response> {
@@ -248,9 +250,9 @@ async fn verify(gateway: &Gateway, board: &str, thread: &str, headers: HeaderMap
     let request = ProbeRequest {
         nonce: nonce.clone(),
         board: board.to_owned(),
-        task: thread.clone(),
+        task: before.task.clone(),
     };
-    let subject = probe_subject(board, &thread);
+    let subject = probe_subject(board, &before.task);
     let replies = match ask(
         &gateway.store.nats_client(),
         subject,
@@ -271,7 +273,7 @@ async fn verify(gateway: &Gateway, board: &str, thread: &str, headers: HeaderMap
     Ok(settle(&before, after.as_ref(), &nonce, &replies, now))
 }
 
-/// `GET /v1/boards/{board}/threads/{thread}/live-run`: probe the task's
+/// `GET /v1alpha1/boards/{board}/threads/{thread}/live-run`: probe the task's
 /// worker now. Readers of the thread may ask; the answer never carries more
 /// than the thread's recorded live run already shows, plus an opaque
 /// process identity.

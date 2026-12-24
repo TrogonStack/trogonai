@@ -10,6 +10,7 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
         attachments: Vec::new(),
         attachment_origin: None,
         id: id.to_owned(),
+        thread_id: crate::board::issue_thread_id(id).unwrap(),
         number,
         revision,
         pinned: false,
@@ -37,11 +38,11 @@ fn issue(id: &str, number: u64, revision: u64) -> Issue {
 fn identity(actor: &str, key: &str) -> TransferIdentity {
     TransferIdentity::new(
         IssueLocation {
-            board: "board-a".to_owned(),
-            id: "issue-1".to_owned(),
+            board: "brd_01jd0000000000000000000001".to_owned(),
+            id: "iss_01jd0000000000000000000001".to_owned(),
             number: 7,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         actor,
         key,
         Some(3),
@@ -50,23 +51,37 @@ fn identity(actor: &str, key: &str) -> TransferIdentity {
 }
 
 fn lock(actor: &str, key: &str) -> TransferLock {
-    TransferLock::new(identity(actor, key), issue("issue-1", 7, 3), "board-a", 7, 1_000).unwrap()
+    TransferLock::new(
+        identity(actor, key),
+        issue("iss_01jd0000000000000000000001", 7, 3),
+        "brd_01jd0000000000000000000001",
+        7,
+        1_000,
+    )
+    .unwrap()
 }
 
 fn competing_lock() -> TransferLock {
     let identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-c".to_owned(),
-            id: "issue-2".to_owned(),
+            board: "brd_01jd0000000000000000000003".to_owned(),
+            id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
     )
     .unwrap();
-    TransferLock::new(identity, issue("issue-2", 8, 3), "board-c", 8, 1_000).unwrap()
+    TransferLock::new(
+        identity,
+        issue("iss_01jd0000000000000000000002", 8, 3),
+        "brd_01jd0000000000000000000003",
+        8,
+        1_000,
+    )
+    .unwrap()
 }
 
 fn arrival(lock: &TransferLock) -> TransferArrival {
@@ -94,15 +109,36 @@ fn apply(saga: &mut TransferSaga, command: TransferCommand) -> bool {
 }
 
 #[test]
+fn transfer_ids_require_canonical_board_and_issue_ids() {
+    let mut transfer = identity("actor", "key");
+    let source = transfer.source.clone();
+    transfer.source.board = "source".into();
+    assert!(transfer.validate().is_err());
+    transfer.source = source.clone();
+    transfer.source.id = "thr_01jd0000000000000000000001".into();
+    assert!(transfer.validate().is_err());
+    transfer.source = source;
+    transfer.destination_board = "brd_invalid".into();
+    assert!(transfer.validate().is_err());
+
+    let mut lock = lock("actor", "key");
+    let mut moved = arrival(&lock).transfer;
+    lock.home = "home".into();
+    assert!(lock.validate().is_err());
+    moved.home = "home".into();
+    assert!(moved.validate().is_err());
+}
+
+#[test]
 fn lock_retains_the_issue_for_retry_and_fences_reads_and_mutations() {
     let mut saga = TransferSaga::default();
     let lock = lock("actor", "key");
 
     assert!(apply(&mut saga, TransferCommand::Lock(lock.clone())));
-    assert_eq!(saga.lock_for_issue("issue-1"), Some(&lock));
+    assert_eq!(saga.lock_for_issue("iss_01jd0000000000000000000001"), Some(&lock));
     assert_eq!(saga.lock_for_number(7), Some(&lock));
     assert_eq!(
-        saga.ensure_unlocked("issue-1"),
+        saga.ensure_unlocked("iss_01jd0000000000000000000001"),
         Err(TransferSagaError::IssueLocked {
             transfer_id: lock.id.to_string()
         })
@@ -117,7 +153,7 @@ fn lock_identity_is_stable_and_key_reuse_conflicts() {
     let mut saga = TransferSaga::default();
     let original = lock("actor", "key");
     let mut changed = original.clone();
-    changed.home = "other-home".to_owned();
+    changed.home = "brd_01jd0000000000000000000004".to_owned();
 
     apply(&mut saga, TransferCommand::Lock(original.clone()));
     assert_eq!(original.id, identity("actor", "key").id());
@@ -128,17 +164,24 @@ fn lock_identity_is_stable_and_key_reuse_conflicts() {
 
     let other_identity = TransferIdentity::new(
         IssueLocation {
-            board: "board-a".to_owned(),
-            id: "issue-2".to_owned(),
+            board: "brd_01jd0000000000000000000001".to_owned(),
+            id: "iss_01jd0000000000000000000002".to_owned(),
             number: 8,
         },
-        "board-b",
+        "brd_01jd0000000000000000000002",
         "actor",
         "key",
         Some(3),
     )
     .unwrap();
-    let other = TransferLock::new(other_identity, issue("issue-2", 8, 3), "board-a", 8, 1_000).unwrap();
+    let other = TransferLock::new(
+        other_identity,
+        issue("iss_01jd0000000000000000000002", 8, 3),
+        "brd_01jd0000000000000000000001",
+        8,
+        1_000,
+    )
+    .unwrap();
     assert_eq!(
         saga.decide(TransferCommand::Lock(other)),
         Err(TransferSagaError::KeyConflict)
@@ -156,7 +199,7 @@ fn deadlines_distinguish_live_requests_from_abandoned_locks_without_unlocking() 
     assert_eq!(saga.lock_status(&id, 1_000), TransferLockStatus::Abandoned);
     assert_eq!(saga.live_locks(999).count(), 1);
     assert_eq!(saga.abandoned_locks(1_000).count(), 1);
-    assert!(saga.ensure_unlocked("issue-1").is_err());
+    assert!(saga.ensure_unlocked("iss_01jd0000000000000000000001").is_err());
 }
 
 #[test]
@@ -213,7 +256,7 @@ fn source_unlock_requires_the_exact_durable_rejection() {
 
     assert!(apply(&mut saga, TransferCommand::Reject(rejection.clone())));
     assert!(apply(&mut saga, TransferCommand::Unlock(rejection.clone())));
-    assert!(saga.lock_for_issue("issue-1").is_none());
+    assert!(saga.lock_for_issue("iss_01jd0000000000000000000001").is_none());
     assert_eq!(
         saga.retry("actor", "key"),
         Some(TransferRetry::Unlocked(rejection.clone()))
@@ -236,7 +279,7 @@ fn departed_requires_the_lock_and_is_idempotent_after_completion() {
 
     apply(&mut saga, TransferCommand::Lock(lock));
     assert!(apply(&mut saga, TransferCommand::Depart(transfer.clone())));
-    assert!(saga.lock_for_issue("issue-1").is_none());
+    assert!(saga.lock_for_issue("iss_01jd0000000000000000000001").is_none());
     assert_eq!(
         saga.retry("actor", "key"),
         Some(TransferRetry::Departed(transfer.clone()))
@@ -254,7 +297,7 @@ fn a_stale_lock_or_rejection_cannot_replace_a_settled_request() {
     apply(&mut saga, TransferCommand::Unlock(rejection.clone()));
 
     assert!(!apply(&mut saga, TransferCommand::Lock(lock)));
-    assert!(saga.lock_for_issue("issue-1").is_none());
+    assert!(saga.lock_for_issue("iss_01jd0000000000000000000001").is_none());
     assert!(!apply(&mut saga, TransferCommand::Reject(rejection)));
 }
 

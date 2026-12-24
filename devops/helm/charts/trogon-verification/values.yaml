@@ -1,0 +1,44 @@
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogon-verification
+  tag: ""
+  digest: ""
+imagePullSecrets: []
+
+verification:
+  project: ""
+  # Copy the complete incarnation returned by init, including spaces.
+  incarnation: ""
+  target: ""
+  trustSecret: ""
+  natsUrl: ""
+  credentialsSecret: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+
+scheduler:
+  natsUrl: ""
+  credentialsSecret: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+
+dashboard:
+  enabled: false
+  # A separate identity on the verification account.
+  credentialsSecret: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi

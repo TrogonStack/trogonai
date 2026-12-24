@@ -49,7 +49,7 @@ impl AdmittedMcpGrant {
             .as_option()
             .filter(|role| !role.value.is_empty())
             .cloned()
-            .ok_or(AdmissionError::AnonymousBinding)?;
+            .ok_or(AdmissionError::MissingCredentialRole)?;
         Ok(Self { grant, recipient })
     }
 

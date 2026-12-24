@@ -1,5 +1,6 @@
 //! Board projects: a tenant-scoped outcome, timeline, membership set, and health history.
 
+use crate::board::{valid_board_id, valid_issue_id, valid_prefixed_ulid};
 use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,7 +110,7 @@ pub struct ProjectHealthUpdate {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
-    pub tenant_id: String,
+    pub parent: String,
     pub home_board_id: String,
     pub id: String,
     pub revision: u64,
@@ -167,8 +168,8 @@ impl Project {
     fn validate(&self) -> Result<(), ProjectError> {
         if !valid_project_id(&self.id)
             || !valid_board_id(&self.home_board_id)
-            || self.tenant_id.trim().is_empty()
-            || self.tenant_id.len() > 128
+            || self.parent.trim().is_empty()
+            || self.parent.len() > 128
             || !valid_name(&self.name)
             || self.outcome.trim().is_empty()
             || self.outcome.len() > 4096
@@ -211,7 +212,7 @@ impl Project {
         let mut membership_ids = BTreeSet::new();
         for membership in self.memberships.values() {
             if !valid_board_id(&membership.board_id)
-                || !valid_id(&membership.issue_id)
+                || !valid_issue_id(&membership.issue_id)
                 || !membership_ids.insert(membership.coordinate())
                 || !valid_optional_date(membership.planned_start_date.as_deref())
                 || !valid_optional_date(membership.planned_target_date.as_deref())
@@ -306,7 +307,7 @@ pub enum ProjectIntent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectCommand {
-    pub tenant_id: String,
+    pub parent: String,
     pub project_id: String,
     pub expected_revision: u64,
     pub actor: String,
@@ -332,7 +333,7 @@ impl Decider for ProjectCommand {
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
-        &self.tenant_id
+        &self.parent
     }
 
     fn decide(state: &ProjectState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
@@ -348,7 +349,7 @@ impl Decider for ProjectCommand {
                     return Err(ProjectError::AlreadyExists);
                 }
                 let project = Project {
-                    tenant_id: command.tenant_id.clone(),
+                    parent: command.parent.clone(),
                     home_board_id: create.home_board_id.clone(),
                     id: command.project_id.clone(),
                     revision: 1,
@@ -369,7 +370,7 @@ impl Decider for ProjectCommand {
             }
             intent => {
                 let current = state.projects.get(&command.project_id).ok_or(ProjectError::Missing)?;
-                if current.tenant_id != command.tenant_id {
+                if current.parent != command.parent {
                     return Err(ProjectError::TenantMismatch);
                 }
                 if let ProjectIntent::PostHealthUpdate { update } = intent
@@ -568,8 +569,7 @@ impl Evolve<ProjectEvent> for ProjectState {
         project.validate()?;
         match self.projects.get(&project.id) {
             Some(current)
-                if current.tenant_id == project.tenant_id && project.revision == current.revision.saturating_add(1) => {
-            }
+                if current.parent == project.parent && project.revision == current.revision.saturating_add(1) => {}
             None if project.revision == 1 => {}
             _ => return Err(ProjectError::Invalid("project event revision")),
         }
@@ -597,15 +597,7 @@ pub enum ProjectError {
 }
 
 pub fn valid_project_id(value: &str) -> bool {
-    value
-        .strip_prefix("bpr-")
-        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
-fn valid_board_id(value: &str) -> bool {
-    value
-        .strip_prefix("brd-")
-        .is_some_and(|id| id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    valid_prefixed_ulid(value, "bpr_")
 }
 
 fn valid_id(value: &str) -> bool {

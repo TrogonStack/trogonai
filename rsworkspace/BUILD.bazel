@@ -35,3 +35,12 @@ filegroup(
     srcs = glob(["wasm-shared/**"]),
     visibility = ["//rsworkspace/crates/harness:__subpackages__"],
 )
+
+genrule(
+    name = "verification_schedule_component",
+    testonly = True,
+    srcs = ["//rsworkspace/wasm-components/trogon-schedules-decider:component"],
+    outs = ["dist/decider/schedules.wasm"],
+    cmd = "cp $< $@",
+    visibility = ["//rsworkspace/crates/verification/trogon-verification:__pkg__"],
+)

@@ -65,12 +65,14 @@ impl DockerWorkerProvider {
                 lease_id: lease_id.clone(),
                 exec_id: None,
                 container_id: container_id.clone(),
+                family: Vec::new(),
                 stdin: None,
                 task: None,
                 stdin_task: None,
                 uncertainty: None,
                 collector_error: None,
                 exit: None,
+                family_overflow: false,
             },
         );
         let mut env = env.as_map().clone();
@@ -370,12 +372,14 @@ impl DockerWorkerProvider {
                 lease_id: lease_id.clone(),
                 exec_id: None,
                 container_id: container_id.clone(),
+                family: Vec::new(),
                 stdin: stdin_handle,
                 task: None,
                 stdin_task: None,
                 uncertainty: None,
                 collector_error: None,
                 exit: None,
+                family_overflow: false,
             },
         );
         drop(processes);

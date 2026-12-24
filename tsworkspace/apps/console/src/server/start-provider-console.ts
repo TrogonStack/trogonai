@@ -1,10 +1,25 @@
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:https';
 import { isAbsolute, resolve } from 'node:path';
 
+import { boardTerminalUpstream, boardUpstream } from './board-gateway.ts';
+import { createConsoleServer } from './console-http.ts';
+import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
 import { RelayStartupError, checkProviderRelay, consoleListener } from './provider-relay.ts';
+
+// TROGONAI_SANDBOX_API_KEY_FILE holds the sandbox gateway key that lets direct sign-in open the Board terminal.
+// The key stays in this process: it is never logged and never reaches the page.
+function sandboxApiKey() {
+  const path = process.env.TROGONAI_SANDBOX_API_KEY_FILE;
+  if (path === undefined || path === '') return undefined;
+  if (!isAbsolute(path)) throw new RelayStartupError('TROGONAI_SANDBOX_API_KEY_FILE must be an absolute path.');
+  const key = readFileSync(path, 'utf8').trim();
+  if (!/^[\x21-\x7e]{16,}$/.test(key)) {
+    throw new RelayStartupError('TROGONAI_SANDBOX_API_KEY_FILE must hold one key of at least 16 printable characters.');
+  }
+  return key;
+}
 
 function requiredFile(name: string) {
   const path = process.env[name];
@@ -13,29 +28,35 @@ function requiredFile(name: string) {
 }
 
 async function start() {
-  const args = process.argv.slice(2);
-  const development = args.length === 1 && args[0] === '--mkcert';
-  if (args.length && !development) throw new RelayStartupError('Expected only the optional --mkcert flag.');
+  const { features, development } = dashboardOptions(process.argv.slice(2), { allowMkcert: true });
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
   const { authMode, relayPort, port } = consoleListener(origin, process.env);
   if (development) await checkProviderRelay(relayPort, origin);
+  const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
   const handler = providerConsole({
+    features,
     dist: resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort,
     authMode,
+    boardUpstream: board,
+    boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
+    sandboxApiKey: sandboxApiKey(),
   });
   const tls = development
     ? localhostTLS()
     : { cert: requiredFile('TROGONAI_PROVIDER_TLS_CERT_FILE'), key: requiredFile('TROGONAI_PROVIDER_TLS_KEY_FILE') };
-  const server = createServer(tls, handler);
+  const { server } = createConsoleServer(tls, handler);
+  server.on('upgrade', handler.upgrade);
   server.on('error', () => {
     console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
     process.exitCode = 1;
   });
   server.listen(port, '127.0.0.1', () => {
+    if (!features.has('provider-settings')) return console.log('Console disabled in dashboard configuration.');
     console.log('Open Provider Settings at %s/provider-settings?view=personal', origin);
+    if (board) console.log('Open Board at %s/boards', origin);
   });
 }
 
@@ -43,7 +64,7 @@ try {
   await start();
 } catch (error) {
   console.error(
-    error instanceof RelayStartupError
+    error instanceof RelayStartupError || error instanceof DashboardConfigError
       ? error.message
       : process.argv.includes('--mkcert')
         ? 'Cannot start managed Provider Settings. Check the Console build and the mkcert development CA.'

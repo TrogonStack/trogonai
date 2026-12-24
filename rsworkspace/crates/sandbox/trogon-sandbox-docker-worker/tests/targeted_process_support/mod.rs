@@ -1,7 +1,7 @@
 // Shared by several test binaries, and each one uses only part of it.
 #![allow(dead_code, reason = "shared test support; every binary uses a different subset")]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Read;
 use std::num::NonZeroU32;
@@ -55,6 +55,26 @@ const ROLE_LABEL: &str = "sandbox.trogon.live/role";
 /// The worker runs its live checkpoint probe after it starts serving, so a probe container can exist while a test
 /// counts native allocations. It is not an allocation.
 const PROBE_ROLE: &str = "checkpoint-probe";
+
+fn format_container_listing(containers: &[ContainerSummary]) -> String {
+    containers
+        .iter()
+        .map(|container| {
+            let labels = container.labels.as_ref();
+            format!(
+                "id={:?} state={:?} status={:?} names={:?} role={:?} lease={:?} owner={:?}",
+                container.id,
+                container.state,
+                container.status,
+                container.names,
+                labels.and_then(|labels| labels.get(ROLE_LABEL)),
+                labels.and_then(|labels| labels.get(LEASE_LABEL)),
+                labels.and_then(|labels| labels.get(OWNER_LABEL)),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
 
 /// A fresh identifier in the ULID shape.
 pub fn fresh_id() -> String {
@@ -371,15 +391,58 @@ pub fn worker_with_supervisor(
     signer: &DispatchSigner,
     supervisor: Option<&Path>,
 ) -> anyhow::Result<Process> {
-    configured_worker(
-        nats,
-        state,
-        owner,
-        signer,
-        supervisor,
-        None,
-        LifelineTie::SharedPidNamespace,
-    )
+    configured_worker(nats, state, owner, signer, supervisor, None, WorkerShape::TARGETED)
+}
+
+/// A worker on the repository's default verification configuration (warn verification and warn epochs), whose
+/// heartbeat therefore advertises legacy dispatch and never receives a targeted assignment from the broker.
+pub fn warn_worker_with_supervisor(
+    nats: &Nats,
+    state: &Path,
+    owner: &str,
+    signer: &DispatchSigner,
+    supervisor: Option<&Path>,
+) -> anyhow::Result<Process> {
+    configured_worker(nats, state, owner, signer, supervisor, None, WorkerShape::WARN)
+}
+
+#[derive(Clone, Copy)]
+struct VerificationModes {
+    verify: &'static str,
+    epoch: &'static str,
+}
+
+impl VerificationModes {
+    const REQUIRE: Self = Self {
+        verify: "require",
+        epoch: "require",
+    };
+    const WARN: Self = Self {
+        verify: "warn",
+        epoch: "warn",
+    };
+}
+
+/// The lifeline tie and verification modes a test worker runs with.
+#[derive(Clone, Copy)]
+struct WorkerShape {
+    tie: LifelineTie,
+    modes: VerificationModes,
+}
+
+impl WorkerShape {
+    const TARGETED: Self = Self {
+        tie: LifelineTie::SharedPidNamespace,
+        modes: VerificationModes::REQUIRE,
+    };
+    const WARN: Self = Self {
+        tie: LifelineTie::SharedPidNamespace,
+        modes: VerificationModes::WARN,
+    };
+    const OWN_PID_NAMESPACES: Self = Self {
+        tie: LifelineTie::LabelOnly,
+        modes: VerificationModes::REQUIRE,
+    };
 }
 
 /// A worker whose containers have PID namespaces of their own, as in production. A test that ends a lease with a
@@ -390,7 +453,27 @@ pub fn worker_with_own_pid_namespaces(
     owner: &str,
     signer: &DispatchSigner,
 ) -> anyhow::Result<Process> {
-    configured_worker(nats, state, owner, signer, None, None, LifelineTie::LabelOnly)
+    configured_worker(nats, state, owner, signer, None, None, WorkerShape::OWN_PID_NAMESPACES)
+}
+
+/// A supervised worker whose containers have PID namespaces of their own, as in production. The trusted observer
+/// reads the workload root through its PID 1, which is only the workload init in its own PID namespace.
+pub fn worker_with_supervisor_and_own_pid_namespaces(
+    nats: &Nats,
+    state: &Path,
+    owner: &str,
+    signer: &DispatchSigner,
+    supervisor: Option<&Path>,
+) -> anyhow::Result<Process> {
+    configured_worker(
+        nats,
+        state,
+        owner,
+        signer,
+        supervisor,
+        None,
+        WorkerShape::OWN_PID_NAMESPACES,
+    )
 }
 
 pub fn worker_with_registry(
@@ -400,15 +483,7 @@ pub fn worker_with_registry(
     signer: &DispatchSigner,
     registry: &str,
 ) -> anyhow::Result<Process> {
-    configured_worker(
-        nats,
-        state,
-        owner,
-        signer,
-        None,
-        Some(registry),
-        LifelineTie::SharedPidNamespace,
-    )
+    configured_worker(nats, state, owner, signer, None, Some(registry), WorkerShape::TARGETED)
 }
 
 fn configured_worker(
@@ -418,7 +493,7 @@ fn configured_worker(
     signer: &DispatchSigner,
     supervisor: Option<&Path>,
     registry: Option<&str>,
-    tie: LifelineTie,
+    shape: WorkerShape,
 ) -> anyhow::Result<Process> {
     std::fs::create_dir(state)?;
     std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700))?;
@@ -454,7 +529,7 @@ fn configured_worker(
         .env(trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV, nats.lifeline)
         .env(
             TEST_LIFELINE_LABEL_ONLY_ENV,
-            (tie == LifelineTie::LabelOnly).to_string(),
+            (shape.tie == LifelineTie::LabelOnly).to_string(),
         )
         .env("SANDBOX_DOCKER_STATE_DIR", state)
         .env("SANDBOX_IMAGE", IMAGE)
@@ -462,8 +537,8 @@ fn configured_worker(
         .env("SANDBOX_WARM_POOL_ENABLED", "false")
         .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
         .env("SANDBOX_WORKER_AUTHORITY", "off")
-        .env("SANDBOX_DISPATCH_VERIFY", "require")
-        .env("SANDBOX_FENCE_EPOCH", "require")
+        .env("SANDBOX_DISPATCH_VERIFY", shape.modes.verify)
+        .env("SANDBOX_FENCE_EPOCH", shape.modes.epoch)
         .env("SANDBOX_DISPATCH_FENCE_FILE", state.join("dispatch-fence.jsonl"))
         .env(
             "SANDBOX_DISPATCH_PUBLIC_KEYS",
@@ -518,13 +593,24 @@ impl Native {
     }
 
     async fn owned_where(&self, wanted: impl Fn(&ContainerSummary) -> bool) -> anyhow::Result<Vec<String>> {
+        self.owned_summaries(wanted)
+            .await?
+            .into_iter()
+            .map(|container| container.id.context("owned container has no canonical ID"))
+            .collect()
+    }
+
+    async fn owned_summaries(
+        &self,
+        wanted: impl Fn(&ContainerSummary) -> bool,
+    ) -> anyhow::Result<Vec<ContainerSummary>> {
         let filters = HashMap::from([("label".to_owned(), vec![format!("{OWNER_LABEL}={}", self.owner)])]);
         let options = ListContainersOptionsBuilder::new().all(true).filters(&filters).build();
         let containers = settled("list owned containers", || {
             self.docker.list_containers(Some(options.clone()))
         })
         .await?;
-        containers
+        Ok(containers
             .into_iter()
             .filter(|container| {
                 container
@@ -535,8 +621,49 @@ impl Native {
                     != Some(PROBE_ROLE)
                     && wanted(container)
             })
-            .map(|container| container.id.context("owned container has no canonical ID"))
-            .collect()
+            .collect())
+    }
+
+    /// Waits for the owner's non-probe containers to be exactly `expected`, since a listing can briefly include a
+    /// container the engine has already removed or omit one just created. If it does not settle, the error names
+    /// every listed container and its ownership labels.
+    pub async fn wait_owned_exactly(&self, expected: &[String], limit: Duration) -> anyhow::Result<()> {
+        let wanted: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut last_listing: Vec<ContainerSummary> = Vec::new();
+        loop {
+            let containers = match tokio::time::timeout_at(deadline, self.owned_summaries(|_| true)).await {
+                Ok(containers) => containers?,
+                Err(_) => {
+                    let listed: BTreeSet<&str> = last_listing
+                        .iter()
+                        .filter_map(|container| container.id.as_deref())
+                        .collect();
+                    anyhow::bail!(
+                        "owned native listing did not settle to the exact expected set within {limit:?}: \
+                         expected={expected:?} listed={listed:?} listing=[{}]",
+                        format_container_listing(&last_listing),
+                    );
+                }
+            };
+            last_listing = containers.clone();
+            let listed: BTreeSet<&str> = containers
+                .iter()
+                .filter_map(|container| container.id.as_deref())
+                .collect();
+            if listed == wanted {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                anyhow::bail!(
+                    "owned native listing did not settle to the exact expected set within {limit:?}: \
+                     expected={expected:?} listed={listed:?} listing=[{}]",
+                    format_container_listing(&last_listing),
+                );
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
+        }
     }
 
     pub async fn running(&self, id: &str, lease: &str) -> anyhow::Result<()> {
@@ -573,7 +700,7 @@ impl Native {
         match inspected {
             Err(error) if is_missing_container(&error, id) => Ok(true),
             Ok(_) => Ok(false),
-            Err(error) if in_unknown_state(&error) => Ok(false),
+            Err(error) if in_unknown_state(&error) || is_removal_in_progress(&error) => Ok(false),
             Err(error) => {
                 Err(anyhow::Error::new(error).context("native absence inspection failed without an exact 404"))
             }

@@ -91,6 +91,11 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
         let ty = &command.ty;
         let type_url = &command.type_url;
         let proto = &command.proto;
+        let stream_id = quote! { <#ty as ::trogon_decider::Decider>::stream_id(&command) };
+        let stream_id = match &command.stream_id {
+            Some(render) => quote! { (#render)(#stream_id) },
+            None => quote! { #stream_id.to_string() },
+        };
         quote! {
             #type_url => {
                 let command = ::trogon_decider_guest_sdk::decode_command::<
@@ -99,7 +104,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     #ty,
                     __trogon_decider_bindings::DomainError,
                 >(#type_url, envelope)?;
-                Ok(<#ty as ::trogon_decider::Decider>::stream_id(&command).to_string())
+                Ok(#stream_id)
             }
         }
     });
@@ -415,6 +420,7 @@ struct CommandSpec {
     module: syn::LitStr,
     version: syn::LitStr,
     state_schema_version: syn::Expr,
+    stream_id: Option<syn::Expr>,
 }
 
 impl syn::parse::Parse for CommandSpec {
@@ -427,6 +433,7 @@ impl syn::parse::Parse for CommandSpec {
         let mut module = None;
         let mut version = None;
         let mut state_schema_version = None;
+        let mut stream_id = None;
 
         while !content.is_empty() {
             let key: syn::Ident = content.parse()?;
@@ -437,6 +444,7 @@ impl syn::parse::Parse for CommandSpec {
                 "module" => module = Some(content.parse()?),
                 "version" => version = Some(content.parse()?),
                 "state_schema_version" => state_schema_version = Some(content.parse()?),
+                "stream_id" => stream_id = Some(content.parse()?),
                 other => return Err(syn::Error::new(key.span(), format!("unknown field '{other}'"))),
             }
             if content.peek(Token![,]) {
@@ -452,6 +460,7 @@ impl syn::parse::Parse for CommandSpec {
             version: version.ok_or_else(|| syn::Error::new(input.span(), "missing version"))?,
             state_schema_version: state_schema_version
                 .ok_or_else(|| syn::Error::new(input.span(), "missing state_schema_version"))?,
+            stream_id,
         })
     }
 }

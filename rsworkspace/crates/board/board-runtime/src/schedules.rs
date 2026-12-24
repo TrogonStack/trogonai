@@ -3,7 +3,7 @@ use crate::{
     access::{AccessError, Caller, actor_id},
     board_id,
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
-    thread_id, valid_id,
+    thread_id, valid_schedule_id,
 };
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
@@ -26,7 +26,7 @@ use trogon_decider_runtime::{
 };
 use trogon_scheduler_domain::{
     CreateSchedule,
-    domain::{Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleMessage},
+    domain::{Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleId, ScheduleMessage},
 };
 use trogon_scheduler_domain::{RemoveSchedule, RemoveScheduleError};
 
@@ -86,6 +86,11 @@ fn occurrence_id(board: &str, id: &str, due: u64) -> ulid::Ulid {
     ulid::Ulid::from_bytes(bytes)
 }
 
+/// The native scheduler timer for occurrence `due` of a Board schedule.
+fn timer_id(board: &str, id: &str, due: u64) -> ScheduleId {
+    uuid::Uuid::from_u128(occurrence_id(board, id, due).0).into()
+}
+
 impl Schedules {
     pub async fn open(store: &Store) -> Result<Self> {
         Ok(Self {
@@ -143,8 +148,7 @@ impl Schedules {
     }
 
     async fn retire(&self, board: &str, id: &str, due: u64) -> Result<()> {
-        let timer_id = format!("{:032x}", occurrence_id(board, id, due).0);
-        let command = RemoveSchedule::new(timer_id.parse()?);
+        let command = RemoveSchedule::new(timer_id(board, id, due));
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
             Ok(_)
             | Err(trogon_decider_runtime::CommandError::Decide(
@@ -171,14 +175,10 @@ impl Schedules {
             let Ok(target) = serde_json::from_str::<TimerTarget>(job.message.content.as_str()) else {
                 continue;
             };
-            if !valid_id(&target.board, "brd-")
-                || !valid_id(&target.schedule, "sch-")
+            if !crate::valid_board_id(&target.board)
+                || !valid_schedule_id(&target.schedule)
                 || at.timestamp_millis() != i64::try_from(target.due_at_ms)?
-                || job.id
-                    != format!(
-                        "{:032x}",
-                        occurrence_id(&target.board, &target.schedule, target.due_at_ms).0
-                    )
+                || job.id != timer_id(&target.board, &target.schedule, target.due_at_ms).to_string()
             {
                 continue;
             }
@@ -238,7 +238,7 @@ impl Schedules {
     }
 
     pub(crate) async fn load(store: &Store, board: &str, id: &str) -> Result<ScheduleView> {
-        ensure!(valid_id(id, "sch-"), "invalid schedule id");
+        ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
         store
             .state::<ScheduleState, ScheduleEvent>(board, Family::Schedule, id)
             .await?
@@ -263,7 +263,7 @@ impl Schedules {
         };
         let at =
             chrono::DateTime::from_timestamp_millis(i64::try_from(due_at_ms)?).context("invalid schedule timestamp")?;
-        let timer_id = format!("{:032x}", occurrence_id(board, &view.id, due_at_ms).0);
+        let timer_id = timer_id(board, &view.id, due_at_ms);
         let payload = serde_json::to_string(&ScheduleTimerPayload {
             board,
             schedule: &view.id,
@@ -275,14 +275,14 @@ impl Schedules {
                 && timer.message.content.as_str() == payload
                 && timer.status == trogon_scheduler::ScheduleEventStatus::Scheduled
         };
-        let query = trogon_scheduler::GetSchedule::new(timer_id.parse()?);
+        let query = trogon_scheduler::GetSchedule::new(timer_id.clone().into());
         if let Some(timer) = trogon_scheduler::get_schedule(&self.timers.schedules_bucket, query.clone()).await? {
             ensure!(matches_timer(timer), "native timer conflicts with Board occurrence");
             return Ok(());
         }
         let create = CreateSchedule {
             catchup_window: None,
-            id: timer_id.parse()?,
+            id: timer_id,
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::At { at },
             delivery: Delivery::nats_event("board.schedule")?,
@@ -342,7 +342,7 @@ impl Schedules {
         vercel: Option<VercelSchedule>,
         attachment_ids: Vec<String>,
     ) -> Result<ScheduleView> {
-        ensure!(valid_id(id, "sch-"), "invalid schedule id");
+        ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
         spec.validate()?;
         if let ScheduleTarget::Reply { thread } = &mut spec.target {
             *thread = Box::pin(self.store.resolve_thread_id(board, &caller.access, thread)).await?;
@@ -616,7 +616,7 @@ impl Schedules {
                 .as_str()
                 .strip_prefix(&prefix)
                 .context("invalid schedule subject")?;
-            ensure!(valid_id(id, "sch-"), "invalid schedule id");
+            ensure!(valid_schedule_id(id), crate::InvalidRequest("invalid schedule id"));
             ids.push(id.into());
         }
         Ok(ids)
@@ -1172,7 +1172,7 @@ fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(Strin
     let occurrence = occurrence_id(board, id, due).to_string().to_ascii_lowercase();
     Ok(match &spec.target {
         ScheduleTarget::Post { channel } => (
-            format!("thr-{occurrence}"),
+            format!("thr_{occurrence}"),
             ThreadAction::Post {
                 channel: channel.as_str().into(),
                 content: spec.content.clone(),
@@ -1186,7 +1186,7 @@ fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(Strin
                 ThreadAction::Reply {
                     no_sync: None,
                     reply_to: None,
-                    id: format!("msg-{occurrence}"),
+                    id: format!("msg_{occurrence}"),
                     after: None,
                     content: spec.content.clone(),
                     labels: spec.labels.clone(),

@@ -3,7 +3,7 @@ use std::path::Path;
 use agent_client_protocol::v1::schema::{ContentBlock, SessionNotification, SessionUpdate, ToolCallContent};
 use board_client::BoardClient;
 use board_client::tasks::{self, HeldTask};
-use board_client::trogonai::board::v1::TaskLiveRun;
+use board_client::trogonai::board::v1alpha1::TaskLiveRun;
 use tokio::sync::watch;
 use tracing::warn;
 use trogon_sandbox_contract::{LeaseId, TerminalId};

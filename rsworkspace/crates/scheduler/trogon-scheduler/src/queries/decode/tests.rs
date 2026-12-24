@@ -12,7 +12,7 @@ fn ts(seconds: i64) -> Timestamp {
 
 fn view() -> projections_v1::ScheduleProjection {
     projections_v1::ScheduleProjection {
-        schedule_id: "orders/created".to_string(),
+        schedule_id: "0198fa2f6d0a7b1a8cf9f762e73a1c01".to_string(),
         status: MessageField::some(projections_v1::ScheduleStatus {
             kind: Some(projections_v1::schedule_status::Paused {}.into()),
         }),
@@ -76,7 +76,7 @@ fn with_schedule(kind: projections_v1::__buffa::oneof::schedule::Kind) -> projec
 fn decodes_every_field_of_the_view() {
     let schedule = schedule_from_view(&view()).unwrap();
 
-    assert_eq!(schedule.id, "orders/created");
+    assert_eq!(schedule.id, "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
     assert_eq!(schedule.status, ScheduleEventStatus::Paused);
     assert!(schedule.completed);
     assert!(schedule.next_occurrence_at.is_none());
@@ -96,7 +96,7 @@ fn decodes_every_field_of_the_view() {
 fn decode_schedule_round_trips_encoded_bytes() {
     let bytes = buffa::Message::encode_to_vec(&view());
     let schedule = decode_schedule(&bytes).unwrap();
-    assert_eq!(schedule.id, "orders/created");
+    assert_eq!(schedule.id, "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c01");
 }
 
 #[test]

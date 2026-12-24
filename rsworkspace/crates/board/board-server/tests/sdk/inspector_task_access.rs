@@ -20,7 +20,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     board_client::connect(&endpoint, Protocol::Connect, Some(&auth.owner), None)?
         .mutate_board(api::MutateBoardRequest {
             board_id: board.clone(),
@@ -30,7 +30,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
         .await?;
 
     let http = Client::new();
-    let base = format!("{endpoint}/v1/boards/{board}");
+    let base = format!("{endpoint}/v1alpha1/boards/{board}");
     let grant = |id: &str, permissions: &[&str]| {
         http.post(format!("{base}:mutate"))
             .bearer_auth(&auth.owner)
@@ -51,7 +51,26 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
         .error_for_status()?
         .json::<Value>()
         .await?;
-    let thread_url = format!("{base}/threads/{}", task["threadId"].as_str().unwrap());
+    let thread_id = task["threadId"].as_str().unwrap();
+    let task_id = task["taskId"].as_str().unwrap();
+    assert!(thread_id.starts_with("thr_"));
+    assert!(task_id.starts_with("tsk_"));
+    let thread_url = format!("{base}/threads/{thread_id}");
+    let change_url = format!("{base}/tasks/{task_id}:change");
+    let wrong_kind = http
+        .post(format!("{base}/tasks/{thread_id}:change"))
+        .bearer_auth(&auth.owner)
+        .json(&json!({"cancel":{}}))
+        .send()
+        .await?;
+    assert_eq!(wrong_kind.status(), reqwest::StatusCode::BAD_REQUEST);
+    let wrong_dependency = http
+        .post(&change_url)
+        .bearer_auth(&auth.owner)
+        .json(&json!({"needs":{"needs":[thread_id]}}))
+        .send()
+        .await?;
+    assert_eq!(wrong_dependency.status(), reqwest::StatusCode::BAD_REQUEST);
     let ordinary_view = http
         .get(&thread_url)
         .bearer_auth(&auth.owner)
@@ -61,6 +80,8 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
         .json::<Value>()
         .await?;
     assert!(ordinary_view.get("taskAccess").is_none());
+    assert_eq!(ordinary_view["task"]["id"], task_id);
+    assert_eq!(ordinary_view["task"]["threadId"], thread_id);
     let view = |token: &str| {
         http.get(&thread_url)
             .query(&[("includeTaskAccess", true)])
@@ -83,7 +104,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
     let observer = view(&auth.observer).await?.error_for_status()?.json::<Value>().await?;
     assert_eq!(observer["taskAccess"], json!({"canClaim":true,"canBlock":true}));
 
-    http.post(format!("{thread_url}/task:change"))
+    http.post(&change_url)
         .bearer_auth(&auth.observer)
         .json(&json!({"claim":{"leaseMs":"60000"}}))
         .send()
@@ -102,7 +123,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
         .await?
         .error_for_status()?;
     let renewed = http
-        .post(format!("{thread_url}/task:change"))
+        .post(&change_url)
         .bearer_auth(&auth.observer)
         .json(&json!({"renew":{"epoch":observer["task"]["lease"]["epoch"],"leaseMs":"120000"}}))
         .send()
@@ -123,6 +144,8 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
     .await??;
     assert_eq!(renewal_event["kind"], "task.renewed");
     assert_eq!(renewal_event["task"]["lease"], renewed["lease"]);
+    assert_eq!(renewal_event["task"]["id"], task_id);
+    assert_eq!(renewed["taskId"], task_id);
     drop(tail);
     let owner = view(&auth.owner).await?.error_for_status()?.json::<Value>().await?;
     assert_eq!(
@@ -142,7 +165,7 @@ async fn thread_reports_native_task_actions_for_the_current_viewer() -> Result<(
         json!({}),
         "revoked post access removes the lease actions"
     );
-    http.post(format!("{thread_url}/task:change"))
+    http.post(&change_url)
         .bearer_auth(&auth.owner)
         .json(&json!({"cancel":{}}))
         .send()

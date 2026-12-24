@@ -171,7 +171,7 @@ where
     }
 
     fn checkpoint_key(schedule_id: &ScheduleId) -> String {
-        format!("{CHECKPOINT_KEY_PREFIX}{schedule_id}")
+        format!("{CHECKPOINT_KEY_PREFIX}{}", schedule_id.storage_key())
     }
 
     /// Reads the current checkpoint for a schedule, returning the revision for a

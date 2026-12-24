@@ -1,9 +1,10 @@
 use super::*;
 use crate::test_support::Server;
+use board_domain::issue_book::{IssueLocation, Transfer, TransferIdentity, TransferReceipt};
 use tokio::sync::Barrier;
 
-const BOARD: &str = "brd-01jd0000000000000000000060";
-const ROOT: &str = "thr-01jd000000brd0000000000000";
+const BOARD: &str = "brd_01jd0000000000000000000060";
+const ROOT: &str = "iss_01jd000000brd0000000000000";
 
 fn home(board: &str) -> Binding {
     Binding::Home(v1::IssueLocation {
@@ -26,10 +27,10 @@ async fn divergent_home_bindings_race_on_the_issue_home_subject() -> Result<()> 
             store.bind_issue_record(BOARD, "actor", ROOT, home(board)).await
         }
     };
-    let (left, right) = tokio::join!(attempt(BOARD), attempt("brd-01jd0000000000000000000061"));
+    let (left, right) = tokio::join!(attempt(BOARD), attempt("brd_01jd0000000000000000000061"));
     let (winner, error) = match (left, right) {
         (Ok(()), Err(e)) => (BOARD, e),
-        (Err(e), Ok(())) => ("brd-01jd0000000000000000000061", e),
+        (Err(e), Ok(())) => ("brd_01jd0000000000000000000061", e),
         _ => anyhow::bail!("expected one conflicting home binding"),
     };
     assert!(matches!(
@@ -46,27 +47,51 @@ async fn divergent_home_bindings_race_on_the_issue_home_subject() -> Result<()> 
     Ok(())
 }
 
-fn owner(revision: u64, destination: &str) -> Binding {
+#[test]
+fn home_binding_rejects_missing_resource_ids() {
     let location = v1::IssueLocation {
         board: BOARD.into(),
-        id: ROOT.into(),
-        number: 1,
+        id: String::new(),
+        number: 3,
     };
-    let transfer = v1::Transfer {
-        receipt: v1::TransferReceipt {
+    assert!(matches!(
+        Binding::decode(EventData::new("issue.home", &location.encode_to_vec())),
+        Err(BindingError::Invalid)
+    ));
+}
+
+fn owner(revision: u64, destination: &str) -> Binding {
+    let identity = TransferIdentity::new(
+        IssueLocation {
+            board: "brd_01jd0000000000000000000061".into(),
+            id: ROOT.into(),
+            number: 1,
+        },
+        destination,
+        "actor",
+        "key",
+        None,
+    )
+    .unwrap();
+    let transfer = Transfer {
+        receipt: TransferReceipt {
+            transfer_id: identity.id(),
             revision,
-            source: location.clone().into(),
-            destination: v1::IssueLocation {
+            destination: IssueLocation {
                 board: destination.into(),
-                ..location
-            }
-            .into(),
-            ..Default::default()
-        }
-        .into(),
-        ..Default::default()
+                ..identity.source.clone()
+            },
+            source: identity.source,
+        },
+        home: BOARD.into(),
+        home_number: 1,
+        channel: "dev".parse().unwrap(),
+        actor: identity.actor,
+        key: identity.key,
+        expected: identity.expected,
+        destination_step_id: None,
     };
-    Binding::Owner(Box::new(transfer))
+    Binding::Owner(Box::new(crate::issues::proto::transfer_to_proto(&transfer)))
 }
 
 #[tokio::test]
@@ -95,7 +120,7 @@ async fn owner_revision_is_monotonic_across_concurrent_writes_and_retries() -> R
     );
     store.bind_issue_record(BOARD, "actor", ROOT, owner(4, BOARD)).await?;
     let conflict = store
-        .bind_issue_record(BOARD, "actor", ROOT, owner(4, "elsewhere"))
+        .bind_issue_record(BOARD, "actor", ROOT, owner(4, "brd_01jd0000000000000000000062"))
         .await
         .unwrap_err();
     assert!(matches!(

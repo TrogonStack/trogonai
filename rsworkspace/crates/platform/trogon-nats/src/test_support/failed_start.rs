@@ -9,13 +9,10 @@ use std::collections::HashMap;
 
 use testcontainers_modules::testcontainers::{
     ContainerRequest, Image, ImageExt,
-    bollard::{
-        Docker,
-        errors::Error as BollardError,
-        query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder},
-    },
+    bollard::{Docker, errors::Error as BollardError, query_parameters::RemoveContainerOptionsBuilder},
     core::client::docker_client_instance,
 };
+use trogon_std::docker::list_by_state;
 use uuid::Uuid;
 
 use super::first_start_gate;
@@ -105,10 +102,10 @@ async fn remove_containers(docker: &Docker, attempt: &str) -> Result<(), Bollard
     Ok(())
 }
 
-/// The ids of every container matching one list filter, running or not.
+/// The ids of every container matching one list filter, running or not, listed one state at a time so a container
+/// stuck in `removing` cannot fail the listing; see [`list_by_state`].
 async fn containers_where(docker: &Docker, filter: &str, value: &str) -> Result<Vec<String>, BollardError> {
-    let filters = HashMap::from([(filter, vec![value.to_owned()])]);
-    let list = ListContainersOptionsBuilder::new().all(true).filters(&filters).build();
-    let containers = docker.list_containers(Some(list)).await?;
+    let filters = HashMap::from([(filter.to_owned(), vec![value.to_owned()])]);
+    let containers = list_by_state(&filters, |options| docker.list_containers(options)).await?;
     Ok(containers.into_iter().filter_map(|container| container.id).collect())
 }

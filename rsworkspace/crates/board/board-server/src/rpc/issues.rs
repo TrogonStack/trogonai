@@ -12,6 +12,7 @@ mod triage;
 mod work;
 use super::{Gateway, RpcResult, api, invalid, service_error};
 use board_domain::issue::{FieldValue, Issue, IssueChange, IssueStatus, NewIssue};
+use board_domain::tenant_definitions::Assignments;
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +40,22 @@ pub(super) fn status_out(value: &IssueStatus) -> api::IssueStatus {
         IssueStatus::NotPlanned => api::IssueStatus::NotPlanned,
         IssueStatus::Duplicate { .. } => api::IssueStatus::Duplicate,
     }
+}
+
+pub(super) fn tenant_filter(filter: &api::IssueFilter) -> RpcResult<Assignments> {
+    let assignments = Assignments {
+        issue_type: filter.tenant_type_id.clone(),
+        fields: filter
+            .tenant_fields
+            .iter()
+            .map(|(id, v)| Ok((id.clone(), field_in(v.clone())?)))
+            .collect::<RpcResult<_>>()?,
+        ..Default::default()
+    };
+    if !assignments.valid_ids() {
+        return Err(invalid("invalid tenant definition or option ID in filter"));
+    }
+    Ok(assignments)
 }
 
 fn field_in(value: api::IssueField) -> RpcResult<FieldValue> {
@@ -83,6 +100,7 @@ fn issue_out(issue: Issue) -> api::Issue {
         api::IssueState::Closed
     };
     let reason = issue.state_reason().map(str::to_owned);
+
     let data = issue.data;
     let status = status_out(&data.status);
     let duplicate_of = match data.status {
@@ -101,6 +119,7 @@ fn issue_out(issue: Issue) -> api::Issue {
             })
             .collect(),
         id: issue.id,
+        thread_id: issue.thread_id,
         number: issue.number,
         pinned: issue.pinned,
         revision: issue.revision,
@@ -237,7 +256,7 @@ fn close_changes(status: IssueStatus, step_id: Option<String>) -> RpcResult<Vec<
 }
 fn create_data(p: api::CreateIssueRequest) -> RpcResult<NewIssue> {
     Ok(NewIssue {
-        tenant: board_domain::tenant_definitions::Assignments {
+        tenant: Assignments {
             issue_type: p.tenant_type_id,
             fields: p
                 .tenant_fields

@@ -124,8 +124,8 @@ a developer exercise the product surface before an issuer is registered.
 - **Scope.** Local development only. The token lives in page memory, never in
   storage or a readable cookie, and a reload asks for it again.
 - **Gate.** The gateway offers the field only when the operator opts in on the
-  server with one exact value, such as Board's
-  `BOARD_BROWSER_TOKEN_ENTRY=local-development`. The default is off. Any other
+  server with one exact value, such as the Console's
+  `TROGONAI_BOARD_TOKEN_ENTRY=local-development`. The default is off. Any other
   value stops the gateway at startup, so a mistyped setting cannot quietly
   change what a page offers. The gateway, not the page, decides: a page shows
   the field only when the gateway says so.

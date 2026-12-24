@@ -4,8 +4,8 @@
          schedule_id: &ScheduleId,
      ) -> Result<Self, WakeupJournalError> {
          let record: StoredWakeup = serde_json::from_slice(value).map_err(|_| WakeupJournalError::InvalidRecord)?;
--        if record.version != 1 || record.command_id != command_id || record.schedule_id != schedule_id.to_string() {
-+        if record.version != 1 || record.schedule_id != schedule_id.to_string() {
+-        if record.version != 1 || record.command_id != command_id || record.schedule_id != schedule_id.storage_key() {
++        if record.version != 1 || record.schedule_id != schedule_id.storage_key() {
              return Err(WakeupJournalError::InvalidRecord);
          }
          let guard = match record.guard {

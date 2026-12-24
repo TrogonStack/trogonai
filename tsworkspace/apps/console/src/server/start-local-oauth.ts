@@ -1,10 +1,12 @@
-import { createServer } from 'node:https';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 
+import { boardTerminalUpstream, boardUpstream, localBoardGateway } from './board-gateway.ts';
 import { composeGateway, composeTLS } from './compose-demo.ts';
+import { createConsoleServer } from './console-http.ts';
+import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
 import { gatewayProbe } from './llm-gateway.ts';
 import { localOAuth } from './local-oauth.ts';
 import { localhostTLS } from './localhost-tls.ts';
@@ -13,7 +15,13 @@ import { loadPlanDeployment } from './plan-config.ts';
 import { providerConsole } from './provider-console.ts';
 
 async function start() {
+  const { features } = dashboardOptions(process.argv.slice(2));
   const compose = process.env.TROGONAI_COMPOSE_DEMO === '1';
+  const boardConfigured =
+    compose &&
+    (boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL) !== undefined ||
+      boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL) !== undefined);
+
   const port = Number(process.env.TROGONAI_LOCAL_CONSOLE_PORT ?? '8443');
   if (!Number.isInteger(port) || port < 1024 || port > 65535) {
     throw new Error('TROGONAI_LOCAL_CONSOLE_PORT must be a port from 1024 to 65535');
@@ -41,14 +49,21 @@ async function start() {
     config.issuer,
   );
   const handler = providerConsole({
+    features,
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
     origin,
     localOAuth: backend,
-    probe: compose ? gatewayProbe(process.env.TROGONAI_LLM_GATEWAY_PORT, 'host.docker.internal') : undefined,
+    probe:
+      compose && features.has('gateway')
+        ? gatewayProbe(process.env.TROGONAI_LLM_GATEWAY_PORT, 'host.docker.internal')
+        : undefined,
     gateway: compose ? composeGateway() : undefined,
     composeIssuer: compose ? config.issuer : undefined,
+    board: compose ? localBoardGateway(process.env, origin) : undefined,
+    boardConfigured,
   });
-  const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  const { server } = createConsoleServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  server.on('upgrade', handler.upgrade);
   server.once('close', backend.close);
   server.on('error', () => {
     backend.close();
@@ -56,6 +71,7 @@ async function start() {
     process.exitCode = 1;
   });
   server.listen(port, compose ? '0.0.0.0' : '127.0.0.1', () => {
+    if (!features.has('provider-settings')) return console.log('Console disabled in dashboard configuration.');
     console.log('Local managed Console. Open %s/provider-settings?view=personal', origin);
     console.log(
       'ChatGPT application %s (%s / %s)',
@@ -71,9 +87,11 @@ try {
 } catch (error) {
   // The Compose path parses the saved leaf key, so its errors can quote it.
   console.error(
-    process.env.TROGONAI_COMPOSE_DEMO === '1'
-      ? 'Cannot start the Compose Console. Verify setup and backend health.'
-      : 'Cannot start the local Console. Run mise run provider-demo:up from the repository root. Check the deployment, port, build and mkcert. Cause: ' +
+    error instanceof DashboardConfigError
+      ? error.message
+      : process.env.TROGONAI_COMPOSE_DEMO === '1'
+        ? 'Cannot start the Compose Console. Verify setup and backend health.'
+        : 'Cannot start the local Console. Run mise run provider-demo:up from the repository root. Check the deployment, port, build and mkcert. Cause: ' +
           (error instanceof Error ? error.message : String(error)),
   );
   process.exitCode = 1;

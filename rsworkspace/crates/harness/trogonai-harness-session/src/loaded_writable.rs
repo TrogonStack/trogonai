@@ -93,6 +93,16 @@ pub enum SessionUpdate {
     RecoveryCheckpointCleared,
 }
 
+/// A turn the caller kept live after this session definitely refused to save it.
+///
+/// It is written again, in order, before the next commit or at close. A turn is
+/// never held after an uncertain refusal, because the log may already name it.
+#[derive(Debug, Clone)]
+struct RefusedHistoryTurn {
+    timestamp_ms: i64,
+    payload: HistoryTurnCommitted,
+}
+
 /// A conversation-format session held open for writing.
 pub struct LoadedWritableSession {
     log: WritableSessionDir,
@@ -105,6 +115,7 @@ pub struct LoadedWritableSession {
     migration_source: Option<MigrationSource>,
     external_prompt: ExternalPrompt,
     resume_view_stale: bool,
+    refused_tail: Vec<RefusedHistoryTurn>,
 }
 
 impl std::fmt::Debug for LoadedWritableSession {
@@ -113,6 +124,7 @@ impl std::fmt::Debug for LoadedWritableSession {
             .field("active_id", &self.active_id)
             .field("position", &self.position)
             .field("freshly_started", &self.freshly_started)
+            .field("refused_tail", &self.refused_tail.len())
             .finish_non_exhaustive()
     }
 }
@@ -139,6 +151,7 @@ impl LoadedWritableSession {
             migration_source: Some(migration_source),
             external_prompt: ExternalPrompt::default(),
             resume_view_stale: false,
+            refused_tail: Vec::new(),
         }
     }
 
@@ -164,6 +177,7 @@ impl LoadedWritableSession {
             migration_source,
             external_prompt: ExternalPrompt::default(),
             resume_view_stale: false,
+            refused_tail: Vec::new(),
         }
     }
 
@@ -335,6 +349,51 @@ impl LoadedWritableSession {
         Ok(())
     }
 
+    /// Holds a turn the caller kept live after this session definitely refused to save it.
+    ///
+    /// Only a definite refusal may be retained: an uncertain write may already be in
+    /// the log, and writing it again would save the turn twice. The caller must include
+    /// retained turns in any whole-state replacement it commits, which retires the tail.
+    pub(crate) fn retain_refused_history_turn(&mut self, payload: HistoryTurnCommitted, timestamp_ms: i64) {
+        self.refused_tail.push(RefusedHistoryTurn { timestamp_ms, payload });
+    }
+
+    /// Whether turns this session refused are still owed to the log.
+    #[must_use]
+    pub fn has_refused_history_turns(&self) -> bool {
+        !self.refused_tail.is_empty()
+    }
+
+    /// Writes the turns this session refused, in order, so a later commit keeps them ahead of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal that stopped the tail; the entry it stopped on stays at
+    /// the front, with any sidecar filing it finished, for a later attempt.
+    pub(crate) async fn flush_refused_history_turns(&mut self, tracer: &Tracer) -> Result<(), LoadedWritableError> {
+        self.require_writable()?;
+        self.write_refused_tail(tracer).await
+    }
+
+    /// Writes each refused turn once, dropping it as soon as the log commits it.
+    async fn write_refused_tail(&mut self, tracer: &Tracer) -> Result<(), LoadedWritableError> {
+        while let Some(mut refused) = self.refused_tail.first().cloned() {
+            if let Err(error) = self.prepare_history_turn_for_commit(&mut refused.payload.turn).await {
+                self.refused_tail[0] = refused;
+                return Err(error);
+            }
+            if let Err(error) = self
+                .append_conversation_history_event(refused.payload.clone(), refused.timestamp_ms, tracer)
+                .await
+            {
+                self.refused_tail[0] = refused;
+                return Err(error);
+            }
+            self.refused_tail.remove(0);
+        }
+        Ok(())
+    }
+
     /// Appends one session update and returns the new commit position when the log moved.
     pub async fn append_event(
         &mut self,
@@ -343,6 +402,7 @@ impl LoadedWritableSession {
         tracer: &Tracer,
     ) -> Result<CommitPosition, LoadedWritableError> {
         self.require_writable()?;
+        self.write_refused_tail(tracer).await?;
         match event {
             SessionUpdate::ReplyUsageRecorded(reply) => {
                 let mut next = self.state.reply_usage.clone();
@@ -460,6 +520,7 @@ impl LoadedWritableSession {
         if summary.summary.trim().is_empty() {
             return Err(ConversationWriterError::InvalidConversationEvent("compaction-summary").into());
         }
+        self.write_refused_tail(tracer).await?;
         if let Some(prefix) = active_prefix {
             if !prefix.assistant.is_empty() {
                 return Err(ConversationWriterError::InvalidConversationEvent("compaction-active-prefix").into());
@@ -855,6 +916,8 @@ impl LoadedWritableSession {
         self.state.updated_at = UnixMillis::new(timestamp_ms);
         self.freshly_started = false;
         self.resume_view_stale = true;
+        // The replacement state carries the refused turns, so the log no longer owes them.
+        self.refused_tail.clear();
         Ok(())
     }
 }

@@ -33,7 +33,7 @@ fn workflow_events_preserve_their_payloads() {
                 actor: "planner".into(),
                 key: "release".into(),
                 fingerprint: vec![7; 32],
-                threads: vec!["thr-first".into(), "thr-second".into()],
+                threads: vec!["thr_first".into(), "thr_second".into()],
             }
             .into(),
         ),
@@ -51,7 +51,7 @@ fn task_plan_events_round_trip_through_their_codec() {
                 actor: "planner".into(),
                 key: "release".into(),
                 fingerprint: vec![3; 32],
-                threads: vec!["thr-only".into()],
+                threads: vec!["thr_only".into()],
             }
             .into(),
         ),

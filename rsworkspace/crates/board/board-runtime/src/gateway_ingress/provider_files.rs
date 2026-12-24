@@ -5,8 +5,6 @@
 //! attachment is recorded as pending, so a later process can resolve the
 //! reference with the provider's own access.
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 use trogonai_proto::board::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentAvailability, ProviderSource,
@@ -70,17 +68,15 @@ impl ProviderFile<'_> {
     }
 }
 
-/// A Board attachment id (22 URL-safe characters, like an upload's) derived
-/// from the message and the provider's identity for the file.
 fn attachment_id(message: &str, identity: &str) -> String {
     let digest = Sha256::new()
         .chain_update(message.as_bytes())
         .chain_update([0])
         .chain_update(identity.as_bytes())
         .finalize();
-    let mut id = URL_SAFE_NO_PAD.encode(digest);
-    id.truncate(22);
-    id
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    crate::attachments::attachment_id(uuid::Builder::from_custom_bytes(bytes).into_uuid())
 }
 
 fn truncate(value: &str, max: usize) -> String {

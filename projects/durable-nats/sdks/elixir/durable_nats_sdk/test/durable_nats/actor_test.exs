@@ -437,7 +437,7 @@ defmodule DurableNats.ActorTest do
           %{"status" => "idle"},
           Map.put(record, "turnToken", "unexpected"),
           %{record | "input" => 1},
-          %{record | "attempt" => 3},
+          %{record | "attempt" => 4},
           %{record | "key" => "wrong"},
           Map.put(record, "result", Wire.encode(1))
         ] do
@@ -475,10 +475,11 @@ defmodule DurableNats.ActorTest do
 
   test "suspension, steering, resume, and durable message intents share FIFO state", %{
     client: client,
+    local: local,
     actor: actor,
     object: object
   } do
-    assert {:ok, _} = ActorClient.submit(actor, "wait", 3, invocation_id: "wait")
+    assert {:ok, _} = ActorClient.submit(actor, "wait", 3, invocation_id: "wait", max_attempts: 1)
     assert {:ok, _} = submit(actor, "add", 4)
 
     handler = fn ctx, value ->
@@ -497,11 +498,16 @@ defmodule DurableNats.ActorTest do
     assert {:ok, %{status: :suspended, wait_id: "approval", checkpoint_index: 1}} =
              ActorWorker.run_once(worker)
 
+    Local.advance(local, 86_400_000)
+    assert {:ok, :idle} = ActorWorker.run_once(worker)
     assert {:ok, suspended} = ActorClient.get(actor, "wait")
     assert suspended.status == :suspended
     assert {:ok, _} = ActorClient.steer(actor, "wait", %{"approved" => true})
-    assert {:ok, %{status: :queued}} = ActorClient.resume(actor, "wait", true)
-    assert {:ok, %{status: :succeeded, result: 3}} = ActorWorker.run_once(worker)
+
+    assert {:ok, %{status: :queued}} =
+             ActorClient.resume(actor, "wait", true, wait_id: "approval")
+
+    assert {:ok, %{status: :succeeded, result: 3, attempt: 1}} = ActorWorker.run_once(worker)
     assert {:ok, %{status: :succeeded, result: 7}} = ActorWorker.run_once(worker)
 
     assert {:ok, _} = submit(actor, "send", 1)
@@ -530,6 +536,103 @@ defmodule DurableNats.ActorTest do
              ActorClient.send_intent(actor, "send", "m2", "counter", "bob", %{"ok" => true})
 
     assert {:ok, 8} = Object.view(object, "read")
+  end
+
+  test "only the current named wait can be resumed", %{client: client, actor: actor} do
+    assert {:ok, _} = submit(actor, "a")
+    assert {:ok, _} = ActorClient.suspend(actor, "a", "approval")
+    assert_raise ArgumentError, fn -> apply(ActorClient, :resume, [actor, "a", "approval"]) end
+    assert_raise ArgumentError, fn -> ActorClient.resume(actor, "a", true, []) end
+    assert_raise ArgumentError, fn -> ActorClient.resume(actor, "a", wait_id: "") end
+
+    assert_raise ArgumentError, fn ->
+      ActorClient.resume(actor, "a", wait_id: "approval", wait_id: "other")
+    end
+
+    request = Map.merge(@key, %{"action" => "resume", "invocationId" => "a"})
+    assert {:error, {409, _, %{"code" => "not_suspended"}}} = invoke(client, request)
+
+    assert {:error, {409, _, %{"code" => "not_suspended"}}} =
+             ActorClient.resume(actor, "a", wait_id: "wrong")
+
+    assert {:ok, %{status: :queued}} = ActorClient.resume(actor, "a", wait_id: "approval")
+
+    assert {:error, {409, _, %{"code" => "not_suspended"}}} =
+             ActorClient.resume(actor, "a", wait_id: "approval")
+
+    assert {:ok, _} = ActorClient.suspend(actor, "a", "review")
+
+    assert {:error, {409, _, %{"code" => "not_suspended"}}} =
+             ActorClient.resume(actor, "a", wait_id: "approval")
+
+    assert {:ok, %{status: :suspended, wait_id: "review"}} = ActorClient.get(actor, "a")
+    assert {:ok, %{status: :cancelled, wait_id: nil}} = ActorClient.cancel(actor, "a")
+
+    assert {:error, {409, _, %{"code" => "not_suspended"}}} =
+             ActorClient.resume(actor, "a", wait_id: "review")
+  end
+
+  test "suspending a queued follower preserves the head's lease", %{actor: actor, client: client} do
+    assert {:ok, _} = submit(actor, "head")
+    assert {:ok, _} = submit(actor, "follower")
+    assert {:ok, %{data: %{"turnToken" => token}}} = invoke(client, @claim)
+    assert {:ok, _} = ActorClient.suspend(actor, "follower", "approval")
+    assert {:ok, _} = ActorClient.resume(actor, "follower", true, wait_id: "approval")
+
+    renew =
+      Map.merge(@key, %{
+        "action" => "renew",
+        "invocationId" => "head",
+        "turnToken" => token,
+        "leaseMs" => 1000
+      })
+
+    assert {:ok, %{data: %{"status" => "running"}}} = invoke(client, renew)
+  end
+
+  test "a pending approval survives a second wait and a lost lease until checkpoint", %{
+    local: local,
+    client: client,
+    actor: actor
+  } do
+    assert {:ok, _} = submit(actor, "a")
+    assert {:ok, _} = ActorClient.suspend(actor, "a", "approval")
+    assert {:ok, _} = ActorClient.resume(actor, "a", nil, wait_id: "approval")
+    assert {:ok, _} = ActorClient.suspend(actor, "a", "maintenance")
+
+    assert {:error, {409, _, %{"code" => "resume_pending"}}} =
+             ActorClient.resume(actor, "a", false, wait_id: "maintenance")
+
+    assert {:ok, _} = ActorClient.resume(actor, "a", wait_id: "maintenance")
+
+    assert {:ok, %{data: record}} =
+             invoke(client, Map.merge(@key, %{"action" => "get", "invocationId" => "a"}))
+
+    refute Map.has_key?(record, "resumeValue")
+    value = Wire.encode(nil)
+    assert {:ok, %{data: %{"resumeValue" => ^value}}} = invoke(client, @claim)
+    Local.advance(local, 1_000)
+
+    assert {:ok, %{data: %{"resumeValue" => ^value, "attempt" => 2, "turnToken" => token}}} =
+             invoke(client, @claim)
+
+    checkpoint =
+      Map.merge(@key, %{
+        "action" => "checkpoint",
+        "invocationId" => "a",
+        "turnToken" => token,
+        "checkpointIndex" => 0,
+        "state" => Wire.encode(1),
+        "progress" => Wire.encode(1)
+      })
+
+    assert {:ok, _} = invoke(client, checkpoint)
+    Local.advance(local, 1_000)
+
+    assert {:ok, %{data: %{"attempt" => 3, "checkpointIndex" => 1} = next}} =
+             invoke(client, @claim)
+
+    refute Map.has_key?(next, "resumeValue")
   end
 
   test "child actor calls require a stable invocation ID", %{actor: actor} do

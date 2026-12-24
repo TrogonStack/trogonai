@@ -36,6 +36,9 @@ fn a_live_turn_is_scoped_to_the_interactive_session_it_belongs_to() {
 
 use std::cell::{Cell, RefCell};
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use trogonai_harness_agent::parallel_execution::InnerToolUsageSink as _;
 use trogonai_harness_session::{RecoveryCheckpoint, RecoveryCheckpointDisposition, TurnAuthority};
 use trogonai_harness_types::ProviderId;
@@ -3968,6 +3971,7 @@ fn a_saved_ask_keeps_provider_messages_apart_and_resumes_with_both() {
 }
 
 #[test]
+#[cfg(unix)]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -4001,11 +4005,19 @@ fn headless_ask_reads_the_profile_model() {
         .join(unique);
     let profile = home.join(".trogonai-agent");
     std::fs::create_dir_all(&profile).expect("the profile directory is created");
+    // The profile is private state, so the directory and the settings file are
+    // made owner-only whatever umask the machine carries: a store that finds a
+    // home its group can write refuses it, and a shared box runs with umask 0002,
+    // under which `create_dir_all` and `write` leave both group-writable.
+    std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o700))
+        .expect("the profile directory is the owner's alone");
     std::fs::write(
         profile.join("settings.json"),
         br#"{"provider":"gateway","models":{"gateway":"profile/model"}}"#,
     )
     .expect("the profile settings are written");
+    std::fs::set_permissions(profile.join("settings.json"), std::fs::Permissions::from_mode(0o600))
+        .expect("the profile settings are the owner's alone");
 
     let output = std::process::Command::new(std::env::current_exe().expect("the test executable has a path"))
         .args(["--exact", TEST, "--nocapture"])

@@ -38,7 +38,7 @@ impl Fixture {
             observer: Ulid::generate().to_string(),
         });
         let (endpoint, server) = serve(&broker, auth.clone()).await?;
-        let board_id = || format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+        let board_id = || format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
         let fixture = Self {
             broker,
             endpoint,
@@ -122,7 +122,7 @@ async fn board_project_sdk_filters_cross_board_progress_after_restart() -> anyho
     let owner = fixture.owner()?;
     let home = fixture.home.clone();
     let create: api::CreateBoardProjectRequest = from_value(json!({
-        "boardId":home,"projectId":format!("bpr-{}",Ulid::generate().to_string().to_lowercase()),
+        "boardId":home,"projectId":format!("bpr_{}",Ulid::generate().to_string().to_lowercase()),
         "name":"Billing reliability","leadId":"owner","outcome":"No missed invoices",
         "startDate":"2026-01-01","targetDate":"2026-04-01"
     }))?;
@@ -197,7 +197,7 @@ async fn board_project_rest_archives_one_plan_without_changing_another() -> anyh
     let fixture = Fixture::start().await?;
     let owner = fixture.owner()?;
     let http = reqwest::Client::new();
-    let path = format!("{}/v1/boards/{}/projects", fixture.endpoint, fixture.home);
+    let path = format!("{}/v1alpha1/boards/{}/projects", fixture.endpoint, fixture.home);
     let mut projects = Vec::new();
     for name in ["Billing reliability", "Quarterly delivery"] {
         let project = owner
@@ -243,27 +243,5 @@ async fn board_project_rest_archives_one_plan_without_changing_another() -> anyh
         .json()
         .await?;
     assert_eq!(other, projects[1]);
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires Node, Playwright and Chromium"]
-async fn board_project_in_chromium() -> anyhow::Result<()> {
-    let mut fixture = Fixture::start().await?;
-    for phase in ["create", "verify"] {
-        if phase == "verify" {
-            fixture.restart().await?;
-        }
-        let status = std::process::Command::new("node")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/projects-browser.mjs"))
-            .arg(phase)
-            .env("BOARD_ENDPOINT", &fixture.endpoint)
-            .env("BOARD_ID", &fixture.home)
-            .env("BOARD_OTHER", &fixture.other)
-            .env("BOARD_TOKEN", &fixture.auth.owner)
-            .env("BOARD_TEST_READER", &fixture.auth.observer)
-            .status()?;
-        anyhow::ensure!(status.success(), "project browser workflow failed during {phase}");
-    }
     Ok(())
 }

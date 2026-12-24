@@ -200,10 +200,7 @@ async fn configured_people_remain_consistent_in_schedule_creator_and_canceller_v
         .await?;
     let native =
         board_runtime::schedules::Schedules::list_vercel(&fixture.store, &fixture.board, &caller, None, true).await?;
-    let native = native
-        .iter()
-        .find(|schedule| schedule.id == id.replacen("sch_", "sch-", 1))
-        .unwrap();
+    let native = native.iter().find(|schedule| schedule.id == id).unwrap();
     assert_eq!(
         native.owner.principal,
         board_domain::board::Principal::Person("owner".to_owned().try_into()?)

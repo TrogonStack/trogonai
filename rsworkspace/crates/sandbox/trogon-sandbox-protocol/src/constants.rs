@@ -121,30 +121,176 @@ pub const GUEST_STREAM_LIMIT: usize = 16 * 1024 * 1024;
 /// a TERM that lands before the trap (the command never started) still reads
 /// as a timeout rather than as 143.
 pub(crate) const TIMED_OUT_REPLY: &str = "timeout";
-/// Signals every process whose environment carries a marker. Invoke it as
-/// `sh -c <script> sh KEY=VALUE <SIGNAL>`; it exits 0 when at least one
-/// process was signaled. Children inherit the marker, so the whole process
-/// tree of a command started with it in its environment is covered. The scan
-/// repeats after a short pause, signaling only processes it has not signaled
-/// yet, so a child forked after one pass listed `/proc`, or by a signal
-/// handler, is caught by the next instead of being orphaned with the
-/// command's output still open.
-pub const SIGNAL_BY_MARKER_SCRIPT: &str = r#"marker="$1"; sig="$2"; self=$$; found=1; seen=" "; pass=0
-while [ "$pass" -lt 5 ]; do
-  new=1
+/// Signals every process whose environment carries a marker, and every
+/// descendant of those processes even when it cleared its environment. Invoke
+/// it as `sh -c <script> sh KEY=VALUE <SIGNAL> [PID:START ...]`; the optional
+/// identities are processes a previous scan saw alive, kept so a survivor can
+/// still be found after it was reparented and its environment no longer carries
+/// the marker. A process is only matched by an identity whose `/proc` start time
+/// still agrees immediately before it is signaled, so PID reuse cannot signal an
+/// unrelated command.
+///
+/// It exits 0 when at least one process was signaled, 1 when nothing matched,
+/// and 3 when a live process could not be signaled or a `KILL` scan's
+/// discovery ended incomplete. Every process still alive at the end is
+/// printed as `PID START` on stdout, one per line. Children inherit the
+/// marker, so the scan starts from the command's tree; the parent walk covers
+/// descendants that cleared it. A `KILL` scan first stops the family and
+/// rediscovers it until no new member appears, so a parent cannot fork between
+/// the walk and its `SIGKILL`; repeated passes then catch children forked while
+/// a `TERM` scan runs, including from a signal handler. A `TERM` scan whose
+/// discovery is still growing ends with exit 0 and its survivors printed, so a
+/// stop escalates to `SIGKILL` after its grace period instead of failing.
+pub const SIGNAL_BY_MARKER_SCRIPT: &str = r#"marker="$1"; sig="$2"; self=$$; shift 2; known="$*"; found=1; failed=0; pass=0; signaled=" "; alive=""; max_passes=5
+[ "$sig" = "KILL" ] && max_passes=20
+
+find_family() {
+  family=" "; new_family=0
+  for token in $known; do
+    pid=${token%%:*}; start=${token##*:}
+    [ "$pid" = "$self" ] && continue
+    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+    rest=${stat##*)}
+    set -- $rest
+    [ "$1" = "Z" ] && continue
+    [ "${20}" = "$start" ] || continue
+    case "$family" in *" $token "*) ;; *) family="$family$token " ;; esac
+  done
   for environ in /proc/[0-9]*/environ; do
     pid=${environ#/proc/}; pid=${pid%/environ}
     [ "$pid" = "$self" ] && continue
-    case "$seen" in *" $pid "*) continue ;; esac
     if tr '\0' '\n' < "$environ" 2>/dev/null | grep -qxF "$marker"; then
-      kill "-$sig" "$pid" 2>/dev/null && { found=0; new=0; seen="$seen$pid "; }
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+      rest=${stat##*)}
+      set -- $rest
+      [ "$1" = "Z" ] && continue
+      token="$pid:${20}"
+      case "$family" in *" $token "*) ;; *) family="$family$token " ;; esac
     fi
   done
-  [ "$new" = 0 ] || break
+  round=0
+  while [ "$round" -lt 32 ]; do
+    added=0
+    for statfile in /proc/[0-9]*/stat; do
+      pid=${statfile#/proc/}; pid=${pid%/stat}
+      [ "$pid" = "$self" ] && continue
+      stat=$(cat "$statfile" 2>/dev/null) || continue
+      rest=${stat##*)}
+      set -- $rest
+      [ "$1" = "Z" ] && continue
+      ppid=$2; start=${20}; token="$pid:$start"
+      case "$family" in *" $token "*) continue ;; esac
+      case "$family" in
+        *" $ppid:"*)
+          pstat=$(cat "/proc/$ppid/stat" 2>/dev/null) || continue
+          prest=${pstat##*)}
+          set -- $prest
+          pstart=${20}
+          case "$family" in *" $ppid:$pstart "*) family="$family$token "; added=1 ;; esac ;;
+      esac
+    done
+    [ "$added" = 1 ] || break
+    round=$((round+1))
+  done
+  for token in $family; do
+    case " $known " in *" $token "*) ;; *) new_family=1 ;; esac
+  done
+}
+
+find_family
+for token in $family; do
+  case " $known " in *" $token "*) ;; *) known="$known $token" ;; esac
+done
+
+if [ "$sig" = "KILL" ]; then
+  stopped=" "; freeze_round=0
+  # If this scan is interrupted after SIGSTOP but before SIGKILL, resume the
+  # stopped family rather than leave it suspended; exit 3 marks it unconfirmed.
+  resume_family() {
+    for token in $stopped; do
+      pid=${token%%:*}; start=${token##*:}
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+      rest=${stat##*)}
+      set -- $rest
+      [ "${20}" = "$start" ] || continue
+      kill -CONT "$pid" 2>/dev/null
+    done
+  }
+  trap resume_family EXIT
+  # 1, 2 and 15 are HUP, INT and the stop signal: exit 3 marks it unconfirmed.
+  trap 'exit 3' 1 2 15
+  while [ "$freeze_round" -lt 32 ]; do
+    for token in $family; do
+      pid=${token%%:*}; start=${token##*:}
+      case "$stopped" in *" $token "*) continue ;; esac
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+      rest=${stat##*)}
+      set -- $rest
+      [ "$1" = "Z" ] && continue
+      [ "${20}" = "$start" ] || continue
+      if kill -STOP "$pid" 2>/dev/null; then stopped="$stopped$token "; fi
+    done
+    find_family
+    if [ "$new_family" = 0 ]; then break; fi
+    for token in $family; do
+      case " $known " in *" $token "*) ;; *) known="$known $token" ;; esac
+    done
+    freeze_round=$((freeze_round+1))
+  done
+  if [ "$freeze_round" -ge 32 ] && [ "$new_family" = 1 ]; then failed=1; fi
+fi
+
+while [ "$pass" -lt "$max_passes" ]; do
+  find_family
+  new_this_pass=0
+  for token in $family; do
+    case " $known " in *" $token "*) ;; *) known="$known $token"; new_this_pass=1 ;; esac
+  done
+  for token in $family; do
+    pid=${token%%:*}; start=${token##*:}
+    case "$signaled" in *" $token "*) continue ;; esac
+    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+    rest=${stat##*)}
+    set -- $rest
+    [ "$1" = "Z" ] && continue
+    [ "${20}" = "$start" ] || continue
+    if kill "-$sig" "$pid" 2>/dev/null; then
+      found=0; signaled="$signaled$token "; new_this_pass=1
+    elif [ -r "/proc/$pid/stat" ]; then
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || true
+      rest=${stat##*)}
+      set -- $rest
+      [ "${1:-Z}" = "Z" ] || failed=1
+    fi
+  done
+  alive=""
+  for token in $family; do
+    pid=${token%%:*}; start=${token##*:}
+    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || continue
+    rest=${stat##*)}
+    set -- $rest
+    [ "$1" = "Z" ] && continue
+    [ "${20}" = "$start" ] || continue
+    alive="$alive$token "
+  done
   pass=$((pass+1))
+  if [ "$sig" = "KILL" ]; then
+    [ "$failed" = 1 ] && break
+    [ -z "$alive" ] && [ "$new_this_pass" = 0 ] && break
+  else
+    [ "$found" = 1 ] && [ -z "$alive" ] && break
+    [ "$new_this_pass" = 0 ] && break
+  fi
   sleep 0.1 2>/dev/null || sleep 1
 done
-exit $found"#;
+for token in $alive; do
+  pid=${token%%:*}; start=${token##*:}
+  printf '%s %s\n' "$pid" "$start"
+done
+if [ "$sig" = "KILL" ] && [ "$pass" -ge "$max_passes" ] && [ "$new_this_pass" = 1 ]; then failed=1; fi
+if [ "$failed" = 1 ]; then exit 3; fi
+if [ "$found" = 0 ]; then exit 0; fi
+exit 1"#;
 /// How long the broker waits for a worker's reply to a targeted cleanup. A
 /// worker must finish its cleanup, including any wait for the container to
 /// disappear, inside this window or the broker gives up on the reply.
@@ -153,6 +299,8 @@ pub const WORKER_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Allows Celesto's 90-second deletion confirmation plus worker reply overhead.
 pub const CELESTO_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(100);
+/// Allows 90 seconds to stop and remove the Virtax machine and its disk, plus reply overhead.
+pub const VIRTAX_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(100);
 /// Wait for ordinary lease deletion, including the broker's cleanup and settlement steps.
 pub const LEASE_DELETE_REPLY_TIMEOUT: Duration = Duration::from_secs(110);
 /// How often workers publish a heartbeat unless they have a reason to differ.

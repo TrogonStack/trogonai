@@ -12,7 +12,8 @@ on:
     types: [checks_requested]
 
 concurrency:
-  group: pr-title-${{ github.ref }}
+  # A rerun after merge can have the main ref. Keep the original PR group.
+  group: pr-title-${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.number || github.run_id) || github.ref }}
   cancel-in-progress: true
 
 permissions:

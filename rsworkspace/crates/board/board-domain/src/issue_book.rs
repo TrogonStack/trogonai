@@ -1,5 +1,5 @@
 use crate::{
-    board::ChannelPath,
+    board::{ChannelPath, valid_board_id, valid_issue_id},
     issue::{Issue, IssueError},
 };
 use serde::{Deserialize, Serialize};
@@ -79,10 +79,10 @@ impl TransferIdentity {
     }
 
     pub fn validate(&self) -> Result<(), TransferSagaError> {
-        if self.source.board.trim().is_empty()
-            || self.source.id.trim().is_empty()
+        if !valid_board_id(&self.source.board)
+            || !valid_issue_id(&self.source.id)
             || self.source.number == 0
-            || self.destination_board.trim().is_empty()
+            || !valid_board_id(&self.destination_board)
             || self.destination_board == self.source.board
             || self.actor.trim().is_empty()
             || self.key.trim().is_empty()
@@ -131,6 +131,13 @@ pub struct TransferLock {
     pub destination_step_id: Option<String>,
 }
 
+fn validate_destination_step(step: Option<&str>) -> Result<(), TransferSagaError> {
+    if step.is_some_and(|id| crate::workflow_step::WorkflowStepId::parse(id).is_err()) {
+        return Err(TransferSagaError::Invalid("transfer destination step"));
+    }
+    Ok(())
+}
+
 impl TransferLock {
     pub fn new(
         identity: TransferIdentity,
@@ -163,19 +170,13 @@ impl TransferLock {
         if self.id != self.identity.id()
             || self.issue.id != self.identity.source.id
             || self.issue.number != self.identity.source.number
-            || self.home.trim().is_empty()
+            || !valid_board_id(&self.home)
             || self.home_number == 0
             || self.deadline_ms == 0
         {
             return Err(TransferSagaError::Invalid("transfer lock"));
         }
-        if self
-            .destination_step_id
-            .as_deref()
-            .is_some_and(|id| crate::workflow_step::WorkflowStepId::parse(id).is_err())
-        {
-            return Err(TransferSagaError::Invalid("transfer destination step"));
-        }
+        validate_destination_step(self.destination_step_id.as_deref())?;
         if self
             .identity
             .expected
@@ -248,16 +249,15 @@ impl Transfer {
         let identity = self.identity();
         identity.validate()?;
         if self.receipt.transfer_id != identity.id()
-            || self.receipt.transfer_id != self.id()
             || self.receipt.source.id != self.receipt.destination.id
             || self.receipt.destination.number == 0
             || self.receipt.revision == 0
-            || self.home.trim().is_empty()
+            || !valid_board_id(&self.home)
             || self.home_number == 0
         {
             return Err(TransferSagaError::Invalid("transfer"));
         }
-        Ok(())
+        validate_destination_step(self.destination_step_id.as_deref())
     }
 }
 

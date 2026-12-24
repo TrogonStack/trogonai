@@ -941,7 +941,9 @@ mod authority_scan_tests {
         })
         .await?;
         let port = published_port(&container, 4222).await;
-        let client = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
+        let address = format!("nats://127.0.0.1:{port}");
+        trogon_nats::test_support::wait_until_nats_ready(&address).await;
+        let client = async_nats::connect(address).await?;
         let jetstream = async_nats::jetstream::new(client);
         let kv = crate::stream::ensure_kv(&jetstream).await?;
         kv.put("first", "first".into()).await?;

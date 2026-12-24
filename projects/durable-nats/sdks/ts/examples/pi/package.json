@@ -1,0 +1,11 @@
+{
+  "name": "durable-nats-pi-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@durable-nats/sdk": "link:../..",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: trogonai-console
+description: Console web server and provider relay that serve the Board area behind an authenticating proxy
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

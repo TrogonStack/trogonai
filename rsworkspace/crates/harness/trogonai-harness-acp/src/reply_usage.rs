@@ -3,7 +3,6 @@
 use trogonai_harness_agent::runtime_deps::UsagePersistenceError;
 use trogonai_harness_agent::session_spend::SessionTokens;
 use trogonai_harness_session::event_log::Event;
-use trogonai_harness_session::log::FailedTailDisposition;
 use trogonai_harness_session::reply_usage::{ReplyUsage, ReplyUsageState};
 use trogonai_harness_types::UnixMillis;
 
@@ -90,13 +89,7 @@ impl ActiveSessionState {
             session_host.cancel = &cancel;
             let now = UnixMillis::from_system_time(host.clock.now()).ok_or(UsagePersistenceError::Unavailable)?;
             writable
-                .append_event(
-                    Event::ReplyUsageRecorded(reply),
-                    now,
-                    FailedTailDisposition::RetryExpectedTail,
-                    &host.log_options,
-                    &session_host,
-                )
+                .append_event(Event::ReplyUsageRecorded(reply), now, &session_host)
                 .await?;
         } else if self.wasm.borrow().is_some() {
             self.history_turn_committer

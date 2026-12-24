@@ -49,10 +49,10 @@ theorem incompleteCanResume (id : List UInt8) (c : Option Bool) (h : c ≠ some 
     | false => rfl
     | true => exact False.elim (h rfl)
 
-theorem resumedWireBytes (id : List UInt8) (width : id.length = 32)
+theorem resumedWireBytes (id : List UInt8) (width : id.length = 40)
     (c : Option Bool) (h : c ≠ some true) :
     resume id .Disabled c =
-      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (0x0a :: 0x20 :: id) := by
+      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (0x0a :: 0x28 :: id) := by
   rw [incompleteCanResume id c h, stringField, width]
   rfl
 
@@ -76,10 +76,10 @@ theorem pausedIsReachable :
     replay (.Missing, none) [.CreatedEnabled, .Paused] = (.Disabled, none) := by
   rfl
 
-theorem pausedReplayWireBytes (id : List UInt8) (width : id.length = 32) :
+theorem pausedReplayWireBytes (id : List UInt8) (width : id.length = 40) :
     let final := replay (.Missing, none) [.CreatedEnabled, .Paused]
     resume id final.1 final.2 =
-      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (0x0a :: 0x20 :: id) := by
+      .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (0x0a :: 0x28 :: id) := by
   rw [pausedIsReachable]
   exact resumedWireBytes id width none (by decide)
 

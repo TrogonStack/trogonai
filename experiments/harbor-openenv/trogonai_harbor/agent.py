@@ -33,6 +33,11 @@ DEFAULT_ARTIFACT_PATH = PurePosixPath("/tmp/trogonai-agent-release.tar.gz")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # A task can be graded after a normal finish or exhaustion of its step or time budget.
 GRADEABLE_EXIT_CODES = frozenset({0, 6, 124})
+# How often a keep-sessions run snapshots the native session store, and how
+# long the final best-effort snapshot may take.
+SESSION_SNAPSHOT_INTERVAL_SECONDS = 20
+SESSION_SNAPSHOT_TIMEOUT_SECONDS = 30
+SESSION_SECRET_PLACEHOLDER = "[redacted]"
 
 
 class TrogonAIOptions(InstalledAgentOptions):
@@ -62,6 +67,19 @@ class TrogonAIOptions(InstalledAgentOptions):
         int | None,
         Env("TROGONAI_AGENT_MAX_DURATION", fallback="TROGONAI_AGENT_MAX_DURATION"),
     ] = Field(default=600, ge=1, description="Native --max-duration value.")
+    keep_sessions: Annotated[
+        bool,
+        Env(
+            "TROGONAI_AGENT_KEEP_SESSIONS",
+            fallback="TROGONAI_AGENT_KEEP_SESSIONS",
+        ),
+    ] = Field(
+        default=False,
+        description=(
+            "Save native session events under the trial's logs, including on "
+            "timeout. Off by default; enabling it drops --no-save."
+        ),
+    )
     context_window: int = Field(default=32768, ge=1)
     max_output_tokens: int = Field(default=8192, ge=1)
     binary_path: str = Field(
@@ -394,6 +412,7 @@ class TrogonAIAgent(BaseInstalledAgent):
             "final_output": result.get("final_output"),
             "max_agent_steps": self.options.max_agent_steps,
             "max_duration_seconds": self.options.max_duration_seconds,
+            "keep_sessions": self.options.keep_sessions,
             "capture_api_base": self._capture_api_base(),
             "credential_env": self.options.credential_env,
             "profile_dir": str(profile),
@@ -423,6 +442,83 @@ class TrogonAIAgent(BaseInstalledAgent):
         )
         return getattr(result, "stdout", "") or ""
 
+    def _snapshot_function(self, profile: PurePosixPath, logs: PurePosixPath) -> str:
+        """Shell function that copies sessions privately and redacts the credential.
+
+        The copy goes through a private temporary directory so a session file
+        holding the per-rollout bearer token is scrubbed before it reaches the
+        mounted log directory.
+        """
+        source = shlex.quote(str(profile / "sessions"))
+        destination = shlex.quote(str(logs / "sessions"))
+        credential_var = shlex.quote(self.options.credential_env)
+        placeholder = SESSION_SECRET_PLACEHOLDER
+        return (
+            "snapshot_sessions() {\n"
+            f"  local src={source} dst={destination} tmp\n"
+            '  [ -d "$src" ] || return 0\n'
+            f"  local secret_var={credential_var}\n"
+            '  local secret="${!secret_var:-}"\n'
+            '  tmp="$(mktemp -d "${TMPDIR:-/tmp}/trogonai-sessions.XXXXXX")" || return 0\n'
+            '  (umask 077; cp -R "$src"/. "$tmp"/ 2>/dev/null) || true\n'
+            "  if command -v find >/dev/null 2>&1; then\n"
+            '    find "$tmp" -type l -delete 2>/dev/null || true\n'
+            "  fi\n"
+            '  if [ -n "$secret" ]; then\n'
+            '    LC_ALL=C grep -rIl -F -- "$secret" "$tmp" 2>/dev/null | '
+            "while IFS= read -r f; do\n"
+            '      local out="${f}.redact.$$"\n'
+            '      while IFS= read -r line || [ -n "$line" ]; do\n'
+            f'        printf \'%s\\n\' "${{line//"$secret"/{placeholder}}}"\n'
+            '      done < "$f" > "$out" && mv "$out" "$f" && chmod 600 "$f"\n'
+            "    done\n"
+            "  fi\n"
+            '  mkdir -p "$dst" || { rm -rf "$tmp"; return 0; }\n'
+            '  (umask 077; cp -R "$tmp"/. "$dst"/ 2>/dev/null) || true\n'
+            '  chmod -R go-rwx "$dst" 2>/dev/null || true\n'
+            '  rm -rf "$tmp"\n'
+            "}\n"
+        )
+
+    async def _snapshot_sessions(
+        self,
+        environment: BaseEnvironment,
+        profile: PurePosixPath,
+        logs: PurePosixPath,
+        env: dict[str, str],
+    ) -> None:
+        try:
+            await self.exec_as_agent(
+                environment,
+                command=f"{self._snapshot_function(profile, logs)}snapshot_sessions\n",
+                env=env,
+                timeout_sec=SESSION_SNAPSHOT_TIMEOUT_SECONDS,
+            )
+        except Exception:  # noqa: BLE001 - a failed snapshot must not mask the run
+            return
+        self._redact_local_sessions(env)
+
+    def _redact_local_sessions(self, env: dict[str, str]) -> None:
+        secret = env.get(self.options.credential_env)
+        if not secret:
+            return
+        sessions = self.logs_dir / "sessions"
+        if not sessions.is_dir():
+            return
+        needle = secret.encode()
+        replacement = SESSION_SECRET_PLACEHOLDER.encode()
+        for path in sorted(sessions.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                data = path.read_bytes()
+                if needle not in data:
+                    continue
+                path.write_bytes(data.replace(needle, replacement))
+                path.chmod(0o600)
+            except OSError:
+                continue
+
     @override
     async def run(
         self,
@@ -448,17 +544,18 @@ class TrogonAIAgent(BaseInstalledAgent):
         if self.options.ca_file:
             env["TROGONAI_AGENT_EXTRA_CA_FILE"] = str(profile / "extra-ca.pem")
 
-        args = [
-            binary,
-            "ask",
-            "--json",
-            "--no-save",
-            "--yolo",
-            "--provider",
-            self.options.provider_id,
-            "--model",
-            model,
-        ]
+        args = [binary, "ask", "--json"]
+        if not self.options.keep_sessions:
+            args.append("--no-save")
+        args.extend(
+            [
+                "--yolo",
+                "--provider",
+                self.options.provider_id,
+                "--model",
+                model,
+            ]
+        )
         if self.options.max_duration_seconds is not None:
             args.extend(["--max-duration", str(self.options.max_duration_seconds)])
         args.extend(["--", instruction])
@@ -467,20 +564,44 @@ class TrogonAIAgent(BaseInstalledAgent):
         stdout_path = logs / "trogonai-ask.jsonl"
         stderr_path = logs / "trogonai-ask.stderr"
         exit_path = logs / "trogonai-exit-code"
-        command = (
+        run_command = (
             f"{shlex.join(args)} > {shlex.quote(str(stdout_path))} "
             f"2> {shlex.quote(str(stderr_path))}; "
             "status=$?; "
             f"printf '%s' \"$status\" > {shlex.quote(str(exit_path))}; "
             "exit 0"
         )
+        if self.options.keep_sessions:
+            cleanup = (
+                'kill "$snap" 2>/dev/null; wait "$snap" 2>/dev/null; snapshot_sessions'
+            )
+            command = (
+                f"{self._snapshot_function(profile, logs)}"
+                "( while sleep "
+                f"{SESSION_SNAPSHOT_INTERVAL_SECONDS}; do snapshot_sessions; done ) "
+                ">/dev/null 2>&1 & snap=$!; "
+                "trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP; "
+                f"trap {shlex.quote(cleanup)} EXIT; "
+                f"{run_command}"
+            )
+        else:
+            command = run_command
 
-        await self.exec_as_agent(
-            environment,
-            command=command,
-            env=env,
-            cwd=environment.task_env_config.workdir,
-        )
+        completed = False
+        try:
+            await self.exec_as_agent(
+                environment,
+                command=command,
+                env=env,
+                cwd=environment.task_env_config.workdir,
+            )
+            completed = True
+        finally:
+            if self.options.keep_sessions:
+                if completed:
+                    self._redact_local_sessions(env)
+                else:
+                    await self._snapshot_sessions(environment, profile, logs, env)
 
         stdout = await self._read_remote(environment, stdout_path)
         stderr = await self._read_remote(environment, stderr_path)

@@ -21,6 +21,15 @@ max-threads = 8
 filter = "package(board-runtime) | package(board-server) | package(board-mcp) | package(board-acp-worker)"
 test-group = "board-nats"
 
+# trogon-nats's fixture tests start NATS containers in every test process. A full parallel run on a many-core host
+# starts one per test slot, and the port-taken start tests then retry past collisions from the same burst (#3101).
+[test-groups.trogon-nats-fixtures]
+max-threads = 8
+
+[[profile.default.overrides]]
+filter = "package(trogon-nats)"
+test-group = "trogon-nats-fixtures"
+
 # Most Docker worker tests drive a real container engine. Rootless Podman removes containers one at a time
 # (about 0.7 s each), so at 8 concurrent tests teardowns queue past the worker's disposal and test deadlines
 # (#2815); at 4 the full suite passes on the same engine. The group caps only its own run: the engine-slot

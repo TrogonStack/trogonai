@@ -5,16 +5,18 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
+use a2a_auth_callout::credentials::oidc::OidcRoots;
 use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
-    auth::{SpiceDbRoots, TenantAuthority},
+    auth::{SpiceDbRoots, TenantAuthority, accepted_audiences},
     nats_connection::BoardNatsConnection,
-    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
+    trusted_proxy::AuthMode,
 };
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
+use trogon_std::http::RpcListener;
 
 fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
     env.var(name).with_context(|| format!("missing {name}"))
@@ -24,7 +26,9 @@ mod claim_retention;
 mod constants;
 mod store_routes;
 mod transfer_worker;
-use constants::{SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
+use constants::{
+    OIDC_CA_FILE, SPICEDB_CA_FILE, TASK_CLAIM_RETENTION_SECS, VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -99,7 +103,6 @@ async fn main() -> Result<()> {
         .init();
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
     let nats = BoardNatsConnection::from_env(&env)?;
-    let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
     let supervision_writes = non_blank_var(&env, constants::SUPERVISION_WRITES)
         .map(|value| value.parse::<bool>())
         .transpose()
@@ -110,39 +113,59 @@ async fn main() -> Result<()> {
         .transpose()
         .context("BOARD_LIVE_RUN_DETAILS must be true or false")?
         .unwrap_or(false);
-    let store = Store::open(async_nats::jetstream::new(nc.clone()))
-        .await?
-        .with_supervision_writes(supervision_writes)
-        .with_live_run_details(live_run_details);
+    let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let socket = tokio::net::TcpListener::bind(addr).await?;
+    let listener = RpcListener::default();
+    let server = listener.clone().serve(socket, trogon_std::signal::shutdown_signal());
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
-    let result = Box::pin(serve(store, nc, env)).await;
+    let mut local_worker = None;
+    let application = async {
+        let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
+        let store = Store::open(async_nats::jetstream::new(nc.clone()))
+            .await?
+            .with_supervision_writes(supervision_writes)
+            .with_live_run_details(live_run_details);
+        local_worker = Some(tokio::spawn(transfer_worker::run(store.clone(), stopped)));
+        Box::pin(serve(store, nc, env, listener)).await
+    };
+    let result = tokio::select! {
+        biased;
+        result = server => result.map_err(anyhow::Error::from),
+        result = Box::pin(application) => result,
+    };
     let _ = stop.send(());
-    local_worker.await?;
+    if let Some(worker) = local_worker {
+        worker.await?;
+    }
     if let Some(metrics) = metrics {
         metrics.shutdown()?;
     }
     result
 }
 
-async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<()> {
-    let browser_access = BrowserAccess::from_env(&env)?;
+async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv, listener: RpcListener) -> Result<()> {
+    let auth_mode = AuthMode::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
-    let public_authentication = match &browser_access {
-        BrowserAccess::SignIn(config) => Some(
-            config
-                .dashboard_authentication(&issuer)
-                .context("shared dashboard authentication contract")?
-                .public_view(),
-        ),
-        BrowserAccess::TrustedProxy(config) => Some(config.public_view()),
-        BrowserAccess::WithoutSignIn(_) => None,
-    };
-    let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
-    let authority = TenantAuthority::discover(
-        &issuer,
+    let store = store.with_parent(required(&env, "BOARD_TENANT")?);
+    let accepted_audiences = accepted_audiences(
         &audience,
+        non_blank_var(&env, constants::OIDC_ACCEPTED_AUDIENCES).as_deref(),
+    )
+    .context("BOARD_OIDC_AUDIENCE and BOARD_OIDC_ACCEPTED_AUDIENCES")?;
+    let issuer_roots = match non_blank_var(&env, OIDC_CA_FILE) {
+        Some(path) => {
+            let pem = tokio::fs::read(&path)
+                .await
+                .with_context(|| format!("read {OIDC_CA_FILE} at {path}"))?;
+            OidcRoots::from_pem(&pem).with_context(|| format!("parse {OIDC_CA_FILE}"))?
+        }
+        None => OidcRoots::default(),
+    };
+    let authority = TenantAuthority::discover_accepting(
+        &issuer,
+        &issuer_roots,
+        accepted_audiences,
         &required(&env, "BOARD_TENANT")?,
         &required(&env, "BOARD_SPICEDB_ENDPOINT")?,
         required(&env, "BOARD_SPICEDB_TOKEN")?,
@@ -164,23 +187,10 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         Err(error) => return Err(error.into()),
     };
     // NATS and background workers keep their workload credentials even behind an OIDC ingress.
-    let service_authority = matches!(browser_access, BrowserAccess::TrustedProxy(_)).then(|| authority.clone());
-    let (authority, browser_routes) = match browser_access {
-        BrowserAccess::SignIn(config) => {
-            // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
-            // not: that runs in the background, and the bearer API serves while sign-in is pending.
-            let prepared = PreparedSignIn::prepare(config, &issuer, &required(&env, "BOARD_TENANT")?)
-                .await
-                .context("browser sign-in setup")?;
-            let sign_in = prepared.readiness();
-            tokio::spawn(prepared.run(async_nats::jetstream::new(nc.clone()), sign_in.clone()));
-            (
-                authority.with_browser_sign_in(sign_in.clone()),
-                BrowserRoutes::SignIn(sign_in),
-            )
-        }
-        BrowserAccess::TrustedProxy(config) => authority.with_trusted_proxy(&config)?,
-        BrowserAccess::WithoutSignIn(token_entry) => (authority, BrowserRoutes::WithoutSignIn(token_entry)),
+    let service_authority = matches!(auth_mode, AuthMode::TrustedProxy(_)).then(|| authority.clone());
+    let authority = match &auth_mode {
+        AuthMode::Bearer => authority,
+        AuthMode::TrustedProxy(config) => authority.with_trusted_proxy(config)?,
     };
     store.provision_starter_definitions().await?;
     let store = Box::pin(store_routes::configure(store, &env))
@@ -293,9 +303,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = browser_routes.mount_with_public_authentication(router, public_authentication);
-    let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    listener.publish(auth_mode.guard(router));
     let worker = async {
         let mut clock = tokio::time::interval(Duration::from_secs(1));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -344,7 +352,6 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         std::future::pending::<()>().await
     };
     tokio::select! {
-        result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=transfer_worker=>{},
         ()=claim_retention_worker=>{},

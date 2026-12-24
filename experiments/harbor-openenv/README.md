@@ -49,6 +49,15 @@ version OpenEnv's validation profile pins. The two are mutually compatible.
   the same outcome. Harbor grades the workspace after a normal exit or a
   step or time budget stop. Provider and other execution failures abort the
   trial with the native outcome still available for diagnosis.
+- Session collection is opt-in: pass `keep_sessions: true` as an agent option,
+  set `TROGONAI_AGENT_KEEP_SESSIONS=1`, or use `bench.py --keep-sessions`.
+  Only then does the adapter omit `--no-save`.
+  It snapshots `<profile>/sessions` into `<logs>/sessions` every 20 seconds
+  and once at exit or timeout, so a killed trial keeps its tool calls and
+  refusals. Only the sessions directory is copied, never the profile's
+  settings or credentials, and the capture credential is redacted from copied
+  text files. Without the option the adapter passes `--no-save` and keeps
+  today's logs only.
 
 ## Setup
 

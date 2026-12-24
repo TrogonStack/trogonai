@@ -1,4 +1,4 @@
 {
   "rsworkspace/crates/acp/acp-nats-stdio": "0.0.1",
-  "rsworkspace/crates/harness": "0.0.1"
+  "rsworkspace/crates/harness": "0.1.0"
 }

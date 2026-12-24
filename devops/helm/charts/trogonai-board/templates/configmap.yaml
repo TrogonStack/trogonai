@@ -18,21 +18,12 @@ data:
   {{- end }}
   BOARD_OIDC_ISSUER: {{ required "board.oidc.issuer is required" .Values.board.oidc.issuer | quote }}
   BOARD_OIDC_AUDIENCE: {{ required "board.oidc.audience is required" .Values.board.oidc.audience | quote }}
-  {{- $mode := include "trogonai-board.signIn" . }}
-  {{- $signIn := .Values.board.signIn | default dict }}
-  {{- with $signIn.mode }}
-  BOARD_AUTH_MODE: {{ . | quote }}
+  {{- with .Values.board.oidc.acceptedAudiences }}
+  BOARD_OIDC_ACCEPTED_AUDIENCES: {{ join "," . | quote }}
   {{- end }}
-  {{- if ne $mode "disabled" }}
-  BOARD_PUBLIC_URL: {{ $signIn.publicUrl | quote }}
-  {{- end }}
-  {{- if eq $mode "enabled" }}
-  BOARD_OIDC_CLIENT_ID: {{ $signIn.clientId | quote }}
-  BOARD_OIDC_CLIENT_SECRET_FILE: /var/run/board/oidc-client/client-secret
-  BOARD_SESSION_LIFETIME_SECS: {{ $signIn.sessionLifetimeSeconds | quote }}
-  {{- with $signIn.tokenAuthMethod }}
-  BOARD_OIDC_TOKEN_AUTH_METHOD: {{ . | quote }}
-  {{- end }}
+  {{- if eq (include "trogonai-board.signIn" .) "trusted-proxy" }}
+  BOARD_AUTH_MODE: trusted-proxy
+  BOARD_PUBLIC_URL: {{ .Values.board.signIn.publicUrl | quote }}
   {{- end }}
   BOARD_SPICEDB_ENDPOINT: {{ required "board.spicedb.endpoint is required" .Values.board.spicedb.endpoint | quote }}
   {{- if (.Values.board.spicedb.caSecret | default dict).name }}

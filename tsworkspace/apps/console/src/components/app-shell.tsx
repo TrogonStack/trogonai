@@ -5,6 +5,7 @@ import {
   FolderKanbanIcon,
   KeyRoundIcon,
   KeySquareIcon,
+  KanbanIcon,
   LayersIcon,
   MonitorIcon,
   MoonIcon,
@@ -19,6 +20,7 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { ConsoleSignOut } from '@/components/console-session';
+import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { OnboardingDialog } from '@/components/onboarding-dialog';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
@@ -57,7 +59,7 @@ const themeOptions: readonly SegmentedOption<ThemePreference>[] = [
 const nextTheme: Record<ThemePreference, ThemePreference> = { light: 'dark', dark: 'system', system: 'light' };
 const themeIcons: Record<ThemePreference, LucideIcon> = { light: SunIcon, dark: MoonIcon, system: MonitorIcon };
 
-function ThemeToggle({ collapsed }: { collapsed: boolean }) {
+export function ThemeToggle({ collapsed }: { collapsed: boolean }) {
   const { preference, setPreference } = useTheme();
   const CurrentIcon = themeIcons[preference];
   return (
@@ -268,6 +270,17 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
             <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
             <span className={label}>Environments</span>
             <NavCount collapsed={collapsed} count={environments.data?.length} />
+          </Link>
+        </div>
+        <div className="flex flex-col gap-1">
+          <p className={cn('micro px-2.5 pt-2 pb-1 text-[10px] text-muted-foreground', label)}>Board</p>
+          <Link
+            to="/boards"
+            title="Board"
+            className="group/nav text-sidebar-foreground hover:bg-foreground/5 focus-visible:ring-sidebar-ring/70 data-[status=active]:bg-sidebar-accent data-[status=active]:text-sidebar-accent-foreground relative flex h-9 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2"
+          >
+            <KanbanIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className={label}>Board</span>
           </Link>
         </div>
         <div className="flex flex-col gap-1">
@@ -522,6 +535,10 @@ function RouteBreadcrumbs() {
     }
     return <ScopedCrumbs crumbs={[{ label: 'Secrets' }]} />;
   }
+  if (segments[0] === 'boards') {
+    if (segments.length === 1) return <Breadcrumbs crumbs={[{ label: 'Board' }]} />;
+    return <Breadcrumbs crumbs={[{ label: 'Board', to: '/boards' }, { label: decodeURIComponent(segments[1]!) }]} />;
+  }
   if (segments[0] === 'teams') return <Breadcrumbs crumbs={[{ label: 'Agent teams' }]} />;
   if (segments[0] === 'schedules') {
     return (
@@ -557,6 +574,7 @@ function RouteBreadcrumbs() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const features = useDashboardCapabilities();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
   useEffect(() => {
@@ -596,9 +614,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="led led-blink size-1.5 rounded-full [--led:var(--warning)]" aria-hidden="true" />
               Sample data
             </span>
-            <a href="/gateway" className="text-xs underline underline-offset-4">
-              Gateway dashboard
-            </a>
+            {features.has('gateway') && (
+              <a href="/gateway" className="text-xs underline underline-offset-4">
+                Gateway dashboard
+              </a>
+            )}
             <a href="/provider-settings?view=personal" className="text-xs underline underline-offset-4">
               Provider settings
             </a>

@@ -1,7 +1,8 @@
 defmodule DurableNats.ActorInvocation do
   @moduledoc """
   A retained actor call. `invocation_id` and `sequence` survive retries.
-  `attempt` counts claims. `checkpoint_index` counts acknowledged progress
+  `attempt` counts the initial claim and retries. Resuming a wait continues
+  the same attempt. `checkpoint_index` counts acknowledged progress
   writes and distinguishes a JSON null checkpoint from no checkpoint.
   """
 
@@ -114,7 +115,7 @@ defmodule DurableNats.ActorInvocation do
     data["sequence"] in 1..@max_u32 and max in 1..100 and is_integer(attempt) and
       attempt >= 0 and attempt <= max and
       case status do
-        :queued -> attempt < max
+        :queued -> true
         :suspended -> true
         :cancelled -> true
         nil -> false

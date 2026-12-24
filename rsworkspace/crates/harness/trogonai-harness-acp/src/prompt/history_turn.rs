@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use thiserror::Error;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::event_log::{Event, EventLogError, HistoryTurnCommitted};
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_subagent::resume_admission::retain_external_root_user_turn;
 use trogonai_harness_types::history::HistoryTurn;
@@ -165,7 +164,7 @@ impl<Transport> AcpContext<Transport> {
             .hooks
             .as_ref()
             .map(|hooks| (hooks, handles.session.session_id.clone(), self.turn_id()));
-        persist_acp_history_turn(&handles.session, turn, &handles.host.log_options, &handles.host, hooks).await
+        persist_acp_history_turn(&handles.session, turn, &handles.host, hooks).await
     }
 }
 
@@ -182,7 +181,7 @@ pub(crate) async fn give_up_kept_turn(
         return Ok(());
     }
     give_up(&mut checkpoint.user.operations);
-    persist_acp_history_turn(active, checkpoint.superseded_turn(), &host.log_options, host, None).await
+    persist_acp_history_turn(active, checkpoint.superseded_turn(), host, None).await
 }
 
 /// Writes one finished turn into the session's runtime history and, on a
@@ -190,7 +189,6 @@ pub(crate) async fn give_up_kept_turn(
 pub(crate) async fn persist_acp_history_turn(
     active: &ActiveSessionState,
     turn: HistoryTurn,
-    options: &Options,
     host: &ServerHost,
     hooks: Option<(
         &crate::hooks::HookPublisher,
@@ -243,19 +241,10 @@ pub(crate) async fn persist_acp_history_turn(
             turn: turn.clone(),
         })
     };
-    match writable
-        .append_event(
-            event,
-            now,
-            FailedTailDisposition::RetryExpectedTail,
-            options,
-            &session_host,
-        )
-        .await
-    {
+    match writable.append_event(event, now, &session_host).await {
         Ok(_) => Ok(()),
         Err(CommitError::Format(EventLogError::FrameTooLarge)) => {
-            commit_acp_state_replacement(active, writable, true, options, &session_host).await?;
+            commit_acp_state_replacement(active, writable, true, &session_host).await?;
             Ok(())
         }
         Err(error) => Err(error.into()),

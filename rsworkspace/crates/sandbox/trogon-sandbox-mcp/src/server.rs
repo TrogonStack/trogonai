@@ -78,12 +78,14 @@ impl SandboxMcpServer {
     }
 
     /// The providers that have a live worker, in the order the broker lists them: what a lease request without
-    /// `provider_pref` may be served by. Without `enforce_worker_registry` the broker dispatches to the first
-    /// of them, so a caller that needs a particular provider names it.
+    /// `provider_pref` may be served by. Without `enforce_worker_registry` the broker passes over a listed provider
+    /// whose live workers are known unable to run the lease (lifetime, capacity, inferred requirements) and falls back
+    /// to the first listed only when none fits; an enforced registry tries providers with a likely worker first. A
+    /// caller whose image needs a particular provider names it.
     async fn live_providers(&self) -> Result<Vec<ProviderKind>, ToolError> {
         let mut providers = Vec::new();
         for profile in self.client()?.list_capabilities(None).await? {
-            if !providers.contains(&profile.provider) {
+            if profile.provider != ProviderKind::Virtax && !providers.contains(&profile.provider) {
                 providers.push(profile.provider);
             }
         }
@@ -95,7 +97,7 @@ impl SandboxMcpServer {
         if providers.is_empty() {
             return Err(ToolError::Rejected {
                 field: "provider_pref",
-                message: "no provider has a live worker; start one or name `provider_pref`".to_string(),
+                message: "no default provider has a live worker; start one or name `provider_pref`".to_string(),
             });
         }
         Ok(providers)

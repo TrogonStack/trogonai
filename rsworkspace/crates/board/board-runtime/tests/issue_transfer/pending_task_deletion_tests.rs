@@ -5,7 +5,7 @@ use board_runtime::tasks::TaskInterruption;
 async fn enrolled(store: &Store, who: &Caller, title: &str) -> Result<board_domain::issue::Issue> {
     let issue = store.create_issue(A, who, data(title), None).await?;
     store
-        .write_message(A, who, &issue.id, None, ThreadAction::AttachTask)
+        .write_message(A, who, &issue.thread_id, None, ThreadAction::AttachTask)
         .await?;
     Ok(issue)
 }
@@ -39,7 +39,7 @@ async fn pending_task_deletion_releases_pin() -> Result<()> {
     let next = enrolled(&store, &who, "next").await?;
     let outcome = TaskQueue::open(&store).await?.claim_next(A, &request).await;
     assert!(
-        matches!(outcome, Ok(Some((ref id, _))) if id == &next.id),
+        matches!(outcome, Ok(Some((ref id, _))) if id == &next.thread_id),
         "{outcome:?}"
     );
     Ok(())
@@ -56,7 +56,7 @@ async fn pending_task_deletion_settles_expiry() -> Result<()> {
         .write_message(
             A,
             &who,
-            &doomed.id,
+            &doomed.thread_id,
             None,
             ThreadAction::Task {
                 command: TaskCommand::Claim { lease_ms: 10 },
@@ -93,11 +93,11 @@ async fn pending_task_deletion_abandons_graph_proposal() -> Result<()> {
         actor_profile: None,
         actor_is_workload: false,
         can_write_locked: false,
-        thread_id: doomed.id.clone(),
+        thread_id: doomed.thread_id.clone(),
         idempotency_key: Some("edit".into()),
         action: ThreadAction::Task {
             command: TaskCommand::SetNeeds {
-                needs: [need.id].into(),
+                needs: [need.thread_id].into(),
                 completed: Default::default(),
             },
             now_ms: 1,

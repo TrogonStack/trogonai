@@ -91,7 +91,7 @@ fn event_codec_uses_generated_contracts_and_keeps_public_kinds() {
         (
             ScheduleEvent::Delivered {
                 due_at_ms: 100,
-                message_id: Some("msg-1".into()),
+                message_id: Some("msg_1".into()),
             },
             "schedule.delivered",
         ),
@@ -174,7 +174,7 @@ fn state_snapshot_preserves_recurrence_content_and_authorization_fields() {
         }],
     };
     let state = ScheduleState(Some(ScheduleView {
-        id: "sch-1".into(),
+        id: "sch_1".into(),
         channel,
         owner: Owner {
             github: Some(Box::new(GithubIdentity {
@@ -194,12 +194,12 @@ fn state_snapshot_preserves_recurrence_content_and_authorization_fields() {
             every_ms: NonZeroU64::new(10),
             times: NonZeroU32::new(3),
             until_ms: Some(120),
-            target: ScheduleTarget::Reply { thread: "thr-1".into() },
+            target: ScheduleTarget::Reply { thread: "thr_1".into() },
             content,
             labels,
         },
         delivered: 1,
-        last_message: Some("msg-1".into()),
+        last_message: Some("msg_1".into()),
         vercel: Some(VercelSchedule {
             no_sync: true,
             author_profile: Some(ActorProfile {

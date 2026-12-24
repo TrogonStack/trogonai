@@ -1,6 +1,6 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use futures::FutureExt;
 use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, CommandDeadline, CommandExecution, ExecutionId,
     LaunchCancellation, LaunchKey, LeaseError, LeaseId, ProviderKind, RunCommandRequest, SandboxUserName, StdinMode,
@@ -15,8 +15,12 @@ use crate::LeaseSandbox;
 use crate::exec::command_owner::CommandOwner;
 use crate::exec::command_phase::CommandPhase;
 use crate::exec::command_record::CommandRecord;
-use crate::exec::constants::{KILL_SCRIPT, LAUNCH_SCRIPT, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_LOST_LAUNCH_SCRIPT};
+use crate::exec::constants::{
+    KILL_SCRIPT, LAUNCH_SCRIPT, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_ABANDONED_PREPARING_SCRIPT,
+    SETTLE_LOST_LAUNCH_SCRIPT,
+};
 use crate::exec::e2b_exec::E2bExec;
+use crate::exec::execution::Execution;
 use crate::exec::launch_fingerprint::LaunchFingerprint;
 use crate::snapshots::{CapturedDeadline, CapturedExecution, ProcessIdentity};
 use trogon_sandbox_protocol::MAX_CUSTODY_ATTEMPTS;
@@ -555,29 +559,39 @@ async fn a_launch_that_may_have_left_something_stays_pending() -> TestResult {
 async fn a_cancel_during_the_settlement_of_a_failed_launch_is_kept() -> TestResult {
     let c = controlled().await?;
     mount_script(&c.server, LAUNCH_SCRIPT, exited(1)?).await;
-    let (mut canceler, sandbox) = fixture(&c.server)?;
+    let cancel_server = MockServer::start().await;
+    mount_script(&cancel_server, SETTLE_ABANDONED_PREPARING_SCRIPT, exited(1)?).await;
+    let (mut canceler, sandbox) = fixture(&cancel_server)?;
     canceler.command_custody = Box::new(c.store.clone());
     let (request, owner, reply) = (c.cancel_request(FAILED_KEY)?, c.owner.clone(), exited(0)?);
-    let answers = Arc::new(Mutex::new(Vec::new()));
-    let answered = answers.clone();
+    let (reached, reached_rx) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let reached = Mutex::new(Some(reached));
+    let released = Mutex::new(released);
     Mock::given(method("POST"))
         .and(Script(SETTLE_LOST_LAUNCH_SCRIPT))
         .respond_with(move |_: &Request| {
-            // The scripted store never waits, so this cancellation completes before the settling script replies.
-            let answer = canceler
-                .cancel_controlled(&sandbox, &request, owner.clone())
-                .now_or_never();
-            answered.lock().unwrap_or_else(PoisonError::into_inner).push(answer);
+            if let Some(reached) = reached.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                let _ = reached.send(());
+            }
+            let _ = released
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv_timeout(Duration::from_secs(20));
             ResponseTemplate::new(200).set_body_bytes(reply.clone())
         })
         .mount(&c.server)
         .await;
-    c.launch_failed().await?;
-    let during = std::mem::take(&mut *answers.lock().unwrap_or_else(PoisonError::into_inner));
-    assert!(
-        matches!(during.as_slice(), [Some(answer)] if pending(answer, "bootstrap")),
-        "{during:?}"
-    );
+    let launch = c.launch_failed();
+    let cancel = async move {
+        reached_rx.await.ok();
+        let answer = canceler.cancel_controlled(&sandbox, &request, owner.clone()).await;
+        drop(release);
+        answer
+    };
+    let (launch_result, during) = tokio::join!(launch, cancel);
+    launch_result?;
+    assert!(pending(&during, "bootstrap"), "{during:?}");
     assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
     assert_eq!(
         c.cancel_failed().await?,
@@ -775,5 +789,173 @@ async fn cancellation_settles_a_process_proven_gone_without_an_exit_status() -> 
         assert!(canceled_with_execution(&c.cancel_failed().await?));
         assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
     }
+    Ok(())
+}
+
+/// The preparing write was stored without its reply, so this launcher alone ends the record it moved to preparing.
+#[tokio::test]
+async fn a_launch_whose_preparing_write_lost_its_reply_ends_as_failed() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.store.script(Op::Replace, [Fault::LoseReply]);
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "lost its reply"), "{failed:?}");
+    assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+    assert_eq!(c.launches().await?, 0);
+    let retried = c.launch_failed().await?;
+    assert!(says(&retried, "failed before its command started"), "{retried:?}");
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
+/// A cancellation reached the preparing record before the launcher could end it, so its intent wins.
+#[tokio::test]
+async fn a_cancel_that_reached_the_preparing_record_first_ends_the_launch_as_canceled() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.store.script(Op::Replace, [Fault::LoseReply]);
+    c.store.script(
+        Op::Load,
+        [Fault::Pass, Fault::Rewrite(|record| record.cancel_requested = true)],
+    );
+    assert!(says(&c.launch_failed().await?, "lost its reply"));
+    assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    let retried = c.launch_failed().await?;
+    assert!(matches!(retried, LeaseError::InvalidSpec { .. }), "{retried:?}");
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
+/// A preparing record that cannot be ended stays pending for both a retry and a cancellation.
+#[tokio::test]
+async fn a_preparing_write_that_lost_its_reply_and_cannot_be_recorded_stays_pending() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.store.script(Op::Replace, [Fault::LoseReply, Fault::Fail]);
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "durable authority"), "{failed:?}");
+    assert_eq!(c.failed_phase()?, CommandPhase::Preparing);
+    assert!(says(&c.launch_failed().await?, "pending its original native bootstrap"));
+    assert!(pending(&c.cancel_failed().await?, "bootstrap"));
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
+/// Another launcher moved the reservation to preparing while this launcher's own write failed, so the preparing record
+/// it finds belongs to that launcher and is left alone.
+#[tokio::test]
+async fn a_launcher_never_settles_a_preparing_record_it_did_not_write() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    let seeded = c.seed(FAILED_KEY, CommandPhase::Reserved, false, false)?;
+    c.store.script(Op::Replace, [Fault::Fail]);
+    c.store.script(
+        Op::Load,
+        [
+            Fault::Pass,
+            Fault::Rewrite(|record| {
+                record.phase = CommandPhase::Preparing;
+                record.execution_id = Some(Execution::fresh_id());
+            }),
+        ],
+    );
+    let result = c.launch_failed().await?;
+    assert!(says(&result, "pending its original native bootstrap"), "{result:?}");
+    let record = c
+        .store
+        .record(&c.owner, &LaunchKey::new(FAILED_KEY)?)
+        .ok_or("the record must exist")?;
+    assert_eq!(record.phase, CommandPhase::Preparing);
+    assert!(record.execution.is_none());
+    assert_ne!(
+        record.execution_id, seeded.execution_id,
+        "the foreign preparing record was rewritten"
+    );
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
+/// A preparing write that was in flight while the launcher read the record again, and landed only then, still carries
+/// this launcher's identity and is ended by it.
+#[tokio::test]
+async fn a_preparing_write_that_lands_after_its_error_is_still_ended() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.seed(FAILED_KEY, CommandPhase::Reserved, false, false)?;
+    c.store.script(Op::Replace, [Fault::Delay, Fault::Fail]);
+    c.store.script(Op::Load, [Fault::Pass, Fault::Pass, Fault::Arrive]);
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "lost its reply"), "{failed:?}");
+    assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+    assert!(says(&c.launch_failed().await?, "failed before its command started"));
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
+/// A preparing write whose reply is lost on the last custody attempt is still ended by the launcher that made it.
+#[tokio::test]
+async fn a_preparing_write_that_loses_its_reply_on_the_last_attempt_is_still_ended() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.store.script(
+        Op::Replace,
+        (0..MAX_CUSTODY_ATTEMPTS - 1)
+            .map(|_| Fault::Fail)
+            .chain(std::iter::once(Fault::LoseReply)),
+    );
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "lost its reply"), "{failed:?}");
+    assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+    assert!(says(&c.launch_failed().await?, "failed before its command started"));
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    assert_eq!(c.launches().await?, 0);
+    Ok(())
+}
+
+/// A second launcher that finds the preparing record of a launcher whose lost reply could not be ended leaves it alone.
+#[tokio::test]
+async fn a_second_launcher_leaves_a_preparing_record_it_found_alone() -> TestResult {
+    let c = controlled().await?;
+    c.guest().await?;
+    c.store.script(Op::Replace, [Fault::LoseReply, Fault::Fail]);
+    let failed = c.launch_failed().await?;
+    assert!(says(&failed, "durable authority"), "{failed:?}");
+    let record = c
+        .store
+        .record(&c.owner, &LaunchKey::new(FAILED_KEY)?)
+        .ok_or("the record must exist")?;
+    assert_eq!(record.phase, CommandPhase::Preparing);
+    let (mut successor, sandbox) = fixture(&c.server)?;
+    successor.command_custody = Box::new(c.store.clone());
+    let result = successor
+        .start_controlled(&sandbox, &controlled_request(FAILED_KEY)?, c.owner.clone())
+        .await;
+    assert!(
+        matches!(&result, Err(error) if says(error, "pending its original native bootstrap")),
+        "{result:?}"
+    );
+    let after = c
+        .store
+        .record(&c.owner, &LaunchKey::new(FAILED_KEY)?)
+        .ok_or("the record must exist")?;
+    assert_eq!(after.phase, CommandPhase::Preparing);
+    assert_eq!(after.execution_id, record.execution_id);
+    assert!(pending(&c.cancel_failed().await?, "bootstrap"));
+    assert_eq!(c.launches().await?, 0);
     Ok(())
 }

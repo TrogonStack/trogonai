@@ -12,7 +12,7 @@ use trogonai_harness_session::conversation_storage::{has_conversation_metadata, 
 use trogonai_harness_session::durable_state::{DurableSessionPreferences, DurableSessionState};
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted};
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::native_writable::NativeWritableSession;
 use trogonai_harness_session::root::SessionsRoot;
@@ -84,8 +84,6 @@ fn an_acknowledged_external_data_turn_is_discovered_and_restored_by_a_fresh_nati
                         turn: original.clone(),
                     }),
                     UnixMillis::new(0),
-                    FailedTailDisposition::RollbackBeforeAdapterContinue,
-                    &options,
                     &host,
                 )
                 .await

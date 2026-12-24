@@ -828,7 +828,7 @@ impl Store {
                 can_write_locked: false,
                 actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
                 actor_profile: None,
-                thread_id: issue.id.clone(),
+                thread_id: issue.thread_id.clone(),
                 actor: caller.actor(),
                 idempotency_key: Some(format!("board.github-automation.notify.{}", notification.id)),
                 action: ThreadAction::Reply {
@@ -870,7 +870,7 @@ fn notification_reply_id(notification_id: &str) -> String {
     let digest = Sha256::digest(notification_id.as_bytes());
     let mut bytes = [0_u8; 16];
     bytes.copy_from_slice(&digest[..16]);
-    format!("msg-{}", ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase())
+    format!("msg_{}", ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase())
 }
 
 #[cfg(test)]

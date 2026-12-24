@@ -18,6 +18,13 @@ _RUST_HOSTS = {
         # Stripping proc-macro dylibs corrupts LINKEDIT on macOS.
         strip_level = {"dbg": "none", "fastbuild": "none", "opt": "none"},
     ),
+    ("linux", "aarch64"): struct(
+        triple = "aarch64-unknown-linux-gnu",
+        constraints = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+        dylib_ext = ".so",
+        stdlib_linkflags = ["-ldl", "-lpthread"],
+        strip_level = None,
+    ),
     ("linux", "x86_64"): struct(
         triple = "x86_64-unknown-linux-gnu",
         constraints = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
@@ -174,7 +181,7 @@ def _mise_rust_impl(rctx):
     version = rctx.attr.version
     host = _RUST_HOSTS.get((rctx.os.name, _ARCH_ALIASES.get(rctx.os.arch, rctx.os.arch)))
     if host == None:
-        fail("The mise Rust toolchain supports macOS ARM64 and Linux x86-64 only")
+        fail("The mise Rust toolchain supports macOS ARM64, Linux ARM64, and Linux x86-64 only")
 
     # mise installs Rust through rustup; the real sysroot lives under RUSTUP_HOME.
     # Resolve it the way mise does instead of asking `mise env`, which installs
@@ -235,7 +242,7 @@ def _mise_rust_impl(rctx):
 def _mise_rust_toolchains_impl(rctx):
     host = _RUST_HOSTS.get((rctx.os.name, _ARCH_ALIASES.get(rctx.os.arch, rctx.os.arch)))
     if host == None:
-        fail("The mise Rust toolchain supports macOS ARM64 and Linux x86-64 only")
+        fail("The mise Rust toolchain supports macOS ARM64, Linux ARM64, and Linux x86-64 only")
 
     targets = []
     for triple in rctx.attr.targets:

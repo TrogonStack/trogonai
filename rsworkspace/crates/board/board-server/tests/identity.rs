@@ -25,12 +25,11 @@ use a2a_auth_callout::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1alpha1 as api;
 use board_runtime::Store;
 use board_server::{
     Gateway,
     auth::{Authority, TenantAuthority},
-    sign_in::{BrowserSessions, SessionIdentity},
 };
 use connectrpc::{ErrorCode, Protocol};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -172,7 +171,7 @@ impl SpiceDb {
             .map(|(operation, relation)| {
                 json!({
                     "operation":operation,
-                    "relationship":{"resource":{"objectType":"board_tenant","objectId":ACCOUNT},"relation":relation,
+                    "relationship":{"resource":{"objectType":"board_parent","objectId":ACCOUNT},"relation":relation,
                         "subject":{"object":{"objectType":"board_identity","objectId":subject}}}
                 })
             })
@@ -369,8 +368,8 @@ async fn exercise_signed_github_workload() -> Result<()> {
     }
     let authority = TenantAuthority::with_verifier(primary, ACCOUNT, &graph.endpoint, graph.token.clone())?
         .with_github_verifier(github);
-    let store = Store::open(broker.jetstream().await).await?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let store = Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT);
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
 
     let person_caller = authority.caller(&store, &board, person, None).await?;
     assert!(matches!(
@@ -398,11 +397,11 @@ async fn exercise_signed_github_workload() -> Result<()> {
     let mut owner = workflow.owner();
     owner.delegated_cap = normalized.delegated_cap;
     owner.delegated_until = workflow.credential_until;
-    let handle = store.handles.issue(&board, owner.clone()).await?;
-    let reopened = Store::open(broker.jetstream().await).await?;
+    let handle = store.handles.issue(store.parent(), &board, owner.clone()).await?;
+    let reopened = Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT);
     let stored = reopened
         .handles
-        .resolve(&handle, &board)
+        .resolve(reopened.parent(), &handle, &board)
         .await?
         .context("stored GitHub handle owner")?;
     assert_eq!(stored, owner);
@@ -718,7 +717,9 @@ async fn exercise_signed_github_workload() -> Result<()> {
             .is_empty()
     );
 
-    let reopened = Box::pin(Store::open(broker.jetstream().await)).await?;
+    let reopened = Box::pin(Store::open(broker.jetstream().await))
+        .await?
+        .with_parent(ACCOUNT);
     let restarted = Gateway {
         store: reopened,
         auth: authority.clone(),
@@ -783,7 +784,7 @@ async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() 
         )
         .await?;
     let gateway = Gateway {
-        store: Store::open(broker.jetstream().await).await?,
+        store: Store::open(broker.jetstream().await).await?.with_parent(ACCOUNT),
         auth: Arc::new(TenantAuthority::with_verifier(
             verifier,
             ACCOUNT,
@@ -794,7 +795,7 @@ async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let mount = format!("{endpoint}/compat/vercel");
-    let board = format!("brd-{}", Ulid::generate().to_string().to_ascii_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_ascii_lowercase());
     let team = "team_identityfixture";
     let router = gateway.router_with_vercel_config(
         &board,
@@ -1229,7 +1230,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let graph = SpiceDb::start().await?;
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
-    let store = Store::open(js.clone()).await?;
+    let store = Store::open(js.clone()).await?.with_parent(ACCOUNT);
     let (verifier, token) = signed_identity()?;
     let verified = verifier
         .verify(&BearerToken::new(&token), &AudienceAccount::new(ACCOUNT))
@@ -1248,7 +1249,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let router = gateway.clone().router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let sdk = board_client::connect(&endpoint, Protocol::Connect, Some(&token), None)?;
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let board = format!("brd_{}", Ulid::generate().to_string().to_lowercase());
     let create = api::MutateBoardRequest {
         board_id: board.clone(),
         action: Some(api::mutate_board_request::Action::CreateName("Access".into())),
@@ -1287,7 +1288,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     assert_eq!(sdk.get_board(get.clone()).await?.into_owned().name, "Access");
     let rest = graph
         .client
-        .get(format!("{endpoint}/v1/boards/{board}"))
+        .get(format!("{endpoint}/v1alpha1/boards/{board}"))
         .bearer_auth(&token)
         .send()
         .await?;
@@ -1298,7 +1299,11 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     headers.insert("Authorization", format!("Bearer {token}").as_str());
     headers.insert("Content-Type", "application/json");
     let micro = nats
-        .request_with_headers("trogonai.board.v1.GetBoard", headers, serde_json::to_vec(&get)?.into())
+        .request_with_headers(
+            "trogonai.board.v1alpha1.GetBoard",
+            headers,
+            serde_json::to_vec(&get)?.into(),
+        )
         .await?;
     let doc: Value = serde_json::from_slice(&micro.payload).context("NATS get board returned JSON")?;
     assert_eq!(doc["name"], "Access");
@@ -1353,7 +1358,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         ErrorCode::PermissionDenied
     );
     let other = api::GetBoardRequest {
-        board_id: format!("brd-{}", Ulid::generate().to_string().to_lowercase()),
+        board_id: format!("brd_{}", Ulid::generate().to_string().to_lowercase()),
         ..Default::default()
     };
     assert_eq!(
@@ -1380,8 +1385,9 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let link: api::ChangeIssueRelationshipsRequest = serde_json::from_value(
         json!({"boardId":partner,"issueId":"1","setParent":{"parentIssueId":format!("{board}/1")}}),
     )?;
+    const INTERNAL_NOTES_ID: &str = "def_00000000000000000000000001";
     let tenant_field: api::SaveTenantIssueDefinitionRequest = serde_json::from_value(
-        json!({"id":"internal-notes","definition":{"name":"Internal notes","field":{"visibility":"restricted","text":{}}}}),
+        json!({"id":INTERNAL_NOTES_ID,"definition":{"name":"Internal notes","field":{"visibility":"restricted","text":{}}}}),
     )?;
     sdk.save_tenant_issue_definition(tenant_field.clone()).await?;
     let scoped_definitions = api::ListTenantIssueDefinitionsRequest {
@@ -1396,7 +1402,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             .into_owned()
             .entries[0]
             .id,
-        "internal-notes"
+        INTERNAL_NOTES_ID
     );
     assert!(scoped.list_tenant_issue_definitions(Default::default()).await.is_err());
     assert!(scoped.save_tenant_issue_definition(tenant_field).await.is_err());
@@ -1410,7 +1416,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             .await
             .is_err()
     );
-    sdk.update_issue(serde_json::from_value(json!({"boardId":board,"issueId":"1","patch":{"tenantFields":{"internal-notes":{"text":"visible to tenant members"}}}}))?).await?;
+    sdk.update_issue(serde_json::from_value(json!({"boardId":board,"issueId":"1","patch":{"tenantFields":{INTERNAL_NOTES_ID:{"text":"visible to tenant members"}}}}))?).await?;
     let with_field = scoped
         .get_issue(api::GetIssueRequest {
             board_id: board.clone(),
@@ -1419,7 +1425,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         })
         .await?
         .into_owned();
-    assert!(with_field.tenant_fields.contains_key("internal-notes"));
+    assert!(with_field.tenant_fields.contains_key(INTERNAL_NOTES_ID));
     sdk.change_issue_relationships(link).await?;
     let read_edges = api::GetIssueRelationshipsRequest {
         board_id: board.clone(),
@@ -1455,7 +1461,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     let owner = gateway
         .store
         .handles
-        .resolve(&expiring.access_token, &board)
+        .resolve(gateway.store.parent(), &expiring.access_token, &board)
         .await?
         .context("newly minted owner available")?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
@@ -1532,70 +1538,16 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bearer() -> Result<()> {
-    let graph = SpiceDb::start().await?;
+async fn tenant_authority_rejects_a_store_with_a_different_parent() -> Result<()> {
     let broker = common::Server::start().await;
-    let js = broker.jetstream().await;
-    let store = Store::open(js.clone()).await?;
+    let store = Store::open(broker.jetstream().await).await?.with_parent("tenant-a");
     let (verifier, token) = signed_identity()?;
-    let verified = verifier
-        .verify(&BearerToken::new(&token), &AudienceAccount::new(ACCOUNT))
-        .await?;
-    let caller_id = verified.claims().caller_id.as_str().to_owned();
-    let sessions = BrowserSessions::open(&js, ISSUER, ACCOUNT).await?;
-    let now_ms = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
-    let session = sessions
-        .create(&SessionIdentity {
-            issuer: ISSUER.into(),
-            subject: "board-user".into(),
-            caller_id: caller_id.clone(),
-            display_name: None,
-            expires_at_ms: now_ms + 600_000,
-        })
-        .await?;
-    let auth = TenantAuthority::with_verifier(verifier, ACCOUNT, &graph.endpoint, graph.token.clone())?
-        .with_browser_sessions(sessions);
-    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+    let authority = TenantAuthority::with_verifier(verifier, "tenant-b", "http://127.0.0.1:1", "unused".into())?;
 
-    let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
-    let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
-    assert_eq!(bearer.code, ErrorCode::PermissionDenied);
-    assert_eq!(cookie.code, bearer.code);
-
-    graph
-        .membership(
-            &caller_id,
-            &[("OPERATION_TOUCH", "person"), ("OPERATION_TOUCH", "administrator")],
-        )
-        .await?;
-    let bearer = auth.caller(&store, &board, &token, None).await?;
-    let cookie = auth.session_caller(&store, &board, &session, None).await?;
-    assert_eq!(
-        format!("{:?}", bearer.access.principal),
-        format!("{:?}", cookie.access.principal)
-    );
-    assert!(format!("{:?}", cookie.access.principal).contains(&caller_id));
-    assert_eq!(bearer.access.groups, cookie.access.groups);
-    assert_eq!(
-        format!("{:?}", bearer.access.role_cap),
-        format!("{:?}", cookie.access.role_cap)
-    );
-    assert_eq!(
-        format!("{:?}", bearer.access.delegated_cap),
-        format!("{:?}", cookie.access.delegated_cap)
-    );
-    assert_eq!(bearer.can_create_board, cookie.can_create_board);
-    assert!(cookie.can_create_board);
-
-    graph
-        .membership(
-            &caller_id,
-            &[("OPERATION_DELETE", "person"), ("OPERATION_DELETE", "administrator")],
-        )
-        .await?;
-    let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
-    let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
-    assert_eq!(bearer.code, ErrorCode::PermissionDenied);
-    assert_eq!(cookie.code, bearer.code);
+    let error = authority
+        .caller(&store, "brd_parentcheck", &token, None)
+        .await
+        .expect_err("a store outside the authority parent must be denied");
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
     Ok(())
 }
