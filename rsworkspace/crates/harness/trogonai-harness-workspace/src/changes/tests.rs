@@ -807,6 +807,37 @@ fn an_observed_rename_rejects_a_replacement_at_the_destination() {
 }
 
 #[test]
+fn an_observed_rename_keeps_the_moved_entry_identity_check() {
+    let inner = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let files = Stubborn {
+        birth: FileBirth::At {
+            seconds: 1,
+            nanoseconds: 0,
+        },
+        ..Stubborn::refusing(inner.clone(), &[])
+    };
+    let moved = block_on(MovedEntry::capture(&files, Path::new("/w/old.txt")));
+    block_on(files.rename(Path::new("/w/old.txt"), Path::new("/w/new.txt"))).expect("a move");
+    let mut tracker = ChangeTracker::new();
+    block_on(tracker.record_observed(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            moved,
+            overwritten: Preimage::Absent,
+        },
+        &files,
+    ));
+    block_on(files.write(Path::new("/w/new.txt"), b"updated in place")).expect("an in-place edit");
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("the same moved entry is still recognised"),
+        Undone::Restored(PathBuf::from("/w/old.txt"))
+    );
+}
+
+#[test]
 fn an_observed_move_taken_half_back_is_finished_by_the_next_undo() {
     let inner = MemoryFileSystem::new().with_file("/w/new.txt", "moved");
     let mut tracker = ChangeTracker::new();
