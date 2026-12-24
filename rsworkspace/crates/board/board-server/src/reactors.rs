@@ -1,8 +1,19 @@
 use crate::Gateway;
 use anyhow::{Context, Result};
-use board_runtime::{Store, attachment_imports::AttachmentImports, schedules::Schedules, watchers::Watchers};
+use board_domain::watcher::Owner;
+use board_runtime::{
+    Store,
+    attachment_imports::AttachmentImports,
+    schedules::Schedules,
+    watchers::{RetryPolicy, Watchers},
+};
 use std::time::Duration;
 use trogon_std::env::{ReadEnv, SystemEnv};
+
+const WATCHER_RETRY: RetryPolicy = RetryPolicy {
+    limit: 3,
+    initial_backoff: Duration::from_secs(1),
+};
 
 pub struct Reactors {
     schedules: Schedules,
@@ -27,60 +38,28 @@ impl Reactors {
         })
     }
 
-    pub async fn reconcile(&self, gateway: &Gateway) -> Result<()> {
-        let (scheduled, watched, attachments) =
-            tokio::join!(self.scheduled(gateway), self.watched(gateway), self.attachments());
-        scheduled.and(watched).and(attachments)
-    }
-
-    async fn attachments(&self) -> Result<()> {
-        if let Some(imports) = &self.attachment_imports {
-            imports.wake().await?;
-            imports.reconcile().await?;
-        }
-        Ok(())
-    }
-
-    async fn scheduled(&self, gateway: &Gateway) -> Result<()> {
-        let mut error = None;
-        for (board, id) in self.schedules.due().await? {
-            let result = Box::pin(self.schedules.step(&board, &id, async |owner| {
-                gateway.auth.recall(&gateway.store, &board, owner).await
-            }))
-            .await;
-            if let Err(err) = result {
-                error = Some(err);
+    /// Runs every reactor. Never returns.
+    pub async fn run(&self, gateway: &Gateway) {
+        let schedules = self
+            .schedules
+            .run(async |board: &str, owner: &Owner| gateway.auth.recall(&gateway.store, board, owner).await);
+        let watchers = self.watchers.run(
+            async |board: &str, owner: &Owner| {
+                Ok(gateway
+                    .auth
+                    .recall(&gateway.store, board, owner)
+                    .await?
+                    .map(|caller| caller.access))
+            },
+            WATCHER_RETRY,
+        );
+        let attachments = async {
+            match &self.attachment_imports {
+                Some(imports) => Box::pin(imports.run()).await,
+                None => std::future::pending().await,
             }
-        }
-        error.map_or(Ok(()), Err)
-    }
-
-    async fn watched(&self, gateway: &Gateway) -> Result<()> {
-        self.watchers.drain_audit().await;
-        let mut error = None;
-        for (board, id) in self.watchers.active().await? {
-            let result = Box::pin(self.watchers.step(
-                &board,
-                &id,
-                async |owner| {
-                    Ok(gateway
-                        .auth
-                        .recall(&gateway.store, &board, owner)
-                        .await?
-                        .map(|caller| caller.access))
-                },
-                3,
-                Duration::from_secs(1),
-            ))
-            .await;
-            if let Err(err) = result {
-                error = Some(err);
-            }
-        }
-        if let Some(err) = error {
-            return Err(err);
-        }
-        Ok(())
+        };
+        tokio::join!(Box::pin(schedules), Box::pin(watchers), Box::pin(attachments));
     }
 }
 

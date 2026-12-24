@@ -83,8 +83,19 @@ state can be rebuilt from the event log.
 
 Native watchers deliver matching events to approved NATS subjects or HTTP
 endpoints. Delivery is at least once and exhausted attempts go to a
-dead-letter subject. Consumers can deduplicate by event cursor. Scheduled
-posts use the scheduling principal's current access when they run.
+dead-letter subject. Consumers can deduplicate by event cursor.
+
+A schedule arms an alarm in the [scheduler](/reference/scheduler) for its
+next occurrence. The scheduler runs inside Board, in one Board process per
+tenant at a time, and another process takes over when that one stops. When an
+alarm rings, Board posts the occurrence with the scheduling principal's
+current access and arms the next one. The alarm stays on `BOARD_SCHEDULE_DUE`
+until the occurrence is settled, so an occurrence interrupted by a crash or an
+outage is delivered late, not lost.
+
+Stored events wake the watchers and arm the alarms of changed schedules. Each
+of these reactors owns one named durable consumer, so an idle Board asks
+nothing of the broker and its consumers can be monitored by name.
 
 ## Identity and authorization
 

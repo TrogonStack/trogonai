@@ -1,10 +1,10 @@
-use super::ScheduleTimerPayload;
+use super::DueOccurrence;
 
 #[test]
 fn timer_payload_bytes_remain_stable_for_retry_matching() -> Result<(), serde_json::Error> {
-    let payload = ScheduleTimerPayload {
-        board: "board-id",
-        schedule: "schedule-id",
+    let payload = DueOccurrence {
+        board: "board-id".into(),
+        schedule: "schedule-id".into(),
         due_at_ms: 123,
     };
     assert_eq!(

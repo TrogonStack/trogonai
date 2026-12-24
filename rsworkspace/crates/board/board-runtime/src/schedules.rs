@@ -6,7 +6,10 @@ use crate::{
     thread_id, valid_schedule_id,
 };
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::consumer::{DeliverPolicy, pull};
+use async_nats::jetstream::{
+    self,
+    consumer::{DeliverPolicy, pull},
+};
 use board_domain::{
     board::{ChannelPath, ChannelPattern, GrantScope, Permission, Permissions},
     reactor::{Pending, ReactorDecideError, StepCommand, StepOutcome},
@@ -26,23 +29,16 @@ use trogon_decider_runtime::{
 };
 use trogon_scheduler_domain::{
     CreateSchedule,
-    domain::{Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleId, ScheduleMessage},
+    domain::{CatchupWindow, Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleId, ScheduleMessage},
 };
 use trogon_scheduler_domain::{RemoveSchedule, RemoveScheduleError};
-
-#[derive(serde::Serialize)]
-struct ScheduleTimerPayload<'a> {
-    board: &'a str,
-    schedule: &'a str,
-    due_at_ms: u64,
-}
 
 #[derive(Clone)]
 pub struct Schedules {
     store: Store,
     reactor: ProcessManager,
     timers: Arc<trogon_scheduler::Store>,
-    repaired: Arc<tokio::sync::Mutex<u64>>,
+    due: Arc<jetstream::stream::Stream>,
     attempt_lease: Duration,
 }
 
@@ -65,15 +61,12 @@ fn scoped_caller(caller: &Caller, scope: &GrantScope, channel: &ChannelPath) -> 
     restricted
 }
 
-#[derive(serde::Deserialize)]
-struct TimerTarget {
-    board: String,
-    schedule: String,
-    due_at_ms: u64,
-}
-
+mod alarms;
 pub(crate) mod constants;
-use constants::{ATTEMPT_LEASE, SCHEDULE_RETRIES, SCHEDULER_ACTOR, VERCEL_OCCURRENCE};
+pub use alarms::DueOccurrence;
+use constants::{
+    ALARM_CATCHUP, ALARM_ID_VERSION, ATTEMPT_LEASE, DUE_SUBJECT, SCHEDULE_RETRIES, SCHEDULER_ACTOR, VERCEL_OCCURRENCE,
+};
 
 pub use crate::schedule_occurrence::ScheduleOccurrence;
 pub(crate) use crate::schedule_occurrence::occurrence_header;
@@ -86,9 +79,10 @@ fn occurrence_id(board: &str, id: &str, due: u64) -> ulid::Ulid {
     ulid::Ulid::from_bytes(bytes)
 }
 
-/// The native scheduler timer for occurrence `due` of a Board schedule.
+/// The scheduler timer that rings for occurrence `due` of a Board schedule.
 fn timer_id(board: &str, id: &str, due: u64) -> ScheduleId {
-    uuid::Uuid::from_u128(occurrence_id(board, id, due).0).into()
+    let occurrence = uuid::Uuid::from_u128(occurrence_id(board, id, due).0);
+    uuid::Uuid::new_v5(&occurrence, ALARM_ID_VERSION).into()
 }
 
 impl Schedules {
@@ -96,7 +90,7 @@ impl Schedules {
         Ok(Self {
             store: store.clone(),
             reactor: ProcessManager::open(store, ReactorKind::Schedules).await?,
-            repaired: Default::default(),
+            due: Arc::new(alarms::open_due_stream(store).await?),
             timers: Arc::new(Box::pin(trogon_scheduler::connect_store(store.js.client())).await?),
             attempt_lease: ATTEMPT_LEASE,
         })
@@ -113,40 +107,6 @@ impl Schedules {
         now.saturating_add(u64::try_from(self.attempt_lease.as_millis()).unwrap_or(u64::MAX))
     }
 
-    /// Repair the gap between a Board aggregate append and its native scheduler command.
-    async fn repair_timers(&self) -> Result<()> {
-        let mut last = self.repaired.lock().await;
-        let start_sequence = last.checked_add(1).context("schedule projection exhausted")?;
-        let consumer = self
-            .store
-            .stream()
-            .create_consumer(pull::OrderedConfig {
-                filter_subject: "trogonai.board.v1.events.*.schedule.*".into(),
-                headers_only: true,
-                deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
-                ..Default::default()
-            })
-            .await?;
-        let count = consumer.cached_info().num_pending.min(128);
-        if count == 0 {
-            return Ok(());
-        }
-        let mut messages = consumer.messages().await?;
-        for _ in 0..count {
-            let message = messages.next().await.context("schedule repair consumer ended")??;
-            let mut subject = message.subject.as_str().split('.').skip(4);
-            let board = subject.next().context("missing board id")?;
-            let id = subject.nth(1).context("missing schedule id")?;
-            let view = Self::load(&self.store, board, id).await?;
-            self.arm(board, &view).await?;
-            *last = message
-                .info()
-                .map_err(|e| anyhow::anyhow!("invalid schedule event metadata: {e}"))?
-                .stream_sequence;
-        }
-        Ok(())
-    }
-
     async fn retire(&self, board: &str, id: &str, due: u64) -> Result<()> {
         let command = RemoveSchedule::new(timer_id(board, id, due));
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
@@ -156,53 +116,6 @@ impl Schedules {
             )) => Ok(()),
             Err(error) => Err(error.into()),
         }
-    }
-
-    /// Read due one-shot occurrences from the upstream scheduler's KV projection.
-    pub async fn due(&self) -> Result<Vec<(String, String)>> {
-        self.repair_timers().await?;
-        let jobs =
-            trogon_scheduler::list_schedules(&self.timers.schedules_bucket, trogon_scheduler::ListSchedules).await?;
-        let now = chrono::Utc::now();
-        let mut due = Vec::new();
-        for job in jobs {
-            let trogon_scheduler::ScheduleEventSchedule::At { at } = job.schedule else {
-                continue;
-            };
-            if at > now || job.status != trogon_scheduler::ScheduleEventStatus::Scheduled {
-                continue;
-            }
-            let Ok(target) = serde_json::from_str::<TimerTarget>(job.message.content.as_str()) else {
-                continue;
-            };
-            if !crate::valid_board_id(&target.board)
-                || !valid_schedule_id(&target.schedule)
-                || at.timestamp_millis() != i64::try_from(target.due_at_ms)?
-                || job.id != timer_id(&target.board, &target.schedule, target.due_at_ms).to_string()
-            {
-                continue;
-            }
-            let view = Self::load(&self.store, &target.board, &target.schedule).await?;
-            match view.status {
-                ScheduleStatus::Pending { due_at_ms } | ScheduleStatus::Delivering { due_at_ms }
-                    if due_at_ms == target.due_at_ms =>
-                {
-                    due.push((target.board, target.schedule))
-                }
-                _ if self.release(&target.board, &target.schedule, target.due_at_ms).await? => {
-                    self.retire(&target.board, &target.schedule, target.due_at_ms).await?
-                }
-                // The lane still holds a command, so the timer stays and keeps the schedule
-                // stepping until a step settles it.
-                _ => {
-                    let entry = (target.board, target.schedule);
-                    if !due.contains(&entry) {
-                        due.push(entry);
-                    }
-                }
-            }
-        }
-        Ok(due)
     }
 
     /// Whether the timer of occurrence `due`, which the schedule moved past, may be retired.
@@ -264,14 +177,14 @@ impl Schedules {
         let at =
             chrono::DateTime::from_timestamp_millis(i64::try_from(due_at_ms)?).context("invalid schedule timestamp")?;
         let timer_id = timer_id(board, &view.id, due_at_ms);
-        let payload = serde_json::to_string(&ScheduleTimerPayload {
-            board,
-            schedule: &view.id,
+        let payload = serde_json::to_string(&DueOccurrence {
+            board: board.to_owned(),
+            schedule: view.id.clone(),
             due_at_ms,
         })?;
         let matches_timer = |timer: trogon_scheduler::Schedule| -> bool {
             timer.schedule == trogon_scheduler::ScheduleEventSchedule::At { at }
-                && matches!(timer.delivery,trogon_scheduler::ScheduleEventDelivery::NatsMessage{ref subject,..} if subject == "board.schedule")
+                && matches!(timer.delivery,trogon_scheduler::ScheduleEventDelivery::NatsMessage{ref subject,..} if subject == DUE_SUBJECT)
                 && timer.message.content.as_str() == payload
                 && timer.status == trogon_scheduler::ScheduleEventStatus::Scheduled
         };
@@ -281,11 +194,13 @@ impl Schedules {
             return Ok(());
         }
         let create = CreateSchedule {
-            catchup_window: None,
+            // Set, so an alarm armed or rung late still rings: the scheduler drops one it plans more
+            // than a few minutes late when no window is set.
+            catchup_window: Some(CatchupWindow::new(ALARM_CATCHUP)?),
             id: timer_id,
             status: ScheduleEventStatus::Scheduled,
             schedule: Schedule::At { at },
-            delivery: Delivery::nats_event("board.schedule")?,
+            delivery: Delivery::nats_event(DUE_SUBJECT)?,
             message: ScheduleMessage {
                 content: MessageContent::json(payload.clone()),
                 ..Default::default()
@@ -658,7 +573,7 @@ impl Schedules {
         // moved past, never one this step's view of the schedule has not caught up with.
         let lane = self.reactor.lane(board, id).await?;
         reactors::fault(board, FaultPoint::Read).await?;
-        let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let now = clock_ms()?;
         let view = Self::load(&self.store, board, id).await?;
         let current = match view.status {
             ScheduleStatus::Pending { due_at_ms } | ScheduleStatus::Delivering { due_at_ms } => Some(due_at_ms),
@@ -727,7 +642,7 @@ impl Schedules {
                 }
             }
         };
-        Box::pin(self.run(&occurrence, &view, command, caller, &attempt)).await
+        Box::pin(self.run_command(&occurrence, &view, command, caller, &attempt)).await
     }
 
     /// Decides the command for a due occurrence from the owner's current access.
@@ -790,7 +705,7 @@ impl Schedules {
 
     /// Runs a recorded command and records its outcome. A delivery decided without a caller,
     /// because it resumes after a crash, authenticates again first.
-    async fn run(
+    async fn run_command(
         &self,
         occurrence: &Occurrence,
         view: &ScheduleView,
@@ -952,7 +867,7 @@ impl Schedules {
                         Some(crate::attachments::AttachmentError::Missing)
                     ) =>
             {
-                let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+                let now = clock_ms()?;
                 let revoke = schedule_pending(occurrence, StepCommand::RevokeOccurrence, self.lease_until(now));
                 let revoked = Attempt::issued(&revoke);
                 return match Box::pin(
@@ -1050,6 +965,11 @@ impl Schedules {
     }
 }
 
+/// Milliseconds since the Unix epoch on the wall clock.
+fn clock_ms() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?)
+}
+
 /// What appending a schedule event did, with the schedule's view afterwards.
 enum Applied {
     Taken(ScheduleView),
@@ -1107,7 +1027,7 @@ impl Attempt {
 
     /// Whether the step that issued the attempt may still be running it.
     fn held_elsewhere(&self) -> Result<bool> {
-        let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let now = clock_ms()?;
         Ok(now < self.elsewhere_until_ms)
     }
 }

@@ -86,3 +86,19 @@ using the old storage namespace. It deletes Board data.
   a replacement stream can skip new events. No old `board.v1` subjects or
   grants are retained, and no migration is provided for data written under
   them.
+
+## Board schedules ring through the scheduler
+
+**Operations.** Board now runs the scheduler and reacts to stored events. Before,
+it listed every timer and looked for new events each second, and left short-lived
+consumers with random names on the broker while it was idle.
+
+- Board needs NATS Server 2.14 or later. It stops at startup on an older server.
+- Board creates the `BOARD_SCHEDULE_DUE` stream, the `BOARD_SCHEDULER_LEASE`
+  bucket, the scheduler's own streams and buckets, and the durable consumers
+  `board_schedule_arm`, `board_schedule_due` and `board_watchers`.
+- Do not run another scheduler in a tenant's Board account.
+- Pending schedules carry over. A schedule that fell due while Board was down is
+  delivered late, whatever the delay.
+- Watcher deliveries start when an event is stored. A watcher whose owner
+  regained access continues within 30 seconds.
